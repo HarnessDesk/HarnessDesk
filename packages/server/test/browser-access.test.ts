@@ -798,3 +798,334 @@ test('a resize request gives the requested viewport alongside the scope of full 
   assert.equal(words.summary, "Allow Jane Doe full developer access to this conversation's browser?")
   assert.equal(words.reason, 'It can read and change every site open in it, including sign-ins.')
 })
+
+/** One plugin's call to another's tool, made in Jane's conversation, and how it ends. */
+const pluginCall = () => {
+  const over = new AbortController()
+  const behind = Object.freeze({ caller: { id: 'release', name: 'Release' }, called: { id: 'word-count', name: 'Word count' }, over: over.signal })
+  return { caller: { ...jane, behind } satisfies BrowserCaller, end: () => over.abort() }
+}
+/** Whether this resolves without anybody being asked: a question would leave it open. */
+const goesThrough = async (asked: readonly Asked[], work: Promise<unknown>): Promise<boolean> => {
+  const before = asked.length
+  await Promise.race([work.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 60))])
+  return asked.length === before
+}
+
+test('a call one plugin makes to another is asked about whatever the agent was allowed, and its yes is for that call', async () => {
+  const { gate, asked, next } = rig()
+  const url = 'https://example.com/a'
+  // Every way an agent has of not being asked again: for the turn, for the conversation, and for good.
+  await gate.change({ add: { site: 'example.com', kind: 'site', decision: 'allow' } })
+  await gate.admit(jane, 'site', url)
+  assert.equal(asked.length, 0)
+  const one = pluginCall()
+  const first = gate.admit(one.caller, 'site', url)
+  const question = await next()
+  assert.equal(question.caller.behind, one.caller.behind, 'the card is told whose call it is')
+  question.answer(BROWSER_ALLOW_TURN)
+  await first
+  await gate.admit(one.caller, 'site', url)
+  assert.equal(asked.length, 1, 'once for the one call')
+
+  const two = pluginCall()
+  const second = gate.admit(two.caller, 'site', url)
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await second
+  for (const answer of [BROWSER_ALLOW_TURN, BROWSER_ALLOW_CONVERSATION]) {
+    const own = gate.admit(jane, 'devtools', url)
+    ;(await next()).answer(answer)
+    await own
+    const again = pluginCall(), work = gate.admit(again.caller, 'devtools', url)
+    ;(await next()).answer(BROWSER_ALLOW_TURN)
+    await work
+    gate.endTurn(jane)
+  }
+  assert.equal(asked.length, 6)
+  await gate.admit(jane, 'devtools', url)
+  assert.equal(asked.length, 6, 'the conversation’s own yes still answers the agent')
+})
+
+test('a yes to a plugin’s call is not the conversation’s, and ends with the call', async () => {
+  const { gate, asked, next } = rig()
+  const call = pluginCall()
+  const work = gate.admit(call.caller, 'browser', 'https://example.com/')
+  ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
+  await work
+  assert.equal(gate.holdsBrowser(call.caller), true)
+  assert.equal(gate.holdsBrowser(jane), false, 'the agent holds nothing by it')
+  assert.equal(gate.holdsBrowser(pluginCall().caller), false, 'nor does another call')
+  const own = gate.admit(jane, 'site', 'https://example.com/')
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await own
+  assert.equal(asked.length, 2)
+  call.end()
+  assert.equal(gate.holdsBrowser(call.caller), false)
+  await assert.rejects(gate.admit(call.caller, 'site', 'https://example.com/'), refusal(/whose call is over/))
+  assert.equal(asked.length, 2)
+})
+
+test('what was blocked or refused holds for a plugin’s call, and a no to one holds for the next until the turn ends', async () => {
+  const { gate, asked, next } = rig()
+  await gate.change({ add: { site: 'blocked.example.com', kind: 'site', decision: 'block' } })
+  await assert.rejects(gate.admit(pluginCall().caller, 'site', 'https://blocked.example.com/'), refusal(/block/i))
+  assert.equal(asked.length, 0)
+  const own = gate.admit(jane, 'site', 'https://example.com/')
+  ;(await next()).answer(BROWSER_REFUSE)
+  await assert.rejects(own, refusal(/did not allow/))
+  await assert.rejects(gate.admit(pluginCall().caller, 'site', 'https://example.com/'), refusal(/did not allow/))
+  assert.equal(asked.length, 1)
+
+  const url = 'https://acme.dev/'
+  const first = gate.admit(pluginCall().caller, 'site', url)
+  ;(await next()).answer(BROWSER_REFUSE)
+  await assert.rejects(first, refusal(/did not allow/))
+  await assert.rejects(gate.admit(pluginCall().caller, 'site', url), refusal(/did not allow/))
+  assert.equal(asked.length, 2)
+  // It was said of a plugin's call, so the agent itself is still asked about.
+  const agent = gate.admit(jane, 'site', url)
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await agent
+  gate.endTurn(jane)
+  const later = gate.admit(pluginCall().caller, 'site', url)
+  ;(await next()).answer(BROWSER_ALLOW_TURN)
+  await later
+  assert.equal(asked.length, 4)
+  // A page on this computer needs no question, for a plugin's call as for an agent's.
+  assert.equal(await goesThrough(asked, gate.admit(pluginCall().caller, 'site', 'http://localhost:3000/')), true)
+})
+
+test('a question for a plugin’s call is withdrawn when the call is over, and only that one', async () => {
+  const { gate, asked, next } = rig()
+  const one = pluginCall(), two = pluginCall(), url = 'https://example.com/'
+  const first = gate.admit(one.caller, 'site', url)
+  const question = await next()
+  const second = gate.admit(two.caller, 'site', url)
+  const other = await next()
+  const own = gate.admit(jane, 'site', url)
+  await next()
+  assert.equal(asked.length, 3, 'three questions: none answers for another')
+  one.end()
+  await assert.rejects(first, refusal(/The call ended before the person answered/))
+  assert.deepEqual([question.signal.aborted, other.signal.aborted, asked[2]!.signal.aborted], [true, false, false])
+  other.answer(BROWSER_ALLOW_TURN)
+  asked[2]!.answer(BROWSER_ALLOW_TURN)
+  await Promise.all([second, own])
+  // An end of the turn takes the open question of a call that is still running too.
+  const three = pluginCall(), third = gate.admit(three.caller, 'devtools', url)
+  const last = await next()
+  gate.endTurn(jane)
+  await assert.rejects(third, refusal(/turn ended before the person answered/))
+  assert.equal(last.signal.aborted, true)
+})
+
+test('a download while a plugin’s call uses the browser, or just after it, is asked about as that call’s and allowed once', async () => {
+  let at = 1_000
+  const { gate, asked, next } = rig({ turnRunning: () => true, now: () => at })
+  const url = 'https://example.com/report.csv'
+  await gate.change({ add: { site: 'example.com', kind: 'download', decision: 'allow' } })
+  assert.equal(await gate.download(jane, url), true)
+  assert.equal(asked.length, 0, 'the agent’s own needs no question')
+
+  const call = pluginCall()
+  await gate.admit(call.caller, 'site', 'http://localhost:3000/')
+  const file = gate.download(jane, url)
+  const question = await next()
+  assert.equal(question.caller.behind, call.caller.behind)
+  // The file is on its way after the click that asked for it is done, so its question stays.
+  call.end()
+  assert.equal(question.signal.aborted, false)
+  question.answer(BROWSER_ALLOW_CONVERSATION)
+  assert.equal(await file, true)
+
+  at += 9_000
+  const next1 = gate.download(jane, url)
+  const second = await next()
+  assert.equal(second.caller.behind, call.caller.behind, 'one just after it is still taken for its')
+  second.answer(BROWSER_REFUSE)
+  assert.equal(await next1, false)
+  at += 1_500
+  assert.equal(await gate.download(jane, url), true, 'and one later is the agent’s own')
+  assert.equal(asked.length, 2)
+})
+
+test('a yes to one file a plugin’s call downloads is for no other file, and for no other call', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const one = pluginCall(), two = pluginCall()
+  const first = gate.download(one.caller, 'https://example.com/one.zip')
+  const card = await next()
+  const others = [gate.download(one.caller, 'https://example.com/other.zip'), gate.download(two.caller, 'https://example.com/one.zip')]
+  const cards = [await next(), await next()]
+  assert.deepEqual(cards.map(({ caller, question }) => [caller.behind, 'address' in question && question.address]),
+    [[one.caller.behind, 'https://example.com/other.zip'], [two.caller.behind, 'https://example.com/one.zip']])
+  card.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await first, true)
+  assert.deepEqual(cards.map(({ signal }) => signal.aborted), [false, false])
+  // An address can answer with another file the second time, so each download has its own question.
+  const again = gate.download(two.caller, 'https://example.com/one.zip')
+  const last = await next()
+  cards[1]!.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await others[1], true)
+  assert.equal(last.signal.aborted, false)
+  last.answer(BROWSER_REFUSE)
+  cards[0]!.answer(BROWSER_REFUSE)
+  assert.deepEqual([await others[0], await again], [false, false])
+  assert.equal(await gate.download(two.caller, 'https://example.com/one.zip'), false, 'refused for the site, for every call like it')
+  assert.equal(asked.length, 4)
+})
+
+test('a no to one download a plugin’s call started takes back the questions about its others from that site', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const one = pluginCall(), two = pluginCall()
+  const files = [gate.download(one.caller, 'https://example.com/one.zip'), gate.download(two.caller, 'https://example.com/two.zip')]
+  const cards = [await next(), await next()]
+  const elsewhere = gate.download(one.caller, 'https://acme.dev/three.zip')
+  const third = await next()
+  cards[0]!.answer(BROWSER_REFUSE)
+  assert.deepEqual(await Promise.all(files), [false, false])
+  assert.deepEqual([cards[1]!.signal.aborted, third.signal.aborted], [true, false])
+  third.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await elsewhere, true)
+  assert.equal(asked.length, 3)
+})
+
+test('a page cannot open question after question by starting downloads in a plugin’s call', async () => {
+  const { gate, asked, next } = rig({ turnRunning: () => true })
+  const call = pluginCall()
+  const files = Array.from({ length: 5 }, (_, at) => gate.download(call.caller, `https://example.com/${at}.zip`))
+  const cards = []
+  for (const _ of files) cards.push(await next())
+  assert.equal(await gate.download(call.caller, 'https://acme.dev/six.zip'), false, 'no more are asked about while five wait')
+  assert.equal(asked.length, 5)
+  cards[0]!.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await files[0], true)
+  const later = gate.download(call.caller, 'https://acme.dev/six.zip')
+  const card = await next()
+  card.answer(BROWSER_ALLOW_TURN)
+  assert.equal(await later, true, 'one answered makes room for one more')
+})
+
+test('a download that goes away takes the question about it along', async () => {
+  const { gate, next } = rig({ turnRunning: () => true })
+  const call = pluginCall(), gone = new AbortController()
+  const file = gate.download(call.caller, 'https://example.com/one.zip', gone.signal)
+  const card = await next()
+  gone.abort()
+  assert.equal(await file, false)
+  assert.equal(card.signal.aborted, true)
+})
+
+test('a call that is over asks nothing, whoever it was made for', async () => {
+  const { gate, asked } = rig()
+  const over = AbortSignal.abort()
+  // What is left of a plugin's call says no more which one it was, and would be asked about as the agent's own.
+  for (const caller of [jane, pluginCall().caller]) {
+    await assert.rejects(gate.admit(caller, 'site', 'https://example.com/', over), refusal(/call ended/))
+    await assert.rejects(gate.handoff(caller, 'Finish the check.', over), refusal(/call ended/))
+  }
+  assert.equal(gate.handedOff(jane), false)
+  assert.equal(asked.length, 0)
+})
+
+test('a no to one plugin’s call holds for another that was allowed the same before it', async () => {
+  const { gate, asked, next } = rig()
+  const allowed = pluginCall(), url = 'https://example.com/'
+  for (const kind of ['site', 'browser'] as const) {
+    const yes = gate.admit(allowed.caller, kind, url)
+    ;(await next()).answer(BROWSER_ALLOW_TURN)
+    await yes
+    assert.equal(gate.holdsBrowser(allowed.caller), kind === 'browser')
+    const no = gate.admit(pluginCall().caller, kind, url)
+    ;(await next()).answer(BROWSER_REFUSE)
+    await assert.rejects(no, refusal(/did not allow/))
+    await assert.rejects(gate.admit(allowed.caller, kind, url), refusal(/did not allow/))
+    assert.equal(gate.holdsBrowser(allowed.caller), false)
+  }
+  assert.equal(asked.length, 4)
+})
+
+test('the browser a plugin’s call handed over comes back when that call is over, and nobody else waits on its card', async () => {
+  const { gate, asked, next } = rig()
+  const call = pluginCall()
+  const given = gate.handoff(call.caller, 'Finish the check.')
+  const card = await next()
+  assert.equal(card.caller.behind, call.caller.behind)
+  for (const someone of [jane, pluginCall().caller]) await assert.rejects(gate.handoff(someone, 'Another reason.'), refusal(/has the browser/))
+  const again = gate.handoff(call.caller, 'Finish the check.')
+  assert.equal(asked.length, 1)
+  call.end()
+  for (const wait of [given, again]) await assert.rejects(wait, refusal(/The call ended before the person returned control/))
+  assert.deepEqual([card.signal.aborted, gate.handedOff(jane)], [true, false])
+  assert.equal(await goesThrough(asked, gate.admit(jane, 'site', 'http://localhost:3000/')), true)
+  await gate.admit(jane, 'site', 'http://localhost:3000/')
+  await assert.rejects(gate.handoff(call.caller, 'Once more.'), refusal(/whose call is over/))
+
+  // The agent's own is not joined by a plugin's call either, and stays when that call ends.
+  const own = gate.handoff(jane, 'Sign in.')
+  const mine = await next()
+  const other = pluginCall()
+  await assert.rejects(gate.handoff(other.caller, 'Finish the check.'), refusal(/has the browser/))
+  other.end()
+  assert.equal(mine.signal.aborted, false)
+  mine.answer(BROWSER_RETURNED)
+  assert.equal(await own, 'The person returned control.')
+})
+
+test('a sign-in for a plugin’s call is asked about each time, and allowed for nothing else', async () => {
+  const credentials = new CredentialBroker(join(tempDir('hd-sign-in-'), 'credentials.json'), {
+    protection: 'test', encrypt: text => Buffer.from(text).reverse(), decrypt: blob => blob.reverse().toString(),
+  })
+  const { gate, asked, next } = rig({ credentials })
+  await gate.change({ allowLocal: false })
+  await credentials.addSignIn({ site: 'localhost:3000', username: 'dev@example.com', password: 'fake password' })
+  const filled: string[] = []
+  const use = (caller: BrowserCaller) => gate.signIn(caller, { url: 'http://localhost:3000', async fill() { filled.push(caller.behind ? 'plugin' : 'agent'); return ['password'] } })
+  // The agent's own, allowed for the conversation.
+  const own = use(jane)
+  ;(await next()).answer(BROWSER_ALLOW_CONVERSATION)
+  await own
+  await use(jane)
+  assert.equal(asked.length, 1)
+  const call = pluginCall()
+  for (const nth of [2, 3]) {
+    const work = use(call.caller)
+    const question = await next()
+    assert.equal(question.question.kind, 'signIn')
+    question.answer(BROWSER_ALLOW_CONVERSATION)
+    await work
+    assert.equal(asked.length, nth, 'every sign-in is its own question, in one call too')
+  }
+  const refused = use(call.caller)
+  ;(await next()).answer(BROWSER_REFUSE)
+  await assert.rejects(refused, refusal(/did not allow this sign-in/))
+  await assert.rejects(use(pluginCall().caller), refusal(/did not allow this sign-in/))
+  assert.equal(asked.length, 4)
+  await use(jane)
+  assert.deepEqual(filled, ['agent', 'agent', 'plugin', 'plugin', 'agent'])
+})
+
+test('a plugin’s call that nobody answered in time is told so, not to come back', async () => {
+  const { gate, next } = rig({ ceilingMs: 20 })
+  const work = gate.admit(pluginCall().caller, 'site', 'https://example.com/')
+  await next()
+  await assert.rejects(work, refusal(/^Nobody answered in time whether you may use/))
+})
+
+test('the words of a question for a plugin’s call name both plugins, and offer a yes for that call alone', () => {
+  const { behind } = pluginCall().caller
+  const site = { key: 'example.com', label: 'example.com', local: false }
+  const questions: BrowserQuestion[] = [
+    { kind: 'site', site, address: 'https://example.com/a' }, { kind: 'devtools', site, address: 'https://example.com/a' },
+    { kind: 'download', site, address: 'https://example.com/a' }, { kind: 'upload', site, address: 'https://example.com/a' },
+    { kind: 'browser', address: 'https://example.com/a', method: 'Runtime.evaluate' }, { kind: 'signIn', site, username: 'dev@example.com' },
+  ]
+  for (const question of questions) {
+    const plain = browserQuestionWords('Assistant', question), words = browserQuestionWords('Assistant', question, undefined, behind)
+    assert.equal(words.reason, `Asked by Release, through Word count. ${plain.reason}`)
+    assert.deepEqual([words.summary, words.facts], [plain.summary, plain.facts])
+    assert.equal(words.options.some((option) => option.intent === 'approveAlways'), false, question.kind)
+    assert.deepEqual(words.options.map((option) => option.intent), ['approve', 'deny'], question.kind)
+  }
+  const handoff = browserQuestionWords('Assistant', { kind: 'handoff', reason: 'Finish the check.' }, undefined, behind)
+  assert.equal(handoff.reason, 'Asked by Release, through Word count. Finish the check.')
+})

@@ -614,8 +614,8 @@ test('an uninstall made while an install copies files leaves the plugin removed'
     await cp(join(FIXTURES, 'plugin-envspy'), source, { recursive: true })
     // Large enough that the copy is still going when the uninstall arrives.
     await writeFile(join(source, 'ballast.bin'), Buffer.alloc(256 * 1024 * 1024))
-    const shown = (await harness.host.inspectPlugin(source)).manifestDigest
-    const installing = harness.host.installPlugin(source, shown)
+    const { manifestDigest: shown, review } = await harness.host.inspectPlugin(source)
+    const installing = harness.host.installPlugin(source, shown, { review })
     // The running version stops before the copy starts.
     await until(() => childrenUp() === 1, 20_000)
     const removing = harness.host.uninstallPlugin('envspy')
@@ -702,7 +702,8 @@ test('installing a plugin that is running replaces its process', async () => {
   try {
     const before = await spy(harness)
     const source = join(FIXTURES, 'plugin-envspy')
-    const id = await harness.host.installPlugin(source, (await harness.host.inspectPlugin(source)).manifestDigest)
+    const { manifestDigest: shown, review } = await harness.host.inspectPlugin(source)
+    const id = await harness.host.installPlugin(source, shown, { review })
     assert.equal(id, 'envspy')
     const processes = (await harness.host.stats()).processes ?? []
     assert.equal(processes.filter((entry) => entry.plugin === 'envspy').length, 1, 'one process for it, not two')
@@ -732,13 +733,13 @@ test('an install whose manifest changed after it was shown is refused, and the r
     await cp(join(FIXTURES, 'plugin-envspy'), source, { recursive: true })
     const before = await spy(harness)
     const record = await readFile(join(harness.dir, 'plugin-consent.json'), 'utf8')
-    const shown = (await harness.host.inspectPlugin(source)).manifestDigest
+    const { manifestDigest: shown, review } = await harness.host.inspectPlugin(source)
     const path = join(source, 'harnessdesk.plugin.json')
     const manifest = JSON.parse(await readFile(path, 'utf8')) as { permissions?: Record<string, unknown> }
     manifest.permissions = { ...manifest.permissions, shell: true }
     await writeFile(path, JSON.stringify(manifest))
 
-    await assert.rejects(harness.host.installPlugin(source, shown), /changed after it was shown to you/)
+    await assert.rejects(harness.host.installPlugin(source, shown, { review }), /changed after it was shown to you/)
     assert.equal(await readFile(join(harness.dir, 'plugin-consent.json'), 'utf8'), record, 'nothing unseen is recorded')
     assert.equal((await spy(harness)).pid, before.pid, 'the installed version was never stopped')
     const installed = JSON.parse(await readFile(join(harness.dir, 'plugins', 'envspy', 'harnessdesk.plugin.json'), 'utf8')) as {
@@ -767,13 +768,14 @@ test('a consent entry that is there but unreadable stops the plugin rather than 
   }
 })
 
-/** A copy of envspy at version 2.0.0, and the digest the install dialog would show for it. */
-const envspyV2 = async (harness: Harness): Promise<{ source: string; shown: string }> => {
+/** A copy of envspy at version 2.0.0, with the digest and the review the install dialog would name. */
+const envspyV2 = async (harness: Harness): Promise<{ source: string; shown: string; review: string }> => {
   const source = await mkdtemp(join(tmpdir(), 'hd-perplugin-source-'))
   await cp(join(FIXTURES, 'plugin-envspy'), source, { recursive: true })
   const path = join(source, 'harnessdesk.plugin.json')
   await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), version: '2.0.0' }))
-  return { source, shown: (await harness.host.inspectPlugin(source)).manifestDigest }
+  const { manifestDigest: shown, review } = await harness.host.inspectPlugin(source)
+  return { source, shown, review }
 }
 
 const installedVersion = async (harness: Harness, id: string): Promise<string> =>
@@ -781,12 +783,12 @@ const installedVersion = async (harness: Harness, id: string): Promise<string> =
 
 test('an update the consent record cannot take leaves the installed copy in place', async () => {
   const harness = await start(['envspy'])
-  const { source, shown } = await envspyV2(harness)
+  const { source, shown, review } = await envspyV2(harness)
   try {
     const path = join(harness.dir, 'plugin-consent.json')
     await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), other: {} }))
 
-    await assert.rejects(harness.host.installPlugin(source, shown), /not a consent record/)
+    await assert.rejects(harness.host.installPlugin(source, shown, { review }), /not a consent record/)
     assert.equal(await installedVersion(harness, 'envspy'), '1.0.0', 'the working copy was not replaced')
   } finally {
     await rm(source, { recursive: true, force: true })
@@ -796,13 +798,13 @@ test('an update the consent record cannot take leaves the installed copy in plac
 
 test('an update whose copy fails puts the record back, and the running version comes back', async () => {
   const harness = await start(['envspy'])
-  const { source, shown } = await envspyV2(harness)
+  const { source, shown, review } = await envspyV2(harness)
   try {
     const record = await readFile(join(harness.dir, 'plugin-consent.json'), 'utf8')
     // A file where the installer stages its copy, so the copy cannot be made.
     await writeFile(join(harness.store, '.staging'), '')
 
-    await assert.rejects(harness.host.installPlugin(source, shown))
+    await assert.rejects(harness.host.installPlugin(source, shown, { review }), /\.staging/)
     assert.equal(await readFile(join(harness.dir, 'plugin-consent.json'), 'utf8'), record, 'the earlier entry is back')
     assert.equal(await installedVersion(harness, 'envspy'), '1.0.0')
     await until(() => harness.host.list('tool').some((entry) => entry.name === 'spy'))

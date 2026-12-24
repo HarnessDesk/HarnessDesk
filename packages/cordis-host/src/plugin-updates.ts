@@ -193,10 +193,17 @@ export interface InstalledForCheck {
   readonly index?: string
 }
 
-/** An npm specifier's package name, or null when it names a tarball, a folder or a git repository instead. */
+/** What npm takes for a file on this computer, though it looks like a name or a version. */
+const NPM_FILE = /^\.|\.(?:tgz|tar|tar\.gz)$/i
+
+/**
+ * An npm specifier's package name, or null when it names a tarball, a folder,
+ * a git repository or another package instead: `word-count` followed by
+ * `@npm:other` or by a tarball's name does not install `word-count`.
+ */
 export const npmPackageName = (specifier: string): string | null => {
-  const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@[^\s/]*)?$/.exec(specifier.trim())
-  return match ? match[1]! : null
+  const match = /^((?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*)(?:@([^\s/\\:]*))?$/.exec(specifier.trim())
+  return match && !NPM_FILE.test(match[1]!) && !NPM_FILE.test(match[2] ?? '') ? match[1]! : null
 }
 
 /** Asks the registry for a package's latest version, without credentials beyond what npm itself is set up with. */

@@ -249,7 +249,9 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       await fixture.setPluginEnabled(pluginId, enabled)
       return undefined
     }
-    if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/uninstall') return undefined
+    if (method === 'plugin/install' || method === 'plugin/configure') return undefined
+    if (method === 'plugin/uninstall') return {}
+    if (method === 'plugin/data/read') return { kept: true }
     if (method === 'plugin/project/read') return fixture.getSnapshot().projectPlugins
     if (method === 'flow/catalog') return fixture.flowCatalog(query.root)
     if (method === 'evidence/checks') return fixture.projectChecks(query.project)

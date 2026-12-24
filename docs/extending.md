@@ -81,6 +81,7 @@ never runs half-wired.
 | `ctx.editor` | The file the person is looking at — show it, mark it, edit it |
 | `ctx.team` | The shared board and messages between conversations |
 | `ctx.consent` | A [proposed API](#proposed-apis): ask the person before a step that waits for them, and spend the answer once — see [steps that wait for a person](#steps-that-wait-for-a-person) |
+| `ctx.plugins` | A tool of another plugin, used with that plugin's own reach. A proposed API: name `plugins` in `proposedApi`; it also needs the tool named under `permissions.calls`. See [using another plugin's tools](#using-another-plugins-tools) |
 | `ctx.agents` | One read-only question to another agent, answered once (`agents.invoke`); the host decides whether the calling conversation may ask, whom and how often |
 | `ctx.forge` | Signing and transcript publication (`forge.publish`); host-executed push, PR, review, comment and review-thread writes (`forge.write`): “Push branches and open, update and merge pull requests through HarnessDesk, as you, recorded in the project's Git record.” |
 | `ctx.ios` | The iOS Simulator, via `simctl` |
@@ -115,6 +116,7 @@ permissions: {
   app: false,        // a screen of its own; see below
   appCommands: [],   // the commands that screen may ask you to run
   storage: false,    // data of its own, outside the project
+  calls: [],         // tools of other plugins it may use: 'word-count/count_words'
 }
 ```
 
@@ -123,10 +125,10 @@ permissions: {
 granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
 
-A request a job makes ends when the job is stopped, whether it is still waiting
-for the answer or part of the way through it, and the call rejects. One it makes
-after that is sent as usual, so a stopped job can still cancel what it started
-elsewhere in the time it has to finish.
+A request a job makes ends when the job is stopped or returns, whether it is
+still waiting for the answer or part of the way through it, and the call
+rejects. One it makes after that is sent as usual, so a stopped job can still
+cancel what it started elsewhere in the time it has to finish.
 
 #### Bytes over the network
 
@@ -159,8 +161,8 @@ needs a few names them instead:
 {
   "id": "acme-render",
   "engines": { "harnessdesk": "^1.9" },
-  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] } },
-  "proposedApi": ["programs"]
+  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] }, "storage": true },
+  "proposedApi": ["programs", "jobs"]
 }
 ```
 
@@ -185,7 +187,8 @@ other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
 - `ctx.servers` runs a command line, so it needs `shell: true`.
 
 `ctx.programs`, a [proposed API](#proposed-apis), runs a program the way long
-work needs it:
+work needs it. With the manifest above, a [job](#jobs-and-artifacts) keeps a
+picture it made in its own folder:
 
 ```ts
 async run(input, job) {
@@ -202,8 +205,10 @@ async run(input, job) {
 
 - `env` adds to the environment a `ctx.shell` program gets: up to 64
   variables and 32 KB in all.
-- `cwd` is a folder in the checkout, as it is for `ctx.shell.run`, or one in
-  the running job's own folder, which needs `storage`.
+- `cwd` is the running job's own folder or one in it, which needs `storage`, or
+  a folder in the checkout, as it is for `ctx.shell.run`, which needs
+  `workspace.read`. A program that names none runs in the open checkout, so it
+  needs `workspace.read` as well.
 - `onOutput(text, stream)` gets what the program writes while it runs, and
   `stream` is `stdout` or `stderr`. A piece is text, not a line: keep the end of
   one that stops half way. Each stream comes in order; the two are not timed
@@ -294,7 +299,9 @@ the host puts the credential is replaced, a query parameter it set there is refu
 JSON, an address or HTML does it, or in base64), the plugin sees `[secret]` in its
 place. For that the host has to be able to read the answer: it chooses which
 compression to accept itself, and refuses an answer in an encoding it cannot
-undo. An echo changed in any other way, such as one inside a compressed file, is
+undo. A signed request with a `Range` header is refused before it is sent: half
+a credential does not read as one, so ask for the whole answer and take the part
+you need. An echo changed in any other way, such as one inside a compressed file, is
 not recognised, so what keeps a credential safe is the hosts it may be sent to.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
@@ -669,9 +676,10 @@ it was when it was given: where it was installed from, the action exactly as
 it was declared, the tools that claim it, and the plugin's version — for a
 plugin installed from npm, also the version npm installed and the package's
 integrity. Change any of those and the plugin is asked again until the person
-chooses the row anew. A plugin loaded from a local folder is known by its
-manifest's `version`: editing its code keeps its choices until that version
-changes, so bump it when a change should be asked about again.
+chooses the row anew. A plugin loaded from a local folder is known by that
+folder's path as it was given and its manifest's `version`: editing its code,
+or leading a link at that path to another folder, keeps its choices until that
+version changes, so bump it when a change should be asked about again.
 
 **What the person sees.** An Ask is a card in the conversation that made the
 call, and in the desk's list of what needs the person. It is titled "Approve
@@ -752,6 +760,101 @@ shows the outcome in the tool's result.
 row is asked about until the person chooses it again. Choosing a row keeps the
 damaged file beside a new one; a Lead's proposal is refused meanwhile, so it
 never puts the person's rows aside.
+
+### Using another plugin's tools
+
+A plugin can use a tool that another plugin offers, instead of asking for the
+access that tool needs or keeping a copy of its code. Both plugins say so in
+their manifests. The one that has the tool lists it under `offers`:
+
+```json
+{ "id": "word-count", "permissions": { "workspace": { "read": true } }, "offers": ["count_words"] }
+```
+
+The one that uses it names the plugin and the tool under `permissions.calls`,
+and names the `plugins` [proposed API](#proposed-apis):
+
+```json
+{ "id": "acme-release", "permissions": { "calls": ["word-count/count_words"] }, "proposedApi": ["plugins"] }
+```
+
+```ts
+const { on } = await ctx.plugins.status('word-count')     // { installed, on }
+const answer = await ctx.plugins.call('word-count', 'count_words', { path: 'README.md' })
+if (answer.ok) use(answer.content)                        // else answer.error says why not
+```
+
+A call never throws: a refusal, a failure and a plugin that is not there all
+come back as `{ ok: false, error }`, so write the tool to do without. Only tools
+can be called, up to 32 of them by name, and a plugin can offer up to 64. A tool
+nobody lists under `offers` stays the agents' alone. One tool call has at most 4
+calls to other plugins open at a time and makes at most 100. Every call the desk
+is asked for counts, one it refuses too. A call to a tool the manifest does not
+name, or with arguments that are not JSON or are too large, is refused before the
+desk is asked.
+
+**Who agrees.** The author of the called plugin does, with `offers`. The person
+does, when they install the calling plugin: its review has a line for each tool
+with what that tool's plugin can reach, such as "Use count_words from Word count,
+which can read files in the open project". If the called plugin is installed
+later, its own review says who will use it. And the person is asked again at
+[each step that waits](#steps-that-wait-for-a-person), every time: the card says
+"Asked by Release, through Word count", it has no "From now on", and a project
+set to **Act** for that step still asks, because that answer was given for the
+other plugin. **Off** and **Observe** hold as they are. Wherever two plugins are
+named, one whose name does not read as its id is shown with the id.
+
+The same goes for every question the called tool leads to: using a site, a
+sign-in, a download, developer access, an app on this computer, handing the
+browser over, a push, or a merge that no Flow guards. Each names both plugins and
+is asked even when the agent was allowed the same thing for the turn, for the
+conversation or for good. A yes is for that one call, or for the one file a
+download's question names, and there is no lasting answer to choose. A no given
+earlier holds for as long as it holds for the agent, whether it was said to the
+agent or to another call like this one, and it also ends what a call was allowed
+before it. A question still open when the call ends is withdrawn with it, and a
+browser that was handed over comes back. A hook that runs before the called tool
+is part of the call. One that runs after it is asked about under both names too,
+on its own.
+
+**What the called tool can reach** is what its own plugin was granted, and none
+of it passes to the caller. It runs in the caller's conversation and project,
+which a caller cannot choose, and goes the way an agent's call goes: the
+conversation's ceiling, the project's pins, every hook, Stop and the tool's own
+time limit. The calling tool's time limit waits while the called one runs, and
+not for a call that is refused. The call ends when the calling tool answers,
+fails, runs out of time or is stopped, whether or not that tool waited for it.
+From then on the desk does nothing more for the called tool on its behalf: no
+browser, computer, simulator, publishing or step. What it had already done stays
+done.
+
+**What each side sees.** The caller sees the answer, up to 1 MB, and for a plugin
+it names, whether that is installed and on. The called tool sees its arguments,
+the conversation and project as for any call, and which plugin called it:
+`ctx.plugins.caller()` answers `{ plugin: 'acme-release' }` there, and null for an
+agent's call. A called plugin that wants to know names `plugins` in `proposedApi`
+too. The desk's record keeps who called what and how it ended (`answered`,
+`failed`, `refused` or `stopped`), and not the arguments or the answer.
+
+**What is refused:**
+- A call outside one of the plugin's own tool calls. A job, a command, a hook, a
+  panel, its own page and work a tool left running have no conversation to call
+  for. Have a tool make the call and hand the answer on. The refusal is in the
+  plugin's own log, not in the desk's record.
+- A third plugin. A tool that runs for another plugin cannot call one itself.
+- A copy of the called plugin the person was not shown. The yes is for the plugin
+  from where it came from then, a folder by its real path, with the manifest it
+  had then. Installing or updating the called plugin shows who uses it, and
+  agreeing to that review is a yes for the new copy too; when it asks for more, or
+  a step of it no longer waits, the review says so. A copy from elsewhere with the same id is refused,
+  and so is an earlier one a rollback brings back, unless it was agreed to for
+  this caller. Installing the caller again shows the copy that is here now and asks
+  about that. A built-in plugin has no copy to compare: it changes with the app.
+- An install whose review is out of date. If another plugin the review is about
+  changed after it was shown, nothing is installed and it has to be read again.
+- A plugin that is off, missing or not running, and a tool it does not offer.
+
+A built-in plugin is held to the same rules, and calls only other built-ins.
 
 ### Context and composer chips
 
@@ -1332,10 +1435,10 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | --- | --- |
 | `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
 | `job.log(line)` | A line in the job's log |
-| `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
+| `job.signal` | Aborts when someone presses Stop or the desk shuts down; your own waits should listen for it. A program the job runs through `ctx.shell` or `ctx.programs`, with everything it started, and a request still under way end then, and also when `run` returns, so wait for what you still need. After either, a program you ask for is not started: it answers `exitCode: -1` |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
 | `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
-| `job.artifacts.put(spec)` | Keeps a file this job made (below) |
+| `job.artifacts.put(spec)` | Keeps a file this job made (below). In an installed plugin, a job with a file still being put when `run` ends reads as running until it is kept |
 
 A job runs where your tool calls run — in its own process for an installed
 plugin — under your manifest's grants, as whoever started it. It outlives the
@@ -1502,7 +1605,10 @@ await ctx.store.delete('run:12')
   and then set the same key do not wait for each other, and the last one wins.
 - It is a file in the desk's data folder, in plain text. Do not keep a
   credential there: that is what [secrets](#secrets) are for.
-- Uninstalling the plugin removes it. Turning it off or updating it does not.
+- Uninstalling the plugin removes it, for every project, and the question about
+  uninstalling says so. If the plugin first saved something after that question
+  was put, the uninstall is refused and has to be asked for again. Turning the
+  plugin off or updating it removes nothing.
 
 **`files`** adds bytes and folders to `ctx.fs`, and `ctx.files`:
 
@@ -1692,13 +1798,17 @@ publish.onclick = async () => {
   saying that the plugin does not say whether it can be undone.
 - `run` resolves to `true` when the command ran and `false` when it did not:
   the person said no, or the question closed. It rejects, with the reason,
-  when it could not be asked or when the command failed.
+  when it could not be asked, when the command failed, or when the page is
+  closed first, since a command already allowed runs on.
 - Call it from a click or a key. The desk asks only within five seconds of a
   press in the page, once for each press, and one question at a time. It sees
   the press itself, so a click the page makes up does not count.
 - The answer is for that one time. A step the person set to act without asking
   still asks when a page starts it, and a step they turned off in the open
   project is refused.
+- It runs in the folder that was open when the desk asked, for as long as it
+  runs. Opening another folder first, another worktree of the project included,
+  closes the question.
 - The command runs as the person's own, in no conversation, and the desk's
   record keeps the answer with the command and its argument. Install shows the
   grant as **Ask you, from its own screen, to run /publish**.
@@ -2141,7 +2251,7 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers thirteen: `app`, the plugin's side of its own screen
+This version offers fourteen: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
@@ -2155,8 +2265,9 @@ the host signs with the secrets the plugin declares ([Secrets](#secrets));
 ([running programs](#running-programs));
 `config`, its settings for the project a call runs in
 ([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
-it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders
-it writes ([data and files](#data-and-files)).
+it ships ([Contributing Flows](#contributing-flows)); `store` and `files`, the data it keeps and the bytes and folders
+it writes ([data and files](#data-and-files)); and `plugins`, the tools other
+plugins offer it ([using another plugin's tools](#using-another-plugins-tools)).
 
 ### Installation and development
 
@@ -2196,6 +2307,12 @@ compares with the manifest you agreed to; an installed copy whose manifest is
 no longer that one gets every grant listed instead. A version made for a
 newer major plugin API links to that step's upgrade guide in
 `docs/plugin-api/upgrades/`. **Update from source** shows the same dialog.
+A package with the same id from another place takes over what the installed one
+saved and the secrets stored for it, so the dialog names both places first and
+says so. A folder reached through a link that leads somewhere else than it did
+at the install is another place too. If another copy of the plugin was installed
+after the dialog was shown, or the link was led somewhere else, nothing is
+installed until it is read again.
 What is installed is the package the dialog showed, held to its package
 digest. For git, the install fetches the reviewed commit by SHA, even when
 its tag moves. If npm's `latest` now serves different bytes, install
@@ -2481,7 +2598,7 @@ privileged path:
 | Plugin | Engine | What it adds |
 | --- | --- | --- |
 | git | `ctx.shell`, `ctx.forge` | status, diff, log; branch context; the "Uncommitted changes" and "GitHub issue or PR" context chips; `git_push`, the PR/comment writes and `pr_thread_settle` through the host's pinned gateway, signed for the conversation's seat and recorded in it; `pr_view`, `pr_checks` and `issue_view` read through `gh`; `pr_threads` reads a PR's review threads through the host |
-| files | `ctx.fs` | read and list within the workspace (read-only &mdash; see [the editor-plane decision](decisions.md#writing-a-file-belongs-to-the-editor-plane)) |
+| files | `ctx.fs` | read and list within the workspace (read-only &mdash; see [the editor-plane decision](decisions.md#writing-a-file-belongs-to-the-editor-plane)); it [offers](#using-another-plugins-tools) `read_file` and `list_directory` to other plugins |
 | search | `ctx.shell` | content and filename search, through ripgrep (`rg`) in the workspace |
 | task list | — | `todo_write` / `todo_read` for an agent whose runtime has no plan tool of its own; the sidebar's Tasks panel is the app's and is read from the conversation, not from here |
 | team | `ctx.team` | shared task board tools and cross-conversation messaging; the "Team board" context chip |
@@ -2620,6 +2737,10 @@ runtime can confine it). From there the test plays everyone the plugin talks to:
   asks for. `kit.secret(id, name, null)` takes one away again.
 - **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
   order. An ask the recording does not have is refused.
+- **Other plugins.** A plugin that [uses another's tools](#using-another-plugins-tools)
+  is loaded beside it: `kit.load` both, in either order. A stand-in will do, with
+  the same id and `offers` and tools that answer what the test needs. The question
+  a step puts has the caller in `kit.consent.asked[0].callingPlugin`.
 
 What the manifest does not grant is refused at the gate exactly as in the app,
 and the refusal is the tool's answer:
@@ -2673,7 +2794,8 @@ assert.equal(await page.press(() => page.app.run('publish', 'launch cut')), true
 
 `page.desk({ scheme: 'dark' })` and `page.desk({ online: false })` change what the
 page hears through `onDesk`, `page.get(address)` loads a file of the page's folder
-as the page would, and `page.closed` says why the desk closed it, if it did. What
+as the page would, and `page.closed` says why the desk closed it, if it did. After
+`page.close()`, whatever `page.app` still waits for rejects. What
 only a browser shows, such as the layout, needs the app.
 
 `agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays

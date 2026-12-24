@@ -26,7 +26,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { ArtifactStore } from './artifact-store.js'
-import { invocationScope, liveInvocationScope } from './forge-invocation.js'
+import { invocationScope, liveCommandFolder, liveInvocationScope } from './forge-invocation.js'
 import type { JobBoard } from './job-board.js'
 import { PermissionDenied, pathWithin } from './permissions.js'
 import { defineProposal } from './proposals.js'
@@ -188,6 +188,8 @@ export interface JobRunRequest {
  * first.
  */
 export const JOB_PROJECT_MOVED = 'The project this job was started in is no longer the one it would run in. Open it again and start the job there.'
+/** The same for a command's job, started while no project was open. */
+export const JOB_PROJECT_OPENED = 'This job was started with no project open, and one is open now. Start it again to run it there.'
 
 /**
  * Refuses a run whose admitted checkout is not the one the job was started
@@ -196,6 +198,28 @@ export const JOB_PROJECT_MOVED = 'The project this job was started in is no long
 export const sameJobProject = (started: ScopeQuery, admitted: ScopeQuery): void => {
   if (started.workspaceRoot === undefined) return
   if (admitted.workspaceRoot === undefined || resolve(admitted.workspaceRoot) !== resolve(started.workspaceRoot)) throw new Error(JOB_PROJECT_MOVED)
+}
+
+/**
+ * The scope of a job a command starts. A command keeps the folder it started in, and what it starts keeps it too: the
+ * scope names that folder and is held to it, where the project alone would not tell two worktrees of one repository
+ * apart. With another folder open by then, there is no job. A command that ran with no folder open is held to that: its
+ * scope names none, and still says it is held. In a conversation the job is the conversation's, as ever.
+ */
+export const commandJobScope = (scope: ScopeQuery, folder: string | null, open: string | null): ScopeQuery => {
+  if (scope.sessionId !== undefined) return scope
+  assertCommandFolder(folder, open)
+  const { workspaceRoot: _none, ...rest } = scope
+  return { ...rest, ...(folder === null ? {} : { workspaceRoot: folder }), enterCheckout: true }
+}
+
+/** Whether a job is held to the folder its command ran in, or to there having been none (`commandJobScope`). */
+export const keepsFolder = (request: Pick<JobRunRequest, 'scope' | 'startedBy'>): boolean =>
+  request.startedBy === 'person' && request.scope.enterCheckout === true && request.scope.sessionId === undefined
+
+/** Refuses a command's job when the folder open now is not the one its command ran in. */
+export const assertCommandFolder = (folder: string | null, open: string | null): void => {
+  if (folder !== open) throw new Error(folder === null ? JOB_PROJECT_OPENED : JOB_PROJECT_MOVED)
 }
 
 /** The manifest id an instance id belongs to: `acme.render#3` is `acme.render`. */
@@ -361,7 +385,8 @@ export class PluginWorkHost implements PluginWork {
     const real = await realpath(target).catch(() => {
       throw new Error(`No file at ${path}.`)
     })
-    const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+    // Without waiting: a pipe opened to be read holds the open until something writes to it.
+    const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch((error: NodeJS.ErrnoException) => {
       throw error.code === 'ELOOP' || error.code === 'EMLINK' ? changedUnderfoot(path) : new Error(`No file at ${path}.`)
     })
     try {
@@ -530,13 +555,14 @@ export class JobWiring {
       if (this.kinds.get(key) !== defined || (request.registrationId !== undefined && request.registrationId !== defined.id)) {
         throw new Error(`The job "${request.kind}" registration changed before it could run.`)
       }
-      let over = false
-      const folder = { path: request.workDir, owner: defined.owner, running: () => !over }
-      return currentJob.run(running, () => inJobSignal(signal, () => inJobFolder(folder, async () => {
+      // What the job started and did not wait for ends with it, whether it was stopped or came to its own end.
+      const over = new AbortController()
+      const folder = { path: request.workDir, owner: defined.owner, running: () => !over.signal.aborted }
+      return currentJob.run(running, () => inJobSignal(AbortSignal.any([signal, over.signal]), () => inJobFolder(folder, async () => {
         try {
           return await defined.spec.run(input, handleFor(reads))
         } finally {
-          over = true
+          over.abort()
         }
       })))
     })
@@ -829,7 +855,12 @@ export class JobsService implements JobsApi {
       host.startJob(ref, { kind, input, ...(scope ? { scope } : {}), startedBy })
     // A call's own scope first; inside this plugin's running job, whose call has ended, the job's;
     // outside both (its page's call, its own background work), the open project and no conversation.
-    const scope = liveInvocationScope(String(this.owner.instanceId)) ?? (running?.plugin === ref.id ? running.scope : undefined)
+    const owner = String(this.owner.instanceId)
+    const own = liveInvocationScope(owner), folder = liveCommandFolder(owner)
+    let scope = own ?? (running?.plugin === ref.id ? running.scope : undefined)
+    if (own && folder !== undefined) {
+      try { scope = commandJobScope(own, folder, this.runtime.openFolder) } catch (error) { return Promise.reject(error) }
+    }
     return scope ? started(scope) : this.wiring.openProject().then(started)
   }
 

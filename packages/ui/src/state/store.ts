@@ -1053,6 +1053,11 @@ export class AppStore {
     return this.transport.request('plugin/secrets/list', { pluginId })
   }
 
+  /** Whether uninstalling a plugin deletes data it saved with the desk, in any project; null when the host cannot tell. */
+  async pluginDataKept(pluginId: string): Promise<boolean | null> {
+    return (await this.transport.request('plugin/data/read', { pluginId })).kept
+  }
+
   /** Stores one secret for a plugin. The value goes to the host and the answer carries none. */
   setPluginSecret(input: PluginSecretWrite) {
     return this.transport.request('plugin/secrets/set', input)
@@ -13161,14 +13166,18 @@ export class AppStore {
     return (await this.transport.request('plugin/log', { pluginId })).lines
   }
 
-  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
-  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean } = {}): Promise<void> {
+  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. `expectNoData`: the question named no saved data. */
+  async uninstallPlugin(pluginId: string, options: { readonly keepSecrets?: boolean; readonly expectNoData?: boolean } = {}): Promise<void> {
     try {
-      await this.transport.request('plugin/uninstall', { pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}) })
+      const done = await this.transport.request('plugin/uninstall', {
+        pluginId, ...(options.keepSecrets ? { keepSecrets: true } : {}), ...(options.expectNoData ? { expectNoData: true } : {}),
+      })
       await this.loadPlugins()
       // Hiding an app is a choice about this copy: one installed again starts shown.
       if (this.#snapshot.hiddenApps.includes(pluginId)) await this.setAppHidden(pluginId, false)
-      this.resultNotice('info', 'Plugin uninstalled.')
+      // An older host answers null.
+      if (done?.dataLeft) this.resultNotice('warning', `Plugin uninstalled, but the data it saved could not be deleted and is still there: ${done.dataLeft}`)
+      else this.resultNotice('info', 'Plugin uninstalled.')
     } catch (error) {
       this.resultNotice('error', describe(error))
     }

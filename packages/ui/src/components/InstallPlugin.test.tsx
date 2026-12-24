@@ -64,7 +64,7 @@ it('updating from source reads the new manifest first and installs only what was
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box), close = vi.fn(), notice = vi.fn()
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
-    ? { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files', 'Run commands'], alreadyInstalled: true, manifestDigest: 'b'.repeat(64) }
+    ? { id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files', 'Run commands'], alreadyInstalled: true, manifestDigest: 'b'.repeat(64), review: 'the-one-shown' }
     : undefined)
   const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice } as unknown as AppStore
   try {
@@ -76,7 +76,7 @@ it('updating from source reads the new manifest first and installs only what was
     expect(dialog.textContent).toContain('Run commands')
     const footer = dialog.querySelector('[data-slot="dialog-footer"]')!
     await act(async () => [...footer.querySelectorAll('button')].find(button => button.textContent === 'Install and enable')!.click())
-    expect(request).toHaveBeenLastCalledWith('plugin/install', { specifier: '/work/plugins/sample', manifestDigest: 'b'.repeat(64) })
+    expect(request).toHaveBeenLastCalledWith('plugin/install', { specifier: '/work/plugins/sample', manifestDigest: 'b'.repeat(64), review: 'the-one-shown' })
     expect(notice).toHaveBeenCalledWith('info', 'Sample plugin updated from /work/plugins/sample.')
     expect(close).toHaveBeenCalledOnce()
   } finally { await act(async () => root.unmount()); box.remove() }
@@ -176,6 +176,42 @@ it('an update that changes no grant says so, rather than showing the manifest ag
     expect(dialog.textContent).not.toContain('Read files in the open project')
     expect(dialog.querySelector('[data-update-area]')).toBeNull()
   } finally { await act(async () => root.unmount()); box.remove() }
+})
+
+it('a package from another place than the installed one names both and what it can reach of the old one, above what changes', async () => {
+  const from = { kind: 'npm', specifier: '@acme/word-count@0.3.1', version: '0.3.1' }
+  const update = { from: { version: '0.3.1' }, changes: [{ area: 'permission', change: 'added', line: 'Reach api.example.com' }] }
+  const show = async (answer: Record<string, unknown>) => {
+    const box = document.createElement('div'); document.body.append(box)
+    const root = createRoot(box)
+    const request = vi.fn(async (method: string) => method === 'plugin/inspect'
+      ? { id: 'word-count', name: 'Word count', version: '0.3.2', permissions: ['Read files in the open project'], alreadyInstalled: true, manifestDigest: 'f'.repeat(64), source: { kind: 'local', path: '/work/word-count' }, ...answer }
+      : undefined)
+    const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn() } as unknown as AppStore
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="/work/word-count" onClose={vi.fn()} /></StoreProvider>))
+    const text = document.querySelector('[role="dialog"]')!.textContent!
+    await act(async () => root.unmount()); box.remove()
+    return text
+  }
+  const said = 'The installed plugin came from the npm package @acme/word-count@0.3.1. This one comes from the folder /work/word-count, and can read the data that one saved and use the secrets stored for it.'
+
+  const changed = await show({ update, replaces: { source: from } })
+  expect(changed).toContain(said)
+  expect(changed.indexOf(said)).toBeLessThan(changed.indexOf('Reach api.example.com'))
+
+  // With no change of grants, it is never said as if nothing had changed.
+  const same = await show({ update: { from: { version: '0.3.1' }, changes: [] }, replaces: { source: from } })
+  expect(same).toContain(said)
+  expect(same).not.toContain('nothing new')
+  expect(same).toContain('It asks for the same as the installed one.')
+
+  // The whole list, shown when the installed copy is not the one agreed to, says it first too.
+  const whole = await show({ replaces: { source: { kind: 'git', url: 'https://example.com/acme/plugins.git', ref: 'v1.0.0', commit: 'a'.repeat(40), directory: 'word-count' } } })
+  expect(whole).toContain('The installed plugin came from https://example.com/acme/plugins.git, folder word-count. This one comes from the folder /work/word-count, and can read')
+  expect(whole.indexOf('The installed plugin came from')).toBeLessThan(whole.indexOf('This plugin will be able to'))
+
+  expect(await show({ update, replaces: {} })).toContain('The desk has no record of where the installed plugin came from. This one comes from the folder /work/word-count, and can read')
+  expect(await show({ update })).not.toContain('came from')
 })
 
 it('a plugin that uses proposed APIs says so in its review, offers the switch, and an install that does not start says why (#2767)', async () => {

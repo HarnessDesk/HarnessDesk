@@ -18,6 +18,7 @@ import {
   type ToolResult,
 } from '@harnessdesk/protocol'
 
+import { callingPlugin, type PluginCaller } from './calling-plugin.js'
 import { defineProposal, type ProposalScope } from './proposals.js'
 
 /**
@@ -45,8 +46,14 @@ export interface ConsentQuestion {
   /** The plugin's id. */
   readonly plugin: string
   readonly pluginName: string
-  /** The plugin providing the tool when a hook asked for this decision. */
+  /** The plugin providing the tool when a hook asked for this decision, and its name. */
   readonly toolPlugin?: string
+  readonly toolPluginName?: string
+  /**
+   * The plugin whose call this step is part of, when another plugin called the tool (`ctx.plugins.call`). The person is
+   * asked every time and told both names: a lasting yes was given to the plugin that owns the step, not to its caller.
+   */
+  readonly callingPlugin?: PluginCaller
   /** A matching pre-tool hook requires an explicit answer for this call. */
   readonly hookAsk?: true
   /** Access limits that also require approval of this call. */
@@ -119,8 +126,18 @@ export const consentPort = (): ConsentPort | null => state.port
 
 const NO_ONE_TO_ASK = 'Refused: this step waits for a person, and nothing here can ask one.'
 
+/**
+ * The question with the plugin that called for it, when one did. A step asked about for one caller is not the same step
+ * asked about for another, or for the agent, so its digest says which: a retry takes over a card only of its own caller.
+ */
+export const askedByPlugin = (question: ConsentQuestion): ConsentQuestion => {
+  const caller = callingPlugin()
+  return caller ? { ...question, callingPlugin: caller, digest: JSON.stringify([question.digest, 'plugin', caller.id]) } : question
+}
+
 /** The port's answer, or no. A port that fails is a no, never a yes. */
-export const decideConsent = async (question: ConsentQuestion): Promise<ConsentAnswer> => {
+export const decideConsent = async (asked: ConsentQuestion): Promise<ConsentAnswer> => {
+  const question = askedByPlugin(asked)
   const port = state.port
   if (!port) return { answer: 'no', mode: 'ask', reason: NO_ONE_TO_ASK }
   try {
@@ -410,12 +427,29 @@ interface ConsentCall {
   readonly known: () => ConsentOwner | undefined
   readonly signal?: AbortSignal
   readonly waiting?: (open: boolean) => void
+  /** Set once the tool has answered: work it left running is no longer this call's. */
+  over?: boolean
 }
 const consentCall = new AsyncLocalStorage<ConsentCall | undefined>()
-export const withConsentCall = <T>(owner: string, scope: ScopeQuery, known: () => ConsentOwner | undefined, run: () => T): T => {
+export const withConsentCall = async <T>(owner: string, scope: ScopeQuery, known: () => ConsentOwner | undefined, run: () => T | Promise<T>): Promise<T> => {
   const signal = toolCallSignal(), waiting = toolCallWaiting()
   const call: ConsentCall = { owner, scope, known, ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }
-  return consentCall.run(call, run)
+  try {
+    return await consentCall.run(call, run)
+  } finally {
+    call.over = true
+  }
+}
+
+/**
+ * The tool call of `owner`'s now running in this process, while it runs: what a call to another plugin is made in.
+ * `call` is the same object for one tool call, however often it is asked for.
+ */
+export const runningToolCall = (owner: string): { readonly call: object; readonly scope: ScopeQuery } & ToolCallLife | null => {
+  const call = consentCall.getStore()
+  return call && call.owner === owner && !call.over && !call.signal?.aborted && call.known() !== undefined
+    ? { call, scope: call.scope, ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}) }
+    : null
 }
 
 /**

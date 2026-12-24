@@ -34,6 +34,7 @@ import {
   type PluginSecretDeclaration,
   type PluginSource,
   type PluginState,
+  type PluginUninstalled,
   type PluginUpdateReview,
   type ScopeQuery,
   type WorkspaceAdmission,
@@ -75,11 +76,12 @@ import { IosService } from './ios.js'
 import type { IosCapability } from './ios-types.js'
 import { AndroidService } from './android.js'
 import './flows.js'
-import { attachJobWiring, JobWiring, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
+import { attachJobWiring, JobWiring, keepsFolder, sameJobProject, type JobRunRequest, type PluginWork } from './jobs.js'
 // Defines the `config` proposal, so every process that runs a plugin offers it.
 import './config.js'
 import { requirementsRefusal } from './requirements.js'
 import { attachNotes, type PluginNotes } from './notify.js'
+import { attachPluginCalls, type PluginCallEngine } from './plugin-calls.js'
 // Defines the `runRecord` proposal wherever a kernel runs, as importing `consent.js` and `jobs.js` defines theirs.
 import './run-record.js'
 // And the `store` and `files` proposals.
@@ -161,6 +163,8 @@ export interface PluginManifest {
   readonly proposedApi?: readonly string[]
   /** What it needs of the computer: checked at install and at every start (`requirements.ts`). */
   readonly requires?: PluginRequirements
+  /** Its own tools other plugins may use (`plugin-calls.ts`). */
+  readonly offers?: readonly string[]
 }
 
 /** A plugin's own screen: paths inside its folder, checked by `parseManifest`. */
@@ -214,6 +218,8 @@ interface Loaded {
   provides: string[]
   /** The manifest's actions as the host read them; empty when it declares none, or none the host could read. */
   readonly actions: readonly PluginAction[]
+  /** Its tools other plugins may use, by the manifest. */
+  readonly offers: readonly string[]
   /** The host's platform refusal, set before any of the plugin's code runs. */
   readonly unavailableReason?: string
   /** Why the kernel did not start it, listed as its failure; set at each start. */
@@ -244,6 +250,7 @@ export const mergePermissions = (
   app: requested?.app ?? false,
   ...(requested?.appCommands?.length ? { appCommands: requested.appCommands } : {}),
   ...(requested?.storage === true ? { storage: true } : {}),
+  ...(requested?.calls?.length ? { calls: requested.calls } : {}),
 })
 
 export class ExtensionKernel implements CapabilityRegistry {
@@ -377,6 +384,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     attachJobWiring(runtime, this.#jobs)
     // Notes on the person's phone: the host's sender behind `setPluginNotes`, which the `notify` proposal reaches.
     attachNotes(runtime, this.#notes)
+    // Tools of other plugins: the host's side behind `setPluginCalls`, which the `plugins` proposal reaches.
+    attachPluginCalls(runtime, this.#calls)
     this.#jobs.openProject = async () => {
       const { workspaceRoot } = (await this.#shellScope({})).scope
       return workspaceRoot === undefined ? undefined : { workspaceRoot }
@@ -446,6 +455,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       injects: normaliseInject(definition.plugin),
       provides: normaliseProvide(definition.plugin),
       actions: this.#readActions(manifest),
+      offers: manifest.offers ?? [],
       ...(unavailableReason !== undefined ? { unavailableReason } : {}),
     }
     this.#plugins.set(manifest.id, entry)
@@ -708,6 +718,11 @@ export class ExtensionKernel implements CapabilityRegistry {
   /** What a plugin's `ctx.notify` becomes. Until it is set, `ctx.notify` refuses. */
   setPluginNotes(notes: PluginNotes | null): void { this.#notes.notes = notes }
 
+  readonly #calls: { engine: PluginCallEngine | null } = { engine: null }
+
+  /** What a plugin's `ctx.plugins` asks. Until it is set, `ctx.plugins.call` refuses. */
+  setPluginCalls(engine: PluginCallEngine | null): void { this.#calls.engine = engine }
+
   /** True when a plugin loaded here defines the kind: the host asks before it runs a job here. */
   definesJob(plugin: string, kind: string): boolean {
     return this.#jobs.kinds.has(JobWiring.key(plugin, kind))
@@ -719,11 +734,15 @@ export class ExtensionKernel implements CapabilityRegistry {
    * the person or the agent that started it, and only until its signal.
    */
   async runJob(request: JobRunRequest, signal: AbortSignal): Promise<unknown> {
-    const admission = await this.#shellScope(request.scope)
+    // A command's job keeps the folder the host recorded for it, which whoever asked for the run has just compared.
+    const folder = keepsFolder(request) ? request.scope.workspaceRoot ?? null : undefined
+    const admission = folder === undefined ? await this.#shellScope(request.scope) : { scope: request.scope, enterCheckout: true }
     sameJobProject(request.scope, admission.scope)
     const actor = request.startedBy === 'agent' ? 'agent' : request.startedBy === 'person' ? 'human' : 'plugin'
-    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) =>
-      this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined))), admission.enterCheckout))
+    return this.#jobs.run({ ...request, scope: admission.scope }, signal, async (root, body) => {
+      const run = () => inShellWorkspace(root, () => asActor(actor, () => body(this.#runtime.workspace.root ?? undefined)))
+      return folder === undefined ? this.#runtime.withContextWorkspace(root, run, admission.enterCheckout) : this.#runtime.withFolder(folder, run)
+    })
   }
 
   #shellWorkspaceResolver: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined> = async (scope) => scope.workspaceRoot === undefined
@@ -973,6 +992,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     scope: ScopeQuery,
     owner?: string,
     expected?: { readonly id: string },
+    /** The folder the command runs in, for as long as it runs: the one that is open now. */
+    folder: string | null = this.#runtime.openFolder,
   ): Promise<boolean> {
     const found = this.#store.list('command', scope).find((entry) => entry.name === name && (owner === undefined || String(entry.owner) === owner))
     if (!found || (expected && found.id !== expected.id) || toolCallSignal()?.aborted) return false
@@ -981,7 +1002,7 @@ export class ExtensionKernel implements CapabilityRegistry {
     try {
       // A command is a person: they typed it, or pressed a control that names
       // it. An agent's slash commands go to the agent, never here.
-      await asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope)))
+      await this.#runtime.withFolder(folder, () => asActor('human', () => inForgeInvocation(String(found.owner), scope, () => handler(argument, scope), folder)))
     } catch (error) {
       // A command that exists and fails is not "unhandled" — it failed, and
       // the person who typed it deserves the reason, named.
@@ -1020,6 +1041,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     baselineDigest?: string
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
+    calls?: readonly string[]
+    offers?: readonly string[]
   }> {
     const pkg = await inspect(specifier, expect)
     try {
@@ -1046,6 +1069,9 @@ export class ExtensionKernel implements CapabilityRegistry {
         ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
         // So the host can say which secrets kept for this id it would sign with.
         ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),
+        // So the host can say which plugins those are, what they reach, and which of them would call this one.
+        ...(permissions.calls?.length ? { calls: permissions.calls } : {}),
+        ...(manifest.offers?.length ? { offers: manifest.offers } : {}),
       }
     } finally {
       // Read for the dialog and no longer needed: the install that follows fetches it again and is held to what was shown.
@@ -1069,9 +1095,10 @@ export class ExtensionKernel implements CapabilityRegistry {
     return installed.id
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  async uninstallPlugin(pluginId: string): Promise<PluginUninstalled> {
     await this.unload(pluginId)
     await uninstall(pluginId)
+    return {}
   }
 
   /**
@@ -1177,6 +1204,7 @@ export class ExtensionKernel implements CapabilityRegistry {
       ...(entry.configSchema ? { configSchema: entry.configSchema } : {}),
       config: entry.config,
       ...(entry.actions.length ? { actions: entry.actions } : {}),
+      ...(entry.offers.length ? { offers: entry.offers } : {}),
     }
   }
 

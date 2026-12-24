@@ -15,6 +15,9 @@ move is real work and is not news to a person weighing an upgrade.
 - **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.
 - **A phone you remove is told that it was removed, wherever it is.** Away from home it could only tell that it was no longer linked to this computer.
 - **Your phone finds the computer again sooner.** When the connection that links them away from home dropped for a minute or more, the computer could take up to a minute and a half to come back after it returned. It is now back within about fifteen seconds.
+- **A plugin can use another plugin's tools, if you agree.** The install review names each tool and what the plugin behind it can reach. Whenever such a tool needs your say, for a step, a site, an app or a push, HarnessDesk asks every time, names both plugins, and takes your yes for that one call. The other plugin's access is never handed over, only its answer.
+- **A plugin's saved data has clearer rules.** Uninstalling a plugin tells you first that what it kept goes too, and asks again if the plugin saves something while that question is open. If you install a plugin from another place over one you have, the review names both places and says that it takes over the saved data and secrets.
+- **What a plugin starts, ends with it.** When a plugin's background job is stopped or ends, the requests and programs it left running end too. A command you allow from a plugin's screen runs in the folder that was open when it asked.
 
 ## 0.8.0-beta.3 — 2026-12-24
 

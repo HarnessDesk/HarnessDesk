@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -31,9 +32,9 @@ const setup = async (t: TestContext) => {
     await writeFile(join(folder, name), `#!/bin/sh\n${script}\n`)
     await chmod(join(folder, name), 0o755)
   }
-  const host = (shell: Shell, more: { readonly proposedApi?: readonly string[]; readonly storage?: boolean; readonly path?: string; readonly env?: NodeJS.ProcessEnv } = {}): PluginCapabilityHost => {
+  const host = (shell: Shell, more: { readonly proposedApi?: readonly string[]; readonly storage?: boolean; readonly read?: false; readonly path?: string; readonly env?: NodeJS.ProcessEnv } = {}): PluginCapabilityHost => {
     const env = { ...more.env, PATH: more.path ?? [bin, '/usr/bin', '/bin'].join(delimiter) }
-    const made = new PluginCapabilityHost('p', mergePermissions({ workspace: { read: true, write: false }, shell, ...(more.storage ? { storage: true } : {}) }), () => ({ env }), more.proposedApi ?? ['programs'])
+    const made = new PluginCapabilityHost('p', mergePermissions({ workspace: { read: more.read ?? true, write: false }, shell, ...(more.storage ? { storage: true } : {}) }), () => ({ env }), more.proposedApi ?? ['programs'])
     made.setWorkspace({ root: project, branch: null })
     return made
   }
@@ -128,6 +129,10 @@ test('a program runs in its job’s own folder with the storage grant, and in no
   await assert.rejects(at(job, null), /Permission denied: workspace — .*outside the open workspace/, 'outside a job')
   await assert.rejects(at(job, { ...inJob, jobRunning: () => false }), /Permission denied: workspace — .*outside the open workspace/, 'once the job has ended')
   await assert.rejects(host(named).serve(run('where', { cwd: job }), inJob), /Permission denied: storage/)
+  // Its own folder is all a plugin without the checkout runs a program in.
+  const own = host(named, { storage: true, read: false })
+  assert.equal((await own.serve(run('where', { cwd: job }), inJob) as Ran).stdout.trim(), job)
+  for (const options of [{}, { cwd: 'tools' }]) await assert.rejects(own.serve(run('where', options), inJob), /Permission denied: workspace/)
   await assert.rejects(host(named, { storage: true }).serve({ kind: 'shell', command: 'where', options: { cwd: job } }, inJob), /Permission denied: workspace — .*outside the open workspace/, 'ctx.shell stays in the checkout')
 })
 
@@ -160,6 +165,22 @@ test('a job’s Stop ends the program, and what it had written is still handed o
   assert.equal(ran.exitCode, -1)
   assert.match(ran.stderr, /was stopped with its job/)
   assert.equal(heard.join(''), 'started\n')
+})
+
+test('a program asked for after the job was stopped is never started', posix, async (t) => {
+  const { host, inJob } = await setup(t)
+  // Node says so whenever this process starts another, one that is ended at once included.
+  let started = 0
+  const count = (): void => { started += 1 }
+  subscribe('child_process', count)
+  t.after(() => unsubscribe('child_process', count))
+  const stop = new AbortController()
+  const programs = host({ programs: ['render'] })
+  assert.equal((await programs.serve(run('render'), inJob, stop.signal) as Ran).exitCode, 0)
+  assert.equal(started, 1)
+  stop.abort()
+  assert.deepEqual(await programs.serve(run('render'), inJob, stop.signal), { stdout: '', stderr: 'render was stopped with its job', exitCode: -1 })
+  assert.equal(started, 1)
 })
 
 test('a taker that is slow is sent one piece at a time, and one that fails stops nothing', async () => {

@@ -19,7 +19,7 @@ import {
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import type { ArtifactFacts, PluginJob, PluginState, ToolResult, UiContribution } from '@harnessdesk/protocol'
 
-import { KitAgent, ScriptedAgents, resultText, type AskRecord, type AskScript } from './agents.js'
+import { KitAgent, ScriptedAgents, callThroughHooks, resultText, type AskRecord, type AskScript, type ToolPath } from './agents.js'
 import { Checkout, GIT_ENVIRONMENT, type CheckoutSpec } from './checkout.js'
 import { Commands, type Pressed, type PressOptions } from './commands.js'
 import { Pages, type KitPage } from './page.js'
@@ -216,6 +216,14 @@ export class Kit {
         commitOf: async () => checkout.head(),
       })
       made.setPluginWork(work)
+      // A plugin's call to another it was loaded beside passes the hooks and the person, as an agent's does.
+      made.setPluginCallGate({
+        invoke: async (id, args, scope) => {
+          const path = made as unknown as ToolPath
+          const tool = path.list('tool', scope).find((entry) => entry.id === id)
+          return tool ? callThroughHooks(path, tool, args, scope) : { ok: false, error: 'That tool is no longer here.' }
+        },
+      })
       jobs.setRunner((run) => made.runJob({
         plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy,
       }, run.signal))
@@ -287,6 +295,8 @@ export class Kit {
    * host's plugin folder, and the host starts it in a process of its own.
    * `source` is the plugin's folder, or `file:` and a packed `.tgz`.
    * `secrets` are entered before it starts, each by the name its manifest gives it.
+   * A plugin that calls another's tools (`permissions.calls`) is loaded beside
+   * that one, or beside a stand-in with the same id that offers the same tools.
    * Throws, with the plugin's own log, when it does not come up.
    */
   async load(source: string, options: { readonly config?: Readonly<Record<string, unknown>>; readonly secrets?: Readonly<Record<string, SecretEntry>> } = {}): Promise<LoadedPlugin> {
@@ -294,7 +304,7 @@ export class Kit {
     const inspected = await this.host.inspectPlugin(specifier)
     this.#secrets.declare(inspected.id, inspected.secrets ?? [])
     for (const [name, entry] of Object.entries(options.secrets ?? {})) this.#secrets.set(inspected.id, name, entry)
-    const id = await this.host.installPlugin(specifier, inspected.manifestDigest)
+    const id = await this.host.installPlugin(specifier, inspected.manifestDigest, { review: inspected.review })
     this.#loaded.push(id)
     if (options.config) await this.host.reconfigure(id, options.config)
     const plugin = await this.plugin(id)

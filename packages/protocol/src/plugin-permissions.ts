@@ -1,4 +1,5 @@
 import type { PluginPermissions } from './capability.js'
+import { describePluginCalls } from './plugin-calls.js'
 
 const listed = (names: readonly string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
@@ -29,6 +30,12 @@ const listed = (names: readonly string[]): string =>
  * same list.
  */
 export const describePermissions = (permissions: PluginPermissions): string[] => {
+  const out = grantLines(permissions)
+  return out.length > 0 ? out : ['Nothing beyond running in the plugin host']
+}
+
+/** The same sentences, and none for a plugin that was granted nothing. */
+export const grantLines = (permissions: PluginPermissions): string[] => {
   const out: string[] = []
   // Widened when the browser service grew past click-and-look: a plugin that
   // may drive a page may also read what it logged, what it fetched, and what
@@ -76,6 +83,9 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
     )
   }
   if (permissions.agents.invoke) out.push('Start and drive agents')
+  // Which plugin that is, and what it can do, only the host knows: the install
+  // review says both (`describePluginCalls`).
+  if (permissions.calls?.length) out.push(...describePluginCalls(permissions.calls))
   if (permissions.ui.contribute) out.push('Add panels to the interface')
   if (permissions.ui.phone === true) out.push(PHONE_CARDS_LINE)
   if (permissions.app === true) out.push(APP_SCREEN_LINE)
@@ -91,7 +101,7 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   for (const secret of permissions.secrets) {
     if (secret.read) out.push(`Read the value of the "${secret.label}" secret itself`)
   }
-  return out.length > 0 ? out : ['Nothing beyond running in the plugin host']
+  return out
 }
 
 /** The grant sentence for `app`, named once so the install dialog can find its hint. */

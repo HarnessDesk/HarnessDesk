@@ -105,6 +105,7 @@ export const pluginMethods = {
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
+      ...(params.review !== undefined ? { review: params.review } : {}),
     }),
   }),
 
@@ -118,12 +119,14 @@ export const pluginMethods = {
   },
 
   'plugin/uninstall': async (ctx, params) => {
-    await ctx.extensions().uninstallPlugin(params.pluginId)
+    const done = await ctx.extensions().uninstallPlugin(params.pluginId, params.expectNoData === true ? { expectNoData: true } : {})
     // A plugin's secrets go with it, unless the person chose to keep them for
     // a later install of the same id, whose review then names them.
     if (params.keepSecrets !== true) await ctx.credentials.removePluginSecret(params.pluginId)
-    return null
+    return done
   },
+
+  'plugin/data/read': async (ctx, params) => ({ kept: await ctx.extensions().pluginDataKept?.(params.pluginId) ?? null }),
 
   'plugin/api': (ctx) => pluginApiOffer(ctx.proposedApi.read().allowed),
 

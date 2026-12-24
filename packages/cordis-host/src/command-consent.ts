@@ -54,6 +54,8 @@ export interface CommandPress {
   readonly display?: (text: string) => string
   readonly signal?: AbortSignal
   readonly current?: () => boolean
+  /** Set here for a screen's: the folder that was open when it asked, which the command would run in. */
+  readonly folder?: string | null
 }
 
 export interface CommandConsentPorts {
@@ -67,6 +69,11 @@ export interface CommandConsentPorts {
   readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
   /** The project open in the desk, which a command that belongs to no conversation runs in: where a screen's is decided. */
   readonly openProject?: () => Promise<string | null>
+  /**
+   * That folder itself. Every worktree of one repository shares a project's table of steps, so the project does not say
+   * which of them a screen's command would run in. Tell `folderChanged` when it changes.
+   */
+  readonly openFolder?: () => string | null
   readonly modeFor: (project: string, plugin: string, action: PluginAction) => Promise<ConsentMode | undefined>
   readonly record: (entry: ConsentRecordEntry) => Promise<void>
   readonly now?: () => number
@@ -167,7 +174,7 @@ export class CommandConsent {
     const current = this.ports.handleCurrent?.(press.scope)
     const signal = press.signal && conversation ? AbortSignal.any([press.signal, conversation]) : press.signal ?? conversation
     if (signal?.aborted) return { status: 'missing' }
-    press = { ...press, ...(signal ? { signal } : {}), ...(current ? { current } : {}) }
+    press = { ...press, ...(signal ? { signal } : {}), ...(current ? { current } : {}), ...(press.screen ? { folder: this.#folder() } : {}) }
     await this.#expire()
 
     const project = await this.#projectOf(press)
@@ -262,6 +269,17 @@ export class CommandConsent {
     }
   }
 
+  /** The person opened another folder. What a screen asked was asked about the last one, and does not come back with it. */
+  folderChanged(): void {
+    for (const held of this.#asks.values()) {
+      if (held.press.screen) void this.#withdraw(held, 'another folder was opened before the answer').catch(() => {})
+    }
+  }
+
+  #folder(): string | null {
+    return this.ports.openFolder?.() ?? null
+  }
+
   /** A card that disappears withdraws its question even if it later returns. */
   async refreshPhone(): Promise<void> {
     await this.#expire()
@@ -286,7 +304,8 @@ export class CommandConsent {
   }
 
   #matches(press: CommandPress, expected: string): CommandTarget | undefined {
-    const current = press.signal?.aborted || press.current?.() === false ? undefined : press.target()
+    const gone = press.signal?.aborted || press.current?.() === false || (press.screen && press.folder !== this.#folder())
+    const current = gone ? undefined : press.target()
     return current && signature(current) === expected ? current : undefined
   }
 

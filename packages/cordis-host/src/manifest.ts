@@ -1,5 +1,5 @@
 import type { JsonSchema, PluginActionDeclaration, PluginPermissions, PluginSource } from '@harnessdesk/protocol'
-import { readPluginActions, readPluginSecretDeclarations } from '@harnessdesk/protocol'
+import { isOfferedToolName, parsePluginCallName, PLUGIN_CALL_LIMITS, readPluginActions, readPluginSecretDeclarations } from '@harnessdesk/protocol'
 
 import { namesAppProposal } from './app.js'
 import type { PluginAppManifest, PluginManifest } from './kernel.js'
@@ -80,6 +80,7 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     app: source['app'] === true,
     ...withAppCommands(source['appCommands']),
     ...(source['storage'] === true ? { storage: true } : {}),
+    ...withCalls(source['calls']),
   }
 }
 
@@ -101,6 +102,33 @@ const readAppCommands = (value: unknown): { readonly names: readonly string[]; r
 const withAppCommands = (value: unknown): { readonly appCommands?: readonly string[] } => {
   const { names } = readAppCommands(value)
   return names.length > 0 ? { appCommands: names } : {}
+}
+
+/** `permissions.calls`: the tools, or why they do not read. A list that does not read grants none. */
+const readCalls = (value: unknown): { readonly names: readonly string[]; readonly problem?: string } => {
+  if (value === undefined || value === null) return { names: [] }
+  if (!Array.isArray(value)) return { names: [], problem: 'permissions.calls must list tools of other plugins, such as ["word-count/count_words"]' }
+  const wrong = value.find((name) => parsePluginCallName(name) === null)
+  if (wrong !== undefined) return { names: [], problem: `permissions.calls names ${JSON.stringify(wrong)}; write a tool as the plugin's id and the tool's name, such as "word-count/count_words"` }
+  const names = [...new Set(value as string[])]
+  if (names.length > PLUGIN_CALL_LIMITS.calls) return { names: [], problem: `permissions.calls names at most ${PLUGIN_CALL_LIMITS.calls} tools` }
+  return { names }
+}
+
+const withCalls = (value: unknown): { readonly calls?: readonly string[] } => {
+  const { names } = readCalls(value)
+  return names.length > 0 ? { calls: names } : {}
+}
+
+/** `offers`: the tools other plugins may use, or why the list does not read. */
+const readOffers = (value: unknown): { readonly names: readonly string[]; readonly problem?: string } => {
+  if (value === undefined || value === null) return { names: [] }
+  if (!Array.isArray(value)) return { names: [], problem: 'offers must list this plugin\'s tools, such as ["count_words"]' }
+  const wrong = value.find((name) => !isOfferedToolName(name))
+  if (wrong !== undefined) return { names: [], problem: `offers names ${JSON.stringify(wrong)}; write a tool by the name it is registered under, such as "count_words"` }
+  const names = [...new Set(value as string[])]
+  if (names.length > PLUGIN_CALL_LIMITS.offers) return { names: [], problem: `offers names at most ${PLUGIN_CALL_LIMITS.offers} tools` }
+  return { names }
 }
 
 /**
@@ -273,6 +301,18 @@ export const parseManifest = (
     proposedApi = [...new Set(raw['proposedApi'] as string[])].sort()
   }
 
+  // Tools of other plugins it would use, and its own that others may use.
+  const calls = readCalls(isRecord(raw['permissions']) ? raw['permissions']['calls'] : undefined)
+  if (calls.problem) throw new ManifestError(context.path, calls.problem)
+  if (calls.names.some((name) => parsePluginCallName(name)?.plugin === id)) {
+    throw new ManifestError(context.path, 'permissions.calls names a tool of this plugin itself; it lists tools of other plugins')
+  }
+  if (calls.names.length > 0 && !proposedApi?.includes('plugins')) {
+    throw new ManifestError(context.path, 'permissions.calls needs "plugins" in proposedApi, the API that makes the calls')
+  }
+  const offers = readOffers(raw['offers'])
+  if (offers.problem) throw new ManifestError(context.path, offers.problem)
+
   // What it needs of the computer. One that does not read refuses the
   // manifest; whether this computer has it is asked at install and at start.
   const requirements = readRequirements(raw['requires'])
@@ -299,6 +339,7 @@ export const parseManifest = (
     ...(proposedApi?.length ? { proposedApi } : {}),
     ...(actions.actions ? { actions: actions.actions } : {}),
     ...(requirements.requires ? { requires: requirements.requires } : {}),
+    ...(offers.names.length > 0 ? { offers: offers.names } : {}),
   }
   if (actions.problem) actionsProblems.set(manifest, actions.problem)
 

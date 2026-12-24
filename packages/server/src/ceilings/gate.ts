@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import {
-  allowsWrite, copyToolArguments, DESK_HOST_TOOL_OWNER, testRunTool,
+  allowsWrite, askedByLine, copyToolArguments, DESK_HOST_TOOL_OWNER, testRunTool,
   narrower,
   reaches,
   type CapabilityContribution,
@@ -22,7 +22,7 @@ import {
   type WorkspaceAdmission,
 } from '@harnessdesk/protocol'
 
-import { admitToolWorkspace, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
+import { admitToolWorkspace, askedByPlugin, callingPlugin, pluginCallNow, TOOL_CHECKOUT_CHANGED, toolCallSignal, toolCallWaiting, toolConsentQuestion, toolIsGated, toolWorkspaceFor, upstreamFrom, withToolCallSignal, withCallingPlugin, withToolWorkspace, withUpstreamConsent } from '@harnessdesk/cordis-host'
 
 import type { ConsentGate } from '../consent/gate.js'
 import type { GrantResolution } from '../grants/resolve.js'
@@ -87,6 +87,8 @@ export interface GatedCall {
   readonly needs: CeilingLevel
   /** The installed (not shipped) plugin whose tool this is, so a refusal can name it and its power. */
   readonly installed?: PluginInstance
+  /** The plugin whose tool this is, shipped or not: named with the one that calls it when a person is asked. */
+  readonly provider?: { readonly id: string; readonly name: string }
   readonly scope: ScopeQuery
   /** True for a desk tool that posts to a forge: a blind round's embargo holds it back, for the caller and its root. */
   readonly publishes?: boolean
@@ -220,11 +222,15 @@ export class CeilingGate {
   async answerAccess(call: GatedCall, { caller, words }: AccessQuestion): Promise<Admission> {
     if (toolCallSignal()?.aborted) return this.#refused(call, words.unanswered)
     this.port.say(caller.runtime, caller.sessionId, words.waiting)
+    // A tool that runs for another plugin says so here too, as a step's own card does.
+    const asker = callingPlugin()
+    const question = asker && call.provider
+      ? { ...words.question, reason: `${askedByLine(asker, call.provider)} ${words.question.reason}` } : words.question
     const waiting = toolCallWaiting()
     waiting?.(true)
     let answer: 'allowed' | 'refused' | 'unanswered'
     try {
-      answer = await this.port.askPerson(caller.runtime, caller.sessionId, words.question, toolCallSignal())
+      answer = await this.port.askPerson(caller.runtime, caller.sessionId, question, toolCallSignal())
     } finally {
       waiting?.(false)
     }
@@ -382,15 +388,27 @@ export class GatedRegistry implements CapabilityRegistry {
   }
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
-    return this.#invokeTool(id, args, scope)
+    return withCallingPlugin(null, () => this.#invokeTool(id, args, scope))
   }
 
   invokeDelegatedTool(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult> {
-    return withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true))
+    return withCallingPlugin(null, () => withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true)))
   }
 
-  #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true): Promise<ToolResult> {
-    return withToolCallSignal(this.approval?.signalFor(scope, delegated), async () => {
+  /**
+   * A plugin's call to a tool of another (`ctx.plugins.call`), judged as an
+   * agent's: the conversation's ceiling and grant, the project's pins, every
+   * hook, and the person for a step that waits. Only the host's own broker
+   * calls it, as the plugin it has checked (`withCallingPlugin`), which is
+   * named on every card. The calling tool's life was tied to its turn when it
+   * was admitted and is carried here, so only a Stop is added to it.
+   */
+  invokePluginTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult> {
+    return this.#invokeTool(id, args, scope, undefined, this.approval?.signalFor(scope, true))
+  }
+
+  #invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery, delegated?: true, life = this.approval?.signalFor(scope, delegated)): Promise<ToolResult> {
+    return withToolCallSignal(life, async () => {
       try {
         const snapshot = copyToolArguments(args)
         return await this.#inWorkspace(scope, admitted => {
@@ -416,9 +434,9 @@ export class GatedRegistry implements CapabilityRegistry {
     name: string, server: string, args: unknown, scope: ScopeQuery, current: () => boolean, invoke: (args: unknown, scope: ScopeQuery) => Promise<unknown>,
   ): Promise<Reviewed<unknown>> {
     const snapshot = copyToolArguments(args)
-    return this.#inWorkspace(scope, admitted => this.#review(
+    return withCallingPlugin(null, () => this.#inWorkspace(scope, admitted => this.#review(
       { name, title: `${server}/${name}`, inputSchema: {} }, snapshot, admitted, current, () => invoke(snapshot, admitted),
-    ))
+    )))
   }
 
   async #review<T>(
@@ -496,6 +514,7 @@ export class GatedRegistry implements CapabilityRegistry {
           ...question,
           hookAsk: true as const,
           toolPlugin: owner.plugin,
+          toolPluginName: owner.pluginName,
           deadlineAt: Date.now() + HOOK_ASK_MS,
           digest: randomUUID(),
           details: [
@@ -511,11 +530,11 @@ export class GatedRegistry implements CapabilityRegistry {
           registration?.id, registration?.revision, scope.turnId, scope.workspaceRoot,
           questions.map(({ words }) => words.question), delegated ? randomUUID() : reviewed.digest,
         ])
-        const decided = await approval.consent().decide({
+        const decided = await approval.consent().decide(askedByPlugin({
           ...reviewed, digest, current,
           ...(checkout ? { recheck: checkout.recheck } : {}),
           ...(questions.length ? { accessReasons: questions.map(({ words }) => `${words.question.summary} ${words.question.reason}`) } : {}),
-        }).catch(() => null)
+        })).catch(() => null)
         if (checkout?.changed) return changed
         const grant = decided && upstreamFrom(question, decided)
         if (!grant || !current() || signal.aborted) {
@@ -537,7 +556,10 @@ export class GatedRegistry implements CapabilityRegistry {
         () => !gate?.closedFor(scope) && this.inner.list('tool', scope).some(entry => sameRegistration(tool, entry)),
         () => this.inner.invokeTool(tool.id, args, scope), tool, access, delegated)
       if (!reviewed.ok) return { ok: false, error: reviewed.reason }
-      void this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope }).catch(() => {})
+      // Nobody waits for these, so a call one plugin made is over before they ask for anything. They have one of their own.
+      const behind = pluginCallNow()
+      const after = () => this.inner.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: copyToolArguments(args), result: reviewed.result, scope })
+      void (behind ? withCallingPlugin(behind.caller, after, { called: behind.called }) : after()).catch(() => {})
       return reviewed.result
     }
     if (!gate) return run()
@@ -548,6 +570,7 @@ export class GatedRegistry implements CapabilityRegistry {
       testAction: plugin?.identity.source.kind === 'builtin' && testRunTool(plugin.identity.id, tool.name),
       ...(beyond !== undefined ? { beyondFolders: beyond } : {}),
       ...(plugin && plugin.identity.source.kind !== 'builtin' ? { installed: plugin } : {}),
+      ...(plugin ? { provider: { id: plugin.identity.id, name: plugin.identity.name } } : {}),
     }
     const questions: AccessQuestion[] = []
     const admitted = await gate.admit(call, this.approval ? question => questions.push(question) : undefined)

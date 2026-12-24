@@ -4,6 +4,7 @@ import {
   permissionHint,
   type PluginGrantChange,
   type PluginInstance,
+  type PluginReplaces,
   type PluginSource,
   type PluginUpdateReview,
 } from '@harnessdesk/protocol'
@@ -53,6 +54,10 @@ import { AlertIcon, FolderIcon } from './Icons'
  * index, or a folder read again — shows only what the new version changes in
  * its grants: permissions, steps that wait for a person, proposed APIs and
  * requirements. The rest of the manifest was agreed to once already.
+ *
+ * What a plugin saved and the secrets stored for it are kept by its id, so a
+ * package from another place takes them over. Either review then names both
+ * places first, before what the package asks for.
  */
 
 interface Inspected {
@@ -63,10 +68,13 @@ interface Inspected {
   readonly permissions: readonly string[]
   readonly alreadyInstalled: boolean
   readonly manifestDigest: string
+  /** The host's id for this review, which the install names. */
+  readonly review?: string
   /** Why the host will not install it: a program this computer lacks, or a version the project does not accept. */
   readonly refused?: string
   readonly source?: PluginSource
   readonly update?: PluginUpdateReview
+  readonly replaces?: PluginReplaces
   readonly packageDigest?: string
   readonly proposedApi?: readonly string[]
   readonly keptSecrets?: readonly string[]
@@ -131,6 +139,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
       await store.transport.request('plugin/install', {
         specifier: specifier.trim(),
         manifestDigest: inspected.manifestDigest,
+        ...(inspected.review !== undefined ? { review: inspected.review } : {}),
         ...(projectPlugin !== undefined ? { projectPlugin } : {}),
         // Git stays at the reviewed commit, and npm stays held to the bytes shown.
         ...(inspected.packageDigest ? { packageDigest: inspected.packageDigest } : {}),
@@ -223,6 +232,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             {inspected.description ?? 'No description provided.'}
             {inspected.version ? ` · v${inspected.version}` : ''}
           </Text>
+          <FromAnotherPlace inspected={inspected} />
 
           <Rows>
             <Row title="This plugin will be able to" />
@@ -293,6 +303,7 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
   return (
     <>
       {(from || to) && <Text as="div" role="subject">{from && to ? `${from} → ${to}` : `Now ${to ?? from}`}</Text>}
+      <FromAnotherPlace inspected={inspected} />
       {review.apiStep && (
         <Note ink="muted" icon={<AlertIcon size={13} />}>
           Made for plugin API {review.apiStep.to}, a major step from {review.apiStep.from}.{' '}
@@ -300,7 +311,9 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
         </Note>
       )}
       {review.changes.length === 0 ? (
-        <Note ink="muted">This version asks for nothing new, and gives up nothing it had.</Note>
+        <Note ink="muted">
+          {inspected.replaces ? 'It asks for the same as the installed one.' : 'This version asks for nothing new, and gives up nothing it had.'}
+        </Note>
       ) : AREAS.map(({ area, title }) => {
         const changes = review.changes.filter(change => change.area === area)
         if (changes.length === 0) return null
@@ -322,6 +335,20 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
     </>
   )
 }
+
+/** A source as a sentence names it. */
+const SourceName = ({ source }: { source: PluginSource }) => source.kind === 'builtin' ? <>HarnessDesk</>
+  : source.kind === 'npm' ? <>the npm package <CodeText as="code" size="inherit">{source.specifier}</CodeText></>
+    : source.kind === 'local' ? <>the folder <CodeText as="code" size="inherit">{source.path}</CodeText></>
+      : <><CodeText as="code" size="inherit">{source.url}</CodeText>{source.directory ? <>, folder <CodeText as="code" size="inherit">{source.directory}</CodeText></> : null}</>
+
+/** That this package is not the installed one's next version, and what of it passes on. Nothing for one from the same place. */
+const FromAnotherPlace = ({ inspected: { replaces, source } }: { inspected: Inspected }) => replaces && source ? (
+  <Note icon={<AlertIcon size={13} />} data-install-area="another-place">
+    {replaces.source ? <>The installed plugin came from <SourceName source={replaces.source} />.</> : 'The desk has no record of where the installed plugin came from.'}
+    {' '}This one comes from <SourceName source={source} />, and can read the data that one saved and use the secrets stored for it.
+  </Note>
+) : null
 
 /**
  * The proposed APIs a plugin names, and, in a released build, the switch

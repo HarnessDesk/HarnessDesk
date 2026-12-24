@@ -28,6 +28,8 @@ export const OWNER = Symbol.for('harnessdesk.plugin.owner')
 export interface WorkspaceState {
   readonly root: string | null
   readonly branch: string | null
+  /** The open folder's real path, when it was opened through a link: what a command and its jobs are held to. */
+  readonly real?: string
   /**
    * The checkouts the host admits a conversation in this folder to, as real paths: the folder's own checkout, and its
    * project's main checkout, which is what a conversation with no checkout of its own is admitted to. A call admitted
@@ -67,7 +69,7 @@ export class HostRuntime {
   /** True while a call runs in a checkout other than the open workspace: a Seat's lane or another clone. */
   get inOtherCheckout(): boolean {
     const entered = this.#contextWorkspace.getStore()
-    return entered !== undefined && entered !== this.#workspace
+    return entered !== undefined && entered !== this.#workspace && entered.root !== this.openFolder
   }
 
   setWorkspace(state: WorkspaceState): void {
@@ -87,6 +89,24 @@ export class HostRuntime {
       ? this.#workspace
       : { root, branch: null }
     return this.#contextWorkspace.run(workspace, run)
+  }
+
+  /**
+   * The folder open now, whatever folder the call that asks runs in, as the folder it is: a link opened as the project
+   * can lead elsewhere later.
+   */
+  get openFolder(): string | null {
+    return this.#workspace.real ?? this.#workspace.root
+  }
+
+  /**
+   * A command runs in the folder that was open when it started, and keeps it: the open workspace while that is still
+   * the folder, and the folder itself, its branch no longer known, once the person has opened another.
+   */
+  withFolder<T>(folder: string | null, run: () => T): T {
+    const open = this.#workspace
+    return this.#contextWorkspace.run(folder !== this.openFolder ? { root: folder, branch: null }
+      : folder === open.root ? open : { root: folder, branch: open.branch }, run)
   }
 
   /** Records a plugin and returns the context metadata that identifies it. */

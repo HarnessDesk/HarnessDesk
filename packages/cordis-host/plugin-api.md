@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.10.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.11.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -677,6 +677,7 @@ readonly PluginManifest.engines?: {…}
 readonly PluginManifest.engines.harnessdesk: string
 readonly PluginManifest.id: string
 readonly PluginManifest.name: string
+readonly PluginManifest.offers?: readonly string[]
 readonly PluginManifest.permissions?: {…}
 readonly PluginManifest.permissions.agents?: {…}
 readonly PluginManifest.permissions.agents.invoke: boolean
@@ -684,6 +685,7 @@ readonly PluginManifest.permissions.android?: boolean
 readonly PluginManifest.permissions.app?: boolean
 readonly PluginManifest.permissions.appCommands?: readonly string[]
 readonly PluginManifest.permissions.browser?: boolean
+readonly PluginManifest.permissions.calls?: readonly string[]
 readonly PluginManifest.permissions.computer?: boolean
 readonly PluginManifest.permissions.editor?: boolean
 readonly PluginManifest.permissions.forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
@@ -717,6 +719,7 @@ readonly PluginManifestFile.engines.harnessdesk?: null | string
 readonly PluginManifestFile.id: string
 readonly PluginManifestFile.main?: string
 readonly PluginManifestFile.name?: string
+readonly PluginManifestFile.offers?: readonly string[]
 readonly PluginManifestFile.permissions?: PluginManifestPermissions
 readonly PluginManifestFile.proposedApi?: readonly string[]
 readonly PluginManifestFile.requires?: {…}
@@ -731,6 +734,7 @@ readonly PluginManifestPermissions.android?: boolean
 readonly PluginManifestPermissions.app?: boolean
 readonly PluginManifestPermissions.appCommands?: readonly string[]
 readonly PluginManifestPermissions.browser?: boolean
+readonly PluginManifestPermissions.calls?: readonly string[]
 readonly PluginManifestPermissions.computer?: boolean
 readonly PluginManifestPermissions.editor?: boolean
 readonly PluginManifestPermissions.forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
@@ -998,6 +1002,7 @@ readonly HarnessContext.files: FilesApi
 readonly HarnessContext.flows: FlowsApi
 readonly HarnessContext.jobs: JobsApi
 readonly HarnessContext.notify: NotifyApi
+readonly HarnessContext.plugins: PluginsApi
 readonly HarnessContext.programs: ProgramsApi
 readonly HarnessContext.runRecord: RunRecordApi
 readonly HarnessContext.secrets: SecretsApi
@@ -1025,6 +1030,9 @@ JobsApi.start: (kind: string, input?: Record<string, unknown>) => Promise<Plugin
 JobsApi.status: (jobId: string) => Promise<PluginJobStatus>
 JobsApi.stop: (jobId: string) => Promise<boolean>
 NotifyApi: type = (note: PluginNote) => Promise<PluginNoteResult>
+PluginCallStatus: interface
+readonly PluginCallStatus.installed: boolean
+readonly PluginCallStatus.on: boolean
 PluginJob: interface
 readonly PluginJob.artifacts: readonly string[]
 readonly PluginJob.conversation?: {…}
@@ -1066,6 +1074,10 @@ readonly PluginSecretDescription.role?: string
 readonly PluginSecretDescription.set: boolean
 PluginSecretOwner: type = "lead" | "person"
 PluginSecretValue: type = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+PluginsApi: interface
+PluginsApi.call: (plugin: string, tool: string, args?: unknown) => Promise<ToolResult>
+PluginsApi.caller: () => null | { readonly plugin: string }
+PluginsApi.status: (plugin: string) => Promise<PluginCallStatus>
 ProgramRunOptions: interface
 readonly ProgramRunOptions.cwd?: string
 readonly ProgramRunOptions.env?: Readonly<Record<string, string>>

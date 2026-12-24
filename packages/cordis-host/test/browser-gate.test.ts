@@ -8,6 +8,7 @@ import {
   BROWSER_UNOWNED,
   ExtensionKernel,
   PAGE_KEPT_MOVING,
+  admitBrowserRequests,
   browserCdpAccess,
   browserFramedRequests,
   browserSiteEvents,
@@ -173,7 +174,8 @@ test('an agent call is asked about by what it does, for the page it acts in', as
   writeFileSync(join(dir, 'a.txt'), 'a')
   asked.length = 0
   await call('attach', { file: join(dir, 'a.txt') })
-  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload'])
+  // Both once more at the end: the first can be refused while the second is asked about.
+  assert.deepEqual(asked.map((entry) => entry.kind), ['site', 'upload', 'site', 'upload'])
 })
 
 test('a requested page resize names its dimensions before the call can run', async (t) => {
@@ -232,6 +234,49 @@ test('a page that keeps moving to other sites while the person is asked is refus
   })
   assert.equal(errorOf(await call('run')), PAGE_KEPT_MOVING)
   assert.equal(calls.some((entry) => entry.method === 'Runtime.evaluate'), false)
+})
+
+test('a site allowed first and refused while the next one is asked about is refused', async () => {
+  const main: BrowserAccessRequest = { kind: 'site', url: 'https://acme.dev/' }, frame: BrowserAccessRequest = { kind: 'site', url: 'https://example.com/' }
+  const asked: string[] = []
+  const blocked = new Set<string>()
+  const admit = async (request: BrowserAccessRequest): Promise<void> => {
+    asked.push(request.url)
+    if (blocked.has(request.url)) throw new Error('The person did not allow it.')
+    // While the second question waits, the person says no to the first site for another call.
+    if (request === frame) blocked.add(main.url)
+  }
+  await assert.rejects(admitBrowserRequests(async () => [main, frame], admit), /did not allow it/)
+  assert.deepEqual(asked, [main.url, frame.url, main.url])
+
+  // One page is asked about once, and several that stay allowed once more.
+  blocked.clear()
+  asked.length = 0
+  await admitBrowserRequests(async () => [main], admit)
+  assert.deepEqual(asked, [main.url])
+  asked.length = 0
+  await admitBrowserRequests(async () => [main, frame], async ({ url }) => { asked.push(url) })
+  assert.deepEqual(asked, [main.url, frame.url, main.url, frame.url])
+})
+
+test('a site that left the page and came back while the rest was confirmed is asked about once more', async () => {
+  const [one, two, three] = ['https://acme.dev/', 'https://example.com/', 'https://example.org/'].map((url): BrowserAccessRequest => ({ kind: 'site', url })) as [BrowserAccessRequest, BrowserAccessRequest, BrowserAccessRequest]
+  // The second site's frame goes for a moment, and the person says no to it for another call meanwhile.
+  const pages = [[one, two, three], [one, three], [one, two, three]]
+  let reads = 0
+  await assert.rejects(admitBrowserRequests(async () => pages[Math.min(reads++, 2)]!, async ({ url }) => {
+    if (reads >= 2 && url === two.url) throw new Error('The person did not allow it.')
+  }), /did not allow it/)
+
+  // Still allowed, it goes on once everything there now has been confirmed.
+  reads = 0
+  const asked: string[] = []
+  await admitBrowserRequests(async () => pages[Math.min(reads++, 2)]!, async ({ url }) => { asked.push(url) })
+  assert.deepEqual(asked, [one, two, three, one, three, one, two, three].map((request) => request.url))
+
+  // Sites that keep taking turns are refused, not chased.
+  let turn = 0
+  await assert.rejects(admitBrowserRequests(async () => turn++ % 2 ? [one, two] : [one, three], async () => {}), { message: PAGE_KEPT_MOVING })
 })
 
 /** A tool's answer, read back from the JSON the test tools return. */

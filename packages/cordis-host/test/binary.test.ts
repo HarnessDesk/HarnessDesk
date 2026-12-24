@@ -162,6 +162,27 @@ test('a signed answer is searched in the clear, and refused when it cannot be', 
   assert.equal((await send(host, `${server.origin}/compress`)).bytes.length, words.length)
 })
 
+test('a signed request for a part of the answer is refused before anything is sent, and an unsigned one is sent as asked', async (t) => {
+  const token = 'tok-binary-part-0123456789' // hd-secrets-ok: a stand-in generated for this test
+  useToken(t, token)
+  const words = `you sent ${token}`
+  const server = await serve(t, (request, response) => {
+    const from = Number(/^bytes=(\d+)-$/.exec(String(request.headers.range))?.[1] ?? 0)
+    response.statusCode = from ? 206 : 200
+    response.end(words.slice(from))
+  })
+  const host = hostFor(['binary', 'secrets'], [{ name: 'deploy', label: 'Deploy', kind: 'bearer' }])
+  // Asked for from the middle of the credential, what comes back would not read as one.
+  const from = `bytes=${words.length - 8}-`
+  for (const name of ['Range', 'range', 'RANGE']) {
+    const signed = { auth: { secret: 'deploy' }, headers: { [name]: from } }
+    await assert.rejects(send(host, server.origin, signed), /A signed request is for the whole answer.*Range header/, name)
+    await assert.rejects(host.serve({ kind: 'http', url: server.origin, init: signed }, undefined), /A signed request is for the whole answer.*Range header/, name)
+  }
+  assert.equal(server.seen.length, 0, 'nothing was sent')
+  assert.equal((await send(host, server.origin, { headers: { Range: 'bytes=4-' } })).bytes.toString(), words.slice(4))
+})
+
 test('a job that was stopped can still send the request that cancels its work elsewhere', async (t) => {
   const server = await serve(t, (_, response) => { response.end('cancelled') })
   const job = new AbortController()

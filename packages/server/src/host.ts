@@ -5,7 +5,8 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { assertScreenCommand, CommandConsent, commandTargetIn, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { askedByLine } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -463,8 +464,11 @@ export interface ExtensionHost extends CapabilityRegistry {
     scope: ScopeQuery,
   ): Promise<{ label: string; text: string; image?: ContextImage } | null>
   suggest(id: ContributionId, query: string, scope: ScopeQuery, admission?: WorkspaceAdmission): Promise<readonly ContextSuggestion[] | null>
-  /** `admitted`: the checkouts a conversation in this folder is admitted to, as real paths, so a call there runs in it. */
-  setWorkspace(state: { root: string | null; branch: string | null; admitted?: readonly string[] }): void
+  /**
+   * `real`: the folder's real path, which a command and its jobs are held to. `admitted`: the checkouts a conversation
+   * in this folder is admitted to, as real paths, so a call there runs in it.
+   */
+  setWorkspace(state: { root: string | null; branch: string | null; real?: string; admitted?: readonly string[] }): void
   /** Where an agent's `browser_open` puts the page. See `BrowserSettings`. */
   setBrowserSettings(settings: BrowserSettings): void
   setBrowserResolver?(resolve: (scope: ScopeQuery) => string | undefined): void
@@ -500,14 +504,16 @@ export interface ExtensionHost extends CapabilityRegistry {
     permissions: readonly string[]
     alreadyInstalled: boolean
     manifestDigest: string
+    review?: string
     refused?: string
     packageDigest?: string
     update?: import('@harnessdesk/protocol').PluginUpdateReview
+    replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed, held to the digests it reported and, for a project install, to the project's entry. */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string }): Promise<string>
   /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
   checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
   /** Puts back the copy a plugin's last update replaced. */
@@ -518,7 +524,10 @@ export interface ExtensionHost extends CapabilityRegistry {
   projectPlugins?(): Promise<import('@harnessdesk/protocol').ProjectPlugins | null>
   /** Pins an installed plugin in the open project's file. */
   pinToProject?(pluginId: string): Promise<import('@harnessdesk/protocol').ProjectPlugins>
-  uninstallPlugin(pluginId: string): Promise<void>
+  /** `expectNoData`: refused when the plugin saved data, which the person was not told would go. */
+  uninstallPlugin(pluginId: string, options?: { readonly expectNoData?: boolean }): Promise<import('@harnessdesk/protocol').PluginUninstalled>
+  /** Whether uninstalling a plugin deletes data it saved, in any project; null when it cannot be told. */
+  pluginDataKept?(pluginId: string): Promise<boolean | null>
   /** An installed plugin's recent stderr and exits; absent where plugins run in no process of their own. */
   pluginLog?(pluginId: string): readonly string[]
 }
@@ -1911,7 +1920,11 @@ export class Host {
             scope: { runtime: runtimeId(scope.runtime!), sessionId: makeSessionId(scope.sessionId!), ...(scope.turnId ? { turnId: scope.turnId as TurnId } : {}) }, publishes: true })
           if (!result.admitted) throw new Error(result.refusal)
         },
-        askPerson: (scope, question, signal) => this.#askHeld(scope.runtime!, scope.sessionId!, question, this.options.heldWaitMs ?? 10 * 60_000, signal),
+        askPerson: (scope, question, signal) => {
+          // One plugin's call to another is over with the call it was made in: its question goes with it.
+          const over = pluginCallNow()?.over
+          return this.#askHeld(scope.runtime!, scope.sessionId!, question, this.options.heldWaitMs ?? 10 * 60_000, over ? AbortSignal.any([over, ...(signal ? [signal] : [])]) : signal)
+        },
         guardedMerge: (scope) => {
           if (!scope.runtime || !scope.sessionId) return false
           const kept = this.#evidence.seats.latestKeptOf(scope.runtime, scope.sessionId)
@@ -3214,7 +3227,9 @@ export class Host {
         const admitted = await this.#shellWorkspace(scope)
         return admitted ? consentProject(typeof admitted === 'string' ? admitted : admitted.root) : null
       },
-      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder),
+      // By the real path, where the command runs: a link opened as the project may lead to another one by now.
+      openProject: async () => this.#pluginFolder === null ? null : consentProject(this.#pluginFolder.real),
+      openFolder: () => this.#pluginFolder?.real ?? null,
       modeFor: (project, plugin, action) => this.#consentPolicy.modeFor(project, plugin, action),
       record: entry => this.#consentRecord.append(entry),
     })
@@ -6430,6 +6445,16 @@ export class Host {
     this.#audit.append({ at: Date.now(), via: 'client', ...entry })
   }
 
+  /** One plugin's use of another's tool, or its refusal, in the desk's record: who called what and how it ended, never what was said. */
+  recordPluginCall(call: import('@harnessdesk/extension-host').PluginCallRecord): void {
+    const { runtime, sessionId, workspaceRoot } = call.scope
+    this.#audit.append({
+      at: Date.now(), runtime: runtime ?? runtimeId(''), sessionId: String(sessionId ?? ''), ...(workspaceRoot !== undefined ? { cwd: workspaceRoot } : {}),
+      kind: 'plugin/call', name: call.caller, op: `${call.plugin}/${call.tool}`, status: call.outcome, durationMs: call.durationMs,
+      ...(call.reason !== undefined ? { detail: call.reason } : {}),
+    })
+  }
+
   addBroadcaster(broadcast: Broadcast): Unsubscribe {
     this.#broadcasters.add(broadcast)
     return () => this.#broadcasters.delete(broadcast)
@@ -6993,7 +7018,16 @@ export class Host {
   /** The project the person has open, as a real path: it can be a folder inside a checkout. Known from the start, before plugins are told. */
   #shellOpened: string | null = null
   /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
-  #pluginFolder: string | null = null
+  #pluginFolder: { readonly path: string; readonly real: string } | null = null
+
+  #openForPlugins(folder: { readonly path: string; readonly real: string }, branch: string | null, identity: ShellProjectIdentity): void {
+    const last = this.#pluginFolder
+    this.#pluginFolder = folder
+    this.#extensions?.setWorkspace({ root: folder.path, branch, real: folder.real, admitted: [identity.checkoutRoot, identity.project] })
+    // A link opened again can lead somewhere else by now.
+    if (!last || !samePath(last.path, folder.path) || last.real !== folder.real) this.#commands.folderChanged()
+  }
+
 
   /** A preview may inspect the selected folder; only Start persists its admission. */
   async #teamProjectIdentity(folder: string): Promise<ShellProjectIdentity> {
@@ -10292,10 +10326,7 @@ export class Host {
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
     this.#shellOpened = folder.path
-    this.#pluginFolder = latest.path
-    this.#extensions?.setWorkspace({
-      root: latest.path, branch: git?.branch ?? null, admitted: [identity.checkoutRoot, identity.project],
-    })
+    this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
   async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
@@ -10337,10 +10368,7 @@ export class Host {
     this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
-    this.#pluginFolder = described.path
-    this.#extensions?.setWorkspace({
-      root: described.path, branch: git?.branch ?? null, admitted: [shellIdentity.checkoutRoot, shellIdentity.project],
-    })
+    this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()
@@ -11175,13 +11203,15 @@ export class Host {
     const scope = { runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) }
     if (!this.computerInvocation(scope)) return 'unanswered'
     const tier = input.tier === 'view' ? 'View only' : input.tier === 'click' ? 'Click only' : 'Full'
+    // An answer given for one plugin's call to another is that call's alone (`ComputerEngine`).
+    const once = pluginCallNow() !== null
     const limits = input.tier === 'view' ? 'Use the browser tools for web pages. This grant allows viewing only.' : input.tier === 'click' ? 'Left clicks and scrolling only. Menu commands, dragging, typing, keys and modifier clicks are refused.' : 'This agent can see and operate this app on your Mac.'
     const answer = await this.#askHeld(runtime, sessionId, {
       gateway: true,
       summary: `Allow computer use of ${input.app.name}?`,
-      reason: `${limits} Access lasts for this conversation.`,
+      reason: `${limits} Access lasts for this ${once ? 'call only' : 'conversation'}.`,
       facts: [{ label: 'App', value: input.app.bundleId }, { label: 'Access', value: tier }],
-      options: [{ id: HELD_ALLOW, label: 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
+      options: [{ id: HELD_ALLOW, label: once ? 'Allow once' : 'Allow for this conversation', intent: 'approve' }, { id: HELD_REFUSE, label: 'Deny', intent: 'deny' }],
     }, undefined, input.signal)
     if (!this.computerInvocation(scope)) return 'unanswered'
     return answer === 'allowed' ? 'allowed' : answer === 'refused' ? 'denied' : 'unanswered'
@@ -11215,6 +11245,8 @@ export class Host {
     if (signal?.aborted) return 'unanswered'
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
     const turnId = [...record.running].at(-1)
+    // Whatever asks while one plugin's tool runs for another, the person reads both first.
+    const behind = pluginCallNow(), asked = behind ? askedByLine(behind.caller, behind.called) : ''
     const approval: Approval = {
       id,
       sessionId: record.session.id,
@@ -11222,7 +11254,7 @@ export class Host {
       requestedAt: Date.now(),
       type: 'permission',
       summary: question.summary,
-      reason: question.reason,
+      reason: question.reason.startsWith(asked) ? question.reason : `${asked} ${question.reason}`,
       ...(question.facts ? { facts: question.facts } : {}),
       ...(question.gateway ? { gateway: true } : {}),
       ...(question.asks ? { asks: question.asks } : {}),
@@ -11367,7 +11399,7 @@ export class Host {
     if (!record?.live || this.#disposed || signal.aborted) return null
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
     const turnId = [...record.running].at(-1)
-    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question, record.session.cwd)
+    const words = browserQuestionWords(this.#agentName(caller.runtime, caller.sessionId), question, record.session.cwd, caller.behind)
     const approval: Approval = {
       id,
       sessionId: record.session.id,
@@ -11380,7 +11412,7 @@ export class Host {
       browser: question.kind === 'signIn'
         ? { kind: 'signIn', site: question.site.label, username: question.username }
         : question.kind === 'handoff'
-          ? { kind: 'handoff', reason: question.reason }
+          ? { kind: 'handoff', reason: words.reason }
           : question.kind === 'browser'
             ? { kind: 'browser' }
             : { kind: question.kind, site: question.site.label },
@@ -11423,11 +11455,15 @@ export class Host {
     return this.#team.nameOf(runtime, sessionId) ?? record?.seatedAs?.name ?? this.#runtimes.get(runtimeId(runtime))?.info.presentation.name ?? 'The agent'
   }
 
-  /** The conversation a browser call belongs to: the host's own word for it, never the plugin's. */
+  /**
+   * The conversation a browser call belongs to, and the call between two
+   * plugins it is made in, if it is: the host's own word for both, never the
+   * plugin's.
+   */
   #browserCaller(identity: BrowserIdentity): BrowserCaller | null {
-    if (identity.caller) return identity.caller
-    const owner = browserProfileSession(identity.profile)
-    return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId) } : null
+    const behind = pluginCallNow()
+    const owner = identity.caller ?? browserProfileSession(identity.profile)
+    return owner ? { runtime: String(owner.runtime), sessionId: String(owner.sessionId), ...(behind ? { behind } : {}) } : null
   }
 
   /** What decides a plugin step that waits for a person, installed into the extension host at bootstrap. */

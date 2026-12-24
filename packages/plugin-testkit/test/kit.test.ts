@@ -12,6 +12,8 @@ import { resultText, startKit, type AgentTape } from '../src/index.js'
  */
 
 const SAMPLE = fileURLToPath(new URL('./fixtures/sample-plugin', import.meta.url))
+const CALLED = fileURLToPath(new URL('./fixtures/called-plugin', import.meta.url))
+const CALLING = fileURLToPath(new URL('./fixtures/calling-plugin', import.meta.url))
 // Every test here runs on Node 22 and Node 26. Only confinement differs: the
 // host confines a plugin's process only on a runtime whose permission model
 // refuses the network, which Node 22's does not, so there the kit must say
@@ -210,4 +212,23 @@ test('one kit runs at a time in a process', async (t) => {
   await assert.rejects(startKit({ checkout: { files: { '../outside.txt': 'no' } } }))
   const after = await startKit()
   await after.dispose()
+})
+
+test('a plugin that uses another’s tools is tested beside it, through its hooks and the person', async (t) => {
+  const kit = await startKit({ checkout: { files: { 'notes.txt': 'one two three\n', 'secret.txt': 'four\n' } }, consent: 'no' })
+  t.after(() => kit.dispose())
+  await kit.load(CALLING)
+  assert.equal(resultText(await kit.callTool('release_note', { path: 'notes.txt' })), 'Ready, not counted', 'the plugin it calls is not there')
+
+  await kit.load(CALLED)
+  assert.equal(resultText(await kit.callTool('release_note', { path: 'notes.txt' })), 'Ready, 3')
+  assert.equal(resultText(await kit.callTool('release_note', { path: 'secret.txt' })), 'Ready, That file is not counted.', 'a hook refuses it as it would an agent')
+
+  assert.equal(resultText(await kit.callTool('release_publish', { path: 'notes.txt' })), 'Refused by the person: Publish the count of “notes.txt”. It was not done.')
+  assert.deepEqual(kit.consent.asked.map((question) => [question.pluginName, question.callingPlugin?.name]), [['Word count', 'Release']])
+  kit.consent.answer('yes')
+  assert.equal(resultText(await kit.callTool('release_publish', { path: 'notes.txt' })), 'published 3')
+
+  await kit.host.setEnabled('word-count', false)
+  assert.equal(resultText(await kit.callTool('release_note', { path: 'notes.txt' })), 'Ready, not counted')
 })

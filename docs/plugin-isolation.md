@@ -92,7 +92,9 @@ The promises come in two kinds:
 
 1. **The host never acts for one plugin on another's request.** A request is
    attributed to the pipe it came from. Nothing a plugin writes into a
-   request changes that.
+   request changes that. The one thing a plugin can have another do is run a
+   tool that plugin offers and the person agreed to
+   ([a call to another plugin](#a-call-to-another-plugin)).
 2. **The host never grants more than the person agreed to.** At install, the
    host records the permissions the person saw and accepted. It checks every
    call against that record. It refuses to start a plugin whose manifest has
@@ -104,7 +106,8 @@ The promises come in two kinds:
    ends.
 4. **The host never shows one plugin another's work.** The host sends each
    call, and each lease, down the pipe of the plugin it is for, and no
-   other.
+   other. A tool used by another plugin hands that plugin its answer, as it
+   would an agent.
 
 ### What a plugin can do without asking
 
@@ -364,8 +367,12 @@ some other way: in a confined process there is no other way.
 
 **Where a call runs.** A tool call or a context read runs in the checkout the
 host admitted for its conversation, as the same call made by a built-in
-plugin would. A command, a hook and work outside any lease run in the open
-workspace.
+plugin would. A command keeps the folder that was open when it started, for as
+long as it runs, by the folder's real path: a link opened as the project can be
+led elsewhere without taking the command along. A job it starts is held to that
+folder. With another one open when its turn comes, another worktree of the
+project included, the job fails and says so. So does the job of a command that
+ran with no folder open, once one is. A hook and work outside any lease run in the open workspace.
 
 **Android devices need a live lease.** A device acts for a conversation, so
 a `capability/call` for one is refused when it comes from startup, a timer,
@@ -374,7 +381,9 @@ or a lease that ended, whatever the plugin was granted.
 **Hosted work stops with the plugin.** A program, a request or a device
 command the host runs for a plugin is ended when that plugin's process
 exits, is turned off or is uninstalled. It does not finish for a plugin that
-is gone.
+is gone. What a job asked for ends with the job, stopped or done, and code it
+left running starts no program after that. The job, or the call, is over once the
+host has read its answer: a request that arrives with the answer is already too late.
 
 **Secrets are used in the host, not handed over.** Secrets are the `secrets`
 proposed API, so the first check is the parent's own record of whether it gave
@@ -391,7 +400,8 @@ header or query parameter the declaration names, the request does
 not follow a redirect, and the answer the plugin gets has the credential
 replaced with `[secret]` where it appears as it is, escaped or in base64. An
 answer in a compression the host cannot undo is refused, since it could not be
-searched. What keeps a secret is the hosts it may be sent to, not the search.
+searched, and so is a request for a part of an answer (`Range`), before it is
+sent. What keeps a secret is the hosts it may be sent to, not the search.
 `ctx.secrets.describe` answers
 whether a secret is set, whose it is and its role; the value crosses to the
 plugin process only through `ctx.secrets.read`, for a secret whose declaration
@@ -553,6 +563,81 @@ request.
   the checkout, or a host its record does not list, the broker refuses. It
   uses the same `Permission denied` message a built-in plugin gets.
 
+## A call to another plugin
+
+`ctx.plugins.call` (proposed) has one plugin use a tool another offers. The two
+processes never speak: the caller asks the host, and the host makes the call an
+agent would have made. On every call, before anything runs, the host checks its
+own copies of what was agreed, never what a process says:
+
+1. The caller was given the `plugins` proposal, and its manifest names this
+   plugin and tool under `calls`.
+2. The request names a live tool call of the caller's own. That call's lease
+   gives the conversation, the project and Stop; the request has no field for
+   them. A lease that itself runs for another plugin is refused, so there is
+   never a third in the chain.
+3. The plugin with that id is a copy the person agreed to. The consent record
+   keeps, for each plugin a caller may call, where that plugin was installed from
+   and the digests of the manifests the person was shown for it, the newest
+   eight. A package that takes the id over later does not match, and neither does
+   a copy a rollback brings back that was never shown for this caller. The same
+   check is made again when the tool is about to run, after any step that waited.
+4. The called plugin is on and running, and its manifest offers the tool.
+
+The record is written from what a review showed. Each review has an id, and the
+host remembers for it the package and its digest, the place it would come from,
+the installed copy it would replace and the other plugins it was about: the copies this one would
+call, and the copies of those that would call it, each by its manifest and by
+where it came from, a folder by its real path. The install names the review it
+answers. If any of that is another by then, the install is refused and the
+review has to be read again; another review of the same package, open or left,
+changes nothing. An install that names no review agrees to no new call.
+
+The call then enters by the server's gate, from a context of its own, so nothing
+the calling tool was admitted for goes with it: not its answer from the person,
+its checkout or its grants. The ceiling, the pins, the hooks and the person are
+asked as for an agent. The called tool runs in its own plugin's process with its
+own plugin's grants, and is told who called. A step that waits is asked about
+under both names, and an answer given for one caller, or for an agent, is not an
+answer for another. The caller's deadline waits for a call that is made, which
+has its own, and never for one that is refused. So that a waiting deadline is not
+a way to keep another plugin busy, the host counts by lease: 4 calls open at a
+time and 100 in all, every call the host is asked for among them.
+
+What the called tool then asks the host for comes down its own pipe, with nothing
+on it that says for whom. The host knows: each lease it minted for that tool
+call, and for a hook that runs before it, holds the call between the two plugins
+(`pluginCallNow`), and the host takes that up again before it serves a request
+under the lease. The hooks that run after the tool are not waited for, so they
+get a call of their own between the same two plugins. So the browser's gate, the
+computer's, a push and every held question see one call object, name both plugins,
+and keep a yes by that object alone. What the conversation was allowed is not
+read for it, and what was blocked or refused is. A lease ends with the call, and
+with the caller's own tool call if that ends first, even while the called tool is
+still at work: its next request is refused. A team, forge or agent request also
+says which lease it was made under, so what such a call left running is refused
+even while an agent's own call to the same plugin is open. A browser request is
+held to the call it arrived in, taken as it arrives: one that has to wait for the
+browser or for the page's address, and whose call ends meanwhile, does nothing and
+asks nothing.
+
+Two limits of this. A page can start a download after the click that asked for it
+has answered, and nothing in the browser says which click that was. A download
+that starts during such a call, or within ten seconds of its end, is asked about
+as that call's, and one that starts later as the agent's own. While two such calls
+use one conversation's browser at once, it is asked about as the later one's. Each
+file has its own question, so at most five wait for an answer at once and a further
+one is refused, and a no to one takes back the questions about the others from that
+site. And where an
+agent's client gives a call up before the person has answered, the question goes
+with the call instead of waiting for the agent to ask again.
+
+Both the call and a refusal are written to the desk's record, without what was
+said. A request that names no live tool call, or is past the count, is written to
+the caller's own log instead, which has a fixed size. When Stop or the end of the
+caller comes first, the called tool is told to stop as for an agent's call and the
+record says `stopped`: how it ended is not known.
+
 ## Lifecycle
 
 | Event | What happens |
@@ -567,7 +652,7 @@ request.
 | **Memory** | Every 5 s the host reads each plugin process's memory from the operating system on macOS and Linux. Two readings in a row over the limit, 1 GB unless the host says otherwise, and the host kills the process from its own side. The runtime's heap limit is set to the same figure, so a heap that fills between readings stops the process there too; on Windows, where the host has no reader of its own yet, that heap limit is what holds the figure. The calls and jobs in flight fail with the reason, the plugin's page says it under *Last stopped* until the plugin is turned off, updated or removed, and the crash path then takes over: a plugin stopped this way again after its restarts waits for the person, with that reason. |
 | **Silence** | Every 5 s the host asks each plugin process a question it answers from its own loop. A process that leaves six questions in a row unanswered (30 s) while the host has nothing else in flight with it is killed from the host's side, with the reason on its page, and the crash path takes over. A call or a job in flight, however long, is the plugin working, so it never counts; nor does a question that went out late because the machine slept or the host was itself held up. Its run counts as healthy only until it last answered, so a plugin that goes silent each time it starts uses up its restarts and then waits for the person. |
 | **Wedge** | A call that overruns its deadline (30 s unless the host says otherwise) gets the process killed from the host's side. The crash path then takes over. A call from the plugin's own page is answered at its deadline instead, and its handler is told to stop; the process runs on. A handler that has not ended five seconds later has its process restarted at once, logged as a call that would not stop and not counted as a crash; after three such restarts within ten minutes, the next stops the plugin until the person starts it again. |
-| **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. Once the directory is gone the plugin is gone, even if its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
+| **Uninstall** | The process is stopped, then the installed directory and the consent record's entry are removed. The directory is moved out of its place first: from then on the plugin is gone, even if some of its files or its entry cannot be: one left behind grants nothing new, since an install writes its own entry first. What the plugin kept in its store goes too, for every project; when it cannot be removed the person is told, and an install with no copy of the plugin in place removes it first or does not go ahead. A copy an update had set aside when it was cut short still counts as in place for a package from the same source, where the last yes was for that source too. A question that named no saved data is not enough once there is some: the uninstall is refused, and the plugin goes on. Once an uninstall begins, turning the plugin on or installing it again is refused until it ends. |
 | **Host shutdown** | Every process is asked to stop by closing its pipe. After 2 s it is killed. |
 
 Install, reload, uninstall and enable or disable of one plugin run one at a time, in the order they were asked for, so none of them acts on a plugin another has changed under it.
@@ -623,7 +708,9 @@ from everything but its own plugin process.
   pressed something in the page, which it reads from the input the page was
   given and not from the page; each press asks once, so a page cannot ask
   over and over. The answer that runs it does nothing for the first moment
-  the question is up, so a press meant for the page is not taken for a yes.
+  the question is up, so a press meant for the page is not taken for a yes. A
+  yes is for the folder that was open when the desk asked: opening another one
+  withdraws the question.
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is
@@ -718,6 +805,7 @@ says it opens in the HarnessDesk app.
 | `ctx.binary` (proposed) | `network.hosts`, and `binary` in `proposedApi`; with `auth`, `secrets` in `proposedApi` too | host, which measures the body before it is decoded and the answer as it arrives | pipe | none; a running job's Stop ends its requests, as it does for `ctx.http` |
 | `ctx.shell` | `shell`, whole or naming the program | host, which finds a named program on its own PATH | pipe | lease's checkout, else the open workspace |
 | `ctx.programs` (proposed) | `shell`, as for `ctx.shell`; each variable it sets, when the grant names programs; `storage` for a job's own folder; and `programs` in `proposedApi` | host, which sends the output to the call that asked for it | pipe | lease's checkout, else the open workspace; the lease of the running job, for that job's own folder (required) |
+| `ctx.plugins` (proposed) | `calls`, naming the plugin and the tool, and `plugins` in `proposedApi`; `offers` in the called plugin's manifest | the called plugin's process, with that plugin's grants, through the server's gate | pipe | the lease of a tool call (required), and never one made for another plugin |
 | `ctx.browser` | `browser` | host's browser, a page per plugin and profile | pipe | lease (required) |
 | `ctx.editor` | `editor` | host's editor plane | pipe | — |
 | `ctx.team` | `team` | host's team engine | pipe | lease (required) |

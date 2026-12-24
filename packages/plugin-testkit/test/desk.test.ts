@@ -192,10 +192,12 @@ test('a page that is closed takes its question with it, and one whose plugin was
   const kit = await started(t, { consent: async () => { asked(); await answered; return 'yes' as const } })
   await kit.load(SAMPLE)
   const page = await kit.page('sample')
-  void page.press(() => page.app.run('publish', 'the cut'))
+  const run = page.press(() => page.app.run('publish', 'the cut'))
   await question
   page.close()
   assert.equal(page.closed, 'closed')
+  await assert.rejects(run, /This screen was closed before its answer came/)
+  await assert.rejects(page.app.call('status'), /This screen is closed/)
   answer()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal((kit.panels()[0]?.data as { blocks: { text?: string }[] }).blocks[0]?.text, 'Not read yet', 'the yes that came too late ran nothing')

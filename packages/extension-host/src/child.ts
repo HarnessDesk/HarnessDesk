@@ -31,6 +31,7 @@ import {
   setConsentEngine,
   setProjectConfigEngine,
   setRunRecordEngine,
+  withCallingPlugin,
   withUpstreamConsent,
   capabilityWorkMs,
   runBrowserInvocation,
@@ -250,12 +251,23 @@ const askHost = <M extends keyof ChildToHostMethods>(
 ): Promise<ChildToHostMethods[M]['result']> =>
   new Promise((resolve, reject) => {
     const id = ++nextHostRequest
+    // These speak for the conversation of a call the host made, so they say which call: what one left running when it
+    // ended is told from the next one's.
+    const lease = /^(?:agents|forge|team)\//.test(method) ? capabilityLease.getStore() : undefined
+    if (lease !== undefined) params = { ...params, lease }
     const ios = method === 'ios/call' ? params as ChildToHostMethods['ios/call']['params'] : undefined
     const computer = method === 'computer/call' ? params as ChildToHostMethods['computer/call']['params'] : undefined
     const capability = method === 'capability/call' ? (params as ChildToHostMethods['capability/call']['params']).call : undefined
     // A computer call can wait for the person's approval before it works, so
     // it is held to its own end-to-end bound rather than the generic one.
     const consent = method === 'consent/request' ? params as ChildToHostMethods['consent/request']['params'] : undefined
+    // Another plugin's tool is held to its own deadline by the parent, and any step of it may wait on the person: with a
+    // deadline of its own here, a call answered late would read as one that never ran.
+    if (method === 'plugins/call') {
+      hostPending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      send({ request: id, method, params })
+      return
+    }
     const timeoutMs = (ios ? iosReplyTimeoutMs(ios.call) : computer ? computerReplyTimeoutMs(computer.call) : capability ? capabilityReplyTimeoutMs(capability) : consent ? consentReplyTimeoutMs(consent.deadline) : PERSON_METHODS.has(method) ? PERSON_REPLY_TIMEOUT_MS : method === 'artifacts/put' ? ARTIFACT_PUT_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS) * requestTimeoutScale
     const timer = setTimeout(() => {
       hostPending.delete(id)
@@ -558,6 +570,12 @@ kernel.setPluginWork(remoteWork)
 /** `ctx.notify` for the plugin in this process: the note crosses to the parent, which sends it under the plugin's name. */
 kernel.setPluginNotes((_owner, note) => askHost('notify/send', note))
 
+/** `ctx.plugins` for the plugin in this process: the parent makes the call, or says why not. */
+kernel.setPluginCalls({
+  call: (_owner, request) => askHost('plugins/call', { ...leaseParams(), ...request }),
+  status: (_owner, plugin) => askHost('plugins/status', { plugin }),
+})
+
 /** The jobs this process runs now, by id, so `job/cancel` reaches the right signal. */
 const runningJobs = new Map<string, AbortController>()
 
@@ -632,6 +650,8 @@ const handlers: Handlers = {
     // conversation its own lease names; this process never learns which.
     setBrowserAccess({
       admit: async ({ kind, url, method }, identity) => {
+        // The desk asks about a download itself, when one starts.
+        if (kind === 'download') throw new Error('A plugin does not ask about a download: HarnessDesk does, when one starts.')
         await askHost('browser/access', { invocation: identity.invocation, kind, url, ...(method ? { method } : {}) })
       },
       handoff: (reason, identity) => askHost('browser/takeover', { invocation: identity.invocation, reason }),
@@ -696,11 +716,12 @@ const handlers: Handlers = {
   },
   'command/run': async (params) => ({
     handled: typeof params.registrationId === 'string' && await withBrowser(params.browser, () => withCapabilityLease(params.capabilityLease, () =>
-      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope, undefined, { id: params.registrationId }))))),
+      withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runCommand(params.name, params.argument, params.scope, undefined, { id: params.registrationId }, params.folder))))),
   }),
   'tool/invoke': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () =>
-      withUpstreamConsent(params.consent, () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null))))),
+      withUpstreamConsent(params.consent, () => withCallingPlugin(params.calledBy === undefined ? null : { id: params.calledBy, name: params.calledBy },
+        () => kernel.invokeTool(params.id as never, params.args, params.scope, params.browser ?? null)))))),
   'hooks/run': (params) => withCapabilityLease(params.capabilityLease, () =>
     withIosInvocation(params.iosInvocations, () => withComputerRemoteInvocations(params.computerInvocations, () => kernel.runHooks(params.invocation)))),
   'hooks/runOne': async (params) => {
@@ -753,7 +774,7 @@ const handlers: Handlers = {
     return null
   },
   'workspace/set': (params) => {
-    kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.admitted ? { admitted: params.admitted } : {}) })
+    kernel.setWorkspace({ root: params.root, branch: params.branch, ...(params.real === undefined ? {} : { real: params.real }), ...(params.admitted ? { admitted: params.admitted } : {}) })
     return null
   },
   'job/run': async (params) => {

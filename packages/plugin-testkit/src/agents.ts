@@ -53,6 +53,19 @@ export interface ToolPath {
 export const resultText = (result: ToolResult): string =>
   result.ok ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n') : result.error
 
+/** One tool call as the desk makes it: the hooks before it, which may refuse it, the tool, and the hooks after it. */
+export const callThroughHooks = async (path: ToolPath, tool: { readonly id: ContributionId; readonly name: string }, args: unknown, scope: ScopeQuery): Promise<ToolResult> => {
+  if (path.handlesToolHooks) return path.invokeTool(tool.id, args, scope)
+  const verdict = await path.runHooks({ event: 'preToolUse', toolName: tool.name, arguments: args, scope })
+  if (verdict.decision !== 'allow') {
+    return { ok: false, error: verdict.decision === 'ask' ? `The person did not allow ${tool.name}.` : verdict.reason ?? 'Refused by a hook.' }
+  }
+  const result = await path.invokeTool(tool.id, args, scope)
+  // An adapter does not wait for these; a test does, so it can read what they did.
+  await path.runHooks({ event: 'postToolUse', toolName: tool.name, arguments: args, result, scope })
+  return result
+}
+
 /**
  * An agent in a conversation, scripted: it calls a plugin's tools the way an
  * adapter does for a real agent's call. The tool is found by name in the
@@ -77,15 +90,7 @@ export class KitAgent {
   async #call(tool: string, args: unknown): Promise<ToolResult> {
     const found = this.path.list('tool', this.scope).find((entry) => entry.name === tool)
     if (!found) return { ok: false, error: `${tool} is not a tool any loaded plugin offers in this conversation.` }
-    if (this.path.handlesToolHooks) return this.path.invokeTool(found.id, args, this.scope)
-    const verdict = await this.path.runHooks({ event: 'preToolUse', toolName: tool, arguments: args, scope: this.scope })
-    if (verdict.decision !== 'allow') {
-      return { ok: false, error: verdict.decision === 'ask' ? `The person did not allow ${tool}.` : verdict.reason ?? 'Refused by a hook.' }
-    }
-    const result = await this.path.invokeTool(found.id, args, this.scope)
-    // An adapter does not wait for these; a test does, so it can read what they did.
-    await this.path.runHooks({ event: 'postToolUse', toolName: tool, arguments: args, result, scope: this.scope })
-    return result
+    return callThroughHooks(this.path, found, args, this.scope)
   }
 
   /** What this agent did, as a tape that expects the same answers again. */

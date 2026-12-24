@@ -171,7 +171,9 @@ store.transport.request = (async (method, params) => {
       ? { name: one.name, label: one.label, kind: one.kind, set: false, ...(one.hosts ? { hosts: one.hosts } : {}) } : one)
     return secretsView()
   }
-  if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled' || method === 'plugin/uninstall') return undefined
+  if (method === 'plugin/install' || method === 'plugin/configure' || method === 'plugin/setEnabled') return undefined
+  if (method === 'plugin/uninstall') return {}
+  if (method === 'plugin/data/read') return { kept: true }
   if (method === 'plugin/proposedApi/read' || method === 'plugin/proposedApi/set') {
     if (method === 'plugin/proposedApi/set') proposedSaved = (params as { allowed: boolean }).allowed
     return { packaged: !source, saved: proposedSaved, allowed: source || proposedSaved }
