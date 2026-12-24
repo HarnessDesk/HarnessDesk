@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -849,6 +849,16 @@ it('a browser has its own button: off until the computer can be reached through 
   const off = mount({ ...linked, pending: [] })
   expect(off.box.textContent).toContain(BROWSER_LINK_NEEDS)
   expect(buttonNamed(off.box, 'Show link')?.disabled).toBe(true)
+  // The relay stopped on purpose here (another copy of this desk took its place, or the account refused it): the desk
+  // would refuse the link, so the button is off, and the row does not ask for a sign-in that may already be done.
+  for (const relay of ['replaced', 'refused'] as const) {
+    const stopped = mount({ ...online, relay })
+    expect(buttonNamed(stopped.box, 'Show link')?.disabled).toBe(true)
+    expect(stopped.box.textContent).toContain(BROWSER_LINK_STOPPED)
+    expect(stopped.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
+  }
+  // Still connecting, or out of reach for the moment: the desk makes the link, so the button is on.
+  for (const relay of ['connecting', 'unreachable'] as const) expect(buttonNamed(mount({ ...online, relay }).box, 'Show link')?.disabled).toBe(false)
   // Reachable: the button makes a browser's link, and only that.
   const on = mount(online)
   expect(on.box.textContent).toContain(BROWSER_LINK_DESC)

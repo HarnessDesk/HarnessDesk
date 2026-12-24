@@ -83,7 +83,13 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     if (refuse) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
     if (url.pathname === '/v1/account/profile') { nickname = body.nickname ?? null; return Response.json({ ...account, id: profileOwner, nickname }) }
     if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }] })
-    if (url.pathname === '/v1/invites') return Response.json({ inviteId: 'invite-id', token: 'i'.repeat(43), expiresAt: 99999 })
+    if (url.pathname === '/v1/invites') {
+      // The account takes an invite with nothing in it, as a phone's has always been asked, or one that says it is a
+      // browser's and no more. Anything else it refuses, as the service does a body it does not know.
+      const said = JSON.stringify(body)
+      if (said !== '{}' && said !== '{"kind":"browser"}') return Response.json({ error: { code: 'bad_request' } }, { status: 400 })
+      return Response.json({ inviteId: 'invite-id', token: 'i'.repeat(43), expiresAt: 99999 })
+    }
     if (url.pathname === '/v1/push/send') return Response.json({ status: 'sent', apnsId: 'apns-1' })
     if (url.pathname === '/v1/desk/rename') { name = body.name!; return Response.json({ deskId, name }) }
     if (url.pathname === '/v1/links/revoke') {
@@ -645,7 +651,8 @@ for (const path of ['/desk/challenge', '/desk/session', '/desks/revoke']) for (c
 test('local-only sign-out removes the key without asking the account service', async () => {
   const r = await rig(); await r.service.signIn(); r.approve(); await r.timers.shift()!()
   const priorCalls = r.calls.length
-  assert.equal((await r.service.signOut(true)).status, 'signedOut')
+  const out = await r.service.signOut(true)
+  assert.deepEqual([out.status, out.held], ['signedOut', undefined], 'signed out here: no sign-in is held')
   assert.equal(r.calls.length, priorCalls)
   assert.deepEqual((await readdir(r.dir)).filter(file => file.endsWith('.sealed')), []); r.service.close()
 })
@@ -775,6 +782,7 @@ test('a saved account on a desk whose keyring is locked is kept, and the reason 
   const status = await reopened.status()
   assert.equal(status.status, 'signedOut')
   assert.match(status.error ?? '', /could not be opened, and the saved file was kept\. Signing in needs an unlocked keyring/)
+  assert.equal(status.held, true, 'signed out for now, with the sign-in still saved: nothing that rests on it is dropped')
   await assert.rejects(reopened.signIn(), /unlocked keyring \(GNOME Keyring or KWallet\)/)
   assert.deepEqual(await readFile(join(r.dir, file)), blob)
   reopened.close()
@@ -957,6 +965,7 @@ test('a desk signed out elsewhere is signed out here when the relay renews its s
   const status = await r.service.status()
   assert.equal(status.status, 'signedOut')
   assert.match(status.error ?? '', /signed out/)
+  assert.equal(status.held, undefined, 'no sign-in is held any more: what rested on it, a paired browser for one, goes')
   assert.equal(r.changes.at(-1), status, 'the phone link hears it, and stops the relay')
   await assert.rejects(r.service.relayAccess(), /Sign in/)
   r.service.close()
@@ -992,6 +1001,12 @@ test('a phone invite names the account service and the relay, and ends when the 
   const seen: string[] = []
   const stop = r.service.onChange(status => seen.push(status.status))
   assert.deepEqual(await r.service.createPhoneInvite(), { invite: 'i'.repeat(43), api: 'https://cloud.example.com', relay: 'wss://relay.example.com', expiresAt: 99_999_000 })
+  // What goes to the account: a phone's invite is asked with nothing in it, exactly as before kinds, so a service
+  // that knows nothing of kinds still makes it. A browser's says it is a browser's, and that alone.
+  const asked = () => r.calls.filter(call => call.path === '/v1/invites').map(call => call.body)
+  assert.deepEqual(asked(), [{}])
+  assert.equal((await r.service.createPhoneInvite('browser')).invite, 'i'.repeat(43))
+  assert.deepEqual(asked(), [{}, { kind: 'browser' }])
   await r.service.setReachable(false)
   assert.deepEqual(seen, ['signedIn'])
   stop()

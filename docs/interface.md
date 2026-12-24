@@ -1025,7 +1025,8 @@ local pairing requires no account link.
 
 **Add a browser** holds one row, **Browser link**, with **Show link**
 ([device kinds](device-kinds.md)). It needs this computer signed in with
-Reachable from your phone on, and says so while it is not. The link works
+Reachable from your phone on, and says so while it is not; when that
+connection has stopped on this computer it says that instead. The link works
 once, for ten minutes, and is pasted on the HarnessDesk website; it has no code
 to scan. One code is live at a time: a browser's link replaces a phone's code
 and the other way round. A browser that shows the link is asked about in the

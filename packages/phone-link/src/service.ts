@@ -420,7 +420,7 @@ export class PhoneLinkService {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
-      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
+      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment),
       onCodeUsed: () => this.#changed('codes'),

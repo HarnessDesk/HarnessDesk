@@ -100,6 +100,7 @@ const LINK_GONE = { used: 'A browser used this link.', expired: 'Expired. Choose
 export const BROWSER_LINK_DESC = 'Shows a link that works once, for ten minutes. Paste it on the HarnessDesk website to follow your Teams there. A browser can only read.'
 /** A browser connects through the account's relay and no other way, so the link waits for that. */
 export const BROWSER_LINK_NEEDS = 'To connect a browser, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
+export const BROWSER_LINK_STOPPED = 'A browser reaches this computer through your HarnessDesk account, and that connection is stopped on this computer.'
 /** What the person agrees to when the device asking is a browser. */
 export const BROWSER_ALLOW_WORDS = 'Once allowed, it can read your sessions and Teams as a list, and a Team’s run and its changes. It cannot start, answer or stop anything.'
 
@@ -348,7 +349,9 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   const phones = state.devices.filter(device => (device.kind ?? 'phone') === 'phone')
   const browsers = state.devices.filter(device => device.kind === 'browser')
   // A browser has no way in but the account's relay; the desk refuses its link without it, and the row says so first.
-  const browserReady = state.relay !== 'off'
+  // The three states the desk itself makes a link in. A relay that stopped on purpose (another copy of this desk took
+  // its place, or the account refused it) is neither: signing in and Reachable may both be done already.
+  const browserReady = state.relay === 'connecting' || state.relay === 'connected' || state.relay === 'unreachable'
   return <>
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
     <RefusedDevices refusals={state.refusals} more={state.refusalsMore} />
@@ -367,7 +370,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         browser says later changes it. It reads, and its link carries no address on this network. */}
     <Section title="Add a browser">
       <Rows>
-        <Row title="Browser link" desc={!browserReady ? BROWSER_LINK_NEEDS : forBrowser && gone ? LINK_GONE[gone] : forBrowser && live ? <PairingCountdown pairing={live} clock={clock} /> : BROWSER_LINK_DESC}
+        <Row title="Browser link" desc={state.relay === 'off' ? BROWSER_LINK_NEEDS : !browserReady ? BROWSER_LINK_STOPPED : forBrowser && gone ? LINK_GONE[gone] : forBrowser && live ? <PairingCountdown pairing={live} clock={clock} /> : BROWSER_LINK_DESC}
           control={<Button variant="outline" disabled={busy || !browserReady} onClick={() => onPair('browser')}>{shown && forBrowser ? 'New link' : 'Show link'}</Button>} />
         {live && forBrowser && <Row title="Paste the link in the browser" desc={<CodeText size="inherit"><span className="select-all break-all" data-slot="browser-link">{live.url}</span></CodeText>}
           control={<CopyButton text={live.url} label="Copy the browser link" caption="Copy link" onError={onCopyFailed} />} />}

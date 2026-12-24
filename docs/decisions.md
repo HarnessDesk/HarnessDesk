@@ -10815,9 +10815,15 @@ a browser that only reads.
   takes every entry of `devices` for a phone. Other devices are in a second
   list, which such a build never reads and drops when it rewrites the file. A
   downgrade forgets browsers. It can never promote one.
-- **A browser lives by its account link.** It has no way in but the relay, so
-  the desk drops it when the account ends its link or this computer signs out.
-  A phone keeps its pairing on this network, as before.
+- **A browser lives by its account link.** It has no way in but the relay, and
+  the desk holds it to that: on this network a browser's link pairs nothing
+  and a paired browser does not sign in. So the desk drops it when the account
+  ends its link or this computer signs out, however the desk comes to hear of
+  either. A phone keeps its pairing on this network, as before.
+- **Pairing again cannot change a kind.** A device already paired as one kind
+  that shows a code of another is refused before the code is spent. Otherwise
+  a phone handed a browser's link would lose its grants at one press of Allow,
+  and a browser's key on a phone's code would become a phone.
 - **Rejected:** one live code per kind. Two codes on screen at once is a
   second thing to explain, and the page already says "replaced".
 - **Rejected:** recording a wrong claim for the person. It is a page or an app

@@ -13,7 +13,6 @@ import type { DeviceSurface } from '@harnessdesk/phone-link'
 
 const PHASES: ReadonlySet<string> = new Set<PhoneWorkPhase>(['running', 'needsYou', 'watching', 'done'])
 const RUN_STATES: ReadonlySet<string> = new Set<PhoneRunState>(['running', 'needs-you', 'checks-failed', 'changes-requested', 'ready', 'stopped', 'done'])
-const ROWS = 200
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -46,7 +45,7 @@ export const browserWorkSnapshot = (snapshot: unknown): BrowserWorkSnapshot => {
   const items = Array.isArray(from?.['items']) ? from['items'] : []
   return {
     deskName: words(from?.['deskName'], 60),
-    items: items.slice(0, ROWS).flatMap(item => { const row = browserItem(item); return row ? [row] : [] }),
+    items: items.flatMap(item => { const row = browserItem(item); return row ? [row] : [] }),
   }
 }
 
@@ -67,3 +66,9 @@ export const BROWSER_SURFACE: DeviceSurface = {
 
 /** A browser's answer to a call in its table, where a phone's answer holds more than a browser is sent. */
 export const browserResult = (method: string, result: unknown): unknown => method === 'workspace/read' ? browserWorkSnapshot(result) : result
+
+/**
+ * What a browser's call is run with. `workspace/read` takes nothing from a browser: its one option, `refreshUsage`,
+ * has the desk read usage again, for a section a browser is never sent.
+ */
+export const browserParams = (method: string, params: unknown): unknown => method === 'workspace/read' ? {} : params

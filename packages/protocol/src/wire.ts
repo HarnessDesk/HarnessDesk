@@ -985,6 +985,11 @@ export interface HarnessDeskAccountStatus {
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
   readonly error?: string
+  /**
+   * On `signedOut` only: this desk still holds a sign-in it cannot use right now, in storage it could not open or with
+   * an account it could not read yet. Absent, the desk holds none: it signed out, or the account signed it out.
+   */
+  readonly held?: true
 }
 
 /** A Host incarnation, record generation, body revision and contiguous session notification cursor. */

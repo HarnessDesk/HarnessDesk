@@ -59,6 +59,11 @@ export interface EndpointDeps {
    * refused, so an account link is never a way in for a key the account did not name.
    */
   readonly expectDevice?: string
+  /**
+   * True for a connection on this network. Only a phone comes in that way: every other kind's one way in is the
+   * account's relay, so ending its account link ends its reading.
+   */
+  readonly nearby?: boolean
   /** What this desk runs on, told to a phone as it signs in or pairs. Left out on a platform the phone has no word for. */
   readonly platform?: DeskPlatform
   onFailure?(reason: string): void
@@ -226,6 +231,8 @@ export class PhoneEndpoint {
       if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
       if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
+      // Not told it is unpaired: its key is still good the way it is meant to come in.
+      if (this.deps.nearby && kindOf(device) !== 'phone') return this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
       await registry.touch(id, this.deps.now())
       if (this.closed) return
       this.#device = registry.get(id)
@@ -244,8 +251,9 @@ export class PhoneEndpoint {
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
     // What the device says it is can only get it refused: compared after the secret matches and before the code is
     // spent, so the code stays good for the right device. The person is not asked and nothing is recorded for them:
-    // the code names its kind, and the app or page that read it says which it is for.
-    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind)
+    // the code names its kind, and the app or page that read it says which it is for. The same answer meets a code
+    // that is not a phone's shown on this network, and a device already paired here as another kind.
+    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, ...(this.deps.nearby ? { nearby: true } : {}) })
     if (taken === 'wrong-kind') return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
     if (taken === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.

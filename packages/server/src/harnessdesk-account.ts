@@ -174,7 +174,14 @@ export class HarnessDeskAccount {
     const savedName = Name.safeParse(prefs['accountDeskName'])
     return { name: savedName.success ? savedName.data : (Name.safeParse(this.#options.deskName).data ?? hostname().slice(0, 80)) || 'This desk', reachable: prefs['accountReachable'] === true }
   }
-  #signedOut(error?: string): HarnessDeskAccountStatus { return { status: 'signedOut', desk: this.#desk(), phones: [], ...(error ? { error } : {}) } }
+  /**
+   * Signed out as it stands now. `held` says a sign-in is still saved here that this desk cannot use at the moment
+   * (storage it could not open, a session it has not read the account with yet), so what rests on the sign-in having
+   * ended, a paired browser's row for one, is left alone.
+   */
+  #signedOut(error?: string): HarnessDeskAccountStatus {
+    return { status: 'signedOut', desk: this.#desk(), phones: [], ...(error ? { error } : {}), ...(this.#storageBlocked || this.#secrets?.session ? { held: true as const } : {}) }
+  }
   #emit(status: HarnessDeskAccountStatus) {
     this.#snapshot = status
     if (this.#closed) return
@@ -273,7 +280,9 @@ export class HarnessDeskAccount {
         try { await this.#refresh(generation) }
         catch {
           if (this.#current(generation) && this.#secrets?.session) {
-            this.#emit({ ...this.#snapshot, error: 'Your account is unavailable. Retrying when connected.' })
+            // With nothing cached the desk reads as signed out for now, said afresh so it carries that the session is still held.
+            const unavailable = 'Your account is unavailable. Retrying when connected.'
+            this.#emit(this.#snapshot.status === 'signedOut' ? this.#signedOut(unavailable) : { ...this.#snapshot, error: unavailable })
             this.#retryUntilConnected = true
             this.#retryLater(generation)
           }

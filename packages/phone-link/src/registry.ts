@@ -202,8 +202,13 @@ export class DeviceRegistry {
    * `takeOffer`, saying what the code was for. `claim` is what the device says it is, when it says: it is compared
    * after the secret matches and before the code is spent, so a device of the wrong kind is turned away (`wrong-kind`)
    * and the code stays good for the right one. A device that claims nothing takes the code's kind.
+   *
+   * `from` is what the desk itself knows of the device showing the code, and turns it away the same way, the code
+   * unspent: `nearby`, when it came in on this network, where only a phone pairs (every other kind's one way in is
+   * the account's relay); and `device`, its id, when a device already paired here as another kind shows it. A kind
+   * never changes after pairing: the device is removed first, then paired again.
    */
-  redeemOffer(secret: string, now: number, claim?: string): { readonly kind: DeviceKind } | 'wrong-kind' | null {
+  redeemOffer(secret: string, now: number, claim?: string, from: { readonly device?: string; readonly nearby?: boolean } = {}): { readonly kind: DeviceKind } | 'wrong-kind' | null {
     this.#sweepOffers(now)
     let found: string | null = null
     for (const known of this.#offers.keys()) {
@@ -213,6 +218,11 @@ export class DeviceRegistry {
     if (found === null) return null
     const { id, kind } = this.#offers.get(found)!
     if (claim !== undefined && claim !== kind) return 'wrong-kind'
+    if (from.nearby && kind !== 'phone') return 'wrong-kind'
+    if (from.device !== undefined) {
+      const held = this.#devices.get(from.device)
+      if (held ? kindOf(held) !== kind : this.isUnknownKind(from.device)) return 'wrong-kind'
+    }
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)

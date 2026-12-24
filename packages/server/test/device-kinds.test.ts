@@ -29,10 +29,16 @@ class FakeAccount implements PhoneRelayAccount {
   readonly #listeners = new Set<(status: HarnessDeskAccountStatus) => void>()
   constructor(private readonly relay: RelaySim) {}
   emit(next: Partial<HarnessDeskAccountStatus>): void {
-    this.snapshot = { ...this.snapshot, ...next } as HarnessDeskAccountStatus
+    // Each status says for itself whether it carries an error or a held sign-in: neither is kept from the one before.
+    const { error: _error, held: _held, ...kept } = this.snapshot
+    this.snapshot = { ...kept, ...next } as HarnessDeskAccountStatus
     for (const listener of this.#listeners) listener(this.snapshot)
   }
   reachable(on: boolean): void { this.emit({ status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null }, desk: { name: 'Studio', reachable: on } } as never) }
+  /** The account's own list of what it links to this desk, as a read brings it. */
+  links(...ids: string[]): void { this.emit({ phones: ids.map(deviceId => ({ deviceId, name: 'A linked device', lastSeenAt: null })) }) }
+  /** Signed out, in one of the ways a desk hears of it. */
+  signedOut(how: Pick<HarnessDeskAccountStatus, 'error' | 'held'> = {}): void { this.emit({ status: 'signedOut', phones: [], ...how }) }
   async status() { return this.snapshot }
   onChange(listener: (status: HarnessDeskAccountStatus) => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   async relayAccess() { return { url: this.relay.url, deskId: DESK, token: 'desk-token', prove: async () => 'proof' } }
@@ -89,6 +95,8 @@ let control: PhoneLinkControl | null = null
 let snapshot = snapshotOf()
 let broadcast: (notification: WireNotification) => void = () => {}
 const calls: string[] = []
+/** What each `workspace/read` a device asked for was run with (the link's own reads, for the event, ask with nothing and are left out by the tests that look). */
+const reads: unknown[] = []
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'hd-device-kinds-'))
@@ -96,6 +104,7 @@ beforeEach(async () => {
   account = new FakeAccount(relay)
   snapshot = snapshotOf()
   calls.length = 0
+  reads.length = 0
 })
 afterEach(async () => {
   await running?.close()
@@ -106,9 +115,9 @@ afterEach(async () => {
 
 const start = async () => {
   const host = {
-    call: async (method: string) => {
+    call: async (method: string, params: unknown) => {
       calls.push(method)
-      if (method === 'workspace/read') return snapshot
+      if (method === 'workspace/read') { reads.push(params); return snapshot }
       if (method === 'workspace/team/run/read') return { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
@@ -279,14 +288,100 @@ test('the desk lets a browser go when the account ends its link or the desk sign
   relay.notifyRevoked(phone.id)
   await new Promise(resolve => setTimeout(resolve, 150))
   assert.ok(desk.state().devices.some(device => device.id === phone.id), 'the phone’s row stays')
-  // An account the desk cannot read right now is not a sign-out, and drops nothing.
-  account.emit({ status: 'signedOut', error: 'The account could not be reached.' } as never)
+  // Signed out for now, with the sign-in still saved (storage the desk could not open, an account it could not read
+  // yet): not a sign-out, and nothing is dropped.
+  account.signedOut({ error: 'Your encrypted account could not be opened. The saved file was kept.', held: true })
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.ok(desk.state().devices.some(device => device.id === second.sim.id))
-  // The desk signs out: every browser goes, since none has another way in. The phone stays.
+  // The person signs out here: every browser goes, since none has another way in. The phone stays.
   account.reachable(true)
-  account.emit({ status: 'signedOut', error: undefined } as never)
+  account.signedOut()
   await until(() => !desk.state().devices.some(device => device.kind === 'browser'), 'the browsers to be dropped at sign-out')
   assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
   phone.close()
+})
+
+test('a sign-out the account made from elsewhere drops every browser too, though the desk hears of it as an error', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk)
+  await pairBrowser(desk)
+  // What the account service says when the account refused this desk's session: signed out, with a notice, and no
+  // sign-in held any more (`harnessdesk-account.test.ts` holds the service to that).
+  account.signedOut({ error: 'This desk was signed out. Sign in again.' })
+  await until(() => !desk.state().devices.some(device => device.kind === 'browser'), 'the browser to be dropped')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
+  phone.close()
+})
+
+test('a desk that starts signed out lets go of a browser it still lists: signing out while Mobile was off is a sign-out too', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk)
+  const { sim } = await pairBrowser(desk)
+  phone.close(); sim.close()
+  await running!.close()
+  running = null
+  // Mobile was off while the person signed out. The link starts again and the first thing it hears is signed out.
+  account = new FakeAccount(relay)
+  const again = await start()
+  await until(() => !again.state().devices.some(device => device.kind === 'browser'), 'the browser to be dropped as the link starts')
+  assert.deepEqual(again.state().devices.map(device => device.name), ['Jane’s phone'])
+})
+
+test('a browser whose link the account ended while the desk was not listening goes when the account’s list stops naming it', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk)
+  const named = await pairBrowser(desk, 'On the list')
+  const fresh = await pairBrowser(desk, 'Not on it yet')
+  // The account's list names one browser and the phone. The other browser's link is a moment old and not on it yet:
+  // absence alone drops nothing.
+  account.links(phone.id, named.sim.id)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone', 'On the list', 'Not on it yet'])
+  // The computer slept through the unlink. The next read's list no longer names the browser it named before, nor the
+  // phone: the browser goes, and the phone keeps its pairing on this network.
+  account.links()
+  await until(() => !desk.state().devices.some(device => device.id === named.sim.id), 'the browser the list stopped naming to be dropped')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone', 'Not on it yet'])
+  // Paired again with the same key, it is a new link the list has not named: an old list does not drop it.
+  const link = await desk.pairing('browser')
+  const back = await PhoneSim.create(named.sim.key, decodePairingOffer(link.url))
+  await back.connect(`${relay.url}/v1/phone/${DESK}`, back.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(back)}` })
+  await back.enroll(back.offer!.enroll, 'On the list again', 'browser')
+  await until(() => desk.state().pending.length > 0, 'the browser to ask')
+  desk.allow(desk.state().pending[0]!.id)
+  await back.next(m => m.t === 'enroll.ok')
+  account.links(phone.id)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.ok(desk.state().devices.some(device => device.id === back.id && device.name === 'On the list again'))
+  phone.close(); fresh.sim.close(); back.close()
+})
+
+test('Use apps counts phones only: a browser neither keeps the switch on after the last phone goes nor counts as one', async () => {
+  const desk = await online()
+  assert.equal(desk.screen.paired(), 0)
+  // A browser alone is no phone: the switch's rule (off with the last phone) never sees one come or go.
+  const { sim } = await pairBrowser(desk)
+  assert.equal(desk.screen.paired(), 0, 'a paired browser is not a phone that could use apps')
+  const phone = await pairPhone(desk)
+  assert.equal(desk.screen.paired(), 1)
+  // The last phone is removed with the browser still paired: none is left, which is what turns the switch off.
+  await desk.revoke(phone.id)
+  assert.deepEqual(desk.state().devices.map(device => device.kind ?? 'phone'), ['browser'])
+  assert.equal(desk.screen.paired(), 0, 'the browser does not stand in for the phone that went')
+  sim.close(); phone.close()
+})
+
+test('a browser’s read is run with nothing but what its table allows: it cannot have the desk read usage again', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  const phone = await pairPhone(desk)
+  // (The link reads the work for itself too, with nothing asked; what is counted is a read run with the option.)
+  const refreshed = () => reads.filter(params => (params as { refreshUsage?: boolean } | undefined)?.refreshUsage === true).length
+  const before = reads.length
+  assert.deepEqual((await sim.request('workspace/read', { refreshUsage: true })).result, BROWSER_VIEW)
+  assert.ok(reads.length > before, 'the read ran')
+  assert.equal(refreshed(), 0, 'the option is for a section a browser is never sent, and is not passed on')
+  await phone.request('workspace/read', { refreshUsage: true })
+  assert.equal(refreshed(), 1, 'a phone’s own read is run as it asked')
+  sim.close(); phone.close()
 })

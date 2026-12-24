@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
-import { AuthOk, EnrollOk } from '@harnessdesk/contract'
+import { AuthOk, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
-  DeviceRegistry, MAX_DEVICES, PhoneLinkService,
+  DeviceRegistry, MAX_DEVICES, PhoneLinkService, RelayLink,
   type AccountOffer, type Device, type DeviceSurface, type PhonePolicy,
 } from '../src/index.js'
+import { RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
 
 /*
@@ -128,6 +129,20 @@ describe('the device file', () => {
     // A device that says nothing takes the code's kind; a code made with no kind is a phone's, as before.
     assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 30, 'browser').secret), 31), { kind: 'browser' })
     assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 40).secret), 41), { kind: 'phone' })
+    // On this network only a phone pairs: a browser's code shown there is turned away, unspent, whatever is claimed.
+    const nearby = b64u(registry.issueOffer(1000, 42, 'browser').secret)
+    assert.equal(registry.redeemOffer(nearby, 43, 'browser', { nearby: true }), 'wrong-kind')
+    assert.equal(registry.redeemOffer(nearby, 43, undefined, { nearby: true }), 'wrong-kind')
+    assert.deepEqual(registry.redeemOffer(b64u(registry.issueOffer(1000, 44, 'phone').secret), 45, undefined, { nearby: true }), { kind: 'phone' })
+    // A kind never changes after pairing: a device paired as one kind cannot take a code of another, and can take its own.
+    await registry.add(phone('a'))
+    await registry.add(aBrowser('b'))
+    const again = b64u(registry.issueOffer(1000, 46, 'browser').secret)
+    assert.equal(registry.redeemOffer(again, 47, undefined, { device: phone('a').id }), 'wrong-kind', 'a paired phone is not made a browser')
+    assert.deepEqual(registry.redeemOffer(again, 47, undefined, { device: aBrowser('b').id }), { kind: 'browser' }, 'the same browser pairs again')
+    const forPhone = b64u(registry.issueOffer(1000, 48, 'phone').secret)
+    assert.equal(registry.redeemOffer(forPhone, 49, 'phone', { device: aBrowser('b').id }), 'wrong-kind', 'a paired browser is not made a phone')
+    assert.deepEqual(registry.redeemOffer(forPhone, 49, undefined, { device: phone('a').id }), { kind: 'phone' })
     // One live code at a time, across kinds: either retires the other.
     const first = registry.issueOffer(1000, 50, 'phone')
     assert.equal(registry.issueOffer(1000, 51, 'browser').replaced, 1)
@@ -140,22 +155,41 @@ describe('the device file', () => {
 })
 
 describe('a browser on the link', () => {
+  const DESK = 'desk-'.padEnd(22, 'x')
   let service: PhoneLinkService
+  let relay: RelaySim | null = null
+  let link: RelayLink | null = null
   const calls: { method: string; kind: string }[] = []
+  /** The desk, and the account's relay beside it: a browser's one way in, and a way in for a phone too. */
   const start = async () => {
     service = await PhoneLinkService.start({
       dir, policy, surfaces: { browser }, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs: 400,
       call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); return { echoed: method } },
     })
+    link?.stop()
+    await relay?.close()
+    const room = relay = await RelaySim.start(DESK)
+    const running = link = new RelayLink({
+      credentials: async () => ({ url: room.url, deskId: DESK, token: 'desk-token', prove: async challenge => `proof-of-${challenge.slice(0, 4)}` }),
+      attach: (conn, dev, transport) => service.attachRelay(conn, dev, transport), onState: () => {}, random: () => 0, heartbeatMs: 40,
+    })
+    running.start()
+    for (let i = 0; i < 1000 && running.state !== 'connected'; i++) await new Promise(r => setTimeout(r, 10))
+    assert.equal(running.state, 'connected')
     return service
   }
-  afterEach(async () => { calls.length = 0; await service?.close() })
+  afterEach(async () => { calls.length = 0; link?.stop(); link = null; await service?.close(); await relay?.close(); relay = null })
 
-  /** A device with a code of `kind`, claiming `claim` (or nothing), connected and enrolling. */
-  const enroll = async (kind: 'phone' | 'browser', claim?: string, name = kind === 'browser' ? 'Jane’s browser' : 'Jane’s phone') => {
+  /** Connects on this network, or through the account's relay as the device the account linked. */
+  const connect = async (sim: PhoneSim, deskPub: string, way: 'nearby' | 'account') => {
+    if (way === 'nearby') await sim.open(service.port, deskPub)
+    else await sim.connect(`${relay!.url}/v1/phone/${DESK}`, deskPub, { authorization: `Bearer ${await relay!.ticketFor(sim)}` })
+  }
+  /** A device with a code of `kind`, claiming `claim` (or nothing), connected and enrolling: a browser's code through the relay, a phone's on this network, unless `way` says otherwise. */
+  const enroll = async (kind: 'phone' | 'browser', claim?: string, name = kind === 'browser' ? 'Jane’s browser' : 'Jane’s phone', way: 'nearby' | 'account' = kind === 'browser' ? 'account' : 'nearby') => {
     const code = service.createPairingCode(600, kind === 'browser' ? offerFromAccount : undefined, kind)
     const sim = await PhoneSim.fromCode(code.url)
-    await sim.open(service.port, sim.offer!.deskPub)
+    await connect(sim, sim.offer!.deskPub, way)
     await sim.enroll(sim.offer!.enroll, name, claim)
     return { sim, code }
   }
@@ -185,7 +219,7 @@ describe('a browser on the link', () => {
     assert.deepEqual(EnrollOk.parse(await again.sim.next(m => m.t === 'enroll.ok')).tiers, ['read'])
     // Signing in later says the same.
     const back = await PhoneSim.create(again.sim.key)
-    await back.open(service.port, again.sim.offer!.deskPub)
+    await connect(back, again.sim.offer!.deskPub, 'account')
     await back.auth()
     const signedIn = AuthOk.parse(await back.next(m => m.t === 'auth.ok'))
     assert.deepEqual([signedIn.kind, signedIn.tiers], ['browser', ['read']])
@@ -218,7 +252,7 @@ describe('a browser on the link', () => {
       assert.deepEqual(service.usedCodes(), service.usedCodes().filter(id => id !== wrong.code.id), 'the code is not spent')
       // The same code, now with the right device.
       const right = await PhoneSim.fromCode(wrong.code.url)
-      await right.open(service.port, right.offer!.deskPub)
+      await connect(right, right.offer!.deskPub, kind === 'browser' ? 'account' : 'nearby')
       await right.enroll(right.offer!.enroll, 'The right device', kind)
       assert.equal((await allowNext()).kind, kind)
       assert.equal(EnrollOk.parse(await right.next(m => m.t === 'enroll.ok')).kind, kind)
@@ -264,7 +298,7 @@ describe('a browser on the link', () => {
     sim.close()
     // On resume the events it missed are cut the same way, for the new connection.
     const back = await PhoneSim.create(sim.key)
-    await back.open(service.port, sim.offer!.deskPub)
+    await connect(back, sim.offer!.deskPub, 'account')
     await back.auth()
     const ok = await back.next(m => m.t === 'auth.ok')
     await back.send({ t: 'resume', epoch: ok.epoch, after: 0 })
@@ -290,6 +324,90 @@ describe('a browser on the link', () => {
     assert.equal(await service.setTiers(sim.id, ['read', 'screen']), true)
     assert.deepEqual(service.devices()[0]!.tiers, ['read', 'screen'], 'a phone’s tiers are the person’s to set, as before')
     sim.close()
+  })
+
+  test('a browser comes in through the account’s relay and no other way: on this network it neither pairs nor signs in', async () => {
+    await start()
+    // Its link shown on this network: turned away as a code that is not for this device, here. Nobody is asked,
+    // nothing is recorded, and the link is not spent.
+    const near = await enroll('browser', 'browser', 'Jane’s browser', 'nearby')
+    assert.equal((await near.sim.next(m => m.t === 'error')).reason, 'code-rejected')
+    assert.deepEqual([service.pending(), service.refusals(), service.devices()], [[], [], []])
+    assert.ok(!service.usedCodes().includes(near.code.id), 'the link is still good')
+    // The same link through the relay pairs it.
+    const away = await PhoneSim.fromCode(near.code.url)
+    await connect(away, away.offer!.deskPub, 'account')
+    await away.enroll(away.offer!.enroll, 'Jane’s browser', 'browser')
+    await allowNext()
+    await away.next(m => m.t === 'enroll.ok')
+    assert.equal(service.routeOf(away.id), 'account')
+    away.close()
+    // Paired, with a good key, it still does not sign in on this network, and is not told it is unpaired: the key
+    // is good the way it is meant to come in.
+    const local = await PhoneSim.create(away.key)
+    await connect(local, away.offer!.deskPub, 'nearby')
+    await local.auth()
+    const refused = await local.next(m => m.t === 'error')
+    assert.equal(refused.reason, undefined)
+    assert.deepEqual(service.refusals(), [], 'nothing for Settings to say')
+    const back = await PhoneSim.create(away.key)
+    await connect(back, away.offer!.deskPub, 'account')
+    await back.auth()
+    assert.equal(AuthOk.parse(await back.next(m => m.t === 'auth.ok')).kind, 'browser')
+    back.close()
+    // A phone is at home on both: nothing about it changed.
+    const phoneAway = await enroll('phone', undefined, 'Jane’s phone', 'account')
+    await allowNext()
+    assert.equal(EnrollOk.parse(await phoneAway.sim.next(m => m.t === 'enroll.ok')).kind, 'phone')
+    phoneAway.sim.close()
+    const phoneHome = await PhoneSim.create(phoneAway.sim.key)
+    await connect(phoneHome, phoneAway.sim.offer!.deskPub, 'nearby')
+    await phoneHome.auth()
+    assert.equal(AuthOk.parse(await phoneHome.next(m => m.t === 'auth.ok')).kind, 'phone')
+    phoneHome.close()
+  })
+
+  test('a kind never changes after pairing: the same key shown a code of another kind is refused, and keeps what it had', async () => {
+    await start()
+    // A paired phone, from an app that says nothing of its kind, is given a browser's link.
+    const first = await enroll('phone')
+    await allowNext()
+    await first.sim.next(m => m.t === 'enroll.ok')
+    first.sim.close()
+    const held = service.devices()[0]!
+    const link = service.createPairingCode(600, offerFromAccount, 'browser')
+    const asBrowser = await PhoneSim.create(first.sim.key)
+    await connect(asBrowser, first.sim.offer!.deskPub, 'account')
+    await asBrowser.enroll(decodePairingOffer(link.url).enroll, 'Jane’s phone')
+    assert.equal((await asBrowser.next(m => m.t === 'error')).reason, 'code-rejected')
+    assert.deepEqual(service.pending(), [], 'the person is not asked to turn a phone into a browser')
+    // (When it was last seen moves as it leaves; everything it is stays.)
+    const kept = (device: Device) => ({ ...device, lastSeenAt: null })
+    assert.deepEqual(service.devices().map(kept), [kept(held)], 'the phone is the phone it was, with its tiers')
+    assert.ok(!service.usedCodes().includes(link.id), 'and the link still pairs a browser')
+    // A browser pairs with that link, and its key is then shown a phone's code.
+    const page = await PhoneSim.fromCode(link.url)
+    await connect(page, page.offer!.deskPub, 'account')
+    await page.enroll(page.offer!.enroll, 'Jane’s browser', 'browser')
+    await allowNext()
+    await page.next(m => m.t === 'enroll.ok')
+    page.close()
+    const code = service.createPairingCode(600)
+    for (const way of ['nearby', 'account'] as const) {
+      const asPhone = await PhoneSim.create(page.key)
+      await connect(asPhone, page.offer!.deskPub, way)
+      await asPhone.enroll(decodePairingOffer(code.url).enroll, 'Jane’s browser')
+      assert.equal((await asPhone.next(m => m.t === 'error')).reason, 'code-rejected', way)
+    }
+    assert.deepEqual(service.devices().map(device => [device.kind ?? 'phone', device.tiers]), [['phone', held.tiers], ['browser', ['read']]])
+    assert.ok(!service.usedCodes().includes(code.id))
+    // Paired again as what it already is, a device is taken as before.
+    const same = await PhoneSim.create(first.sim.key)
+    await connect(same, first.sim.offer!.deskPub, 'nearby')
+    await same.enroll(decodePairingOffer(code.url).enroll, 'Jane’s phone')
+    assert.equal((await allowNext()).kind, 'phone')
+    await same.next(m => m.t === 'enroll.ok')
+    same.close()
   })
 
   test('a device of a kind this build does not know is not let in, and is not told it is unpaired', async () => {

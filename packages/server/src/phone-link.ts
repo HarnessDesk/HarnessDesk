@@ -7,7 +7,7 @@ import {
   type PhoneAlertsReport, type PhonePairing, type PhoneRelayState, type PhoneTier, type WireNotification,
 } from '@harnessdesk/protocol'
 import { kindOf, PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
-import { BROWSER_SURFACE, browserResult } from './browser-device.js'
+import { BROWSER_SURFACE, browserParams, browserResult } from './browser-device.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
@@ -366,6 +366,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         params = choice
       } else params = { ...(params ?? {}), device: phoneDeviceRef(device), ...(PHONE_OWN_METHODS.has(method) ? { phone: device.id } : {}) }
     }
+    // A browser asks with what its table allows and no more: an option that makes the desk work for a part of the
+    // answer a browser is never sent is not passed on.
+    if (kindOf(device) === 'browser') params = browserParams(method, params)
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
       if (method.startsWith('screen/')) throw new PhoneCallError('badInput', 'The request is not valid.')
@@ -664,16 +667,28 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (kindOf(device) !== 'browser' || !which(device)) continue
       reports.delete(device.id)
       linkChecks.delete(device.id)
+      linkedBrowsers.delete(device.id)
       void service.revoke(device.id).then(
         () => log.info('browser dropped', { device: device.id, why }),
         error => log.info('browser not dropped', { device: device.id, error: error instanceof Error ? error.name : 'error' }))
     }
   }
+  // Each browser the account's list has named, by the moment it was paired: pairing the same key again is a new link,
+  // which the list may not name yet.
+  const linkedBrowsers = new Map<string, number>()
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
-    // The desk signed out: every browser's link went with the account, and none has another way in. An account this
-    // desk cannot read right now (an error, a sign-in still under way) is not a sign-out, and drops nothing.
-    if (accountStatus?.status === 'signedIn' && status.status === 'signedOut' && !status.error) dropBrowsers(() => true, 'the desk signed out')
+    // The desk is signed out: every browser's way in went with the sign-in, and none has another. That holds for a
+    // sign-out made here, one the account made from elsewhere, and one this link first hears of as it starts. A
+    // sign-in the desk still holds and could not open or read (`held`) is not a sign-out, and drops nothing.
+    if (status.status === 'signedOut' && !status.held) dropBrowsers(() => true, 'the desk signed out')
+    // The account ended a browser's link while this desk was not listening: a list that named it and now does not.
+    // A list that has never named it drops nothing, since a link made a moment ago may not be on it yet.
+    if (status.status === 'signedIn') {
+      const named = new Set(status.phones.map(phone => phone.deviceId))
+      dropBrowsers(device => !named.has(device.id) && linkedBrowsers.get(device.id) === device.createdAt, 'its account link ended')
+      for (const device of service.devices()) if (kindOf(device) === 'browser' && named.has(device.id)) linkedBrowsers.set(device.id, device.createdAt)
+    }
     accountStatus = status
     push?.accountChanged()
     // Whether each phone can be alerted while closed rests on the account, so the window reads the phones again.
@@ -791,7 +806,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       connection: device => service.connection(device),
       publish: event => service.publish('screen', event),
       onDevicesChanged: listener => service.onChange(change => { if (change === 'devices') listener() }),
-      paired: () => service.devices().length,
+      // Phones only: a browser can never use apps, so one that is paired neither keeps the switch on nor, when it
+      // goes, turns it off as the last phone would.
+      paired: () => service.devices().filter(device => kindOf(device) === 'phone').length,
     },
   }
   // A phone paired or removed changes who a push goes to, and what each phone is told about alerts. One that has just

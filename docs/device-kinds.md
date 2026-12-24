@@ -24,7 +24,9 @@ get it refused, and nothing else.**
   (`DeviceRegistry.redeemOffer`), so the code stays good for the right device.
   The person is not asked and nothing is recorded for them.
 - A kind never changes after pairing. To change it, remove the device and
-  pair again.
+  pair again. A device already paired here as one kind that shows a code of
+  another is refused the same way, before the code is spent, and keeps what it
+  had: a paired phone handed a browser's link stays the phone it was.
 
 ## The code
 
@@ -37,6 +39,10 @@ get it refused, and nothing else.**
   address on this network: a browser reaches the computer through the
   account's relay and no other way. The invite is asked for as a browser's, so
   the account links the device as one.
+- The desk holds a browser to that way in (`EndpointDeps.nearby`). On this
+  network a browser's link pairs nothing and stays good, and a paired browser
+  does not sign in. It is not told it is unpaired, since its key is still good
+  through the relay. So ending a browser's account link ends its reading.
 
 ## What each kind may do
 
@@ -60,7 +66,9 @@ get it refused, and nothing else.**
 
 A browser's table is `workspace/read`, `workspace/team/run/read`,
 `workspace/team/changes`, and `phone/unpair` for itself; it hears the
-`workspace` topic. No notification is sent to a browser.
+`workspace` topic. No notification is sent to a browser. Its `workspace/read`
+is run with nothing asked (`browserParams`): the call's one option has the desk
+read usage again, for a section a browser is never sent.
 
 ### What a browser is told of the work
 
@@ -104,10 +112,21 @@ nothing and removes itself.
 
 - The person removes it in Settings › Mobile, or it removes itself: as a
   phone.
-- The account ends its link, or this computer signs out: the desk drops the
-  browser from its list, since it has no other way in. A phone keeps its
-  pairing on this network, as before. An account the desk cannot read at the
-  moment is not a sign-out and drops nothing.
+- The account ends its link: the desk drops the browser from its list, since
+  it has no other way in. The relay says so when it happens. A desk that was
+  not listening then learns it from the account's list: a browser the list
+  named before and no longer names is dropped. A browser the list has never
+  named is left, since a link made a moment ago may not be on it yet.
+- This computer signs out: every browser is dropped. That is a sign-out made
+  here, one the account made from elsewhere, and one made while Mobile was
+  off, which the link hears as it starts.
+- A sign-in the desk still holds and cannot use at the moment is not a
+  sign-out, and drops nothing: storage it could not open, or an account it
+  could not read yet. The account's status says so (`held`).
+- A phone keeps its pairing on this network through all of these, as before.
+- Use apps counts phones only. A paired browser does not keep that switch on
+  after the last phone is removed, and is not a phone whose leaving turns it
+  off.
 
 ## What is not here yet
 
