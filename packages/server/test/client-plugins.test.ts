@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { ExtensionKernel, type HarnessPlugin } from '@harnessdesk/cordis-host'
@@ -32,7 +32,7 @@ const rig = async (t: TestContext) => {
   const [first, second, stranger] = await Promise.all(['first', 'second', 'stranger'].map(name => repository(join(directory, name), name)))
   const kernel = new ExtensionKernel()
   const h = await start({ catalogRefreshMs: 0, extensions: kernel }, home)
-  for (const plugin of builtinPlugins) if (['files', 'git', 'guardrails', 'team'].includes(plugin.manifest.id)) await kernel.load(plugin)
+  for (const plugin of builtinPlugins) if (['files', 'git', 'guardrails', 'search', 'team'].includes(plugin.manifest.id)) await kernel.load(plugin)
   const ran: unknown[] = []
   await kernel.load(installed('greeter', { description: 'Says hello.', version: '1.2.0', permissions: { workspace: { read: true, write: false } } }, ctx => {
     ctx.tools.register({ name: 'greet', title: 'Greet', description: 'Says hello.', inputSchema: { type: 'object', properties: { who: { type: 'string' } } }, execute: (args: any) => { ran.push(args); return `Hello, ${args.who}` } })
@@ -97,11 +97,44 @@ test('a tool runs in the project named, or the one the window has open, and nowh
   assert.equal(there.project, second.path); assert.match(there.text, /second/)
   assert.match(ok(await use(worker, 'git', 'git_log', {}, second.path)).text, /The second one/)
   assert.equal(ok(await use(worker, 'greeter', 'where', {}, second.path)).text, second.path)
-  no(await use(worker, 'files', 'read_file', { path: 'notes.txt' }, stranger.path), /not a project open in HarnessDesk/)
+  no(await use(worker, 'files', 'read_file', { path: 'notes.txt' }, stranger.path), /not in a project open in HarnessDesk/, 'folderNotOpen')
   for (const path of [join(first.path, 'notes.txt'), '../first/notes.txt', '/etc/hosts']) {
     const answer = await use(worker, 'files', 'read_file', { path }, second.path)
     assert.equal(answer.error?.code, 'pluginToolFailed', `${path}: ${JSON.stringify(answer)}`)
   }
+})
+
+test('a built-in tool names a file that holds credentials and never passes on what is in it', async t => {
+  const { assistant, use, first } = await rig(t)
+  const secret = 'password = "example-placeholder-value"'
+  await writeFile(join(first.path, '.env'), 'WORD=kept-at-home\n')
+  await writeFile(join(first.path, 'settings.txt'), `colour = blue\n${secret}\n`)
+  await symlink('.env', join(first.path, 'plain.txt'))
+  first.git('add', '-f', '.env', 'settings.txt'); first.git('commit', '-qm', 'Settings')
+  await writeFile(join(first.path, '.env'), 'WORD=kept-at-home-too\n')
+  await writeFile(join(first.path, 'settings.txt'), `colour = green\n${secret.replace('value', 'other')}\n`)
+  await writeFile(join(first.path, 'notes.txt'), 'first, again')
+  const worker = await assistant({ start: true })
+  for (const path of ['.env', 'plain.txt', './notes/../.env', 'settings.txt']) no(await use(worker, 'files', 'read_file', { path }), /does not pass it on/)
+  assert.match(ok(await use(worker, 'files', 'list_directory', { path: '.' })).text, /\.env/)
+  const found = ok(await use(worker, 'search', 'search_text', { pattern: 'colour|password|kept' })).text
+  assert.match(found, /colour = green/); assert.doesNotMatch(found, /example-placeholder|kept-at-home/)
+  const diff = ok(await use(worker, 'git', 'git_diff')).text
+  assert.match(diff, /first, again/); assert.match(diff, /Changes in 2 files left out/)
+  assert.doesNotMatch(diff, /example-placeholder|kept-at-home/)
+})
+
+test('a folder opened inside a repository is the project, and the rest of the repository is not', async t => {
+  const { host, assistant, use, stranger } = await rig(t)
+  const inside = join(stranger.path, 'inside')
+  await mkdir(inside); await writeFile(join(inside, 'own.txt'), 'inside')
+  await host.call('workspace/open', { path: inside })
+  const worker = await assistant({ start: true })
+  const own = ok(await use(worker, 'files', 'read_file', { path: 'own.txt' }, inside))
+  assert.deepEqual([own.project, /inside/.test(own.text)], [inside, true])
+  assert.ok((await use(worker, 'files', 'read_file', { path: '../notes.txt' }, inside)).error)
+  no(await use(worker, 'git', 'git_log', {}, inside), /Git answers for all of it/, 'folderNotOpen')
+  no(await use(worker, 'files', 'read_file', { path: 'notes.txt' }, stranger.path), /./, 'folderNotOpen')
 })
 
 test('an opened worktree is read as itself, not as the project it belongs to', async t => {
@@ -158,12 +191,17 @@ test('an assistant turns a plugin on and off, but not one that checks what agent
     no(await manager.call('client/plugin/set', { plugin, enabled: false }), /the person turns it off/)
     assert.equal(kernel.plugins().find(one => one.identity.id === plugin)?.enabled, true)
   }
+  // One that did not start has registered nothing, so what it would check is not known.
+  await kernel.load({ ...installed('broken', {}, () => { throw new Error('It did not start.') }, ['hooks']) }).catch(() => {})
+  assert.notEqual(kernel.plugins().find(one => one.identity.id === 'broken')?.state.type, 'active')
+  no(await manager.call('client/plugin/set', { plugin: 'broken', enabled: false }), /cannot tell what it checks/)
 })
 
 test('installing opens the page with the source filled in, and installs nothing', async t => {
   const { host, assistant, kernel } = await rig(t)
-  const reader = await assistant(), before = kernel.plugins().length
-  assert.deepEqual(ok(await reader.call('client/plugin/install', { source: 'example-plugin@1.0.0' })), { opened: true })
+  const reader = await assistant({ start: true }), manager = await assistant({ settings: true }), before = kernel.plugins().length
+  no(await reader.call('client/plugin/install', { source: 'example-plugin@1.0.0' }), /./, 'assistantNotAllowed')
+  assert.deepEqual(ok(await manager.call('client/plugin/install', { source: 'example-plugin@1.0.0' })), { opened: true })
   const { page } = await host.call('assistants/state', {})
   assert.deepEqual({ ...page, id: '' }, { id: '', page: 'installPlugin', source: 'example-plugin@1.0.0' })
   assert.equal(kernel.plugins().length, before)

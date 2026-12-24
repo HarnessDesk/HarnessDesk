@@ -2483,9 +2483,13 @@ that HarnessDesk can't check it. **Where** says it is only on this computer, wit
 no account; it is text because there is one answer today, and the line keeps the
 place of the choice an assistant elsewhere will need. **What it may do** has
 three ticks: Read, on and not to be taken off here; Start work and Change
-settings, off, with **Asked for** beside what the call needs. A line says what no
-tick gives. Escape is Don't allow, a click outside does nothing, and no control
-is focused. One question shows at a time, after a phone's.
+settings, off, with **Asked for** beside what the call needs. Read says what it
+covers, that the person's own chats are not in it, and that what is read goes to
+the assistant's provider; Start work says it is held to the projects open here
+and shows **Up to 20 a day** in a chip. A line says what no tick gives. The words
+are one table (`ASSISTANT_PERMISSION_WORDS`), so the page, Settings and a host's
+terminal cannot differ. Escape is Don't allow, a click outside does nothing, and
+no control is focused. One question shows at a time, after a phone's.
 
 - **Already allowed:** no page.
 - **Not allowed:** no page again. The assistant is told where you can change it.
@@ -2496,13 +2500,18 @@ is focused. One question shows at a time, after a phone's.
   there when the window is.
 - **Not answered:** the call gives up after 40 seconds and says so. The page
   stays for ten minutes, and the next call finds the answer.
+- **An agent this desk runs:** no page. It is told to use the desk's own tools.
+- **A host with no window:** the call doesn't wait. It is told that the person
+  answers on that computer, in a terminal, with `harnessdesk-host assistants`,
+  which asks the same three questions and also lists and removes. A browser
+  connected to that host shows the page as well.
 
 **Settings › Permissions › Assistants** lists everyone who has asked: the name,
 a chip with what it may do or **Not allowed**, and when it was last used.
 **Change** opens the same three ticks, where Read can be taken away too, and that
 takes the rest with it. **Remove** disconnects it now; it asks again next time,
 and work it started goes on. Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
-5 unless changed) is one number for all assistants together, counted from local
+20 unless changed) is one number for all assistants together, counted from local
 midnight, and its row says how many are used; a start that fails is not counted.
 All of it is host state (`assistants/*`, `app/mcpStarts/*`), checked on every
 call, so a change applies to an assistant already connected. There is no other
@@ -2516,6 +2525,10 @@ read the same saved values (`runtime/defaultsChanged`). When an assistant asks
 for an agent's sign-in, the app comes forward with **Sign in** open on that
 agent, once (`useAssistantPage`); if no window was open, it opens there within
 ten minutes. A task it starts is an ordinary conversation in the sidebar.
+**Add this folder as a project?** opens the same way when an assistant asks for a
+folder outside the open projects (`AssistantProject`). It shows the folder's full
+path and what adding it allows. **Add project** is the only way in: an assistant
+works in the projects open here and adds none by itself.
 Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or

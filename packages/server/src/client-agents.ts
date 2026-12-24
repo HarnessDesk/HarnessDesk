@@ -113,6 +113,24 @@ export const standsWide = (options: readonly ConfigOption[]): boolean => options
   ? option.category === '_permissions' && option.currentValue
   : option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined))
 
+/**
+ * Whether what the agent may do grew on any one control, whatever the others
+ * stand on. `asked` is the control being set, whose own value was judged by
+ * `refuseAssistantOption`. A permission that moved to a value nobody ranks is
+ * not known to be as careful, so it counts.
+ */
+const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[], asked: string): boolean => after.some(option => {
+  if (option.id === asked) return false
+  const was = findOption(before, option.id)
+  if (option.currentValue === was?.currentValue) return false
+  if (option.type === 'boolean') return option.category === '_permissions' && option.currentValue
+  if (option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined)) return true
+  if (option.category !== '_permissions' || !was) return false
+  const order = option.carefulOrder ?? []
+  const [from, to] = [order.indexOf(String(was.currentValue)), order.indexOf(option.currentValue)]
+  return from < 0 || to < 0 || to > from
+})
+
 const modelFirst = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Record<string, OptionValue> => {
   const model = (id: string) => findOption(options, id)?.category === 'model'
   const entries = Object.entries(values)
@@ -138,11 +156,30 @@ async function starting(ctx: HostContext, runtime: AgentRuntime) {
   await ctx.runtimes.ensureStarted(runtime)
   const read = defaultsReader(ctx, runtime.info.id)
   const declared = await read({})
-  const saved = modelFirst(savedDefaults(ctx, runtime.info.id), declared)
-  if (Object.keys(saved).length === 0) return { read, values: saved, options: declared }
-  // A saved choice the agent no longer takes must not hide the rest.
-  const options = await read(saved).catch(() => declared)
-  return { read, values: agreed(saved, options), options }
+  const stored = savedDefaults(ctx, runtime.info.id)
+  const saved = modelFirst(stored, declared)
+  // What the person let this agent do. A model without the control says nothing about it, and the choice is kept for the ones that have it.
+  const permission = (options: readonly ConfigOption[], id: string) =>
+    [options, declared].map(one => findOption(one, id)).find(Boolean)?.category === '_permissions' || !findOption(declared, id)
+  const kept = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], before: readonly ConfigOption[] = declared) => ({
+    ...Object.fromEntries(Object.entries(stored).filter(([id]) => !findOption(options, id) && permission(before, id))), ...agreed(values, options),
+  })
+  if (Object.keys(saved).length === 0) return { read, stored, kept, values: saved, options: declared, whole: true }
+  // A saved choice the agent no longer takes must not hide the rest, and least of all what it may do.
+  const careful = Object.fromEntries(Object.entries(saved).filter(([id]) => findOption(declared, id)?.category === '_permissions'))
+  const options = await read(saved).catch(() => null) ?? await read(careful).catch(() => null)
+  const held = options !== null && Object.entries(careful).every(([id, value]) => { const option = findOption(options, id); return !option || option.currentValue === value })
+  return { read, stored, kept, values: kept(saved, options ?? declared), options: options ?? declared, whole: held }
+}
+
+/** One change at a time for each agent, so two never start from the same saved choices. */
+const changing = new WeakMap<object, Map<RuntimeId, Promise<unknown>>>()
+function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>): Promise<T> {
+  const mine = changing.get(ctx.state) ?? new Map<RuntimeId, Promise<unknown>>()
+  changing.set(ctx.state, mine)
+  const next = (mine.get(runtime) ?? Promise.resolve()).then(work, work)
+  mine.set(runtime, next.catch(() => {}))
+  return next
 }
 
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
@@ -157,11 +194,16 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
  * is put to the agent before it is kept, so what is saved is what the agent
  * answered it would use.
  */
-export async function setClientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
+export function setClientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
   const runtime = ctx.runtimes.resolve(params)
+  return inTurn(ctx, runtime.info.id, () => changeAgent(ctx, runtime, params))
+}
+
+async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
   const id = runtime.info.id
   const name = ctx.runtimes.infoOf(runtime).presentation.name
-  const { read, ...now } = await starting(ctx, runtime)
+  const { read, stored, kept, whole, ...now } = await starting(ctx, runtime)
+  if (!whole) return refused(`${name} no longer takes what the person saved for what it may do. They look at its settings in HarnessDesk first.`)
   let { values, options } = now
   for (const [optionId, asked] of Object.entries(modelFirst(params.set, options))) {
     const option = findOption(options, optionId)
@@ -170,7 +212,6 @@ export async function setClientAgent(ctx: HostContext, params: { readonly runtim
     const value = option.type === 'boolean' && (asked === 'true' || asked === 'false') ? asked === 'true' : asked
     const why = refuseAssistantOption(options, option, value)
     if (why !== null) return refused(`${option.label}: ${why}`)
-    const wide = standsWide(options)
     let wanted = modelFirst({ ...values, [optionId]: value }, options)
     let next = await read(wanted)
     // What the agent recommends for this model stands in where nothing is saved, as it does in the app.
@@ -179,11 +220,13 @@ export async function setClientAgent(ctx: HostContext, params: { readonly runtim
       !Object.hasOwn(wanted, one) && !(profiled && findOption(next, one)?.category === 'model')))
     if (Object.keys(recommended).length > 0) next = await read(modelFirst({ ...recommended, ...wanted }, next))
     if (next.length > 0 && findOption(next, optionId)?.currentValue !== value) return refused(`${name} did not take that value for ${option.label}.`)
-    if (!wide && standsWide(next)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
-    wanted = agreed(wanted, next)
-    values = wanted
+    if (widened(options, next, option.id)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
+    values = kept(wanted, next, options)
     options = next
   }
+  // The person's own choice, made while the agent was asked, is the newer one.
+  if (JSON.stringify(savedDefaults(ctx, id)) !== JSON.stringify(stored)) return refused(`The person has just changed ${name}’s settings in HarnessDesk. Read them again first.`)
+  if (ctx.clientSignal?.aborted) return refused('The assistant left before the change was made.')
   const all = ctx.state.state.preferences['draftValues']
   await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })

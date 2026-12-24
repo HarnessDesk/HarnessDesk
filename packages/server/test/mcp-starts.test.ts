@@ -25,9 +25,17 @@ const fresh = (start = day('2026-11-11')) => {
   return { path, time, starts: new McpStarts(path, time.clock) }
 }
 
-test('the default is five a day, together, and nothing is used until something starts', async () => {
+test('the default is twenty a day, together, and nothing is used until something starts', async () => {
   const { starts } = fresh()
-  assert.deepEqual(await starts.view(), { version: 1, revision: 0, dailyStarts: 5, day: '2026-11-11', started: 0, remaining: 5 })
+  assert.deepEqual(await starts.view(), { version: 1, revision: 0, dailyStarts: 20, day: '2026-11-11', started: 0, remaining: 20 })
+})
+
+test('a person who never chose a number has the default, and a number they chose stays', async () => {
+  const { path, time } = fresh()
+  await writeFile(path, '{"version":1,"revision":0,"dailyStarts":5,"day":"2026-11-11","started":3}')
+  assert.deepEqual(await new McpStarts(path, time.clock).view(), { version: 1, revision: 0, dailyStarts: 20, day: '2026-11-11', started: 3, remaining: 17 })
+  await writeFile(path, '{"version":1,"revision":1,"dailyStarts":5,"day":"2026-11-11","started":3}')
+  assert.equal((await new McpStarts(path, time.clock).view()).remaining, 2)
 })
 
 test('the daily number caps admissions, and is kept on disk for the next desk', async () => {
@@ -104,10 +112,22 @@ test('two admissions at the same moment, with one start left, admit exactly one'
   assert.equal((await starts.view()).started, 1)
 })
 
-test('a file the desk cannot read is the defaults, and an earlier desk\'s switch in it means nothing', async () => {
+test('a file the desk cannot read gives no starts back today, and an earlier desk\'s switch in it means nothing', async () => {
   const { path, time } = fresh()
-  await writeFile(path, '{"version":1,"revision":4,"dailyStarts":500,"day":"2026-11-11","started":0}')
-  assert.equal((await new McpStarts(path, time.clock).view()).dailyStarts, 5)
+  for (const text of ['{"version":1,"revision":4,"dailyStarts":500,"day":"2026-11-11","started":0}', '{"version":2,"revision":4}', 'nonsense', '']) {
+    time.set(day('2026-11-11'))
+    await writeFile(path, text)
+    const starts = new McpStarts(path, time.clock)
+    assert.equal((await starts.view()).remaining, 0, text)
+    assert.equal((await starts.admit()).ok, false, text)
+    time.set(day('2026-11-12'))
+    assert.equal((await starts.view()).remaining, 20, 'the next day starts the count again')
+  }
+  // The person can let work start again today, by choosing a number.
+  time.set(day('2026-11-11'))
+  const starts = new McpStarts(path, time.clock)
+  await starts.set(0, 30)
+  assert.equal((await starts.admit()).ok, true)
   await writeFile(path, '{"version":1,"revision":4,"mayStart":true,"dailyStarts":7,"day":"2026-11-11","started":2}')
   assert.deepEqual(await new McpStarts(path, time.clock).view(), { version: 1, revision: 4, dailyStarts: 7, day: '2026-11-11', started: 2, remaining: 5 })
 })

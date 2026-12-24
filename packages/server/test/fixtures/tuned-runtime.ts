@@ -7,9 +7,9 @@ export type Values = Readonly<Record<string, OptionValue>>
 /** Every kind of control an assistant meets: ones it may set, one it may only make more careful, and one nobody has placed. */
 export const controls = (values: Values = {}): readonly ConfigOption[] => {
   const model = String(values['model'] ?? 'small')
-  return [
+  return ([
     { id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: model,
-      choices: [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }, { value: 'wide', label: 'Wide' }, { value: 'gone', label: 'Gone', disabled: 'Not on this plan.' }] },
+      choices: [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }, { value: 'wide', label: 'Wide' }, { value: 'bare', label: 'Bare' }, { value: 'gone', label: 'Gone', disabled: 'Not on this plan.' }] },
     { id: 'effort', type: 'select', category: 'thought_level', label: 'Reasoning', currentValue: String(values['effort'] ?? 'medium'),
       choices: [{ value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'endless', label: 'Endless', risk: 'elevated' }] },
     { id: 'fast', type: 'boolean', category: '_speed', label: 'Fast', currentValue: values['fast'] === true },
@@ -19,7 +19,8 @@ export const controls = (values: Values = {}): readonly ConfigOption[] => {
       choices: [{ value: 'all', label: 'Ask for everything' }, { value: 'some', label: 'Agent decides' }, { value: 'never', label: 'Never ask', risk: 'high' }] },
     { id: 'voice', type: 'select', category: 'other', label: 'Voice', currentValue: String(values['voice'] ?? 'plain'),
       choices: [{ value: 'plain', label: 'Plain' }, { value: 'loud', label: 'Loud' }] },
-  ]
+    // The bare model has no approvals to set.
+  ] satisfies readonly ConfigOption[]).filter(option => option.id !== 'approvals' || model !== 'bare')
 }
 
 class TunedSession extends FakeSession {
@@ -33,6 +34,10 @@ class TunedSession extends FakeSession {
 export class TunedFake extends FakeRuntime {
   readonly opened: { readonly options: SessionOptions; readonly session: TunedSession }[] = []
   account: AccountStatus | null = null
+  /** Runs each time the agent is asked what new work would start with. */
+  reading: ((values: Values) => Promise<void>) | null = null
+  /** The process the desk would find this agent in. */
+  running: readonly number[] = []
   constructor() {
     super({ id: runtimeId('tuned'), name: 'Tuned', capabilities: { account: true }, models: [
       { id: 'small', displayName: 'Small', reasoningLevels: [], supportsImages: false, isDefault: true },
@@ -43,7 +48,12 @@ export class TunedFake extends FakeRuntime {
       ceilings: { read: { settings: [{ option: 'approvals', value: 'all' }], how: 'Asks first' } } }
   }
   override async getAccount(): Promise<AccountStatus> { return this.account ?? super.getAccount() }
-  override async defaultSessionOptions(_cwd?: string, values: Values = {}) { return controls(values) }
+  override async defaultSessionOptions(_cwd?: string, values: Values = {}) {
+    await this.reading?.(values)
+    if (values['model'] === 'withdrawn') throw new Error('No such model.')
+    return controls(values)
+  }
+  resourceProcessIds(): readonly number[] { return this.running }
   override async createSession(options: SessionOptions): Promise<TunedSession> {
     const id = sessionId(`tuned-${this.opened.length + 1}`)
     const session = new TunedSession(this, id, options.cwd, { ...options.options, ...(options.model ? { model: options.model } : {}) })

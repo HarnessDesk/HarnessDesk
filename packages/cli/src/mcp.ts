@@ -29,7 +29,8 @@ export const MCP_INSTRUCTIONS = [
   'HarnessDesk runs coding agents on this computer, for the person using it.',
   'Call connect first. It opens HarnessDesk when it is not running, and the first time it asks the person to allow this assistant.',
   'agents and agent_show say what is there; run_start gives one agent a task, run_wait follows it, run_show and run_changes read what it did. plugins and plugin_tools say what plugins are here, and plugin_use uses one.',
-  'What the person has not allowed is refused, and only they can change that, in HarnessDesk. Their agents\' questions and approvals are theirs to answer there too.',
+  'Work happens in the projects that are open: projects lists them, and open asks the person to add another folder.',
+  'What the person has not allowed is refused, and only they can change that, in HarnessDesk. Do not use the command line instead. Their agents\' questions and approvals are theirs to answer there too.',
 ].join(' ')
 /** What a peer that does not say who it is is called. */
 const UNNAMED = { name: 'mcp-client', version: '0' } as const
@@ -144,7 +145,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     if (exit !== 0) {
       // The refusal leads, so its code is the first thing read; what the command said before it follows.
       const said = err.at(-1)?.trim() || out.trim()
-      const before = [err.slice(0, -1).join('').trim(), exit === 3 && tool.command !== 'connect' ? 'Call connect to open HarnessDesk.' : ''].filter(Boolean).join('\n\n')
+      const before = [err.slice(0, -1).join('').trim(), exit === 3 && tool.command !== 'connect' ? 'HarnessDesk is closed. Call connect to open it.' : ''].filter(Boolean).join('\n\n')
       return { content: [{ type: 'text', text: `exit ${exit}: ${said}${before ? `\n\n${before}` : ''}` }], isError: true }
     }
     return parsed ? structured(out.trimEnd(), parsed) : { content: [{ type: 'text', text: out }] }

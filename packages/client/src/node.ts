@@ -170,6 +170,7 @@ export async function openDesk(options: OpenDeskOptions): Promise<{ readonly des
   }
   const running = await missing()
   if (running) return { desk: running, opened: false }
+  if (isSeat(env)) throw new WireCallError('noDesk', 'HarnessDesk is not running. One of its own agents does not open it.')
   const app = options.app === undefined ? packagedApp() : options.app
   if (app === null) throw new WireCallError('noDesk', 'HarnessDesk is not running, and this copy of its command line cannot open it. Ask the person to open HarnessDesk, then call again.')
   const home = options.home ?? env['HARNESSDESK_HOME']
@@ -187,6 +188,9 @@ export async function openDesk(options: OpenDeskOptions): Promise<{ readonly des
   }
   throw new WireCallError('noDesk', 'HarnessDesk is still opening. Call again in a moment.')
 }
+
+/** One of the desk's own Seats, by the marks its environment carries. A local accident guard, not authentication: another process owned by the user can remove them. */
+const isSeat = (env: Environment): boolean => env['HARNESSDESK_GOAL_ID'] !== undefined || env['HARNESSDESK_LANE_ID'] !== undefined
 
 /** WebSocket over the private unix socket. Rechecks the boundary on every connection. */
 export async function localTransport(desk: DeskPointer, options: { env?: Environment; signal?: AbortSignal } = {}): Promise<ClientTransport> {
@@ -226,20 +230,21 @@ export async function localTransport(desk: DeskPointer, options: { env?: Environ
   ws.on('error', () => { ws.terminate() })
   return {
     send: message => {
-      // The supported Node client must not let a desk Seat spend around its
-      // board ceiling. These environment markers are a local accident guard,
-      // not authentication: another process owned by the user can remove them.
-      const env = options.env ?? process.env
+      // The supported Node client must not let a desk Seat spend around its board ceiling.
       const tier = CLIENT_METHODS[message.method as ClientMethodName]
-      const seat = env['HARNESSDESK_GOAL_ID'] !== undefined || env['HARNESSDESK_LANE_ID'] !== undefined
+      const seat = isSeat(options.env ?? process.env)
       if (tier && tier !== 'read' && seat) {
         throw new WireCallError('refused', 'This is one of the desk’s own Seats; use its board tools to run work.')
       }
       if (ws.readyState !== WebSocket.OPEN) throw new WireCallError('disconnected', 'The desk connection is closed.')
-      // Nor may a Seat bring up the page that asks the person to allow an assistant: nobody at the desk just asked for one.
-      if (seat && message.method === 'client/hello') {
-        const { ask: _ask, ...params } = message.params as HostParams<'client/hello'>
-        ws.send(JSON.stringify({ ...message, params })); return
+      if (message.method === 'client/hello') {
+        const params = message.params as HostParams<'client/hello'>
+        if (params.surface === 'mcp') {
+          // A Seat that loaded an assistant's package is not that assistant, and nobody at the desk just asked for one.
+          if (seat) throw new WireCallError('assistantOwnAgent', 'This is one of HarnessDesk’s own agents, at work on a task. It uses the tools of its task, not these.')
+          // The desk looks for one of its own agents above this process, where the marks did not come through.
+          ws.send(JSON.stringify({ ...message, params: { ...params, pid: process.pid } })); return
+        }
       }
       ws.send(JSON.stringify(message))
     },

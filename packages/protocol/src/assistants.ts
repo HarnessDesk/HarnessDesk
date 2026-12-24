@@ -16,6 +16,15 @@ export const ASSISTANT_PERMISSIONS = ['look', 'start', 'settings'] as const
 export type AssistantPermission = typeof ASSISTANT_PERMISSIONS[number]
 export type AssistantMay = Readonly<Record<AssistantPermission, boolean>>
 
+/** What each permission is called and covers: the same words on the page, in Settings, and in a terminal where there is no window. */
+export const ASSISTANT_PERMISSION_WORDS: Readonly<Record<AssistantPermission, { readonly label: string; readonly covers: string }>> = {
+  look: { label: 'Read', covers: 'Agents, projects, plugins, tasks, results and code changes, but not your own chats. What it reads goes to that assistant’s provider.' },
+  start: { label: 'Start work', covers: 'Tasks, saved Flows and plugin tools, in the projects you have open. This can use your agents’ plans.' },
+  settings: { label: 'Change settings', covers: 'Models, options, and plugins on or off. It can also bring up the sign-in and install pages for you.' },
+}
+/** Said before a person allows anything: what no permission gives. */
+export const ASSISTANT_NEVER = 'It can’t answer an agent’s requests, give an agent more access, add a project, merge or install.'
+
 /** The tier of the client door each permission opens. `answer` is no assistant's: only the person answers an agent. */
 export const ASSISTANT_TIERS: Readonly<Record<AssistantPermission, ClientTier>> = { look: 'read', start: 'run', settings: 'settings' }
 
@@ -55,6 +64,8 @@ export type AssistantPageRequest =
   | { readonly page: 'signIn'; readonly runtime: RuntimeId }
   /** The source is filled in and nothing more: the page reads it, over the network or from a folder, once the person goes on. */
   | { readonly page: 'installPlugin'; readonly source: string }
+  /** A folder to add as a project, as its real path. The person adds it, or it stays out of every assistant's reach. */
+  | { readonly page: 'addProject'; readonly path: string }
 
 export interface AssistantsState {
   readonly assistants: readonly Assistant[]

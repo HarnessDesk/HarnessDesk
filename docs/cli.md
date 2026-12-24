@@ -74,13 +74,13 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`agents`](#harnessdesk-agents) | Lists the agents on this desk and whether each is installed and signed in. | read |
 | [`agent show`](#harnessdesk-agent-show) | Shows one agent with the models and options new work on it starts with. | read |
 | [`agent set`](#harnessdesk-agent-set) | Changes what new work on an agent starts with: its model, how hard it thinks, its speed. | settings |
-| [`agent sign-in`](#harnessdesk-agent-sign-in) | Opens the sign-in page for an agent in the app. | read |
+| [`agent sign-in`](#harnessdesk-agent-sign-in) | Opens the sign-in page for an agent in the app. | settings |
 | [`projects`](#harnessdesk-projects) | Lists the projects open on this desk, the most recently used first. | read |
 | [`plugins`](#harnessdesk-plugins) | Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use. | read |
 | [`plugin tools`](#harnessdesk-plugin-tools) | Shows one plugin with every tool it offers and what each takes. | read |
 | [`plugin use`](#harnessdesk-plugin-use) | Uses one tool of a plugin and prints what it answers. | run |
 | [`plugin set`](#harnessdesk-plugin-set) | Turns a plugin on or off, for every conversation on this desk. | settings |
-| [`plugin install`](#harnessdesk-plugin-install) | Opens the page that installs a plugin, with the source filled in. | read |
+| [`plugin install`](#harnessdesk-plugin-install) | Opens the page that installs a plugin, with the source filled in. | settings |
 | [`status`](#harnessdesk-status) | Shows one desk at a glance: its agents, and each Team with a run in flight. | read |
 | [`teams`](#harnessdesk-teams) | Lists the desk's Teams: each one's id, what it is doing or its state, and its sentence. | read |
 | [`runs`](#harnessdesk-runs) | Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. | read |
@@ -225,9 +225,9 @@ What `agent show` prints, after the change.
 harnessdesk agent sign-in <agent>
 ```
 
-Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command.
+Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command. For an assistant you allowed to change settings; from a terminal it is always refused.
 
-Needs the **read** tier.
+Needs the **settings** tier.
 
 **Arguments**
 
@@ -240,7 +240,7 @@ Needs the **read** tier.
 **Exit codes**
 
 - `0`: The app is opening the page.
-- `4`: There is no such agent on this desk.
+- `4`: Refused: from a terminal, or no such agent on this desk.
 
 ### `harnessdesk projects`
 
@@ -360,9 +360,9 @@ What `plugin tools` prints, after the change.
 harnessdesk plugin install <source>
 ```
 
-Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on.
+Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on. For an assistant you allowed to change settings; from a terminal it is always refused.
 
-Needs the **read** tier.
+Needs the **settings** tier.
 
 **Arguments**
 
@@ -375,6 +375,7 @@ Needs the **read** tier.
 **Exit codes**
 
 - `0`: The app is opening the page.
+- `4`: Refused: from a terminal.
 
 ### `harnessdesk status`
 
@@ -491,7 +492,7 @@ With `--raw` the desk's own notifications are printed between `hello` and `end` 
 harnessdesk open <path>
 ```
 
-Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name.
+Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name. From an assistant, a folder outside the open projects is not opened: HarnessDesk asks you to add it, and the assistant calls again once you have.
 
 Needs the **run** tier.
 
@@ -506,6 +507,7 @@ The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Gi
 **Exit codes**
 
 - `0`: Opened.
+- `4`: From an assistant: HarnessDesk is asking you to add the folder, or it cannot be a project.
 
 ### `harnessdesk flows`
 
@@ -1153,13 +1155,13 @@ Each command listed below is one tool. Its schema describes the available argume
 | `agents` | [`agents`](#harnessdesk-agents) | Read |
 | `agent_show` | [`agent show`](#harnessdesk-agent-show) | Read |
 | `agent_set` | [`agent set`](#harnessdesk-agent-set) | Change settings |
-| `agent_sign_in` | [`agent sign-in`](#harnessdesk-agent-sign-in) | Read |
+| `agent_sign_in` | [`agent sign-in`](#harnessdesk-agent-sign-in) | Change settings |
 | `projects` | [`projects`](#harnessdesk-projects) | Read |
 | `plugins` | [`plugins`](#harnessdesk-plugins) | Read |
 | `plugin_tools` | [`plugin tools`](#harnessdesk-plugin-tools) | Read |
 | `plugin_use` | [`plugin use`](#harnessdesk-plugin-use) | Start work |
 | `plugin_set` | [`plugin set`](#harnessdesk-plugin-set) | Change settings |
-| `plugin_install` | [`plugin install`](#harnessdesk-plugin-install) | Read |
+| `plugin_install` | [`plugin install`](#harnessdesk-plugin-install) | Change settings |
 | `status` | [`status`](#harnessdesk-status) | Read |
 | `teams` | [`teams`](#harnessdesk-teams) | Read |
 | `runs` | [`runs`](#harnessdesk-runs) | Read |
@@ -1181,8 +1183,9 @@ Each command listed below is one tool. Its schema describes the available argume
 | `waiting` | [`waiting`](#harnessdesk-waiting) | Read |
 | `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | Read |
 
-- **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking.
-- **Starts a day.** Work an assistant starts counts against one number for all of them, 5 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. A task it starts opens with your agent's ordinary permissions or read-only, never with full access, and every further message to it counts as a start. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Flow runs started this way carry an **MCP** chip in the app.
+- **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again; until you allow it, an assistant learns only that a desk is here. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A host with no window answers `assistantNoWindow` at once, and you allow the assistant on that computer with `harnessdesk-host assistants`. An agent the desk itself runs is refused with `assistantOwnAgent`; it has the desk's own tools. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking.
+- **Your projects, not your chats.** An assistant works in the projects open on the desk, and reads the conversations of tasks and Teams, never your own. A folder outside them is refused with `folderNotOpen`, and so is a link that leads out of one. `open` with such a folder asks you to add it as a project; your home folder and the whole disk cannot be one.
+- **Starts a day.** Work an assistant starts counts against one number for all of them, 20 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. A task it starts opens with your agent's ordinary permissions or read-only, never with full access, and every further message to it counts as a start. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Flow runs started this way carry an **MCP** chip in the app.
 - **Waiting.** `run_wait` waits 600 seconds when no timeout is given, and at most 3600. A wait that runs out is an answer, not an error: call it again. A client that asks for progress hears from it every 15 seconds and whenever the run changes state, and a client that cancels the call ends the wait.
 - **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: assistantNotAllowed: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
 - **No `desks` tool:** it greets every desk running here, and each would ask the person; an assistant uses the one its server was given.

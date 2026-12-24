@@ -462,7 +462,7 @@ export interface HostContext {
    * Runs a plugin's tool for an assistant, in the open project named or the one the window has open. The call belongs
    * to no conversation, so nothing in it can ask the person: a plugin that would ask refuses it instead.
    */
-  runAssistantTool(tool: ContributionId, args: unknown, options: { readonly project?: string; readonly signal?: AbortSignal }): Promise<{
+  runAssistantTool(tool: ContributionId, args: unknown, options: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean }): Promise<{
     readonly result: import('@harnessdesk/protocol').ToolResult; readonly project: string | null
   }>
   /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */

@@ -1259,6 +1259,7 @@ test('a client cannot use a brief to bypass the start policy or send into an arb
   await client.hello()
   await allowAssistant(h.host, tool, { start: true })
   const params = { brief: 'Read', cwd: home, mode: 'full' }
+  await h.host.call('workspace/open', { path: home })
   assert.match((await tool.call('brief/start', params)).error.message, /assistant cannot start work with full access/)
   assert.equal((await tool.call('brief/start', { brief: 'Read', continue: 'ordinary' })).error.code, 'refused')
   assert.equal((await client.call('brief/start', { ...params, mode: 'other' })).error.code, 'badRequest')
@@ -1297,7 +1298,7 @@ test('an assistant holds what the person ticked and nothing else, and a change r
   t.after(() => peer.socket.close())
   const hello = await allowAssistant(h.host, peer)
   assert.deepEqual(hello.result.tiers, ['read'])
-  assert.deepEqual(hello.result.assistant, { may: { look: true, start: false, settings: false }, starts: { remaining: 5, daily: 5 } })
+  assert.deepEqual(hello.result.assistant, { may: { look: true, start: false, settings: false }, starts: { remaining: 20, daily: 20 } })
   assert.equal((await peer.call('goal/list', {})).ok, true)
   const start = await peer.call('flow/start-goal', { root: '/tmp', source, sentence: 'Demo', token: 'x' })
   assert.equal(start.error.code, 'assistantNotAllowed')
@@ -1316,6 +1317,23 @@ test('an assistant holds what the person ticked and nothing else, and a change r
   const other = await Peer.open(door.socketPath)
   t.after(() => other.socket.close())
   assert.equal((await other.call('client/hello', assistantHello([], 1, 'another-client'))).error?.code, 'assistantWaiting')
+})
+
+test('an assistant cannot set aside a question that is the person’s to answer', async t => {
+  const { h, home, door } = await rig(t)
+  await h.host.call('workspace/open', { path: home })
+  const preview = await h.host.call('flow/preview', { root: home, source })
+  const run = await h.host.call('flow/start-goal', { root: home, source, sentence: 'Demo', token: preview.token! })
+  const peer = await Peer.open(door.socketPath), line = await Peer.open(door.socketPath)
+  t.after(() => { peer.socket.close(); line.socket.close() })
+  await line.hello(); await allowAssistant(h.host, peer, { start: true })
+  const { board } = await h.host.call('goal/read', { goal: run.goal })
+  const card = board.intents[0]!.id, params = { room: board.id, id: card, action: 'abandon', reason: 'Not needed' }
+  const refused = await peer.call('team/intent', params)
+  assert.equal(refused.error?.code, 'refused', JSON.stringify(refused))
+  assert.match(refused.error.message, /the person’s to answer/)
+  assert.equal((await h.host.call('goal/read', { goal: run.goal })).board.intents.find(one => one.id === card)!.state, board.intents[0]!.state)
+  assert.equal((await line.call('team/intent', params)).ok, true, 'the person’s own command line still can')
 })
 
 test('removing an assistant ends what it has open, and leaves the command line alone', async t => {

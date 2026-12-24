@@ -2,7 +2,7 @@ import type { FlowExecution } from './flow-policy.js'
 import type { GoalId } from './goal.js'
 import type { HostMethodName } from './wire.js'
 
-/** `settings` changes what new work runs with. Only an assistant the person allowed holds it; the command line does not. */
+/** `settings` changes what is set up here, or brings up a page to change it. Only an assistant the person allowed holds it; the command line does not. */
 export type ClientTier = 'read' | 'run' | 'answer' | 'settings'
 export type ClientTopic = 'runs' | 'cards' | 'teams' | 'waiting' | 'notices' | 'seats' | 'reviews' | 'chats'
 
@@ -52,8 +52,9 @@ export const NOT_FOR_LEAD_METHODS = {
   'client/agents': 'read',
   'client/agent': 'read',
   'client/agent/set': 'settings',
-  // Opens HarnessDesk's own sign-in page for the person. Nothing about the sign-in passes through here.
-  'client/agent/signIn': 'read',
+  // Opens HarnessDesk's own sign-in page for the person. Nothing about the sign-in passes through here, but a page that
+  // changes what is set up comes up only for one allowed to change settings.
+  'client/agent/signIn': 'settings',
   'client/projects': 'read',
   'client/plugins': 'read',
   'client/plugin': 'read',
@@ -61,7 +62,7 @@ export const NOT_FOR_LEAD_METHODS = {
   'client/plugin/use': 'run',
   'client/plugin/set': 'settings',
   // Opens HarnessDesk's own install page for the person, who installs or does not.
-  'client/plugin/install': 'read',
+  'client/plugin/install': 'settings',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
 export const CLI_ONLY_METHODS = {
@@ -150,6 +151,8 @@ export interface McpStartsView {
   readonly remaining: number
 }
 
+/** The starts a day assistants share until the person chooses a number. */
+export const MCP_DAILY_STARTS_DEFAULT = 20
 /** The most starts a day assistants can be allowed. */
 export const MCP_DAILY_STARTS_MAX = 50
 

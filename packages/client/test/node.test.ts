@@ -128,18 +128,28 @@ for (const marker of ['HARNESSDESK_GOAL_ID', 'HARNESSDESK_LANE_ID']) {
   })
 }
 
-test('the Node transport lets a Seat greet the desk, never ask the person to allow an assistant', async t => {
+test('the Node transport says which process an assistant’s server is, and never lets a Seat pass for one', async t => {
   const r = await rig(); t.after(r.cleanup)
   const ask = { needs: ['start'], waitMs: 1000 } as const
   const hello = { client: { name: 'example-client', version: '1' }, protocol: 1, surface: 'mcp' } as const
-  for (const [env, expected] of [[{}, { ...hello, ask }], [{ HARNESSDESK_GOAL_ID: 'demo' }, hello]] as const) {
+  const { surface: _surface, ...terminal } = hello
+  for (const [env, params, expected] of [
+    [{}, { ...hello, ask }, { ...hello, ask, pid: process.pid }], [{}, terminal, terminal], [{ HARNESSDESK_GOAL_ID: 'demo' }, terminal, terminal],
+  ] as const) {
     const transport = await localTransport(r.desk, { env })
     const response = new Promise(resolve => transport.onMessage(resolve))
-    transport.send({ id: 1, method: 'client/hello', params: { ...hello, ask } })
+    transport.send({ id: 1, method: 'client/hello', params })
     await response
     assert.deepEqual(r.params.at(-1), expected)
     transport.close()
   }
+  const heard = r.params.length
+  for (const marker of ['HARNESSDESK_GOAL_ID', 'HARNESSDESK_LANE_ID']) {
+    const transport = await localTransport(r.desk, { env: { [marker]: 'demo' } })
+    assert.throws(() => transport.send({ id: 1, method: 'client/hello', params: { ...hello, ask } }), e => e instanceof WireCallError && e.code === 'assistantOwnAgent')
+    transport.close()
+  }
+  assert.equal(r.params.length, heard)
 })
 
 test('only the app this program ships inside can be opened, and only on macOS', () => {
@@ -169,6 +179,7 @@ test('openDesk says plainly when there is no app to open, it cannot be opened, o
   const noDesk = (words: RegExp) => (error: unknown) => error instanceof WireCallError && error.code === 'noDesk' && words.test(error.message)
   const options = { home: r.home, env: r.env, withinMs: 300 }
   await assert.rejects(openDesk({ ...options, app: null }), noDesk(/Ask the person to open HarnessDesk/))
+  await assert.rejects(openDesk({ ...options, env: { ...r.env, HARNESSDESK_LANE_ID: 'demo' }, app: '/x.app', launch: async () => { throw new Error('opened') } }), noDesk(/own agents does not open it/))
   await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => { throw new Error('no such app') } }), noDesk(/could not be opened: no such app/))
   await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => {} }), noDesk(/still opening/))
   const cancelled = new AbortController(); cancelled.abort()

@@ -82,7 +82,8 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     receipt = { run, runtime, sessionId, mode, ...(commit ? { commit } : {}) }
   } else {
     if (!params.cwd) refused('Choose a folder for the brief.')
-    const { path: cwd } = await ctx.workspaces.open(params.cwd)
+    // An assistant's folder is in a project already open, and working there opens no other.
+    const cwd = assistant ? params.cwd : (await ctx.workspaces.open(params.cwd)).path
     const seat = params.seat
     if (seat?.model) {
       const models = await agent.listModels().catch(() => [])

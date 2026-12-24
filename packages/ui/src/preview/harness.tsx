@@ -1848,7 +1848,7 @@ class PreviewStore {
   loadClientsMayAnswer = async (): Promise<boolean> => this.clientsMayAnswer
   setClientsMayAnswer = async (value: boolean): Promise<boolean> => { this.clientsMayAnswer = value; return true }
   private mcpStarts: import('@harnessdesk/protocol').McpStartsView = {
-    version: 1, revision: 0, dailyStarts: 5, day: '2026-11-11', started: 0, remaining: 5,
+    version: 1, revision: 0, dailyStarts: 20, day: '2026-11-11', started: 0, remaining: 20,
   }
   loadMcpStarts = async (): Promise<import('@harnessdesk/protocol').McpStartsView> => this.mcpStarts
   setMcpStarts = async (_revision: number, dailyStarts: number): Promise<import('@harnessdesk/protocol').McpStartsView> => {

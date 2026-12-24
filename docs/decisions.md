@@ -10768,6 +10768,22 @@ before.
   connection opens, and the one request that needs more is refused. Rejected:
   refusing the connection, which would hide the desk over a tick the person left
   off on purpose.
+- **Not let in learns nothing.** Until the person answers, a connection gets the
+  protocol and the version, and no list, count or notice. The calls made for
+  assistants need a stored answer, so one that leaves out what it is does not
+  reach them as a command line.
+- **It works where the person has a project open.** Folders are compared as real
+  paths, so a link that leads out of a project is out of it. Adding a folder is a
+  page the person answers, and the home folder and the whole disk are never one.
+  Rejected: any folder on the computer once Start work is ticked, which the page
+  did not say; and letting the assistant's `open` add one, which would have left
+  the limit empty.
+- **The person's own chats are left out of Read.** An assistant reads the
+  conversations of tasks and Teams. What it reads goes to its provider, so what a
+  person said to an agent themselves is not handed on by a tick about work.
+- **Twenty starts a day, not five.** A task and each further turn count as one,
+  and five ended a single small job. The number is on the page beside Start work.
+  One the person already chose stays.
 - **Only `connect` opens the app.** Any other call says no desk is running and
   points there, so an app the person quit does not come back because an
   assistant was polling a run. It opens only the app it ships inside, with the
@@ -10775,8 +10791,18 @@ before.
 - **A question that grows is a new question.** A page that comes to ask for more
   gets a new id, so a press meant for the narrower one is refused rather than
   applied to words the person had not read.
-- **The desk's own agents never bring the page up.** A seat has its board tools;
-  its connection leaves the ask out.
+- **The desk's own agents are refused.** An agent HarnessDesk runs can load the
+  same package as the person's assistant, and would start work from inside work.
+  The connection states its process, and the desk walks up from it to the agents
+  it started. This stops an accident, not a program that lies about itself, and a
+  terminal the person opened under an agent is still the person's.
+- **A host with no window says so at once.** Nobody could press Allow there, so
+  the call does not wait: it names the command the person runs on that computer
+  (`harnessdesk-host assistants`), which asks the same questions in the same
+  words. Rejected: taking a connected browser as proof that somebody is looking.
+- **A scripted host says it once.** `HARNESSDESK_ASSISTANTS=1` allows every
+  assistant. `HARNESSDESK_MCP_MAY_START=1` allowed starts only, does nothing now,
+  and is named in the host's log where it is still set.
 
 ## An assistant sets how an agent works, not what it may do — 2026-12-23
 
@@ -10800,8 +10826,8 @@ access in with it, so the line is drawn once and used by all of them.
   that access was given to the person's own work.
 - **Each start and each further turn counts** against Starts a day, since both
   spend.
-- **Signing in is a page, not a method.** The assistant asks for the app's own
-  sign-in page and learns only that it was asked for. No account name or address
+- **Signing in is a page, not a method.** With Change settings the assistant asks
+  for the app's own sign-in page and learns only that it was asked for. No account name or address
   is in what it reads.
 - **The terminal reads all of this and changes none of it.** A command line has no
   page to be allowed on, so `agent set` is refused there.
@@ -10832,7 +10858,11 @@ the gate every tool passes had no limit to hold it to.
 - **On and off, but never a check off.** A plugin that looks at what agents do
   before they do it can be turned on by an assistant and only turned off by the
   person.
-- **Installing is a page.** The source is filled in and nothing is read until the
-  person continues, so an assistant cannot make the app fetch an address by
-  asking.
+- **Installing is a page,** and asking for it needs Change settings. The source is
+  filled in and nothing is read until the person continues, so an assistant
+  cannot make the app fetch an address by asking.
+- **What a shipped tool reads is screened.** A project folder holds credentials
+  beside the code. A file that is one is refused, and a line or a change that
+  looks like one is left out and counted. A plugin the person installed is not
+  screened: it answers under what the person agreed to.
 - **The terminal lists plugins and uses none.** It has no page to be allowed on.

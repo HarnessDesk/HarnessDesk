@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { ASSISTANT_PERMISSIONS, type Assistant, type AssistantAsk as Ask, type AssistantMay, type AssistantPage as AskedPage, type AssistantPermission, type McpStartsView } from '@harnessdesk/protocol'
+import { ASSISTANT_NEVER, ASSISTANT_PERMISSIONS, ASSISTANT_PERMISSION_WORDS as PERMISSIONS, MCP_DAILY_STARTS_DEFAULT, type Assistant, type AssistantAsk as Ask, type AssistantMay, type AssistantPage as AskedPage, type AssistantPermission, type McpStartsView } from '@harnessdesk/protocol'
 
 import { Banner, Button, Checkbox, Chip, CodeText, ConfirmDialog, Dialog, Fieldset, FormStack, InlineParts, NativeSelect, Row, Rows, Section, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
@@ -8,14 +8,6 @@ import { fullWhen, shortWhen } from '../lib/when'
 import { useDestinationActive } from '../panels/destination-page'
 import { useStore } from '../state/context'
 
-/** What each permission is called and covers. The same words on the page that asks and in Settings. */
-const PERMISSIONS: Readonly<Record<AssistantPermission, { readonly label: string; readonly covers: string }>> = {
-  look: { label: 'Read', covers: 'Agents, projects, work and its results' },
-  start: { label: 'Start work', covers: 'Tasks, saved Flows and plugin tools. This can use your agents’ plans.' },
-  settings: { label: 'Change settings', covers: 'Models, options, and plugins on or off' },
-}
-/** Said before a person allows anything: what no tick gives. */
-export const ASSISTANT_NEVER = 'It can’t answer an agent’s requests, give an agent more access, merge or install.'
 export const ASSISTANT_WHERE = 'Only on this computer. No account needed.'
 const DAILY_LABEL = 'Starts a day'
 /** The daily numbers offered. The desk accepts any from 1 to 50; a number set elsewhere is shown too. */
@@ -34,6 +26,18 @@ const useAction = () => {
   return { busy, error, run }
 }
 
+/** How much work assistants may start in a day, said where it is allowed. Nothing until the desk has said it. */
+const useDailyStarts = (): number | null => {
+  const store = useStore()
+  const [daily, setDaily] = useState<number | null>(null)
+  useEffect(() => {
+    let live = true
+    void store.loadMcpStarts().then(view => { if (live) setDaily(view?.dailyStarts ?? null) })
+    return () => { live = false }
+  }, [store])
+  return daily
+}
+
 /** The three ticks, and where they count. `asked` marks what the assistant's call needs; `locked` is not this page's to change. */
 const AssistantTicks = ({ may, asked = [], locked = [], busy, onChange }: {
   readonly may: AssistantMay
@@ -41,17 +45,24 @@ const AssistantTicks = ({ may, asked = [], locked = [], busy, onChange }: {
   readonly locked?: readonly AssistantPermission[]
   readonly busy: boolean
   readonly onChange: (permission: AssistantPermission, allowed: boolean) => void
-}) => <>
+}) => {
+  const daily = useDailyStarts()
+  const chips = (one: AssistantPermission) => [
+    ...(one === 'start' && daily !== null ? [<Chip key="daily" tone="neutral" size="sm" title="For all assistants together. Each task, and each further message to one, counts.">Up to {daily} a day</Chip>] : []),
+    ...(asked.includes(one) ? [<Chip key="asked" tone="neutral" size="sm" title="What this assistant is trying to do needs it">Asked for</Chip>] : []),
+  ]
+  return <>
   {/* The one way there is today. It becomes a choice when an assistant elsewhere can connect. */}
   <Fieldset legend="Where"><Text role="prose">{ASSISTANT_WHERE}</Text></Fieldset>
   <Fieldset legend="What it may do">
     {ASSISTANT_PERMISSIONS.map(one => <Checkbox key={one} checked={may[one]} disabled={busy || locked.includes(one)}
       onCheckedChange={next => onChange(one, next === true)}
-      label={asked.includes(one) ? <InlineParts>{PERMISSIONS[one].label}<Chip tone="neutral" size="sm" title="What this assistant is trying to do needs it">Asked for</Chip></InlineParts> : PERMISSIONS[one].label}
+      label={chips(one).length > 0 ? <InlineParts>{PERMISSIONS[one].label}{chips(one)}</InlineParts> : PERMISSIONS[one].label}
       hint={PERMISSIONS[one].covers} />)}
   </Fieldset>
   <Text as="p" role="prose">{ASSISTANT_NEVER}</Text>
-</>
+  </>
+}
 
 const AssistantPage = ({ ask }: { readonly ask: Ask }) => {
   const store = useStore()
@@ -104,14 +115,32 @@ export const useAssistantPage = (open: (page: AskedPage) => void) => {
   }, [open, page, store])
 }
 
+/** An assistant asked for a folder. Adding it is the person's, because an assistant may work in every project that is open. */
+export const AssistantProject = ({ path, onClose }: { readonly path: string; readonly onClose: () => void }) => {
+  const store = useStore()
+  const { busy, run } = useAction()
+  const assistants = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state)
+  const phones = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
+  if (assistants.asking.length > 0 || phones.pending.length > 0) return null
+  return <ConfirmDialog title="Add this folder as a project?" confirmLabel="Add project" cancelLabel="Don’t add" busy={busy}
+    onConfirm={() => void run(async () => { if (await store.reopenWorkspaceInPlace(path)) onClose() })} onCancel={onClose}>
+    <FormStack>
+      <Text as="p" role="prose"><CodeText as="code" size="inherit">{sanitizeText(path)}</CodeText></Text>
+      <Text as="p" role="prose">An assistant asked for this folder. Once you add it, the assistants you allow can read it, and work in it if they may start work.</Text>
+    </FormStack>
+  </ConfirmDialog>
+}
+
 const AssistantChange = ({ assistant, onClose }: { readonly assistant: Assistant; readonly onClose: () => void }) => {
   const store = useStore()
   const { busy, error, run } = useAction()
-  const [may, setMay] = useState<AssistantMay>({ look: assistant.look, start: assistant.start, settings: assistant.settings })
-  const change = (one: AssistantPermission, allowed: boolean) => setMay(one === 'look' && !allowed
-    ? { look: false, start: false, settings: false } : { ...may, [one]: allowed, ...(allowed ? { look: true } : {}) })
+  /** Only what was pressed here. The rest stays as the desk has it, which another window can change meanwhile. */
+  const [changes, setChanges] = useState<Partial<AssistantMay>>({})
+  const may: AssistantMay = { look: assistant.look, start: assistant.start, settings: assistant.settings, ...changes }
+  const change = (one: AssistantPermission, allowed: boolean) => setChanges(one === 'look' && !allowed
+    ? { look: false, start: false, settings: false } : { ...changes, [one]: allowed, ...(allowed && !may.look ? { look: true } : {}) })
   return <Dialog title={sanitizeText(assistant.name)} onClose={onClose} footer={<>
-    <Button disabled={busy} onClick={() => void run(() => store.assistants.set(assistant.id, may)).then(saved => { if (saved) onClose() })}>Save</Button>
+    <Button disabled={busy} onClick={() => void run(() => store.assistants.set(assistant.id, changes)).then(saved => { if (saved) onClose() })}>Save</Button>
     <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
   </>}>
     <AssistantTicks may={may} busy={busy} onChange={change} />
@@ -199,7 +228,7 @@ const DailyStartsRow = ({ active }: { readonly active: boolean }) => {
   return <Row title={DAILY_LABEL}
     tooltip="For all assistants together, counted from midnight, your time. A start that fails is not counted."
     desc={view ? `${view.started} of ${view.dailyStarts} used today` : undefined}
-    control={<NativeSelect aria-label={DAILY_LABEL} value={String(view?.dailyStarts ?? 5)} disabled={view === null || busy}
+    control={<NativeSelect aria-label={DAILY_LABEL} value={String(view?.dailyStarts ?? MCP_DAILY_STARTS_DEFAULT)} disabled={view === null || busy}
       onChange={(event) => void change(Number(event.target.value))}>
       {choices.map((count) => <option key={count} value={count}>{count}</option>)}
     </NativeSelect>} />

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { ASSISTANT_UNNAMED, type AssistantPermission, type AssistantsState } from '@harnessdesk/protocol'
@@ -14,12 +14,12 @@ import { tempDir } from './scratch.js'
  * only what its page showed.
  */
 const WAIT = 5_000
-const rig = (t: TestContext, everyone = false) => {
+const rig = (t: TestContext, everyone = false, noWindow = false) => {
   const path = join(tempDir('hd-assistants-'), 'assistants.json')
   const events: [AssistantEvent, string][] = []
   const time = { now: 1_000_000 }
   const make = () => {
-    const one = new Assistants({ path, now: () => time.now, everyone: () => everyone, record: (event, name) => { events.push([event, name]) } })
+    const one = new Assistants({ path, now: () => time.now, everyone: () => everyone, noWindow, record: (event, name) => { events.push([event, name]) } })
     t.after(() => one.dispose())
     return one
   }
@@ -198,7 +198,82 @@ test('a record this desk cannot read allows nothing, and the rest of the file st
   ]
   await writeFile(path, JSON.stringify({ version: 1, assistants: [good, ...bad] }))
   assert.deepEqual((await make().state()).assistants, [good])
-  for (const text of ['', 'nonsense', '[]', 'null', JSON.stringify({ version: 2, assistants: [good] }), JSON.stringify({ version: 1 })]) assert.deepEqual(readAssistants(text), [])
+  for (const text of ['', 'nonsense', '[]', 'null', JSON.stringify({ version: 0, assistants: [good] }), JSON.stringify({ version: 1 })]) {
+    assert.deepEqual(readAssistants(text), { assistants: [], unread: 'damaged' })
+  }
+  assert.deepEqual(readAssistants(JSON.stringify({ version: 2, assistants: [good] })), { assistants: [], unread: 'newer' })
+  assert.deepEqual(readAssistants(JSON.stringify({ version: 1, assistants: [good] })), { assistants: [good], unread: null })
+})
+
+test('what a file held that could not be read is kept beside it before anything is written', async t => {
+  const { path, make } = rig(t)
+  await writeFile(path, 'nonsense')
+  const assistants = make()
+  await allow(assistants, 'example-client')
+  const kept = (await readdir(dirname(path))).filter(name => name.includes('.corrupt-'))
+  assert.equal(kept.length, 1)
+  assert.equal(await readFile(join(dirname(path), kept[0]!), 'utf8'), 'nonsense')
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).assistants[0].name, 'example-client')
+})
+
+test('a list a newer desk wrote lets nobody in, asks nobody, and is never written over', async t => {
+  const { path, make } = rig(t)
+  const text = JSON.stringify({ version: 2, assistants: [{ name: 'example-client', look: true }] })
+  await writeFile(path, text)
+  const assistants = make()
+  await assert.rejects(assistants.admit('example-client', asks([], 1)), code('assistantNotAllowed'))
+  assert.deepEqual((await assistants.state()).asking, [])
+  assert.equal(await readFile(path, 'utf8'), text)
+})
+
+test('a page that is still up cannot put back what the person has since taken away', async t => {
+  const { assistants } = rig(t)
+  await allow(assistants, 'example-client', { start: true })
+  const { id } = (await assistants.state()).assistants[0]!
+  // Its next call asks for settings, and while that page is up the person takes Read away in Settings.
+  const first = page(assistants)
+  const more = assert.rejects(assistants.admit('example-client', asks(['settings'])), code('assistantNotAllowed'))
+  const before = (await first).asking[0]!
+  await assistants.update(id, 'look', false)
+  await more
+  assert.deepEqual((await assistants.state()).asking, [])
+  await assert.rejects(assistants.answer(before.id, { allow: true, start: true, settings: false }), code('assistantAskGone'))
+  assert.deepEqual(assistants.may('example-client'), { look: false, start: false, settings: false })
+
+  // The same for one the person removes.
+  await assistants.update(id, 'look', true)
+  await assistants.remove(id)
+  const second = page(assistants)
+  const again = assistants.admit('example-client', asks())
+  await assistants.answer((await second).asking[0]!.id, { allow: true, start: false, settings: false })
+  await again
+  const kept = (await assistants.state()).assistants[0]!
+  const third = page(assistants)
+  const waiting = assert.rejects(assistants.admit('example-client', asks(['start'])), code('assistantWaiting'))
+  const stale = (await third).asking[0]!
+  await assistants.remove(kept.id)
+  await waiting
+  await assert.rejects(assistants.answer(stale.id, { allow: true, start: true, settings: true }), code('assistantAskGone'))
+  assert.deepEqual((await assistants.state()).assistants, [])
+})
+
+test('a call that asks while an answer is being saved sees the answer', async t => {
+  const { assistants } = rig(t)
+  await assert.rejects(assistants.admit('example-client', asks([], 1)), code('assistantWaiting'))
+  const [ask] = (await assistants.state()).asking
+  const answered = assistants.answer(ask!.id, { allow: false })
+  await assert.rejects(assistants.admit('example-client', asks(['start'])), code('assistantNotAllowed'))
+  await answered
+  assert.deepEqual((await assistants.state()).asking, [])
+})
+
+test('every refusal says not to go round it on the command line', async t => {
+  const { assistants } = rig(t)
+  const said = async (call: Promise<unknown>) => (await call.then(() => null, (error: Error) => error))?.message ?? ''
+  assert.match(await said(assistants.admit('example-client')), /Do not use the command line instead\./)
+  assert.match(await said(assistants.admit('example-client', asks([], 1))), /Do not use the command line instead\./)
+  await assistants.answer((await assistants.state()).asking[0]!.id, { allow: false })
+  assert.match(await said(assistants.admit('example-client', asks([], 1))), /Do not use the command line instead\./)
 })
 
 test('the list is bounded: a refusal is forgotten before an assistant that is allowed', async t => {
@@ -226,4 +301,20 @@ test('a desk that closes lets go of the calls still waiting', async t => {
   await shown
   await assistants.dispose()
   await waiting
+})
+
+test('with no window the call is told at once where the person answers, and the next one finds the answer', async t => {
+  const { assistants } = rig(t, false, true)
+  // A wait far longer than this test: held open, it would never come back.
+  await assert.rejects(assistants.admit('example-client', asks(['start'], 60_000)), (error: Error & { wireCode?: string }) =>
+    error.wireCode === 'assistantNoWindow' && /in a terminal, with: harnessdesk-host assistants/.test(error.message) && /Do not use the command line instead/.test(error.message))
+  const { asking } = await assistants.state()
+  assert.deepEqual(asking.map(one => one.needs), [['look', 'start']], 'the question stays for the person')
+  await assistants.answer(asking[0]!.id, { allow: true, start: false, settings: false })
+  assert.deepEqual(await assistants.admit('example-client', asks(['start'], 60_000)), { look: true, start: false, settings: false })
+  // It can still ask about a folder there. It has nowhere to sign in or to install.
+  assert.throws(() => assistants.show({ page: 'signIn', runtime: 'tuned' as never }), code('assistantNoWindow'))
+  assert.throws(() => assistants.show({ page: 'installPlugin', source: '/plugins/example' }), code('assistantNoWindow'))
+  assistants.show({ page: 'addProject', path: '/projects/example' })
+  assert.equal((await assistants.state()).page?.page, 'addProject')
 })

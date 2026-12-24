@@ -27,7 +27,13 @@ export const ASSISTANTS_MAX = 50
 /** How stale "last used" may get before it is written again. */
 const TOUCH_MS = 60_000
 
-const NOT_ALLOWED = 'The person does not let this assistant use HarnessDesk. They can change that in HarnessDesk, in Settings › Permissions › Assistants.'
+/** Said with every refusal: the command line reaches the same desk, and going round the person's answer is not the way on. */
+export const NOT_THE_COMMAND_LINE = 'Do not use the command line instead.'
+const NOT_ALLOWED = `The person does not let this assistant use HarnessDesk. They can change that in HarnessDesk, in Settings › Permissions › Assistants. ${NOT_THE_COMMAND_LINE}`
+/** The command a person answers with where the host has no window of its own (`managed-assistants.ts`). */
+export const ASSISTANTS_COMMAND = 'harnessdesk-host assistants'
+const NO_WINDOW = `This HarnessDesk has no window to ask in. The person allows this assistant on that computer, in a terminal, with: ${ASSISTANTS_COMMAND}. Then call again. ${NOT_THE_COMMAND_LINE}`
+const NEWER_FILE = 'A newer HarnessDesk wrote the list of allowed assistants, and this one cannot read it, so it lets none in. The person can update HarnessDesk.'
 const NOTHING: AssistantMay = { look: false, start: false, settings: false }
 const EVERYTHING: AssistantMay = { look: true, start: true, settings: true }
 const refusal = (wireCode: string, message: string): Error => Object.assign(new Error(message), { wireCode })
@@ -44,6 +50,8 @@ export interface AssistantsOptions {
   readonly now?: () => number
   /** A scripted desk's switch: every assistant may do everything, and nobody is asked. */
   readonly everyone?: () => boolean
+  /** A host that runs with no window of its own: the person answers in a terminal, so no call is held open for them. */
+  readonly noWindow?: boolean
   /** What the person decided, for the desk's own record. */
   readonly record?: (event: AssistantEvent, name: string, may: AssistantMay | null) => void
 }
@@ -67,6 +75,8 @@ export class Assistants {
   /** The page an assistant asked the window to open. The newest one only, and only until a window has opened it. */
   #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout> } | null = null
   #loaded: Promise<void> | null = null
+  /** What the file held that this desk could not read: kept beside it before the first write, or, from a newer desk, never written over. */
+  #unread: 'damaged' | 'newer' | null = null
   /** Every change goes through one chain, so two answers never start from the same record. */
   #chain: Promise<unknown> = Promise.resolve()
 
@@ -78,6 +88,11 @@ export class Assistants {
   onChange(listener: (state: AssistantsState) => void): () => void {
     this.#listeners.add(listener)
     return () => { this.#listeners.delete(listener) }
+  }
+
+  /** Where the person answers, as an assistant is told it. */
+  get answersIn(): string {
+    return this.#options.noWindow ? `on that computer, in a terminal, with: ${ASSISTANTS_COMMAND}` : 'in HarnessDesk'
   }
 
   async state(): Promise<AssistantsState> {
@@ -103,14 +118,20 @@ export class Assistants {
     await this.#load()
     if (this.#everyone()) return EVERYTHING
     const name = assistantName(stated)
-    const needs = inOrder(['look', ...ask?.needs ?? []])
-    const held = this.#held(name)
-    if (held && !held.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
-    if (!held && !ask) throw refusal('assistantNotAllowed', 'The person has not been asked about this assistant yet. Call connect to ask them.')
-    // Once answered, a permission is the person's to change in Settings, never an assistant's to ask for again.
-    const unasked = needs.filter(one => !held?.[one] && !held?.asked.includes(one))
-    if (ask && unasked.length > 0 && !await this.#ask(name, needs, held, ask.waitMs)) {
-      throw refusal('assistantWaiting', 'HarnessDesk is asking the person whether to allow this. Ask them to answer in HarnessDesk, then call again.')
+    // Read and asked in the one chain every answer goes through, so a page never shows what an earlier answer has just changed.
+    const asked = await this.#next(async () => {
+      if (this.#unread === 'newer') throw refusal('assistantNotAllowed', NEWER_FILE)
+      const held = this.#held(name)
+      if (held && !held.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
+      if (!held && !ask) throw refusal('assistantNotAllowed', `The person has not been asked about this assistant yet. Call connect to ask them. ${NOT_THE_COMMAND_LINE}`)
+      // Once answered, a permission is the person's to change in Settings, never an assistant's to ask for again.
+      const needs = inOrder(['look', ...ask?.needs ?? []])
+      const unasked = needs.filter(one => !held?.[one] && !held?.asked.includes(one))
+      return ask && unasked.length > 0 ? this.#ask(name, needs, held, this.#options.noWindow ? 0 : ask.waitMs) : null
+    })
+    if (asked && !await asked.answered) {
+      if (this.#options.noWindow) throw refusal('assistantNoWindow', NO_WINDOW)
+      throw refusal('assistantWaiting', `HarnessDesk is asking the person whether to allow this. Ask them to answer in HarnessDesk, then call again. ${NOT_THE_COMMAND_LINE}`)
     }
     const may = this.may(name)
     if (!may.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
@@ -144,6 +165,8 @@ export class Assistants {
         : { ...mayOf(held), [permission]: allowed, ...(allowed ? { look: true } : {}) }
       await this.#save({ ...held, ...may, asked: inOrder([...held.asked, permission]), decidedAt: this.#now() })
       this.#options.record?.('changed', held.name, may)
+      // A page still up shows what stood before this. Answering it would put that back.
+      this.#close(held.name, true)
     })
   }
 
@@ -152,11 +175,21 @@ export class Assistants {
       const held = this.#byId(id)
       await this.#write(this.#assistants.filter(one => one !== held))
       this.#options.record?.('removed', held.name, null)
+      this.#close(held.name, false)
     })
   }
 
-  /** Asks the window for one of its own pages. With no window open the app opens one, which finds it here. */
+  /**
+   * Asks the window for one of its own pages. With no window open the app
+   * opens one, which finds it here. A host that never has one can still ask
+   * about a folder, in the terminal, but has nowhere to sign in or install.
+   */
   show(page: AssistantPageRequest): void {
+    if (this.#options.noWindow && page.page !== 'addProject') {
+      throw refusal('assistantNoWindow', page.page === 'signIn'
+        ? 'This HarnessDesk has no window to sign in with. The person signs that agent in on that computer.'
+        : 'This HarnessDesk has no window to install a plugin in. The person does that on that computer.')
+    }
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
     const expiry = setTimeout(() => { void this.shown(asked.id) }, ASSISTANT_ASK_MS)
@@ -203,7 +236,7 @@ export class Assistants {
   }
 
   /** Puts the page up, or joins the one that name already has, and waits for as long as the call can. */
-  #ask(name: string, needs: readonly AssistantPermission[], held: Assistant | null, waitMs: number): Promise<boolean> {
+  #ask(name: string, needs: readonly AssistantPermission[], held: Assistant | null, waitMs: number): { readonly answered: Promise<boolean> } {
     let waiting = this.#waiting.get(name)
     if (!waiting && this.#waiting.size >= ASSISTANT_ASKS_MAX) {
       throw refusal('assistantsBusy', 'HarnessDesk is already asking the person about other assistants. Ask them to answer in HarnessDesk, then call again.')
@@ -224,11 +257,13 @@ export class Assistants {
       this.#changed()
     }
     const { calls } = waiting
-    return new Promise(resolve => {
-      const done = (answered: boolean) => { clearTimeout(timer); calls.delete(done); resolve(answered) }
-      const timer = setTimeout(() => done(false), waitMs)
-      calls.add(done)
-    })
+    return {
+      answered: new Promise(resolve => {
+        const done = (answered: boolean) => { clearTimeout(timer); calls.delete(done); resolve(answered) }
+        const timer = setTimeout(() => done(false), waitMs)
+        calls.add(done)
+      }),
+    }
   }
 
   #close(name: string, answered: boolean): void {
@@ -260,12 +295,16 @@ export class Assistants {
   }
 
   #transact(change: () => Promise<void>): Promise<AssistantsState> {
-    const run = this.#chain.then(async () => {
+    return this.#next(async () => {
       await this.#load()
       await change()
       this.#changed()
       return this.#view()
     })
+  }
+
+  #next<T>(step: () => Promise<T>): Promise<T> {
+    const run = this.#chain.then(step)
     this.#chain = run.catch(() => {})
     return run
   }
@@ -273,11 +312,13 @@ export class Assistants {
   async #save(next: Assistant): Promise<void> {
     // Kept in the order they were first answered, so a row does not move under the pointer.
     const known = this.#assistants.some(one => one.id === next.id)
-    let kept = known ? this.#assistants.map(one => one.id === next.id ? next : one) : [...this.#assistants, next]
+    const kept = known ? this.#assistants.map(one => one.id === next.id ? next : one) : [...this.#assistants, next]
     if (kept.length > ASSISTANTS_MAX) {
       const worth = (one: Assistant): number => (one.look ? Number.MAX_SAFE_INTEGER / 2 : 0) + (one.lastUsedAt ?? one.decidedAt)
       const least = kept.filter(one => one.id !== next.id).reduce((worst, one) => worth(one) < worth(worst) ? one : worst)
-      kept = kept.filter(one => one !== least)
+      await this.#write(kept.filter(one => one !== least))
+      this.#close(least.name, false)
+      return
     }
     await this.#write(kept)
   }
@@ -291,11 +332,18 @@ export class Assistants {
         this.#loaded = null
         throw error
       }
-      this.#assistants = readAssistants(text)
+      const { assistants, unread } = readAssistants(text)
+      this.#assistants = assistants
+      this.#unread = unread
     })()
   }
 
   async #write(assistants: readonly Assistant[]): Promise<void> {
+    if (this.#unread === 'newer') throw refusal('assistantNotAllowed', NEWER_FILE)
+    if (this.#unread === 'damaged') {
+      await rename(this.#options.path, `${this.#options.path}.corrupt-${this.#now()}`)
+      this.#unread = null
+    }
     const temporary = `${this.#options.path}.${randomUUID()}.tmp`
     try {
       const handle = await open(temporary, 'wx', 0o600)
@@ -311,28 +359,38 @@ export class Assistants {
   }
 }
 
-/** A file, or a record in it, that this desk cannot read allows nothing: the assistant asks again. */
-export const readAssistants = (text: string): readonly Assistant[] => {
+/**
+ * A file, or a record in it, that this desk cannot read allows nothing: the
+ * assistant asks again. What could not be read is said, so it is not lost to
+ * the next write.
+ */
+export const readAssistants = (text: string): { readonly assistants: readonly Assistant[]; readonly unread: 'damaged' | 'newer' | null } => {
   let raw: unknown
-  try { raw = JSON.parse(text) } catch { return [] }
+  try { raw = JSON.parse(text) } catch { return { assistants: [], unread: 'damaged' } }
   const file = raw as { version?: unknown; assistants?: unknown } | null
-  if (typeof file !== 'object' || file === null || file.version !== 1 || !Array.isArray(file.assistants)) return []
-  const instant = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+  if (typeof file === 'object' && file !== null && Number.isSafeInteger(file.version) && (file.version as number) > 1) return { assistants: [], unread: 'newer' }
+  if (typeof file !== 'object' || file === null || file.version !== 1 || !Array.isArray(file.assistants)) return { assistants: [], unread: 'damaged' }
   const seen = new Set<string>()
-  const read: Assistant[] = []
+  const assistants: Assistant[] = []
   for (const value of file.assistants as unknown[]) {
-    const one = value as Partial<Assistant> | null
-    if (typeof one !== 'object' || one === null) continue
-    const { id, name, look, start, settings, asked, decidedAt, lastUsedAt } = one
-    if (typeof id !== 'string' || !id || typeof name !== 'string' || assistantName(name) !== name || seen.has(name) || seen.has(id)) continue
-    // One this desk has no words for (another computer, an account) is not a grant it can show, so not one it can honour.
-    if (one.where !== 'this-computer' || one.account !== null) continue
-    if (typeof look !== 'boolean' || typeof start !== 'boolean' || typeof settings !== 'boolean' || (!look && (start || settings))) continue
-    if (!Array.isArray(asked) || !asked.every(value => ASSISTANT_PERMISSIONS.includes(value))) continue
-    if (!instant(decidedAt) || !(lastUsedAt === null || instant(lastUsedAt))) continue
-    seen.add(name); seen.add(id)
-    read.push({ id, name, where: 'this-computer', account: null, look, start, settings, asked: inOrder(asked), decidedAt, lastUsedAt })
-    if (read.length === ASSISTANTS_MAX) break
+    const one = readAssistant(value)
+    if (!one || seen.has(one.name) || seen.has(one.id) || assistants.length === ASSISTANTS_MAX) continue
+    seen.add(one.name); seen.add(one.id)
+    assistants.push(one)
   }
-  return read
+  return { assistants, unread: assistants.length === file.assistants.length ? null : 'damaged' }
+}
+
+const readAssistant = (value: unknown): Assistant | null => {
+  const one = value as Partial<Assistant> | null
+  if (typeof one !== 'object' || one === null) return null
+  const instant = (at: unknown): at is number => Number.isSafeInteger(at) && (at as number) >= 0
+  const { id, name, look, start, settings, asked, decidedAt, lastUsedAt } = one
+  if (typeof id !== 'string' || !id || typeof name !== 'string' || assistantName(name) !== name) return null
+  // One this desk has no words for (another computer, an account) is not a grant it can show, so not one it can honour.
+  if (one.where !== 'this-computer' || one.account !== null) return null
+  if (typeof look !== 'boolean' || typeof start !== 'boolean' || typeof settings !== 'boolean' || (!look && (start || settings))) return null
+  if (!Array.isArray(asked) || !asked.every(permission => ASSISTANT_PERMISSIONS.includes(permission))) return null
+  if (!instant(decidedAt) || !(lastUsedAt === null || instant(lastUsedAt))) return null
+  return { id, name, where: 'this-computer', account: null, look, start, settings, asked: inOrder(asked), decidedAt, lastUsedAt }
 }

@@ -102,7 +102,7 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     const answer = await connected
     assert.equal(answer.isError, undefined, text(answer))
     assert.deepEqual([answer.structuredContent.opened, answer.structuredContent.may, answer.structuredContent.starts],
-      [false, { look: true, start: false, settings: false }, { remaining: 5, daily: 5 }])
+      [false, { look: true, start: false, settings: false }, { remaining: 20, daily: 20 }])
     assert.ok(Array.isArray(answer.structuredContent.agents))
   })
 
@@ -206,15 +206,16 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     assert.ok(JSON.parse(text(status)))
   })
 
-  await t.test("a desk's own Seat may read through it but never start work", async () => {
+  await t.test("a desk's own Seat that loads it is not an assistant: it reads nothing, starts nothing and asks nobody", async () => {
     const seat = mcpServer(t, { ...env, HARNESSDESK_GOAL_ID: 'x' })
     await initialize(seat)
-    const status = await seat.tool('status')
-    assert.equal(status.isError, undefined, text(status))
-    const refused = await seat.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir })
-    assert.equal(refused.isError, true)
-    assert.match(text(refused), /^exit 4: refused: .*Seats/)
+    for (const [name, input] of [['connect', {}], ['status', {}], ['flow_start', { flow: 'mcp-proof', project: r.repo.dir }]] as const) {
+      const refused = await seat.tool(name, input)
+      assert.equal(refused.isError, true, name)
+      assert.match(text(refused), /^exit 4: assistantOwnAgent: This is one of HarnessDesk’s own agents/, name)
+    }
     assert.equal((await starts(h.host)).started, 1)
+    assert.deepEqual((await h.host.call('assistants/state', {})).asking, [])
   })
 
   await t.test('a value that reads as a flag is refused before it reaches the command', async () => {
@@ -276,13 +277,32 @@ test('a desk that goes away is said plainly, and the next call finds the new one
   const gone = await server.tool('status')
   assert.equal(gone.isError, true)
   assert.match(text(gone), /^exit 3: noDesk: /)
-  assert.match(text(gone), /Call connect to open HarnessDesk\./, 'only connect opens the app, so quitting it stays quit')
+  assert.match(text(gone), /HarnessDesk is closed\. Call connect to open it\./, 'only connect opens the app, so quitting it stays quit')
   // This copy runs outside the app, so there is no app it may open.
   assert.match(text(await server.tool('connect')), /^exit 3: noDesk: .*Ask the person to open HarnessDesk/)
   await mkdir(r.home, { recursive: true }); await writeFile(join(r.home, 'assistants.json'), answered, { mode: 0o600 })
   await r.up()
   const back = await server.tool('status')
   assert.equal(back.isError, undefined, text(back))
+})
+
+test('a call given up on while the person is being asked starts nothing once they allow it', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await personDesk(t)
+  const { h } = await r.up()
+  const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
+  await initialize(server)
+  const started = [t.mock.method(h.host, 'clientStart'), t.mock.method(h.host, 'clientBriefStart')]
+  const id = server.nextId()
+  server.send({ id, method: 'tools/call', params: { name: 'run_start', arguments: { task: 'Look', cwd: r.repo.dir } } })
+  const ask = await askedPage(h.host)
+  server.send({ method: 'notifications/cancelled', params: { requestId: id } })
+  await server.request('ping')
+  await h.host.call('assistants/answer', { id: ask.id, allow: true, start: true, settings: false })
+  // The same assistant's next call is let in, so the answer above has reached the desk's door.
+  assert.equal((await server.tool('projects')).isError, undefined)
+  await server.close()
+  assert.deepEqual(started.map(one => one.mock.callCount()), [0, 0])
+  assert.ok(!server.messages.some(message => message.id === id))
 })
 
 test('run_wait reports progress, can be cancelled, and ends on its timeout as an answer', { timeout: REAL_HOST_TEST_MS }, async t => {

@@ -32,12 +32,12 @@ export const createAssistantsState = (transport: AssistantsTransport) => {
     allow: (id: string, may: Pick<AssistantMay, 'start' | 'settings'>) =>
       settle(transport.request('assistants/answer', { id, allow: true, start: may.start, settings: may.settings })),
     refuse: (id: string) => settle(transport.request('assistants/answer', { id, allow: false })),
-    /** What one may do, as a whole. Without Read it may do nothing, which is one change at the host. */
-    async set(id: string, next: AssistantMay): Promise<void> {
-      if (!next.look) return update(id, 'look', false)
+    /** Only what the person changed, so a page left open never puts back what was taken away since. Without Read it may do nothing, which is one change at the host. */
+    async set(id: string, changes: Partial<AssistantMay>): Promise<void> {
+      if (changes.look === false) return update(id, 'look', false)
       for (const permission of ['look', 'start', 'settings'] as const) {
-        const held = state.assistants.find(one => one.id === id)
-        if (held && held[permission] !== next[permission]) await update(id, permission, next[permission])
+        const next = changes[permission], held = state.assistants.find(one => one.id === id)
+        if (held && next !== undefined && held[permission] !== next) await update(id, permission, next)
       }
     },
     remove: (id: string) => settle(transport.request('assistants/remove', { id })),

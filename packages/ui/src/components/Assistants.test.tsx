@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AssistantPage, AssistantsState, HostMethodName, McpStartsView } from '@harnessdesk/protocol'
+import { ASSISTANT_NEVER, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView } from '@harnessdesk/protocol'
 
 import { answerAssistants, assistantAskFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
@@ -9,7 +9,7 @@ import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { SettingsTestPage as Settings } from '../test-support/settings-page'
-import { ASSISTANT_NEVER, ASSISTANT_WHERE, AssistantAsk, useAssistantPage } from './Assistants'
+import { ASSISTANT_WHERE, AssistantAsk, AssistantProject, useAssistantPage } from './Assistants'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const clean: (() => void)[] = []
@@ -136,7 +136,7 @@ it('lists who has asked with what each may do, and has no switch that allows one
   expect(row(box, 'build-watcher').textContent).toContain('Not allowed')
   expect(box.textContent).not.toMatch(/MCP client/i)
   expect(box.querySelector('[role="switch"][aria-label*="start work" i]')).toBeNull()
-  expect(row(box, 'Starts a day').textContent).toContain('0 of 5 used today')
+  expect(row(box, 'Starts a day').textContent).toContain('0 of 20 used today')
 })
 
 it('changes what one may do from the same three ticks, and taking Read away takes everything', async () => {
@@ -225,7 +225,7 @@ it('an answer the desk has already moved past is not put back over its newer sta
 it('opens a page an assistant asked for once, and tells the desk it did', async () => {
   const { store, assistants, calls } = desk(assistantsFixture(NOW))
   const opened: string[] = []
-  const open = (page: AssistantPage) => { opened.push(page.page === 'signIn' ? page.runtime : page.source) }
+  const open = (page: AssistantPage) => { opened.push(page.page === 'signIn' ? page.runtime : page.page === 'installPlugin' ? page.source : page.path) }
   const Page = () => { useAssistantPage(open); return null }
   await mount(<Page />, store as never)
   expect(opened).toEqual([])
@@ -243,4 +243,58 @@ it('opens a page an assistant asked for once, and tells the desk it did', async 
   expect(opened).toEqual(['one', 'two'])
   await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p3', page: 'installPlugin', source: '/plugins/example' } } }) })
   expect(opened).toEqual(['one', 'two', '/plugins/example'])
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p4', page: 'addProject', path: '/projects/example' } } }) })
+  expect(opened).toEqual(['one', 'two', '/plugins/example', '/projects/example'])
+})
+
+it('says what Read reaches, where it goes, and how much work Start work can start', async () => {
+  const { store } = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, store as never)
+  const read = tick(page()!, 'Read').closest('label')!.textContent!
+  for (const word of ['Agents', 'projects', 'plugins', 'tasks', 'results', 'code changes', 'not your own chats', 'that assistant’s provider']) expect(read).toContain(word)
+  const start = tick(page()!, 'Start work').closest('label')!.textContent!
+  expect(start).toContain('Up to 20 a day')
+  expect(start).toContain('in the projects you have open')
+  expect(ASSISTANT_NEVER).toContain('add a project')
+})
+
+it('Change sends only what was pressed, so it never puts back what was taken away meanwhile', async () => {
+  const { store, assistants, calls } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  await press(box, 'Change what example-client may do')
+  expect(ticks(dialog()!)).toEqual([true, true, false])
+  // Another window takes Start work away while this one is open.
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, assistants: assistants.state.assistants.map(one => one.id === 'a1' ? { ...one, start: false } : one) } }) })
+  expect(ticks(dialog()!)).toEqual([true, false, false])
+  await act(async () => { tick(dialog()!, 'Change settings').click() })
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([['assistants/update', { id: 'a1', permission: 'settings', allowed: true }]])
+})
+
+it('adds the folder an assistant asked for only when the person says so, and stays when the desk refuses', async () => {
+  const { store } = desk(assistantsFixture(NOW))
+  let opens = false
+  const reopen = vi.fn(async (_path: string) => opens), close = vi.fn()
+  Object.assign(store, { reopenWorkspaceInPlace: reopen })
+  await mount(<AssistantProject path="/projects/example" onClose={close} />, store as never)
+  expect(page()!.textContent).toContain('/projects/example')
+  expect(reopen).not.toHaveBeenCalled()
+  await press(page()!, 'Add project')
+  expect(reopen).toHaveBeenCalledWith('/projects/example')
+  expect(close).not.toHaveBeenCalled()
+  opens = true
+  await press(page()!, 'Add project')
+  expect(close).toHaveBeenCalledTimes(1)
+  reopen.mockClear()
+  await press(page()!, 'Don’t add')
+  expect(reopen).not.toHaveBeenCalled()
+  expect(close).toHaveBeenCalledTimes(2)
+})
+
+it('asks about the assistant before the folder it wants', async () => {
+  const { store } = desk(assistantAskFixture(NOW))
+  await mount(<><AssistantAsk /><AssistantProject path="/projects/example" onClose={() => {}} /></>, store as never)
+  expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
+  await press(page()!, 'Allow')
+  expect(page()!.textContent).toContain('Add this folder as a project?')
 })

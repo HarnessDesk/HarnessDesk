@@ -54,10 +54,10 @@ export interface McpTool {
   readonly toArgv: (input: Readonly<Record<string, unknown>>) => string[]
 }
 
-/** Reading tools that also bring a page of HarnessDesk's forward: they change nothing, and are not only a read. */
-const OPENS_THE_APP: ReadonlySet<string> = new Set(['connect', 'agent_sign_in', 'plugin_install'])
-/** Undone by the same call with the other value, or by nothing at all. Every other tool that is not a read may start work or end it. */
-const REVERSIBLE: ReadonlySet<string> = new Set(['agent_set', 'plugin_set', 'open'])
+/** A reading tool that also opens HarnessDesk: it changes nothing, and is not only a read. */
+const OPENS_THE_APP: ReadonlySet<string> = new Set(['connect'])
+/** Undone by the same call with the other value, or a page the person answers. Every other tool that is not a read may start work or end it. */
+const REVERSIBLE: ReadonlySet<string> = new Set(['agent_set', 'agent_sign_in', 'plugin_set', 'plugin_install', 'open'])
 
 /**
  * What a client is told about a tool, so it can leave the person alone for a read and ask about the rest. It is a
@@ -103,7 +103,7 @@ const SHAPES: Readonly<Record<string, { readonly drop: ReadonlySet<string>; read
     required: ['task'],
     schemas: {
       task: { type: 'string', minLength: 1, maxLength: 100_000, description: 'What the agent should do, in full. It sees nothing of this conversation.' },
-      cwd: { type: 'string', minLength: 1, maxLength: 4096, description: 'The folder to work in, as a full path: one projects lists, or another. Needed for a new task; leave it out with continue.' },
+      cwd: { type: 'string', minLength: 1, maxLength: 4096, description: 'The folder to work in, as a full path: a project that projects lists, or a folder inside one. Needed for a new task; leave it out with continue.' },
       mode: { type: 'string', enum: ['read', 'write'], description: 'write (the default) edits files in the folder and asks the person for anything past that. read changes nothing.' },
       seat: { type: 'string', minLength: 1, maxLength: 512, description: 'Which agent, and optionally its model and effort for this task only: AGENT, AGENT=MODEL or AGENT=MODEL/EFFORT, with ids from agents and agent_show. Left out, the agent and model the person has chosen.' },
       continue: { type: 'string', minLength: 1, maxLength: 4096, description: 'The run id of a finished task to send this to as its next message. It keeps its agent, folder and mode.' },

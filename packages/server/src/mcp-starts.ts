@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { open, readFile, rename, rm } from 'node:fs/promises'
 
-import { MCP_DAILY_STARTS_MAX, type McpStartsView } from '@harnessdesk/protocol'
+import { MCP_DAILY_STARTS_DEFAULT, MCP_DAILY_STARTS_MAX, type McpStartsView } from '@harnessdesk/protocol'
 
 /**
  * How many starts assistants have had on this desk today, together.
@@ -37,14 +37,13 @@ export interface McpStartsClock {
   localDay(ms: number): string
 }
 
-/** The person's own day, not UTC: "5 a day" is read in their day. */
+/** The person's own day, not UTC: "20 a day" is read in their day. */
 export const localDay = (ms: number): string => {
   const date = new Date(ms)
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-export const MCP_DAILY_STARTS_DEFAULT = 5
 const systemClock: McpStartsClock = { now: () => Date.now(), localDay }
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code })
 
@@ -119,6 +118,8 @@ export class McpStarts {
 
   async #load(now: number): Promise<McpStartsState> {
     const fresh: McpStartsState = { version: 1, revision: 0, dailyStarts: MCP_DAILY_STARTS_DEFAULT, day: this.#clock.localDay(now), started: 0 }
+    // How much of today a file that cannot be read had used is not known, so today counts as used. The number, set again, lets work start.
+    const unknown: McpStartsState = { ...fresh, started: fresh.dailyStarts }
     let text: string
     try { text = await readFile(this.#path, 'utf8') }
     catch (error) {
@@ -132,10 +133,11 @@ export class McpStarts {
         Number.isSafeInteger(value) && (value as number) >= minimum && (value as number) <= maximum
       if (raw.version === 1 && integer(raw.revision, 0) && integer(raw.dailyStarts, 1, MCP_DAILY_STARTS_MAX) &&
           typeof raw.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) && integer(raw.started, 0)) {
-        return { version: 1, revision: raw.revision, dailyStarts: raw.dailyStarts, day: raw.day, started: raw.started }
+        // Until the person chooses a number (the first revision), the number is this desk's default, whatever an earlier one's was.
+        return { version: 1, revision: raw.revision, dailyStarts: raw.revision === 0 ? MCP_DAILY_STARTS_DEFAULT : raw.dailyStarts, day: raw.day, started: raw.started }
       }
-    } catch { /* an unreadable file reads as the defaults */ }
-    return fresh
+    } catch { /* said below: today counts as used */ }
+    return unknown
   }
 
   async #write(state: McpStartsState): Promise<void> {

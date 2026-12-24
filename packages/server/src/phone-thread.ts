@@ -1177,11 +1177,11 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
 
 /** Files that hold credentials wherever they are: a checkout has the person's own beside what an agent wrote. */
 const CREDENTIAL_PATH = /(^|\/)([^/]*\.env|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
-const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
+export const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
 /** Longer than this, a hunk is left out rather than searched for a secret. */
 const SCREENED_HUNK = 256 * 1024
 /** A patch without the hunks that may hold a secret, judged on its heading and lines as written: scrubbed ones hide only what they know. */
-const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
+export const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
   diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
     (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').map((line, at) => at === 0 ? line.replace(/^@@.*?@@ ?/, '') : line.slice(1)).join('\n')))).join('')
 

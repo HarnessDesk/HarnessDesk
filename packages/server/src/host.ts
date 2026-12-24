@@ -74,6 +74,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
+import { readProcessParents, startedByAgent } from './own-agents.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -84,7 +85,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessdesk/cordis-host'
@@ -268,6 +269,7 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
+import { projectHolding, type AssistantGround } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
@@ -721,6 +723,8 @@ export interface HostOptions {
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
   readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
   readonly simulator?: HostContext['simulator']
+  /** A host with no window of its own: what would open a page is answered in a terminal instead. */
+  readonly noWindow?: boolean
   /** Global logical UTF-8 budget for retained transcript recovery descriptors. */
   readonly transcriptDescriptorBudgetBytes?: number
   /** Inject the same gateway for isolated local-remote rigs. */
@@ -1674,6 +1678,7 @@ export class Host {
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
     this.assistants = new Assistants({
       path: join(this.#state.directory, 'assistants.json'),
+      noWindow: options.noWindow === true,
       record: (event, name, may) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', ...(may ? { may } : {}) }),
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
@@ -6253,6 +6258,36 @@ export class Host {
     return { may: this.assistants.may(name), starts: { remaining, daily: dailyStarts } }
   }
 
+  /** Refuses an agent this desk started that has loaded an assistant's package of its own: it works on a task, and hands out none. */
+  async refuseOwnAgent(pid: number | null): Promise<void> {
+    const agents = [...this.#runtimes.values()].flatMap(runtime => runtime.resourceProcessIds?.() ?? [])
+    if (pid === null || agents.length === 0) return
+    // Without the table nothing is known, and this is a guard against an accident: nobody is kept out on a guess.
+    const table = await readProcessParents().catch(() => null)
+    if (table !== null && startedByAgent(table, pid, agents)) {
+      throw Object.assign(new Error('This is one of HarnessDesk’s own agents, at work on a task. It uses the tools of its task, not these.'), { wireCode: 'assistantOwnAgent' })
+    }
+  }
+
+  /** Where an assistant may work and what it may read, as the desk stands now. */
+  readonly assistantGround: AssistantGround = {
+    projects: () => {
+      const home = canonicalPath(homedir())
+      return this.#state.state.workspaces.filter(one => !isManagedChatFolder(this.#state, one.path))
+        // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is not followed.
+        .map(one => savedWorkspaceFolder(one) ?? one.path)
+        .filter(path => path !== home && path !== parse(path).root)
+    },
+    workWith: session => [...new Set([
+      ...this.clientScopeViews().flatMap(view => view.members.map(seat => seat.session)),
+      ...this.#sessionIndex.listBriefs(),
+    ].filter(one => String(one.sessionId) === session).map(one => String(one.runtime)))],
+    isTeamSeat: seat => this.clientScopeViews().some(view => view.members.some(one => String(one.id) === seat)),
+    taskFolders: run => this.#sessionIndex.listBriefs().filter(one => one.run === run).flatMap(one => [one.cwd, one.project]),
+    show: page => { this.assistants.show(page) },
+    answersIn: () => this.assistants.answersIn,
+  }
+
   /** The client's name is stated attribution, not authority. The door's live
    * action tier is checked again here; wire params cannot spoof provenance. */
   async clientIntent(params: HostParams<'team/intent'>, client: string, surface?: 'mcp'): Promise<HostResult<'team/intent'>> {
@@ -6470,7 +6505,7 @@ export class Host {
   // ------------------------------------------------------------------ methods
 
   async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
-    if ((method === 'brief/read' || method === 'client/plugin/use') && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
+    if ((method === 'brief/read' || method === 'client/plugin/use' || method === 'client/agent/set') && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
       const conversation = JSON.stringify([String(target.runtime), String(target.sessionId)])
@@ -7087,18 +7122,23 @@ export class Host {
   }
 
   /** One plugin tool, used by an assistant: in a project the person opened, and ended when the assistant goes or after `ASSISTANT_TOOL_MS`. */
-  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller }: { readonly project?: string; readonly signal?: AbortSignal }): Promise<{ result: ToolResult; project: string | null }> {
+  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller, repository }: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean }): Promise<{ result: ToolResult; project: string | null }> {
     const opened = project ?? this.#shellCheckoutRoot ?? this.#shellProject
+    const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'folderNotOpen' }) }
     const admit = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
       const identity = await this.#admitShellProject(opened, opened ?? undefined)
       if (!identity) return undefined
       const root = await this.#worktrees.shellRoot(identity.project, opened ?? undefined, identity.gitCommonDir, identity.checkoutRoot)
-      return { root, enterCheckout: !samePath(root, this.#shellCheckoutRoot ?? '') }
+      // A folder opened inside a repository is the project, and the rest of the repository is not.
+      const within = projectHolding(root, this.assistantGround.projects()) ? root : await realpath(opened!)
+      if (!projectHolding(within, this.assistantGround.projects())) return undefined
+      if (repository && within !== root) return refused('The person opened one folder of a repository, and Git answers for all of it. Start a task there and ask its agent.')
+      return { root: within, enterCheckout: !samePath(within, this.#shellCheckoutRoot ?? '') }
     }
     const admitted = await admit()
-    if (project !== undefined && !admitted) {
-      throw Object.assign(new Error('That folder is not a project open in HarnessDesk. Open it first.'), { wireCode: 'refused' })
-    }
+    // With none named, what the window has in front may be a chat's own folder, which is not a project either.
+    if (opened && !admitted) return refused(project === undefined
+      ? 'The window has no project in front. Name the one to work in, from projects.' : 'That folder is not a project open in HarnessDesk. projects lists the ones that are.')
     const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(ASSISTANT_TOOL_MS)])
     const ended = new Promise<ToolResult>(resolve => {
       const end = () => resolve({ ok: false, error: 'The tool did not answer in time.' })

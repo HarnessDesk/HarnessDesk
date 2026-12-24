@@ -11,6 +11,8 @@ import {
   type HostToClient, type WireNotification,
 } from '@harnessdesk/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
+import { holdAssistant, noticeIsWork } from './assistant-door.js'
+import { NOT_THE_COMMAND_LINE } from './assistants.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
 import { sameCanonicalPath, withCanonicalPaths } from './path-identity.js'
@@ -288,13 +290,12 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
     sockets.handleUpgrade(request, socket, head, ws => {
       sockets.emit('connection', ws, request)
       let hello = false
-      let identity = policy?.identity ?? 'unknown'
-      /* What the connection says it serves, like its name: stated, never trusted.
-         A host-policy door (the Lead's) is its own surface and states none. */
-      let surface: 'mcp' | undefined
+      /** Who a greeting said it is. Like the surface it says it serves, that is stated and never trusted. A host-policy door (the Lead's) is its own surface and states none. */
+      interface Stated { readonly client: string; readonly pid: number | null; readonly surface: 'mcp' | undefined }
+      /** Set by the greeting that was let in, and kept: a connection is one client for as long as it is open. */
+      let who: Stated = { client: policy?.identity ?? 'unknown', pid: null, surface: undefined }
       /** The name an assistant was let in under, once it was. */
       let assistant: string | null = null
-      let statedPid: number | null = null
       let subscription: Subscription = { topics: [] }
       let proposal: { snapshots: WireNotification[] } | null = null
       const pendingSnapshots = new Set<WireNotification>()
@@ -310,7 +311,11 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         }
         ws.send(JSON.stringify(message))
       }
-      const audit = (entry: Parameters<Host['recordClientAudit']>[0]) => options.host.recordClientAudit(surface ? { ...entry, surface } : entry)
+      const audit = (entry: Omit<Parameters<Host['recordClientAudit']>[0], 'client' | 'statedPid' | 'surface'>, by = who) =>
+        options.host.recordClientAudit({ ...entry, client: by.client, statedPid: by.pid, ...(by.surface ? { surface: by.surface } : {}) })
+      /** A notice from the person's own chat stays theirs. */
+      const forThisClient = (notification: WireNotification) =>
+        assistant === null || notification.method !== 'person/notice' || noticeIsWork(options.host.assistantGround, notification.params.notice.from)
       const topics = (selection = subscription) => new Set<ClientTopic>(selection.topics.includes('waiting') ? [...selection.topics, 'runs', 'cards'] : selection.topics)
       const enqueue = (work: () => Promise<void>) => {
         queue = queue.then(work).catch(error => logger.warn('client notification failed', { error: String(error) }))
@@ -332,6 +337,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           }
           const resolved = notification.method === 'event' && notification.params.event.type === 'approval/resolved'
           const key = approvalKey(notification)
+          if (!forThisClient(notification)) return
           if ((resolved && key !== null && shownApprovals.has(key)) ||
               inScope(notification, await scopeViews(options.host, subscription.scope), subscription.scope)) send(notification)
         })
@@ -342,12 +348,13 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
       })
       const lifetime = new AbortController()
       ws.on('message', raw => enqueue(async () => {
+        // What a client asked before it left is not begun once it has.
+        if (lifetime.signal.aborted) return
         let value: unknown
         let envelope: ReturnType<typeof parseClientEnvelope>
         let tier: ClientTier | null = null
-        const refuse = (id: number | null, method: string | undefined, code: string, message: string, data?: unknown) => {
-          audit({ kind: 'client/refused', client: identity, statedPid, method, outcome: 'refused', code,
-            ...(tier !== null ? { tier } : {}) })
+        const refuse = (id: number | null, method: string | undefined, code: string, message: string, data?: unknown, by = who) => {
+          audit({ kind: 'client/refused', method, outcome: 'refused', code, ...(tier !== null ? { tier } : {}) }, by)
           if (id !== null) send({ id, ok: false, error: wireError(code, message, null, data) })
         }
         try { value = JSON.parse(raw.toString()); envelope = parseClientEnvelope(value) }
@@ -362,7 +369,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         if (refused === 'tierNotGranted' && assistant !== null) {
           refuse(id, method, 'assistantNotAllowed', tier === 'answer'
             ? 'An assistant cannot answer for the person. Ask them to answer in HarnessDesk.'
-            : 'HarnessDesk does not let this assistant do that. The person can change it in HarnessDesk, in Settings › Permissions › Assistants.'); return
+            : `HarnessDesk does not let this assistant do that. The person can change it in HarnessDesk, in Settings › Permissions › Assistants. ${NOT_THE_COMMAND_LINE}`); return
         }
         if (refused) {
           const message = refused === 'tierNotGranted' && tier === 'answer'
@@ -372,10 +379,10 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             : `Client request refused: ${refused}.`
           refuse(id, method, refused, message); return
         }
-        if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
+        if (Object.hasOwn(CLI_ONLY_METHODS, method) && (assistant !== null || policy)) {
           refuse(id, method, 'notOnClientSurface', 'This method is available from the command line only.'); return
         }
-        if (Object.hasOwn(ASSISTANT_ONLY_METHODS, method) && !policy && surface !== 'mcp') {
+        if (Object.hasOwn(ASSISTANT_ONLY_METHODS, method) && !policy && assistant === null) {
           refuse(id, method, 'tierNotGranted', 'The command line does not use a plugin’s tools. An assistant you allowed can, and so can an agent in a task.'); return
         }
         if (Object.hasOwn(NOT_FOR_LEAD_METHODS, method) && policy) {
@@ -399,16 +406,21 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             refuse(id, method, 'incompatible', 'The client and desk speak different protocol versions.', { clientProtocol: params.protocol, hostProtocol: CLIENT_PROTOCOL })
             ws.close(1002, 'incompatible'); return
           }
-          if (!policy && params.surface === 'mcp') {
-            // Asked before anything about this desk is read, so a name nobody allowed learns only that it must wait.
-            try { await options.host.assistants.admit(params.client.name, params.ask) }
-            catch (error) {
-              identity = `${params.client.name}@${params.client.version}`
-              surface = 'mcp'
-              statedPid = params.pid ?? null
-              refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error)); return
+          const by: Stated = policy ? who : { client: `${params.client.name}@${params.client.version}`, pid: params.pid ?? null, surface: params.surface }
+          if (hello && !policy && (by.surface !== who.surface || (assistant !== null && params.client.name !== assistant))) {
+            refuse(id, method, 'refused', 'This connection has already said who it is. Open another one.'); return
+          }
+          const asking = by.surface === 'mcp' ? params.client.name : null
+          // All that a name nobody has allowed learns beside the refusal: which desk software this is, never what is on it.
+          const unknown = { protocolVersion: CLIENT_PROTOCOL, hostVersion: options.hostVersion }
+          if (asking !== null) {
+            // Asked before anything about this desk is read.
+            try {
+              await options.host.refuseOwnAgent(by.pid)
+              await options.host.assistants.admit(asking, params.ask)
+            } catch (error) {
+              refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error), unknown, by); return
             }
-            assistant = params.client.name
           }
           try {
             const info = await options.host.call('host/hello', { clientVersion: params.client.version })
@@ -419,30 +431,44 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ])
               return { id: runtime.id, name: runtime.presentation.name, metered: runtime.capabilities.metered, health, models }
             }))
-            identity = policy?.identity ?? `${params.client.name}@${params.client.version}`
-            surface = policy ? undefined : params.surface
-            statedPid = policy ? null : params.pid ?? null
+            const about = asking !== null ? await options.host.assistantHello(asking) : null
+            // The person can take it back while the desk is being read.
+            if (asking !== null && !options.host.assistants.may(asking).look) {
+              refuse(id, method, 'assistantNotAllowed', `The person does not let this assistant use HarnessDesk. ${NOT_THE_COMMAND_LINE}`, unknown, by); return
+            }
+            who = by
+            assistant = asking
             hello = true
             greeted.add(ws)
             send({ id, ok: true, result: { protocolVersion: CLIENT_PROTOCOL, hostVersion: options.hostVersion,
               desk: { home, pid: process.pid, startedAt }, tiers: effectiveTiers(assistant),
-              ...(assistant !== null ? { assistant: await options.host.assistantHello(assistant) } : {}),
+              ...(about ? { assistant: about } : {}),
               methods: Object.keys(CLIENT_METHODS).filter(method =>
                 (policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)) &&
                 (!policy || !Object.hasOwn(NOT_FOR_LEAD_METHODS, method)) &&
-                (surface === 'mcp' || !Object.hasOwn(ASSISTANT_ONLY_METHODS, method)) &&
-                (!(policy || surface === 'mcp') || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
-            audit({ kind: 'client/connected', client: identity, statedPid, method, tier: 'read', outcome: 'ok' })
+                (assistant !== null || !Object.hasOwn(ASSISTANT_ONLY_METHODS, method)) &&
+                (!(policy || assistant !== null) || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
+            audit({ kind: 'client/connected', method, tier: 'read', outcome: 'ok' })
           } catch (error) {
             const code = wireCodeOf(error) ?? 'methodFailed'
             send({ id, ok: false, error: wireError(code, String(error), null, wireDataOf(error)) })
-            audit({ kind: 'client/call', client: identity, statedPid, method, tier: tier!, outcome: 'failed', code })
+            audit({ kind: 'client/call', method, tier: tier!, outcome: 'failed', code }, by)
           }
           return
         }
+        let request = parsed.params
+        if (assistant !== null) {
+          try { request = await holdAssistant(options.host.assistantGround, parsed.method as ClientMethodName, parsed.params as never) }
+          catch (error) { refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error)); return }
+          // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
+          if (lifetime.signal.aborted) return
+          if (clientRefusal(method, hello, effectiveTiers(assistant), params) !== null) {
+            refuse(id, method, 'assistantNotAllowed', `The person has just changed what this assistant may do. ${NOT_THE_COMMAND_LINE}`); return
+          }
+        }
         try {
           if (parsed.method === 'client/subscribe') {
-            const next = parsed.params as Subscription
+            const next = request as Subscription
             const collecting = proposal = { snapshots: [...pendingSnapshots] }
             const selectedTopics = topics(next)
             const viewsReadAt = collecting.snapshots.length
@@ -520,36 +546,36 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             for (const notification of approvals) send(notification)
           } else {
             const result = parsed.method === 'goal/list'
-              ? await filterAllowed(await options.host.call('goal/list', parsed.params as HostParams<'goal/list'>), goalRequest)
+              ? await filterAllowed(await options.host.call('goal/list', request as HostParams<'goal/list'>), goalRequest)
               : parsed.method === 'flow/executions'
-              ? await filterAllowed(await options.host.call('flow/executions', parsed.params as HostParams<'flow/executions'>), runRequest)
-              : parsed.method === 'flow/start-goal' && surface === 'mcp'
-              ? await options.host.clientStart(parsed.params as HostParams<'flow/start-goal'>, identity)
-              : parsed.method === 'brief/start' && surface === 'mcp'
-              ? await options.host.clientBriefStart(parsed.params as HostParams<'brief/start'>)
+              ? await filterAllowed(await options.host.call('flow/executions', request as HostParams<'flow/executions'>), runRequest)
+              : parsed.method === 'flow/start-goal' && assistant !== null
+              ? await options.host.clientStart(request as HostParams<'flow/start-goal'>, who.client)
+              : parsed.method === 'brief/start' && assistant !== null
+              ? await options.host.clientBriefStart(request as HostParams<'brief/start'>)
               // Any other start through this door says it came from the command line; the Lead's door stamps nothing.
               : parsed.method === 'flow/start-goal' && !policy
-              ? await options.host.clientFlowStart(parsed.params as HostParams<'flow/start-goal'>, identity, 'cli')
+              ? await options.host.clientFlowStart(request as HostParams<'flow/start-goal'>, who.client, 'cli')
               : parsed.method === 'team/intent'
-              ? await options.host.clientIntent(parsed.params as HostParams<'team/intent'>, identity, surface)
+              ? await options.host.clientIntent(request as HostParams<'team/intent'>, who.client, who.surface)
               : parsed.method === 'flow/preview' && policy?.preview
-              ? await policy.preview(parsed.params as HostParams<'flow/preview'>)
-              : await options.host.call(parsed.method, parsed.params as never, lifetime.signal)
+              ? await policy.preview(request as HostParams<'flow/preview'>)
+              : await options.host.call(parsed.method, request as never, lifetime.signal)
             send({ id, ok: true, result })
           }
-          audit({ kind: 'client/call', client: identity, statedPid, method, tier: tier!, outcome: 'ok' })
+          audit({ kind: 'client/call', method, tier: tier!, outcome: 'ok' })
         } catch (error) {
           const code = wireCodeOf(error) ?? 'methodFailed'
           send({ id, ok: false, error: wireError(code, error instanceof Error ? error.message : String(error),
             typeof (error as { details?: unknown })?.details === 'string' ? (error as { details: string }).details : null, wireDataOf(error)) })
-          audit({ kind: 'client/call', client: identity, statedPid, method, tier: tier!, outcome: 'failed', code })
+          audit({ kind: 'client/call', method, tier: tier!, outcome: 'failed', code })
         } finally {
           proposal = null
         }
       }))
       ws.on('close', () => {
         lifetime.abort(); detach(); detachAssistants(); greeted.delete(ws)
-        audit({ kind: 'client/closed', client: identity, statedPid })
+        audit({ kind: 'client/closed' })
       })
       ws.on('error', error => logger.warn('client socket error', { error: String(error) }))
     })

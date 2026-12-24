@@ -287,6 +287,10 @@ export const createDefaultHost = (
     log: (message) => logger.child('developer-tools').info(message),
   })
 
+  if (process.env['HARNESSDESK_MCP_MAY_START'] === '1') {
+    logger.warn('HARNESSDESK_MCP_MAY_START no longer does anything. A scripted host allows every assistant with HARNESSDESK_ASSISTANTS=1.')
+  }
+
   // Before any runtime exists: the app opened from the Dock has launchd's
   // PATH, which names nothing the person installed, and a runtime built
   // against that PATH has already looked for its agent and found nothing.
@@ -863,6 +867,7 @@ export const createDefaultHost = (
     proposedApi,
     pluginReload,
     startToolGateway: () => gateway.start(),
+    noWindow: !native,
     ...(updates ? { updates } : {}),
     // Minutes between re-asking each agent what it offers; 0 turns the timer
     // off. Cursor adds models server-side; this is how a long-open window

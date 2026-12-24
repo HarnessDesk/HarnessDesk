@@ -127,13 +127,13 @@ export const COMMANDS = [
     exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such agent or option, a value it does not offer, or one that is yours to choose.' },
   },
   {
-    name: 'agent sign-in', tier: 'read', methods: ['client/agent/signIn'], flags: ['target'], execute: signInAgent,
+    name: 'agent sign-in', tier: 'settings', methods: ['client/agent/signIn'], flags: ['target'], execute: signInAgent,
     usage: 'agent sign-in <agent>',
-    description: 'Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command.',
+    description: 'Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command. For an assistant you allowed to change settings; from a terminal it is always refused.',
     arguments: [AGENT_ARGUMENT],
     options: [],
     json: '`{ "opened": true }`. It says the page was asked for, not that anybody signed in: read `agents` for that.',
-    exits: { 0: 'The app is opening the page.', 4: 'There is no such agent on this desk.' },
+    exits: { 0: 'The app is opening the page.', 4: 'Refused: from a terminal, or no such agent on this desk.' },
   },
   {
     name: 'projects', tier: 'read', methods: ['client/projects'], flags: [], execute: projects,
@@ -184,13 +184,13 @@ export const COMMANDS = [
     exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such plugin, or one that is yours to turn off.' },
   },
   {
-    name: 'plugin install', tier: 'read', methods: ['client/plugin/install'], flags: ['target'], execute: pluginInstall,
+    name: 'plugin install', tier: 'settings', methods: ['client/plugin/install'], flags: ['target'], execute: pluginInstall,
     usage: 'plugin install <source>',
-    description: 'Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on.',
+    description: 'Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on. For an assistant you allowed to change settings; from a terminal it is always refused.',
     arguments: [{ name: 'source', description: 'An npm package, a Git address, or a folder on this computer.' }],
     options: [],
     json: '`{ "opened": true }`. It says the page was asked for, not that anything was installed: read `plugins` for that.',
-    exits: { 0: 'The app is opening the page.' },
+    exits: { 0: 'The app is opening the page.', 4: 'Refused: from a terminal.' },
   },
   {
     name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal', 'goal/list'], flags: ['team'], execute: status,
@@ -260,11 +260,11 @@ export const COMMANDS = [
   {
     name: 'open', tier: 'run', methods: ['workspace/open'], flags: ['target'], execute: openProject,
     usage: 'open <path>',
-    description: "Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name.",
+    description: "Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name. From an assistant, a folder outside the open projects is not opened: HarnessDesk asks you to add it, and the assistant calls again once you have.",
     arguments: [{ name: 'path', description: 'The folder to open. Symbolic links are followed.' }],
     options: [],
     json: 'The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Git folder, its repository facts.',
-    exits: { 0: 'Opened.' },
+    exits: { 0: 'Opened.', 4: 'From an assistant: HarnessDesk is asking you to add the folder, or it cannot be a project.' },
   },
   {
     name: 'flows', tier: 'read', methods: ['flow/catalog'], flags: ['project'], execute: flows,
@@ -723,7 +723,7 @@ export function errorExit(error: unknown): number {
   if (error.code === 'ambiguous') return 2
   if (error.code === 'noDesk') return 3
   if (['incompatible', 'deskTooOld'].includes(error.code)) return 6
-  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'assistantWaiting', 'assistantNotAllowed', 'assistantsBusy', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
+  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'assistantWaiting', 'assistantNotAllowed', 'assistantsBusy', 'assistantOwnAgent', 'assistantNoWindow', 'folderNotOpen', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
   return 1
 }
 
@@ -811,7 +811,12 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   // call has a new socket, and the old pointer would only ever say noDesk.
   const pointer = desk ?? await resolveDesk({ home: args.home })
   const refind = io.surface === 'mcp' && !desk
-  return connect({
+  // A call an assistant gave up on ends here, before it asks the desk for anything and while the desk works on it.
+  let client: Client | undefined, connecting: ClientTransport | undefined
+  io.signal?.addEventListener('abort', () => { client?.close(); connecting?.close() }, { once: true })
+  const cancelled = () => { if (io.signal?.aborted) throw new WireCallError('interrupted', 'The call was cancelled.') }
+  cancelled()
+  client = await connect({
     rawNotifications: true,
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
@@ -824,6 +829,8 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
     transport: async () => {
       const transport = await localTransport(refind ? await resolveDesk({ home: args.home }) : pointer, { signal: policy.signal })
       onTransport?.(transport)
+      connecting = transport
+      if (io.signal?.aborted) transport.close()
       if (!args.traceWire) return transport
       const trace = (direction: string, message: unknown) => (io.trace ?? io.err)(encodeJson({ direction, message }) + '\n')
       return {
@@ -833,6 +840,8 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
       } satisfies ClientTransport
     },
   })
+  try { cancelled() } catch (error) { client.close(); throw error }
+  return client
 }
 
 /** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */

@@ -3,6 +3,7 @@ import {
 } from '@harnessdesk/protocol'
 import { toolIsGated } from '@harnessdesk/cordis-host'
 
+import { screenBuiltInAnswer } from './assistant-screen.js'
 import { toolCeiling } from './ceilings/tools.js'
 import type { HostContext } from './methods/context.js'
 
@@ -83,11 +84,15 @@ export async function useClientPlugin(ctx: HostContext, params: {
   if (!tool) return refused(`${plugin.identity.name} has no tool called ${params.tool}.`, 'notFound')
   const why = refuseAssistantTool(tool, plugin)
   if (why !== null) return refused(why)
+  const builtIn = plugin.identity.source.kind === 'builtin'
   const { result, project } = await ctx.runAssistantTool(tool.id, params.arguments, {
     ...(params.project !== undefined ? { project: params.project } : {}), ...(ctx.clientSignal ? { signal: ctx.clientSignal } : {}),
+    // Git answers for the repository, whichever folder of it the person opened.
+    repository: builtIn && plugin.identity.id === 'git',
   })
   if (!result.ok) return refused(result.error, 'pluginToolFailed')
-  const text = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+  const said = result.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
+  const text = builtIn ? await screenBuiltInAnswer(tool.name, params.arguments, project, said) : said
   const images = result.content.filter(part => part.type === 'image').length
   return {
     plugin: plugin.identity.id, tool: tool.name, project, text: text.slice(0, ANSWER_CHARS),
@@ -97,6 +102,10 @@ export async function useClientPlugin(ctx: HostContext, params: {
 
 export async function setClientPlugin(ctx: HostContext, params: { readonly plugin: string; readonly enabled: boolean }): Promise<ClientPluginDetail> {
   const plugin = pluginOf(ctx, params.plugin)
+  // One that is not running has registered nothing, so nobody can say what it would check.
+  if (!params.enabled && plugin.enabled && plugin.state.type !== 'active') {
+    return refused(`${plugin.identity.name} is not running, so HarnessDesk cannot tell what it checks. The person turns it off in HarnessDesk.`)
+  }
   // It looks at what agents do before they do it, so without it they may do more.
   if (!params.enabled && plugin.enabled && plugin.contributions.some(one => one.kind === 'hook' && one.event === 'preToolUse')) {
     return refused(`${plugin.identity.name} checks what agents do before they do it, so the person turns it off in HarnessDesk.`)

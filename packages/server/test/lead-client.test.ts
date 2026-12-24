@@ -126,7 +126,14 @@ test('Lead cannot reach person actions or run a counted check even with all pers
 test('Lead is offered none of the methods kept for the command line and assistants, and is refused each', async t => {
   const { peer } = await rig(t)
   const { methods } = (await peer.hello()).result
-  for (const method of Object.keys(NOT_FOR_LEAD_METHODS)) {
+  // Written out, so a method that leaves the rule, or joins it, is a decision made here too.
+  const kept = [
+    'brief/start', 'brief/read', 'brief/list', 'brief/stop', 'brief/changes',
+    'client/agents', 'client/agent', 'client/agent/set', 'client/agent/signIn', 'client/projects',
+    'client/plugins', 'client/plugin', 'client/plugin/set', 'client/plugin/install', 'client/plugin/use',
+  ]
+  assert.deepEqual(Object.keys(NOT_FOR_LEAD_METHODS).sort(), [...kept].sort())
+  for (const method of kept) {
     assert.equal(methods.includes(method), false, method)
     const { error } = await peer.call(method, {})
     assert.ok(['notOnClientSurface', 'tierNotGranted'].includes(error?.code), `${method}: ${error?.code}`)

@@ -123,9 +123,59 @@ test('a model that would also stop the agent asking is the person’s to choose'
   assert.equal(ok(await setter.call('client/agent', { runtime: 'tuned' })).model, 'small')
 })
 
+test('no change makes an agent ask less, whatever its other settings already stand on', async t => {
+  const { host, assistant } = await rig(t)
+  const saved = async (values: object) => { await host.call('app/state/set', { patch: { draftValues: { tuned: values } } }) }
+  const kept = async () => ((await host.call('app/state/get', {}) as any)['draftValues']).tuned
+  const setter = await assistant({ settings: true })
+  const set = (values: object) => setter.call('client/agent/set', { runtime: 'tuned', set: values })
+  // One control the person set wide does not let another follow it.
+  await saved({ effort: 'endless' })
+  assert.match((await set({ model: 'wide' })).error?.message ?? '', /also let the agent do more/)
+  assert.deepEqual(await kept(), { effort: 'endless' })
+  // The careful choice the person made stays theirs on a model that would drop to its own, and on one with no such setting.
+  await saved({ approvals: 'all' })
+  ok(await set({ model: 'wide' }))
+  assert.deepEqual(await kept(), { model: 'wide', approvals: 'all' })
+  ok(await set({ model: 'bare' }))
+  assert.deepEqual(await kept(), { model: 'bare', approvals: 'all' })
+  assert.equal(ok(await set({ model: 'small' })).options.find((one: any) => one.id === 'approvals').value, 'all')
+  // A saved model the agent withdrew hides nothing of what it may do.
+  await saved({ model: 'withdrawn', approvals: 'all' })
+  const shown = Object.fromEntries(ok(await setter.call('client/agent', { runtime: 'tuned' })).options.map((one: any) => [one.id, one.value]))
+  assert.deepEqual([shown.model, shown.approvals], ['small', 'all'])
+  ok(await set({ effort: 'high' }))
+  assert.equal((await kept()).approvals, 'all')
+})
+
+test('a change never writes over a newer one, and is not made for an assistant that left', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const kept = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned
+  const [one, two] = [await assistant({ settings: true }), await assistant({ settings: true })]
+  const both = await Promise.all([one, two].map((peer, at) => peer.call('client/agent/set', { runtime: 'tuned', set: at === 0 ? { model: 'large' } : { effort: 'high' } })))
+  both.forEach(ok)
+  assert.deepEqual(await kept(), { model: 'large', effort: 'high' })
+  // The person chooses in the window while the agent is still being asked.
+  agent.reading = async values => { if (values['effort'] !== 'medium') return; agent.reading = null; await host.call('app/state/set', { patch: { draftValues: { tuned: { model: 'small' } } } }) }
+  const late = await one.call('client/agent/set', { runtime: 'tuned', set: { effort: 'medium' } })
+  assert.match(late.error?.message ?? '', /has just changed Tuned Agent’s settings/, JSON.stringify(late))
+  assert.deepEqual(await kept(), { model: 'small' })
+  let reached!: () => void, release!: () => void
+  const reading = new Promise<void>(resolve => { reached = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+  agent.reading = async () => { reached(); await gate }
+  void two.call('client/agent/set', { runtime: 'tuned', set: { model: 'large' } })
+  await reading
+  const gone = new Promise(resolve => two.socket.once('close', resolve))
+  two.socket.close(); await gone
+  release()
+  ok(await one.call('client/agent/set', { runtime: 'tuned', set: { fast: true } }))
+  assert.deepEqual(await kept(), { model: 'small', fast: true })
+})
+
 test('signing in opens the app’s own page, once, and the assistant learns only that it opened', async t => {
   const { host, assistant } = await rig(t)
-  const peer = await assistant()
+  assert.equal((await (await assistant({ start: true })).call('client/agent/signIn', { runtime: 'tuned' })).error?.code, 'assistantNotAllowed')
+  const peer = await assistant({ settings: true })
   assert.deepEqual(ok(await peer.call('client/agent/signIn', { runtime: 'tuned' })), { opened: true })
   const { page } = await host.call('assistants/state', {})
   assert.deepEqual({ ...page, id: 'x' }, { id: 'x', page: 'signIn', runtime: 'tuned' })
@@ -179,7 +229,8 @@ test('a task from an assistant starts carefully, counts against the day, and is 
 })
 
 test('a task in a folder outside Git says its changes cannot be shown', async t => {
-  const { agent, assistant, work } = await rig(t)
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
   const peer = await assistant({ start: true })
   const run = ok(await peer.call('brief/start', { brief: 'Look', cwd: work, mode: 'read' }))
   agent.opened[0]!.session.answer('Nothing to do.')
@@ -193,6 +244,7 @@ test('a task in a folder outside Git says its changes cannot be shown', async t 
 test('the day’s number holds for tasks', async t => {
   const { host, assistant, work } = await rig(t)
   await host.call('app/mcpStarts/set', { revision: (await host.call('app/mcpStarts/get', {})).revision, dailyStarts: 1 })
+  await host.call('workspace/open', { path: work })
   const peer = await assistant({ start: true })
   ok(await peer.call('brief/start', { brief: 'One', cwd: work }))
   assert.equal((await peer.call('brief/start', { brief: 'Two', cwd: work })).error?.code, 'mcpDailyCap')
