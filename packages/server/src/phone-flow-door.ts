@@ -456,6 +456,8 @@ export class PhoneFlowDoor {
       const named = runs.of(run)
       // Nothing is claimed for a Run the desk does not have, or one that is another Team's.
       if (!named || named.team !== team) throw new Error(NOT_THIS_TEAMS_RUN)
+      // A key the desk already holds without an answer is an earlier try at this stop, cut short: `stopped` when done.
+      const again = held !== null
       if (!held) {
         // Written before anything is stopped. A record that cannot be written stops nothing: the phone is told, and
         // the Run is the desk's to stop.
@@ -463,18 +465,20 @@ export class PhoneFlowDoor {
         if (claim.state === 'full') throw new Error(TOO_MANY_STOPS)
         if (claim.state === 'used' && (claim.record.kind !== 'stop' || claim.record.team !== team || claim.record.run !== run)) throw elsewhere
         if (claim.state === 'used' && claim.record.kind === 'stop' && claim.record.result) return claim.record.result
-        // A Run that had already ended when this key came for it: nothing to stop, whatever the Team is on now.
-        if (claim.state === 'claimed' && named.state !== 'running') { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
       }
-      // Claimed and not answered yet: by this call, or by one that was cut short. A Run that reads stopped already
-      // is asked all the same: stopping is safe to ask twice, and what a stop still owes after the Run has ended (the
-      // person's cards) is done only when it returns. So the key is answered after that, and a stop that fails there
-      // fails again here instead of reading as done.
-      if (named.state === 'ended') { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
+      // The Run is looked at again, now that the key is written: it may have ended by itself meanwhile, and a Run that
+      // did is not told to stop and is not said to have been stopped.
+      const settle = async (result: 'stopped' | 'not-running'): Promise<'stopped' | 'not-running'> => { await starts.stopped(device.id, key, result).catch(() => {}); return result }
+      const before = runs.of(run)?.state ?? 'ended'
+      if (before === 'ended') return settle('not-running')
+      // Running, or stopped already: it is asked to stop either way. Stopping is safe to ask twice, and what a stop
+      // still owes after the Run has ended (the person's cards) is done only when it returns: a stop that fails there
+      // fails again here, and the key is answered after it. That holds for a key the desk has lost, too.
       await runs.stop(run)
-      // If this write is lost the key stays claimed for that Run, and the next call asks the stop again.
-      await starts.stopped(device.id, key, 'stopped').catch(() => {})
-      return 'stopped'
+      // If the answer's write is lost the key stays claimed for that Run, and the next call asks the stop again.
+      // A Run this key found stopped was not stopped by it, unless the key is an earlier try of its own; and one that
+      // ended by itself while it was being asked was not stopped at all.
+      return settle(runs.of(run)?.state !== 'ended' && (before === 'running' || again) ? 'stopped' : 'not-running')
     })()
     this.#stopping.set(slot, { team, run, done })
     try { return { state: await done } } finally { this.#stopping.delete(slot) }

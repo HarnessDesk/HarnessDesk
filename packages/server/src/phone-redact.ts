@@ -17,7 +17,8 @@ import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 const TITLE_LIMIT = 120
 const TEXT_LIMIT = 4000
 
-const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
+/** One character of an address, on either side of its `@`. */
+const ADDRESS_CHAR = /[^\s@<>()"']/
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
 // Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
 // begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
@@ -31,7 +32,11 @@ const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
 const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
 const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
 // The quote after a name may be escaped, once or more: JSON printed inside a string, as a log or a test reporter does.
-const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?(?:\\*["'])?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
+// And the white space between the name and its separator may be written out (`\t`, `\n`, `\r`) at the same depth.
+const WRITTEN_SPACE = String.raw`(?:[ \t]|\\+[tnr])*`
+const ASSIGNMENT_KEY = new RegExp(String.raw`\b([a-z][a-z0-9_-]*(?:[ \t]+key)?(?:\\*["'])?${WRITTEN_SPACE}(?:=|:(?!\/\/))[ \t]*)`, 'gi')
+/** What stands between a name and its value: quotes, escapes, white space real or written out, and the separator. */
+const AFTER_NAME = new RegExp(String.raw`(?:\\+[tnr]|[\\"' \t])*[:=][ \t]*$`)
 /** A value read whole: a string in quotes that closes, or a plain run with no quote in it. */
 const QUOTED_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/
 const PLAIN_VALUE = /^[^\s,;"'<>)}\]]+/
@@ -96,10 +101,13 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
     if (match.index < at) continue
     const prefix = match[0]
-    const name = prefix.replace(/[\\"' \t]*[:=][ \t]*$/, '')
+    const name = prefix.replace(AFTER_NAME, '')
+    // A written-out line break or tab right before the name (`\nCookie:`, `\tpassword=`) reads as its first letter.
+    // The name is tried without that letter too.
+    const names = text[match.index - 1] === '\\' && /^[nrt]./i.test(name) ? [name, name.slice(1)] : [name]
     // A cookie header is a secret whole: every `name=value` pair in it, to the end of the header's value.
-    const cookie = COOKIE_HEADER.test(name)
-    if (!cookie && !phoneSecretName(name)) continue
+    const cookie = names.some(one => COOKIE_HEADER.test(one))
+    if (!cookie && !names.some(phoneSecretName)) continue
     const from = match.index + prefix.length
     const length = secretValueLength(prefix, text.slice(from), cookie)
     if (length === 0) continue
@@ -118,7 +126,32 @@ const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
 const withoutKeyShapes = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
-const withoutIdentities = (text: string): string => withoutKeyShapes(text.replace(EMAIL, '…'))
+/**
+ * Takes addresses out: a run of address characters, an `@`, and a run that has a dot with a character on each side.
+ * It is read from each `@` outwards, so a character is looked at a few times at most however long the run it stands
+ * in. Written as one pattern, every character of a long run with no `@` in it was a place to start from and read to
+ * the end of the run, and a large paste took seconds. `work` counts the characters looked at, for a test.
+ */
+export const withoutAddresses = (text: string, work?: { steps: number }): string => {
+  let sign = text.indexOf('@')
+  if (sign < 0) return text
+  const part = (at: number): boolean => { if (work) work.steps += 1; return ADDRESS_CHAR.test(text[at]!) }
+  let out = '', taken = 0
+  for (; sign >= 0; sign = text.indexOf('@', sign + 1)) {
+    if (sign < taken) continue
+    let start = sign
+    while (start > taken && part(start - 1)) start -= 1
+    // After the sign: a run with a dot that is neither its first character nor its last. The dot is noted on the way
+    // through the run, so nothing is searched for outside it.
+    let end = sign + 1, dot = -1
+    for (; end < text.length && part(end); end += 1) if (text[end - 1] === '.' && end - 1 > sign + 1) dot = end - 1
+    if (start === sign || dot < 0) continue
+    out += `${text.slice(taken, start)}…`
+    taken = end
+  }
+  return out + text.slice(taken)
+}
+const withoutIdentities = (text: string): string => withoutKeyShapes(withoutAddresses(text))
 
 /** A link keeps where it points and loses what follows: a path and a query can hold a token. */
 const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, link => {

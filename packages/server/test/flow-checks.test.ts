@@ -386,6 +386,26 @@ test('a start whose Team could not be made is settled then and there, not left r
   assert.equal(rig.flows.executionsFor(run.goal)[0]!.state, 'running')
   assert.deepEqual(rig.events.filter((one) => one.startsWith('open:')), ['open:seat-1'], 'its first seat opened in that Team')
   assert.equal(rig.executions.runs().length, 1)
+
+  // Whether the Team was saved cannot be told: the start stays as it is, for the restart to settle, and is not ended as having none.
+  const doubt = await goalRig(t)
+  doubt.goalFails = 'unknown'
+  await assert.rejects(start(doubt, byPhone), /could not be flushed/)
+  const [pending] = doubt.executions.runs()
+  assert.deepEqual([pending!.state, pending!.goal], ['running', ''])
+  assert.deepEqual(doubt.flows.startedFromPhone('device-1', byPhone.request), { id: pending!.id, goal: '', running: true })
+  doubt.goalsUnknown.clear()
+  const settled = await doubt.restart()
+  assert.deepEqual(settled.executions.runs().map((one) => one.state), ['stopped'], 'the restart looks again and settles it')
+
+  // The Team is kept but has no board yet: the Run does not read as running with no step. It stalls, and says why.
+  const bare = await goalRig(t)
+  bare.goalFails = 'unpublished'
+  const stalled = await start(bare)
+  assert.equal(stalled.goal, 'goal-with-no-board')
+  assert.equal(stalled.state, 'stalled')
+  assert.ok(stalled.reason)
+  assert.deepEqual(stalled.rounds, [])
 })
 
 test('a stored Run that carries a field this desk no longer writes is still read, and stops as any other', async (t) => {

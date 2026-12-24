@@ -34,8 +34,8 @@ and its own count, and a Run it starts says a phone started it).
    stop is taken, because the desk no longer knows which keys were used. It
    stays so until the person sets the switch at the desk. That copies the
    damaged bytes aside as `phone-starts.json.damaged-<hash>`, kept for whoever
-   wants to read it, and then puts the new record in the file's place in one
-   step, so there is never a moment with no file, which a restart would read
+   wants to read it, flushes the folder so the copy's name in it lasts, and
+   then puts the new record in the file's place in one step, so there is never a moment with no file, which a restart would read
    as a desk that never kept one. If that write fails the record is still the
    damaged one and the door stays closed. The new record's count for the day
    is the Runs phones started that day, counted from the Runs themselves, and
@@ -106,8 +106,13 @@ and its own count, and a Run it starts says a phone started it).
    answers `keyUsed` and its receipt `starting`, never `failed`: a phone told
    it failed would start the same work again. A start whose Team could not be
    made is ended there and then, with the reason, by the same steps a restart
-   takes (a Team that was made before the call failed is found and kept): its
-   key answers `failed` and its place in the day goes back.
+   takes: its key answers `failed` and its place in the day goes back. A Team
+   that was made before the call failed is found and kept: where its save
+   failed, its file is looked at by its id before anything says there is no
+   Team. Where even that cannot be told, the start is left as it is, reading
+   `starting`, and the next start of the desk settles it. A Team that was
+   kept and cannot be opened stalls its Run with the reason, so no Run reads
+   as running with no step.
 
    Keys are kept 48 hours. One past that is not found, whether or not anything
    was written since, and may be used again; its answer is then looked for
@@ -131,18 +136,26 @@ and its own count, and a Run it starts says a phone started it).
    sentence and nothing is written down for it. A Run that has already ended
    answers `not-running`, whatever the Team has gone on to since. So a stop
    sent again can reach nothing but the Run it names, also when the desk's
-   record of its key was lost in between.
+   record of its key was lost in between. The Run is looked at once more
+   after the key is written down: one that ended by itself in that moment is
+   not told to stop, and is answered `not-running`.
 
-   A stop has a key too, and one key does one thing: a key that stops a Run
-   never starts one, and the other way round, whichever arrived first. The key
-   is written down with its Run before anything is stopped, and it is that
-   Run's: the same key for another Run is refused. A stop's key is kept for
-   its 48 hours and never dropped early to make room. A phone that holds 200
-   of them is refused another until the oldest is two days old, and a stop
-   whose key cannot be written down stops nothing: both are the desk's to do.
-   A stop that ended the Run and failed at what it still owed (a person's card
-   it could not close) is asked again by the next call with its key, and the
-   key is answered only once that has returned.
+   A stop has a key too, and for a key the desk still has, one key does one
+   thing: it never starts a Run, a start's key never stops one, whichever
+   arrived first, and the same key for another Run is refused. The key is
+   written down with its Run before anything is stopped. A stop's key is kept
+   for its 48 hours and never dropped early to make room. A phone that holds
+   200 of them is refused another until the oldest is two days old, and a
+   stop whose key cannot be written down stops nothing: both are the desk's to
+   do. A key the desk has lost (its record damaged and set again) is a new
+   key: there is no second place where keys are kept, and what holds then is
+   only that a stop reaches the Run it names.
+
+   A Run that reads stopped is asked to stop all the same, by a new key as by
+   one sent again: stopping is safe to ask twice, and what a stop still owed
+   after the Run ended (a person's card it could not close) is done only when
+   it returns. A stop that fails there fails again, and its key is answered
+   only once it has returned.
 8. **The plan path is unchanged.** `workspace/team/start` with `flow: 'plan'`
    and no key starts an isolated Goal for the person to plan at the desk, as
    before, and the snapshot's `flows` list is as it was.
@@ -209,19 +222,28 @@ is said in two cases, and in no other.
 
 1. The Run is running and the Flow has opened a step of the person's that is
    still open: a card of it is neither done nor abandoned, and none is
-   answered.
+   answered. And one of that step's answers lands the change: `merged`, or a
+   word the Flow lists as an ending for that step (`complete`) and routes
+   nowhere. A step whose only answer sends the work on is what the Run needs,
+   listed as such, and not a change waiting to be merged.
 2. The engine settled the Run after a round that was an agent's, a check's or
    a plugin's, and every card of it was answered. The engine read every rule
-   there and fired none, so nothing is owed.
+   there and fired none, so nothing is owed. Where it settled on an agent's
+   word that no rule took up, the word must say the work was finished or
+   approved (`approve`, `approved`, `agreed`, `committed`, `done`,
+   `gathered`, `merged`, `met`, `picked`, `published`): a refusal, or a word
+   of the Flow's own that the reading cannot judge, does not wait to be
+   merged.
 
 Everything else is not ready. A Run that was stopped or stalled did not end by
 itself and waits for nobody: it says stopped or stalled, whatever its checks
 and reviews say, and the facts themselves are still shown as they are. So
-does a Run whose person abandoned their card or answered it with anything but
-a merge, one a plugin's step ended (a consent answered no, a job that failed
-or ran out of time), one still running between two rounds, and one whose round
-has no card yet. A reader the Flow has on only one branch is not waited for
-on the other.
+does a Run whose person abandoned their card, or answered it, in the round
+that ended the Run, with anything but a merge; one a plugin's step ended (a
+consent answered no, a job that failed or ran out of time); one still running
+between two rounds; and one whose round has no card yet. An answer of the
+person's in an earlier round, which the Flow went on from, declines nothing.
+A reader the Flow has on only one branch is not waited for on the other.
 
 What a check printed is not sent to a phone at all. A phone reads whether the
 check passed, its exit status, the commit it ran at, and its command. The
@@ -232,8 +254,12 @@ secret's or a cookie's name in any text a phone is sent is hidden as a value
 read whole (a string in quotes that closes, or a plain run, ending its line or
 at a separator) or, for anything else, to the end of its line: a header's
 scheme and credential, a quote that never closes, a cookie in any quoting, a
-name inside JSON that is itself in a string. Losing the end of a line is
-nothing; sending the part of a value no pattern foresaw is the fault.
+name inside JSON that is itself in a string, with a line break or a tab that
+is written out (`\n`, `\t`) before the name or between it and its colon.
+Losing the end of a line is nothing; sending the part of a value no pattern
+foresaw is the fault. One gap is known and stays: a value on the line after
+its name (a header's name at the end of one line and its value on the next)
+is not hidden by its name, only by its own shape if it has one.
 
 `startedBy` is `phone` for a Run this door started, `desk` for one the person
 started in the window, and `other` for every other origin: a trigger, the MCP

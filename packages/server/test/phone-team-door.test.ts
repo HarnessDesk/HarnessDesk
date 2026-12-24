@@ -80,6 +80,8 @@ const door = async (home?: string) => {
     /** What became of a Run the Team is no longer on, by its id; and Runs of other Teams, by the Team they are of. */
     runState: {} as Record<string, 'running' | 'stopped' | 'ended'>,
     otherRuns: {} as Record<string, string>,
+    /** Runs that end by themselves once they have been looked at this many times. */
+    endsAfterLook: {} as Record<string, number>,
     /** The catalogue layer the Flow's id resolves to. */
     origin: 'project' as FlowEntry['origin'],
     /** More saved Flows with the same text under other file names. */
@@ -177,12 +179,14 @@ const door = async (home?: string) => {
         if (held?.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
         throw new Error('Person card #4 could not be saved as abandoned. Retry stop to finish this run’s cleanup.')
       }
-      const held = state.team!
-      if (held.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
+      const held = state.team
+      if (held?.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
     },
     // One Run by its id and the Team it is of: the Team's own while it is on it, what a test says became of an earlier
     // one, a Run of another Team, or nothing where the desk has no such Run.
     runOf: run => {
+      // A Run that ends by itself after it was first looked at: what a stop finds when it looks again.
+      if (state.endsAfterLook[run] !== undefined && (state.endsAfterLook[run] -= 1) < 0) return { team: TEAM, state: 'ended' }
       const execution = state.team?.facts.execution
       if (execution?.id === run) return { team: TEAM, state: execution.state === 'running' || execution.state === 'stalled' ? 'running' : execution.end?.kind === 'stopped' ? 'stopped' : 'ended' }
       if (state.runState[run]) return { team: TEAM, state: state.runState[run] }
@@ -628,7 +632,9 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
       assert.match(refused.error.message, /not a Run of this Team/, run)
     }
     assert.equal(await d.starts.record(d.running.control.state().devices.find(one => one.tiers.includes('run'))!.id, key(11)), null, 'nothing was claimed for a Run that was refused')
-    assert.equal(d.state.stops.length, 1)
+    // The new key found the Run stopped already. It is asked to stop all the same, so that anything an earlier stop
+    // still owed is closed; no other Run is touched, and the answer says nothing changed.
+    assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1', 'run-1'])
     const after = (await phone.request('workspace/team/run/read', { id: TEAM })).result
     assert.deepEqual([after.state, after.reason], ['stopped', 'Stopped from Jane’s phone'])
     assert.equal(PHONE_POLICY.methods['workspace/team/run/read'], 'read')
@@ -1021,7 +1027,7 @@ test('a stop sent again never reaches a later Run, however many stops came betwe
     const next = teamRun()
     d.state.team = { ...next, facts: { ...next.facts, execution: { ...next.facts.execution, id: 'run-2' } } }
     assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'stopped' }, 'the first answer, for the Run it stopped')
-    assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1'], 'the later Run was not stopped by an old request')
+    assert.ok(d.state.stops.every(([run]) => run === 'run-1'), 'the later Run was not stopped by an old request, or by any of the others')
   } finally { await d.done() }
 })
 
@@ -1205,7 +1211,7 @@ const record = async (launchDefault = false) => {
   const path = join(dir, 'phone-starts.json')
   const clock = { at: Date.parse('2026-12-23T10:00:00'), now() { return this.at }, localDay: (ms: number) => new Date(ms).toISOString().slice(0, 10) }
   const good = { version: 1, revision: 3, mayStart: false, chosen: true, dailyStarts: 10, day: '2026-12-23', started: 2, keys: [] as unknown[] }
-  return { dir, path, clock, good, open: (startedToday = 0, replace?: ConstructorParameters<typeof PhoneStarts>[4]) => new PhoneStarts(path, clock, () => launchDefault, () => startedToday, replace), done: () => rm(dir, { recursive: true, force: true }) }
+  return { dir, path, clock, good, open: (startedToday = 0, replace?: ConstructorParameters<typeof PhoneStarts>[4], flush?: ConstructorParameters<typeof PhoneStarts>[5]) => new PhoneStarts(path, clock, () => launchDefault, () => startedToday, replace, flush), done: () => rm(dir, { recursive: true, force: true }) }
 }
 
 test('a saved choice that is there and is neither yes nor no is a damaged record, not a missing choice', async () => {
@@ -1275,6 +1281,29 @@ test('a copy of the damaged record that was cut short is made whole before the r
     const before = (await stat(aside)).mtimeMs
     assert.equal((await r.open().set(0, { mayStart: true })).mayStart, true)
     assert.equal((await stat(aside)).mtimeMs, before)
+  } finally { await r.done() }
+})
+
+test('the copy’s place in its folder is made lasting before the record is replaced, and a folder that cannot be flushed keeps the door closed', async () => {
+  const r = await record(true)
+  try {
+    const damaged = '{"version":1,"revision":3,"mayStart":tr'
+    await writeFile(r.path, damaged)
+    const did: string[] = []
+    let fail = 1
+    const starts = r.open(0,
+      async (path, text) => { did.push('replace'); await writeFile(path, text) },
+      async folder => { did.push(`flush ${folder === r.dir ? 'the record’s folder' : folder}`); if (fail-- > 0) throw new Error('the folder could not be flushed') })
+    await assert.rejects(starts.set(0, { mayStart: true }), /could not be flushed/)
+    // The copy is whole, the record is still the damaged one, and nothing reads it as a new desk's.
+    assert.deepEqual(did, ['flush the record’s folder'], 'the record was not replaced')
+    assert.equal(await readFile(r.path, 'utf8'), damaged)
+    assert.equal(await starts.enabled(), false)
+    const [aside] = (await readdir(r.dir)).filter(name => name.startsWith('phone-starts.json.damaged'))
+    assert.equal(await readFile(join(r.dir, aside!), 'utf8'), damaged)
+    // The flush goes through: first the folder, then the record.
+    assert.equal((await starts.set(0, { mayStart: true })).mayStart, true)
+    assert.deepEqual(did, ['flush the record’s folder', 'flush the record’s folder', 'replace'])
   } finally { await r.done() }
 })
 
@@ -1400,11 +1429,61 @@ test('with the record lost and set again, a stop reaches only the Run it names: 
     for (const n of [1, 2]) {
       assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(n) })).result, { state: 'not-running' }, `key ${n}`)
     }
-    assert.equal(d.state.stops.length, 0, 'nothing was stopped: not the Run they named, which had ended, and not the later one')
+    assert.ok(d.state.stops.every(([run]) => run === 'run-1'), 'only the Run they name is ever asked, and the later one is left alone')
     assert.deepEqual((await phone.request('workspace/team/run/read', { id: TEAM })).result.state, 'running')
     // The later Run is stopped by a stop that names it.
     assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-2', key: key(3) })).result, { state: 'stopped' })
-    assert.deepEqual(d.state.stops.map(([run]) => run), ['run-2'])
+    assert.equal(d.state.stops.at(-1)?.[0], 'run-2')
+    assert.equal(d.state.stops.filter(([run]) => run === 'run-2').length, 1)
     phone.close()
   } finally { await d.done() }
 })
+
+test('a Run that ended by itself while its stop was being written down is answered as not running, and nothing is stopped', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    const phone = await d.pair()
+    // The door finds the Run running, writes the key down, and the Run settles in that moment.
+    d.state.endsAfterLook['run-1'] = 1
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'not-running' })
+    assert.equal(d.state.stops.length, 0, 'a Run that ended by itself is not told to stop, and is not said to have been stopped')
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'not-running' }, 'the answer stands')
+    // And one that ends by itself between that look and the stop: the stop did nothing, and the answer says so.
+    d.state.team = teamRun()
+    d.state.endsAfterLook['run-1'] = 2
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(2) })).result, { state: 'not-running' })
+  } finally { await d.done() }
+})
+
+test('a stop whose key the desk lost still closes what the first try left owing', async () => {
+  const first = await door()
+  let phoneKey: PhoneSim['key'], deskPub: string
+  try {
+    await first.allowStarts()
+    first.state.team = teamRun()
+    const phone = await first.pair()
+    phoneKey = phone.key; deskPub = phone.offer!.deskPub
+    // The stop ends the Run and fails at the person's card it still had to close.
+    first.state.stopCleanupFails = 1
+    assert.equal((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).ok, false)
+    phone.close()
+  } finally { await first.close() }
+  const file = join(first.dir, 'phone-starts.json')
+  await writeFile(file, (await readFile(file, 'utf8')).slice(0, 40))
+
+  const d = await door(first.dir)
+  try {
+    d.state.runState['run-1'] = 'stopped'
+    await d.allowStarts()
+    const phone = await PhoneSim.create(phoneKey!)
+    await phone.open(d.running.service.port, deskPub!)
+    await phone.auth()
+    await phone.next(m => m.t === 'auth.ok')
+    // The desk no longer has the key. The Run it names reads stopped, and is asked to stop again all the same.
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'not-running' })
+    assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1'], 'the cleanup the first try owed was asked for')
+    phone.close()
+  } finally { await d.done() }
+})
+

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
-import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, type AnswerLstat } from '../src/phone-redact.js'
+import { folderName, commandForApproval, commandTitle, scrub, scrubAnswer, scrubProjectText, scrubText, withoutAddresses, type AnswerLstat } from '../src/phone-redact.js'
 
 const cwd = '/Users/jane/proj'
 
@@ -393,6 +393,16 @@ const HIDES = [
   ['body: "{\\"password\\":\\"abc123def\\"}"', ['abc123def']],
   ['{\\"cookie\\":\\"sid=abc123def\\"}', ['abc123def']],
   ['{\\\\\\"api_key\\\\\\":\\\\\\"abc123def\\\\\\"}', ['abc123def']],
+  // A line break or a tab that is written out, not real, stands right before the name: in a command, in a string.
+  ["printf 'GET /\\r\\nCookie: sid=abc123def'", ['abc123def']],
+  ['"ok\\npassword=abc123def"', ['abc123def']],
+  ['x\\tapi_key=abc123def', ['abc123def']],
+  ['log\\rtoken: abc123def', ['abc123def']],
+  // White space that is written out, between the name's closing quote and the colon, at any depth of escaping.
+  ["printf '%s' '{\\\"password\\\"\\t:\\\"abc123def\\\"}'", ['abc123def']],
+  ['{\\"cookie\\" \\n : \\"sid=abc123def\\"}', ['abc123def']],
+  ['{\\\\\\"secret\\\\\\"\\\\\\t\\\\\\r:\\\\\\"abc123def\\\\\\"}', ['abc123def']],
+  ['password\\t=abc123def', ['abc123def']],
   ["secret='abc123def", ['abc123def']],
 ] as const
 
@@ -425,3 +435,33 @@ test('a secret or a cookie whose value is not a shape read whole loses the rest 
   assert.equal(scrubText('{"token": "first\nabc123def", "user": "jane"}'), '{"token": …, "user": "jane"}')
 })
 
+test('a name that only looks like one after a written-out break is left alone when it is no secret’s', () => {
+  // `\nname=` is `name`, which is nobody's secret; and a word that really begins with n, r or t is still read as it is.
+  assert.equal(scrubText('"ok\\nname=Jane"'), '"ok\\nname=Jane"')
+  assert.equal(scrubText('retries=3 timeout=30'), 'retries=3 timeout=30')
+  assert.equal(scrubText('token=abc123def'), 'token=…')
+})
+
+test('an address is found by reading each character a few times, however long the run it stands in', () => {
+  // The rule as it was written, kept here as the measure of what the reading must find.
+  const before = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
+  for (const text of [
+    'mail dev@example.com today', 'dev@example.com', 'a@b', 'a@b.', 'a@.b', 'a@b.c.', '@example.com', 'x @example.com', 'dev@@example.com', 'a@b.c@d.e',
+    'a@b@c.d', '<dev@example.com>', '("dev@example.com")', 'one@example.com two@acme.dev', 'no address here', 'trailing@', 'a.b.c@d-e.f.g/h?i=j', 'dev@example.com\njane@acme.dev',
+    'a@b.c d@e', 'x'.repeat(50) + '@example.com' + 'y'.repeat(50), '@@@', 'a@b.c@', '.@..', 'a@b..c', 'a@..b', 'a@b.c.d.', 'a@.b.c', 'a@a@a@a.b',
+    'no.dot.before@sign', 'a.b@c', 'x@y.z'.repeat(4),
+  ]) assert.equal(withoutAddresses(text), text.replace(before, '…'), JSON.stringify(text))
+  // The work is counted, not timed: characters looked at, against the length of the text.
+  for (const [what, make] of [
+    ['one long run', (n: number) => 'x'.repeat(n)], ['a long run and then an address', (n: number) => `${'x'.repeat(n)}@example.com`], ['an address and then a long run', (n: number) => `dev@${'x'.repeat(n)}`],
+    ['at signs all the way', (n: number) => 'a@'.repeat(n / 2)], ['dots all the way', (n: number) => 'a.'.repeat(n / 2)], ['many addresses', (n: number) => 'dev@example.com '.repeat(n / 16)],
+  ] as const) {
+    for (const n of [20_000, 200_000]) {
+      const work = { steps: 0 }
+      withoutAddresses(make(n), work)
+      assert.ok(work.steps <= 3 * (n + 16), `${what}, ${n} characters: ${work.steps} steps`)
+      // And it is counted: the run before an address is read once, back from the sign.
+      if (what === 'a long run and then an address') assert.ok(work.steps >= n, `${work.steps} steps were counted for ${n} characters`)
+    }
+  }
+})

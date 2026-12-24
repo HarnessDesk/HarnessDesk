@@ -584,6 +584,14 @@ test('the rows a table of kinds cannot name: how a plugin’s step ended, a pers
     // The engine's two ways of ending by itself after work that was answered.
     ['settled, complete', lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'complete' } }, card(4, 'last', 'done', 'approve')), 'waiting-for-you'],
     ['settled, no rule left for the answer', lastIs('agent', 'agent', { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: 'approve' } }, card(4, 'last', 'done', 'approve')), 'waiting-for-you'],
+    // An agent whose last word no rule takes up ended the Run all the same. It waits for its person only when that
+    // word says the work was finished or approved; a refusal, or a word the reading does not know, does not.
+    ...(['approve', 'approved', 'agreed', 'committed', 'done', 'gathered', 'merged', 'met', 'picked', 'published'] as const).map(word =>
+      [`settled on an agent’s "${word}"`, lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: word } }, card(4, 'last', 'done', word)), 'waiting-for-you'] as const),
+    ...(['refused', 'request-changes', 'disagree', 'neither', 'not-met', 'blocked', 'a-word-of-its-own'] as const).map(word =>
+      [`settled on an agent’s "${word}"`, lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: word } }, card(4, 'last', 'done', word)), 'not-ready'] as const),
+    // Where the Flow itself lists the word as an ending, it is the Flow's to say.
+    ['settled complete on a word of the Flow’s own', lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'complete' } }, card(4, 'last', 'done', 'a-word-of-its-own')), 'waiting-for-you'],
   ]
   for (const [what, facts, expected] of rows) {
     const run = phoneTeamRun(facts)!
@@ -619,5 +627,51 @@ test('the four Runs that read wrongly: a drop with no complete map, changes aske
   assert.deepEqual([settled.landing, settled.state], ['waiting-for-you', 'ready'])
   // The same Run stopped there, before the engine had said so: it may still owe the repair.
   assert.equal(phoneTeamRun(afterFirstRead(repair, 'first', STOPPED))!.landing, 'not-ready')
+})
+
+test('an open step of the person’s reads ready only when one of its answers lands the change', () => {
+  const READ = ['  - { id: to-first, on: verify, when: { every: [pass] }, then: { role: first, title: Read it } }', '  - { id: to-gate, on: first, when: { every: [approve] }, then: { role: gate, title: Decide } }']
+  const NEXT = '  next: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }'
+  const atGate = (gate: string, rules: string[] = [], complete = '', roles: string[] = []): { landing: string; state: string; needs: number } => {
+    const source = flowOf([READER('first'), gate, ...roles], [...READ, ...rules], complete)
+    assert.equal(parseFlowPolicy(source).document?.format, 'agents', JSON.stringify(parseFlowPolicy(source).problems))
+    const run = phoneTeamRun(afterFirstRead(source, 'first', {}, { rounds: [round(4, 'gate', 'running')], cards: [card(4, 'gate', 'open')] }))!
+    return { landing: run.landing, state: run.state, needs: run.needs.filter(need => need.kind === 'desk').length }
+  }
+  // Its only answer sends the work on to another agent: answering it is not merging, and the step is listed as what the Run needs.
+  const on = atGate('  gate: { kind: person, outcomes: [go] }', ['  - { id: on, on: gate, then: { role: next, title: Go on } }'], '', [NEXT])
+  assert.deepEqual(on, { landing: 'not-ready', state: 'needs-you', needs: 1 })
+  assert.equal(atGate('  gate: { kind: person, outcomes: [go] }', ['  - { id: on, on: gate, when: { every: [go] }, then: { role: next, title: Go on } }'], '', [NEXT]).landing, 'not-ready')
+  // A merge is an answer that lands the change.
+  assert.deepEqual(atGate('  gate: { kind: person, outcomes: [merged, dropped] }'), { landing: 'waiting-for-you', state: 'ready', needs: 1 })
+  // So is a word the Flow lists as an ending for that step, with nothing routed on from it.
+  assert.equal(atGate('  gate: { kind: person, outcomes: [shipped] }', [], 'complete: { gate: [shipped] }').landing, 'waiting-for-you')
+  // Listed as an ending and routed on all the same: the rule wins in the engine, so it is not an ending here either.
+  assert.equal(atGate('  gate: { kind: person, outcomes: [shipped] }', ['  - { id: on, on: gate, when: { any: [shipped] }, then: { role: next, title: Go on } }'], 'complete: { gate: [shipped] }', [NEXT]).landing, 'not-ready')
+  // A word nothing lists as an ending: not ready, and still what the Run needs.
+  assert.deepEqual(atGate('  gate: { kind: person, outcomes: [shipped] }'), { landing: 'not-ready', state: 'needs-you', needs: 1 })
+})
+
+test('an earlier answer of the person’s that the Flow went on from does not decline the change', () => {
+  // The Flow lists `go` as an ending of its gate and also routes it on. The rule wins: the work went on to a second
+  // reader and reached the person's merge step.
+  const source = flowOf([READER('first'), '  gate: { kind: person, outcomes: [go] }', READER('second'), '  referee: { kind: person, outcomes: [merged, dropped], review: true }'], [
+    '  - { id: to-first, on: verify, when: { every: [pass] }, then: { role: first, title: Read it } }',
+    '  - { id: to-gate, on: first, when: { every: [approve] }, then: { role: gate, title: Decide } }',
+    '  - { id: to-second, on: gate, when: { every: [go] }, then: { role: second, title: Read it again } }',
+    '  - { id: to-person, on: second, when: { every: [approve] }, then: { role: referee, title: Merge the change } }',
+  ], 'complete: { gate: [go], referee: [merged, dropped] }')
+  assert.equal(parseFlowPolicy(source).document?.format, 'agents', JSON.stringify(parseFlowPolicy(source).problems))
+  const later = {
+    rounds: [round(4, 'gate', 'closed'), round(5, 'second', 'closed', ['seat-second']), round(6, 'referee', 'running')],
+    cards: [card(4, 'gate', 'done', 'go'), card(5, 'second', 'done', 'approve'), card(6, 'referee', 'open')],
+    records: [review(A, 'approve', 'seat-second', { card: { board: GOAL, id: 5 }, round: 5 })],
+  }
+  const run = phoneTeamRun(afterFirstRead(source, 'first', {}, later))!
+  assert.deepEqual([run.landing, run.state], ['waiting-for-you', 'ready'])
+  // The step that ended the Run is the one that can decline it: the referee drops the change.
+  const dropped = phoneTeamRun(afterFirstRead(source, 'first', { state: 'settled', end: { kind: 'complete' } },
+    { ...later, rounds: [later.rounds[0]!, later.rounds[1]!, round(6, 'referee', 'closed')], cards: [later.cards[0]!, later.cards[1]!, card(6, 'referee', 'done', 'dropped')] }))!
+  assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
 })
 

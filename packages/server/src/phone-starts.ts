@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { open, readFile, rename, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import {
   PHONE_DAILY_STARTS_DEFAULT, PHONE_DAILY_STARTS_MAX, PHONE_START_KEY, PHONE_START_REFUSALS,
   type PhoneStartRefusal, type PhoneStartsView,
 } from '@harnessdesk/protocol'
 
+import { syncDirectory } from './directory-sync.js'
 import { localDay, type McpStartsClock } from './mcp-starts.js'
 
 /**
@@ -167,6 +169,7 @@ export class PhoneStarts {
   #damaged = false
   readonly #startedOn: (sameDay: (ms: number) => boolean) => number
   readonly #replace: (path: string, text: string) => Promise<void>
+  readonly #flush: (folder: string) => Promise<void>
   /** Every read and change goes through one chain, so two admissions never see the same count or the same free key. */
   #chain: Promise<unknown> = Promise.resolve()
 
@@ -176,12 +179,14 @@ export class PhoneStarts {
    * a new record in the file's place; a test hands one that fails.
    */
   constructor(path: string, clock: McpStartsClock = systemClock, launchDefault: () => boolean = () => process.env['HARNESSDESK_PHONE_STARTS'] === '1',
-    startedOn: (sameDay: (ms: number) => boolean) => number = () => 0, replace: (path: string, text: string) => Promise<void> = replaceFile) {
+    startedOn: (sameDay: (ms: number) => boolean) => number = () => 0, replace: (path: string, text: string) => Promise<void> = replaceFile,
+    flush: (folder: string) => Promise<void> = syncDirectory) {
     this.#path = path
     this.#clock = clock
     this.#launchDefault = launchDefault
     this.#startedOn = startedOn
     this.#replace = replace
+    this.#flush = flush
   }
 
   /** Whether the door is on: the person's saved choice, and the launch default only while there is none. */
@@ -340,25 +345,28 @@ export class PhoneStarts {
    * Copies the damaged record's bytes beside it, under a name made from what they are, so trying a repair again keeps
    * one copy. The copy is written to a file of its own, synced, and only then given its name: a copy that failed part
    * way never stands under that name. One that is already there is compared byte for byte, and written again if it is
-   * not the whole record. Only after this may the record be replaced.
+   * not the whole record. Then the folder is flushed, which is what makes the copy's name in it last. Only after this
+   * may the record be replaced: a folder that cannot be flushed fails the repair, and the door stays closed.
    */
   async #keepAside(): Promise<void> {
     let bytes: Buffer
     try { bytes = await readFile(this.#path) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
     const aside = `${this.#path}.damaged-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`
-    if (await readFile(aside).then(kept => kept.equals(bytes), () => false)) return
-    const temporary = `${aside}.${randomUUID()}.tmp`
-    try {
-      const handle = await open(temporary, 'wx', 0o600)
+    if (!await readFile(aside).then(kept => kept.equals(bytes), () => false)) {
+      const temporary = `${aside}.${randomUUID()}.tmp`
       try {
-        await handle.writeFile(bytes)
-        await handle.sync()
-      } finally { await handle.close() }
-      await rename(temporary, aside)
-    } finally {
-      await rm(temporary, { force: true })
+        const handle = await open(temporary, 'wx', 0o600)
+        try {
+          await handle.writeFile(bytes)
+          await handle.sync()
+        } finally { await handle.close() }
+        await rename(temporary, aside)
+      } finally {
+        await rm(temporary, { force: true })
+      }
     }
+    await this.#flush(dirname(aside))
   }
 
   async #load(now: number): Promise<PhoneStartsState> {

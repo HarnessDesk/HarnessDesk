@@ -10849,10 +10849,16 @@ by passing through that one.
   same call still reaches only that Run, and finds it ended. The key is
   still written down with its Run before anything is stopped, kept for its
   two days and never dropped early to make room; past 200 a phone is refused
-  another, a key that cannot be written stops nothing, and a key that stops a
-  Run never starts one. And a key is answered only after the stop has
-  returned: a stop that ended the Run and failed at what it still owed is
-  asked again, not reported as done.
+  another, a key that cannot be written stops nothing, and a key the desk
+  still has that stops a Run never starts one. The Run is looked at again
+  once the key is written: one that ended by itself is not told to stop. And
+  a key is answered only after the stop has returned: a Run that reads
+  stopped is asked again, by a new key as by one sent again, so what an
+  earlier stop still owed is closed and not reported as done.
+- **Rejected:** a second place to keep stop keys, so that a record damaged
+  and set again would still know them. Since a stop names its Run, a lost key
+  can do nothing to another Run; what it loses is only that the key reads as
+  new. A second store would be a second record to damage.
 - **Rejected:** writing the stopping request on the Run, to answer for a key
   the desk had lost. It was built and taken out: it kept one request for each
   Run, so a second key for the same Run was lost again.
@@ -10893,8 +10899,11 @@ by passing through that one.
   case found was taken away: a person's answer the Flow did not list as an
   ending, a round opened with no card yet, an answer that sent the change
   back. It is now said in two cases and in no other: the Run is running and
-  the person's step is really open, or the engine settled the Run after an
-  answered round that was not theirs. A Run that was stopped or stalled is
+  the person's step is really open, with an answer that lands the change, or
+  the engine settled the Run after an answered round that was not theirs,
+  on a word that says the work was finished where no rule took the word up.
+  Only the step that ended the Run can decline it: an earlier answer the
+  Flow went on from declines nothing. A Run that was stopped or stalled is
   never ready: it did not end by itself, and what it still owed cannot be
   told from outside. A table in the tests gives the word for every state,
   kind of last round, card and next step.

@@ -111,8 +111,14 @@ export interface GoalRig {
   checksRunUntilStopped: (() => void) | null
   /** Hold individual check completions to exercise concurrent sibling retries. */
   waitCheck: ((cwd: string) => Promise<void>) | null
-  /** The next Goal a run asks for cannot be made: `before` anything was created, or `after` it was, with the call still failing. */
-  goalFails: 'before' | 'after' | null
+  /**
+   * The next Goal a run asks for cannot be made: `before` anything was created; `after` it was, with the call still
+   * failing; `unpublished`, kept by the store with no board behind it yet; or `unknown`, where the store cannot tell
+   * whether it was saved until the desk starts again.
+   */
+  goalFails: 'before' | 'after' | 'unpublished' | 'unknown' | null
+  /** Runs whose Goal the store cannot answer for. */
+  readonly goalsUnknown: Set<string>
   /** Checkouts whose check evidence append fails, one check at a time: how one card of a fan-out is left uncertain. */
   readonly failEvidenceIn: Set<string>
   /** Every check's own `cwd`, in call order — how a fan-out's distinct checkouts are told apart. */
@@ -250,6 +256,7 @@ export const goalRig = async (
     checksRunUntilStopped: null,
     waitCheck: null,
     goalFails: null,
+    goalsUnknown: new Set<string>(),
     failEvidenceIn: new Set<string>(),
     checkCwds: [] as string[],
     checkContexts: [] as (string | undefined)[],
@@ -374,6 +381,8 @@ export const goalRig = async (
       const fails = rig.goalFails
       rig.goalFails = null
       if (fails === 'before') throw new Error('The Goal could not be made: the project folder moved.')
+      if (fails === 'unknown' && input.origin?.kind === 'flow') { rig.goalsUnknown.add(input.origin.run); throw new Error('The Goal could not be made: its folder could not be flushed.') }
+      if (fails === 'unpublished' && input.origin?.kind === 'flow') { rig.goals.set('goal-with-no-board', input.origin.run); throw new Error('The Goal could not be made: its list was not saved.') }
       const room = await team.createRoom('/repo', input.sentence)
       if (input.origin?.kind === 'flow') rig.goals.set(room.id, input.origin.run)
       if (fails === 'after') throw new Error('The Goal could not be made: its record was not saved.')
@@ -397,7 +406,10 @@ export const goalRig = async (
       rig.events.push(`unreserve:${input.goal}:${input.run}`)
       rig.goals.delete(input.goal)
     },
-    goalsOf: (run) => [...rig.goals.entries()].filter(([, owner]) => owner === run).map(([goal]) => goal),
+    goalsOf: (run) => {
+      if (rig.goalsUnknown.has(run)) throw new Error('This desk could not tell whether the Goal of that run was saved.')
+      return [...rig.goals.entries()].filter(([, owner]) => owner === run).map(([goal]) => goal)
+    },
     seatOf: (id) => rig.seats.get(id) ?? null,
     seatsOn: (goal) => [...rig.seats.values()].filter((seat) => seat.board === goal && seat.closed === null),
     digestOf: async (_goal, id) => rig.digests.get(id) ?? `${id}-digest`,

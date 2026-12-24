@@ -3418,6 +3418,7 @@ export class FlowExecutions {
     if (run.lead) await this.#lead!.validateStart?.(run.lead)
     const base = run.base
     let goal: { readonly id: string }
+    let kept = false
     if (earlier) {
       try {
         await this.#port.reserveContinuation!({ goal: earlier.goal, run: id, root: request.root,
@@ -3458,6 +3459,7 @@ export class FlowExecutions {
         const made = await this.#settleFailedStart(id, error)
         if (made === null) throw error
         goal = { id: made }
+        kept = true
       }
     }
     run = await this.#put(this.#operation({ ...this.#get(id), goal: goal.id }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
@@ -3471,7 +3473,10 @@ export class FlowExecutions {
       })
       return this.#projectExecution(run)
     }
-    await opening
+    // A Goal that was kept after its creation failed may have no board behind it yet. Opening then fails outside any
+    // round, and the Run would read as running with no step until a restart: it is stalled with what went wrong.
+    if (kept) await opening.catch((error: unknown) => this.#queue.within(id, () => this.#stall(id, error instanceof Error ? error.message : String(error))))
+    else await opening
     return this.#projectExecution(this.#get(id))
   }
 
