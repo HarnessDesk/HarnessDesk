@@ -19,8 +19,14 @@ export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser', 'assista
  */
 export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'], assistant: ['read', 'run'] }
 export const kindOf = (device: { readonly kind?: DeviceKind }): DeviceKind => device.kind ?? 'phone'
-/** The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. */
-export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): PhoneTier[] => KIND_CEILING[kind].filter(tier => tiers.includes(tier))
+/**
+ * The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. A phone's
+ * tiers stand each on its own. Any other kind is let in to read, so one that may not read may do nothing at all.
+ */
+export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): PhoneTier[] => {
+  const held = KIND_CEILING[kind].filter(tier => tiers.includes(tier))
+  return kind === 'phone' || held.includes('read') ? held : []
+}
 /**
  * What a device holds as the person lets it in. A phone has exactly the tiers that were ticked. Letting any other kind
  * in is letting it read, which is all a browser has; whatever else the kind may hold it has only when it was ticked.
@@ -77,6 +83,10 @@ export const USED_OFFERS_KEPT = 8
 /** How many spent, expired or retired secrets are remembered (as digests, in memory) to say why a code was refused. */
 const SPENT_KEPT = 32
 export type SpentKind = 'used' | 'expired' | 'replaced'
+/** This key is paired here as another kind by now. It is removed first, then paired again: a kind never changes. */
+export class DeviceKindConflict extends Error {
+  constructor() { super('This device is already paired with this computer as something else.') }
+}
 const digest = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
 
 export class DeviceRegistry {
@@ -143,8 +153,16 @@ export class DeviceRegistry {
     return this.#unknown.some(entry => !!entry && typeof entry === 'object' && (entry as { id?: unknown }).id === id)
   }
 
+  /** Whether the key is held here as another kind than `kind`, one this build does not know included. */
+  #otherKind(held: Device | undefined, id: string, kind: DeviceKind): boolean {
+    return held ? kindOf(held) !== kind : this.isUnknownKind(id)
+  }
+
   add(device: Device): Promise<void> {
     return this.#mutate((devices, revoked) => {
+      // Asked here as well as when the code was shown: a person takes their time, and the same key may have been let in
+      // as another kind meanwhile. Inside this queue, so of two answers given at once the second meets the first.
+      if (this.#otherKind(devices.get(device.id), device.id, kindOf(device))) throw new DeviceKindConflict()
       if (devices.size >= MAX_DEVICES) throw new Error('This desk already has the most devices it allows.')
       devices.set(device.id, { ...device, tiers: cappedTiers(kindOf(device), device.tiers) })
       revoked.delete(device.id)
@@ -229,10 +247,7 @@ export class DeviceRegistry {
     const { id, kind } = this.#offers.get(found)!
     if (claim !== undefined && claim !== kind) return 'wrong-kind'
     if (from.nearby && kind !== 'phone') return 'wrong-kind'
-    if (from.device !== undefined) {
-      const held = this.#devices.get(from.device)
-      if (held ? kindOf(held) !== kind : this.isUnknownKind(from.device)) return 'wrong-kind'
-    }
+    if (from.device !== undefined && this.#otherKind(this.#devices.get(from.device), from.device, kind)) return 'wrong-kind'
     this.#offers.delete(found)
     this.#spend(found, 'used')
     this.#used = [...this.#used, id].slice(-USED_OFFERS_KEPT)

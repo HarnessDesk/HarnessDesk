@@ -5,7 +5,7 @@ import {
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
-import { cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
+import { DeviceKindConflict, cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
 import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
@@ -237,8 +237,9 @@ export class PhoneEndpoint {
       if (this.closed) return
       this.#device = registry.get(id)
       this.#signedIn()
+      const now = this.#device ?? device
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
-      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, ...this.#platform(), ...this.#held(this.#device ?? device), epoch: ring.epoch, seq: ring.seq })
+      await this.#send({ t: 'auth.ok', ...(this.#hears(now) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(now) })
       return
     }
     const devicePub = fromB64u(parsed.data.devicePub)
@@ -278,12 +279,17 @@ export class PhoneEndpoint {
       tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
     }
-    await registry.add(device)
+    try { await registry.add(device) } catch (error) {
+      if (!(error instanceof DeviceKindConflict)) throw error
+      // Let in as another kind while the person decided: the answer a code of the wrong kind gets, and nothing changes.
+      if (!this.closed) await this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
+      return
+    }
     if (this.closed) return
     this.deps.onPaired?.(device)
     this.#device = device
     this.#signedIn()
-    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, ...this.#platform(), ...this.#held(device), epoch: ring.epoch, seq: ring.seq })
+    await this.#send({ t: 'enroll.ok', deviceId, ...(this.#hears(device) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(device) })
   }
 
   /** What the desk holds this device as, said to it as it signs in or pairs: its kind, and the tiers it has. */
@@ -294,6 +300,15 @@ export class PhoneEndpoint {
   /** The table this device is held to: the phone's for a phone, its kind's own otherwise, and none for a kind with no table. */
   #surface(device: Device): { readonly methods: Readonly<Record<string, PhoneTier>>; readonly topics: Readonly<Record<string, PhoneTier>>; readonly event?: DeviceSurface['event'] } | undefined {
     return kindOf(device) === 'phone' ? this.deps.policy : this.deps.surfaces?.[kindOf(device)]
+  }
+
+  /**
+   * Whether events ever reach this device. One whose table names no topic (an assistant) is told its kind and what it
+   * may do as it comes in, and no more: not the key its notifications would be sealed with, not what this desk runs
+   * on, and not how many events there have been, which would say how busy the computer is.
+   */
+  #hears(device: Device): boolean {
+    return kindOf(device) === 'phone' || Object.keys(this.#surface(device)?.topics ?? {}).length > 0
   }
 
   #platform(): { platform?: DeskPlatform } { return this.deps.platform ? { platform: this.deps.platform } : {} }
@@ -313,7 +328,8 @@ export class PhoneEndpoint {
     const parsed = PhoneToDesk.safeParse(raw)
     if (!parsed.success) return this.#close(CloseCode.BAD_FRAME, 'unrecognised message')
     const message = parsed.data
-    if (message.t === 'resume') return this.#resume(message.epoch, message.after)
+    // A device that hears nothing has nothing to resume, and its asking is not a message this desk knows.
+    if (message.t === 'resume' && this.#hears(this.#device!)) return this.#resume(message.epoch, message.after)
     if (message.t !== 'req') return this.#close(CloseCode.BAD_FRAME, 'unexpected message')
     // Answer in the background: a slow call must not hold up the next frame, or a heartbeat.
     if (this.#inFlight >= (this.deps.maxInFlight ?? 32)) {
@@ -335,10 +351,19 @@ export class PhoneEndpoint {
     const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
     if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
     if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', kindOf(device) === 'phone' ? 'This phone was not allowed to do that.' : 'This device was not allowed to do that.')
+    // The person may remove the device, or take back what it may read, while the call runs: its answer goes to neither.
+    // What a call did rather than read is done by then, and is said to a device that may still do anything here.
+    const withheld = (): Promise<void> | null => {
+      const now = this.deps.registry.get(device.id)
+      if (!now) return refuse('revoked', 'This phone was removed.')
+      return (tier === 'read' ? now.tiers.includes('read') : now.tiers.length > 0) ? null : refuse('tierNotGranted', kindOf(now) === 'phone' ? 'This phone was not allowed to do that.' : 'This device was not allowed to do that.')
+    }
     try {
       const result = await this.deps.call(method, params, device)
-      await this.#send({ t: 'res', id, ok: true, result: result ?? null })
+      await (withheld() ?? this.#send({ t: 'res', id, ok: true, result: result ?? null }))
     } catch (error) {
+      const kept = withheld()
+      if (kept) return kept
       const code = error instanceof PhoneCallError ? error.code : typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'methodFailed'
       await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } })
     }

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test'
 import { b64u } from '@harnessdesk/crypto'
 import { AuthOk, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
-  DEVICE_KINDS, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
+  DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
   type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type PhonePolicy,
 } from '../src/index.js'
 import { RelaySim } from '../src/relay-sim.js'
@@ -150,7 +150,32 @@ describe('the device file', () => {
       const restored = await DeviceRegistry.open(path)
       assert.deepEqual([restored.get(wide.id)?.kind, restored.get(wide.id)?.tiers], ['assistant', ['read', 'run']])
       assert.deepEqual((await restored.setTiers(wide.id, ['read', 'answer', 'screen']))?.tiers, ['read'])
+      // Letting one in is letting it read: without that it holds nothing, whoever asks and whatever a file says.
+      assert.deepEqual((await restored.setTiers(wide.id, ['run']))?.tiers, [])
     }
+    await writeFile(path, JSON.stringify({ v: 1, devices: [], revoked: {}, others: [anAssistant('s', { tiers: ['run'] })] }))
+    assert.deepEqual((await DeviceRegistry.open(path)).get(wide.id)?.tiers, [])
+  })
+
+  test('a key held as one kind is not written again as another, whichever was let in first', async () => {
+    const path = join(dir, 'devices.json')
+    const registry = await DeviceRegistry.open(path)
+    // Both at once: the second is asked inside the queue, after the first is written.
+    const [first, second] = await Promise.allSettled([registry.add(phone('a')), registry.add(anAssistant('a'))])
+    assert.deepEqual([first.status, second.status], ['fulfilled', 'rejected'])
+    assert.ok((second as PromiseRejectedResult).reason instanceof DeviceKindConflict)
+    assert.deepEqual([registry.get(phone('a').id)?.kind, registry.get(phone('a').id)?.tiers], [undefined, ['read', 'run']])
+    await registry.add(anAssistant('s'))
+    await assert.rejects(registry.add(phone('s')), DeviceKindConflict)
+    await registry.add(anAssistant('s', { name: 'Paired again' }))
+    assert.deepEqual([registry.get(anAssistant('s').id)?.kind, registry.get(anAssistant('s').id)?.name], ['assistant', 'Paired again'])
+    // Removed first, it may be anything the person lets it in as.
+    await registry.revoke(anAssistant('s').id, 5)
+    await registry.add(phone('s'))
+    assert.equal(registry.get(phone('s').id)?.kind, undefined)
+    // An entry of a kind this build does not know keeps its key too.
+    await writeFile(path, JSON.stringify({ v: 1, devices: [], revoked: {}, others: [{ ...phone('u'), kind: 'tablet' }] }))
+    await assert.rejects((await DeviceRegistry.open(path)).add(phone('u')), DeviceKindConflict)
   })
 
   test('a code keeps its kind beside its secret, and a wrong claim leaves the code good for the right device', async () => {
@@ -195,17 +220,24 @@ describe('the device file', () => {
   })
 })
 
+const until = async (held: () => boolean, what: string) => {
+  for (let i = 0; i < 500 && !held(); i++) await new Promise(r => setTimeout(r, 10))
+  assert.ok(held(), what)
+}
+
 describe('a browser or an assistant on the link', () => {
   const DESK = 'desk-'.padEnd(22, 'x')
   let service: PhoneLinkService
   let relay: RelaySim | null = null
   let link: RelayLink | null = null
   const calls: { method: string; kind: string }[] = []
+  /** Runs while a call is being answered, before its answer leaves. */
+  let during: ((method: string) => Promise<unknown>) | null = null
   /** The desk, and the account's relay beside it: a browser's and an assistant's one way in, and a way in for a phone too. */
-  const start = async () => {
+  const start = async (confirmTimeoutMs = 400) => {
     service = await PhoneLinkService.start({
-      dir, policy, surfaces: { browser, assistant }, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs: 400,
-      call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); return { echoed: method } },
+      dir, policy, surfaces: { browser, assistant }, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
+      call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); await during?.(method); return { echoed: method } },
     })
     link?.stop()
     await relay?.close()
@@ -219,7 +251,7 @@ describe('a browser or an assistant on the link', () => {
     assert.equal(running.state, 'connected')
     return service
   }
-  afterEach(async () => { calls.length = 0; link?.stop(); link = null; await service?.close(); await relay?.close(); relay = null })
+  afterEach(async () => { calls.length = 0; during = null; link?.stop(); link = null; await service?.close(); await relay?.close(); relay = null })
 
   /** Connects on this network, or through the account's relay as the device the account linked. */
   const connect = async (sim: PhoneSim, deskPub: string, way: 'nearby' | 'account') => {
@@ -296,7 +328,7 @@ describe('a browser or an assistant on the link', () => {
       await connect(right, right.offer!.deskPub, kind === 'phone' ? 'nearby' : 'account')
       await right.enroll(right.offer!.enroll, 'The right device', kind)
       assert.equal((await allowNext()).kind, kind)
-      assert.equal(EnrollOk.parse(await right.next(m => m.t === 'enroll.ok')).kind, kind)
+      assert.equal((await right.next(m => m.t === 'enroll.ok')).kind, kind)
       right.close()
     }
     // A device that claims nothing gets the code's kind: an app from before kinds, pointed at a browser's code, is a browser.
@@ -358,8 +390,8 @@ describe('a browser or an assistant on the link', () => {
     assert.deepEqual([code.offer.kind, code.offer.lan, code.offer.invite], ['assistant', undefined, offerFromAccount.invite])
     // Allowed with no tick: the person's defaults are a phone's, so it only reads.
     assert.equal((await allowNext()).kind, 'assistant', 'the page is told the kind from the desk’s own record of the code')
-    const ok = EnrollOk.parse(await sim.next(m => m.t === 'enroll.ok'))
-    assert.deepEqual([ok.kind, ok.tiers], ['assistant', ['read']])
+    // Its kind and what it may do, and nothing else: no push key, no platform, no count of the desk's events.
+    assert.deepEqual(await sim.next(m => m.t === 'enroll.ok'), { t: 'enroll.ok', deviceId: sim.id, kind: 'assistant', tiers: ['read'] })
     assert.equal((await sim.request('work/read', {})).ok, true)
     assert.equal((await sim.request('work/start', {})).error.code, 'tierNotGranted')
     // Never on its table, whatever tiers it is given.
@@ -373,10 +405,18 @@ describe('a browser or an assistant on the link', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(sim.inbox.filter(m => m.t === 'evt').length, 0)
     sim.close()
+    const back = await PhoneSim.create(sim.key)
+    await connect(back, sim.offer!.deskPub, 'account')
+    await back.auth()
+    assert.deepEqual(await back.next(m => m.t === 'auth.ok'), { t: 'auth.ok', kind: 'assistant', tiers: ['read', 'run'] })
+    // Nor is it told by asking what it missed: a device that hears nothing has nothing to resume.
+    await back.send({ t: 'resume', epoch: service.ring.epoch, after: 0 })
+    await until(() => back.closed !== null, 'the connection ends')
+    assert.deepEqual(back.inbox.filter(m => m.t !== 'auth.ok'), [])
     // Ticked on the page itself, and more than it may hold asked for beside it.
     const ticked = await enroll('assistant')
     await allowNext(['run', 'answer', 'screen'])
-    assert.deepEqual(EnrollOk.parse(await ticked.sim.next(m => m.t === 'enroll.ok')).tiers, ['read', 'run'])
+    assert.deepEqual((await ticked.sim.next(m => m.t === 'enroll.ok')).tiers, ['read', 'run'])
     ticked.sim.close()
     // It has no other way in: no code without the account's invite, and no sign-in on this network.
     assert.throws(() => service.createPairingCode(600, undefined, 'assistant'), /invite/)
@@ -484,6 +524,72 @@ describe('a browser or an assistant on the link', () => {
     assert.equal((await allowNext()).kind, 'phone')
     await same.next(m => m.t === 'enroll.ok')
     same.close()
+  })
+
+  test('one key with two requests waiting is let in as whichever kind was allowed first, and as that alone', async () => {
+    await start()
+    for (const first of ['phone', 'assistant'] as const) {
+      const second = first === 'phone' ? 'assistant' : 'phone'
+      const key = (await PhoneSim.create()).key
+      const waiting: Record<string, { sim: PhoneSim; id: string }> = {}
+      for (const kind of ['phone', 'assistant'] as const) {
+        const code = service.createPairingCode(600, kind === 'phone' ? undefined : offerFromAccount, kind)
+        const offer = decodePairingOffer(code.url)
+        const sim = await PhoneSim.create(key)
+        await connect(sim, offer.deskPub, kind === 'phone' ? 'nearby' : 'account')
+        await sim.enroll(offer.enroll, `As ${kind}`, kind)
+        await until(() => service.pending().some(one => one.name === `As ${kind}`), `${kind} waits`)
+        waiting[kind] = { sim, id: service.pending().find(one => one.name === `As ${kind}`)!.id }
+      }
+      assert.equal(service.pending().length, 2, 'neither was paired when it asked, so both ask')
+      assert.ok(service.allow(waiting[first]!.id, ['read', 'run']))
+      assert.ok(service.allow(waiting[second]!.id, ['read', 'run', 'answer']))
+      await waiting[first]!.sim.next(m => m.t === 'enroll.ok')
+      assert.equal((await waiting[second]!.sim.next(m => m.t === 'error')).reason, 'code-rejected')
+      assert.deepEqual(service.devices().map(one => [one.id, one.kind ?? 'phone', one.tiers, one.name]), [[waiting[first]!.sim.id, first, ['read', 'run'], `As ${first}`]])
+      waiting[first]!.sim.close(); waiting[second]!.sim.close()
+      await service.revoke(waiting[first]!.sim.id)
+    }
+  })
+
+  test('one that leaves before it is answered is not left waiting, and cannot be let in', async () => {
+    // Long enough that only its leaving ends the wait.
+    await start(60_000)
+    for (const kind of ['assistant', 'phone'] as const) {
+      const { sim } = await enroll(kind, kind)
+      await until(() => service.pending().length === 1, 'it waits')
+      const [asked] = service.pending()
+      assert.deepEqual(Object.keys(asked!).filter(name => !['id', 'name', 'devicePub', 'deviceId', 'kind', 'requestedAt'].includes(name)), [])
+      sim.close()
+      await until(() => service.pending().length === 0, 'its request goes with it')
+      assert.equal(service.allow(asked!.id, ['read', 'run']), false)
+      assert.deepEqual(service.devices(), [])
+    }
+  })
+
+  test('an answer under way goes to no device that may not have it by then', async () => {
+    await start()
+    const { sim } = await enroll('assistant', 'assistant')
+    await allowNext(['run'])
+    await sim.next(m => m.t === 'enroll.ok')
+    // Start work is taken back while its start runs: what it started is done, and it is told which.
+    during = () => service.setTiers(sim.id, ['read'])
+    assert.deepEqual((await sim.request('work/start', {})).result, { echoed: 'work/start' })
+    // Read is taken back while it reads: it may do nothing then, so it hears neither the answer nor why a call failed.
+    during = () => service.setTiers(sim.id, [])
+    const withheld = await sim.request('work/read', {})
+    assert.deepEqual([withheld.ok, withheld.error.code, 'result' in withheld], [false, 'tierNotGranted', false])
+    await service.setTiers(sim.id, ['read', 'run'])
+    during = async () => { await service.setTiers(sim.id, []); throw new Error('/Users/jane/acme-app was not there') }
+    assert.deepEqual((await sim.request('work/start', {})).error, withheld.error)
+    sim.close()
+    // A phone is held to its own reading the same way.
+    const phoneToo = await enroll('phone')
+    await allowNext()
+    await phoneToo.sim.next(m => m.t === 'enroll.ok')
+    during = () => service.setTiers(phoneToo.sim.id, ['run'])
+    assert.equal((await phoneToo.sim.request('work/read', {})).error.code, 'tierNotGranted')
+    phoneToo.sim.close()
   })
 
   test('a device of a kind this build does not know is not let in, and is not told it is unpaired', async () => {

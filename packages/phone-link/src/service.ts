@@ -111,7 +111,7 @@ export class PhoneLinkService {
   /** When each endpoint signed in, in order, so the latest connection of a phone is the one it is reached on. */
   readonly #signedIn = new Map<PhoneEndpoint, number>()
   #signIns = 0
-  readonly #pending = new Map<string, PendingEnrollment & { settle(tiers: readonly PhoneTier[] | null): void }>()
+  readonly #pending = new Map<string, PendingEnrollment & { readonly endpoint: PhoneEndpoint; settle(tiers: readonly PhoneTier[] | null): void }>()
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
   #refusals: PhoneRefusal[] = []
@@ -174,7 +174,7 @@ export class PhoneLinkService {
   }
 
   devices(): readonly Device[] { return this.registry.list() }
-  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
+  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, endpoint: _endpoint, ...request }) => request) }
   /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
   refusals(): readonly PhoneRefusal[] {
     const now = this.#now()
@@ -423,7 +423,7 @@ export class PhoneLinkService {
       ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
       ...this.#platform(),
-      confirm: enrollment => this.#ask(enrollment),
+      confirm: enrollment => this.#ask(enrollment, endpoint),
       onCodeUsed: () => this.#changed('codes'),
       onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },
       onRefused: ({ reason, name }) => this.recordRefusal(reason, name),
@@ -444,6 +444,8 @@ export class PhoneLinkService {
     if (!this.#endpoints.delete(endpoint)) return
     const signedIn = endpoint.device !== null
     endpoint.dispose()
+    // One that left before it was answered cannot be let in any more: it is not left on the page to be allowed in vain.
+    for (const [id, request] of this.#pending) if (request.endpoint === endpoint) this.#settle(id, null)
     const draining = endpoint.idle()
     this.#draining.add(draining)
     void draining.finally(() => this.#draining.delete(draining)).catch(() => {})
@@ -476,13 +478,13 @@ export class PhoneLinkService {
     } else current.count++
   }
 
-  #ask(enrollment: Enrollment): Promise<readonly PhoneTier[] | null> {
+  #ask(enrollment: Enrollment, endpoint: PhoneEndpoint): Promise<readonly PhoneTier[] | null> {
     const id = randomUUID()
     return new Promise(resolve => {
       const timer = setTimeout(() => this.#settle(id, null), this.options.confirmTimeoutMs ?? 120_000)
       timer.unref()
       this.#pending.set(id, {
-        ...enrollment, id, requestedAt: this.#now(),
+        ...enrollment, id, requestedAt: this.#now(), endpoint,
         settle: tiers => { clearTimeout(timer); resolve(tiers) },
       })
       this.#changed('pending')
