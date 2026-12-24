@@ -100,7 +100,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const steps: PhoneRunStep[] = execution.rounds.slice(-STEPS).map(round => {
     const kind = stepKind(policy, round.role)
     const outcomes = [...new Set(round.cards.flatMap(id => { const word = cardOf.get(id)?.outcome; return word ? [word] : [] }))]
-    const state: PhoneRunStep['state'] = round.state === 'closed' ? 'done' : !running ? 'stopped' : round.state === 'waiting-evidence' ? 'waiting' : 'running'
+    // A step is done when its cards were answered. A Run that stopped closes every round, so one left unanswered
+    // there reads as stopped, never as done.
+    const complete = round.cards.every(id => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome })
+    const state: PhoneRunStep['state'] = round.state === 'closed' && (complete || running) ? 'done' : !running ? 'stopped' : round.state === 'waiting-evidence' ? 'waiting' : 'running'
     const seat = kind === 'agent' && round.seats.length === 1 ? facts.seat(round.seats[0]!) : null
     const outcome = scrub(outcomes.join(', '), 60)
     return { n: round.n, role: scrub(round.role, 60) || 'step', kind, state, ...(outcome ? { outcome } : {}), ...(seat ? { agent: seat.agent } : {}) }
@@ -168,9 +171,13 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const needs = [...facts.asks, ...desk]
 
   const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
-  // A round of agents or a check that never closed left work unanswered: a reviewer that had not spoken, a repair
-  // that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded before.
-  const unsettled = execution.rounds.some(round => round.state !== 'closed' && stepKind(policy, round.role) !== 'person' && stepKind(policy, round.role) !== 'host')
+  // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
+  // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
+  // before. It is read from the cards, which keep their answers: a Run that stops has every round marked closed,
+  // answered or not, so a round's own state says nothing about that.
+  const answered = (id: number): boolean => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome }
+  const unsettled = execution.rounds.some(round => stepKind(policy, round.role) !== 'person' && stepKind(policy, round.role) !== 'host' &&
+    (round.state !== 'closed' || !round.cards.every(answered)))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
   const ready = subject.commit !== null && !unsettled &&

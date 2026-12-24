@@ -256,3 +256,34 @@ test('a Run that stopped with a round unanswered is not ready, whatever was reco
   assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
   assert.deepEqual(repair.steps.at(-1), { n: 4, role: 'writer', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
 })
+
+test('a Run the engine stopped has every round closed, and one with a card unanswered is still not ready', () => {
+  // As the engine leaves a stopped Run: every round is marked closed, answered or not. The cards keep what was answered.
+  const closed = [round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer', 'seat-second', 'seat-third'])]
+  const threeAsked = { ...round(3, 'reviewer', 'closed', ['seat-reviewer', 'seat-second', 'seat-third']), cards: [3, 5, 6] }
+  const stopped = { state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason: 'Stopped from Jane’s phone' } as const
+  // Three reviewers were asked, one approved, and the person stopped the Run: two cards were never answered.
+  for (const [what, left] of [['still held by their seats', 'claimed'], ['abandoned by the stop', 'abandoned'], ['never taken', 'open']] as const) {
+    const run = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]),
+      execution: execution([closed[0]!, closed[1]!, threeAsked], stopped),
+      cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'),
+        { ...card(5, 'reviewer', 'open'), state: left }, { ...card(6, 'reviewer', 'open'), state: left }] })!
+    assert.equal(run.landing, 'not-ready', what)
+    assert.equal(run.state, 'stopped', what)
+    assert.deepEqual(run.steps.map(step => step.state), ['done', 'done', 'stopped'], what)
+  }
+  // A card that was closed with no answer on it is not an answer either.
+  const blank = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]), execution: execution(closed, stopped),
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done')] })!
+  assert.equal(blank.landing, 'not-ready')
+  // Stopped with every card answered, checks passed and the approval of this commit recorded: the three facts hold.
+  const whole = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]), execution: execution(closed, stopped),
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve')] })!
+  assert.deepEqual([whole.landing, whole.state], ['waiting-for-you', 'ready'])
+  // A repair that was asked for and not made, in a Run that then ran out: its writer card has no answer.
+  const repair = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]),
+    execution: execution([...closed.slice(0, 2), round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'writer', 'closed', ['seat-writer'])],
+      { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }),
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'), card(4, 'writer', 'claimed')] })!
+  assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
+})

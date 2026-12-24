@@ -157,6 +157,8 @@ export class PhoneFlowDoor {
   readonly #previews = new Map<string, HeldPreview>()
   /** Starts under way in this process, by device and key: a second call with the key waits for the first one's answer. */
   readonly #starting = new Map<string, Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>>>()
+  /** Stops under way in this process, by device and key, with the Team each is for: a second call with the key waits for the first. */
+  readonly #stopping = new Map<string, { readonly team: string; readonly done: Promise<'stopped' | 'not-running'> }>()
 
   constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports }
 
@@ -376,12 +378,26 @@ export class PhoneFlowDoor {
    * answers it without stopping anything more. A key that started a Run is not a stop's key.
    */
   async stop(device: PhoneCallerDevice, team: string, key: string, stop: () => Promise<'stopped' | 'not-running'>): Promise<{ readonly state: 'stopped' | 'not-running' }> {
-    const used = await this.#ports.starts.record(device.id, key)
-    if (used?.kind === 'stop' && used.team === team) return { state: used.result }
-    if (used || this.#starting.has(this.#slot(device.id, key))) throw new Error('That key was already used for something else. Use a new one to stop this Run.')
-    const result = await stop()
-    const kept = await this.#ports.starts.stopped(device.id, key, team, result).catch(() => null)
-    return { state: kept?.kind === 'stop' ? kept.result : result }
+    const slot = this.#slot(device.id, key)
+    const elsewhere = new Error('That key was already used for something else. Use a new one to stop this Run.')
+    // The key is taken before anything is awaited, so a call that arrives while the first is still reading or
+    // stopping waits for that one's answer instead of stopping again, or stopping another Team under the same key.
+    const under = this.#stopping.get(slot)
+    if (under) {
+      if (under.team !== team) throw elsewhere
+      return { state: await under.done }
+    }
+    if (this.#starting.has(slot)) throw elsewhere
+    const done = (async () => {
+      const used = await this.#ports.starts.record(device.id, key)
+      if (used?.kind === 'stop' && used.team === team) return used.result
+      if (used || this.#starting.has(slot)) throw elsewhere
+      const result = await stop()
+      const kept = await this.#ports.starts.stopped(device.id, key, team, result).catch(() => null)
+      return kept?.kind === 'stop' ? kept.result : result
+    })()
+    this.#stopping.set(slot, { team, done })
+    try { return { state: await done } } finally { this.#stopping.delete(slot) }
   }
 
   /** What became of a key this device sent. Another device's key reads as unknown. */

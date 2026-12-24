@@ -264,6 +264,11 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
   const read = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([read.state, read.reason], ['stopped', 'Stopped from Jane’s phone'])
+  // The engine marks every round of a stopped Run closed, answered or not. The writer's card was never answered,
+  // so the step reads as stopped and nothing reads as ready.
+  assert.ok(run.rounds.length > 0 && run.rounds.every(round => round.state === 'closed'), JSON.stringify(run.rounds))
+  assert.deepEqual(read.steps.map(step => [step.role, step.state]), [['fixer', 'stopped']])
+  assert.equal(read.landing, 'not-ready')
   // A start's key is not a stop's, and the window (no paired phone named) does not stop through the phone's door.
   await assert.rejects(host.call('workspace/team/stop', { id: started.id, key: KEY, ...PHONE }), /already used/)
   await assert.rejects(host.call('workspace/team/stop', { id: started.id, key: `${stopKey}-3` }), /paired phone/)

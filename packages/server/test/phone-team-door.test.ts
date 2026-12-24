@@ -85,6 +85,8 @@ const door = async (home?: string) => {
     /** The Team a phone reads: its Run as the desk recorded it, and what stopping it was asked with. */
     team: null as PhoneTeamRunSource | null,
     stops: [] as [string, string][],
+    /** Held by a test to keep a stop in flight. */
+    stopGate: null as Promise<void> | null,
     pending: [] as Approval[],
     responded: [] as unknown[],
   }
@@ -147,6 +149,7 @@ const door = async (home?: string) => {
     teamRun: async team => team === TEAM ? state.team : null,
     stopTeamRun: async (run, reason) => {
       state.stops.push([run, reason])
+      await state.stopGate
       const held = state.team!
       state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
     },
@@ -771,6 +774,37 @@ test('a start that fails with its Run journaled and no Team yet is still startin
     const gone = (await phone.request('workspace/team/receipt', { key: key(2) })).result
     assert.deepEqual([gone.state, gone.code], ['failed', 'failed'])
     assert.equal((await phone.request('workspace/team/start', go(2))).result.code, 'failed', 'settled now, and the same from every later call')
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a stop sent again while the first is still stopping stops once, and its key cannot stop another Team meanwhile', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    const phone = await d.pair(['read', 'run'])
+    let open!: () => void
+    d.state.stopGate = new Promise<void>(resolve => { open = resolve })
+    const stopKey = key(9)
+    // The phone hears nothing and sends the stop again; and, with the same key, a stop for another Team.
+    const first = phone.request('workspace/team/stop', { id: TEAM, key: stopKey })
+    for (let i = 0; i < 200 && d.state.stops.length === 0; i++) await new Promise(r => setTimeout(r, 5))
+    const second = phone.request('workspace/team/stop', { id: TEAM, key: stopKey })
+    const other = await phone.request('workspace/team/stop', { id: 'goal-other', key: stopKey })
+    assert.equal(other.ok, false, 'the key is taken for the Team it was first sent with')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(d.state.stops.length, 1, 'the second call waits; it does not stop again')
+    open()
+    assert.deepEqual((await first).result, { state: 'stopped' })
+    assert.deepEqual((await second).result, { state: 'stopped' }, 'and is told what the first was told')
+    assert.equal(d.state.stops.length, 1)
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: stopKey })).result, { state: 'stopped' }, 'as is every later call')
+    // Two stops sent together under one key, before either has read anything, are one stop too.
+    d.state.team = teamRun()
+    d.state.stopGate = null
+    const together = await Promise.all([1, 2, 3].map(() => phone.request('workspace/team/stop', { id: TEAM, key: key(10) })))
+    assert.deepEqual(together.map(answer => answer.result), [{ state: 'stopped' }, { state: 'stopped' }, { state: 'stopped' }])
+    assert.equal(d.state.stops.length, 2, 'one more stop, not three')
     phone.close()
   } finally { await d.done() }
 })
