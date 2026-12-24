@@ -282,6 +282,16 @@ The Team's item in the snapshot carries the same derivation in a light form
 (`team.run`: the Run ID, the state, how many things wait), for the most
 recently changed Teams, so the list never says more than the page.
 
+The page is answered from what is true when it is asked: the commit the
+change is on is read from the checkout at that moment. The desk tells a phone
+that the work changed when something it records changes (a card, a seat's
+turn, a check, a review, a consent). A commit somebody makes by hand in a
+checkout is none of these, and the desk does not watch checkouts, so an open
+page reads its Run again while it is on screen. When a page read finds a
+state other than the one the list's row was last sent with, the desk builds
+the list again and sends it, so the two do not disagree for longer than it
+takes the page to ask.
+
 ## At the desk
 
 The run panel's origin row and the runs list say when a Run was started from a
