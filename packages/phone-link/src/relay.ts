@@ -148,7 +148,14 @@ export class RelayLink {
   /** The open socket and everything that belongs to it; a late event from an older socket finds it gone. */
   #live: Live | null = null
   #timer: ReturnType<typeof setTimeout> | null = null
+  /** Failed tries in a row, of either kind: what shows the desk as unreachable, and how far the short wait has climbed. */
   #failures = 0
+  /**
+   * Of those, the ones where the desk was heard and held off. Only these raise the long wait. A try that failed
+   * because the relay was away says nothing about a relay that turns the desk away, so an outage, however long, leaves
+   * the first drop after it waiting about a second, while a desk on a bad line still climbs from there.
+   */
+  #held = 0
   #refusals = 0
   #generation = 0
   /** Phones said to be revoked lately, and when: the relay may tell one revocation twice. */
@@ -164,6 +171,7 @@ export class RelayLink {
     if (this.#running) return
     this.#running = true
     this.#failures = 0
+    this.#held = 0
     this.#refusals = 0
     this.#set('connecting')
     this.#attempt(++this.#generation)
@@ -244,7 +252,7 @@ export class RelayLink {
       // A socket that stayed up a while starts the backoff over; one that drops right after `ready` keeps climbing it.
       const lasted = live.readyAt === null ? null : Date.now() - live.readyAt
       const stable = lasted !== null && lasted >= (this.#options.stableMs ?? STABLE_MS)
-      if (stable) this.#failures = 0
+      if (stable) { this.#failures = 0; this.#held = 0 }
       // Heard and held off: answered no at the door, or let go for what the desk itself sent, which it would only send
       // again. And a socket that was let in and did not last: that one keeps climbing, as it always did, so a desk on
       // a bad line does not show as here and away every few seconds to everyone watching. Anything else is a relay
@@ -305,10 +313,11 @@ export class RelayLink {
   #retry(generation: number, wait: RelayWait = 'away', atLeastMs = 0): void {
     if (!this.#current(generation)) return
     this.#failures++
+    if (wait === 'held') this.#held++
     this.#set(this.#failures > QUIET_FAILURES ? 'unreachable' : 'connecting')
-    const ceiling = relayRetryCeilingMs(this.#failures, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
+    const ceiling = relayRetryCeilingMs(wait === 'held' ? this.#held : this.#failures, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
     const delay = Math.max(Math.min(atLeastMs, HELD_WAIT_MS), Math.floor((this.#options.random ?? Math.random)() * ceiling))
-    this.#options.log?.('relay tries again', { wait, failures: this.#failures, ms: delay })
+    this.#options.log?.('relay tries again', { wait, failures: this.#failures, held: this.#held, ms: delay })
     this.#clearTimer()
     this.#timer = setTimeout(() => { this.#timer = null; this.#attempt(generation) }, delay)
     this.#timer.unref()

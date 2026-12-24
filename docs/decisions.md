@@ -10816,6 +10816,15 @@ can see.
   within half a minute is a desk on a bad line. Each round has the relay tell
   every waiting phone that the computer is here and then away, so at a short
   ceiling the computer would flicker for everyone watching.
+- **The long wait counts only what was held off.** One count of failures for
+  both waits meant an outage raised the long ceiling too: after a minute away,
+  the first drop of a link that had just returned waited up to five minutes
+  (measured: 68 of 80 returns over 30 seconds). A try that failed because the
+  relay was away says nothing about a relay that turns the desk away. So the
+  long ceiling doubles with held-off tries alone, from one second; a desk on
+  a bad line still climbs it, and one drop after an outage does not start at
+  the top. The short wait and what the desk shows as unreachable still count
+  every failed try.
 - **A wait that is asked for is obeyed.** The relay itself never sends
   `Retry-After`; the network in front of it can. It is obeyed up to five
   minutes, over a random wait that would have been shorter. The account

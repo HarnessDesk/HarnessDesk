@@ -1302,7 +1302,10 @@ The ceiling goes on to five minutes where coming back sooner would change
 nothing or would cost others: the desk was heard and turned away (a 4xx, a
 close for what it sent, the retry after a refused token), the account could
 not give it credentials, or its socket was let in and dropped before it had
-lasted half a minute. A wait the answer itself asks for (`Retry-After`) is
+lasted half a minute. That long ceiling climbs only with the tries that were
+held off this way; the tries that failed while the relay was away do not count
+towards it, so the first drop after an outage, however long, waits about a
+second. A wait the answer itself asks for (`Retry-After`) is
 obeyed, and an account that says it has had too many tries is left for its
 minute. A socket that never says `ready` is dropped and tried again, and an
 account that names no relay token leaves the link off (`RelayUnavailableError`).

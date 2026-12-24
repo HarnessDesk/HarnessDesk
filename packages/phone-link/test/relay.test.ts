@@ -406,6 +406,45 @@ describe('the relay link', () => {
     await until(() => link!.state === 'connected', 'connected again')
   })
 
+  test('a link that drops right after an outage waits by how often it was held off, not by how long the relay was away', async () => {
+    const { seen, log } = waits()
+    // The relay is away for a dozen tries: a minute's outage at the short wait.
+    relay.down = true
+    startLink({ log, random: () => 0, stableMs: 60_000, maxBackoffMs: 5 })
+    await until(() => seen.length >= 12, 'twelve tries while the relay is away')
+    assert.ok(seen.every(one => one.wait === 'away'))
+    // It comes back and lets the desk in, and the socket drops before it has lasted. Three times over.
+    relay.down = false
+    const drops: { wait: string; failures: number; held: number }[] = []
+    for (let n = 0; n < 3; n++) {
+      await until(() => link!.state === 'connected', 'connected')
+      const before = seen.length
+      relay.desk!.terminate()
+      await until(() => seen.length > before, 'the drop')
+      drops.push(seen[before]! as never)
+    }
+    assert.deepEqual(drops.map(one => one.wait), ['held', 'held', 'held'])
+    // Only being held off raises the long wait. The first drop is the first such failure, whatever went before it.
+    assert.deepEqual(drops.map(one => one.held), [1, 2, 3])
+    assert.deepEqual(drops.map(one => relayRetryCeilingMs(one.held, 'held')), [1000, 2000, 4000], 'a second, then two, then four: a bad line still climbs')
+    // The tries while it was away are still counted for what the desk shows, and for the short wait.
+    assert.ok(drops[0]!.failures > 12)
+  })
+
+  test('one early drop after a long outage waits about a second', async () => {
+    const { seen, log } = waits()
+    relay.down = true
+    let top = false
+    startLink({ log, random: () => top ? 1 - 1e-9 : 0, stableMs: 60_000, maxBackoffMs: 5 })
+    await until(() => seen.length >= 12, 'twelve tries while the relay is away')
+    relay.down = false
+    await until(() => link!.state === 'connected', 'connected')
+    top = true
+    relay.desk!.terminate()
+    await until(() => seen.length > 12 && seen.at(-1)!.wait === 'held', 'the drop')
+    assert.ok(seen.at(-1)!.ms <= 1000, `the whole of its ceiling is a second, and it waited ${seen.at(-1)!.ms} ms`)
+  })
+
   test('a wait the answer asks for is obeyed, up to the longest wait the desk has', async () => {
     // What the network in front of a relay may say while it is being changed. Read as seconds or as a date.
     assert.deepEqual([retryAfterMs('7', 0), retryAfterMs(' 120 ', 0), retryAfterMs('Thu, 01 Jan 1970 00:00:30 GMT', 10_000), retryAfterMs(['3'], 0)], [7000, 120_000, 20_000, 3000])
