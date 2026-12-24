@@ -46,7 +46,7 @@ test('a restarted desk points plugins at the project it was left on, before anyt
   const second = await run(state)
   try {
     await settled(second.scopes, 5_000)
-    assert.deepEqual(second.scopes, [{ root: project, branch: null, admitted: [project, project] }])
+    assert.deepEqual(second.scopes, [{ root: project, branch: null, real: project, admitted: [project, project] }])
   } finally { await second.stop() }
 })
 
