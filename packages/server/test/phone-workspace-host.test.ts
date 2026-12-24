@@ -1142,3 +1142,101 @@ test('the phone opens a change an agent made with a script, read from the sessio
   git('init', '-q'); await writeFile(join(repo, 'private.txt'), 'other\n')
   await assert.rejects(host.call('workspace/session/changes', { id }), error => !String(error).includes('private.txt'))
 })
+
+// ------------------------------------------------------------------ a phone's later actions, on a real host (docs/phone-actions.md)
+
+/** What the link adds to a call from a paired phone: the device it proved. */
+const PHONE_CALLER = { phone: 'phone-1', device: { id: 'phone:phone-1', label: 'Jane’s phone' } }
+const actKey = (n: number): string => `0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e0${String(n).padStart(2, '0')}`
+const steerTexts = (live: { readonly steers: readonly { readonly input: readonly { type: string; text?: string }[]; readonly relayed: boolean }[] }) =>
+  live.steers.map(one => [one.input[0]?.type === 'text' ? one.input[0].text : '', one.relayed])
+
+test('a phone’s added words join the running turn through the real host, once per key, and start no turn when none is running', async t => {
+  const { host, runtime } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  const live = runtime.sessions.get(id)!
+  const messages: string[] = []
+  runtime.onSend = (_live, text) => { messages.push(text) }
+  const steer = (n: number, text: string) => phoneCall(host, 'workspace/session/steer', { id: created.id, text, key: actKey(n), ...PHONE_CALLER })
+  assert.deepEqual(await steer(1, 'Not that file'), { state: 'added' })
+  assert.deepEqual(await steer(1, 'Not that file'), { state: 'added' }, 'the same key again answers the same')
+  assert.deepEqual(steerTexts(live), [['Not that file', false]], 'the person’s own words, once, and not marked as relayed')
+  assert.equal(host.registry.get(runtime.info.id, id)!.running.size, 1, 'the turn goes on')
+  // The turn ends. Words added now join nothing, and start nothing: the phone keeps them.
+  live.finish('Done')
+  await until(() => host.registry.get(runtime.info.id, id)!.running.size === 0, 5_000, 'the turn to end')
+  const idle = await steer(2, 'One more thing')
+  assert.equal(idle.code, 'notRunning')
+  assert.deepEqual([messages, live.steers.length], [[], 1], 'no turn was started and nothing was added')
+  // The refusal did nothing, so its key is free: a later turn takes those words under it.
+  assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text: 'Next' }), {})
+  await until(() => host.registry.get(runtime.info.id, id)!.running.size === 1, 5_000, 'the next turn to start')
+  assert.deepEqual(await steer(2, 'One more thing'), { state: 'added' })
+  assert.deepEqual(steerTexts(live).map(([text]) => text), ['Not that file', 'One more thing'])
+  // A Team seat's turn and an archived conversation are the desk's, and a caller the link did not prove is no phone.
+  for (const target of ['seat', 'shelved']) await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: `${runtime.info.id}:${target}`, text: 'x', key: actKey(3), ...PHONE_CALLER }), /not a session this desk can show|archived/)
+  await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: created.id, text: 'x', key: actKey(4) }), /Only a paired phone/)
+})
+
+test('a phone’s “send now” joins the turn where the agent takes words, and never stops a turn where it cannot', async t => {
+  const { host, runtime } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const id = sessionId(created.id.split(':').slice(1).join(':'))
+  const live = runtime.sessions.get(id)!
+  for (const text of ['Then run the tests', 'Then tidy up']) assert.deepEqual(await host.call('workspace/session/send', { id: created.id, text }), { queued: true })
+  const [, second] = (await host.call('workspace/thread/read', { id: created.id })).queue!.replies
+  assert.deepEqual(await phoneCall(host, 'workspace/session/queue', { id: created.id, action: 'now', reply: second!.id }), {})
+  assert.deepEqual(steerTexts(live), [['Then tidy up', false]], 'that one reply, into the turn that is running')
+  const record = host.registry.get(runtime.info.id, id)!
+  await until(() => !record.queue.messages.some(message => message.state === 'sending'), 5_000, 'the reply to be handed over')
+  assert.deepEqual([record.running.size, waitingTexts(record)], [1, ['Then run the tests']], 'the turn goes on, and the other reply still waits')
+  // Already gone: no error, and nothing more is sent.
+  assert.deepEqual(await phoneCall(host, 'workspace/session/queue', { id: created.id, action: 'now', reply: second!.id }), {})
+  assert.equal(live.steers.length, 1)
+
+  // An agent that takes no words while it works. The window's "send now" would stop its turn; a phone's leaves it.
+  const waits = await waitingDesk(t)
+  const other = await waits.host.call('workspace/session/start', { text: 'First' })
+  const otherId = sessionId(other.id.split(':').slice(1).join(':'))
+  assert.deepEqual(await waits.host.call('workspace/session/send', { id: other.id, text: 'Then run the tests' }), { queued: true })
+  const [reply] = (await waits.host.call('workspace/thread/read', { id: other.id })).queue!.replies
+  const refused = await phoneCall(waits.host, 'workspace/session/queue', { id: other.id, action: 'now', reply: reply!.id })
+  assert.equal(refused.code, 'cannotSteer')
+  const held = waits.host.registry.get(waits.runtime.info.id, otherId)!
+  assert.deepEqual([held.running.size, waitingTexts(held)], [1, ['Then run the tests']], 'the turn was not stopped and the reply still waits')
+  // Words added to that agent's turn are refused the same way, with nothing sent.
+  const added = await phoneCall(waits.host, 'workspace/session/steer', { id: other.id, text: 'Not that file', key: actKey(5), ...PHONE_CALLER })
+  assert.equal(added.code, 'cannotSteer')
+  assert.equal(waits.runtime.sessions.get(otherId)!.steers.length, 0)
+})
+
+test('a phone lists and stops a session’s background tasks, and marks a session unread, through the desk’s own calls', async t => {
+  const { host, runtime, root } = await desk(t)
+  const created = await host.call('workspace/session/start', { text: 'First' })
+  const session = created.id.split(':').slice(1).join(':')
+  runtime.tasks.put(session, [
+    { id: 'bash_1', label: 'Dev server', kind: 'command', state: 'running', command: `cd ${root}/acme-api && pnpm dev`, startedAt: 5, output: 'listening', stoppable: true },
+    { id: 'bash_0', label: 'Unit tests', kind: 'command', state: 'completed', command: 'pnpm test', startedAt: 1, endedAt: 2, stoppable: false },
+  ])
+  const listed = await phoneCall(host, 'workspace/session/tasks', { id: created.id })
+  assert.deepEqual(listed.tasks.map((task: any) => [task.id, task.state, task.canStop]), [['bash_1', 'running', true], ['bash_0', 'completed', false]])
+  assert.ok(!JSON.stringify(listed).includes(root) && !JSON.stringify(listed).includes('listening'), 'no path of the desk and no output')
+  // A token that is not that task's stops nothing; the task's own stops it, once.
+  assert.equal((await phoneCall(host, 'workspace/session/task/stop', { id: created.id, task: 'bash_1', token: 't-0000000000000000' })).code, 'taskChanged')
+  assert.equal((await runtime.tasks.list(sessionId(session))).find(task => task.id === 'bash_1')!.state, 'running')
+  assert.deepEqual(await phoneCall(host, 'workspace/session/task/stop', { id: created.id, task: 'bash_1', token: listed.tasks[0].token }), { state: 'stopped' })
+  assert.equal((await runtime.tasks.list(sessionId(session))).find(task => task.id === 'bash_1')!.state, 'stopped')
+  assert.deepEqual(await phoneCall(host, 'workspace/session/task/stop', { id: created.id, task: 'bash_1', token: listed.tasks[0].token }), { state: 'gone' })
+  await assert.rejects(phoneCall(host, 'workspace/session/tasks', { id: `${runtime.info.id}:seat` }), /not a session this desk can show/)
+
+  // Unread is the opposite of opened, on the same list the desk shows.
+  const id = `${runtime.info.id}:free`
+  runtime.minted.set('free', join(root, 'acme-api'))
+  const unread = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.find((item: any) => item.id === id).unread
+  await phoneCall(host, 'workspace/session/opened', { id })
+  assert.equal(await unread(), false)
+  assert.equal(await phoneCall(host, 'workspace/session/unread', { id }), null)
+  assert.equal(await unread(), true)
+  await assert.rejects(phoneCall(host, 'workspace/session/unread', { id: `${runtime.info.id}:removed` }), /not a session this desk can show/)
+})
