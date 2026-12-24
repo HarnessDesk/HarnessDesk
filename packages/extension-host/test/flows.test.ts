@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { Interface } from 'node:readline'
 import { after, test } from 'node:test'
 
+import { EXTENSION_PROTOCOL_VERSION } from '@harnessdesk/extension-protocol'
+
 import { PluginHostProcess } from '../src/supervisor.js'
 import { Hosts } from './hosts.js'
 
@@ -14,7 +16,7 @@ test('an extension peer predating command registration binding cannot negotiate 
   const input = JSON.stringify({ id: 1, method: 'host/hello', params: { protocolVersion: 35 } }) + '\n'
   const out = execFileSync(process.execPath, [fileURLToPath(new URL('../src/child.js', import.meta.url))], { input, encoding: 'utf8' })
   const hello = out.trim().split('\n').map(line => JSON.parse(line)).find(message => message.id === 1)
-  assert.match(hello?.error?.message ?? '', /extension protocol 36, not 35/)
+  assert.match(hello?.error?.message ?? '', new RegExp(`extension protocol ${EXTENSION_PROTOCOL_VERSION}, not 35`))
 })
 
 for (const mismatch of ['refusal', 'version'] as const) test(`the parent retires a child after a hello ${mismatch} and negotiates again`, async t => {
@@ -26,7 +28,7 @@ for (const mismatch of ['refusal', 'version'] as const) test(`the parent retires
   t.mock.method(Interface.prototype, 'emit', function (this: Interface, event: string, ...args: unknown[]) {
     if (event === 'line' && typeof args[0] === 'string' && args[0].startsWith('{')) {
       const frame = JSON.parse(args[0])
-      if (frame.result?.protocolVersion === 36 && firstPid === undefined) {
+      if (frame.result?.protocolVersion === EXTENSION_PROTOCOL_VERSION && firstPid === undefined) {
         firstPid = frame.result.pid
         args[0] = JSON.stringify(mismatch === 'version' ? { ...frame, result: { ...frame.result, protocolVersion: 35 } }
           : { id: frame.id, error: { message: 'Unsupported extension protocol.' } })

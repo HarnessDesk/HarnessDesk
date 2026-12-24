@@ -13,7 +13,7 @@ export const FlowStepSurface = ({ state, selected, children, duration, runs, onC
 }) => (
   <>
     {(state === 'working' || state === 'waiting') && <span data-slot="flow-ring" data-state={state} aria-hidden="true"
-      className={`absolute inset-0 before:absolute before:-inset-1 before:rounded-lg ${styles.ring} ${state === 'waiting' ? 'before:ring-2 before:ring-(--hd-warning)/20' : 'before:ring-2 before:ring-(--hd-accent)/20'}`} />}
+      className={`absolute inset-0 before:absolute before:-inset-1 before:rounded-[calc(var(--hd-plate-radius)+var(--hd-space-1))] ${styles.ring} ${state === 'waiting' ? 'before:ring-2 before:ring-(--hd-warning)/20' : 'before:ring-2 before:ring-(--hd-accent)/20'}`} />}
     <Card variant="raised" spacing="compact" onClick={onClick}
       className={`absolute inset-0 flex flex-col gap-3 p-4 ${onClick ? 'cursor-pointer' : ''} ${selected ? 'outline-2 outline-offset-2 outline-(--hd-border-strong)' : ''} ${
         state === 'future' ? 'border-dashed' : state === 'working' ? 'border-(--hd-accent)' : state === 'waiting' ? 'border-(--hd-warning)' : state === 'done' ? 'border-(--hd-accent)/40' : ''}`}>

@@ -601,7 +601,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
           {plugin.identity.source.kind !== 'builtin' && <MenuItem label="Uninstall…" icon={<TrashIcon size={16} />} danger
             onSelect={() => { setUninstalling(true); close() }} />}
         </>} />
-      <PageOptions title={plugin.identity.name}><Toolbar><Button variant="ghost" size="sm" onClick={onBack}>Back to Plugins</Button>{pluginGlyph(plugin, 16)}</Toolbar></PageOptions>
+      <PageOptions title={plugin.identity.name}><Toolbar><Button variant="ghost" onClick={onBack}>Back to Plugins</Button>{pluginGlyph(plugin, 16)}</Toolbar></PageOptions>
       {plugin.identity.description && <PageExplanation>{plugin.identity.description}</PageExplanation>}
       {updating && <InstallPlugin source={updating} onClose={() => setUpdating(null)} />}
       {uninstalling && <UninstallPlugin pluginId={plugin.identity.id} name={plugin.identity.name}
@@ -684,7 +684,7 @@ const PluginPage = ({ plugin, onBack }: { plugin: PluginInstance; onBack: () => 
 
       {plugin.configSchema && (
         <Section level="heading" title="Configuration">
-          <Card radius="lg">
+          <Card>
             <CardContent>
               <SchemaForm
                 schema={plugin.configSchema}

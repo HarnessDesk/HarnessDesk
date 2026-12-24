@@ -34,7 +34,9 @@ const footerMetrics = async (dialog: Locator) => dialog.locator('[data-slot="dia
   }).sort((a, b) => a.x - b.x)
   const actionsBox = actions?.getBoundingClientRect()
   const surfaceBox = surface.getBoundingClientRect()
-  return { rightInset: actionsBox ? surfaceBox.right - actionsBox.right : null, buttons }
+  // The dialog draws its own border, so its inset starts inside that.
+  const border = parseFloat(getComputedStyle(surface).borderRightWidth)
+  return { rightInset: actionsBox ? surfaceBox.right - border - actionsBox.right : null, buttons }
 })
 
 const DIALOG_WIDTHS = [460, 520, 560, 620, 860]
@@ -47,7 +49,7 @@ const inspectActionFooter = async (dialog: Locator): Promise<number> => {
   expect(onNamedScale, `dialog width ${width}px is on the named size scale or its viewport cap`).toBe(true)
   const footer = await footerMetrics(dialog)
   expect(footer.buttons.length).toBeGreaterThan(0)
-  expect(footer.rightInset).toBeCloseTo(24, 0)
+  expect(footer.rightInset).toBeCloseTo(20, 0)
   expect(new Set(footer.buttons.map(button => button.height)).size).toBe(1)
   const primary = footer.buttons.filter(button => button.filled).at(-1)
   if (primary) {

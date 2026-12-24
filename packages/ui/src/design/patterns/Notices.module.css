@@ -50,7 +50,6 @@
 
 .dismiss {
   flex: none;
-  color: var(--hd-muted-foreground);
 }
 
 .pager {
@@ -97,7 +96,7 @@
   /* Inset from the column's edges: it sits in the sidebar, not across it. */
   margin: 0 var(--hd-space-2) var(--hd-space-2);
   padding: var(--hd-space-3);
-  border-radius: var(--hd-radius-xl);
+  border-radius: var(--hd-notice-radius);
   background: var(--hd-card);
   box-shadow:
     inset 0 0 0 var(--hd-space-px) var(--hd-border),
@@ -191,7 +190,7 @@
 .tail[data-slot='composer-tail'][data-variant='default'] > * {
   min-height: var(--hd-control-h);
   padding: var(--hd-inset-row);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-notice-radius); /* desk: 10px → 16px, the corner every notice has */
   background: var(--hd-muted);
   color: var(--hd-secondary-foreground);
   font-size: var(--hd-text-sm);
@@ -235,7 +234,7 @@
    a pane: shaped like the notices beside it. */
 .composerStack .strip {
   border-bottom: 0;
-  border-radius: var(--hd-radius-xl);
+  border-radius: var(--hd-notice-radius);
   padding-left: var(--hd-space-2);
 }
 
@@ -261,7 +260,7 @@
   min-height: var(--hd-space-10);
   /* The send coin ends its corner now, so the dismiss shares the toolbar's own inset. */
   padding: var(--hd-space-1-5) var(--hd-space-2); /* desk: right inset 10 → 8, Send sits at its corner's trailing edge */
-  border-radius: var(--hd-radius-xl);
+  border-radius: var(--hd-notice-radius);
   background: var(--hd-muted);
   font-size: var(--hd-text-sm);
   line-height: var(--hd-line-sm);
@@ -358,7 +357,7 @@
 /* A notice inside a page uses that page's opaque surface and scrolls with it. */
 .strip[data-placement='page'] {
   border: var(--hd-space-px) solid var(--hd-border);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-notice-radius); /* desk: 10px → 16px, the corner every notice has */
   background: linear-gradient(var(--hd-muted), var(--hd-muted)), var(--hd-background);
   overflow-anchor: none;
 }

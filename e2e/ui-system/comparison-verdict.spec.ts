@@ -41,7 +41,7 @@ for (const theme of ['light', 'dark'] as const) {
     const send = dock.getByRole('button', {name:'Send',exact:true})
     expect((await send.boundingBox())!.y+(await send.boundingBox())!.height).toBeLessThanOrEqual((await grid.boundingBox())!.y+(await grid.boundingBox())!.height)
   })
-  test(`a browser tile ends above the floating decision and composer in ${theme}`, async ({ page }) => {
+  test(`a browser tile reaches the bottom under the floating decision and composer in ${theme}`, async ({ page }) => {
     await page.goto('/preview.html?comparison-verdict=combined')
     await page.getByRole('combobox',{name:'theme',exact:true}).selectOption(theme)
     const frame=page.locator('[data-frame-id="comparison-combined"]')
@@ -54,10 +54,14 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(tiles.nth(1).locator(':scope > header')).toContainText('Not kept')
       await expect(tiles.nth(0).locator('[data-slot="tool-pane-header"]')).toHaveCount(0)
       await expect(tiles.nth(0).locator('[data-variant="address-slim"]')).toBeVisible()
+      await expect.poll(() => tiles.nth(0).evaluate(tile => {
+        const browser = tile.querySelector('iframe')!.closest('[data-slot="tool-pane"]')!
+        return Math.abs(browser.getBoundingClientRect().bottom - tile.getBoundingClientRect().bottom)
+      })).toBeLessThanOrEqual(1)
       await expect.poll(() => frame.evaluate(node =>
         node.querySelector('[data-mode="browser"]')!.getBoundingClientRect().bottom
           - node.querySelector('[data-shared-composer]')!.getBoundingClientRect().top,
-      )).toBeLessThanOrEqual(1)
+      )).toBeGreaterThan(1)
       await frame.scrollIntoViewIfNeeded()
       expect(await frame.evaluate(node => {
         const dock = node.querySelector('[data-shared-composer]')!

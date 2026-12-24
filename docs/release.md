@@ -102,8 +102,14 @@ reappears once the next commit actually lands after this release.
 ## 2. Bump the versions
 
 ```
-node script/release.mjs bump <version>
+node script/release.mjs next              # print it, change nothing
+node script/release.mjs bump              # the next beta: 0.8.0-beta.1 -> 0.8.0-beta.2
+node script/release.mjs bump stable       # finish the beta: 0.8.0-beta.2 -> 0.8.0
+node script/release.mjs bump <version>    # or name it: patch, minor, major, 0.9.0-beta.1
 ```
+
+The number is counted from the published `v*` tags. A version that is already
+published, or that installs could not move forward to, is refused.
 
 Run this on `development` before opening the release PR. It bumps exactly two
 `package.json` files — the root and
@@ -287,7 +293,10 @@ says, before the iOS helper checks below. The app's `app.asar` may hold only
 `electron`, `node_modules` and `package.json`: anything else means
 electron-builder packed the folder rather than the app, which is how the first
 0.8.0-beta.1 build grew by 250 MB. Compare the download sizes with the last
-release's too.
+release's too. Every file in the app must be readable by everyone, because an
+update leaves the app to root; `packages/desktop/script/after-pack.mjs` sees to
+that before signing, and the packaged smoke checks it as well. The ZIPs are
+checked the same way, because the ZIP is what an update installs.
 
 `verify-artifacts` proves the artifacts are signed and notarized, not that the
 app runs: 0.7.1 passed every one of those checks. `smoke-artifacts` is the
@@ -389,7 +398,7 @@ apps update from.
 
 ### A beta
 
-A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump 0.8.0-beta.1`)
+A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump`)
 and goes through every step above, with the same gates. Only the last command
 differs: publish it as a prerelease, and leave the latest release where it is.
 

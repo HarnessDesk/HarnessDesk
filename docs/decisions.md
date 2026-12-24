@@ -1020,6 +1020,21 @@ Conditional docks use a callback ref held in state: detaching releases the old
 observer and clears the root clearance variable; mounting a replacement measures
 and observes its border box.
 
+## The shared composer floats over the pages too
+
+In Split, a browser tile once ended above the message box, so a control fixed to
+a page's bottom edge was never covered. The price was a blank strip across the
+window under every pair of pages, the message box alone in the middle of it, and
+pages that changed size whenever a line appeared over the box.
+
+Pages now run to the bottom of their tiles and the box floats over them, as it
+does over a conversation. Beside its cards the page takes the pointer. What a
+card covers is one step away: **Expand tile** shows the whole page and no shared
+box.
+
+**The rule:** nothing in a tile ends early to make room for the composer. Text
+that must stay readable reserves the dock's height inside itself.
+
 ## Round is someone, square is a thing
 
 Faces are round and filled by default: an agent, a runtime, a Team's member, a
@@ -10736,3 +10751,128 @@ of turn would put on the queue.
   it, with the reason first in the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
+
+## Browser shards are named by topic, and our own machines add to them — 2026-12-23
+
+This amends "A self-hosted runner takes work only while it is shown to be up"
+and the twelve-shard deal above. The deal put the longest spec on the lightest
+shard, so a shard held a bit of everything and its name could only be a number:
+a failure in "shard 10/12" said nothing about where to look. Its timing table
+had also aged, and one shard took 29 minutes while another took 15.
+
+Specs now have a topic, read from the file name, and the suite is cut into
+neighbouring topics of even length. A job is named for what it runs, such as
+"Browser tests: Teams, Lead". The names carry no number; when one topic fills
+several shards, each adds the name of its longest spec.
+
+Our own Linux machines take browser shards instead of typecheck and gates. The
+browser shards are what a run waits for, and those two gain nothing by moving.
+Each machine that is on and idle takes one shard. A pull request that runs the
+whole suite is cut into one more shard for each, on top of the twelve hosted
+ones, so it finishes sooner without taking more of the account's twenty hosted
+slots. A selection that needs fewer shards than that, and a recording run, keep their
+count and leave hosted slots free instead.
+The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
+default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
+browser shard starts later in a run and takes longer than the old two jobs did.
+
+*Amended 2026-12-24:* the first idle machine starts the hosted Mac VM instead of
+taking a shard. That job only asks for the VM and follows its log, yet it once
+waited 25 minutes in the hosted queue for tests that took under six. With no
+machine idle it stays on a hosted one.
+
+- **Rejected:** a hand-written list of specs per job. It goes out of balance
+  with the next spec and lets a new one go unrun; a spec no topic claims runs
+  under "Other screens".
+- **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
+  then wait for each other, and the split would cost more than it saves.
+
+## The relay says since when a desk has been away — 2026-12-23
+
+A phone or a page asked about a computer that was off could say only "offline".
+Nothing recorded when the desk had last been there, so no surface could say
+"last connected at 11:42", and an assistant asked to start work could not tell a
+computer asleep for a minute from one gone for a week.
+
+The relay room is the only thing that sees a desk connect and leave, so it keeps
+two times in its own storage: when its desk last connected, and when it last saw
+that connection end. `away` carries the second as `since` (`RelayToPhone`),
+optional, so a phone or a relay that predates it loses nothing. The account
+service can ask the room for both, with a request signed by the secret the two
+already share.
+
+- **Only what the relay saw.** A leave is reported only when it is not older than
+  the last connect. A room that lost a desk without seeing it go (the runtime
+  restarted) has no time to give and gives none: the surface then says "last
+  connected at", never an invented "offline since".
+- **The relay's clock, said as the relay's.** `since` is not the desk's word and
+  says nothing of what the desk was doing.
+- **Two times, not a history.** Each replaces the last. Rejected: a log of
+  connections (a record of when a person's computer was on is more than "is it
+  there now" needs), and the desk reporting its own last-seen to the account (a
+  desk that is off cannot report, which is the case that matters).
+- **Presence is not a queue.** Knowing a desk is away is the whole of it: nothing
+  is held for the desk's return. A start is sent to a desk that is there, with
+  its key, or it is not sent; the person's draft stays on their own device.
+  Rejected: the service keeping a request until the desk comes back (the desk
+  gives no preview while it is off, so the person would agree to nothing they
+  could read, and a start hours later is unattended in all but name).
+
+## A dialog is one sheet, and its second button has one look — 2026-12-23
+
+This amends the dialog footer rule above ("A dialog footer has one filled
+button"). Measured across the 53 dialogs the preview opens, a dialog was three
+bands: a head with a rule under it, the body, and a grey footer. A question of
+one sentence stood 248px tall, and most of that was frame. Its content stood
+24px in while its close button's cross stood 31px in. The answer beside the act
+was words alone, a grey plate or a drawn frame, depending on who wrote the
+dialog.
+
+A dialog is now one sheet with 20px inside every edge, and only space separates
+its parts. The same question stands 174px tall. A line appears only where the
+body is cut by scrolling, which is the one place a line says something: there is
+more. It is tied to the scroll itself, so it needs no script, and it is there
+too when the person asks for less motion.
+
+Every answer that is not the act is the same grey plate, in a dialog and in an
+approval. The footer no longer restyles a button it holds, so a `secondary`
+looks the same wherever it stands, and the audit refuses the other two looks.
+
+- **Kept:** one filled act in every footer, a filled lone button, and the soft
+  red for a page's own remove action.
+- **Followed:** the command palette reads the same inset, so it is 20px too. Its
+  picked row now stands 10px from both sides; it was cut 4px by its own scroller
+  on the left and stood 30px in on the right.
+- **Kept:** the rule under the head of a sheet of panes. Its panes run from that
+  line, and without it their divider would start in mid-air.
+- **Rejected:** a line over the buttons in every dialog. It divides a short
+  question for nothing, and then says nothing when there really is more below.
+
+## A button's place says its height, and its box says its icon — 2026-12-23
+
+Every button in the app was drawn on one sheet and measured. The buttons
+themselves agreed. What did not was the row each stood in: the act at the top of
+a page was 32, 28 or 26 tall depending on the page and stood before the filter on
+some and after it on others; one tool row mixed 28 and 26; and about sixty icon
+buttons passed an icon size of their own, so the same square held 11, 12, 13, 14,
+15 or 16. The small × had twelve looks and the ⋯ fourteen.
+
+- **One height per place.** 32 at the top of a page, in a dialog and in a form;
+  28 in a tool row; 24 in a row, a card, a notice or a chip. The page action's
+  own 26px size is gone: it was made to match tabs that were themselves the odd
+  ones, and the tabs are 28 now.
+- **The same height is the same painted height.** A filled button has a clear
+  border, and its fill stopped inside it: black drew 30 beside an outline's 32.
+  The three filled kinds (`default`, `danger`, `secondary`) now paint to the edge
+  of the box. Hover plates keep the inset; they never stand beside an edge at rest.
+- **The box picks the glyph.** 16 in 32 and 28, 14 in 24, set in `Button`. A
+  screen passes an icon and no number. Rejected: a lint for wrong numbers, which
+  keeps the number in sixty places and argues about each. The sidebar is the one
+  exception: its rows draw 16 in 24, so the tools beside Projects do too, and
+  stand on the rows' own trailing line.
+- **The page's act is last, filled, and flush right.** The eye goes to one place
+  for it on every page. What is not the page's purpose (Refresh, a way back, Stop
+  run…) says `quiet` and stays an outline there. Rejected: filled for every
+  action in that slot, which made Refresh the loudest thing on the Dashboard.
+- **One × and one ⋯ for each kind of place.** A bar's are 28 and ink; a row's are
+  24 and grey, because a list of cards should not be a column of dark dots.

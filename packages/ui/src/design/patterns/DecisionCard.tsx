@@ -46,7 +46,7 @@ export const DecisionCardContent = ({ heading, mark, aside, actions, children, o
 export const DecisionCard = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, className, ...props }: DecisionContentProps & Omit<ComponentProps<'section'>, 'title'>) => {
   const titleId = useId()
   return <Card as="section" variant="plate" aria-labelledby={titleId} data-slot="decision-card" data-decision-card=""
-    className={cn('min-w-0 p-(--hd-inset-card)', className)} {...props}>
+    className={cn('min-w-0 rounded-(--hd-notice-radius) p-(--hd-inset-card)', className)} {...props}>
     <DecisionCardContent headingId={titleId} heading={heading} mark={mark} aside={aside} actions={actions} choicesSlot={choicesSlot} options={options} beforeActions={beforeActions}>
       {children}
     </DecisionCardContent>

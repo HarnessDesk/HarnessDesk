@@ -12,7 +12,9 @@
 
 /**
  * How the host turns a stored secret into a request's `Authorization`:
- * - `bearer`: a token, sent as `Bearer <token>`;
+ * - `bearer`: a token, sent as `Bearer <token>`, or as it is in the header or
+ *   the query parameter its declaration names (`header`, `query`), which is
+ *   how most services take an API key;
  * - `basic`: a username and password, sent as `Basic <base64>`;
  * - `asc-jwt`: an App Store Connect API key (issuer id, key id, `.p8` private
  *   key), sent as a short-lived ES256 JWT minted for each request;
@@ -39,6 +41,10 @@ export interface PluginSecretDeclaration {
    * value is read.
    */
   readonly hosts?: readonly string[]
+  /** For a `bearer` secret: the header that carries the token as it is, in place of `Authorization: Bearer`. */
+  readonly header?: string
+  /** For a `bearer` secret: the query parameter that carries the token, in place of a header. Never with `header`. */
+  readonly query?: string
   /**
    * The raw-read grant: the plugin may read the value itself with
    * `ctx.secrets.read`. It has its own consent line. Without it the plugin
@@ -49,6 +55,31 @@ export interface PluginSecretDeclaration {
 
 /** A secret's name: safe in a log line and in a settings row, and short. */
 export const PLUGIN_SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+
+/** A header a secret may be sent in, as a manifest names it. */
+const SECRET_HEADER = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
+/** A query parameter a secret may be sent in. */
+const SECRET_QUERY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+/** Headers that say how the request itself travels, which the host's network stack writes. */
+const TRANSPORT_HEADERS: ReadonlySet<string> = new Set([
+  'connection', 'content-length', 'cookie', 'expect', 'host', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+])
+
+/** Where a declaration sends its token, or why it does not say. Absent: `Authorization: Bearer`. */
+const readPlacement = (declared: Record<string, unknown>, at: string): { readonly header?: string; readonly query?: string } | string => {
+  const { kind, header, query } = declared
+  if (header === undefined && query === undefined) return {}
+  if (kind !== 'bearer') return `${at}: only a "bearer" secret names the header or query it is sent in`
+  if (header !== undefined && query !== undefined) return `${at} names a header and a query; a secret is sent in one of them`
+  if (header !== undefined) {
+    if (typeof header !== 'string' || !SECRET_HEADER.test(header) || TRANSPORT_HEADERS.has(header.toLowerCase()) || /^proxy-/i.test(header)) {
+      return `${at}.header must be the name of a header a service reads a key from, such as X-Api-Key`
+    }
+    return { header }
+  }
+  if (typeof query !== 'string' || !SECRET_QUERY.test(query)) return `${at}.query must be the name of a query parameter: letters, digits, ".", "_" or "-", at most 64`
+  return { query }
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -91,10 +122,13 @@ export const readPluginSecretDeclarations = (
     if (declared['read'] !== undefined && typeof declared['read'] !== 'boolean') {
       return { declarations: [], problem: `${at}.read must be true or false` }
     }
+    const placement = readPlacement(declared, at)
+    if (typeof placement === 'string') return { declarations: [], problem: placement }
     declarations.push({
       name,
       label,
       kind,
+      ...placement,
       ...(hosts === undefined ? {} : { hosts: (hosts as string[]).map((one) => one.trim()) }),
       ...(declared['read'] === true ? { read: true as const } : {}),
     })

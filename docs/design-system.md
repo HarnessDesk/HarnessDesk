@@ -186,7 +186,7 @@ Measured from the app rather than invented: a 4px base with half-steps, which is
 
 ### Shape
 
-Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a container: a card, a panel, a menu. `lg` is a surface that floats over others, which is what the transcript's message bubble is. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble picks `lg` by being a thing that floats, and the corners dial moves four values rather than five. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg` rounded up by two, and `lg` is its `rounded-xl` plus two. A component picks its rung by what it *is* — a mark, a control, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
+Four radii carry the whole interface, and a fifth name says "pill". `sm` is a small mark — a chip, a tag, a swatch. `md` is a control: a button, an input, a segmented cell. The base is a row that is picked from a list. `lg` is a container: a card, a panel, a framed table. `xl` floats over the page: a menu or a dialog. `2xl` is the soft shape of a person's own words: the composer they are written in and the message bubble they become. Its corner is the send button's half plus the toolbar's inset, so the button sits in the corner on the same centre. A rung is named for what a thing IS, never for the one component that wears it: a rung named after a component is a second answer to a question the ladder already answers, which is the failure this file exists to prevent. So the transcript's bubble and the composer share `2xl` by being the same thing, and the corners dial moves the rung, not either of them. The ladder is deliberately the shadcn one, a step at a time: `sm` is its `rounded-md`, `md` its `rounded-lg`, the base sits between, and `lg` is its `rounded-xl`. A component picks its rung by what it *is* — a mark, a control, a row, a container, a floating surface — which is what makes a screen read as one system. A page that reaches for `rounded-xl` on a button and `rounded-md` on the card beside it does not. `md` is the rung the ladder was missing, and without it a button and the chip beside it are the same shape. A button is 8px and a tag is 6: one rung apart, which is what stops a row of controls reading as a row of labels. Everything that was on `sm` and is a *control* moves up a rung; everything that is a mark stays.
 
 | token | value |
 | --- | --- |
@@ -195,10 +195,11 @@ Four radii carry the whole interface, and a fifth name says "pill". `sm` is a sm
 | `--hd-radius-sm` | `6px` |
 | `--hd-radius-md` | `8px` |
 | `--hd-radius` | `10px` |
-| `--hd-radius-lg` | `14px` |
+| `--hd-radius-lg` | `12px` |
 | `--hd-radius-xl` | `16px` |
+| `--hd-radius-2xl` | `22px` |
 | `--hd-radius-full` | `9999px` |
-| `--hd-radius-matted` | `calc(14px - 2px)` |
+| `--hd-radius-matted` | `calc(12px - 2px)` |
 | `--hd-face-radius` | `9999px` |
 | `--hd-face-radius-lg` | `9999px` |
 | `--hd-border-width` | `1px` |
@@ -300,7 +301,8 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-menu-min` | `200px` |
 | `--hd-submenu-max-height` | `60dvh` |
 | `--hd-popover-width-wide` | `340px` |
-| `--hd-menu-row-radius` | `calc(10px - 6px)` |
+| `--hd-menu-radius` | `16px` |
+| `--hd-menu-row-radius` | `calc(16px - 6px)` |
 | `--hd-info-card-width` | `288px` |
 | `--hd-fade-edge` | `16px` |
 | `--hd-fade` | `linear-gradient(to right, #000 calc(100% - 16px), transparent)` |
@@ -311,10 +313,12 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-min` | `44px` |
 | `--hd-composer-max` | `320px` |
 | `--hd-composer-line` | `20px` |
-| `--hd-composer-radius` | `28px` |
+| `--hd-composer-radius` | `22px` |
+| `--hd-bubble-radius` | `22px` |
+| `--hd-notice-radius` | `16px` |
 | `--hd-notice-bar` | `3px` |
-| `--hd-composer-shell-shadow` | `0 4px 20px rgba(0, 0, 0, 0.035)` |
-| `--hd-composer-shell-shadow-focus` | `0 4px 20px rgba(0, 0, 0, 0.035)` |
+| `--hd-composer-shell-shadow` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
+| `--hd-composer-shell-shadow-focus` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
 | `--hd-composer-track-add` | `32px` |
 | `--hd-composer-track-work-in` | `84px` |
 | `--hd-composer-track-work-in-folded` | `48px` |
@@ -338,7 +342,7 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-composer-track-model-folded` | `64px` |
 | `--hd-composer-track-model-tight` | `56px` |
 | `--hd-composer-track-send` | `32px` |
-| `--hd-composer-send-size` | `30px` |
+| `--hd-composer-send-size` | `28px` |
 | `--hd-composer-slots-preview-narrow` | `560px` |
 | `--hd-composer-slots-preview-tight` | `360px` |
 | `--hd-dialog-max-height` | `calc(100dvh - 2 * 24px)` |
@@ -371,16 +375,16 @@ Motion says where a thing came from and where it went, and nothing else. Three c
 
 ### Elevation
 
-What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. These three are the app's own values, counted rather than chosen: every one of its six dialogs already draws the same `0 24px 60px / 0.3`, and the menus cluster on `0 6px 24px / 0.16`. The scale was named after what the app does, so adopting it moves nothing.
+What floats, and how far. A menu sits just off the surface; a dialog sits over the whole window and earns a deeper shadow because it has taken the window's attention. Both are lighter than the values the app once clustered on (`0 24px 60px / 0.3` for its six dialogs, `0 6px 24px / 0.16` for its menus): the scrim and the edge already separate the surface, so the shadow only has to say that it floats.
 
 | token | value |
 | --- | --- |
 | `--hd-shadow-xs` | `0 1px 2px rgba(0, 0, 0, 0.05)` |
 | `--hd-shadow-sm` | `0 1px 2px rgba(0, 0, 0, 0.08)` |
 | `--hd-shadow-raised` | `0 2px 10px rgba(0, 0, 0, 0.08)` |
-| `--hd-shadow` | `0 6px 24px rgba(0, 0, 0, 0.16)` |
+| `--hd-shadow` | `0 8px 28px rgba(0, 0, 0, 0.12)` |
 | `--hd-shadow-notice` | `0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(0, 0, 0, 0.08)` |
-| `--hd-shadow-lg` | `0 24px 60px rgba(0, 0, 0, 0.3)` |
+| `--hd-shadow-lg` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 
 ### Focus
 
@@ -394,7 +398,7 @@ The values below are Desk's, and they are the app's own: a hard 2px ring in the 
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-focus-ring` | `0 0 0 2px rgb(52, 88, 240)` |
 | `--hd-press` | `none` |
-| `--hd-hairline` | `inset 0 0 0 1px rgba(9, 12, 17, 0.12)` |
+| `--hd-hairline` | `inset 0 0 0 1px rgba(9, 12, 17, 0.1)` |
 | `--hd-hairline-soft` | `inset 0 0 0 1px rgba(9, 12, 17, 0.05)` |
 
 ### Layer
@@ -432,8 +436,8 @@ Stacking is a system, not a race. A component that needs to sit above another ta
 | `--hd-success-foreground` | `rgb(17, 17, 17)` |
 | `--hd-warning-foreground` | `rgb(17, 17, 17)` |
 | `--hd-border` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-border-strong` | `rgba(9, 12, 17, 0.12)` |
-| `--hd-border-emphasis` | `rgba(9, 12, 17, 0.14)` |
+| `--hd-border-strong` | `rgba(9, 12, 17, 0.1)` |
+| `--hd-border-emphasis` | `rgba(9, 12, 17, 0.12)` |
 | `--hd-border-heavy` | `rgba(9, 12, 17, 0.2)` |
 | `--hd-input` | `rgb(255, 255, 255)` |
 | `--hd-ring` | `rgb(52, 88, 240)` |
@@ -475,7 +479,7 @@ A navigation column is its own small design system, and shadcn treats it as one:
 | `--hd-sidebar-border` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-sidebar-edge` | `transparent` |
 | `--hd-left-search-fill` | `transparent` |
-| `--hd-left-search-edge` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-left-search-edge` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-sidebar-hover` | `rgba(9, 12, 17, 0.05)` |
 | `--hd-sidebar-width` | `256px` |
 | `--hd-sidebar-width-icon` | `48px` |
@@ -513,13 +517,14 @@ A block of related settings on a page. The reference's account-settings cards ar
 | token | value |
 | --- | --- |
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-plate-radius` | `12px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-inset-dense` | `8px` |
 | `--hd-inset-row` | `12px` |
 | `--hd-inset-card` | `16px` |
-| `--hd-inset-dialog` | `24px` |
+| `--hd-inset-dialog` | `20px` |
 | `--hd-card-padding` | `16px` |
 | `--hd-card-gap` | `12px` |
 | `--hd-seg-pad` | `2px` |
@@ -527,8 +532,9 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-mode-switch-cell-h` | `24px` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
 | `--hd-seg-text` | `12px` |
-| `--hd-switcher-pad` | `1px` |
-| `--hd-switcher-item-h` | `30px` |
+| `--hd-switcher-pad` | `2px` |
+| `--hd-switcher-item-h` | `28px` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-switcher-item-inset` | `12px` |
 | `--hd-tabs-h` | `32px` |
 | `--hd-tabs-inset` | `12px` |
@@ -544,12 +550,15 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-toggle-height-sm` | `18px` |
 | `--hd-board-column-width` | `280px` |
 | `--hd-surface-fill` | `rgb(255, 255, 255)` |
-| `--hd-surface-radius` | `14px` |
-| `--hd-surface-shadow` | `0 24px 60px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(9, 12, 17, 0.12)` |
+| `--hd-surface-radius` | `16px` |
+| `--hd-tooltip-radius` | `8px` |
+| `--hd-surface-shadow` | `0 16px 48px rgba(0, 0, 0, 0.2)` |
 | `--hd-scrim` | `rgba(7, 9, 14, 0.28)` |
 | `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
 | `--hd-palette-height` | `480px` |
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
+| `--hd-btn-danger-disabled-ink-share` | `85%` |
+| `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
 | `--hd-disabled-foreground` | `color-mix(in srgb, rgb(177, 177, 177) 60%, rgb(27, 27, 27))` |
@@ -585,9 +594,9 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-nav-inset` | `8px` |
 | `--hd-label-space` | `` |
 | `--hd-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-card-divider` | `rgba(9, 12, 17, 0.05)` |
-| `--hd-card-radius` | `10px` |
+| `--hd-card-radius` | `12px` |
 | `--hd-composer-ring` | `` |
 | `--hd-control-h-lg` | `<cycle>` |
 | `--hd-seg-trim` | `calc(2px * 2)` |
@@ -603,7 +612,6 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-ring-muted` | `rgb(52, 88, 240)` |
 | `--hd-left-row-h` | `calc(32px + 2px)` |
 | `--hd-left-row-gap` | `0px` |
-| `--hd-nav-radius` | `10px` |
 | `--hd-field-h` | `32px` |
 | `--hd-btn-h` | `32px` |
 | `--hd-field-h` | `32px` |
@@ -642,9 +650,9 @@ The right panel is a stack of cards on the left column's ground: a piece of work
 | `--hd-panel-card-gap` | `8px` |
 | `--hd-panel-card-pad-y` | `10px` |
 | `--hd-panel-card-pad-x` | `12px` |
-| `--hd-panel-card-radius` | `10px` |
+| `--hd-panel-card-radius` | `12px` |
 | `--hd-panel-card-fill` | `rgb(255, 255, 255)` |
-| `--hd-panel-card-border` | `rgba(9, 12, 17, 0.12)` |
+| `--hd-panel-card-border` | `rgba(9, 12, 17, 0.1)` |
 | `--hd-panel-card-rule` | `transparent` |
 | `--hd-panel-head-h` | `20px` |
 | `--hd-panel-row-h` | `28px` |
@@ -739,19 +747,19 @@ having written the judgement down.
 
 ### `secondary`
 
-**Use** — An ordinary action inside something that already encloses it — a card, a row, and Cancel or Close in a dialog footer, where it is drawn quiet whenever a filled act stands beside it, so the confirm is the one filled button. Never alone in a footer: a lone footer button is the act, `default`.
+**Use** — An ordinary action inside something that already encloses it — a card, a row — and every button beside the act in a dialog's footer: Cancel, Close, Keep, a second way forward. Never alone in a footer: a lone footer button is the act, `default`.
 
 **Not** — In a page or section head. It is the same grey as the surfaces around it and disappears into them.
 
-**Why** — The enclosure supplies the separation, so the control does not have to. It is the app's most common button and the one an unqualified `Btn` has always drawn. In a footer that holds a filled act the footer decides its look (`:has()` on the footer slot), so a screen writes `secondary` and gets the quiet way out. A lone footer button is the act and is filled, which the audit holds.
+**Why** — The enclosure supplies the separation, so the control does not have to. It is the app's most common button and the one an unqualified `Btn` has always drawn. A dialog's second button wears the same grey plate in every dialog, so the pair reads the same whatever it asks: ink or red is the act, grey is the other answer. A lone footer button is the act and is filled, which the audit holds.
 
 ### `quiet`
 
-**Use** — The way out of a question — Keep, Cancel, Close — when the act beside it is filled.
+**Use** — A small act beside something that already names it: a link in a dialog's aside, a tool in a quiet row.
 
-**Not** — As the only action on a surface, or for the act itself: a quiet button is the answer that changes nothing.
+**Not** — As an answer in a dialog's footer — Cancel, Keep and Close are `secondary` there — or as the only action on a surface.
 
-**Why** — A footer with two equally weighted buttons has no default. The quiet one is still a button — it takes the hover fill and the ring — but the eye lands on the filled one first.
+**Why** — It is still a button — it takes the hover fill and the ring — but at rest it is only words, and an answer to a question has to look like something to press.
 
 ### `ghost`
 
@@ -1110,7 +1118,7 @@ rather than passed. The rest of this page is judgement; this part is enforced.
 | --- | --- | --- | --- | --- | --- |
 | `pageAction` | the historical page action slot, retained only for migration checks | `outline`, `default`, `primary`, `destructive`, `danger` | `--hd-btn-h` | one | Retired page actions remain checked until their last caller is removed. Destinations now put their verbs in the permanent top bar. |
 | `sectionAction` | the `action` of a `SectionHead` or a titled `Section` | `outline`, `destructive`, `danger` | `--hd-btn-h-sm` | any | One rung down, because a section heading is one rank down and its action should not outweigh the page's. `default` is missing on purpose: the page gets one ink action, and a section that claims a second one takes the first's meaning with it. |
-| `dialogFooter` | the `footer` of a `Dialog` | `default`, `primary`, `secondary`, `quiet`, `danger`, `outline` | `--hd-btn-h` | one | Every footer has exactly one filled act: the confirm, `default` — or `danger` when it destroys — never none (three text buttons with no default) and never two. A lone button is that act, filled: a lone `secondary` is a frame the grey of the footer under it. Cancel and Close are `secondary`, which the footer draws quiet when a filled act stands beside it, or `quiet` itself. Write the proceeding action first; the footer is `row-reverse`, so it paints rightmost and is the first a Tab reaches. A disabled act is dimmed toward the footer ground, never faded to half opacity. `destructive` is not allowed: soft red text is a page's remove action, not a confirm's act. Nor is `ghost`: its ink is the full foreground, so beside the confirm it reads as a second answer of equal weight. The audit reads every branch of the footer and its `footerAside`. |
+| `dialogFooter` | the `footer` of a `Dialog` | `default`, `primary`, `secondary`, `danger`; in the aside also `quiet` | `--hd-btn-h` | one | Every footer has exactly one filled act: the confirm, `default` — or `danger` when it destroys — never none (three text buttons with no default) and never two. A lone button is that act, filled: a lone `secondary` is a dialog whose only answer looks like the lesser one. Every other button there is `secondary`, the grey plate, whatever it says: Cancel, Keep, Close, a second way forward. `quiet` and `outline` are refused beside the act, because three looks for one answer is what this rule ended; a link or a small tool in `footerAside` is `quiet` or `secondary`. Write the proceeding action first; the footer is `row-reverse`, so it paints rightmost and is the first a Tab reaches. A disabled act is dimmed toward the sheet, never faded to half opacity. `destructive` is not allowed: soft red text is a page's remove action, not a confirm's act. Nor is `ghost`: its ink is the full foreground, so beside the confirm it reads as a second answer of equal weight. The audit reads every branch of the footer and its `footerAside`. |
 
 ## Primitives
 
@@ -2409,21 +2417,22 @@ A switch stays open; Base UI supplies checkbox-menu keyboard semantics.
 The head every dialog wears: its name, context, short description, and way out.
 
 `Dialog` draws it, and so does a sheet that lays out its own body — the
-MCP detail — so a dialog's name is one step, one inset and one rule under
-it whichever of them is open. The name is the title step (16/24, semibold).
+MCP detail — so a dialog's name is one step and one inset whichever of them
+is open. The name is the title step (16/24, semibold).
 
 `aside` sits after the name on its line (a context chip); `children` are one
-under it — an identifier, the sentence saying what the thing is — and the
-head then aligns to its top, so the title and the way out stay beside the
-name rather than drifting to the middle of a paragraph.
+under it — an identifier, the sentence saying what the thing is. The way out
+keeps to the name's line rather than drifting to the middle of a paragraph.
 
 ### `DialogBody`
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-A dialog's body, which scrolls and keeps 24px on every side in every layout.
+A dialog's body, which scrolls between the name and the buttons.
 
-Every body keeps the dialog inset on all four sides. `form` (what `Dialog`
+Every body keeps the dialog inset at its sides; the head and the footer hold
+the gaps above and below it, where a line is drawn while the body is cut.
+`form` (what `Dialog`
 draws unless it is `flush`) is the form stack: its children are 16px apart,
 a `SectionHead` in it is a legend, and a `Rows` radio group is a compact
 `ChoiceList`. `flush` changes the child grammar for a list; it does not
@@ -2433,7 +2442,7 @@ remove the body's inset. `reading` is an inset document or facts column.
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right.
+The footer, on the sheet's own ground, with an optional quiet link at the left and actions that wrap within the dialog at the right.
 
 ### `modalSurfaceClass`
 
@@ -2673,9 +2682,15 @@ Every page choice under it opens an in-page menu unless the choice names its own
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
 Current choices, search and read actions in the first body block. A title
-uses the page role on the content edge, with the primary choice and verb
-on the right. Search and secondary choices follow at the page stack gap;
-long titles and menu choices wrap within the page.
+uses the page role on the content edge, with the primary choice and the
+page's act on the right. Search and secondary choices follow at the page
+stack gap; long titles and menu choices wrap within the page.
+
+The act is the page's one filled button and it stands last, on the content's
+right edge, so it is in the same place on every page: a page is read from
+its name to what can be done with it. A row under a title or beside a field
+is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
+the View beside it.
 
 ### `PageTitle`
 
@@ -3471,7 +3486,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1898 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1888 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3497,7 +3512,7 @@ before anyone edits the source.
 | `conversation-left-open` | 8 | 3 | 0 |
 | `draft` | 7 | 1 | 0 |
 | `conversation-details` | 8 | 3 | 0 |
-| `conversation-details-no-background` | 6 | 3 | 0 |
+| `conversation-details-no-background` | 7 | 3 | 0 |
 | `conversation-changes` | 9 | 3 | 0 |
 | `conversation-browser` | 10 | 3 | 0 |
 | `conversation-git` | 13 | 3 | 0 |
@@ -3511,7 +3526,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 18 | 2 | 0 |
+| `width-720` | 23 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3566,12 +3581,12 @@ before anyone edits the source.
 | `settings-account` | 3 | 0 | 0 |
 | `settings-project` | 3 | 0 | 0 |
 | `settings-skill` | 3 | 0 | 0 |
-| `left-work` | 9 | 1 | 0 |
-| `navigation` | 9 | 4 | 0 |
+| `left-work` | 10 | 1 | 0 |
+| `navigation` | 10 | 4 | 0 |
 | `left-start` | 8 | 3 | 0 |
 | `left-account` | 8 | 3 | 0 |
 | `left-inbox` | 8 | 3 | 0 |
-| `left-session-menu` | 9 | 1 | 0 |
+| `left-session-menu` | 10 | 1 | 0 |
 | `menu-model` | 8 | 3 | 0 |
 | `menu-permissions` | 8 | 3 | 0 |
 | `menu-icons` | 8 | 3 | 0 |
@@ -3582,4 +3597,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 735 | 162 | 11 |
+| **total** | 744 | 162 | 11 |

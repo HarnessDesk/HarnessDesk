@@ -223,6 +223,17 @@ test("this machine's username is refused, and the reason does not quote it (#296
   assert.deepEqual(textReasons(frame('~/work'), { user: USER }), [])
 })
 
+test('a username inside a longer word is not the username', () => {
+  // The macOS test machines run as `lume`, and the app says "volume".
+  assert.deepEqual(textReasons(frame('Volume, volumes, flumes, lumen'), { user: 'lume' }), [])
+  for (const line of ['lume', '~lume/work', 'ssh lume@host', 'lume_backup', 'lume2', 'Signed in as lume.', 'a.b/lume-2']) {
+    assert.deepEqual(textReasons(frame(line), { user: 'lume' }), ["frame: this machine's username is in it"], line)
+  }
+  // A name with a RegExp metacharacter in it is still matched literally.
+  assert.equal(textReasons(frame('~j.roe/work'), { user: 'j.roe' }).length, 1)
+  assert.deepEqual(textReasons(frame('~jxroe/work'), { user: 'j.roe' }), [])
+})
+
 test('a suppression marker in a frame does not suppress the frame (#296)', () => {
   /* `hd-secrets-ok` is an author's mark on their own tracked line. Rendered
      text is nobody's authored line: a frame showing a diff, a code block, or

@@ -35,6 +35,8 @@ test('one foundation perturbation reaches unrelated surfaces, portals, and adapt
     style.setProperty('--hd-space-3', '24px')
     style.setProperty('--hd-radius', '2px')
     style.setProperty('--hd-radius-lg', '3px')
+    style.setProperty('--hd-radius-xl', '3px')
+    style.setProperty('--hd-radius-2xl', '3px')
     style.setProperty('--hd-btn-radius', '2px')
     style.setProperty('--hd-btn-primary-fill', 'rgb(123, 45, 67)')
     style.setProperty('--hd-btn-primary-hover', 'rgb(123, 45, 67)')
@@ -119,7 +121,7 @@ test('one foundation perturbation reaches unrelated surfaces, portals, and adapt
     return opacity
   })).toBe(1)
   expect(await popup.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe('rgb(225, 235, 245)')
-  expect(await popup.evaluate((node) => getComputedStyle(node).borderRadius)).toBe('2px')
+  expect(await popup.evaluate((node) => getComputedStyle(node).borderRadius)).toBe('3px')
   await page.mouse.click(10, 890)
   await expect(popup).toBeHidden()
 

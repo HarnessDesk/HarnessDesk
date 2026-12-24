@@ -24,8 +24,14 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
     const close = surface.locator('button[aria-label="Close"]')
     await expect(close).toBeVisible()
     const closeBox = (await close.boundingBox())!
-    expect(Math.abs(surfaceBox.x + surfaceBox.width - closeBox.x - closeBox.width - 24)).toBeLessThanOrEqual(1)
-    expect(Math.abs(closeBox.y - surfaceBox.y - 24)).toBeLessThanOrEqual(1)
+    // The cross stands on the 20px inset; its 28px target reaches past it.
+    const glyph = (await close.locator('svg').boundingBox())!
+    expect(closeBox.height).toBe(28)
+    expect(Math.abs(surfaceBox.x + surfaceBox.width - glyph.x - glyph.width - 21)).toBeLessThanOrEqual(1)
+    // …and it sits on the name's line, not in the middle of the head.
+    const nameBox = (await title.boundingBox())!
+    expect(Math.abs(nameBox.y - surfaceBox.y - 21)).toBeLessThanOrEqual(1)
+    expect(Math.abs(closeBox.y + closeBox.height / 2 - nameBox.y - 12)).toBeLessThanOrEqual(1)
     await expect(surface.locator('[data-slot="dialog-head"] [data-slot="icon-tile"]')).toHaveCount(0)
 
     const body = surface.locator('[data-slot="modal-dialog-body"], [data-slot="confirm-body"]').first()
@@ -33,14 +39,15 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
       const style = getComputedStyle(node)
       return [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft]
     })
-    expect(bodyPadding).toEqual(['24px', '24px', '24px', '24px'])
+    // 16px under the name and 20px over the buttons, both shared with the part beside it.
+    expect(bodyPadding).toEqual(['4px', '20px', '4px', '20px'])
 
     const footer = surface.locator('[data-slot="dialog-footer"]')
     await expect(footer).toHaveCount(1)
     const footerMetrics = await footer.evaluate(node => {
       const style = getComputedStyle(node)
       const button = node.querySelector('button')
-      const contentHeight = 2 * Number.parseFloat(style.paddingTop) +
+      const contentHeight = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom) +
         (button?.getBoundingClientRect().height ?? 0) +
         Number.parseFloat(style.borderTopWidth)
       return {
@@ -51,10 +58,21 @@ test('S18 every dialog preview uses the same title, inset, close, and footer ana
     expect(Math.abs(footerMetrics.height - footerMetrics.expected)).toBeLessThanOrEqual(1)
     footers.push(footerMetrics.height)
 
+    // One edge, whole all the way round, and one ground inside it.
+    expect(await footer.evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    const edge = await surface.evaluate(node => {
+      const style = getComputedStyle(node)
+      return { width: style.borderWidth, radius: style.borderRadius }
+    })
+    expect(edge).toEqual({ width: '1px', radius: '16px' })
+    const footerEdge = (await footer.boundingBox())!
+    expect(footerEdge.x - surfaceBox.x).toBeCloseTo(1, 1)
+    expect(surfaceBox.y + surfaceBox.height - footerEdge.y - footerEdge.height).toBeCloseTo(1, 1)
+
     const actions = footer.locator('[data-slot="dialog-footer-actions"]')
     if (await actions.count()) {
       const [footerBox, actionsBox] = await Promise.all([footer.boundingBox(), actions.boundingBox()])
-      expect(Math.abs(actionsBox!.x + actionsBox!.width - footerBox!.x - footerBox!.width + 24)).toBeLessThanOrEqual(1)
+      expect(Math.abs(actionsBox!.x + actionsBox!.width - footerBox!.x - footerBox!.width + 20)).toBeLessThanOrEqual(1)
       const buttons = await actions.locator('button').all()
       if (buttons.length > 1) {
         // The primary action ends the row either way. A footer in reading order also lists it last, so Tab

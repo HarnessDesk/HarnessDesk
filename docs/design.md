@@ -67,7 +67,11 @@ place's name changes one line rather than three patterns.
 A page names itself in the page role, on its content edge, one bar tall so the
 title centres on the wordmark's line: `PageOptions`' `title`
 (`design/patterns/PageOptions.tsx`), which sets it as `Text role="page"` with
-the page's primary choice and verb at the right. A band of the page's body is
+the page's primary choice and then its act at the right. The act is always last,
+flush with the content's right edge, and filled: New Team, New Agent…, Add skill,
+Add plugin, Add a runtime. An act that is not what the page is for — Refresh, a
+way back, Stop run… — says `quiet` and is drawn as an outline in the same place.
+A band of the page's body is
 named by `SectionHead` (`design/patterns/Settings.tsx`) in the section role,
 and a subject drilled into by `SectionHead level="label"`. The design
 explorer's **Page and subject type** board (`head` in
@@ -200,7 +204,7 @@ bottom hairline is additional to its content inset.
 | Board column around its cards, inspector group band, tool-pane content aligned with its bar | dense · 8px | `--hd-inset-dense` | The filled inspector band keeps symmetric vertical air and the rows' 12px inline edge; a non-bleeding tool body shares its header's leading edge. |
 | Compact panel section | row · 12px | `--hd-inset-row` | The section owns all four sides. |
 | Right-panel card (`ToolSection`) content | row · 12px | `--hd-inset-row` | The card's body has no inline padding; every child brings the row edge its label stands on. Rows, panel facts and `ToolProse` already do; a group's label is a `ToolGroup`, a muted line `ToolProse variant="note"`, buttons and fields `ToolBodyControls`, small list rows `ListRows surface="panel"`. A bare `Button`, `Text` or `SectionHead` lands on the border (`tool-section-inset.spec.ts`). A group's label sits 4px over its first row and 12px more under the group before it. A list of rows in a card (`ListRows surface="panel"`, Settings rows) carries no hairline between its rows; a summary of facts may rule its items, and any rule inside a card stops at the row edge on both sides. |
-| Modal question or sheet | dialog · 24px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
+| Modal question or sheet | dialog · 20px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
 | Pane's reading column | reading · 24px | `PaneColumn inset="reading"` | The pane owns the gutter before the reading measure; scrollbar reservation is additional layout space. A floating composer's bottom reserve is clearance, not a surface inset. |
 | Bar and navigation rail | bar · 8px | `--hd-bar-pad`, `--hd-rail-inset` | The bar owns the control-box edge; `--hd-bar-ink` includes the control's own inset for labels. Native window controls may add clearance. |
 
@@ -308,7 +312,7 @@ Rows:
 | --- | --- | --- |
 | `--hd-row-h` | 30px | a one-line row |
 | `--hd-nav-h` | `calc(--hd-line-sm + --hd-space-1 * 2 + 2px)` | a navigation row — solved, not written (30px) |
-| `--hd-control-h` | 26px | dense toolbar targets and icon buttons |
+| `--hd-control-h` | 26px | the composer's row, and a value that opens a menu |
 | `--hd-field-h` | 30px | inputs and selects: matches `--hd-btn-h` |
 | `--hd-bar-h` | 46px | the window's own bar, and a pane's |
 
@@ -387,8 +391,27 @@ why there are two of them.
 A control is a thing you aim at: 12px inside a 24px target is how Settings ended
 up with thirty actions that read as captions.
 
-`--hd-control-h` (26px, with `-sm` at 24px) answers how tall a square toolbar
-target or icon button stands. Boxed text controls and buttons answer a different
+**Where a button stands says how tall it is.** One height per place, so nothing
+in a row is a few pixels off its neighbour:
+
+| place | height | word | square | its glyph |
+| --- | --- | --- | --- | --- |
+| a page's top, a dialog, a form | 32px | `default` | `icon` | 16px |
+| a tool row, a bar, a pane's tabs | 28px | `sm` | `icon-sm` | 16px |
+| a row, a card, a tab, a notice, a chip | 24px | `xs` | `icon-xs` | 14px |
+
+**The square decides its glyph.** `Button` and a `Popover` trigger draw the size
+in the last column, and a screen passes the icon alone (`<CrossIcon />`, never
+`size={13}`). A glyph that has to differ says so on the icon
+(`className="size-3.5"`). The sidebar's list heading is the one
+place that keeps 16px in the 24px square, because the rows under it do.
+
+**One × and one ⋯.** In a bar both are `ghost` `icon-sm`. In a row, a card, a
+tab, a notice or a chip both are `muted` `icon-xs`: secondary ink, and a fill
+under the pointer. A dialog's × is the bar's one, standing on the dialog's inset.
+
+`--hd-control-h` (26px, with `-sm` at 24px) is the composer's own rung and the
+height of a value that opens a menu. Boxed text controls and buttons answer a different
 question: they need proportion between the box height and the cap height of the
 label inside it (about 0.715em in Geist). Measured across references:
 
@@ -416,11 +439,11 @@ do not remain as a second public vocabulary:
 
 | variant | where |
 | --- | --- |
-| `secondary` | the ordinary action (grey frame); drawn quiet in a dialog footer beside a filled act |
+| `secondary` | the ordinary action (grey plate), and every answer beside the act in a dialog |
 | `default` | the one action a group exists for — at most one per group (ink fill) |
 | `outline` | bordered action on a transparent ground |
 | `ghost` | no frame until hover, for an action that repeats down a list |
-| `quiet` | the way out of a question — Keep, Cancel, Close — beside a filled act |
+| `quiet` | words alone, for a small act beside something that names it, such as a link in a dialog's aside |
 | `destructive` | a remove action on a page or in a row, red on the label only |
 | `danger` | the act of a destructive confirm, filled red |
 
@@ -435,27 +458,30 @@ Two rules keep red meaning something:
    (`destructive`), because a column of filled red buttons is a column nobody
    reads.
 
-**A dialog footer has one filled button.** Every footer has exactly one
-filled act: the confirm, `default`, or `danger` when it destroys — never none
-(three text buttons with no default) and never two. A lone button is that
-act, filled: a lone Close or Done in `secondary` was a frame the grey of the
-footer it stood on (245 on 245, 49 on 49 in dark) and read as a caption.
-Beside a filled act, `secondary` is drawn quiet (no
-fill, secondary ink; the footer reads the act's `data-filled`), or write
-`quiet` itself. `destructive` never stands in a footer. Write the proceeding
+**A fill reaches the edge of its box.** A filled button and an outlined one of
+the same size are drawn the same height, so they line up side by side.
+
+**A dialog footer has one act, and one look for every other answer.** Every
+footer has exactly one filled act: the confirm, `default`, or `danger` when it
+destroys — never none (three text buttons with no default) and never two. A
+lone button is that act, filled: a lone `secondary` is a dialog whose only
+answer looks like the lesser one. Every other answer — Cancel, Keep, Close, a
+second way forward — is `secondary`, the grey plate. The audit refuses `quiet`
+and `outline` there: one answer had three looks, depending on the dialog. A
+link or a small tool in `footerAside` may be `quiet` or `secondary`. An
+approval follows the same rule. `destructive` never stands in a footer. Write the proceeding
 action first: the footer is `row-reverse`, so it paints rightmost and is the
 first a Tab reaches.
 
 A disabled filled act — ink or red — is drawn one way: its fill kept at 16%
-over the footer's ground and its label in its own ink mixed into that ground,
+over the sheet and its label in its own ink mixed into the sheet,
 solved so both land just over 3:1 (`--hd-btn-disabled-*-share`,
 `--hd-btn-danger-disabled-ink-share`, `--hd-btn-{primary,danger}-disabled-*`).
-The red ink loses contrast on its pale fill faster than the ink does on grey,
-so it keeps 85% of itself where the ink keeps 60%. It stays the act, in its own
+The red ink loses contrast on its pale fill faster than the ink does, so it keeps 85% of itself where the ink keeps 60%, and 76% on the dark sheet. It stays the act, in its own
 hue, and is clearly weaker than enabled: measured, the label goes from 17.2:1
-to 3.2:1 on the ink button in light (10.5 → 3.1 dark) and from 4.9:1 to 3.2:1
-on the red one (4.9 → 3.3 dark). Half opacity mixed the button into whatever
-lay under it — a mid-grey slab on the grey footer.
+to 3.3:1 on the ink button in light (10.5 → 3.5 dark) and from 4.9:1 to 3.3:1
+on the red one (4.9 → 3.4 dark). Half opacity mixed the button into whatever
+lay under it, which read as the second button.
 
 The design audit reads every `Dialog` footer as a syntax tree: both arms of
 each `?:`, with and without each `&&`, the `footerAside`, a hoisted `const`, a
@@ -1203,7 +1229,7 @@ foundation, so every screen gets both without a screen naming either.
 
 **Cards** is the default (`tokens.css`). A group of settings rows, a section of
 the right panel and an object on a page (an account, a plan, a Seat) are each
-one card: the main ground, the strong hairline, the 10px corner. Labels in the
+one card: the main ground, the strong hairline, the 12px corner. Labels in the
 main column and in Settings sit on the same 40px edge. The left column keeps
 its plate; its search field is framed, not filled.
 
@@ -1542,7 +1568,7 @@ wrapper; text roles keep their own token line heights without offsets.
 | Copy | Title above body, always stacked; a second line is earned, never a default explanation. |
 | Actions | Beside the text, centred; below at three or more actions or under about 400px. At most one primary. Label-only actions keep text-button width, including the ghost `icon` kind. |
 | Dismiss | Centred for one line; top-right for wrapped copy. Mute uses the existing dismiss menu. |
-| Shell | Composer plate: `--hd-card`, `--hd-radius-lg`, inset `--hd-border-emphasis` and `--hd-composer-shell-shadow`. |
+| Shell | The composer's fill, edge and lift (`--hd-card`, inset `--hd-border-emphasis`, `--hd-composer-shell-shadow`) at the notice's own corner, `--hd-notice-radius`. |
 | Padding | Standard: 12px top/right/bottom, 16px left (`--hd-space-3` / `--hd-space-4`). Compact and floating: 8px top/right/bottom, 12px left (`--hd-space-2` / `--hd-space-3`). |
 
 Standard notices read at 14px; compact notices at 13px. The placement host sets
@@ -2429,9 +2455,15 @@ Every application dialog composes the `DialogHead`, `DialogBody` and
 `DialogFooter` slots in `design/patterns/ModalDialog.tsx`; a confirmation uses
 the same slots. The header has a 16px semibold title with no leading icon, an
 optional context chip after the title, an optional one-line description in
-secondary ink, and a close control at the top right on the dialog's 24px inset.
-The body has 24px padding on all four sides in every layout, including a list
-or a reading body. Context that needs more room, such as a breadcrumb, starts
+secondary ink, and a close control at the top right whose cross stands on the
+dialog's 20px inset, on the name's line.
+
+A dialog is one sheet. Its head, body and footer share one ground, and what it
+holds stands 20px in from all four edges. Only space separates the parts: 16px
+from the name to the body, 20px from the body to the buttons. A line stands
+only where the body is cut: under the name once it has scrolled, and over the
+buttons while there is more below. A body that fits has no line. A sheet of
+panes (Sign in, an MCP server) hangs them from a rule under its head. Context that needs more room, such as a breadcrumb, starts
 inside the body through `bodyPrelude` rather than forming another header band.
 
 Dialog widths use the named `size` scale on `Dialog`: `sm`, `md`, `lg`, `xl`
@@ -2441,11 +2473,11 @@ New worktree uses `md`, and confirmations use the shared `sm` rung.
 
 Search fields use the shared `Search` component: its search glyph stays visible
 and its placeholder names the search plainly (`Search branches…`, not a
-colon-led instruction). The footer is one band with one shared minimum height.
+colon-led instruction). Every footer has one shared minimum height.
 Actions sit at the right, with the secondary action before the primary from
 left to right; write the primary first because the actions slot paints in
 reverse order. A quiet navigation link may sit at the left. The frame contract
-checks the title size and weight, close inset, body padding, footer height,
+checks the title size and weight, where the cross stands, body padding, footer height,
 action order, action inset and named width for every dialog the preview opens.
 The New Team shape step has Cancel and Continue at the right; Continue opens the
 highlighted shape, and clicking a card does the same. Back occupies the quiet
@@ -2459,7 +2491,7 @@ palette keep their own surface contracts.
 
 The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
-uses one 24px inset: query text, group labels and result icons share a left
+uses the dialog inset, 20px: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before

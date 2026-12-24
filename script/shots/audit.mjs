@@ -345,6 +345,13 @@ const OS_TEMP_ROOTS = [
 const OS_TEMP_PATH = new RegExp([...new Set(OS_TEMP_ROOTS)].map(escapeForRegExp).join('|'))
 
 /**
+ * The username with no letter on either side. A plain substring search refused every
+ * frame that said "volume" on a machine whose account is `lume`.
+ */
+const usernamePattern = (user) =>
+  new RegExp(`(?<![A-Za-z])${escapeForRegExp(user)}(?![A-Za-z])`)
+
+/**
  * Reasons the rendered text is not publishable.
  *
  * The username stays a check — it is the one name this machine is certain to
@@ -372,7 +379,7 @@ export const textReasons = ({ text, documentTitle, attributes }, { user } = {}) 
   const reasons = []
   for (const [where, value] of places) {
     reasons.push(...askTheGate(where, value ?? ''))
-    if (user && String(value ?? '').includes(user)) {
+    if (user && usernamePattern(user).test(String(value ?? ''))) {
       reasons.push(`${where}: this machine's username is in it`)
     }
     if (/(?:~|[/\\])[/\\]?\.(?:codex|claude|harnessdesk)[/\\]worktrees(?:[/\\]|\b)/i.test(String(value ?? ''))) {

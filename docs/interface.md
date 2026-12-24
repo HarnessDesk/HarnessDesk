@@ -2999,16 +2999,15 @@ chooses one. `@A` and `@B`, or member names, update that same audience. The quie
 **Waits for their turns** hint appears while either Seat is working. Chat keeps
 the message once, and the room's words and audience wait across Chat and the
 grid. A lone, expanded or narrow single tile uses its own composer.
-Conversation tiles extend to the bottom behind the floating box; transcript
-padding and approval viewports clear the dock's measured height, including
-padding and borders as it resizes. A browser tile ends above the dock instead,
-since a live page cannot be scrolled out from under it: its whole viewport is
-seen and pressed, and with two rows the bottom one is made taller by the same
-amount, so both rows' pages come out alike. Lines and cards over the box take
-that space at once and give it back a few seconds after they have gone, so a
-page is not resized for every one. The opaque composer and comparison decision
-card float over the conversations; the spaces around and between them stay
-transparent and pass clicks through.
+Every tile, a browser included, extends to the bottom, with the opaque composer
+and comparison decision card floating over it; the spaces around and between
+them stay transparent and pass clicks through. Transcript padding and approval
+viewports clear the dock's measured height, including padding and borders as it
+resizes. A live page has no such padding: **Expand tile** shows all of it, with
+no box over it. With two rows the bottom one is made taller by the dock's
+height, so as much is seen of both rows' pages. Lines and cards over the box
+take that space at once and give it back a few seconds after they have gone, so
+a page there is not resized for every one.
 Settings keep
 the ordinary four slots in a conversation's places: Permissions and Mode at the
 start, More and the model beside Send. Differing choices read **Mixed** and their
@@ -3411,8 +3410,8 @@ prompt the Lead was given. A goal any other trigger opened reads the same way
 **Teams**, in the left menu beside Agents, groups the desk's work into three
 columns: **Needs you**, **Working**, and **Ready to wrap**. Each heading carries
 its tone dot and count. Narrow panes stack the columns in that order.
-The bar holds Teams and More; **New Team**, **All projects** and **Search Teams**
-live in the first body row. Search and project scope apply to every column.
+The bar holds Teams and More; **All projects** and then **New Team** stand at the
+right of the page's title, and **Search Teams** under it. Search and project scope apply to every column.
 With no project folder open, New Team waits on one, and the empty page says
 so in its own words and offers **Choose folder…** in New Team's place; the
 Flows page, where **Start from a Flow** leads, offers the same button beside

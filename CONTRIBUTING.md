@@ -95,7 +95,8 @@ local gate does not replace those CI results.
 
 On pull requests, “Build, typecheck, test” always runs. It stands for the whole
 gate and is green only when every part that runs side by side is: the Node
-test jobs, the UI tests, and the checks. `node script/node-tests.mjs --plan`
+test jobs, the UI tests, the Mac tests, and the checks. The Mac tests run on a hosted Mac VM;
+GitHub's own Macs run them only when that VM proves nothing, as on a fork's pull request. `node script/node-tests.mjs --plan`
 deals the Node groups into jobs of about five minutes each by the seconds
 `script/node-test-durations.json` records — three on Node 22, four on Node 26
 for the Lead's groups — and `--job <name>` runs one of them locally exactly as
@@ -216,8 +217,11 @@ measurement is missing. With no overlap it uses the full time as recorded.
 
 The full table's split hover bounds entries use slower built-page timings as
 estimates until a full recording measures them. The split preview coverage
-entries use non-recording dev-server timings. The planner caps the PR matrix
-at twelve shards and the full recording matrix at twenty. The browser
+entries use non-recording dev-server timings. The planner cuts the
+suite by topic, and each job is named for what it runs (`TOPICS` in
+`script/ci-browser-shards.mjs`; a spec no topic claims runs under "Other
+screens"). It caps the PR matrix at twelve hosted shards, plus one for each idle
+Linux machine of our own after the first, which starts the Mac VM, and the full recording matrix at twenty. The browser
 plan tests check the 25-minute planned wall-time budget for both.
 
 Non-recording browser shards share one build of `preview.html`, `design.html`,

@@ -93,24 +93,24 @@ test('a provider is torn down only after the plugins using it have let go', asyn
   t.after(() => { release(); return kernel.dispose() })
 
   await kernel.load({
-    manifest: { id: 'store', name: 'Store' },
+    manifest: { id: 'ledger', name: 'Ledger' },
     plugin: {
-      name: 'store',
+      name: 'ledger',
       apply(ctx: HarnessContext) {
         ctx.effect(() => () => { order.push('provider resource closed') })
-        ctx.provide('store', { flush: () => { order.push('flushed through the provider') } })
+        ctx.provide('ledger', { flush: () => { order.push('flushed through the provider') } })
       },
     },
   })
   await kernel.load({
     manifest: { id: 'writer', name: 'Writer' },
     plugin: {
-      name: 'writer', inject: ['store'],
+      name: 'writer', inject: ['ledger'],
       apply(ctx: HarnessContext) {
         ctx.effect(() => (async () => {
           order.push('dependent stopping')
           await held
-          ;(ctx as unknown as { store: { flush(): void } }).store.flush()
+          ;(ctx as unknown as { ledger: { flush(): void } }).ledger.flush()
           order.push('dependent stopped')
         }) as () => void)
       },
@@ -118,7 +118,7 @@ test('a provider is torn down only after the plugins using it have let go', asyn
   })
   await settle()
 
-  const unloading = kernel.unload('store')
+  const unloading = kernel.unload('ledger')
   await settle()
   assert.deepEqual(order, ['dependent stopping'], 'the provider waits while its dependent is still stopping')
   release()

@@ -137,7 +137,7 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
   const refusal = record ? RECORD_REASON : runView?.undecidable ?? (!runView || (runView.reason === null && runView.blocking === 0)
     ? 'This Run has no decision waiting' : false)
   useTopBarView(owner, {
-    verb: { label: 'Decide this run', disabled: refusal, run: () => setDeciding(true) },
+    verb: { label: 'Decide this run', quiet: true, disabled: refusal, run: () => setDeciding(true) },
     view: { narrowed: filter !== 'all', content: close => <Menu close={close}>
       {FILTERS.map(one => <MenuToggle key={one} label={FILTER_LABEL[one]} checked={filter === one}
         onChange={() => { setFilter(one); close() }} />)}

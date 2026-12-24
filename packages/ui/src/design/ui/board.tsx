@@ -212,7 +212,7 @@ const BoardColumn = ({
          than how wide the pane is. The two are the same question on a board
          of one column and a very different one on a board of five inside a
          room's right half. */
-      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-radius)',
+      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-plate-radius)',
       'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
       width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
       collapsed && 'w-(--board-rail-width) self-stretch items-center px-(--hd-space-1-5)',
@@ -247,14 +247,14 @@ const BoardColumn = ({
           title={addLabel}
           aria-label={addLabel}
           className={cn(
-            'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+            'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
             /* Only the header's actual last item earns the pull onto the
                column's own inset — with `actions` after it, the + is not
                that item, and pulling it too would crowd it into `actions`
                instead of the gap the two currently share. */
-            !actions && buttonEdge('icon-xs', 'end', 14).className,
+            !actions && buttonEdge('icon-xs', 'end').className,
           )}
-          style={!actions ? buttonEdge('icon-xs', 'end', 14).style : undefined}
+          style={!actions ? buttonEdge('icon-xs', 'end').style : undefined}
         >
           <PlusIcon />
         </button>
@@ -366,7 +366,7 @@ const BoardAddCard = ({
       data-slot="board-add"
       data-open=""
       className={cn(
-        'rounded-(--hd-radius) border border-(--hd-border-strong) bg-(--hd-card) p-1.5 shadow-(--hd-shadow-xs)',
+        'rounded-(--hd-plate-radius) border border-(--hd-border-strong) bg-(--hd-card) p-1.5 shadow-(--hd-shadow-xs)',
         className,
       )}
     >
@@ -499,7 +499,7 @@ const BoardCard = ({
            a card floating on the column's own grey needs to enclose, and the
            4%-black hairline it had reads as a fold in the ground rather than
            as the edge of an object. */
-        'flex min-w-0 flex-col gap-2.5 rounded-(--hd-radius) border border-(--hd-border-strong) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-card) shadow-(--hd-shadow-xs)',
+        'flex min-w-0 flex-col gap-2.5 rounded-(--hd-plate-radius) border border-(--hd-border-strong) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-card) shadow-(--hd-shadow-xs)',
         className,
       )}
       {...props}
@@ -632,11 +632,11 @@ const BoardMenuButton = forwardRef<HTMLButtonElement, React.ComponentProps<'butt
            column's header or a card's foot — so it always earns the pull
            that lands its own ⋮ (14px, `[&_svg]:size-3.5`) on the column
            rather than the box's invisible 5px of clearance either side. */
-        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
-        buttonEdge('icon-xs', 'end', 14).className,
+        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+        buttonEdge('icon-xs', 'end').className,
         className,
       )}
-      style={{ ...buttonEdge('icon-xs', 'end', 14).style, ...style }}
+      style={{ ...buttonEdge('icon-xs', 'end').style, ...style }}
       {...props}
     >
       <MoreIcon />

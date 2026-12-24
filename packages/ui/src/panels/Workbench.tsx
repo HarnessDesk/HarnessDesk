@@ -22,6 +22,7 @@ import { MainDestination, FRAME, FixedShell, ShellNoticeHost, FixedPanelFrame, F
 import { ArrowLeftIcon, CommentIcon, CrossIcon, ExpandIcon, PanelRightIcon, SettingsIcon, SwapIcon, TerminalIcon } from '../components/Icons'
 import { Chip, DockPanel, DockPanelBody, PanelSeam } from '../design'
 import { indexedSessionLabel, markOpeningCut } from '../lib/sessions'
+import { transcriptKeyboardFocus } from '../lib/transcript-focus'
 import { dismissOverlays } from '../design'
 import { ComposerMountsProvider, NoticeStripFallback, NoticeStripOutlet } from '../components/Notices'
 import { Approvals } from '../components/Approvals'
@@ -630,12 +631,57 @@ const useFloatingRail = (floating: boolean, shell: RefObject<HTMLDivElement | nu
   useEffect(() => {
     const element = shell.current
     if (!floating || !element) return
+    let frame = 0
     const press = (event: PointerEvent) => {
+      cancelAnimationFrame(frame)
       if (!(event.target instanceof Element) || event.target.closest(RAIL_OWN_PRESS)) return
       held.current()
     }
+    // A streamed table can move a link without replacing it. Resizing the
+    // window can move Details over it without changing the reply at all.
+    const check = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const target = transcriptKeyboardFocus(element)
+        const view = target?.closest('[data-live-transcript]')?.getBoundingClientRect()
+        if (!target || !view) return
+        const box = target.getBoundingClientRect()
+        // A wide link can have its midpoint outside the visible column.
+        const clip = target.closest('[data-table-scroll]')?.getBoundingClientRect() ?? view
+        const left = Math.max(box.left, view.left, clip.left), right = Math.min(box.right, view.right, clip.right)
+        const top = Math.max(box.top, view.top, clip.top), bottom = Math.min(box.bottom, view.bottom, clip.bottom)
+        if (left >= right || top >= bottom) return
+        const front = element.ownerDocument.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+        if (front && element.querySelector('[data-frame-region="rail"]')?.contains(front)) held.current()
+      })
+    }
+    const changes = new MutationObserver(check)
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(check)
+    const blur = () => {
+      cancelAnimationFrame(frame)
+      changes.disconnect()
+      sizes?.disconnect()
+    }
+    const focus = () => {
+      blur()
+      const transcript = transcriptKeyboardFocus(element)?.closest('[data-live-transcript]')
+      if (!transcript) return
+      changes.observe(transcript, { childList: true, characterData: true, subtree: true })
+      sizes?.observe(transcript)
+      sizes?.observe(element)
+      check()
+    }
     element.addEventListener('pointerdown', press)
-    return () => element.removeEventListener('pointerdown', press)
+    element.addEventListener('focusin', focus)
+    element.addEventListener('focusout', blur)
+    // Narrowing the window can float Details over an already focused link.
+    focus()
+    return () => {
+      blur()
+      element.removeEventListener('pointerdown', press)
+      element.removeEventListener('focusin', focus)
+      element.removeEventListener('focusout', blur)
+    }
   }, [floating, shell])
 }
 

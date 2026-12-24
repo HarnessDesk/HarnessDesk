@@ -9,7 +9,8 @@ import checkboxSource from './checkbox.tsx?raw'
 import radioSource from './radio-group.tsx?raw'
 import switchSource from './switch.tsx?raw'
 import buttonSource from './button.tsx?raw'
-import { Button, buttonVariants } from './button'
+import { cn } from '@/lib/utils'
+import { Button, buttonEdge, buttonVariants } from './button'
 import { CATALOG_ENTRIES } from '../catalog/manifest'
 
 /**
@@ -77,31 +78,20 @@ describe('the canonical button', () => {
     }
   })
 
-  it('sizes the control rung from the control height, so a page action stands on the tabs beside it', () => {
-    /* The page action in a tab row (`PageOptions`) shares its line with the
-       pane's quiet tabs and the View trigger, which stand on
-       `--hd-control-h`. `sm` is a rung above them, so it reads the small
-       button's own height token; this rung reads the control's. */
-    expect(buttonVariants({ size: 'control' })).toContain('h-(--hd-control-h)')
-    /* Everything but the height is `sm`'s box, so the two stay one kind of
-       thing to the hand. Pinned as the classes themselves, not just the
-       individual tokens: if the two sizes ever carry a different utility
-       besides the height, this is the check that says so. */
-    expect(buttonVariants({ size: 'control' })).toContain('p-(--hd-btn-padding-sm)')
-    expect(buttonVariants({ size: 'control' })).toContain('text-(length:--hd-btn-text-sm)')
+  it('draws the glyph its square asks for, unless the glyph names its own size', () => {
+    /* One size of icon per square (28 and 32 draw 16, 24 draws 14), decided
+       here and not by each screen: about sixty screens had passed their own
+       and no two rows agreed. */
+    for (const size of ['icon', 'icon-sm'] as const)
+      expect(buttonVariants({ size })).toContain("[&_svg:not([class*='size-']):not([data-chevron])]:size-4")
+    expect(buttonVariants({ size: 'icon-xs' })).toContain("[&_svg:not([class*='size-']):not([data-chevron])]:size-3.5")
   })
 
-  it('differs from `sm` in the height alone', () => {
-    /* The two small rungs are composed from one shared box string; the test
-       reads the rendered classes, so the invariant holds however the source
-       spells it. */
-    const box = (size: 'sm' | 'control') =>
-      buttonVariants({ size })
-        .split(/\s+/)
-        .filter((c) => c !== 'h-(--hd-btn-h-sm)' && c !== 'h-(--hd-control-h)')
-        .sort()
-    expect(box('control')).toEqual(box('sm'))
-    expect(box('sm').length).toBeGreaterThan(0)
+  it('pulls an edge by half of what the square is bigger than its own glyph', () => {
+    const pull = (one: ReturnType<typeof buttonEdge>) => (one.style as Record<string, string>)['--edge-pull']
+    expect(pull(buttonEdge('icon-sm', 'end'))).toBe('calc((var(--hd-btn-h-sm) - 16px) / -2)')
+    expect(pull(buttonEdge('icon-xs', 'end'))).toBe('calc((var(--hd-icon-target) - 14px) / -2)')
+    expect(pull(buttonEdge('icon-xs', 'end', 16))).toBe('calc((var(--hd-icon-target) - 16px) / -2)')
   })
 
   it('never changes the label weight for a chosen state', () => {
@@ -402,4 +392,14 @@ it('gives a row that follows its list’s highlight no hover fill of its own, ex
   const compiler = await compile([themeSheet, utilitiesSheet].join('\n'), { base: '/' })
   const css = compiler.build([quiet!])
   expect(css).toMatch(/\[data-follows-highlight\][^{]*:not\(\*?\[data-active\]\)[^{]*:hover[^{]*\{[^}]*background-color: transparent/s)
+})
+
+it('paints a filled button to the edge of its box, so it is as tall as the bordered one beside it', () => {
+  for (const variant of ['default', 'danger', 'secondary'] as const) {
+    const classes = cn(buttonVariants({ variant })).split(' ')
+    expect(classes, variant).toContain('bg-clip-border')
+    expect(classes, variant).not.toContain('bg-clip-padding')
+  }
+  // Under a border that is drawn, the ground stops inside it.
+  expect(cn(buttonVariants({ variant: 'outline' })).split(' ')).toContain('bg-clip-padding')
 })

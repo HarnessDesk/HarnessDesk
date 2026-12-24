@@ -32,6 +32,7 @@ is itself checked, by the last row.
 | [`cli-doc.mjs`](cli-doc.mjs) | Writes `docs/cli.md` from the command table in the built command line (`pnpm cli:doc` compiles it first); `--check` fails when it is stale. |
 | [`generate-codex-protocol.mjs`](generate-codex-protocol.mjs) | Regenerates the vendored Codex app-server types. Needs a real `codex` binary, so CI does not run it. |
 | [`check-verify-drift.mjs`](check-verify-drift.mjs) | The gate and `ci.yml` must run the same commands. Both its parsers are unit-tested in `gates.test.mjs`, because both have been silently wrong before. |
+| [`mac-vm-tests.mjs`](mac-vm-tests.mjs) | Runs the Mac tests for one pushed commit on a hosted Mac VM (`mac-vm-tests.sh` is what runs there). Not part of `pnpm verify`; CI's `mac-vm` job runs it, and GitHub's Macs run the same tests only when it proves nothing. |
 
 ## Generators, run by hand
 

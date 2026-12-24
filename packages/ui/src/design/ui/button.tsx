@@ -76,31 +76,40 @@ const BOX = [
 ]
 
 /* What a small button wears apart from its height: the gap, padding, label
-   size and icon insets both small rungs share. `sm` and `control` are built
-   from this one string, each adding only its height token, so the two cannot
-   drift apart the way they had before the control rung existed. */
+   size and icon insets. `sm` and `fold` are built from this one string. */
 const SMALL_BOX =
   'gap-1 p-(--hd-btn-padding-sm) text-(length:--hd-btn-text-sm) has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5'
 
+/* An icon button's box says how big its glyph is: 16px in a bar's 28px and a
+   page's 32px, 14px in a row's 24px. The size a caller gave the icon does not
+   count, because fifty callers had each picked one and the same × came in at
+   11, 12, 13, 14 and 16. Art that has to keep its own size says so with a
+   `size-*` class of its own, and a disclosure's chevron is a mark on a label,
+   not the button's glyph. */
+const GLYPH = "[&_svg:not([class*='size-']):not([data-chevron])]:size-4"
+const SMALL_GLYPH = "[&_svg:not([class*='size-']):not([data-chevron])]:size-3.5"
+
 const VARIANTS = {
   /* Disabled, a filled act (this and `danger`) keeps its own hue, dimmed
-     toward the footer's ground — `--hd-btn-*-disabled-*` — instead of the
+     toward the sheet it stands on — `--hd-btn-*-disabled-*` — instead of the
      shared half opacity, which mixed the ink into whatever was under it and
      drew a mid-grey slab. One treatment for both, so a disabled Delete and a
      disabled Save read as the same state. */
+  /* A fill at rest reaches the edge of its box (`bg-clip-border`). The base
+     keeps a fill inside the hairline, which is right under a border that is
+     drawn; under a clear one it left a filled button 2px shorter than the
+     bordered one beside it. */
   default:
-    'bg-(--hd-btn-primary-fill) text-(--hd-btn-primary-foreground) hover:bg-(--hd-btn-primary-hover) disabled:opacity-100 aria-disabled:opacity-100 disabled:bg-(--hd-btn-primary-disabled-fill) aria-disabled:bg-(--hd-btn-primary-disabled-fill) disabled:text-(--hd-btn-primary-disabled-foreground) aria-disabled:text-(--hd-btn-primary-disabled-foreground)',
+    'bg-clip-border bg-(--hd-btn-primary-fill) text-(--hd-btn-primary-foreground) hover:bg-(--hd-btn-primary-hover) disabled:opacity-100 aria-disabled:opacity-100 disabled:bg-(--hd-btn-primary-disabled-fill) aria-disabled:bg-(--hd-btn-primary-disabled-fill) disabled:text-(--hd-btn-primary-disabled-foreground) aria-disabled:text-(--hd-btn-primary-disabled-foreground)',
   outline:
     'border-(--hd-btn-border) bg-(--hd-background) text-(--hd-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground)',
-  /* In a dialog's footer that holds a filled act, the confirm is the one
-     filled button, so the ordinary action beside it — Cancel, Close — is
-     drawn quiet: no fill, the secondary ink, the hover fill. The screen still
-     writes `secondary`; the footer decides, and only when a filled act
-     (`data-filled`, below) stands in it. A footer is never a lone
+  /* One look wherever it stands, a dialog's footer included: Cancel, Close and
+     Keep wear the same grey plate beside the ink or red act, so each reads as
+     a button and the act is still the loudest. A footer is never a lone
      `secondary` — its one button is the act, filled, which the design audit
-     holds — because a secondary's grey is the footer's own ground. */
+     holds. */
   secondary:
-    'bg-(--hd-btn-fill) text-(--hd-foreground) hover:bg-(--hd-hover) aria-expanded:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:bg-transparent [[data-slot=dialog-footer]:has([data-filled])_&]:text-(--hd-secondary-foreground) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:bg-(--hd-hover) [[data-slot=dialog-footer]:has([data-filled])_&]:hover:text-(--hd-foreground)',
+    'bg-clip-border bg-(--hd-btn-fill) text-(--hd-foreground) hover:bg-(--hd-hover) aria-expanded:bg-(--hd-hover)',
   ghost:
     'hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground) data-[disclosure]:aria-expanded:not-hover:bg-transparent',
   /* A control that floats over content needs its own ground so its edge
@@ -108,10 +117,10 @@ const VARIANTS = {
   floating:
     'rounded-full bg-(--hd-card) shadow-[var(--hd-shadow-raised),inset_0_0_0_1px_var(--hd-border-strong)] hover:bg-(--hd-hover) hover:text-(--hd-foreground) data-[refused]:opacity-45 aria-expanded:bg-(--hd-hover) aria-expanded:text-(--hd-foreground)',
   /* The act of a destructive confirm: a filled red button, the footer's one
-     filled button. `destructive` stays the soft, ink-only spelling for a
+     act. `destructive` stays the soft, ink-only spelling for a
      remove action set among others on a page or in a row. */
   danger:
-    'bg-(--hd-btn-danger-fill) text-(--hd-btn-danger-foreground) hover:bg-(--hd-btn-danger-fill-hover) disabled:opacity-100 aria-disabled:opacity-100 disabled:bg-(--hd-btn-danger-disabled-fill) aria-disabled:bg-(--hd-btn-danger-disabled-fill) disabled:text-(--hd-btn-danger-disabled-foreground) aria-disabled:text-(--hd-btn-danger-disabled-foreground)',
+    'bg-clip-border bg-(--hd-btn-danger-fill) text-(--hd-btn-danger-foreground) hover:bg-(--hd-btn-danger-fill-hover) disabled:opacity-100 aria-disabled:opacity-100 disabled:bg-(--hd-btn-danger-disabled-fill) aria-disabled:bg-(--hd-btn-danger-disabled-fill) disabled:text-(--hd-btn-danger-disabled-foreground) aria-disabled:text-(--hd-btn-danger-disabled-foreground)',
   destructive:
     'text-(--hd-btn-danger-ink) hover:bg-(--hd-btn-danger-hover) aria-expanded:bg-(--hd-btn-danger-hover) data-[overlay]:border-2 data-[overlay]:border-(--hd-card) data-[overlay]:bg-(--hd-solid) data-[overlay]:text-(--hd-solid-foreground) data-[overlay]:hover:bg-(--hd-danger) data-[overlay]:hover:text-(--hd-destructive-foreground)',
   link: 'text-(--hd-primary-ink) underline-offset-4 hover:underline',
@@ -143,8 +152,10 @@ const VARIANTS = {
      to let a person read. Only the lead glyph and the name (the row's
      own `data-role`) fade; nothing marked `data-role=muted` — the
      reason — is touched, so it keeps its ink. */
+  /* A choice that holds a picture on a card is a card itself, so it takes the
+     card's corner rather than a row's. */
   choice:
-    'justify-start text-left border-(--hd-btn-border) bg-(--hd-card) text-(--hd-foreground) hover:bg-(--hd-hover) data-[selected]:bg-(--hd-active) data-[on]:bg-(--hd-active) aria-checked:bg-(--hd-active) data-[hard]:data-[on]:border-(--hd-danger) data-[hard]:data-[on]:bg-(--hd-danger-dim) data-[refused]:[&_[data-slot=icon-tile]]:opacity-45 data-[refused]:[&_[data-role=row]]:opacity-45',
+    'justify-start text-left has-[>[data-slot=card]]:rounded-(--hd-card-radius) border-(--hd-btn-border) bg-(--hd-card) text-(--hd-foreground) hover:bg-(--hd-hover) data-[selected]:bg-(--hd-active) data-[on]:bg-(--hd-active) aria-checked:bg-(--hd-active) data-[hard]:data-[on]:border-(--hd-danger) data-[hard]:data-[on]:bg-(--hd-danger-dim) data-[refused]:[&_[data-slot=icon-tile]]:opacity-45 data-[refused]:[&_[data-role=row]]:opacity-45',
   quiet:
     'bg-transparent text-(--hd-secondary-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) aria-expanded:bg-(--hd-hover) aria-pressed:bg-(--hd-hover) data-[on]:bg-(--hd-active) data-[on]:text-(--hd-foreground) data-[active]:bg-(--hd-accent-dim) data-[active]:text-(--hd-accent) data-[live]:bg-(--hd-success-dim) data-[live]:text-(--hd-success-ink)',
   muted:
@@ -189,15 +200,6 @@ const boxedVariants = cva(
         wrap: 'h-auto min-h-(--hd-btn-h) p-(--hd-btn-padding) whitespace-normal has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
         xs: "h-(--hd-target-min) gap-1 px-1.5 text-xs [&_svg:not([class*='size-'])]:size-3",
         sm: `h-(--hd-btn-h-sm) ${SMALL_BOX}`,
-        /* `sm`'s box at the control rung: a small button that stands on the
-           same edge as the controls beside it, where the surface is packed —
-           the page action in a pane's tab row, whose quiet tabs and View
-           trigger stand on `--hd-control-h`. `sm` is a rung above them
-           (`--hd-btn-h-sm`), so the action's top and bottom edges sat two
-           pixels off their line. The height is the control's, so it follows
-           the tabs through the density scopes too; everything else is
-           `sm`'s — literally one string, `SMALL_BOX` above. */
-        control: `h-(--hd-control-h) ${SMALL_BOX}`,
         /* A labelled destination in the sidebar's three-item rail. The row
            keeps the 13px navigation type and 24px hit target, with no outer
            inset so all three names fit together at the rail's narrow width. */
@@ -205,13 +207,13 @@ const boxedVariants = cva(
         /* A small glyph with its own short label, for compact controls whose
            meaning should remain visible beside the mark. */
         'icon-label': 'h-(--hd-btn-h-sm) gap-(--hd-space-1-5) p-0 text-(length:--hd-text-xs)',
-        icon: 'size-(--hd-btn-h) p-0',
+        icon: `size-(--hd-btn-h) p-0 ${GLYPH}`,
         /* The floor, not a literal. This was `size-5` — 20px, four under the
            target the system declares and names twice (`--hd-target-min`,
            `--hd-icon-target`), so the one icon size small enough to be used
            in a dense row was the one that could not be reliably hit. */
-        'icon-xs': 'size-(--hd-icon-target) p-0',
-        'icon-sm': 'size-(--hd-btn-h-sm) p-0',
+        'icon-xs': `size-(--hd-icon-target) p-0 ${SMALL_GLYPH}`,
+        'icon-sm': `size-(--hd-btn-h-sm) p-0 ${GLYPH}`,
         content: 'h-auto p-0 whitespace-normal',
         /* `content`, with a floor under it: a button whose box otherwise
            follows its own words (`GitPane`'s folder-header rows, `.railFolder`)
@@ -316,11 +318,11 @@ const buttonVariants = (props: NonNullable<Parameters<typeof boxedVariants>[0]> 
  * lands where a row's last word would. `(box − glyph) / 2`, negative because
  * the box is always the larger term for every icon size this system has.
  *
- * The glyph is a parameter rather than a constant: `components/Icons.tsx`
- * defaults every icon to 16px, but a `size="icon-sm"` button just as often
- * carries a 12–14px glyph the caller chose for that dense a context (the
- * sidebar's own trailing buttons are 13 and 12), and assuming 16 there left
- * the fix 1–2px short of the column instead of on it.
+ * The box also says how big the glyph is (`GLYPH`, `SMALL_GLYPH`), so the pull
+ * needs nothing but the box. The parameter is for the few whose icon keeps a
+ * size of its own, and it has to name that size: the two used to be picked
+ * apart at every call, and a caller that changed one and not the other left
+ * its glyph 1–2px off the column.
  */
 const BTN_BOX = {
   icon: 'var(--hd-btn-h)',
@@ -328,7 +330,9 @@ const BTN_BOX = {
   'icon-xs': 'var(--hd-icon-target)',
 } as const
 
-const edgePull = (size: keyof typeof BTN_BOX, glyph: number): string =>
+const BTN_GLYPH = { icon: 16, 'icon-sm': 16, 'icon-xs': 14 } as const
+
+const edgePull = (size: keyof typeof BTN_BOX, glyph: number = BTN_GLYPH[size]): string =>
   `calc((${BTN_BOX[size]} - ${glyph}px) / -2)`
 
 /**
@@ -340,7 +344,7 @@ const edgePull = (size: keyof typeof BTN_BOX, glyph: number): string =>
 const buttonEdge = (
   size: keyof typeof BTN_BOX,
   edge: 'start' | 'end',
-  glyph = 16,
+  glyph?: number,
 ): { className: string; style: CSSProperties } => ({
   className: edge === 'end' ? 'me-(--edge-pull)' : 'ms-(--edge-pull)',
   style: { '--edge-pull': edgePull(size, glyph) } as CSSProperties,
@@ -362,8 +366,6 @@ type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & {
   edge?: 'start' | 'end'
   /** Align a small text button's label to the logical content edge. */
   textEdge?: 'start'
-  /** The glyph's own size, when it is not the icon facade's 16px default — read off whatever `size` prop the child icon was actually given. Only meaningful with `edge`. */
-  edgeGlyph?: number
   /** Selection rows may keep the platform cursor while retaining button semantics. */
   cursor?: 'default' | 'pointer'
   /** A quiet row may brighten its inherited label on hover without changing warning ink. */
@@ -385,8 +387,8 @@ type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & {
   swatch?: string
 }
 
-/* The variants that fill their button. A filled button says so on the
-   element, which is what a footer reads to quiet the buttons beside it. */
+/* The variants that are a surface's act. The button says so on the element, so
+   a surface — and a test — can tell the act from the answers beside it. */
 const FILLED = new Set<string>(['default', 'primary', 'danger'])
 
 const Button = ({
@@ -402,7 +404,6 @@ const Button = ({
   shorten = false,
   swatch,
   edge,
-  edgeGlyph = 16,
   textEdge,
   style,
   type,
@@ -441,7 +442,7 @@ const Button = ({
         : ({
             ...style,
             ...(swatch !== undefined ? { '--swatch': swatch } : {}),
-            ...(edgeSize ? { '--edge-pull': edgePull(edgeSize, edgeGlyph) } : {}),
+            ...(edgeSize ? { '--edge-pull': edgePull(edgeSize) } : {}),
           } as CSSProperties)
     }
     /* A bare <button> submits the form around it; nothing in this app means

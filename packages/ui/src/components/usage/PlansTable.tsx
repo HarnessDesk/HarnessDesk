@@ -264,10 +264,10 @@ const TableRowGroup = ({
           <Text role="muted" numeric>{row.resets}</Text>
         </TableCell>
         <TableCell align="end">
-          <Button ref={buttonRef} variant="ghost" size="icon-sm" aria-label={`Details for ${account ?? name}`} aria-expanded={isOpen} aria-controls={bodyId} onClick={onToggle} onKeyDown={(event) => {
+          <Button ref={buttonRef} variant="muted" size="icon-xs" aria-label={`Details for ${account ?? name}`} aria-expanded={isOpen} aria-controls={bodyId} onClick={onToggle} onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle() }
             else if (event.key === 'Escape' && isOpen) { event.preventDefault(); onCollapse() }
-          }}><CaretIcon className={isOpen ? 'rotate-180' : undefined} size={14} /></Button>
+          }}><CaretIcon className={isOpen ? 'rotate-180' : undefined} /></Button>
         </TableCell>
       </TableRow>
       {isOpen && (

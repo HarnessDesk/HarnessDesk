@@ -17,8 +17,13 @@
  *     List commits since a tag (default: the latest v* tag) — check each
  *     against CHANGELOG.md's "## Unreleased" section before cutting one.
  *
- *   node script/release.mjs bump <version>
- *     Bump root/package.json and packages/desktop/package.json to <version>,
+ *   node script/release.mjs next [beta|stable|patch|minor|major|<version>]
+ *     Print the version that comes next and change nothing. Counted from the
+ *     published v* tags; see script/next-version.mjs for the rules.
+ *
+ *   node script/release.mjs bump [beta|stable|patch|minor|major|<version>]
+ *     Bump root/package.json and packages/desktop/package.json to that version
+ *     (nothing said: the next beta),
  *     and point the site demo's download link at the matching arm64 DMG.
  *     Every other packages/*\/package.json stays where it is — see
  *     docs/release.md for why.
@@ -48,17 +53,17 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { withIosReleaseMount } from './ios-release-mount.mjs'
+import { nextVersion } from './next-version.mjs'
 import { smokeArtifacts, smokeVerdict } from './smoke-artifacts.mjs'
-import { verifyAppContents } from './verify-app-contents.mjs'
+import { verifyAppContents, verifyZipReadable } from './verify-app-contents.mjs'
 import { verifyIosArtifact } from './verify-ios-artifact.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SEMVER = /^\d+\.\d+\.\d+(-beta\.\d+)?$/
 
 const fail = message => {
   console.error(message)
@@ -112,8 +117,20 @@ const applyFieldBump = ({ path, text, next }) => {
   console.log(`bumped ${path}`)
 }
 
-const bump = version => {
-  if (!SEMVER.test(version)) fail(`"${version}" doesn't look like X.Y.Z or X.Y.Z-beta.N`)
+/** The version asked for, or the one that follows what is published. Tags are fetched first: a stale list would hand out a used number. */
+const chooseVersion = ask => {
+  try {
+    run('git', ['fetch', '--quiet', '--tags', 'origin'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const tags = run('git', ['tag', '--list', 'v*']).split('\n').filter(Boolean).map(tag => tag.slice(1))
+    return nextVersion(ask, tags)
+  } catch (error) {
+    fail(String(error.stderr || error.message).trim())
+  }
+}
+
+const bump = ask => {
+  const version = chooseVersion(ask)
+  console.log(`version ${version}`)
 
   const versionField = /^(\s*"version":\s*")[^"]+(")/m
   const bumpVersion = match => `${match[1]}${version}${match[2]}`
@@ -182,6 +199,14 @@ const verifyArtifacts = dirArg => {
   const shasum = runCaptured('shasum', ['-a', '256', '-c', 'SHA256SUMS.txt'], { cwd: dir })
   if (shasum.status !== 0) fail(`\nSHA256SUMS.txt does not match what is on disk in ${dir} — stop here.`)
 
+  // An update installs the ZIP, not the DMG.
+  for (const zip of new Set([...dmgs.map(dmg => dmg.replace(/\.dmg$/, '.zip')), ...readdirSync(dir).filter(f => f.endsWith('.zip'))])) {
+    if (!existsSync(join(dir, zip))) fail(`\n${zip} is missing, and an update needs it.`)
+    try { verifyZipReadable(join(dir, zip)) }
+    catch (error) { fail(`\n${zip}: ${error instanceof Error ? error.message : String(error)} Do not publish it.`) }
+    console.log(`${zip}: everyone can read what it installs`)
+  }
+
   for (const dmg of dmgs) {
     console.log(`\n=== ${dmg}`)
 
@@ -244,8 +269,10 @@ switch (command) {
     gap(args[0])
     break
   case 'bump':
-    if (args[0] == null) fail('usage: node script/release.mjs bump <version>')
     bump(args[0])
+    break
+  case 'next':
+    console.log(chooseVersion(args[0]))
     break
   case 'checksums':
     checksums(args[0])
@@ -257,5 +284,5 @@ switch (command) {
     await smokeArtifactsCommand(args)
     break
   default:
-    fail('usage: node script/release.mjs <gap|bump|checksums|verify-artifacts|smoke-artifacts> [args]\nSee docs/release.md for the full recipe.')
+    fail('usage: node script/release.mjs <gap|next|bump|checksums|verify-artifacts|smoke-artifacts> [args]\nSee docs/release.md for the full recipe.')
 }

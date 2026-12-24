@@ -7,6 +7,7 @@ import { folderName } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { useWriting } from '../lib/use-writing'
 import { selectOnFocus } from '../lib/select-on-focus'
+import { focusOutset, transcriptKeyboardFocus, visibleInTranscript } from '../lib/transcript-focus'
 import { sessionUnavailable } from '../lib/session-unavailable'
 import { isChatFolder } from '../lib/chats'
 import { addInstalledTitle, isFirstRun, needsDeskWorkedCheck, useInstalledAgents } from '../lib/first-run'
@@ -152,6 +153,18 @@ const STATUS_PILL_TONE: Record<PaneStatus, Tone> = {
  */
 
 const BOTTOM_TOLERANCE_PX = 1
+
+// Tabbing to a visible row need not scroll at all. Follow small updates,
+// but stop before the next automatic scroll would clip the focused control.
+const focusAtRisk = (scroller: HTMLElement): Element | null => {
+  const focused = transcriptKeyboardFocus(scroller)
+  if (!focused) return null
+  const distance = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+  if (distance <= 0) return null
+  const view = scroller.getBoundingClientRect(), box = focused.getBoundingClientRect()
+  const columns = focused.closest('[data-table-scroll]')?.getBoundingClientRect()
+  return visibleInTranscript(box, view, columns) && box.top - distance - focusOutset(focused) < view.top ? focused : null
+}
 
 /**
  * A first message on its way: the message as sent, and that the session is
@@ -557,6 +570,8 @@ export const Conversation = ({
   const focusedPaneNow = useRef(focusedPane)
   focusedPaneNow.current = focusedPane || keyboardHere === true
   const followTranscript = useRef<() => void>(() => {})
+  const keepInView = useRef<{ focused: Element; bottom: number } | null>(null)
+  const lastTop = useRef(0)
   const scrollIntent = useRef(false)
   const scrollIntentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clearScrollIntent = useCallback(() => {
@@ -632,6 +647,9 @@ export const Conversation = ({
   const onScroll = useCallback(() => {
     const element = scroll.current
     if (!element) return
+    const top = element.scrollTop
+    const movedUp = top < lastTop.current
+    lastTop.current = top
     // Scroll anchoring and late transcript layout also emit scroll. Only an
     // input gesture can release follow; opening a long history never does.
     if (!scrollIntent.current) return
@@ -639,9 +657,12 @@ export const Conversation = ({
     delete element.dataset.autoscrolling
     // Showing Jump to latest can itself change the scroll range. Allow
     // only rounding at the bottom so successive small gestures add up.
-    const distance = element.scrollHeight - element.clientHeight - element.scrollTop
-    setPinned(distance <= BOTTOM_TOLERANCE_PX)
-  }, [markScrollIntent])
+    const distance = element.scrollHeight - element.clientHeight - top
+    if (distance <= BOTTOM_TOLERANCE_PX) setPinned(true)
+    // A downward gesture can trail a growing reply. Keep the current
+    // follow state until the reader reaches the end or scrolls up.
+    else if (movedUp) setPinned(false)
+  }, [markScrollIntent, setPinned])
 
   // A reader who is selecting a word out of a streaming answer must not have
   // it yanked out from under the cursor by the next token — release follow
@@ -724,6 +745,21 @@ export const Conversation = ({
       : held.top
   }, [key, Boolean(mainContent), items, setPinned])
 
+  // Jump to latest takes space from the transcript. After it mounts, move
+  // only enough to reveal the control that stopped automatic following.
+  useLayoutEffect(() => {
+    const held = keepInView.current
+    keepInView.current = null
+    const element = scroll.current
+    if (pinned || !held || !element?.contains(held.focused) || held.focused !== element.ownerDocument.activeElement) return
+    const box = held.focused.getBoundingClientRect(), view = element.getBoundingClientRect()
+    const ring = focusOutset(held.focused)
+    // The dock can cover only the previously visible lines. Never chase
+    // the end of a growing snippet or push its first line off the top.
+    const clipped = Math.min(Math.min(held.bottom, box.bottom + ring) - view.bottom, box.top - ring - view.top)
+    if (clipped > 0) element.scrollTop += Math.ceil(clipped)
+  }, [pinned])
+
   // Layout effect so the jump happens in the same frame the content grows,
   // rather than as a visible lurch afterwards.
   const hasTranscript = items.length > 0 || Boolean(lineage || mainContent)
@@ -734,8 +770,15 @@ export const Conversation = ({
     let frame = 0
     const follow = () => {
       if (scrollIntent.current || !pinnedNow.current) return
+      const focused = focusAtRisk(element)
+      if (focused) {
+        keepInView.current = { focused, bottom: element.getBoundingClientRect().bottom }
+        setPinned(false)
+        return
+      }
       element.dataset.autoscrolling = 'true'
       element.scrollTop = element.scrollHeight
+      lastTop.current = element.scrollTop
       // A no-op assignment fires no event; do not swallow the reader's next scroll.
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => delete element.dataset.autoscrolling)
@@ -749,7 +792,7 @@ export const Conversation = ({
     observer.observe(element)
     if (transcriptContent.current) observer.observe(transcriptContent.current)
     return () => {followTranscript.current = () => {}; observer.disconnect(); cancelAnimationFrame(frame)}
-  }, [items, pinned, key, hasTranscript, Boolean(lineage), Boolean(mainContent)])
+  }, [items, pinned, key, hasTranscript, Boolean(lineage), Boolean(mainContent), setPinned])
 
   // Switching sessions always starts at the bottom of the new transcript.
   useEffect(() => {
@@ -851,7 +894,7 @@ export const Conversation = ({
     <ConversationShell dockInFlow>
       {renaming && <Dialog title="Rename conversation" onClose={() => setRenaming(false)} footer={<>
         <Button disabled={!rename.trim()} onClick={() => void renameSubject()}>Rename</Button>
-        <Button variant="quiet" onClick={() => setRenaming(false)}>Cancel</Button>
+        <Button variant="secondary" onClick={() => setRenaming(false)}>Cancel</Button>
       </>}><FormStack><Field label="Name">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus onFocus={selectOnFocus}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>
         {renameError && <ActionError>{renameError}</ActionError>}
@@ -880,6 +923,11 @@ export const Conversation = ({
             ref={scroll}
             onScroll={onScroll}
             onScrollEnd={clearScrollIntent}
+            onFocusCapture={event => {
+              // Tabbing from the composer can scroll an earlier control into view
+              // without a wheel or scroll key. Only actual movement releases follow.
+              if (transcriptKeyboardFocus(event.currentTarget)) markScrollIntent()
+            }}
             onWheelCapture={markScrollIntent}
             onTouchMoveCapture={markScrollIntent}
             onPointerDownCapture={event => { if (event.target === event.currentTarget) markScrollIntent() }}

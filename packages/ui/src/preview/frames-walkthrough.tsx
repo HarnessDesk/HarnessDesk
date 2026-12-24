@@ -77,7 +77,7 @@ export const WalkthroughFrames = ({ selected, narrow }: { readonly selected: str
           <Page width="canvas" topInset="compact">
             <PageStack spacing="compact">
               <Text role="section" as="h2">{title}</Text>
-              <PageOptions actionLast action={{ label: 'Back to the conversation', run: noop }}>
+              <PageOptions action={{ label: 'Back to the conversation', quiet: true, run: noop }}>
                 <ReviewViews value="walkthrough" change={noop} />
               </PageOptions>
               <PreviewWalkthrough view={view} active={!!selected} />

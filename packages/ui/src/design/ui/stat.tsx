@@ -36,8 +36,8 @@ const statVariants = cva('flex gap-3', {
     variant: {
       plain: 'p-0',
       bordered:
-        'rounded-(--hd-radius) border border-(--hd-border) bg-(--hd-card) p-4 shadow-(--hd-shadow-sm)',
-      tinted: 'rounded-(--hd-radius) p-4',
+        'rounded-(--hd-plate-radius) border border-(--hd-border) bg-(--hd-card) p-4 shadow-(--hd-shadow-sm)',
+      tinted: 'rounded-(--hd-plate-radius) p-4',
     },
     align: {
       start: 'flex-col items-start text-left',

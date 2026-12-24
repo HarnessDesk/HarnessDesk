@@ -131,6 +131,31 @@ it('Cmd P searches the conversation folder and runtime; choosing a file keeps it
   expect(r.store.openEditorFile).toHaveBeenCalledWith(`session:${a}`, '/worktree/src/picked.md', { keep: true })
   expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
+it.each([0, 25, 40])('qualifies a capped search with %i selectable files before moving focus', async count => {
+  vi.useFakeTimers()
+  const r = rig(), request = r.request.getMockImplementation()!
+  const hits = Array.from({ length: 40 }, (_, i) => i < count
+    ? entry(`/worktree/src/item-${i}.ts`)
+    : entry(`/worktree/src/item-${i}`, 'directory'))
+  r.request.mockImplementation((async (method: string, params: unknown) => method === 'workspace/files'
+    ? hits : request(method, params)) as never)
+  await r.render()
+  await act(async () => r.button('Go to file').click())
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Find a file"]')!
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'item')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => vi.advanceTimersByTime(100))
+  const status = document.querySelector<HTMLElement>('[role="dialog"] [role="status"]')!
+  const expected = count ? `1 of ${count} shown, item-0.ts` : 'No files in the first 40 results. Try a more specific search.'
+  expect(status.textContent).toBe(expected)
+  await act(async () => input.blur())
+  expect(status.textContent).toBe('')
+  await act(async () => input.focus())
+  expect(status.textContent).toBe(expected)
+})
 it('an unset filter follows changes arriving later, while explicit All remains All', async () => {
   vi.useFakeTimers()
   const r = rig(), request = r.request.getMockImplementation()!

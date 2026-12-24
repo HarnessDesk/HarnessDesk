@@ -61,7 +61,7 @@
     "weight": "400",
     "line": 20,
     "pad": "16 0 16 0",
-    "radius": 10
+    "radius": 12
   },
   "adopted/marker/variant/border": {
     "h": 30,
@@ -236,7 +236,7 @@
     "text": 14,
     "weight": "400",
     "line": 20,
-    "pad": "1 1 1 1",
+    "pad": "2 2 2 2",
     "radius": 8
   },
   "badge/tabs-list/variant/line": {
@@ -256,7 +256,7 @@
     "radius": 0
   },
   "badge/tabs-trigger/size/icon": {
-    "h": 30,
+    "h": 28,
     "text": 13,
     "weight": "400",
     "line": 20,
@@ -285,14 +285,6 @@
     "weight": "400",
     "line": 13,
     "pad": "0 0 0 0",
-    "radius": 8
-  },
-  "button/button/size/control": {
-    "h": 26,
-    "text": 12,
-    "weight": "400",
-    "line": 20,
-    "pad": "0 10 0 10",
     "radius": 8
   },
   "button/button/size/default": {
@@ -909,7 +901,7 @@
     "weight": "400",
     "line": 20,
     "pad": "16 16 16 16",
-    "radius": 16
+    "radius": 22
   },
   "notices/alert/variant/default": {
     "h": 60,
@@ -917,7 +909,7 @@
     "weight": "400",
     "line": 20,
     "pad": "10 12 10 12",
-    "radius": 10
+    "radius": 16
   },
   "notices/alert/variant/soft": {
     "h": 60,
@@ -925,7 +917,7 @@
     "weight": "400",
     "line": 20,
     "pad": "10 12 10 12",
-    "radius": 10
+    "radius": 16
   },
   "popup-inbox/div/variant/default": {
     "h": 28,
@@ -965,7 +957,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "row/page-title-case/size/page": {
     "h": 17,
@@ -989,7 +981,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "section/section/variant/document": {
     "h": 107,
@@ -997,7 +989,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "section/section/variant/page": {
     "h": 201,
@@ -1029,7 +1021,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "sidebar/sidebar-menu-button/size/default": {
     "h": 30,
@@ -1061,7 +1053,7 @@
     "weight": "400",
     "line": 20,
     "pad": "16 16 16 16",
-    "radius": 10
+    "radius": 12
   },
   "stat/stat/variant/plain": {
     "h": 108,
@@ -1077,10 +1069,10 @@
     "weight": "400",
     "line": 20,
     "pad": "16 16 16 16",
-    "radius": 10
+    "radius": 12
   },
   "subject-actions/div/variant/default": {
-    "h": 26,
+    "h": 24,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1109,7 +1101,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "tables/rows/size/compact": {
     "h": 270,
@@ -1117,7 +1109,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "tables/table/size/comfortable": {
     "h": 210,
@@ -1213,7 +1205,7 @@
     "weight": "400",
     "line": 20,
     "pad": "0 0 0 0",
-    "radius": 10
+    "radius": 12
   },
   "tool-pane/tool-pane/variant/integrated": {
     "h": 224,

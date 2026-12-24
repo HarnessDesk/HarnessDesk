@@ -19,6 +19,8 @@ you write against.
 
 ## Writing a plugin
 
+See the [Plugin UI guide](plugin-ui.md) for a numbered desktop map, screenshots and a working first panel.
+
 A HarnessDesk plugin adds capabilities that **every** agent can use. It is a
 manifest and an `apply` function, and it never imports Cordis, never touches
 `fs` or `fetch` directly, and cannot widen its own reach at runtime.
@@ -68,9 +70,11 @@ never runs half-wired.
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
-| `ctx.fs` | Filesystem access, confined to the checkout the call runs in |
-| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret |
+| `ctx.fs` | Filesystem access, confined to the checkout the call runs in; with the `files` proposed API, `write` takes bytes and makes folders, and a job reaches its own folder. See [data and files](#data-and-files) |
+| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret. The answer is text; for bytes see `ctx.binary` |
+| `ctx.binary` | A request whose body and answer are bytes: an image, a recording, an archive. A proposed API: name `binary` in `proposedApi`; it is held to the same `network` grant. See [bytes over the network](#bytes-over-the-network) |
 | `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.programs` | The same with variables of its own, in a job's own folder, and with its output as it comes. A proposed API: name `programs` in `proposedApi`; it is held to the same `shell` grant. See [running programs](#running-programs) |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |
 | `ctx.browser` | A real browser in the DevTools protocol — see [browser control](browser-control.md) |
@@ -83,6 +87,8 @@ never runs half-wired.
 | `ctx.android` | Android devices and emulators, via `adb` |
 | `ctx.jobs` | Long work in the background — a build, a render, an export — that outlives the turn which started it; see [jobs and artifacts](#jobs-and-artifacts). A [proposed API](#proposed-apis): name `jobs` in `proposedApi` |
 | `ctx.artifacts` | The files that work makes, kept by the desk outside the checkout and handed to agents as `artifact:<id>` references. A proposed API: name `artifacts` in `proposedApi` |
+| `ctx.store` | Small JSON values the plugin keeps for each project, between runs; see [data and files](#data-and-files). A proposed API: name `store` in `proposedApi`; it also needs `storage` |
+| `ctx.files` | Reading a file's bytes, and making a folder. A proposed API: name `files` in `proposedApi` |
 | `ctx.runRecord` | The project's run record, read-only: jobs, answers to steps, what was published and each turn's files — see [the run record](#the-run-record). A proposed API: name `runRecord` in `proposedApi`; it also needs `workspace.read` |
 | `ctx.workspace` | The root the call runs in, and its git branch when that is the open project |
 | `ctx.harness` | This plugin's identity and logging |
@@ -95,7 +101,7 @@ point of use rather than at install time:
 ```ts
 permissions: {
   workspace: { read: true, write: false },
-  shell: false,
+  shell: false,      // or the programs it runs: { programs: ['ffmpeg'] }
   network: { hosts: ['api.example.com'] },   // '*.example.com' also works
   agents: { invoke: false },
   ui: { contribute: false },   // phone: true also shows panels as phone cards
@@ -107,6 +113,8 @@ permissions: {
   forge: false,
   secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
   app: false,        // a screen of its own; see below
+  appCommands: [],   // the commands that screen may ask you to run
+  storage: false,    // data of its own, outside the project
 }
 ```
 
@@ -114,6 +122,97 @@ permissions: {
 `network` grant before it is requested: a redirect to a host the plugin was not
 granted is refused, not followed. A hop to another origin drops the request's
 `Authorization` and `Cookie` headers.
+
+A request a job makes ends when the job is stopped, whether it is still waiting
+for the answer or part of the way through it, and the call rejects. One it makes
+after that is sent as usual, so a stopped job can still cancel what it started
+elsewhere in the time it has to finish.
+
+#### Bytes over the network
+
+`ctx.http.fetch` reads its answer as text, which damages anything that is not.
+`ctx.binary`, a [proposed API](#proposed-apis), sends and reads bytes:
+
+```ts
+const answer = await ctx.binary.fetch('https://api.example.com/v1/images', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ prompt: 'a lighthouse' }),   // or a Uint8Array
+  auth: { secret: 'images' },                         // needs `secrets` too
+  maxBytes: 20_000_000,
+})
+await job.artifacts.put({ name: 'lighthouse.png', bytes: answer.bytes })
+```
+
+The answer is `{ status, headers, bytes }`. Everything else is as it is for
+`ctx.http.fetch`: the `network` grant at every hop, the time limit, signing and
+a job's Stop. A body may be up to 64 MB each way. An answer longer than that, or
+than the smaller `maxBytes` you name, is refused and its connection closed
+rather than cut short, so what you get is always the whole of it.
+
+#### Running programs
+
+`shell: true` lets a plugin run any program on the computer. A plugin that
+needs a few names them instead:
+
+```json
+{
+  "id": "acme-render",
+  "engines": { "harnessdesk": "^1.9" },
+  "permissions": { "shell": { "programs": ["ffmpeg", "xcrun"], "env": ["QUALITY"] } },
+  "proposedApi": ["programs"]
+}
+```
+
+The install review then says "Run ffmpeg and xcrun on this machine, and what
+they start, setting QUALITY" instead of "Run programs on this machine". Every
+other program is refused, for `ctx.shell.run` and `ctx.programs.run` alike.
+
+- A program is a name, as in [`requires`](#what-a-plugin-needs-of-the-computer),
+  never a path, and the desk looks it up on its own PATH. A file of that name
+  inside the project is passed over, even where the PATH leads to it; when it is
+  the only one, the answer says so. On Windows it is an `.exe` or a `.com`; a
+  `.cmd` or `.bat` file needs `shell: true`.
+- What a named program goes on to start is not checked, and the review says so.
+  Many can be told to start another: `sh`, `node` and `make` by design, `git`
+  through its settings. Naming one of those is close to `shell: true`.
+- `env` names the variables `ctx.programs` may set. One that decides what code
+  every program loads, such as `PATH`, `NODE_OPTIONS` or `LD_PRELOAD`, cannot
+  be named. A plugin with `shell: true` may set any.
+- A grant names up to 32 programs and 32 variables.
+- A grant that does not read in full grants no program at all, and the plugin's
+  page says what is wrong with it.
+- `ctx.servers` runs a command line, so it needs `shell: true`.
+
+`ctx.programs`, a [proposed API](#proposed-apis), runs a program the way long
+work needs it:
+
+```ts
+async run(input, job) {
+  const { exitCode, stderr } = await ctx.programs.run('ffmpeg', ['-i', input.source, 'poster.png'], {
+    cwd: job.workDir,
+    env: { QUALITY: 'high' },
+    timeoutMs: 15 * 60_000,
+    onOutput: (text) => job.log(text.trimEnd()),
+  })
+  if (exitCode !== 0) throw new Error(stderr)
+  await job.artifacts.put({ name: 'poster.png', path: `${job.workDir}/poster.png` })
+}
+```
+
+- `env` adds to the environment a `ctx.shell` program gets: up to 64
+  variables and 32 KB in all.
+- `cwd` is a folder in the checkout, as it is for `ctx.shell.run`, or one in
+  the running job's own folder, which needs `storage`.
+- `onOutput(text, stream)` gets what the program writes while it runs, and
+  `stream` is `stdout` or `stderr`. A piece is text, not a line: keep the end of
+  one that stops half way. Each stream comes in order; the two are not timed
+  against each other. A callback that throws, or whose promise is rejected
+  while the program runs, is not called again, and `run` throws the same error
+  once the program has ended.
+- The answer and its limits are those of `ctx.shell.run`: `{ stdout, stderr,
+  exitCode }`, 30 seconds unless `timeoutMs` says otherwise, and 16 MB from each
+  stream. Every piece has been handed over before it comes.
 
 #### Secrets
 
@@ -157,15 +256,25 @@ secrets: [
   { name: 'play', label: 'Google Play', kind: 'google-service-account' },
   { name: 'ci', label: 'CI login', kind: 'basic', read: true },
   { name: 'deploy', label: 'Deploy token', kind: 'bearer' },
+  { name: 'maps', label: 'Maps API key', kind: 'bearer', header: 'X-Api-Key' },
+  { name: 'images', label: 'Images API key', kind: 'bearer', query: 'key' },
 ]
 ```
 
 | `kind` | The person enters | The host sends |
 | --- | --- | --- |
-| `bearer` | a token | `Authorization: Bearer <token>` |
+| `bearer` | a token or an API key | `Authorization: Bearer <token>`, or the value alone in the `header` or `query` the declaration names |
 | `basic` | a username and password | `Authorization: Basic …` |
 | `asc-jwt` | an issuer ID, key ID and `.p8` private key | a fresh ES256 JWT for each request, as App Store Connect expects |
 | `google-service-account` | a service account's JSON key | an OAuth access token, exchanged at the account's token endpoint for the scopes the request names, and reused until a minute before it expires |
+
+A service that takes an API key somewhere other than `Authorization` is still a
+`bearer` secret. `header` names the header the key goes in, and `query` the
+parameter it is added to the address as; a declaration names one of them, not
+both, and the install sentence says which. Prefer `header` when the service
+accepts either, because services often keep the addresses they were asked for in
+their logs. Headers the request itself is built from, such as `Host`, `Cookie`
+and `Content-Length`, cannot be named. These two fields need plugin API 1.8.
 
 The plugin asks the host to sign a request; it never sees the value or the
 header:
@@ -180,9 +289,13 @@ request's host must be in the `network` grant and, when the declaration pins
 `hosts`, in those as well. A signed request goes over `https:`, or plain `http:`
 only to `localhost`, `127.0.0.1` or `[::1]` for a dev server on the same
 machine; anything else is refused before it is sent. Unlike an unsigned request, it does not
-follow redirects: the plugin gets the redirect back. Any `Authorization` header the plugin set is
-replaced, and if the service echoes the credential (as it is, escaped or
-base64-encoded), the plugin sees `[secret]` in its place.
+follow redirects: the plugin gets the redirect back. A header the plugin set where
+the host puts the credential is replaced, a query parameter it set there is refused, and if the service echoes the credential (as it is, escaped as
+JSON, an address or HTML does it, or in base64), the plugin sees `[secret]` in its
+place. For that the host has to be able to read the answer: it chooses which
+compression to accept itself, and refuses an answer in an encoding it cannot
+undo. An echo changed in any other way, such as one inside a compressed file, is
+not recognised, so what keeps a credential safe is the hosts it may be sent to.
 
 `ctx.secrets.describe(name)` answers `{ set, owner, role }`: whether the person
 has entered it, whether it is their own key or the Lead's, and the role the
@@ -957,45 +1070,28 @@ room it gets.
 
 #### A slot, or a panel
 
-Without `mounts`, a contribution is drawn inline at its `slot` and stays there.
-
-Add `mounts` and it becomes a **panel** in the [panel
-system](interface.md#panels): it gets a tab of its own, the person can drag it
-between the areas you list, expand it to fill the content area or the window,
-collapse it and close it, and where they put it is remembered per project.
+For an inline contribution, omit `mounts` and choose one of the
+[five desktop slots](plugin-ui.md). A nonempty `mounts` list takes the
+contribution out of that slot and gives it a command instead.
 
 ```ts
 ctx.ui.register({
-  slot: 'sidebar.panel',
-  mounts: ['right', 'bottom'],   // the first is where it opens
+  slot: 'details.tab',
+  mounts: ['right'],
   label: 'Coverage',
   component: 'hd.panel',
-  data: { blocks: [...] },
+  data: { blocks: [{ type: 'markdown', text: '**86%** line coverage' }] },
 })
 ```
 
-Allowed dock destinations in `mounts` are `'sidebar'`, `'right'`, and
-`'bottom'` (`UiDock = Exclude<UiArea, 'main'>`). The `main` area holds
-conversations or rooms and is never an option for contributed panels.
+In a conversation, press ⌘K, choose `/coverage`, then press Return in
+the composer. The [right panel example](plugin-ui.md#6-right-panel)
+shows both steps. The required `slot` field alone does not open a tab.
 
-The list is a promise the renderer holds you to: a drag onto an area you did
-not name is refused, and the panel's move menu never offers one. Say what
-your panel is actually shaped for — a list belongs on an edge, a wide table
-does not belong in a 280px column — rather than naming all three.
-
-`slot` stays required, and stays meaningful: it is where the contribution is
-drawn by a build that does not know about panels, so an older HarnessDesk
-still shows something rather than nothing.
-
-A panel appears in ⌘K as *Show the &lt;label&gt; panel*, which is how a person
-opens it the first time. It is not docked automatically — a plugin that
-rearranged the window on install would be a plugin people uninstall.
-
-A panel whose plugin is not running says so, keeps its tab, and fills in when
-the plugin loads.
-
-Why the plugin declares the set rather than the app choosing a place — and what
-Codex does instead — is [the docking decision](decisions.md#a-plugin-declares-where-its-ui-may-dock).
+The protocol names `sidebar`, `right` and `bottom` as dock areas. The fixed
+desktop layout accepts panels that support `right`. Use `sidebar.panel`
+without mounts for a [folding sidebar row](plugin-ui.md#1-sidebar).
+For a full page, declare [an app](#a-screen-of-its-own).
 
 #### The thirteen blocks
 
@@ -1237,7 +1333,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | `job.progress(fraction, message?)` | How far along, 0 to 1, or `null` when you cannot say |
 | `job.log(line)` | A line in the job's log |
 | `job.signal` | Aborts when someone presses Stop or the desk shuts down; a program the job runs through `ctx.shell` is ended with it, along with everything that program started, and your own waits should listen for it |
-| `job.workDir` | A folder the desk made for this job alone, removed when it ends |
+| `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
 | `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below) |
 
@@ -1364,9 +1460,81 @@ delivered. It works only from a turn that is
 running. A delivered file belongs to the desk, not to any plugin, so no
 plugin's `ctx.artifacts` lists it.
 
+### Data and files
+
+A plugin's process cannot write to disk. Two proposed APIs write for it, and
+both have the desk do it:
+
+```json
+{
+  "id": "acme-studio",
+  "engines": { "harnessdesk": "^1.7" },
+  "permissions": { "storage": true },
+  "proposedApi": ["store", "files", "jobs"]
+}
+```
+
+`storage` is one permission: a place of the plugin's own on this computer,
+outside the project. The install review says "Keep its own data on this
+computer, outside your project's files". It covers `ctx.store` and a job's own
+folder, and gives no access to the project, which is still `workspace`.
+
+**`ctx.store`** keeps small JSON values under a key, so what a plugin learned
+is there after a restart:
+
+```ts
+const seen = (await ctx.store.get('seen')) ?? []
+await ctx.store.set('seen', [...seen, build])
+await ctx.store.keys('run:')   // every key that starts with run:, in order
+await ctx.store.delete('run:12')
+```
+
+- Each plugin has a store of its own for each project, and cannot name
+  another's. The project is the one the call runs in, and every worktree of a
+  repository is the same project. With no project open, a call reads and writes
+  a store that belongs to no project.
+- A key is up to 200 characters: letters, digits and `. _ : / -`, starting
+  with a letter or a digit. A value is any JSON up to 256 KB. A store
+  holds up to 1000 keys and 4 MB; a write past a limit is refused and changes
+  nothing. Larger things are [artifacts](#jobs-and-artifacts).
+- `get` answers `undefined` for a key that is not there. Values are copies:
+  changing one you read changes nothing until you `set` it. Two calls that read
+  and then set the same key do not wait for each other, and the last one wins.
+- It is a file in the desk's data folder, in plain text. Do not keep a
+  credential there: that is what [secrets](#secrets) are for.
+- Uninstalling the plugin removes it. Turning it off or updating it does not.
+
+**`files`** adds bytes and folders to `ctx.fs`, and `ctx.files`:
+
+```ts
+await ctx.fs.write('out/poster.png', bytes)                         // a Uint8Array
+await ctx.fs.write('out/frames/001.png', bytes, { folders: true })  // makes out/frames
+await ctx.files.mkdir('out/empty')
+const whole = await ctx.files.read('out/poster.png')
+const part = await ctx.files.read('clip.mp4', { offset: 1024, length: 4096 })
+```
+
+One write or read moves up to 64 MB; read a larger file in parts. All of it is
+held to `workspace.read` and `workspace.write`, as text is.
+
+Inside a job, the same calls reach the job's own folder by its full path,
+which needs `storage` and no access to the project:
+
+```ts
+async run(input, job) {
+  const frame = `${job.workDir}/frames/001.png`
+  await ctx.fs.write(frame, bytes, { folders: true })
+  await job.artifacts.put({ name: 'frame.png', path: frame })
+}
+```
+
+The folder is there while the job runs, and only for the job's own calls.
+Another job, another plugin and code still going after the job has ended are
+refused.
+
 ### A screen of its own
 
-Panels are data because most of what a plugin shows fits in nine blocks. A
+Panels use the desk’s built-in blocks. A
 plugin whose work needs a real interface, such as a timeline, a canvas or a
 form that changes as you type, can instead declare a screen of its own: a web
 page the desk shows as a destination, under **Apps** in the sidebar, with the
@@ -1416,7 +1584,10 @@ Declare the page and ask for the grant in `harnessdesk.plugin.json`:
 const app = await HarnessDesk.connect()            // also tells the desk the page is ready
 const cut = await app.call('render', { file: 'launch.json' })
 app.on('progress', ({ percent }) => bar.value = percent)
-app.onDesk(({ online }) => offline.hidden = online)
+app.onDesk(({ online, scheme }) => {               // 'light' or 'dark'
+  offline.hidden = online
+  logo.src = logos[scheme]
+})
 ```
 
 `connect()` works once per page load. Until the page connects, the desk shows
@@ -1478,9 +1649,66 @@ The bridge adds no authority. A handler acts with the plugin's own grants,
 checked at the point of use, so a page can make its plugin do only what the
 plugin could already do.
 
+**A page shows an artifact by its reference.** What the plugin kept with
+[`ctx.artifacts`](#jobs-and-artifacts) has an address on the page's own origin,
+so a picture or a video does not have to travel through `call` in pieces:
+
+```js
+const { reference } = await app.call('render', { file: 'launch.json' })   // what ctx.artifacts.put answered
+video.src = app.artifact(reference)
+```
+
+A video can be played and sought, because the desk answers a request for part
+of a file. A page is served its own plugin's artifacts and no other's, only
+while the manifest names `"artifacts"` in `proposedApi` beside `"app"`, and
+each piece is checked as it is read. An artifact is shown as data: pictures,
+video and sound as themselves, JSON as JSON, any other text as plain text and
+the rest as bytes. A page or a script a plugin kept as an artifact does not run
+from there.
+
+**A page asks the person to run a command.** A step that needs a person's yes,
+such as publishing, is one of the plugin's own
+[slash commands](#slash-commands), and the manifest names those its page may
+ask for:
+
+```json
+"permissions": { "app": true, "appCommands": ["publish"] }
+```
+
+```js
+publish.onclick = async () => {
+  try {
+    if (await app.run('publish', 'launch cut')) status.textContent = 'Published'
+  } catch (error) { status.textContent = error.message }
+}
+```
+
+- The desk asks, over the page, in its own words: the sentence of the
+  `action` the command declares, whether it can be undone, and the command
+  with its whole argument, which is text of at most 1,000 characters. The
+  argument is shown on one line: a line break is written `\n`, a character
+  that does not show as its code, and a long gap as how many blanks it holds. A
+  command that declares no action is asked about as **Run /name**, with a line
+  saying that the plugin does not say whether it can be undone.
+- `run` resolves to `true` when the command ran and `false` when it did not:
+  the person said no, or the question closed. It rejects, with the reason,
+  when it could not be asked or when the command failed.
+- Call it from a click or a key. The desk asks only within five seconds of a
+  press in the page, once for each press, and one question at a time. It sees
+  the press itself, so a click the page makes up does not count.
+- The answer is for that one time. A step the person set to act without asking
+  still asks when a page starts it, and a step they turned off in the open
+  project is refused.
+- The command runs as the person's own, in no conversation, and the desk's
+  record keeps the answer with the command and its argument. Install shows the
+  grant as **Ask you, from its own screen, to run /publish**.
+- `ctx.consent.request` stays refused in a page's `call`, as it is outside any
+  tool call. Use `app.run`.
+
 **The kit** lends the desk's look, versioned with the plugin API's major
 (`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
-person changes theme) and its typeface, and eight controls by class: `hd-button` (with
+person changes theme), its light or dark (`color-scheme`, and `data-hd-scheme`
+on the root for your own rules) and its typeface, and eight controls by class: `hd-button` (with
 `data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
 (on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
 dialogs or overlays: asking the person anything consequential is the desk's,
@@ -1913,16 +2141,22 @@ runtime and the plugin as registered there, which owns them.
 `harnessdesk plugin inspect` lists the proposals a desk offers, and whether
 each runs there.
 
-This version offers eight: `app`, the plugin's side of its own screen
+This version offers thirteen: `app`, the plugin's side of its own screen
 ([A screen of its own](#a-screen-of-its-own)); `jobs` and `artifacts`
 ([jobs and artifacts](#jobs-and-artifacts)); `consent`, its say before a step
 ([steps that wait for a person](#steps-that-wait-for-a-person)); `notify`, a
 note on the person's phone ([a note on the phone](#a-note-on-the-phone));
 `runRecord`, the project's [run record](#the-run-record);
 `secrets`, which adds `ctx.secrets` and `auth` on `ctx.http.fetch`: requests
-the host signs with the secrets the plugin declares ([Secrets](#secrets)); and
+the host signs with the secrets the plugin declares ([Secrets](#secrets));
+`binary`, requests that carry bytes
+([bytes over the network](#bytes-over-the-network));
+`programs`, a program with its own variables and its output as it comes
+([running programs](#running-programs));
 `config`, its settings for the project a call runs in
-([project settings and pins](#project-settings-and-pins)).
+([project settings and pins](#project-settings-and-pins)); `flows`, the Flows
+it ships ([Contributing Flows](#contributing-flows)); and `store` and `files`, the data it keeps and the bytes and folders
+it writes ([data and files](#data-and-files)).
 
 ### Installation and development
 
@@ -2363,12 +2597,27 @@ runtime can confine it). From there the test plays everyone the plugin talks to:
   the app. `consent` answers `'yes'`, `'no'` or `'observe'`, or a function of the
   question. With no answer the step is refused. `kit.consent.asked` keeps every
   question with its sentence and action.
-- **The programs.** A program `ctx.shell` runs by name can be scripted with
+- **The programs.** A program `ctx.shell` or `ctx.programs` runs by name can be scripted with
   `programs: { xcodebuild: (call) => ({ stdout: '…' }) }`. A function that
-  returns nothing marks the call unexpected. A program with no script runs for
+  returns nothing marks the call unexpected, and one that takes a second
+  argument gets the variables the program ran with. A program with no script runs for
   real (git does, in the scratch checkout). `kit.ran` lists the scripted calls
   and `kit.unexpected` the unscripted ones. A program run by an absolute path
   cannot be scripted, so run it by name.
+- **The services.** `services: { 'api.example.com': (request) => ({ json: { … } }) }`
+  answers what the plugin sends there, with a `status`, `headers` and a `body` of
+  text or bytes, or `json`. A request reaches the script after the host allowed
+  it and signed it, so `request.headers` and `request.url` hold the key the host
+  added, and `kit.requests` keeps each one. A function may take its time: Stop
+  and the time limit end the request it has not answered. A function that throws is a
+  service that could not be reached, and one that returns nothing marks the
+  request unexpected (`kit.unexpectedRequests`). A host with no script is
+  refused, so no test reaches a real service by accident; a server the test
+  runs on this machine is reached as usual.
+- **The person's secrets.** `kit.load(path, { secrets: { images: 'a stand-in key' } })`
+  enters a secret as the person would in the plugin's settings, by the name the
+  manifest declares; a kind with more than a token takes the fields its form
+  asks for. `kit.secret(id, name, null)` takes one away again.
 - **Other agents.** `agents` is a recording of what `ctx.agents.ask` answers, in
   order. An ask the recording does not have is refused.
 
@@ -2400,8 +2649,33 @@ test('archiving waits for a person, and the archive is never uploaded', async (t
 
 A job runs in the plugin's process too. `kit.startJob(kind, input)` starts it
 the way an agent does, `kit.settled(id)` waits for it to end, and
-`kit.artifacts({ job })` and `kit.readArtifact(id)` read what it made. Panels are
-read with `kit.panels()`, which holds the data the plugin last sent.
+`kit.stopJob(id)` stops it as the person would. `kit.artifacts({ job })` and
+`kit.readArtifact(id)` read what it made. Panels are read with `kit.panels()`,
+which holds the data the plugin last sent, and `kit.press('Publish')` presses the
+button of that name: it answers whether what the button does ran, why not, or
+the job it started. A command that waits for the person is put to `consent`, as
+a tool's step is.
+
+`kit.page(id)` opens the plugin's [own page](#a-screen-of-its-own) without a
+browser. The page's HTML and scripts do not run: the test does what they would.
+`page.app` is what a page gets from `HarnessDesk.connect()`, and what it sends
+passes the desk's own checks on its way to the plugin:
+
+```js
+const page = await kit.page('acme-render')
+const { reference } = await page.app.call('render', { file: 'launch.json' })
+const video = await page.get(page.app.artifact(reference))                    // a Response, as the page's own fetch gets
+
+await assert.rejects(page.app.run('publish'), /only just after you press/)   // no press, no question
+kit.consent.answer('yes')
+assert.equal(await page.press(() => page.app.run('publish', 'launch cut')), true)
+```
+
+`page.desk({ scheme: 'dark' })` and `page.desk({ online: false })` change what the
+page hears through `onDesk`, `page.get(address)` loads a file of the page's folder
+as the page would, and `page.closed` says why the desk closed it, if it did. What
+only a browser shows, such as the layout, needs the app.
+
 `agent.tape()` turns a sitting into a recording, and `agent.replay(tape)` plays
 it back and names each answer that moved. One kit runs at a time in a process,
 and `kit.dispose()` stops the plugin's process and removes the scratch folders.

@@ -263,8 +263,8 @@ export const LeftColumnProjectsHead = ({ value, onChange, focused, onFocusChange
   return <LeftColumnSectionHead data-left-projects-head filtering={filtering}
     data-filtered={value ? '' : undefined} label="Projects">
     {value && <span className={styles.filtered}><Chip tone="neutral" label="Filtered" />
-      <Button variant="ghost" size="icon-xs" aria-label="Clear list filter" title="Clear list filter"
-        onClick={() => onChange('')}><CrossIcon size={16} /></Button></span>}
+      <Button variant="muted" size="icon-xs" aria-label="Clear list filter" title="Clear list filter"
+        onClick={() => onChange('')}><CrossIcon /></Button></span>}
     <div className={styles.projectFilter}>
       <Search size="compact" icon="filter" collapsed={!filtering} placeholder="Filter by title" label="Filter this list" title="Filter this list"
         value={value} onChange={onChange} onFocus={() => onFocusChange(true)} onBlur={() => onFocusChange(false)}
@@ -274,8 +274,8 @@ export const LeftColumnProjectsHead = ({ value, onChange, focused, onFocusChange
         } }} />
     </div>
     {options}
-    <Button variant="muted" size="icon-xs" edge="end" aria-label="Open a project folder" title="Open a project folder"
-      onClick={onBrowseFolders}><PlusIcon size={16} /></Button>
+    <Button variant="muted" size="icon-xs" aria-label="Open a project folder" title="Open a project folder"
+      onClick={onBrowseFolders}><PlusIcon /></Button>
   </LeftColumnSectionHead>
 }
 export const LeftColumnListOptions = ({ filtered, children }: { filtered: boolean; children: ReactNode }) =>

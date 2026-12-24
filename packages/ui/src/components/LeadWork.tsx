@@ -29,7 +29,7 @@ const WorkActions = ({ card, onClose }: { readonly card: LeadWorkCard; readonly 
   // The same stop the chat's own composer sends; the host then records the chat as stopped, not finished.
   const running = open && card.stage === 'working' && chat ? chatKey(chat) : null
   if (!chat && !team && !pr && !open) return null
-  return <Popover label={<MoreIcon size={16} />} aria-label={`Actions for ${sanitizeText(card.title)}`} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} icons="all">
+  return <Popover label={<MoreIcon />} aria-label={`Actions for ${sanitizeText(card.title)}`} triggerVariant={{ variant: 'muted', size: 'icon-xs' }} icons="all">
     {close => <Menu close={close}>
       {running && <MenuItem icon={<StopIcon size={16} />} label="Stop" title="Stop the chat's current turn" onSelect={() => { void store.interrupt(sessionKey(running.runtime, running.session)) }} />}
       {chat && chatKey(chat) && <MenuItem icon={<CommentIcon size={16} />} label="Open chat" onSelect={() => { const key = chatKey(chat)!; void store.openSession(key.session, { runtime: key.runtime }) }} />}
@@ -120,8 +120,8 @@ export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
         lead={marks[group]} interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
         // Where it lives is on hover: the row says what waits, and its own page says why.
         title={<span title={entry.project ? sanitizeText(entry.project) : undefined}>{sanitizeText(entry.title)}</span>} wrapTitle
-        trail={<Button variant="ghost" size="icon-sm" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
-          onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon size={16} /> : <CommentIcon size={16} />}</Button>} />)}
+        trail={<Button variant="muted" size="icon-xs" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
+          onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon /> : <CommentIcon />}</Button>} />)}
       {items.map(card => { const door = itemDoor(card); return <ListRow key={card.id} size="sm" data-work-item={card.id}
         lead={marks[group]} interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
         title={<span title={card.fact ? sanitizeText(card.fact) : undefined}>{sanitizeText(card.title)}</span>} wrapTitle
@@ -142,8 +142,8 @@ export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
         // The Lead's own check-back is a kind, so it is a word on the label's line: quiet hours and autonomy hold it.
         // A set one is cancelled; one that fired is cleared, which takes it off this card and out of what the Lead is told.
         trail={entry.state === 'set' ? <>{entry.for === 'lead' && <Chip tone="neutral" title="The Lead's own check-back: quiet hours and your autonomy settings hold it">Check-back</Chip>}
-          <Button variant="ghost" size="icon-sm" aria-label={`Cancel reminder: ${sanitizeText(entry.text)}`} title="Cancel reminder" onClick={() => { void cancel(entry) }}><CrossIcon size={16} /></Button></>
-          : <Button variant="ghost" size="icon-sm" aria-label={`Clear reminder: ${sanitizeText(entry.text)}`} title="Clear reminder" onClick={() => { void clear(entry) }}><CrossIcon size={16} /></Button>} />)}</ListRows>
+          <Button variant="muted" size="icon-xs" aria-label={`Cancel reminder: ${sanitizeText(entry.text)}`} title="Cancel reminder" onClick={() => { void cancel(entry) }}><CrossIcon /></Button></>
+          : <Button variant="muted" size="icon-xs" aria-label={`Clear reminder: ${sanitizeText(entry.text)}`} title="Clear reminder" onClick={() => { void clear(entry) }}><CrossIcon /></Button>} />)}</ListRows>
     </ToolGroup>}
     {groups.filter(entry => entry.group === 'done').map(workGroup)}
     {board.more > 0 && <ToolProse variant="note">{board.more} older closed {board.more === 1 ? 'item' : 'items'} not shown</ToolProse>}
