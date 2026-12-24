@@ -7,7 +7,7 @@
   overflow: hidden;
   background: var(--hd-background);
   color: var(--hd-foreground);
-  border-radius: var(--hd-radius-lg);
+  border-radius: var(--hd-plate-radius); /* desk: 14px → 12px, the corner every card has */
   box-shadow: var(--hd-hairline);
   --xy-edge-stroke: var(--hd-border-strong);
   --xy-edge-stroke-selected: var(--hd-foreground); /* desk: AUDIT-6 R13.14, selection follows neutral ink and borders in both themes. */
@@ -23,7 +23,7 @@
 .node { width: 100%; height: 100%; }
 .card {
   background: var(--hd-card);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-plate-radius); /* desk: 10px → 12px, the corner every card has */
   box-shadow: var(--hd-hairline), var(--hd-shadow-sm);
   overflow: hidden;
 }
@@ -57,7 +57,7 @@
   gap: var(--hd-space-0-5);
   padding: var(--hd-space-1);
   background: var(--hd-card);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-plate-radius); /* desk: 10px → 12px, the corner every card has */
   box-shadow: var(--hd-hairline), var(--hd-shadow-sm);
 }
 .canvas :global(.react-flow__handle) {
@@ -75,7 +75,7 @@
 .node[data-readonly="true"] :global(.react-flow__handle) { visibility: hidden; width: 0; height: 0; border: 0; }
 .canvas[data-tool="hand"] :global(.react-flow__handle) { visibility: hidden; }
 .canvas :global(.react-flow__minimap) {
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-plate-radius); /* desk: 10px → 12px, the corner every card has */
   box-shadow: var(--hd-hairline), var(--hd-shadow-sm);
   overflow: hidden;
 }

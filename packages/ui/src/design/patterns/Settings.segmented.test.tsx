@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { Segmented, SegmentedReadout } from './Settings'
 import css from '../ui/switcher.module.css?raw'
+import tokens from '../foundation/tokens.css?raw'
 
 /**
  * `Segmented` documents its own look as "a filled track with the chosen
@@ -107,9 +108,20 @@ it('keeps an unchosen answer at secondary ink — explanation, not a count', () 
 
 it('raises the selected fill toward the primary ink in either theme', () => {
   const block = css.match(/\.track \.item\.item:is\(\[data-active\], \[data-pressed\]\)\s*\{([^}]*)\}/s)?.[1] ?? ''
-  expect(block).toMatch(/background:\s*light-dark\(var\(--hd-background\), color-mix\(in srgb, var\(--hd-muted\) 85%, var\(--hd-foreground\)\)\)/)
+  expect(block).toMatch(/background:\s*var\(--hd-switcher-selected-fill\)/)
+  const fills = [...tokens.matchAll(/--hd-switcher-selected-fill:\s*([^;]+);/g)].map(([, value]) => value)
+  expect(fills).toEqual(['var(--hd-background)', 'color-mix(in srgb, var(--hd-muted) 85%, var(--hd-foreground))'])
   expect(block).toMatch(/color:\s*var\(--hd-foreground\)/)
   expect(block).toMatch(/box-shadow:[^;]*var\(--hd-border-strong\)/)
+})
+
+it('sets no colour with light-dark(), which the built app cannot resolve', () => {
+  // The build lowers the function to variables that only a `color-scheme` rule
+  // defines. The app sets the scheme from script, so the colour is lost.
+  const sheets = import.meta.glob<string>('../../**/*.css', { query: '?raw', import: 'default', eager: true })
+  expect(Object.keys(sheets).length).toBeGreaterThan(50)
+  const users = Object.entries(sheets).filter(([, sheet]) => sheet.replace(/\/\*[\s\S]*?\*\//g, '').includes('light-dark('))
+  expect(users.map(([file]) => file)).toEqual([])
 })
 
 it('refuses a disabled choice and explains the reason on hover', () => {
