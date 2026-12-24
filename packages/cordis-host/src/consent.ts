@@ -46,8 +46,9 @@ export interface ConsentQuestion {
   /** The plugin's id. */
   readonly plugin: string
   readonly pluginName: string
-  /** The plugin providing the tool when a hook asked for this decision. */
+  /** The plugin providing the tool when a hook asked for this decision, and its name. */
   readonly toolPlugin?: string
+  readonly toolPluginName?: string
   /**
    * The plugin whose call this step is part of, when another plugin called the tool (`ctx.plugins.call`). The person is
    * asked every time and told both names: a lasting yes was given to the plugin that owns the step, not to its caller.
@@ -440,11 +441,14 @@ export const withConsentCall = async <T>(owner: string, scope: ScopeQuery, known
   }
 }
 
-/** The tool call of `owner`'s now running in this process, while it runs: what a call to another plugin is made in. */
-export const runningToolCall = (owner: string): { readonly scope: ScopeQuery } & ToolCallLife | null => {
+/**
+ * The tool call of `owner`'s now running in this process, while it runs: what a call to another plugin is made in.
+ * `call` is the same object for one tool call, however often it is asked for.
+ */
+export const runningToolCall = (owner: string): { readonly call: object; readonly scope: ScopeQuery } & ToolCallLife | null => {
   const call = consentCall.getStore()
   return call && call.owner === owner && !call.over && !call.signal?.aborted && call.known() !== undefined
-    ? { scope: call.scope, ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}) }
+    ? { call, scope: call.scope, ...(call.signal ? { signal: call.signal } : {}), ...(call.waiting ? { waiting: call.waiting } : {}) }
     : null
 }
 

@@ -147,7 +147,7 @@ export type {
 } from './services.js'
 export { callingPlugin, withCallingPlugin, type PluginCaller } from './calling-plugin.js'
 export {
-  assertNamesPlugin, boundPluginAnswer, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal,
+  assertNamesPlugin, boundPluginAnswer, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal,
   OUTSIDE_TOOL_CALL_REFUSAL, PLUGINS_PROPOSAL, pluginSourceKey, THIRD_PLUGIN_REFUSAL,
   type PluginCallEngine, type PluginCallRequest, type PluginCallStatus, type PluginsApi,
 } from './plugin-calls.js'

@@ -132,6 +132,27 @@ test('a call the manifests do not both allow is refused by the host, whatever th
   } finally { await d.cleanup() }
 })
 
+test('one tool call has four calls open at a time and makes a hundred, and what is over that does not fill the record', async () => {
+  const d = await desk('limits')
+  try {
+    await d.both()
+    const many = async (args: Record<string, unknown>): Promise<string[]> => json(await d.invoke('use_many', args))['answers'] as string[]
+    const busy = 'Not done: this tool call already has 4 calls to other plugins open. Wait for one to answer.'
+    assert.deepEqual(await many({ tool: 'misbehave', args: { how: 'slow' }, times: 6, together: true }), ['answered', 'answered', 'answered', 'answered', busy, busy])
+    // The next tool call starts at nothing.
+    assert.deepEqual(await many({ tool: 'count_words', args: { path: 'notes.txt' }, times: 4, together: true }), Array(4).fill('answered'))
+
+    d.calls.length = 0
+    const over = 'Refused: one tool call makes at most 100 calls to other plugins.'
+    // Refused by the host each time, and counted all the same.
+    const refused = await many({ tool: 'not_registered', args: {}, times: 130 })
+    assert.ok(refused.slice(0, 100).every((said) => /has no tool called not_registered/.test(said)), JSON.stringify(refused.slice(0, 1)))
+    assert.deepEqual(refused.slice(100), Array(30).fill(over))
+    assert.equal(d.calls.length, 101, 'the first past the limit is on record, and no other')
+    assert.equal(d.calls.at(-1)?.reason, over)
+  } finally { await d.cleanup() }
+})
+
 test('a process that skips its own checks is still refused by the host', async () => {
   const d = await desk('forged')
   try {
@@ -180,6 +201,7 @@ test('a call is made only in one of the plugin’s own tool calls, and not in wo
     assert.match(refusal(json(await d.invoke('early')) as unknown as ToolResult), outside)
     await d.invoke('leave')
     assert.match(refusal(json(await d.invoke('late')) as unknown as ToolResult), outside)
+    assert.deepEqual(d.calls, [], 'a call of no conversation is in the plugin’s own log, and not in the desk’s record')
   } finally { await d.cleanup() }
 })
 
@@ -208,7 +230,7 @@ test('another package that takes the called plugin’s id is not covered by the 
 
     // Installing Release again shows the plugin that is here now, and agreeing to that is the new yes.
     const again = await d.host.inspectPlugin(join(d.dir, 'release'))
-    assert.ok(again.update?.changes.some((change) => change.change === 'added' && change.line === 'Use count_words from Word count too, which can read files in the open project'), JSON.stringify(again.update))
+    assert.ok(again.update?.changes.some((change) => change.change === 'added' && change.line === 'Use count_words from Word count too (word-count), which can read files in the open project'), JSON.stringify(again.update))
     await d.host.installPlugin(join(d.dir, 'release'), again.manifestDigest)
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
   } finally { await d.cleanup() }
@@ -224,7 +246,16 @@ test('an update from another place is told to break the calls, and one that asks
     await writeFile(path, JSON.stringify({ ...manifest, version: '1.1.0', permissions: { ...manifest.permissions, network: { hosts: ['*'] } } }))
     const more = await d.host.inspectPlugin(same)
     const gets = more.update?.changes.find((change) => change.line === 'Let Release use its count_words tool')
-    assert.deepEqual([gets?.change, gets?.note], ['changed', 'That tool gets what this version adds'], JSON.stringify(more.update))
+    assert.deepEqual([gets?.change, gets?.note], ['changed', 'This version changes what that tool can do'], JSON.stringify(more.update))
+    // So does a step that no longer waits, and an API it did not name before; a grant that is gone does not.
+    const noted = async (over: Manifest): Promise<boolean> => {
+      await writeFile(path, JSON.stringify({ ...manifest, version: '1.0.1', ...over }))
+      return (await d.host.inspectPlugin(same)).update!.changes.some((change) => change.line === 'Let Release use its count_words tool')
+    }
+    assert.equal(await noted({ actions: [] }), true)
+    assert.equal(await noted({ proposedApi: [...manifest.proposedApi as string[], 'notify'] }), true)
+    assert.equal(await noted({ permissions: { calls: manifest.permissions.calls } }), false)
+    await writeFile(path, JSON.stringify({ ...manifest, version: '1.1.0', permissions: { ...manifest.permissions, network: { hosts: ['*'] } } }))
     await d.host.installPlugin(same, more.manifestDigest)
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3, 'the same package at a new version is the same plugin')
 
@@ -244,7 +275,7 @@ test('a plugin nobody agreed to any calls for makes none, and a rollback goes ba
     assert.deepEqual(record['release']?.['calls'], { 'word-count': `local:${join(d.dir, 'word-count')}` })
     const { calls: _calls, ...unbound } = record['release']!
     await writeFile(path, JSON.stringify({ ...record, release: unbound }))
-    assert.match(refusal(await d.use('count_words', { path: 'notes.txt' })), /was allowed to call, or comes from another place/)
+    assert.equal(refusal(await d.use('count_words', { path: 'notes.txt' })), 'Refused: nobody has allowed Release to call Word count yet. Install Release again to allow it.')
     await writeFile(path, JSON.stringify(record))
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
 
@@ -294,7 +325,7 @@ test('Stop ends the wait for the called tool, and whoever waits on the call hear
     // The calling tool may still answer, with a call that was not waited for.
     assert.equal(stopped.ok && json(stopped)['ok'], false, JSON.stringify(stopped))
     assert.ok(Date.now() - started < 5_000)
-    assert.equal(d.calls.at(-1)?.outcome, 'failed')
+    assert.equal(d.calls.at(-1)?.outcome, 'stopped', 'how the tool ended is not known, so the record does not say that it failed')
 
     const waits: boolean[] = []
     port((question) => { question.waiting?.(true); question.waiting?.(false); return { answer: 'yes', mode: 'ask' } })

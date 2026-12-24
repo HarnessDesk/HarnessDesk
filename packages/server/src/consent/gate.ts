@@ -1,6 +1,7 @@
 import type { ConsentAnswer, ConsentPort, ConsentQuestion, ConsentSpend } from '@harnessdesk/cordis-host'
 import {
   actionLabel,
+  askedByLine,
   consentModeAllowed,
   type ApprovalOption,
   type ConsentAnsweredBy,
@@ -232,7 +233,8 @@ export class ConsentGate implements ConsentPort {
     const held: HeldQuestion = {
       summary: question.sentence,
       reason: [
-        ...(question.callingPlugin ? [`Asked by ${question.callingPlugin.name}, through ${question.pluginName}.`] : []),
+        // A hook's question carries the hook's plugin; the tool is still the one the caller went through.
+        ...(question.callingPlugin ? [askedByLine(question.callingPlugin, { id: question.toolPlugin ?? question.plugin, name: question.toolPluginName ?? question.pluginName })] : []),
         `${question.pluginName} waits for your say before this step.`,
         ...(question.accessReasons ?? []),
         ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),

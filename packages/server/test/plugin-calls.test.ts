@@ -8,7 +8,8 @@ import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { filesPlugin } from '@harnessdesk/plugins'
 import { runtimeId, sessionId, type ConsentMode, type ScopeQuery, type ToolResult } from '@harnessdesk/protocol'
 
-import { GatedRegistry, type HeldQuestion } from '../src/ceilings/gate.js'
+import { PERSON, type TurnCause } from '../src/ceilings/cause.js'
+import { CeilingGate, GatedRegistry, type HeldQuestion } from '../src/ceilings/gate.js'
 import { ConsentGate, type HeldAnswer } from '../src/consent/gate.js'
 import { ConsentRecordLog } from '../src/consent/store.js'
 import { Host, StateStore } from '../src/index.js'
@@ -31,7 +32,13 @@ export const plugin = { name: 'word-count', inject: ['tools', 'hooks'], apply(ct
     const answer = await ctx.consent.request(step)
     return answer.answer + ' ' + (answer.token ? await ctx.consent.use(answer.token, step) : false)
   } })
+  ctx.tools.register({ name: 'fetch_count', description: 'Reaches the network.', inputSchema, execute: () => 'fetched' })
   ctx.hooks.register({ event: 'preToolUse', match: ['read_file'], handle: ({ arguments: args }) => args.path === 'private.txt' ? { decision: 'deny', reason: 'Not that one.' } : undefined })
+} }
+`
+const guard = `
+export const plugin = { name: 'guard', inject: ['hooks'], apply(ctx) {
+  ctx.hooks.register({ event: 'preToolUse', match: ['publish_midway'], handle: () => ({ decision: 'ask', reason: 'Look first.' }) })
 } }
 `
 const release = `
@@ -41,7 +48,7 @@ export const plugin = { name: 'release', inject: ['tools'], apply(ctx) {
 } }
 `
 
-const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed') => {
+const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed', guarded = false) => {
   const dir = await realpath(tempDir('hd-plugin-calls-'))
   const project = join(dir, 'project'), store = join(dir, 'plugins')
   await mkdir(project)
@@ -60,7 +67,13 @@ const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed') 
     ask: async (_caller, question) => { asked.push(question); return answer() },
   })
   setConsentPort(gate)
-  const gated = new GatedRegistry(extensions, () => null, { consent: () => gate, live: () => true, signalFor: () => new AbortController().signal })
+  // What the turn may do: a person's own at first, or what an agent that may only edit asked for.
+  const turn = { cause: PERSON }
+  const ceilings = new CeilingGate({
+    rootOf: (runtime, session) => ({ runtime, sessionId: session }), ceilingOf: () => null, causeOf: () => turn.cause, nameOf: () => 'Lander', say: () => {},
+    askPerson: async (_runtime, _session, question) => { asked.push(question); return 'allowed' },
+  })
+  const gated = new GatedRegistry(extensions, () => ceilings, { consent: () => gate, live: () => true, signalFor: () => new AbortController().signal })
   extensions.setPluginCallGate({ invoke: (id, args, scope) => gated.invokePluginTool(id, args, scope), record: (call) => host.recordPluginCall(call) })
   extensions.setWorkspace({ root: project, branch: null })
   t.after(async () => { setConsentPort(null); await host.dispose(); await extensions.dispose() })
@@ -68,8 +81,9 @@ const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed') 
   await extensions.loadBuiltin(filesPlugin)
   await extensions.loadInstalledPlugins()
   for (const [id, code, manifest] of [
-    ['word-count', word, { name: 'Word count', permissions: {}, proposedApi: ['consent'], offers: ['publish_count', 'publish_midway'], actions: [{ id: 'publish', sentence: 'Publish build 42', undoable: true, fromNowOn: true }] }],
-    ['release', release, { name: 'Release', permissions: { calls: ['files/read_file', 'files/delete_file', 'word-count/publish_count', 'word-count/publish_midway'] }, proposedApi: ['plugins'] }],
+    ...(guarded ? [['guard', guard, { name: 'Guard', permissions: {} }] as const] : []),
+    ['word-count', word, { name: 'Word count', permissions: { network: { hosts: ['example.com'] } }, proposedApi: ['consent'], offers: ['publish_count', 'publish_midway', 'fetch_count'], actions: [{ id: 'publish', sentence: 'Publish build 42', undoable: true, fromNowOn: true }] }],
+    ['release', release, { name: 'Release', permissions: { calls: ['files/read_file', 'files/delete_file', 'word-count/publish_count', 'word-count/publish_midway', 'word-count/fetch_count'] }, proposedApi: ['plugins'] }],
   ] as const) {
     const from = join(dir, id)
     await mkdir(from)
@@ -90,7 +104,7 @@ const desk = async (t: TestContext, answer: () => HeldAnswer = () => 'allowed') 
   }
   const use = (plugin: string, tool: string, args: unknown = {}): Promise<string> => said('use', { plugin, tool, args })
   const audited = async () => (await host.call('audit/query', {})).filter((entry) => entry.kind === 'plugin/call')
-  return { dir, project, host, record, asked, policy, said, use, audited }
+  return { dir, project, host, record, asked, policy, turn, said, use, audited }
 }
 
 test('a plugin reads a file with a built-in’s tool, a hook on that tool still says no, and both calls are on record', async (t) => {
@@ -138,4 +152,24 @@ test('Off and a dry run hold for a call from another plugin too', async (t) => {
   d.policy.mode = 'observe'
   assert.match(await d.use('word-count', 'publish_count'), /^published \(observe\)/)
   assert.equal(d.asked.length, 0)
+})
+
+test('a question about what the conversation may do names the plugin that called, as a step’s own card does', async (t) => {
+  const d = await desk(t)
+  const editor: TurnCause = { kind: 'message', from: { runtime: runtimeId('fake'), sessionId: 'other', name: 'Reviewer' }, ceiling: { level: 'edit', hold: 'held' } }
+  d.turn.cause = editor
+  assert.equal(await d.use('word-count', 'fetch_count'), 'fetched')
+  assert.equal(d.asked.length, 1)
+  assert.match(d.asked[0]!.reason, /^Asked by Release, through Word count\. Reviewer may edit, /)
+  // For an agent's own call the question is as it was.
+  assert.equal(await d.said('fetch_count'), 'fetched')
+  assert.match(d.asked[1]!.reason, /^Reviewer may edit, /)
+})
+
+test('a card that a third plugin’s hook raised still says whose tool the caller went through', async (t) => {
+  const d = await desk(t, () => 'allowed', true)
+  assert.match(await d.use('word-count', 'publish_midway'), /^yes true/)
+  const [raised] = d.asked
+  assert.match(raised!.reason, /^Asked by Release, through Word count\. Guard waits for your say/)
+  assert.equal(raised!.facts?.find((fact) => fact.label === 'Tool provider')?.value, 'Word count')
 })

@@ -44,7 +44,7 @@ export interface SessionAuditEntry {
     | 'grant/cleared'
     /**
      * A plugin used a tool of another (`ctx.plugins.call`), or was refused: `name` is the calling plugin, `op` the tool as
-     * `plugin/tool`, `status` how it ended (`answered`, `failed` or `refused`) and `detail` why the host refused it. Never what was
+     * `plugin/tool`, `status` how it ended (`answered`, `failed`, `refused` or `stopped`) and `detail` why the host refused it. Never what was
      * asked or answered.
      */
     | 'plugin/call'

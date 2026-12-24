@@ -6,11 +6,11 @@ import { FLOWS_PROPOSAL, PLUGIN_FLOW_LIMIT, isPluginFlowId, isPluginFlowSource }
 import { ARTIFACTS_PROPOSAL, JOBS_PROPOSAL, sameJobProject, type ArtifactPut, type JobRunRequest, type PluginWork } from '@harnessdesk/cordis-host'
 import { manifestDigest, pinProjectPlugin, projectConfig, projectInstallRefusal, projectRefusal, requirementsRefusal, standProjectPlugins, type InstalledPluginFacts } from '@harnessdesk/cordis-host'
 import {
-  assertNamesPlugin, boundPluginAnswer, callingPlugin, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
+  assertNamesPlugin, boundPluginAnswer, callingPlugin, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal, OUTSIDE_TOOL_CALL_REFUSAL,
   PLUGINS_PROPOSAL, pluginSourceKey, rolledBack, runningToolCall, THIRD_PLUGIN_REFUSAL, withCallingPlugin, withToolCall,
   type ConsentBinding, type PluginCaller, type PluginCallRequest, type PluginCallStatus, type ToolCallLife,
 } from '@harnessdesk/cordis-host'
-import { describePluginCalls, parsePluginCallName, type CalledPluginFacts, type PluginGrantChange, type PluginSource, type PluginUpdateReview } from '@harnessdesk/protocol'
+import { describePluginCalls, parsePluginCallName, PLUGIN_CALL_LIMITS, shownPluginName, type CalledPluginFacts, type PluginGrantChange, type PluginSource, type PluginUpdateReview } from '@harnessdesk/protocol'
 import { clearPluginStore, cleanNote, PermissionDenied, readRunRecord, RUN_RECORD_NO_PROJECT, RUN_RECORD_PROPOSAL, type PluginNotes } from '@harnessdesk/cordis-host'
 import { parseRunRecordQuery, type ProjectPlugins } from '@harnessdesk/protocol'
 import type { ArtifactKind, PluginJobStarter } from '@harnessdesk/protocol'
@@ -428,6 +428,8 @@ interface LimitWatch {
 
 /** The tool call a plugin's call to another one is made in: its conversation and project, its life, and who it runs for. */
 interface PluginCallOrigin extends ToolCallLife {
+  /** One object for one tool call: what its calls to other plugins are counted by. */
+  readonly call: object
   readonly scope: ScopeQuery
   /** Set when the calling tool itself runs for another plugin: it calls no third one. */
   readonly calledBy?: PluginCaller
@@ -446,8 +448,11 @@ export interface PluginCallRecord {
   readonly tool: string
   /** The calling conversation and project. */
   readonly scope: ScopeQuery
-  /** `refused`: the host did not make the call. `failed`: it was made, and the answer was no or an error. */
-  readonly outcome: 'answered' | 'failed' | 'refused'
+  /**
+   * `refused`: the host did not make the call. `failed`: it was made, and the answer was no or an error. `stopped`: it
+   * was made, and Stop or the end of the calling tool came before an answer, so how the tool ended is not known.
+   */
+  readonly outcome: 'answered' | 'failed' | 'refused' | 'stopped'
   /** Why the host did not make it. Never what the tool said. */
   readonly reason?: string
   readonly durationMs: number
@@ -2400,6 +2405,7 @@ export class PluginHostProcess {
     const release = leased.hold()
     try {
       return await calls.call(request, {
+        call,
         scope: call.scope, signal: call.signal(),
         ...(call.waiting ? { waiting: call.waiting } : {}),
         ...(call.calledBy ? { calledBy: call.calledBy } : {}),
@@ -3931,13 +3937,20 @@ export class SupervisedExtensionHost {
     origin: PluginCallOrigin | null,
   ): Promise<ToolResult> {
     const startedAt = Date.now()
+    const made = origin ? this.#callsMade.get(origin.call) ?? { open: 0, all: 0 } : null
+    if (origin && made) this.#callsMade.set(origin.call, made)
+    // Counted before anything is judged, so a call that is refused is not a free one.
+    const nth = made ? ++made.all : 0
     const done = (outcome: PluginCallRecord['outcome'], result: ToolResult): ToolResult => {
       const reason = outcome === 'refused' && !result.ok ? result.error : undefined
       const member = this.#members.get(caller.id)
       if (reason && member) remember(member.log, `${new Date().toISOString()} ctx.plugins.call ${request.plugin}/${request.tool}: ${reason}`)
+      // The record is the desk's, and no plugin's to fill: a call made outside any tool call, or past what one may make, is
+      // in the plugin's own log alone. The first past the limit is kept, so the record shows that it was reached.
+      if (!origin || nth > PLUGIN_CALL_LIMITS.perToolCall + 1) return result
       try {
         this.#callGate?.record?.({
-          caller: caller.id, plugin: request.plugin, tool: request.tool, scope: origin?.scope ?? {}, outcome,
+          caller: caller.id, plugin: request.plugin, tool: request.tool, scope: origin.scope, outcome,
           ...(reason ? { reason } : {}), durationMs: Date.now() - startedAt,
         })
       } catch (error) {
@@ -3947,18 +3960,40 @@ export class SupervisedExtensionHost {
     }
     const refuse = (error: string): ToolResult => done('refused', { ok: false, error })
 
+    if (nth > PLUGIN_CALL_LIMITS.perToolCall) return refuse(CALLS_IN_ALL_REFUSAL)
     if (!namesPluginCall(caller.permissions, request.plugin, request.tool)) return refuse(notNamedRefusal(request.plugin, request.tool))
     if (origin?.calledBy) return refuse(THIRD_PLUGIN_REFUSAL)
-    if (!origin || origin.signal?.aborted) return refuse(OUTSIDE_TOOL_CALL_REFUSAL)
+    if (!origin || !made || origin.signal?.aborted) return refuse(OUTSIDE_TOOL_CALL_REFUSAL)
     const gate = this.#callGate
     if (!gate) return refuse(NO_PLUGIN_CALLS_REFUSAL)
+    if (made.open >= PLUGIN_CALL_LIMITS.atOnce) return refuse(CALLS_AT_ONCE_REFUSAL)
+    made.open += 1
+    try {
+      return await this.#makeCall(caller, request, origin, gate, done)
+    } finally {
+      made.open -= 1
+    }
+  }
+
+  /** What each tool call has asked of other plugins, for as long as it is around. */
+  readonly #callsMade = new WeakMap<object, { open: number; all: number }>()
+
+  async #makeCall(
+    caller: PluginCaller, request: PluginCallRequest, origin: PluginCallOrigin, gate: PluginCallGate,
+    done: (outcome: PluginCallRecord['outcome'], result: ToolResult) => ToolResult,
+  ): Promise<ToolResult> {
+    const refuse = (error: string): ToolResult => done('refused', { ok: false, error })
     const called = this.#pluginCalled(request.plugin)
     if (!called) return refuse(`Not done: the plugin ${request.plugin} is not installed.`)
     const name = called.identity.name
     // The yes was for the plugin of that id that was there, or that the person was told of when it came: from one source.
     const own = this.#kernelPluginIds().has(caller.id)
     const agreed = own ? 'builtin' : (await this.#consent.entry(caller.id).catch(() => undefined))?.calls?.[request.plugin]
-    if (agreed === undefined || agreed !== await this.#sourceOf(request.plugin)) {
+    if (agreed === undefined) {
+      // The other plugin was not here, or could not be shown, when this one was agreed to.
+      return refuse(`Refused: nobody has allowed ${caller.name} to call ${name} yet. Install ${caller.name} again to allow it.`)
+    }
+    if (agreed !== await this.#sourceOf(request.plugin)) {
       return refuse(own
         ? `Refused: ${caller.name} is part of HarnessDesk and calls only plugins that are.`
         : `Refused: ${name} is not the plugin ${caller.name} was allowed to call, or comes from another place than it did then. Install ${caller.name} again to allow it.`)
@@ -3971,17 +4006,19 @@ export class SupervisedExtensionHost {
 
     const { signal, waiting } = origin
     let stop: (() => void) | undefined
-    const stopped = new Promise<ToolResult>((resolve) => {
-      stop = () => resolve({ ok: false, error: CONSENT_WITHDRAWN })
+    const stopped = new Promise<null>((resolve) => {
+      stop = () => resolve(null)
       signal?.addEventListener('abort', stop, { once: true })
     })
     try {
       const result = await Promise.race([stopped, this.#ofNoCall(() =>
         withToolCall({ ...(signal ? { signal } : {}), ...(waiting ? { waiting } : {}) }, () =>
           withCallingPlugin({ id: caller.id, name: caller.name }, () => gate.invoke(tool.id, request.args, origin.scope))))])
+      // The tool is told to stop as well, and is held to its own time limit, but nobody waits here for how it ends.
+      if (result === null || (signal?.aborted && !result.ok)) return done('stopped', { ok: false, error: CONSENT_WITHDRAWN })
       return done(result.ok ? 'answered' : 'failed', boundPluginAnswer(request.tool, result))
     } catch (error) {
-      return done('failed', { ok: false, error: error instanceof Error ? error.message : String(error) })
+      return done(signal?.aborted ? 'stopped' : 'failed', { ok: false, error: error instanceof Error ? error.message : String(error) })
     } finally {
       if (stop) signal?.removeEventListener('abort', stop)
     }
@@ -4029,12 +4066,13 @@ export class SupervisedExtensionHost {
     // The other way round: the plugins here that name a tool of this one.
     const source = pluginSourceKey(inspected.source)
     const offered = this.#pluginCalled(inspected.id)?.offers ?? []
-    const widened = (update?.changes ?? []).some((change) => change.area === 'permission' && change.change === 'added')
+    // Any change to a step that waits counts too: one that is gone is a step the tool now takes without asking.
+    const widened = (update?.changes ?? []).some((change) => change.area === 'action' || (change.area !== 'requirement' && change.change !== 'removed'))
     const callers: string[] = [], lines: string[] = []
     for (const member of this.#members.values()) {
       if (member.id === inspected.id) continue
       const agreed = (await this.#consent.entry(member.id).catch(() => undefined))?.calls?.[inspected.id]
-      const name = member.identity?.name ?? member.id
+      const name = shownPluginName(member.id, member.identity?.name ?? member.id)
       for (const value of member.permissions?.calls ?? []) {
         const call = parsePluginCallName(value)
         if (call?.plugin !== inspected.id || !inspected.offers?.includes(call.tool)) continue
@@ -4047,7 +4085,7 @@ export class SupervisedExtensionHost {
         if (agreed === undefined) callers.push(member.id)
         lines.push(line)
         if (agreed === undefined || !offered.includes(call.tool)) changes.push({ area: 'permission', change: 'added', line })
-        else if (widened) changes.push({ area: 'permission', change: 'changed', line, note: 'That tool gets what this version adds' })
+        else if (widened) changes.push({ area: 'permission', change: 'changed', line, note: 'This version changes what that tool can do' })
       }
     }
     this.#callsShown.delete(inspected.id)

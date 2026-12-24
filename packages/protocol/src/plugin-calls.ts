@@ -18,6 +18,10 @@ export const PLUGIN_CALL_LIMITS = {
   offers: 64,
   /** The most a call's arguments, or its answer, may take as JSON. */
   bytes: 1024 * 1024,
+  /** Calls one tool call may have open at the same time. */
+  atOnce: 4,
+  /** Calls one tool call may make in all, a refused one included. */
+  perToolCall: 100,
 } as const
 
 /** A tool's name as `offers` and `calls` may write it: what a plugin registers it under. */
@@ -39,6 +43,25 @@ export const parsePluginCallName = (value: unknown): PluginCallName | null => {
   const plugin = value.slice(0, Math.max(slash, 0)), tool = value.slice(slash + 1)
   return PLUGIN_ID.test(plugin) && TOOL_NAME.test(tool) ? { plugin, tool } : null
 }
+
+const SHOWN_NAME = 40
+
+/**
+ * A plugin's name where a person is told of two plugins: a card, or an install
+ * review. A name is whatever its manifest says, so it is one short line here,
+ * and the id, which no two plugins share, stands beside a name that does not
+ * read as it: `Word count`, but `Release (word-count)`.
+ */
+export const shownPluginName = (id: string, name: string): string => {
+  const line = [...name.replace(/[\p{C}\p{Z}]+/gu, ' ').trim()]
+  const shown = line.length > SHOWN_NAME ? `${line.slice(0, SHOWN_NAME - 1).join('').trimEnd()}…` : line.join('')
+  if (!shown) return id
+  return shown.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') === id ? shown : `${shown} (${id})`
+}
+
+/** Who is behind a question put to a person when one plugin's tool runs for another: said first on every such card. */
+export const askedByLine = (caller: { readonly id: string; readonly name: string }, called: { readonly id: string; readonly name: string }): string =>
+  `Asked by ${shownPluginName(caller.id, caller.name)}, through ${shownPluginName(called.id, called.name)}.`
 
 /** What the host knows of a plugin another one names: its name, whether it offers the tool, and its own grants. */
 export interface CalledPluginFacts {
@@ -66,10 +89,11 @@ export const describePluginCalls = (
   if (!known) return [`Use ${name.tool} from the ${name.plugin} plugin`]
   const called = known(name.plugin)
   if (!called) return [`Use ${name.tool} from ${name.plugin}, which is not installed`]
-  if (!called.permissions) return [`Use ${name.tool} from ${called.name}, which is not running: what it can reach is not known`]
-  if (!called.offers.includes(name.tool)) return [`Use ${name.tool} from ${called.name}, which does not offer it to other plugins`]
+  const from = shownPluginName(name.plugin, called.name)
+  if (!called.permissions) return [`Use ${name.tool} from ${from}, which is not running: what it can reach is not known`]
+  if (!called.offers.includes(name.tool)) return [`Use ${name.tool} from ${from}, which does not offer it to other plugins`]
   // Its panels and its screen are no part of what a tool of it does, and a tool it runs for another plugin calls no third.
   const reach = grantLines({ ...called.permissions, ui: { ...called.permissions.ui, contribute: false }, app: false, appCommands: [], calls: [] })
-  if (reach.length === 0) return [`Use ${name.tool} from ${called.name}, which reaches nothing of yours itself`]
-  return [`Use ${name.tool} from ${called.name}, which can ${reach.map(lowerFirst).join('; ')}`]
+  if (reach.length === 0) return [`Use ${name.tool} from ${from}, which reaches nothing of yours itself`]
+  return [`Use ${name.tool} from ${from}, which can ${reach.map(lowerFirst).join('; ')}`]
 })

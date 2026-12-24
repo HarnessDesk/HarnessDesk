@@ -9,6 +9,13 @@ export const plugin = {
     // No tool call of this plugin's is running here.
     early = ctx.plugins.call('word-count', 'count_words', { path: 'notes.txt' })
     ctx.tools.register(tool('use', async ({ tool, args, plugin = 'word-count' }) => JSON.stringify(await ctx.plugins.call(plugin, tool, args))))
+    // Several at once, or one after another, in one tool call: the answers, in the order they were asked for.
+    ctx.tools.register(tool('use_many', async ({ tool, args, times, together }) => {
+      const answers = [], call = () => ctx.plugins.call('word-count', tool, args)
+      if (together) answers.push(...await Promise.all(Array.from({ length: times }, call)))
+      else for (let at = 0; at < times; at += 1) answers.push(await call())
+      return JSON.stringify({ answers: answers.map((answer) => answer.ok ? 'answered' : answer.error) })
+    }))
     ctx.tools.register(tool('status', async ({ plugin }) => {
       try { return JSON.stringify(await ctx.plugins.status(plugin)) } catch (error) { return JSON.stringify({ error: error.message }) }
     }))

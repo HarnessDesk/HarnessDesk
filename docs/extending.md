@@ -781,7 +781,9 @@ if (answer.ok) use(answer.content)                        // else answer.error s
 A call never throws: a refusal, a failure and a plugin that is not there all
 come back as `{ ok: false, error }`, so write the tool to do without. Only tools
 can be called, up to 32 of them by name, and a plugin can offer up to 64. A tool
-nobody lists under `offers` stays the agents' alone.
+nobody lists under `offers` stays the agents' alone. One tool call has at most 4
+calls to other plugins open at a time and makes at most 100, and a refused one
+counts.
 
 **Who agrees.** The author of the called plugin does, with `offers`. The person
 does, when they install the calling plugin: its review has a line for each tool
@@ -791,32 +793,37 @@ later, its own review says who will use it. And the person is asked again at
 [each step that waits](#steps-that-wait-for-a-person), every time: the card says
 "Asked by Release, through Word count", it has no "From now on", and a project
 set to **Act** for that step still asks, because that answer was given for the
-other plugin. **Off** and **Observe** hold as they are.
+other plugin. **Off** and **Observe** hold as they are. A question about what the
+conversation itself may do says who asked in the same way. Wherever two plugins
+are named, one whose name does not read as its id is shown with the id.
 
 **What the called tool can reach** is what its own plugin was granted, and none
 of it passes to the caller. It runs in the caller's conversation and project,
 which a caller cannot choose, and goes the way an agent's call goes: the
 conversation's ceiling, the project's pins, every hook, Stop and the tool's own
-time limit. The calling tool's time limit waits meanwhile.
+time limit. The calling tool's time limit waits meanwhile. Stop ends the wait and
+tells the called tool to stop; what it had already done stays done.
 
 **What each side sees.** The caller sees the answer, up to 1 MB, and for a plugin
 it names, whether that is installed and on. The called tool sees its arguments,
 the conversation and project as for any call, and which plugin called it:
 `ctx.plugins.caller()` answers `{ plugin: 'acme-release' }` there, and null for an
 agent's call. A called plugin that wants to know names `plugins` in `proposedApi`
-too. The desk's record keeps who called what and how it ended, and not the
-arguments or the answer.
+too. The desk's record keeps who called what and how it ended (`answered`,
+`failed`, `refused` or `stopped`), and not the arguments or the answer.
 
 **What is refused:**
 - A call outside one of the plugin's own tool calls. A job, a command, a hook, a
   panel, its own page and work a tool left running have no conversation to call
-  for. Have a tool make the call and hand the answer on.
+  for. Have a tool make the call and hand the answer on. The refusal is in the
+  plugin's own log, not in the desk's record.
 - A third plugin. A tool that runs for another plugin cannot call one itself.
 - Another plugin with the same id. The yes is for the plugin that was installed
   then, from where it came from: a version from elsewhere is refused until the
   person installs the caller again and agrees to it. A new version from the same
-  place is the same plugin, and when it asks for more, its review names the
-  plugins that will get it.
+  place is the same plugin, and when it asks for more, or a step of it no longer
+  waits, its review names the plugins that will get it. Going back to its earlier
+  copy brings back what was agreed to for that copy, for them as well.
 - A plugin that is off, missing or not running, and a tool it does not offer.
 
 A built-in plugin is held to the same rules, and calls only other built-ins.

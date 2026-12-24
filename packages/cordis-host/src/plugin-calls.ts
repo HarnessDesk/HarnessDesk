@@ -28,7 +28,8 @@ export interface PluginsApi {
    * the tool returned, or `{ ok: false, error }` with why it did not run. Only
    * during one of this plugin's own tool calls. A step that waits for a person
    * asks them each time, naming both plugins. Arguments and answer are JSON,
-   * at most 1 MB each.
+   * at most 1 MB each. One tool call has at most 4 of these open at a time and
+   * makes at most 100. Never throws.
    */
   call(plugin: string, tool: string, args?: unknown): Promise<ToolResult>
   /** Whether a plugin this one names in `permissions.calls` is installed and on. Throws for any other. */
@@ -122,6 +123,8 @@ export const notNamedRefusal = (plugin: string, tool: string): string =>
   `Refused: this plugin was not granted ${plugin}/${tool}. Name it in permissions.calls in harnessdesk.plugin.json.`
 export const THIRD_PLUGIN_REFUSAL = 'Refused: this tool runs for another plugin, and a tool that does cannot call a third one.'
 export const OUTSIDE_TOOL_CALL_REFUSAL = 'Refused: `ctx.plugins.call` works only during one of this plugin’s own tool calls, for that call’s conversation.'
+export const CALLS_AT_ONCE_REFUSAL = `Not done: this tool call already has ${PLUGIN_CALL_LIMITS.atOnce} calls to other plugins open. Wait for one to answer.`
+export const CALLS_IN_ALL_REFUSAL = `Refused: one tool call makes at most ${PLUGIN_CALL_LIMITS.perToolCall} calls to other plugins.`
 export const NO_PLUGIN_CALLS_REFUSAL = 'Refused: nothing here runs calls between plugins.'
 
 /** Refuses a question about a plugin that `calls` does not name: which others are installed is not this plugin's to learn. */
@@ -153,7 +156,12 @@ const pluginsFor = (scope: ProposalScope): PluginsApi => {
       if (!namesPluginCall(scope.permissions, request.plugin, request.tool)) return { ok: false, error: notNamedRefusal(request.plugin, request.tool) }
       const engine = holder?.engine
       if (!engine) return { ok: false, error: NO_PLUGIN_CALLS_REFUSAL }
-      return engine.call(owner, request)
+      try {
+        return await engine.call(owner, request)
+      } catch (error) {
+        // The host went, or stopped this plugin's process meanwhile: an answer like any other, so a tool can do without.
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
     },
     async status(plugin) {
       assertNamesPlugin(scope.permissions, String(plugin))

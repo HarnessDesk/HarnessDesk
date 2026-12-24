@@ -91,6 +91,12 @@ test('with no host behind it every call is refused, and no plugin is reported as
   assert.deepEqual(await context().plugins.status('word-count'), { installed: false, on: false })
 })
 
+test('a call that the host could not take comes back as an answer, never as an error to catch', async (t) => {
+  const { kernel, context } = await load(t, {}, false)
+  kernel.setPluginCalls({ call: async () => { throw new Error('the host went away') }, status: async () => ({ installed: true, on: true }) })
+  assert.deepEqual(await context().plugins.call('word-count', 'count_words'), { ok: false, error: 'the host went away' })
+})
+
 test('a stopped plugin’s calls stopped with it', async (t) => {
   const { kernel, context, asked } = await load(t)
   const { plugins } = context()

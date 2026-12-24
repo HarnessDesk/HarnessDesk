@@ -581,8 +581,14 @@ asked as for an agent. The called tool runs in its own plugin's process with its
 own plugin's grants, and is told who called. A step that waits is asked about
 under both names, and an answer given for one caller, or for an agent, is not an
 answer for another. The caller's deadline waits for the call, which has its own.
+So that a waiting deadline is not a way to keep another plugin busy, the host
+counts by lease: 4 calls open at a time and 100 in all, refused ones included.
+
 Both the call and a refusal are written to the desk's record, without what was
-said.
+said. A request that names no live tool call, or is past the count, is written to
+the caller's own log instead, which has a fixed size. When Stop or the end of the
+caller comes first, the called tool is told to stop as for an agent's call and the
+record says `stopped`: how it ended is not known.
 
 ## Lifecycle
 

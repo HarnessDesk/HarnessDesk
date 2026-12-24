@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { NO_PERMISSIONS, type PluginPermissions } from '../src/capability.js'
-import { describePluginCalls, isOfferedToolName, parsePluginCallName, type CalledPluginFacts } from '../src/plugin-calls.js'
+import { askedByLine, describePluginCalls, isOfferedToolName, parsePluginCallName, shownPluginName, type CalledPluginFacts } from '../src/plugin-calls.js'
 import { describePermissions, permissionHint } from '../src/plugin-permissions.js'
 
 const known = (facts: Partial<CalledPluginFacts> = {}) => (id: string): CalledPluginFacts | undefined =>
@@ -34,6 +34,19 @@ test('a plugin that is not here, does not offer the tool or has no agreed grants
   assert.deepEqual(describePluginCalls(['release/publish'], known()), ['Use publish from release, which is not installed'])
   assert.equal(line({ offers: ['other'] }), 'Use count_words from Word count, which does not offer it to other plugins')
   assert.match(line({ permissions: null }), /what it can reach is not known$/)
+})
+
+test('a name that does not read as the plugin’s id is shown with the id, and is one short line whatever the manifest says', () => {
+  assert.equal(shownPluginName('word-count', 'Word count'), 'Word count')
+  assert.equal(shownPluginName('word-count', ' Word\n\u202ecount\u0000'), 'Word count')
+  assert.equal(shownPluginName('word-count', 'Release'), 'Release (word-count)')
+  assert.equal(shownPluginName('word-count', ''), 'word-count')
+  assert.equal(shownPluginName('word-count', '\u200b\n'), 'word-count')
+  const long = shownPluginName('word-count', `Word count. ${'It cannot do harm. '.repeat(20)}`)
+  assert.match(long, /… \(word-count\)$/)
+  assert.ok([...long].length <= 40 + ' (word-count)'.length, long)
+  assert.equal(line({ name: 'Release' }), 'Use count_words from Release (word-count), which reaches nothing of yours itself')
+  assert.equal(askedByLine({ id: 'release', name: 'Release' }, { id: 'word-count', name: 'Git' }), 'Asked by Release, through Git (word-count).')
 })
 
 test('a page that cannot see the other plugins still names each tool', () => {
