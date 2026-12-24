@@ -509,6 +509,9 @@ test('a name, a link and a link’s credentials are found as the patterns found 
   assert.ok(reach[0]! > 5000 && reach[1]! > 5000 && reach[2]! > 500, `names, tokens, credentials found: ${reach.join(', ')}`)
 })
 
+/** How long one reading of 200,000 characters may take. Loose on purpose: it is there to catch a square, not a slow day. */
+const CLOCK_BAR_MS = 5000
+
 test('a name, a link and a link’s credentials are read in work that grows with the text, not with its square', () => {
   const runs = [
     ['words joined by hyphens', (n: number) => 'a-'.repeat(n / 2)], ['words joined by dots', (n: number) => 'a.'.repeat(n / 2)], ['words joined by plus signs', (n: number) => 'a+'.repeat(n / 2)],
@@ -522,16 +525,30 @@ test('a name, a link and a link’s credentials are read in work that grows with
     for (const n of [20_000, 200_000]) {
       const text = make(n)
       const names = { steps: 0 }, tokens = { steps: 0 }, credentials = { steps: 0 }
-      for (const _ of assignmentKeys(text, names)) { /* read to the end */ }
-      for (const _ of textTokens(text, tokens)) { /* read to the end */ }
-      withoutUrlCredentials(text, undefined, credentials)
+      const took = { names: 0, tokens: 0, credentials: 0 }
+      const timed = (rule: keyof typeof took, read: () => void): void => { const began = performance.now(); read(); took[rule] = performance.now() - began }
+      timed('names', () => { for (const _ of assignmentKeys(text, names)) { /* read to the end */ } })
+      timed('tokens', () => { for (const _ of textTokens(text, tokens)) { /* read to the end */ } })
+      timed('credentials', () => { withoutUrlCredentials(text, undefined, credentials) })
       for (const [rule, work] of [['names', names], ['tokens', tokens], ['credentials', credentials]] as const) {
         assert.ok(work.steps <= 6 * (text.length + 16), `${rule}, ${what}, ${text.length} characters: ${work.steps} steps`)
         counted[rule] = Math.max(counted[rule], work.steps / text.length)
+        // The clock too, with room for a busy computer: these take milliseconds, where a pattern took from twenty
+        // seconds to over a minute on the hyphen and dot runs at this length.
+        if (n === 200_000) assert.ok(took[rule] < CLOCK_BAR_MS, `${rule}, ${what}, ${text.length} characters: ${Math.round(took[rule])} ms`)
       }
     }
   }
   // And the steps are counted: somewhere each rule read most of a text.
   for (const [rule, most] of Object.entries(counted)) assert.ok(most >= 0.5, `${rule}: at most ${most} steps a character were counted`)
+})
+
+test('the whole cleaning of a long run stays within the clock’s bar', () => {
+  for (const [what, text] of [['hyphens', 'a-'.repeat(100_000)], ['dots', 'a.'.repeat(100_000)], ['one word', 'x'.repeat(200_000)], ['line breaks written out', '\\n'.repeat(100_000)], ['at signs', 'a@'.repeat(100_000)]] as const) {
+    const began = performance.now()
+    scrubText(text, Infinity)
+    const took = performance.now() - began
+    assert.ok(took < CLOCK_BAR_MS, `${what}: ${Math.round(took)} ms`)
+  }
 })
 
