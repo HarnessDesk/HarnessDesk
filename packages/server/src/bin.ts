@@ -77,7 +77,7 @@ const main = async (): Promise<number> => {
   const command = positionals[0]
   const asking = command === 'phone' || command === 'account'
   const service = command === 'service'
-  if ((positionals.length > 1 && !asking && !service) || (command && !asking && !service && !['start', 'status', 'stop', '__managed-serve', '__idle'].includes(command)) ||
+  if ((positionals.length > 1 && !asking && !service) || (command && !asking && !service && !['start', 'status', 'stop', '__managed-serve', '__can-start'].includes(command)) ||
     (values.unlock && command !== 'start' && command !== '__managed-serve') || (values['local-only'] && command !== 'account')) {
     throw new Error(usage)
   }
@@ -98,8 +98,10 @@ const main = async (): Promise<number> => {
     async () => (JSON.parse(await readFile(resolve(here, '../../../desktop/package.json'), 'utf8')) as { version: string }).version) : '0.1.0'
   const home = resolve(process.env['HARNESSDESK_HOME'] ?? join(homedir(), managed ? '.harnessdesk-host' : '.harnessdesk'))
   if (managed) process.env['HARNESSDESK_HOME'] = home
-  // Asked by the archive's installer before it takes another one's place.
-  if (command === '__idle') {
+  // Asked by the archive's installer before it takes another one's place: that a start would find what it loads, and
+  // that no host has this home.
+  if (command === '__can-start') {
+    await Promise.all([import('./bootstrap.js'), import('./server.js'), import('./client-door.js')])
     if (!(await import('./managed-host.js')).managedHomeInUse(home)) return 0
     throw new Error(`A host is running with its data in ${home}. Stopping it ends its work.`)
   }

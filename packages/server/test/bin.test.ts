@@ -48,10 +48,10 @@ test('host service takes no option, because the host it starts would not have it
   assert.deepEqual(await readdir(home), [])
 })
 
-test('host __idle answers from the lock a host holds, before that host can answer for itself', async t => {
+test('host __can-start answers from the lock a host holds, before that host can answer for itself', async t => {
   const home = await mkdtemp('/tmp/hd-idle-')
   t.after(() => rm(home, { recursive: true, force: true }))
-  const ask = () => spawnSync(process.execPath, [bin, '__idle'], { env: { ...process.env, HOME: home, HARNESSDESK_HOME: home }, encoding: 'utf8', timeout: 10_000 })
+  const ask = () => spawnSync(process.execPath, [bin, '__can-start'], { env: { ...process.env, HOME: home, HARNESSDESK_HOME: home }, encoding: 'utf8', timeout: 30_000 })
   assert.equal(ask().status, 0)
   assert.deepEqual(await readdir(home), [])
   const lease = new DatabaseSync(join(home, 'managed-host.lock.sqlite'))

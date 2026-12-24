@@ -220,13 +220,13 @@ Wait until the host has no work running, then stop it and let the new one take
 its place:
 
 ```sh
-harnessdesk-host stop &&
+harnessdesk-host stop
 sh ~/.local/share/harnessdesk-host-0.8.1/install.sh --replace
 ```
 
 `--replace` moves the `harnessdesk-host` and `harnessdesk` commands to the new
-archive. It refuses while a host is running, and an archive that is not complete
-or not for this machine. A host that starts by itself uses the new one from then
+archive. It refuses while a host is running, and when the new one is not for this
+machine or lacks files a start needs. A host that starts by itself uses the new one from then
 on.
 
 **Before you start it, copy the data directory.** A newer host may change its data
@@ -235,8 +235,8 @@ so that an older one cannot open it, and the copy is the only way back.
 
 To go back, stop the host, put the copy in place of the data directory, and run
 the old archive's `install.sh --replace`. An archive made before this option
-existed does not know it: remove the two commands from `~/.local/bin` first, then
-run its `install.sh`. The copy holds everything the data directory does. Remove
+existed does not know it: first remove those of the two commands in `~/.local/bin`
+that are links into the newer archive, then run its `install.sh`. The copy holds everything the data directory does. Remove
 it, and the old archive, once you are happy with the new version.
 
 ## Sign its agents in

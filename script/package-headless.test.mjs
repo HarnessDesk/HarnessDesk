@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -160,7 +160,7 @@ const replaceFixture = async t => {
   for (const [archive, version] of [[older, '1.2.3'], [newer, '1.3.0']]) {
     await writeFile(join(archive, 'packages/server/host-version'), version + '\n')
     await writeFile(join(archive, 'packages/server/dist/src/bin.js'), `import { existsSync } from 'node:fs'
-if (process.argv[2] === '__idle') process.exit(existsSync(${JSON.stringify(up)}) ? 1 : 0)
+if (process.argv[2] === '__can-start') process.exit(process.env.HARNESSDESK_HOME !== ${JSON.stringify(join(home, '.harnessdesk-host'))} ? 9 : existsSync(${JSON.stringify(up)}) ? 1 : 0)
 console.log(${JSON.stringify(version)})`)
   }
   const install = (archive, ...args) => spawnSync('/bin/sh', [join(archive, 'install.sh'), ...args], { env, encoding: 'utf8' })
@@ -186,12 +186,16 @@ test('a second archive takes the place of the first only when asked, and can be 
   const data = join(home, '.harnessdesk-host')
   await rename(data, join(home, 'disk'))
   await symlink(join(home, 'disk'), data)
+  await chmod(join(home, 'disk'), 0o700)
   await writeFile(join(data, 'kept'), 'work')
-  const copy = /cp -Rp .*/.exec(replaced.stdout)?.[0] ?? ''
+  const copy = /mkdir -m 700 .*/.exec(replaced.stdout)?.[0] ?? ''
   assert.match(copy, /\.harnessdesk-host\.before-1\.3\.0-\d{8}-\d{6}"$/)
   execFileSync('/bin/sh', ['-c', copy], { env })
   const made = /"([^"]*)"$/.exec(copy)[1]
   assert.equal((await lstat(made)).isSymbolicLink(), false)
+  assert.equal((await lstat(made)).mode & 0o777, 0o700)
+  assert.deepEqual(await readdir(made), ['kept'])
+  assert.throws(() => execFileSync('/bin/sh', ['-c', copy], { env, stdio: 'pipe' }))
   assert.deepEqual(await readdir(made), ['kept'])
   assert.deepEqual(await links(), of(newer))
   assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), '1.3.0\n')
@@ -275,8 +279,23 @@ test('replacing asks for the data directory of the host that starts by itself', 
   assert.equal(refused.status, 1)
   assert.match(refused.stderr, /HARNESSDESK_HOME="\/srv\/my desk" sh /)
   assert.deepEqual(await links(), of(older))
-  assert.equal(install({ HARNESSDESK_HOME: '/srv/my desk' }).status, 0)
+  // The fixture's host is only in the default directory, so it answers 9 for any other: this one gets as far as asking.
+  assert.match(install({ HARNESSDESK_HOME: '/srv/my desk/' }).stderr, /Nothing was changed\. If a host is running/)
+  assert.deepEqual(await links(), of(older))
+  await writeFile(unit, `[Service]\nEnvironment="HARNESSDESK_HOME=${join(home, '.harnessdesk-host')}"\n`)
+  // Set but empty is not set: the default directory is asked about, not the folder the person stands in.
+  assert.equal(install({ HARNESSDESK_HOME: '' }).status, 0)
   assert.deepEqual(await links(), of(newer))
+})
+
+test('a file that has the name of the installer\'s own is not removed', supported, async t => {
+  const { home, env, older, newer, links, of } = await replaceFixture(t)
+  const theirs = join(home, '.local/bin/harnessdesk')
+  // `exec` keeps the process number the installer puts in the name.
+  const refused = spawnSync('/bin/sh', ['-c', `printf theirs > "${theirs}.$$"; exec /bin/sh "${join(newer, 'install.sh')}" --replace`], { env, encoding: 'utf8' })
+  assert.notEqual(refused.status, 0)
+  assert.equal(await readFile(`${theirs}.${refused.pid}`, 'utf8'), 'theirs')
+  assert.deepEqual(await links(), of(older))
 })
 
 test('replacing leaves a harnessdesk command that leads somewhere else alone', supported, async t => {

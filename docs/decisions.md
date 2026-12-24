@@ -10828,8 +10828,8 @@ the two commands to it. It refuses while a host holds the data directory, becaus
 stopping a host ends its work and that is the person's step. It asks the host's
 lock rather than the host: one that is starting or stopping does not answer.
 
-- **Going back needs a copy made first.** An older build refuses data a newer one
-  has changed. The installer says so before the new host has started, while a copy
+- **Going back needs a copy made first.** An older build may refuse data a newer
+  one has changed. The installer says so before the new host has started, while a copy
   is still worth making, and gives the command. It does not make the copy itself:
   the directory can be large and holds everything the host knows.
 - **Rejected:** a command that downloads and installs by itself. Nobody publishes

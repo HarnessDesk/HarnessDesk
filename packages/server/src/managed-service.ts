@@ -106,10 +106,10 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
     const missing = []
     if (!unit.launcher || !await access(unit.launcher, constants.X_OK).then(() => true, () => false)) missing.push(`${unit.launcher ?? 'The launcher'} cannot be run. Install the host again, then run "harnessdesk-host service on".`)
     const enabled = await systemctl('is-enabled', UNIT)
-    if (enabled.out.trim() !== 'enabled') missing.push(`systemd does not have it on: ${said(enabled)}. Run "harnessdesk-host service on".`)
+    if (enabled.code !== 0 || enabled.out.trim() !== 'enabled') missing.push(`systemd does not have it on: ${said(enabled)}. Run "harnessdesk-host service on".`)
     const lingers = await lingering()
-    if (lingers.out.trim() !== 'yes') missing.push(lingers.code === 0 ? `It would wait until you sign in. Run: ${linger}` : `This machine did not say that your programs may run while you are signed out: ${said(lingers)}. If they may not, run: ${linger}`)
-    if (missing.length > 0) return tell(`This host is set to start by itself, but will not:\n${missing.map(line => `  ${line}`).join('\n')}`, 1)
+    if (lingers.code !== 0 || lingers.out.trim() !== 'yes') missing.push(lingers.code === 0 ? `It would wait until you sign in. Run: ${linger}` : `This machine did not say that your programs may run while you are signed out: ${said(lingers)}. If they may not, run: ${linger}`)
+    if (missing.length > 0) return tell(`This host is set to start by itself, but may not:\n${missing.map(line => `  ${line}`).join('\n')}`, 1)
     return tell(`This host starts by itself after a restart, locked. Data directory: ${unit.home ?? 'unknown'}`, 0)
   }
 
@@ -133,14 +133,15 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
       `They need a machine that runs systemd, and a sign-in of your own rather than "su" or "sudo". Nothing was changed. ${START_YOURSELF}`, 1)
   }
   // Before the unit: without lingering the host would start and stop with the person's own sign-ins.
-  let allowed = ''
-  if ((await lingering()).out.trim() !== 'yes') {
+  const lingers = await lingering()
+  if (lingers.code !== 0 || lingers.out.trim() !== 'yes') {
     const asked = await loginctl('enable-linger')
     if (asked.code !== 0) {
       return tell(`This machine did not let you keep programs running while you are signed out: ${said(asked)}\nNothing was changed. ` +
         `Someone who may allow it runs this once, then "harnessdesk-host service on" again:\n  ${linger}`, 1)
     }
-    allowed = '\nYour programs may now keep running while you are signed out. "service off" leaves that on; "loginctl disable-linger" ends it.'
+    // Said now, because it stays whatever happens next.
+    io.write('Your programs may now keep running while you are signed out. "service off" leaves that on; "loginctl disable-linger" ends it.\n')
   }
   await mkdir(dirname(file), { recursive: true })
   const put = async (text: string) => {
@@ -155,14 +156,15 @@ export const serviceCommand = async (args: readonly string[], io: ServiceIo): Pr
   if (enabled.code !== 0) {
     if (unit) await put(unit.text)
     else {
-      // systemd can have made its link before it failed.
-      await systemctl('disable', UNIT)
+      // systemd can have made its link before it failed. Without the unit, "service off" would find nothing to undo.
+      const undone = await systemctl('disable', UNIT)
+      if (undone.code !== 0) return tell(`systemd did not take it: ${said(enabled)}\nIt did not undo it either: ${said(undone)}\nRun "harnessdesk-host service off".`, 1)
       await rm(file, { force: true })
     }
     await systemctl('daemon-reload')
     return tell(`systemd did not take it: ${said(enabled)}\n` +
-      (unit ? 'The setting is as it was. See "harnessdesk-host service status".' : `This host does not start by itself. ${START_YOURSELF}`) + allowed, 1)
+      (unit ? 'The setting is as it was. See "harnessdesk-host service status".' : `This host does not start by itself. ${START_YOURSELF}`), 1)
   }
   return tell('This host starts by itself after the machine restarts. It starts locked: for your HarnessDesk account, phones away\n' +
-    'from its network and saved API keys, run "harnessdesk-host stop" and then "harnessdesk-host start --unlock".' + allowed, 0)
+    'from its network and saved API keys, run "harnessdesk-host stop" and then "harnessdesk-host start --unlock".', 0)
 }

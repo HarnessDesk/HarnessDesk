@@ -32,7 +32,7 @@ const machine = async (over: Partial<ServiceIo> & { lingers?: boolean; mayLinger
       if (command === 'systemctl' && !reachable) return done(1, '', 'Failed to connect to bus: No medium found')
       // The link is made before systemd says it failed, which is the half-done case.
       if (state.fails && line.includes(` ${state.fails}`)) { if (state.fails === 'enable') state.wants = true; return done(1, '', `Failed to ${state.fails}`) }
-      if (line === 'systemctl --user show-environment') return done(0, 'HOME=/home/jane\n')
+      if (line === 'systemctl --user show-environment') return done(0, 'LANG=C.UTF-8\n')
       if (line === 'systemctl --user daemon-reload') return done()
       if (line === `systemctl --user enable ${UNIT}`) { state.enabled = state.wants = true; return done() }
       if (line === `systemctl --user disable ${UNIT}`) { state.enabled = state.wants = false; return done() }
@@ -107,6 +107,21 @@ test('a unit that could not be turned on is taken away again, with the link syst
   assert.doesNotMatch(state.said, /Nothing was changed/)
 })
 
+test('a unit that could be neither turned on nor off stays, so that service off can still undo it', async () => {
+  const { ask, unit, state, given } = await machine({ fails: 'enable' })
+  const run = given.run
+  let broken = true
+  const io = { ...given, run: async (command: string, args: readonly string[]) =>
+    broken && args[1] === 'disable' ? { code: 1, out: '', err: 'Failed to disable' } : run(command, args) }
+  assert.equal(await serviceCommand(['on'], io), 1)
+  assert.match(state.said, /Failed to enable[^]*Failed to disable[^]*service off/)
+  assert.equal(await exists(unit), true)
+  broken = false
+  assert.equal(await ask('off'), 0)
+  assert.equal(state.wants, false)
+  assert.equal(await exists(unit), false)
+})
+
 test('a unit that worked is still there when turning it on again fails', async () => {
   for (const fails of ['daemon-reload', 'enable']) {
     const { ask, unit, state } = await machine()
@@ -132,6 +147,8 @@ test('a link where the unit goes, and a file that is not this run\'s, are left a
   const pending = `${unit}.${process.pid}.tmp`
   await writeFile(pending, 'theirs')
   await assert.rejects(ask('on'), { code: 'EEXIST' })
+  // The account was changed before this failed, and the person knows.
+  assert.match(state.said, /loginctl disable-linger/)
   assert.equal(await readFile(pending, 'utf8'), 'theirs')
 })
 
@@ -176,7 +193,7 @@ test('service off removes the unit, stops nothing, and leaves lingering as it is
 })
 
 test('service status tells on from off, and says what is missing when it is half on', async () => {
-  const { ask, state, launcher } = await machine()
+  const { ask, state, launcher, given } = await machine()
   assert.equal(await ask('status'), 3)
   assert.match(state.said, /does not start by itself/)
   await ask('on')
@@ -199,6 +216,12 @@ test('service status tells on from off, and says what is missing when it is half
   assert.equal(await ask('status'), 1)
   assert.match(state.said, /Failed to is-enabled/)
   state.fails = undefined
+  for (const [tool, out] of [['systemctl', 'enabled\n'], ['loginctl', 'yes\n']]) {
+    const half = { ...given, run: async (command: string, args: readonly string[]) => command === tool ? { code: 1, out: out!, err: 'cut off' } : given.run(command, args) }
+    state.said = ''
+    assert.equal(await serviceCommand(['status'], half), 1)
+    assert.match(state.said, /cut off/)
+  }
   await chmod(launcher, 0o644)
   assert.equal(await ask('status'), 1)
   assert.match(state.said, /cannot be run/)
@@ -219,8 +242,8 @@ test('a path a unit file would read as something else is refused before anything
     assert.equal(await ask('status'), 3)
   }
   const spaced = await machine()
-  assert.equal(await serviceCommand(['on'], { ...spaced.given, home: '/home/jané/my desk' }), 0)
-  assert.match(await readFile(spaced.unit, 'utf8'), /^Environment="HARNESSDESK_HOME=\/home\/jané\/my desk"$/m)
+  assert.equal(await serviceCommand(['on'], { ...spaced.given, home: '/srv/bücher/my desk' }), 0)
+  assert.match(await readFile(spaced.unit, 'utf8'), /^Environment="HARNESSDESK_HOME=\/srv\/bücher\/my desk"$/m)
 })
 
 test('only Linux, an installed host and the three words are accepted', async () => {

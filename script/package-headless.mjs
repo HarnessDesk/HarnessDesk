@@ -94,6 +94,7 @@ node -p process.execPath > "$archive/node-path"
 link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk
 data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
+data=\${data%/}
 version_of() { cat "$1/packages/server/host-version" 2>/dev/null || echo "(archive removed)"; }
 
 current=
@@ -119,15 +120,15 @@ if [ "$current" != "$launcher" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
     echo "Run: HARNESSDESK_HOME=\\"$own\\" sh \\"$archive/install.sh\\" --replace" >&2
     exit 1
   fi
-  if ! "$launcher" __idle; then
-    echo "Nothing was changed. When its work is done, run \\"$link stop\\", then this again." >&2
+  if ! HARNESSDESK_HOME=$data "$launcher" __can-start; then
+    echo "Nothing was changed. If a host is running, wait until its work is done, run \\"$link stop\\", then this again." >&2
     exit 1
   fi
 fi
 
 mkdir -p "$HOME/.local/bin"
 # A rename, so there is no moment without a launcher.
-point() { ln -s "$1" "$2.$$" && mv -f "$2.$$" "$2" || { rm -f "$2.$$"; return 1; }; }
+point() { ln -s "$1" "$2.$$" || return 1; mv -f "$2.$$" "$2" || { rm -f "$2.$$"; return 1; }; }
 if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
 elif [ -n "$other" ] && [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
   point "$archive/bin/harnessdesk" "$command"
@@ -140,10 +141,11 @@ if [ "$current" = "$launcher" ]; then
 elif [ -n "$other" ]; then
   point "$launcher" "$link"
   echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
-  if [ -d "$other" ] && [ -d "$data" ]; then
-    echo "The old one is still in $other, but it may not open your data once the new one has started."
+  if [ -d "$other" ]; then echo "The old one is still in $other, but it may not open your data once the new one has started."; fi
+  if [ -d "$data" ]; then
+    copy="$data.before-$(version_of "$archive")-$(date +%Y%m%d-%H%M%S)"
     echo "To be able to go back, copy the data directory before you start:"
-    echo "  cp -Rp \\"$data/\\" \\"$data.before-$(version_of "$archive")-$(date +%Y%m%d-%H%M%S)\\""
+    echo "  mkdir -m 700 \\"$copy\\" && cp -Rp \\"$data/.\\" \\"$copy\\""
   fi
 else
   ln -s "$launcher" "$link"
