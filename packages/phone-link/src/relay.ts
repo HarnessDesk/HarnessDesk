@@ -87,6 +87,12 @@ export const AWAY_WAIT_MS = 15_000
  *   phone that the computer is here and then away, so a desk on a bad line must not go round every few seconds.
  */
 export const HELD_WAIT_MS = 300_000
+/**
+ * The most it waits after the account was asked for credentials, or may have been, and nothing came back in time.
+ * The account may be busy or waking, so it is not asked again every few seconds; but nobody said no, and a desk that
+ * stayed away for minutes after one slow answer would be away for no reason anyone gave.
+ */
+export const UNANSWERED_WAIT_MS = 60_000
 /** The account service counts tries by the minute: told it has had too many, a desk waits that minute out. */
 const ACCOUNT_WINDOW_MS = 60_000
 
@@ -103,12 +109,14 @@ export const retryAfterMs = (value: string | readonly string[] | null | undefine
   return Number.isFinite(ms) && ms > 0 ? Math.min(ms, HELD_WAIT_MS) : 0
 }
 
-/** Why the next try waits: the relay is away, or the desk was heard and held off. */
-export type RelayWait = 'away' | 'held'
+/** Why the next try waits: the relay is away, the desk was heard and held off, or the account was asked and did not answer. */
+export type RelayWait = 'away' | 'held' | 'unanswered'
 
 /** The most the try after `failures` failures in a row may wait. The wait itself is a random part of it. */
 export const relayRetryCeilingMs = (failures: number, wait: RelayWait, most: { readonly away?: number; readonly held?: number } = {}): number =>
-  Math.min(wait === 'away' ? most.away ?? AWAY_WAIT_MS : most.held ?? HELD_WAIT_MS, BASE_BACKOFF_MS * 2 ** Math.min(Math.max(failures, 1) - 1, 20))
+  Math.min(
+    wait === 'away' ? most.away ?? AWAY_WAIT_MS : wait === 'held' ? most.held ?? HELD_WAIT_MS : Math.min(UNANSWERED_WAIT_MS, most.held ?? HELD_WAIT_MS),
+    BASE_BACKOFF_MS * 2 ** Math.min(Math.max(failures, 1) - 1, 20))
 
 /** The relay answered a request with a status that is not success. */
 class RelayAnswered extends Error {
@@ -213,9 +221,18 @@ export class RelayLink {
         this.#running = false
         return this.#set('off')
       }
-      // The account could not give them. That is the account's trouble, not a relay that is away: asking it again
-      // every few seconds would wake it for nothing, so this keeps the long wait. Told it has had too many tries, the
-      // desk waits out the minute the account counts by.
+      // The request never reached the account (`neverReached`, said by whoever asked it): this computer had no way
+      // out. Nobody was asked, so asking again soon costs nobody, and it is what brings the desk back when its own
+      // network does. It is a wait for something that is away, and it does not raise the long one.
+      const neverReached = (error as { readonly neverReached?: unknown } | null)?.neverReached
+      if (neverReached === true) return this.#retry(generation, 'away')
+      // It was sent, or may have been, and nothing came back in time (`neverReached` said as false). The account may
+      // be busy: it is not asked every few seconds, and the wait climbs as for a desk held off. But nobody said no,
+      // so it climbs to a minute and not to five.
+      if (neverReached === false) return this.#retry(generation, 'unanswered')
+      // Otherwise the account answered and could not give them. That is the account's trouble, not a relay that is
+      // away: asking it again every few seconds would wake it for nothing, so this keeps the long wait. Told it has
+      // had too many tries, the desk waits out the minute the account counts by.
       return this.#retry(generation, 'held', (error as { readonly status?: unknown } | null)?.status === 429 ? ACCOUNT_WINDOW_MS : 0)
     }
     try {
@@ -313,9 +330,9 @@ export class RelayLink {
   #retry(generation: number, wait: RelayWait = 'away', atLeastMs = 0): void {
     if (!this.#current(generation)) return
     this.#failures++
-    if (wait === 'held') this.#held++
+    if (wait !== 'away') this.#held++
     this.#set(this.#failures > QUIET_FAILURES ? 'unreachable' : 'connecting')
-    const ceiling = relayRetryCeilingMs(wait === 'held' ? this.#held : this.#failures, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
+    const ceiling = relayRetryCeilingMs(wait === 'away' ? this.#failures : this.#held, wait, { away: this.#options.maxBackoffMs, held: this.#options.maxHeldBackoffMs })
     const delay = Math.max(Math.min(atLeastMs, HELD_WAIT_MS), Math.floor((this.#options.random ?? Math.random)() * ceiling))
     this.#options.log?.('relay tries again', { wait, failures: this.#failures, held: this.#held, ms: delay })
     this.#clearTimer()

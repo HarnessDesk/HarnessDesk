@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { CloseCode } from '@harnessdesk/contract'
 import { PhoneLinkService, RelayLink, RelayUnavailableError, type PhonePolicy, type RelayCredentials, type RelayState } from '../src/index.js'
-import { AWAY_WAIT_MS, HELD_WAIT_MS, relayRetryCeilingMs, retryAfterMs } from '../src/relay.js'
+import { AWAY_WAIT_MS, HELD_WAIT_MS, relayRetryCeilingMs, retryAfterMs, UNANSWERED_WAIT_MS } from '../src/relay.js'
 import { CHALLENGE, RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
 import WebSocket from 'ws'
@@ -318,7 +318,7 @@ describe('the relay link', () => {
   // How long the desk waits before it tries again. The wait is a random part of a ceiling; these read the ceiling
   // from the link's own log line, with the random part held at its top.
   const waits = () => {
-    const seen: { wait: string; failures: number; ms: number }[] = []
+    const seen: { wait: string; failures: number; held: number; ms: number }[] = []
     return { seen, log: (message: string, fields?: Record<string, unknown>) => { if (message === 'relay tries again') seen.push(fields as never) } }
   }
   const TOP = () => 1 - 1e-9
@@ -330,6 +330,10 @@ describe('the relay link', () => {
     // Heard and held off: it goes on doubling to five minutes, as every wait did before.
     assert.deepEqual([1, 5, 8, 9, 10, 30].map(failures => relayRetryCeilingMs(failures, 'held')), [1000, 16_000, 128_000, 256_000, 300_000, 300_000])
     assert.equal(HELD_WAIT_MS, 300_000)
+    // The account was asked and nothing came back: longer than a relay that is away, and never the long wait.
+    assert.deepEqual([1, 5, 6, 7, 8, 30].map(failures => relayRetryCeilingMs(failures, 'unanswered')), [1000, 16_000, 32_000, 60_000, 60_000, 60_000])
+    assert.equal(UNANSWERED_WAIT_MS, 60_000)
+    assert.equal(relayRetryCeilingMs(30, 'unanswered', { held: 40 }), 40, 'never more than a desk is held off for')
   })
 
   test('a relay that cannot serve, or never says ready, counts as away', async () => {
@@ -389,6 +393,26 @@ describe('the relay link', () => {
     startLink({ credentials: async fresh => { if (fails-- > 0) throw new Error('account unreachable'); return give(fresh) }, log: account.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
     await until(() => link!.state === 'connected', 'connected after the account answered')
     assert.deepEqual(account.seen.map(one => [one.wait, one.ms >= 50]), [['held', true], ['held', true], ['held', true]])
+    link!.stop()
+    link = null
+    // The request for credentials never reached the account: this computer had no network. Nobody was asked, so the
+    // short wait costs nobody, and the long one is not raised for when the account does say no.
+    const offline = waits()
+    let out = 12
+    startLink({ credentials: async fresh => { if (out-- > 0) throw Object.assign(new Error('could not reach the account'), { neverReached: true }); return give(fresh) }, log: offline.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60_000 })
+    await until(() => link!.state === 'connected', 'connected once the network was back')
+    assert.deepEqual([...new Set(offline.seen.map(one => one.wait))], ['away'])
+    assert.ok(offline.seen.every(one => one.ms < 5 && one.held === 0), JSON.stringify(offline.seen.at(-1)))
+    assert.equal(offline.seen.length, 12)
+    link!.stop()
+    link = null
+    // The request was sent, or may have been, and nothing came back in time. The account may be busy or waking, so
+    // it is not asked every few seconds; but nobody said no, so the desk does not stay away for minutes either.
+    const silent = waits()
+    let unanswered = 3
+    startLink({ credentials: async fresh => { if (unanswered-- > 0) throw Object.assign(new Error('could not reach the account'), { neverReached: false }); return give(fresh) }, log: silent.log, random: TOP, maxBackoffMs: 5, maxHeldBackoffMs: 60 })
+    await until(() => link!.state === 'connected', 'connected once the account answered')
+    assert.deepEqual(silent.seen.map(one => [one.wait, one.held, one.ms >= 50]), [['unanswered', 1, true], ['unanswered', 2, true], ['unanswered', 3, true]])
   })
 
   test('a socket that had lasted starts over as away, however it was let go', async () => {
@@ -415,13 +439,13 @@ describe('the relay link', () => {
     assert.ok(seen.every(one => one.wait === 'away'))
     // It comes back and lets the desk in, and the socket drops before it has lasted. Three times over.
     relay.down = false
-    const drops: { wait: string; failures: number; held: number }[] = []
+    const drops: (typeof seen)[number][] = []
     for (let n = 0; n < 3; n++) {
       await until(() => link!.state === 'connected', 'connected')
       const before = seen.length
       relay.desk!.terminate()
       await until(() => seen.length > before, 'the drop')
-      drops.push(seen[before]! as never)
+      drops.push(seen[before]!)
     }
     assert.deepEqual(drops.map(one => one.wait), ['held', 'held', 'held'])
     // Only being held off raises the long wait. The first drop is the first such failure, whatever went before it.

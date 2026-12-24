@@ -92,7 +92,24 @@ const RETRY_MAX_SECONDS = 15 * 60
 
 class CloudUnreachableError extends Error {
   readonly wireCode = 'accountCloudUnreachable'
-  constructor(message = 'HarnessDesk could not reach your account. Try again.') { super(message) }
+  /**
+   * `neverReached`: the request did not get as far as the account service, because this computer had no way to it.
+   * False when it may have been sent and nothing came back. The relay link reads it to tell a computer that is
+   * offline, which it tries again soon, from an account that is not answering, which it leaves alone for longer.
+   */
+  constructor(message = 'HarnessDesk could not reach your account. Try again.', readonly neverReached = false) { super(message) }
+}
+/** What a request fails with before any of it can have reached a server: no name, no route, nobody listening, no connection in time. */
+const BEFORE_ANY_SERVER = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'EADDRNOTAVAIL', 'UND_ERR_CONNECT_TIMEOUT'])
+/**
+ * Whether a failed fetch never reached a server. Read from the cause the runtime gives: one of the codes above, or,
+ * where several addresses were tried, every one of them. A failure that says nothing of the kind (a reset, a closed
+ * socket, the request's own time limit) may have been sent, and is not taken for this.
+ */
+const neverReachedAServer = (error: unknown): boolean => {
+  const cause = (error as { readonly cause?: unknown } | null)?.cause
+  if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(one => BEFORE_ANY_SERVER.has(String((one as { readonly code?: unknown } | null)?.code)))
+  return BEFORE_ANY_SERVER.has(String((cause as { readonly code?: unknown } | null)?.code))
 }
 class CloudError extends Error {
   constructor(readonly status: number) {
@@ -411,7 +428,7 @@ export class HarnessDeskAccount {
         headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-    } catch { throw new CloudUnreachableError() }
+    } catch (error) { throw new CloudUnreachableError(undefined, neverReachedAServer(error)) }
     if (!response.ok) {
       if (path === '/desk-link/start' && response.status === 429) throw new Error('Too many attempts. Try again in a few minutes.')
       throw new CloudError(response.status)

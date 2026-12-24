@@ -10836,6 +10836,20 @@ can see.
 - **The account's trouble is not the relay's.** When the account cannot give
   the desk its credentials, the long wait stays. A short one would have every
   desk asking the account every few seconds while it is down.
+- **A computer that is offline is not an account that is down.** The desk's
+  account token lasts an hour, so an outage of the computer's own network can
+  end with the token run out, and the first thing the desk then needs is the
+  account. Its request cannot leave the computer, and that counted as the
+  account's trouble: measured after a ten-minute outage, 36 of 40 desks took
+  over 30 seconds to return. A request that failed before it could reach any
+  server (no name, no route, nobody listening, no connection in time) asked
+  nobody, so it is tried again within the 15 seconds of a relay that is away
+  and does not raise the long wait. A request that may have been sent and got
+  no answer (a reset, the request's own ten-second limit) waits at most a
+  minute: the account may be busy or waking, so it is not asked every few
+  seconds, but nobody said no, and five minutes away after one slow answer
+  is five minutes nobody asked for. Anything the account answered keeps the
+  long wait, or the time the answer asked for when that is longer.
 - **Still random.** The wait is a random part of the ceiling, so the desks of
   one relay spread over those 15 seconds when it returns.
 - **Rejected:** one shorter ceiling for everything. It fixes the return and
