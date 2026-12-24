@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { KIND_MEDIA, b64u, fromB64u, generateSigningIdentity, handshakeEnrollMessage, readU64be, startPhoneHandshake, type Session } from '@harnessdesk/crypto'
+import { KIND_MEDIA, Session, b64u, fromB64u, generateSigningIdentity, handshakeEnrollMessage, readU64be, startPhoneHandshake } from '@harnessdesk/crypto'
 import { DeviceRegistry, EventRing, loadOrCreateDeskIdentity, MEDIA_IN_FLIGHT_FRAMES, MEDIA_PRESSURE_LIMIT, PhoneEndpoint, type EndpointTransport } from '../src/index.js'
 
 /** A signed-in phone on a transport whose pressure and capacity the test sets. */
@@ -134,3 +134,26 @@ test('a phone that was removed is sent nothing more: what was waiting to go is d
   assert.equal(s.closes.length, 1)
 })
 
+test('an answer already in line when the phone is removed is dropped in its turn, and the words come next', async t => {
+  const s = await signedIn(t)
+  // The first answer is being sealed, and the second waits behind it.
+  let release = () => {}, sealing = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve }), begun = new Promise<void>(resolve => { sealing = resolve })
+  const asked = [await s.session.sealJson({ t: 'req', id: '1', method: 'read', params: {} }), await s.session.sealJson({ t: 'req', id: '2', method: 'read', params: {} })]
+  const { seal } = Session.prototype
+  t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) {
+    sealing(); await gate
+    return seal.apply(this, args)
+  })
+  await s.endpoint.receive(asked[0]!)
+  await begun
+  await s.endpoint.receive(asked[1]!)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const removed = s.endpoint.removed()
+  release()
+  await removed
+  await s.endpoint.idle()
+  const heard = []
+  for (const frame of s.frames) { const said = await s.session.openJson(frame) as { t: string; id?: string }; heard.push(said.id ?? said.t) }
+  assert.deepEqual(heard, ['1', 'error'], 'the one on its way, then the words')
+})
