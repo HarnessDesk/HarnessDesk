@@ -261,6 +261,8 @@ export class RelayLink {
       return this.#set('connected')
     }
     if (message.t === 'gone') {
+      // A phone this desk closed itself is no longer attached; whoever waits for its socket to end hears it here.
+      live.left(message.conn)
       const phone = live.phones.get(message.conn)
       const dev = live.devices.get(message.conn)
       live.phones.delete(message.conn)
@@ -299,6 +301,8 @@ export class RelayLink {
         if (!live.send(conn, encodeDeskFrame(conn, bytes))) close(CloseCode.RATE_LIMITED, 'too much to send', true)
       },
       close: (code, reason) => close(code, reason, code === CloseCode.RATE_LIMITED),
+      // The relay says `gone` for a phone's socket once it has ended, the desk's own close included.
+      gone: () => new Promise<void>(resolve => { if (this.#live !== live) resolve(); else live.leaving(conn, resolve) }),
       // Every phone on this socket shares its pacing, so what waits for any of them is ahead of this phone's next frame.
       pressure: () => live.pressure(),
       maxFrameBytes: () => live.maxFrame - 4,
@@ -372,6 +376,8 @@ class Live {
   readonly #queueBudget = new SendBudget(MAX_QUEUED_BYTES, MAX_QUEUED_FRAMES)
   readonly #phoneBudget = new Map<number, SendBudget>()
   #queuedBytes = 0
+  /** Who waits to hear that a phone's socket has ended at the relay, by its connection. */
+  readonly #leaving = new Map<number, (() => void)[]>()
   #tokens: number
   #filled = Date.now()
   #drain: ReturnType<typeof setTimeout> | null = null
@@ -417,6 +423,18 @@ class Live {
     this.#phoneBudget.delete(conn)
   }
 
+  /** Waits for the relay's word that this phone's socket has ended; a relay socket that ends first ends the wait too. */
+  leaving(conn: number, heard: () => void): void {
+    if (this.socket.readyState !== WebSocket.OPEN) return heard()
+    this.#leaving.set(conn, [...(this.#leaving.get(conn) ?? []), heard])
+  }
+
+  left(conn: number): void {
+    const waiting = this.#leaving.get(conn)
+    this.#leaving.delete(conn)
+    for (const heard of waiting ?? []) heard()
+  }
+
   /** Control messages are not metered by frame count; they go straight out. */
   closePhone(conn: number, code: number, reason: string): void {
     if (this.socket.readyState !== WebSocket.OPEN) return
@@ -449,6 +467,7 @@ class Live {
     this.phones.clear()
     this.devices.clear()
     for (const phone of phones) phone.gone()
+    for (const conn of [...this.#leaving.keys()]) this.left(conn)
   }
 
   #take(): boolean {

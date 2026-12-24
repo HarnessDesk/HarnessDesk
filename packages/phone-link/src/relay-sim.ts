@@ -19,6 +19,8 @@ export class RelaySim {
   /** What the desk told the room to do with a phone. */
   readonly closes: { conn: number; code: number }[] = []
   answerPings = true
+  /** Whether the desk is told when a phone's socket has ended; off for a relay that leaves a desk waiting for the word. */
+  saysGone = true
   maxPhones = 8
   maxFrame = 1_048_576
   /** Ends each desk socket right after `ready`, as a relay that keeps failing just past admission would. */
@@ -119,7 +121,7 @@ export class RelaySim {
       this.#devices.delete(conn)
       if (this.#phones.get(conn) !== ws) return
       this.#phones.delete(conn)
-      if (desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code }))
+      if (this.saysGone && desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code }))
     })
   }
 

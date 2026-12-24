@@ -35,6 +35,8 @@ export interface EndpointDeps {
   now(): number
   readonly handshakeMs?: number
   readonly authMs?: number
+  /** How long a removal waits for its words to go out, and then for the phone's socket to end (`removed`). */
+  readonly removedMs?: { readonly say?: number; readonly gone?: number }
   readonly maxInFlight?: number
   /**
    * Set for a phone on the relay: the device the account linked to this desk. A phone that proves a different key is
@@ -64,6 +66,12 @@ export interface EndpointTransport {
   pressure?(): number
   /** The largest sealed frame this transport carries without closing; 1 MiB when absent. */
   maxFrameBytes?(): number
+  /**
+   * Asked after `close`: resolves once the far end is known to have gone. Nearby that is the socket's own end;
+   * through the relay it is the relay's word that the phone's socket ended, which comes after the phone was sent
+   * what the desk had sent it. A transport without it is taken as gone the moment it is closed.
+   */
+  gone?(): Promise<void>
 }
 
 /** The media lane's own budget, apart from the JSON lane's: frames being sealed, and what the transport may hold. */
@@ -87,6 +95,11 @@ type Stage = 'hello' | 'auth' | 'open' | 'closed'
  * The first frame is the handshake, the first message inside it proves who the phone is, and nothing else is
  * answered until it has.
  */
+/** How long a removed phone's last words may wait behind what is already on its way out, before its socket closes anyway. */
+const SAY_REMOVED_MS = 1_000
+/** How long a removal waits to hear that the phone's socket has ended, before what follows it goes ahead anyway. */
+const REMOVED_GONE_MS = 2_000
+
 export class PhoneEndpoint {
   #stage: Stage = 'hello'
   #session: Session | null = null
@@ -160,8 +173,47 @@ export class PhoneEndpoint {
     return true
   }
 
-  /** End the session with a code the phone understands (4423: this phone was removed). */
+  /** End the session with a code the phone understands. */
   kick(code: number, reason: string): void { this.#close(code, reason) }
+
+  /**
+   * End the session of a phone the desk removed. It is told first, in the desk's own sealed words (the message a
+   * removed phone gets when it signs in again), and then the socket closes with the same code, 4423. A close code
+   * alone is only as good as the route it came by: a relay closes a phone's socket with codes of its own, so a phone
+   * that came through one cannot take 4423 for the desk's word, and could only say that it is no longer linked.
+   *
+   * The words go behind whatever is already on its way to the phone, for at most `SAY_REMOVED_MS`. The close does not
+   * wait longer, and it comes with or without them. They are not weighed against the send budget: a phone that is
+   * owed too much to take one more message is still closed as removed, not as sent too much.
+   *
+   * It then waits, for at most `REMOVED_GONE_MS`, until the phone's socket is known to have ended. What follows a
+   * removal is the account's unlink, which makes the relay end that socket itself, with its own close and no words:
+   * sent too soon it can overtake the desk's. Waiting for the end is what keeps the order, on any line.
+   */
+  async removed(): Promise<void> {
+    if (this.closed) return
+    const session = this.#session
+    const reason = 'this phone was removed'
+    const within = async (work: Promise<void>, ms: number): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); timer.unref() })])
+      clearTimeout(timer)
+    }
+    if (this.#stage === 'open' && session) {
+      const plain = utf8(JSON.stringify({ t: 'error', code: CloseCode.REVOKED, message: reason, reason: 'removed' }))
+      const said = this.#outbound.then(async () => {
+        if (this.closed) return
+        const frame = await session.seal(plain)
+        if (!this.closed) this.transport.send(frame)
+      }).catch(() => {})
+      this.#outbound = said
+      await within(said, this.deps.removedMs?.say ?? SAY_REMOVED_MS)
+    }
+    if (this.closed) return
+    this.#close(CloseCode.REVOKED, reason)
+    const gone = this.transport.gone?.()
+    if (gone) await within(gone.catch(() => {}), this.deps.removedMs?.gone ?? REMOVED_GONE_MS)
+  }
 
   async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
 

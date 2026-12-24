@@ -198,6 +198,32 @@ describe('the relay link', () => {
     const phone = await pairThroughRelay()
     await service.revoke(phone.id)
     assert.equal((await phone.closedWith()).code, CloseCode.REVOKED)
+    // Through a relay the close code is the relay's to give, so it is the desk's sealed words that say who removed it.
+    assert.deepEqual(await phone.next(m => m.t === 'error'), { t: 'error', code: CloseCode.REVOKED, message: 'this phone was removed', reason: 'removed' })
+  })
+
+  test('a removal returns once the relay says the phone’s socket has ended, and does not wait for that word for ever', async () => {
+    await service.close()
+    service = await PhoneLinkService.start({
+      dir, policy, host: '127.0.0.1', name: 'Test desk', confirmTimeoutMs: 2000, removedMs: { gone: 300 },
+      call: async method => ({ echoed: method }),
+    })
+    startLink()
+    await until(() => link!.state === 'connected', 'connected')
+    // The relay says when the socket has ended: by then the phone has been sent the words and its close, in that order.
+    const first = await pairThroughRelay()
+    await service.revoke(first.id)
+    assert.deepEqual(relay.closes.map(one => one.code), [CloseCode.REVOKED])
+    assert.equal((await first.closedWith()).reason, 'this phone was removed')
+    // A relay that never says it holds the removal for the time allowed and no longer.
+    relay.saysGone = false
+    const second = await pairThroughRelay()
+    const began = Date.now()
+    await service.revoke(second.id)
+    const took = Date.now() - began
+    assert.ok(took >= 250 && took < 2000, `waited ${took} ms`)
+    assert.equal((await second.next(m => m.t === 'error')).reason, 'removed')
+    assert.equal(service.devices().length, 0)
   })
 
   test('a phone the account unlinks elsewhere is said once; one this desk removes itself is not', async () => {

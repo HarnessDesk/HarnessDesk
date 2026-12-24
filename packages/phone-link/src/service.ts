@@ -30,6 +30,8 @@ export interface PhoneLinkOptions {
   /** How long "Allow this phone?" waits for a person before it counts as no. */
   readonly confirmTimeoutMs?: number
   readonly maxSockets?: number
+  /** How long removing a phone waits for its words to go out and for its socket to end; the endpoint's own by default. */
+  readonly removedMs?: { readonly say?: number; readonly gone?: number }
   readonly log?: (message: string, fields?: Record<string, unknown>) => void
   /** Node's name for the platform this desk runs on, told to phones as a word they have; `process.platform` by default. */
   readonly platform?: string
@@ -326,12 +328,17 @@ export class PhoneLinkService {
     return device !== null
   }
 
-  /** Forget a phone and end its sessions now. */
+  /**
+   * Forget a phone and end its sessions now. Each is told that it was removed before its socket closes, and this
+   * returns once they were: what the caller does next (the account's own unlink, which ends the phone's way through
+   * the relay) then comes after the desk's words, never before them.
+   */
   async revoke(deviceId: string): Promise<boolean> {
     const device = await this.registry.revoke(deviceId, this.#now())
     if (!device) return false
-    for (const endpoint of this.#endpoints) if (endpoint.device?.id === deviceId) endpoint.kick(CloseCode.REVOKED, 'this phone was removed')
+    const told = Promise.all([...this.#endpoints].filter(endpoint => endpoint.device?.id === deviceId).map(endpoint => endpoint.removed()))
     this.#changed('devices')
+    await told
     return true
   }
 
@@ -390,6 +397,7 @@ export class PhoneLinkService {
       },
       close: (code, reason) => { try { socket.close(code, reason) } catch { socket.terminate() } },
       pressure: () => socket.bufferedAmount,
+      gone: () => new Promise<void>(resolve => { if (socket.readyState === socket.CLOSED) resolve(); else socket.once('close', () => resolve()) }),
     }, 'nearby')
     this.#sockets.set(endpoint, socket)
     socket.on('message', (data, isBinary) => {
@@ -406,6 +414,7 @@ export class PhoneLinkService {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
       call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
+      ...(this.options.removedMs ? { removedMs: this.options.removedMs } : {}),
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment),
       onCodeUsed: () => this.#changed('codes'),
