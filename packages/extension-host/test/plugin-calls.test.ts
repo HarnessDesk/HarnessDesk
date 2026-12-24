@@ -428,9 +428,10 @@ test('a built-in that answers without waiting for the tool it called ends that c
       }))
     })
     // A card taken down with the call it was put up for, and answered yes if it is still there after a while.
+    let takenDown = 0
     const cards = port((question) => new Promise((resolve) => {
       const late = setTimeout(() => resolve({ answer: 'yes', mode: 'ask' }), 1_000)
-      question.signal?.addEventListener('abort', () => { clearTimeout(late); resolve({ answer: 'no', mode: 'ask', reason: 'Withdrawn.' }) }, { once: true })
+      question.signal?.addEventListener('abort', () => { takenDown += 1; clearTimeout(late); resolve({ answer: 'no', mode: 'ask', reason: 'Withdrawn.' }) }, { once: true })
     }))
     assert.equal(text(await d.invoke('desk_fire')), 'fired')
     const over = life!.over.aborted
@@ -445,7 +446,34 @@ test('a built-in that answers without waiting for the tool it called ends that c
     // A question of its own that it did not wait for goes the same way, as an installed plugin's does.
     assert.equal(text(await d.invoke('desk_fire', { ask: true })), 'fired')
     assert.equal((await asked!).answer, 'no')
-    assert.equal(cards.length, 1)
+    assert.deepEqual([cards.length, takenDown], [1, 1])
+  } finally { await d.cleanup() }
+})
+
+test('a call whose calling tool ends while the desk still checks it is not made', async (t) => {
+  const d = await desk('checked')
+  try {
+    await d.both()
+    let made = 0
+    d.host.setPluginCallGate({ invoke: async () => { made += 1; return { ok: true, content: [] } }, record: (call) => { d.calls.push(call) } })
+    let checking!: () => void, go!: () => void
+    const read = new Promise<void>((resolve) => { checking = resolve }), told = new Promise<void>((resolve) => { go = resolve })
+    const entry = ConsentRecord.prototype.entry
+    t.mock.method(ConsentRecord.prototype, 'entry', async function (this: ConsentRecord, id: string) {
+      checking()
+      await told
+      return entry.call(this, id)
+    })
+    const stop = new AbortController()
+    const used = withToolCallSignal(stop.signal, () => d.use('count_words', { path: 'notes.txt' }))
+    await read
+    stop.abort()
+    go()
+    assert.equal((await used).ok, false)
+    assert.deepEqual([made, d.calls.at(-1)?.outcome], [0, 'stopped'])
+    // With its caller still there, the same call is made.
+    assert.equal((await d.use('count_words', { path: 'notes.txt' })).ok, true)
+    assert.equal(made, 1)
   } finally { await d.cleanup() }
 })
 

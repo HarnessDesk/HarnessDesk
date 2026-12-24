@@ -4185,6 +4185,8 @@ export class SupervisedExtensionHost {
     // The yes was for a copy of that plugin the person was shown, when either of the two was installed.
     const refused = await this.#callRefusal(caller, request.plugin, name)
     if (refused) return refuse(refused)
+    // The calling tool may have answered or been stopped while that was read: then the other one never starts.
+    if (origin.signal?.aborted) return done('stopped', { ok: false, error: CONSENT_WITHDRAWN })
     if (!called.enabled) return refuse(`Not done: ${name} is turned off.`)
     if (called.state.type !== 'active') return refuse(`Not done: ${name} is not running.`)
     if (!called.offers?.includes(request.tool)) return refuse(`Refused: ${name} does not offer ${request.tool} to other plugins.`)
