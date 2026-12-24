@@ -1028,8 +1028,8 @@ class PreviewStore {
       return this.phoneStarts
     }
     if (method === 'phone/pairing') {
-      const browser = (params as { kind?: string } | undefined)?.kind === 'browser'
-      return { id: `preview-${++this.#pairingSerial}`, ...(browser ? { kind: 'browser' as const } : {}), url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: browser }
+      const kind = (params as { kind?: 'browser' | 'assistant' } | undefined)?.kind
+      return { id: `preview-${++this.#pairingSerial}`, ...(kind ? { kind } : {}), url: `harnessdesk://pair?c=preview${kind === 'assistant' ? 'Preview'.repeat(68) : ''}`, expiresAt: Date.now() + 600_000, addresses: [], away: kind !== undefined }
     }
     if (method === 'screen/state') return this.screenState
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }

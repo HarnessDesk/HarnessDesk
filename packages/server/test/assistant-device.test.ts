@@ -22,8 +22,8 @@ import { tempDir } from './scratch.js'
  */
 
 /** A word that must reach no assistant, in every field a phone's answer has or may one day have. */
-const SECRET = 'NOT-FOR-AN-ASSISTANT'
-const hidden = (name: string) => `${SECRET} ${name}`
+const KEPT_BACK = 'NOT-FOR-AN-ASSISTANT'
+const hidden = (name: string) => `${KEPT_BACK} ${name}`
 
 /** Every answer as the desk makes it for a phone, with each field that is no assistant's holding the word above. */
 const PHONE_ANSWERS: Readonly<Record<string, unknown>> = {
@@ -94,7 +94,7 @@ test('an assistant is told exactly the fields the page lists, and nothing else a
     assert.equal(ASSISTANT_SURFACE.methods[method], row.needs, method)
     const answers = [PHONE_ANSWERS[method], REFUSED[method]].filter(one => one !== undefined).map(one => assistantResult(method, one, ['read', 'run']))
     assert.deepEqual(unique(answers.flatMap(one => pathsOf(one))), row.answered, `${method} answers a field the page does not list, or leaves out one it does`)
-    assert.ok(!JSON.stringify(answers).includes(SECRET), `${method} passes on something of the desk's`)
+    assert.ok(!JSON.stringify(answers).includes(KEPT_BACK), `${method} passes on something of the desk's`)
     // What is asked: only the named words go on, and a caller cannot say who it is.
     const sent = Object.fromEntries([...row.asked, 'phone', 'device', 'refreshUsage', 'later'].map(name => [name, 'given']))
     assert.deepEqual(unique(Object.keys(assistantParams(method, sent))), row.asked, method)
@@ -115,12 +115,12 @@ test('what an assistant is told reads as the desk has it', () => {
     { team: 'goal-1', run: 'flow-1', flow: { name: 'Write, check and review' }, state: 'checks-failed', needs: 2, startedAt: 10, endedAt: 20 })
   assert.deepEqual(assistantResult('workspace/team/start', REFUSED['workspace/team/start'], ['read', 'run']), { id: '', code: 'limitReached' })
   // An id is no place for a sentence or a path, a state is one of ours, and an answer that cannot be read says nothing.
-  assert.deepEqual(assistantResult('workspace/read', { projects: ['a', 4], items: [{ id: '/home/dev/app', kind: 'team', title: 'T', phase: 'running', updatedAt: 1 }, { id: 'g', kind: 'team', title: 'T', phase: SECRET, updatedAt: 1 }, null] }, ['read']),
+  assert.deepEqual(assistantResult('workspace/read', { projects: ['a', 4], items: [{ id: '/home/dev/app', kind: 'team', title: 'T', phase: 'running', updatedAt: 1 }, { id: 'g', kind: 'team', title: 'T', phase: KEPT_BACK, updatedAt: 1 }, null] }, ['read']),
     { projects: ['a'], items: [], capabilities: { startFlow: false } })
-  assert.equal((assistantResult('workspace/team/run/read', { state: SECRET }, ['read']) as { state: string }).state, 'unknown')
-  assert.deepEqual(assistantResult('workspace/team/flows', { flows: [], problem: SECRET, code: SECRET }, ['read']), { flows: [], code: 'failed' })
-  assert.deepEqual(assistantResult('workspace/thread/read', { turns: [SECRET] }, ['read']), {}, 'a call with no entry answers nothing')
-  assert.deepEqual(assistantResult('workspace/read', SECRET, ['read']), { projects: [], items: [], capabilities: { startFlow: false } })
+  assert.equal((assistantResult('workspace/team/run/read', { state: KEPT_BACK }, ['read']) as { state: string }).state, 'unknown')
+  assert.deepEqual(assistantResult('workspace/team/flows', { flows: [], problem: KEPT_BACK, code: KEPT_BACK }, ['read']), { flows: [], code: 'failed' })
+  assert.deepEqual(assistantResult('workspace/thread/read', { turns: [KEPT_BACK] }, ['read']), {}, 'a call with no entry answers nothing')
+  assert.deepEqual(assistantResult('workspace/read', KEPT_BACK, ['read']), { projects: [], items: [], capabilities: { startFlow: false } })
 })
 
 test('a failure reaches an assistant as a code and our own sentence', () => {

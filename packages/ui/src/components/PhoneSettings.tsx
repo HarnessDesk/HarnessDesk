@@ -505,7 +505,8 @@ export const phoneMatchCode = (deviceId: string): string => `${deviceId.slice(0,
 /** A phone is asking to join. Whatever page is open, the person at the desk is asked once. */
 export const PhoneAsk = () => {
   const { store, state, busy, run, error } = usePhone()
-  const ask = state.pending[0]
+  // An assistant from the account waits in the same list and is asked about on the assistants' own page (`AssistantAsk`).
+  const ask = state.pending.find(one => one.kind !== 'assistant')
   if (!ask) return null
   // What is asking is the desk's own record of the code it showed, never the device's word for itself.
   const browser = ask.kind === 'browser'

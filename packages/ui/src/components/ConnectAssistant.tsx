@@ -1,0 +1,77 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+
+import type { PhoneLinkState, PhonePairing } from '@harnessdesk/protocol'
+
+import { Banner, Button, CopyButton, Dialog, Field, FormStack, InlineParts, Input, Row, Text } from '../design'
+import { useStore } from '../state/context'
+import { expiresIn, SYSTEM_CLOCK, type PairingClock } from './PhoneSettings'
+
+const CONNECT = 'Connect an assistant'
+export const CONNECT_DESC = 'For one you use on the web or in an app of its own. It connects through your HarnessDesk account.'
+/** An assistant elsewhere has no way in but the account's relay, which Settings › Mobile turns on. Each says what is missing. */
+export const CONNECT_NEEDS_MOBILE = 'To connect one through your account, turn on Mobile, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
+export const CONNECT_NEEDS_ACCOUNT = 'To connect one through your account, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
+export const CONNECT_STOPPED = 'An assistant reaches this computer through your HarnessDesk account, and that connection is stopped on this computer.'
+
+/** Why no code can be made now, or null when one can: the three states the desk itself makes one in. */
+const notReady = ({ enabled, relay }: PhoneLinkState): string | null =>
+  relay === 'connecting' || relay === 'connected' || relay === 'unreachable' ? null
+    : !enabled ? CONNECT_NEEDS_MOBILE : relay === 'off' ? CONNECT_NEEDS_ACCOUNT : CONNECT_STOPPED
+
+/**
+ * Settings › Permissions › Assistants › Connect an assistant. The code says what may use it: a phone or a browser that
+ * reads this one is turned away, and an assistant is turned away by theirs. Using it lets nothing in; it brings up the
+ * same question every assistant is asked with, which takes this dialog's place.
+ */
+export const ConnectAssistantRow = ({ busy, error, run, clock = SYSTEM_CLOCK }: {
+  readonly busy: boolean
+  /** The section's own: a code that could not be made is said there, and in the dialog while it is open. */
+  readonly error: string | null
+  readonly run: (action: () => Promise<unknown>) => Promise<boolean>
+  readonly clock?: PairingClock
+}) => {
+  const store = useStore()
+  const link = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
+  const [pairing, setPairing] = useState<PhonePairing | null>(null)
+  const missing = notReady(link)
+  const make = () => void run(async () => setPairing(await store.phone.pairing('assistant')))
+  const open = pairing !== null && missing === null && !link.usedCodes.includes(pairing.id)
+  return <>
+    <Row title={CONNECT} desc={missing ?? CONNECT_DESC} control={missing
+      ? <Button variant="outline" onClick={() => store.openDestination({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })}>Mobile settings</Button>
+      : <Button variant="outline" disabled={busy} onClick={make}>Connect</Button>} />
+    {open && <ConnectDialog pairing={pairing} replaced={link.replacedCodes.includes(pairing.id) && !busy} busy={busy} error={error} clock={clock}
+      onNew={make} onClose={() => setPairing(null)} />}
+  </>
+}
+
+const ConnectDialog = ({ pairing, replaced, busy, error, clock, onNew, onClose }: {
+  readonly pairing: PhonePairing
+  /** A newer code was made since, here or on another page. */
+  readonly replaced: boolean
+  readonly busy: boolean
+  readonly error: string | null
+  readonly clock: PairingClock
+  readonly onNew: () => void
+  readonly onClose: () => void
+}) => {
+  const store = useStore()
+  const [now, setNow] = useState(clock.now)
+  useEffect(() => { setNow(clock.now()); return clock.every(1000, () => setNow(clock.now())) }, [clock, pairing])
+  const gone = replaced ? 'A newer code replaced this one.' : now >= pairing.expiresAt ? 'This code expired.' : null
+  return <Dialog title={CONNECT} onClose={onClose} footer={<>
+    {gone && <Button disabled={busy} onClick={onNew}>New code</Button>}
+    <Button variant="quiet" onClick={onClose}>Close</Button>
+  </>}>
+    <FormStack>
+      <Text as="p" role="prose">Add HarnessDesk in the assistant. On the HarnessDesk page it opens, sign in to your account and paste this code. Then allow the assistant here.</Text>
+      {gone ? <Text as="p" role="prose">{gone}</Text>
+        // Some 500 characters nobody reads: one line of it, whole when it is selected, and the button that takes it.
+        : <Field label="Pairing code" hint={`Works once. Expires in ${expiresIn(pairing.expiresAt - now)}.`}>{control => <InlineParts wrap={false}>
+          <Input {...control} variant="code" readOnly value={pairing.url} onFocus={event => event.currentTarget.select()} />
+          <CopyButton text={pairing.url} label="Copy the pairing code" caption="Copy code" onError={() => store.notice('warning', 'Could not copy to the clipboard.')} />
+        </InlineParts>}</Field>}
+      {error && <Banner role="alert" tone="warning">{error}</Banner>}
+    </FormStack>
+  </Dialog>
+}

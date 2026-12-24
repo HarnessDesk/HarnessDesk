@@ -1,15 +1,17 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ASSISTANT_NEVER, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView } from '@harnessdesk/protocol'
+import { ASSISTANT_NEVER, ASSISTANT_PLACES, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView, type PhoneLinkState } from '@harnessdesk/protocol'
 
-import { answerAssistants, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
+import { answerAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
 import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { SettingsTestPage as Settings } from '../test-support/settings-page'
-import { ASSISTANT_WHERE, AssistantAsk, AssistantProject, useAssistantPage } from './Assistants'
+import { AssistantAsk, AssistantProject, useAssistantPage } from './Assistants'
+import { CONNECT_DESC, CONNECT_NEEDS_ACCOUNT, CONNECT_NEEDS_MOBILE, CONNECT_STOPPED } from './ConnectAssistant'
+import { PhoneAsk } from './PhoneSettings'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const clean: (() => void)[] = []
@@ -54,7 +56,8 @@ it('says the name is only what the program calls itself, and starts with Read al
   expect(ask.textContent).toContain('Allow this assistant?')
   expect(ask.textContent).toContain('A program on this computer calls itself example-client')
   expect(ask.textContent).toContain('HarnessDesk can’t check that name.')
-  expect(ask.textContent).toContain(ASSISTANT_WHERE)
+  expect(ask.textContent).toContain('Only on this computer. No account needed.')
+  expect(ask.textContent).not.toContain('end-to-end encrypted')
   expect(ask.textContent).toContain(ASSISTANT_NEVER)
   expect(ask.textContent).not.toMatch(/sign in/i)
   expect(ticks(ask)).toEqual([true, false, false])
@@ -336,4 +339,113 @@ it('asks about the assistant before the folder it wants', async () => {
   expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
   await press(page()!, 'Allow')
   expect(page()!.textContent).toContain('Add this folder as a project?')
+})
+
+/** The code the dialog offers, which is gone once it pairs nothing. */
+const code = () => dialog()!.querySelector<HTMLInputElement>('input[readonly]')?.value
+const link = (store: AppStore, over: Partial<PhoneLinkState>) =>
+  store.phone.changed({ method: 'phone/changed', params: { ...store.phone.state, enabled: true, relay: 'connected', ...over } })
+
+it('asks about one that connects through the account in the words agreed for it, and offers it less', async () => {
+  const { store, calls } = desk(assistantAccountAskFixture(NOW))
+  await mount(<><AssistantAsk /><PhoneAsk /></>, store as never)
+  // The link lists it as waiting too: it is this question, and no phone's beside it.
+  await act(async () => { link(store, { pending: [{ id: 'ask-2', kind: 'assistant', name: 'Example Assistant', deviceId: 'd2e4f6a8b0c1', requestedAt: 1 }] }) })
+  expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(1)
+  const ask = page()!
+  expect(ask.textContent).toContain('An assistant that calls itself Example Assistant wants to connect through your HarnessDesk account. HarnessDesk can’t check that name. Allow it only if you are connecting it now.')
+  expect(ask.textContent).toContain(ASSISTANT_PLACES.account.reads)
+  expect(ask.textContent).toContain(ASSISTANT_PLACES.account.never)
+  expect(ask.textContent).not.toMatch(/Match on both screens|Codex|Claude|Cursor|Gemini|ChatGPT/i)
+  expect([...ask.querySelectorAll('[role="checkbox"]')]).toHaveLength(2)
+  expect(tick(ask, 'Change settings')).toBeUndefined()
+  expect(tick(ask, 'Read').getAttribute('aria-checked')).toBe('true')
+  expect(tick(ask, 'Start work').getAttribute('aria-checked')).toBe('false')
+  await act(async () => { tick(ask, 'Start work').click() })
+  await press(ask, 'Allow')
+  expect(calls).toEqual([['assistants/answer', { id: 'ask-2', allow: true, start: true, settings: false }]])
+})
+
+it('lists one from the account beside the others, with the ticks it can have and its own way back', async () => {
+  const { store, calls } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  expect(row(box, 'Example Assistant').textContent).toMatch(/Read.*Account.*Last used /)
+  expect(row(box, 'example-client').textContent).not.toContain('Account')
+  await press(box, 'Change what Example Assistant may do')
+  expect(dialog()!.textContent).toContain(ASSISTANT_PLACES.account.reads)
+  expect([...dialog()!.querySelectorAll('[role="checkbox"]')]).toHaveLength(2)
+  await act(async () => { tick(dialog()!, 'Start work').click() })
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([['assistants/update', { id: 'a4', permission: 'start', allowed: true }]])
+  await press(box, 'Remove Example Assistant')
+  expect(page()!.textContent).toContain('needs a new pairing code to come back')
+})
+
+it('says what is missing before an assistant can connect through the account, and leads to it', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  const open = vi.fn()
+  Object.assign(store, { openDestination: open })
+  const box = await settings(store)
+  const connect = () => row(box, 'Connect an assistant')
+  for (const [over, why] of [[{ enabled: false, relay: 'off' }, CONNECT_NEEDS_MOBILE], [{ relay: 'off' }, CONNECT_NEEDS_ACCOUNT], [{ relay: 'replaced' }, CONNECT_STOPPED]] as const) {
+    await act(async () => { link(store, over) })
+    expect(connect().textContent).toContain(why)
+    expect(button(connect(), 'Connect')).toBeUndefined()
+  }
+  await press(connect(), 'Mobile settings')
+  expect(open).toHaveBeenCalledWith({ kind: 'settings', route: { kind: 'section', section: 'phone', focus: null } })
+  for (const relay of ['connecting', 'connected', 'unreachable'] as const) {
+    await act(async () => { link(store, { relay }) })
+    expect(connect().textContent).toContain(CONNECT_DESC)
+  }
+})
+
+it('shows a code for an assistant until one uses it, and offers another once it is over', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  const made: unknown[] = []
+  let refuse = false
+  const pairing = vi.spyOn(store.phone, 'pairing').mockImplementation(async kind => {
+    made.push(kind)
+    if (refuse) throw new Error('Connecting an assistant through your account is not available yet.')
+    return { id: `code-${made.length}`, kind: 'assistant', url: `harnessdesk://pair?c=code-${made.length}`, expiresAt: Date.now() + 600_000, addresses: [], away: true }
+  })
+  link(store, {})
+  const box = await settings(store)
+  await press(box, 'Connect')
+  expect(made).toEqual(['assistant'])
+  expect(code()).toBe('harnessdesk://pair?c=code-1')
+  expect(dialog()!.textContent).toMatch(/Works once\. Expires in (10:00|9:59)\./)
+  // Another page made a code since: this one pairs nothing, so it is not offered any more.
+  await act(async () => { link(store, { replacedCodes: ['code-1'] }) })
+  expect(dialog()!.textContent).toContain('A newer code replaced this one.')
+  expect(code()).toBeUndefined()
+  refuse = true
+  await press(dialog()!, 'New code')
+  expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('is not available yet')
+  refuse = false
+  await press(dialog()!, 'New code')
+  expect(code()).toBe('harnessdesk://pair?c=code-3')
+  // Used: the question about the assistant takes this dialog's place.
+  await act(async () => { link(store, { usedCodes: ['code-3'] }) })
+  expect(dialog()).toBeNull()
+  // A desk that lost its connection meanwhile shows no code either.
+  await press(box, 'Connect')
+  expect(dialog()).not.toBeNull()
+  await act(async () => { link(store, { relay: 'off' }) })
+  expect(dialog()).toBeNull()
+  expect(pairing).toHaveBeenCalledTimes(4)
+})
+
+it('drops the code when its ten minutes are up', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  vi.spyOn(store.phone, 'pairing').mockResolvedValue({ id: 'code-1', kind: 'assistant', url: 'harnessdesk://pair?c=code-1', expiresAt: Date.now() + 600_000, addresses: [], away: true })
+  link(store, {})
+  const box = await settings(store)
+  vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] })
+  clean.push(() => { vi.useRealTimers() })
+  await press(box, 'Connect')
+  await act(async () => { vi.advanceTimersByTime(601_000) })
+  expect(dialog()!.textContent).toContain('This code expired.')
+  expect(button(dialog()!, 'New code')).toBeDefined()
+  expect(code()).toBeUndefined()
 })

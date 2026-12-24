@@ -4,13 +4,14 @@ import type { AssistantMay, AssistantPermission, AssistantsState } from '@harnes
 export const ASSISTANT_NAME = 'example-client'
 const MAY: AssistantMay = { look: true, start: false, settings: false }
 
-/** Three who have asked: one that reads, one that may do everything, and one the person turned away. */
+/** Four who have asked: two that may start work or only read here, one the person turned away, and one that came through the account. */
 export const assistantsFixture = (now: number): AssistantsState => ({
   everyone: false, page: null,
   assistants: [
     { id: 'a1', name: ASSISTANT_NAME, where: 'this-computer', account: null, look: true, start: true, settings: false, asked: ['look', 'start'], decidedAt: now - 86_400_000, lastUsedAt: now - 600_000 },
     { id: 'a2', name: 'notes-helper', where: 'this-computer', account: null, look: true, start: false, settings: false, asked: ['look'], decidedAt: now - 3_600_000, lastUsedAt: null },
     { id: 'a3', name: 'build-watcher', where: 'this-computer', account: null, look: false, start: false, settings: false, asked: ['look'], decidedAt: now - 3 * 86_400_000, lastUsedAt: null },
+    { id: 'a4', name: 'Example Assistant', where: 'account', account: null, look: true, start: false, settings: false, asked: ['look'], decidedAt: now - 7_200_000, lastUsedAt: now - 120_000 },
   ],
   asking: [],
 })
@@ -19,6 +20,12 @@ export const assistantsFixture = (now: number): AssistantsState => ({
 export const assistantAskFixture = (now: number, more = false): AssistantsState => ({
   everyone: false, page: null, assistants: [],
   asking: [{ id: 'ask-1', name: ASSISTANT_NAME, where: 'this-computer', needs: ['look', 'start'], may: more ? MAY : null, askedAt: now }],
+})
+
+/** One connecting through the account, which asks to read and may do less than one here. */
+export const assistantAccountAskFixture = (now: number): AssistantsState => ({
+  everyone: false, page: null, assistants: [],
+  asking: [{ id: 'ask-2', name: 'Example Assistant', where: 'account', needs: ['look'], may: null, askedAt: now }],
 })
 
 /** An allowed assistant that asked for a folder nobody has added yet. */
@@ -34,7 +41,7 @@ export const answerAssistants = (state: AssistantsState, method: string, params?
     if (!ask) return state
     const may = allow ? { look: true, start, settings } : ask.may ?? { look: false, start: false, settings: false }
     return { ...state, asking: state.asking.filter(one => one !== ask), assistants: [...state.assistants.filter(one => one.name !== ask.name),
-      { id: `allowed-${id}`, name: ask.name, where: 'this-computer', account: null, ...may, asked: ask.needs, decidedAt: ask.askedAt, lastUsedAt: null }] }
+      { id: `allowed-${id}`, name: ask.name, where: ask.where, account: null, ...may, asked: ask.needs, decidedAt: ask.askedAt, lastUsedAt: null }] }
   }
   if (method === 'assistants/update') {
     const { id, permission, allowed } = params as { id: string; permission: AssistantPermission; allowed: boolean }
