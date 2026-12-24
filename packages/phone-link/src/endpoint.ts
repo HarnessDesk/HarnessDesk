@@ -90,16 +90,16 @@ export class PhoneCallError extends Error {
 
 type Stage = 'hello' | 'auth' | 'open' | 'closed'
 
-/**
- * One phone's encrypted session with this desk, the same over the LAN socket and the relay.
- * The first frame is the handshake, the first message inside it proves who the phone is, and nothing else is
- * answered until it has.
- */
 /** How long a removed phone's last words may wait behind what is already on its way out, before its socket closes anyway. */
 const SAY_REMOVED_MS = 1_000
 /** How long a removal waits to hear that the phone's socket has ended, before what follows it goes ahead anyway. */
 const REMOVED_GONE_MS = 2_000
 
+/**
+ * One phone's encrypted session with this desk, the same over the LAN socket and the relay.
+ * The first frame is the handshake, the first message inside it proves who the phone is, and nothing else is
+ * answered until it has.
+ */
 export class PhoneEndpoint {
   #stage: Stage = 'hello'
   #session: Session | null = null
