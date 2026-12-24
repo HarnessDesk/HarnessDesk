@@ -10,7 +10,8 @@ import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { PhoneFlowDoor, phoneFlowRevision } from '../src/phone-flow-door.js'
 import { phoneLinkOff, PHONE_POLICY, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
-import { PHONE_STOPS_HELD, PhoneStarts } from '../src/phone-starts.js'
+import { wireCodeOf } from '@harnessdesk/protocol'
+import { PHONE_STARTS_HELD, PHONE_STOPS_HELD, PhoneStarts } from '../src/phone-starts.js'
 import { newestPhoneRun } from '../src/flows.js'
 import { PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
 
@@ -71,6 +72,10 @@ const door = async (home?: string) => {
     previews: [] as { root: string; source: string; vars: Readonly<Record<string, string>> }[],
     starts: [] as { request: { root: string; source: string; token: string; sentence: string; vars: Readonly<Record<string, string>> }; by: FlowStartedBy }[],
     runs: [] as { id: string; goal: string; device: string; key: string; running: boolean; at?: number }[],
+    /** The requests that stopped a Run, as the Runs themselves keep them. */
+    stopStamps: [] as { run: string; team: string; device: string; key: string; at: number }[],
+    /** How many of the next stops end the Run and then fail at what they still owe. */
+    stopCleanupFails: 0,
     /** The scripted seating gives the first step an agent that only reviews. */
     writerReviews: false,
     /** What became of a Run the Team is no longer on, by its id. */
@@ -150,6 +155,7 @@ const door = async (home?: string) => {
       return { id: run.id, goal: run.goal } as unknown as FlowExecution
     },
     runOfRequest: (device, key, since) => state.runs.findLast(run => run.device === device && run.key === key && (run.at ?? state.now) >= since) ?? null,
+    runStoppedBy: (device, key, since) => { const found = state.stopStamps.findLast(one => one.device === device && one.key === key && one.at >= since); return found ? { id: found.run, goal: found.team } : null },
     // As the host asks it: still paired here, and still allowed to run things.
     paired: device => attached?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
     brand: runtime => runtime === 'agent-a' ? 'codex' : null,
@@ -160,10 +166,19 @@ const door = async (home?: string) => {
     startTeam: async (_root, goal) => { state.plans.push(goal); return `plan-${state.plans.length}` },
     flowDoor,
     teamRun: async team => team === TEAM ? state.team : null,
-    stopTeamRun: async (run, reason) => {
+    stopTeamRun: async (run, reason, from) => {
       state.stops.push([run, reason])
       await state.stopGate
+      // As the engine does it: the request is written on the Run first, then the Run is stopped, then what the stop
+      // still owes (the person's cards) is cleaned up, which is the part that can fail and be asked for again.
+      if (!state.stopStamps.some(one => one.run === run)) state.stopStamps.push({ run, team: TEAM, device: from.device, key: from.key, at: state.now })
       state.runState[run] = 'stopped'
+      if (state.stopCleanupFails > 0) {
+        state.stopCleanupFails -= 1
+        const held = state.team
+        if (held?.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
+        throw new Error('Person card #4 could not be saved as abandoned. Retry stop to finish this run’s cleanup.')
+      }
       const held = state.team!
       if (held.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
     },
@@ -932,9 +947,10 @@ test('a Flow whose file name would not reach a phone as it is, is not listed and
     await d.allowStarts()
     const phone = await d.pair(['read'])
     // File names are the catalogue's ids. An address and a key-shaped name are not sent to a phone that may only read.
-    d.state.more = ['dev@example.com', 'sk-abcdefghijklmnop', 'nightly-tidy']
+    d.state.more = ['dev@example.com', 'sk-abcdefghijklmnop', 'nightly-tidy', 'Set-Cookie: sid="abc123def"; Path=x', 'cookie="sid=abc123def"', 'Authorization: Token abc123def', 'password="abc123def']
     const listed = (await phone.request('workspace/team/flows', { project: PROJECT })).result.flows.map((flow: { id: string }) => flow.id)
     assert.deepEqual(listed, [FLOW, 'nightly-tidy'])
+    assert.ok(!JSON.stringify(listed).includes('abc123def'))
     assert.ok(!JSON.stringify(listed).includes('example.com') && !JSON.stringify(listed).includes('sk-'))
     const writer = await d.pair()
     const named = (await writer.request('workspace/team/preview', { ...look(1), flow: 'dev@example.com' })).result
@@ -1165,3 +1181,178 @@ test('a Run the Lead started reaches the phone as somebody else’s, not as star
     assert.equal(item.team.run.fromPhone, undefined)
   } finally { await d.done() }
 })
+
+// ------------------------------------------------------------------ the record itself
+
+const HOUR = 60 * 60 * 1000
+const record = async (launchDefault = false) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-phone-starts-'))
+  const path = join(dir, 'phone-starts.json')
+  const clock = { at: Date.parse('2026-12-23T10:00:00'), now() { return this.at }, localDay: (ms: number) => new Date(ms).toISOString().slice(0, 10) }
+  const good = { version: 1, revision: 3, mayStart: false, chosen: true, dailyStarts: 10, day: '2026-12-23', started: 2, keys: [] as unknown[] }
+  return { dir, path, clock, good, open: (startedToday = 0, replace?: ConstructorParameters<typeof PhoneStarts>[4]) => new PhoneStarts(path, clock, () => launchDefault, () => startedToday, replace), done: () => rm(dir, { recursive: true, force: true }) }
+}
+
+test('a saved choice that is there and is neither yes nor no is a damaged record, not a missing choice', async () => {
+  const r = await record(true)
+  try {
+    // The person had turned it off. Launched with the door on by default, a choice that cannot be read must not read as none.
+    for (const chosen of ['true', null, 1, 'false']) {
+      const damaged = JSON.stringify({ ...r.good, chosen })
+      await writeFile(r.path, damaged)
+      const starts = r.open()
+      assert.equal(await starts.enabled(), false, JSON.stringify(chosen))
+      assert.equal((await starts.claim('phone-1', key(1), FLOW)).state, 'refused', JSON.stringify(chosen))
+      assert.equal(await readFile(r.path, 'utf8'), damaged)
+    }
+    // A file from before the choice was kept has no such field at all, and is read as it always was.
+    const { chosen: _none, ...older } = r.good
+    await writeFile(r.path, JSON.stringify({ ...older, mayStart: true }))
+    assert.equal(await r.open().enabled(), true)
+  } finally { await r.done() }
+})
+
+test('a repair that cannot be written leaves the damaged record where it was, and the door closed, until one can', async () => {
+  const r = await record(true)
+  try {
+    const damaged = '{"version":1,"revision":3,"mayStart":tr'
+    await writeFile(r.path, damaged)
+    let fail = 2
+    const starts = r.open(4, async (path, text) => { if (fail-- > 0) throw new Error('no space left on device'); await writeFile(path, text) })
+    for (const attempt of [1, 2]) {
+      await assert.rejects(starts.set(0, { mayStart: true }), /no space/, `attempt ${attempt}`)
+      // The record is still the damaged one, in place: there is no moment with no file, and nothing reads it as new.
+      assert.equal(await readFile(r.path, 'utf8'), damaged, `attempt ${attempt}`)
+      assert.equal(await starts.enabled(), false, `attempt ${attempt}`)
+      assert.equal(await r.open().enabled(), false, `attempt ${attempt}: a restart finds it damaged, not missing`)
+      assert.equal((await starts.claim('phone-1', key(attempt), FLOW)).state, 'refused')
+    }
+    // The damaged bytes were kept aside once, however many times the repair was tried.
+    const aside = (await readdir(r.dir)).filter(name => name.startsWith('phone-starts.json.damaged'))
+    assert.equal(aside.length, 1)
+    assert.equal(await readFile(join(r.dir, aside[0]!), 'utf8'), damaged)
+    // The write goes through: the answer is the record as saved, with today's count from the Runs themselves.
+    const saved = await starts.set(0, { mayStart: true })
+    assert.deepEqual([saved.mayStart, saved.started, saved.remaining, saved.revision], [true, 4, 6, 1])
+    assert.deepEqual(saved, await starts.view(), 'what the switch answered is what a read answers')
+    assert.deepEqual(saved, await r.open().view(), 'and what a restart reads')
+    // A save against an older revision is refused by a name a window can read, not by its sentence.
+    await assert.rejects(starts.set(0, { mayStart: false }), (error: unknown) => wireCodeOf(error) === 'phoneStartsStale')
+    assert.equal((await readdir(r.dir)).filter(name => name.startsWith('phone-starts.json.damaged')).length, 1)
+  } finally { await r.done() }
+})
+
+test('a key past its two days is not found, whether or not anything was written since', async () => {
+  const r = await record()
+  try {
+    const starts = r.open()
+    await starts.set(0, { mayStart: true })
+    assert.equal((await starts.claim('phone-1', key(1), FLOW)).state, 'claimed')
+    await starts.settle('phone-1', key(1), { id: 'goal-1', run: 'run-1' })
+    assert.deepEqual(await starts.claimStop('phone-1', key(2), 'goal-1', 'run-1'), { state: 'claimed' })
+    await starts.stopped('phone-1', key(2), 'stopped')
+    r.clock.at += 47 * HOUR
+    assert.equal((await starts.record('phone-1', key(1)))?.kind, 'start')
+    assert.equal((await starts.record('phone-1', key(2)))?.kind, 'stop')
+    // Nothing is written between here and the reads below.
+    r.clock.at += 2 * HOUR
+    assert.equal(await starts.record('phone-1', key(1)), null)
+    assert.equal(await starts.record('phone-1', key(2)), null)
+    assert.equal(await r.open().record('phone-1', key(1)), null, 'nor by a desk that has just started')
+    // Forgotten, each may be used again, for either purpose.
+    assert.deepEqual(await starts.claimStop('phone-1', key(1), 'goal-1', 'run-2'), { state: 'claimed' })
+    assert.equal((await starts.claim('phone-1', key(2), FLOW)).state, 'claimed')
+  } finally { await r.done() }
+})
+
+test('a key inside its two days is never forgotten to make room: past what one phone may hold, a new start is refused', async () => {
+  const r = await record()
+  try {
+    const starts = r.open()
+    await starts.set(0, { mayStart: true })
+    const name = (n: number): string => `start-key-${String(n).padStart(4, '0')}`
+    // Starts that failed give their place in the day back, so the day's count never stops them. Their keys are kept.
+    for (let n = 0; n < PHONE_STARTS_HELD; n++) {
+      const claim = await starts.claim('phone-1', name(n), FLOW)
+      assert.equal(claim.state, 'claimed', String(n))
+      if (claim.state === 'claimed') await starts.settle('phone-1', name(n), { problem: 'The agent could not be started.', code: 'failed' }, claim.ticket)
+    }
+    const refused = await starts.claim('phone-1', name(PHONE_STARTS_HELD), FLOW)
+    assert.equal(refused.state, 'refused')
+    assert.match(refused.state === 'refused' ? refused.problem : '', /two days/)
+    assert.equal(await starts.record('phone-1', name(PHONE_STARTS_HELD)), null, 'the refused key is still free')
+    // The first failed key is still held, so it cannot be used to start again, and another phone is not held up.
+    assert.equal((await starts.claim('phone-1', name(0), FLOW)).state, 'used')
+    assert.equal((await starts.claim('phone-2', name(0), FLOW)).state, 'claimed')
+    assert.equal((await starts.view()).started, 1)
+  } finally { await r.done() }
+})
+
+test('a stop that ended the Run and failed at what it still owed is finished by sending it again, and is not answered as done before', async () => {
+  const d = await door()
+  try {
+    d.state.team = teamRun()
+    const phone = await d.pair()
+    // The Run is stopped for good, and saving what the stop still owes fails. Twice.
+    d.state.stopCleanupFails = 2
+    for (const attempt of [1, 2]) {
+      const failed = await phone.request('workspace/team/stop', { id: TEAM, key: key(1) })
+      assert.equal(failed.ok, false, `attempt ${attempt}: not answered as stopped`)
+      assert.match(failed.error.message, /Retry stop/)
+      assert.equal(d.state.stops.length, attempt, 'the stop was asked for again, not taken as done because the Run reads stopped')
+    }
+    assert.deepEqual((await phone.request('workspace/team/run/read', { id: TEAM })).result.state, 'stopped')
+    // The third time the cleanup goes through, and only now is the key answered.
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(1) })).result, { state: 'stopped' })
+    assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1', 'run-1', 'run-1'])
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(1) })).result, { state: 'stopped' })
+    assert.equal(d.state.stops.length, 3, 'answered from the record from here on')
+  } finally { await d.done() }
+})
+
+test('after the record was lost and set again, an old stop answers for the Run it stopped, never reaches a later one, and starts nothing', async () => {
+  const first = await door()
+  let phoneKey: PhoneSim['key'], deskPub: string, id: string
+  let stamps: typeof first.state.stopStamps = []
+  try {
+    await first.allowStarts()
+    first.state.team = teamRun()
+    const phone = await first.pair()
+    phoneKey = phone.key; deskPub = phone.offer!.deskPub; id = phone.id
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(1) })).result, { state: 'stopped' })
+    stamps = first.state.stopStamps
+    assert.deepEqual(stamps.map(one => [one.run, one.device, one.key]), [['run-1', id, key(1)]], 'the Run keeps the request that stopped it')
+    phone.close()
+  } finally { await first.close() }
+  const file = join(first.dir, 'phone-starts.json')
+  await writeFile(file, (await readFile(file, 'utf8')).slice(0, 40))
+
+  const d = await door(first.dir)
+  try {
+    // The Runs are as they were. The Team has gone on in a later Run, and the person sets the switch again.
+    d.state.stopStamps = stamps
+    d.state.runState['run-1'] = 'stopped'
+    const next = teamRun()
+    d.state.team = { ...next, facts: { ...next.facts, execution: { ...next.facts.execution, id: 'run-2' } } }
+    await d.allowStarts()
+    const phone = await PhoneSim.create(phoneKey!)
+    await phone.open(d.running.service.port, deskPub!)
+    await phone.auth()
+    await phone.next(m => m.t === 'auth.ok')
+    // The stop whose answer was lost is sent again. The desk has no record of its key; the Run it stopped has.
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(1) })).result, { state: 'stopped' })
+    assert.ok(!d.state.stops.some(([run]) => run === 'run-2'), 'the later Run was not stopped by an old request')
+    assert.deepEqual((await phone.request('workspace/team/run/read', { id: TEAM })).result.state, 'running')
+    // The key is still a stop's: it previews and starts nothing.
+    assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'keyUsed')
+    assert.equal((await phone.request('workspace/team/start', go(1))).result.code, 'keyUsed')
+    assert.equal(d.state.starts.length, 0)
+    // And for another Team it is a key used for something else.
+    assert.equal((await phone.request('workspace/team/stop', { id: 'goal-other', key: key(1) })).ok, false)
+    // A new key stops the Run the Team is on now, as ever.
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, key: key(2) })).result, { state: 'stopped' })
+    assert.deepEqual(d.state.stops.at(-1)?.[0], 'run-2')
+    phone.close()
+  } finally { await d.done() }
+})
+

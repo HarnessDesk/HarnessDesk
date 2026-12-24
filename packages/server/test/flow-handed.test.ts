@@ -132,3 +132,56 @@ test('a check is found bare when some route reaches it with no writer before it,
   // A Flow with no check has none to find, whoever starts it.
   assert.deepEqual(bare(flowWith([reader('reviewer'), '  referee: { kind: person, outcomes: [merged] }'], 'reviewer', [to('reviewer', 'referee', 'approve')]), [reviewing('reviewer')]), [])
 })
+
+/** A first role, then `layers` pairs of readers, each pair feeding both of the next, then the check: 2^layers routes back. */
+const layered = (layers: number, first: string, firstAgent: AgentEntry) => {
+  const pair = (n: number) => [`a${n}`, `b${n}`]
+  const roles = [first, CHECK, ...Array.from({ length: layers }, (_, n) => pair(n + 1)).flat().map(id => `  ${id}: { kind: agent, uses: ${id}, grant: read }`)]
+  const rules: string[] = []
+  const link = (from: string, to: string) => rules.push(`  - { id: ${from}-${to}, on: ${from}, when: { any: [done] }, then: { role: ${to}, title: Next } }`)
+  for (const to of pair(1)) link('start', to)
+  for (let n = 1; n < layers; n++) for (const from of pair(n)) for (const to of pair(n + 1)) link(from, to)
+  for (const from of pair(layers)) link(from, 'verify')
+  const agents = [firstAgent, ...Array.from({ length: layers }, (_, n) => pair(n + 1)).flat().map(agent)]
+  return { flow: compiled(flowWith(roles, 'start', rules), agents), roles: 2 + 2 * layers, rules: rules.length }
+}
+
+test('reading a Flow’s routes takes time by its size, not by how many ways lead through it', () => {
+  const writerFirst = (layers: number) => layered(layers, '  start: { kind: agent, uses: start, isolate: true, grant: edit }', agent('start'))
+  const readerFirst = (layers: number) => layered(layers, '  start: { kind: agent, uses: start, isolate: true, grant: read }', agent('start'))
+  // Sixty roles inside the limits a Flow file has, and more than five hundred million routes back from the check.
+  const big = writerFirst(29)
+  assert.deepEqual([big.roles, big.rules <= 256], [60, true])
+  for (const [what, built, expected] of [['a writer first', big, []], ['a reader first', readerFirst(29), ['verify']]] as const) {
+    assert.equal(built.flow.document.format, 'agents')
+    if (built.flow.document.format !== 'agents') continue
+    const began = performance.now()
+    assert.deepEqual(checksBeforeAnyWriter(built.flow.document.flow, writerRole(built.flow)), expected, what)
+    const lanes = rolesAtPredecessor(built.flow)
+    const took = performance.now() - began
+    // The real cost is a few milliseconds. The bound only has to tell that from the minutes a walk of every route takes.
+    assert.ok(took < 2000, `${what}: ${took.toFixed(0)} ms`)
+    // Every reader is handed the isolated writer's work, so it opens in a lane cut from it; with no writer, none does.
+    assert.equal(lanes.get('a29'), what === 'a writer first' ? 'always' : undefined, what)
+    assert.equal(lanes.get('b1'), what === 'a writer first' ? 'always' : undefined, what)
+  }
+})
+
+test('a route that comes round on itself, and one that starts nowhere, still count as a route with no writer behind it', () => {
+  // The same answers the walk of every route gave, on the shapes where a visited mark could lose one.
+  const reader = (id: string) => `  ${id}: { kind: agent, uses: ${id}, grant: read }`
+  const writer = '  writer: { kind: agent, uses: writer, isolate: true, grant: edit }'
+  const to = (from: string, role: string, word = 'done') => `  - { id: ${from}-${role}-${word}, on: ${from}, when: { any: [${word}] }, then: { role: ${role}, title: Next } }`
+  // target is reached from a loop of two readers that the writer feeds: on some route it holds the writer's work, and
+  // the loop itself is a route that comes round with none.
+  const looped = compiled(flowWith([writer, reader('one'), reader('two'), reader('target')], 'writer',
+    [to('writer', 'one'), to('one', 'two'), to('two', 'one', 'again'), to('two', 'target')]),
+  [agent('writer'), agent('one'), { ...agent('two'), definition: { ...agent('two').definition!, answers: ['done', 'again'] } }, agent('target')])
+  assert.equal(rolesAtPredecessor(looped).get('target'), 'may')
+  assert.equal(rolesAtPredecessor(looped).get('one'), 'may')
+  // With no loop, every route to target has the writer behind it.
+  const straight = compiled(flowWith([writer, reader('one'), reader('two'), reader('target')], 'writer', [to('writer', 'one'), to('one', 'two'), to('two', 'target')]),
+    [agent('writer'), agent('one'), agent('two'), agent('target')])
+  assert.equal(rolesAtPredecessor(straight).get('target'), 'always')
+})
+

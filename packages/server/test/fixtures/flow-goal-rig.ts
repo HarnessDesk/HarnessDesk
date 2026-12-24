@@ -111,6 +111,8 @@ export interface GoalRig {
   checksRunUntilStopped: (() => void) | null
   /** Hold individual check completions to exercise concurrent sibling retries. */
   waitCheck: ((cwd: string) => Promise<void>) | null
+  /** The next Goal a run asks for cannot be made: `before` anything was created, or `after` it was, with the call still failing. */
+  goalFails: 'before' | 'after' | null
   /** Checkouts whose check evidence append fails, one check at a time: how one card of a fan-out is left uncertain. */
   readonly failEvidenceIn: Set<string>
   /** Every check's own `cwd`, in call order — how a fan-out's distinct checkouts are told apart. */
@@ -247,6 +249,7 @@ export const goalRig = async (
     checkEvidenceFails: false,
     checksRunUntilStopped: null,
     waitCheck: null,
+    goalFails: null,
     failEvidenceIn: new Set<string>(),
     checkCwds: [] as string[],
     checkContexts: [] as (string | undefined)[],
@@ -368,8 +371,12 @@ export const goalRig = async (
     canReadProvider: (runtime) => rig.readableProviders.has(runtime),
     canDispatch: () => rig.dispatch,
     createGoal: async (input) => {
+      const fails = rig.goalFails
+      rig.goalFails = null
+      if (fails === 'before') throw new Error('The Goal could not be made: the project folder moved.')
       const room = await team.createRoom('/repo', input.sentence)
       if (input.origin?.kind === 'flow') rig.goals.set(room.id, input.origin.run)
+      if (fails === 'after') throw new Error('The Goal could not be made: its record was not saved.')
       rig.events.push(`goal:${input.sentence}`)
       rig.sentences.set(room.id, input.sentence)
       return { id: room.id }

@@ -34,7 +34,7 @@ import type {
 import { runCommand } from './evidence/run.js'
 import { errnoOf, NOTHING_HERE, NOTHING_YET } from './errno.js'
 import { FlowCatalog } from './flow-catalog.js'
-import { CORRUPT_RUN, ExecutionFiles, FlowExecutions, sourceDigest, type CheckRetry, type FlowStartRequest, type RunDecisionOps, type SeatCarry, type StoredFlowExecution, type TriggerStartRequest } from './flow-execution.js'
+import { CORRUPT_RUN, ExecutionFiles, FlowExecutions, sourceDigest, type CheckRetry, type FlowStartRequest, type FlowStoppedBy, type RunDecisionOps, type SeatCarry, type StoredFlowExecution, type TriggerStartRequest } from './flow-execution.js'
 import type { FlowReview } from './flow-evidence.js'
 import type { FindingJournal } from './findings/journal.js'
 import type { PublicationJournal } from './findings/publication.js'
@@ -409,6 +409,16 @@ export class Flows implements TeamFlows {
     return run ? { id: run.id, goal: run.goal, running: run.state === 'running' } : null
   }
 
+  /**
+   * The Run a phone's request stopped, by the stamp the host wrote on it; null when there is none. Only a stop made
+   * at or after `since` counts: a key is forgotten after two days and may then be used again.
+   */
+  stoppedFromPhone(device: string, request: string, since = 0): { readonly id: string; readonly goal: string } | null {
+    const found = (this.#executions?.runs() ?? []).map(run => this.#executions!.stored(run.id))
+      .findLast(run => run?.stoppedBy?.client === device && run.stoppedBy.request === request && run.stoppedBy.at >= since)
+    return found ? { id: found.id, goal: found.goal } : null
+  }
+
   /** How many Runs phones started at a time `when` accepts: the day's count, read from the Runs themselves. */
   phoneStartsWhere(when: (ms: number) => boolean): number {
     return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt)).length
@@ -625,9 +635,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', from?: FlowStoppedBy): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by)
+    const stopped = await this.#executions.stop(id, why, by, from)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }

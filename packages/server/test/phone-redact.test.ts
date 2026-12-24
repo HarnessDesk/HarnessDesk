@@ -35,7 +35,8 @@ for (const [name, source, baseline] of [
   ['escaped opener', '\\`/v2/headers`', '\\`…`'],
   ['two-backtick span', '``/v2/headers``', '``…``'],
   ['legacy key shape', '`/v2/sk-abcdefghijklmnop`', '`…`'],
-  ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=… `…`'],
+  // A scheme and its credential: the value may go on, so the rest of that line goes, the route after it included.
+  ['a preceding secret removes the candidate’s Markdown context', '`GET /callback?authorization=Bearer placeholder` `/v2/headers`', '`GET /callback?authorization=…'],
   ['email redaction removes the closing delimiter', 'Path: `/v2/headers`@example.com', 'Path: `……'],
   ['leading whitespace cleanup opens a fence', '    ```\n`/v2/headers`', '```\n`…`'],
 ] as const) {
@@ -351,7 +352,8 @@ test('a cookie header is a secret whole: every pair in it, in a command, in outp
     assert.ok(!scrub(text).includes(gone[0]), scrub(text))
   }
   // What follows the header's value is kept: the closing quote and the rest of the command, and the next line.
-  assert.match(scrubText('curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api'), /^curl -H "Cookie: …" https:\/\/example\.com/)
+  // The quote that ends the header cannot be told from one inside a pair's value, so the rest of the line goes with it.
+  assert.equal(scrubText('curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api'), 'curl -H "Cookie: …')
   assert.match(scrubText('cookie: a=1; b=2\nnext line stays'), /next line stays$/)
 })
 
@@ -367,3 +369,55 @@ test('every key shape the desk’s own credential screen knows is taken out of w
   }
   assert.match(scrubText('upload --profile ci AKIAIOSFODNN7EXAMPLE'), /^upload --profile ci …$/) // hd-secrets-ok: a made-up lookalike the cleaning must take out
 })
+
+// What a secret's or a cookie's name is followed by is either a shape read whole, or everything to the end of its line.
+const HIDES = [
+  // A cookie's value is a list of pairs in whatever quoting its printer used: the rest of the line goes.
+  ['Set-Cookie: sid="abc123def"; Path=/', ['abc123def', 'Path=/']],
+  ['{"cookie":"sid=abc123def; theme=dark"}', ['abc123def', 'theme=dark']],
+  ["'set-cookie': [ 'sid=abc123def; Path=/' ]", ['abc123def']],
+  ["cookie: 'sid=abc123def',", ['abc123def']],
+  ['Cookie: sid="abc123def"; uid=777', ['abc123def', '777']],
+  // A header's value runs to the end of its line, whatever scheme word it begins with.
+  ['Authorization: Token abc123def', ['abc123def']],
+  ['Authorization: Digest username="jane", response="abc123def"', ['abc123def', 'jane']],
+  ['x-api-key: live abc123def', ['abc123def']],
+  ['token: abc123def and more', ['abc123def', 'and more']],
+  // A quote that never closes, and a value that goes on past where a plain one would end.
+  ['password="abc123def ghi', ['abc123def', 'ghi']],
+  ['password=abc"123def ghi"', ['123def', 'ghi']],
+  ['authorization=Bearer abc123def', ['abc123def']],
+  ['token=Token abc123def', ['abc123def']],
+  ['password=my abc123def phrase', ['abc123def', 'phrase']],
+  ["secret='abc123def", ['abc123def']],
+] as const
+
+test('a secret or a cookie whose value is not a shape read whole loses the rest of its line, and nothing after that line', () => {
+  for (const [text, secrets] of HIDES) {
+    for (const [how, cleaned] of [['text', scrubText(text)], ['title', scrub(text, 400)], ['with a line after', scrubText(`${text}\nthe next line stays`)]] as const) {
+      for (const secret of secrets) assert.ok(!cleaned.includes(secret), `${how}: ${text} → ${cleaned}`)
+    }
+    assert.match(scrubText(`${text}\nthe next line stays`), /the next line stays$/, text)
+  }
+  // The shapes that are read whole keep what follows them on the line.
+  assert.equal(scrubText('PASSWORD="hunter2 x"'), 'PASSWORD=…')
+  assert.equal(scrubText('{"token":"abc123","user":"jane"}'), '{"token":…,"user":"jane"}')
+  assert.equal(scrubText('api_key=abc123def; next=1'), 'api_key=…; next=1')
+  assert.equal(scrubText('message="PASSWORD=hunter2"'), 'message="PASSWORD=…"')
+  assert.equal(scrubText('password: hunter2'), 'password: …')
+  // A plain value with more words after it may go on, as a scheme and its credential do: the line ends there.
+  assert.equal(scrubText('authorization=Bearer abc123def'), 'authorization=…')
+  assert.equal(scrubText('password=hunter2 --verbose'), 'password=…')
+  // Cleaning what was already cleaned changes nothing: a line is cleaned once as its message and again as a search hit.
+  for (const [text] of HIDES) assert.equal(scrubText(scrubText(text)), scrubText(text), text)
+  assert.equal(scrubText('{"token":…,"user":"jane"}'), '{"token":…,"user":"jane"}')
+  // The mark is no cover for what follows it: a value that begins with it and goes on is hidden like any other.
+  assert.equal(scrubText('Cookie: … sid=abc123def'), 'Cookie: …')
+  assert.equal(scrubText('Authorization: … abc123def'), 'Authorization: …')
+  assert.equal(scrubText('password=… abc123def'), 'password=…')
+  assert.equal(scrubText('PASSWORD="hunter2 x" abc123def'), 'PASSWORD=…')
+  // A value in quotes over two lines is hidden to its closing quote and on to the end of that line, not only on its first line.
+  assert.equal(scrubText('password="first-part\nabc123def" is set\nthe next line stays'), 'password=…\nthe next line stays')
+  assert.equal(scrubText('{"token": "first\nabc123def", "user": "jane"}'), '{"token": …, "user": "jane"}')
+})
+

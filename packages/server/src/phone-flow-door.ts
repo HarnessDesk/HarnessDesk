@@ -51,6 +51,11 @@ export interface PhoneFlowDoorPorts {
    * for a Run journaled before its Team was made, and `running` says whether the desk may still make it.
    */
   readonly runOfRequest: (device: string, key: string, since: number) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
+  /**
+   * The Run a phone's key stopped, found by the stamp the host wrote on it when it was stopped, at or after `since`;
+   * null when there is none.
+   */
+  readonly runStoppedBy: (device: string, key: string, since: number) => { readonly id: string; readonly goal: string } | null
   /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
   readonly paired: (device: string) => boolean
   /** The agent's mark, a brand key; null when it has none. */
@@ -239,7 +244,7 @@ export class PhoneFlowDoor {
   async preview(device: PhoneCallerDevice, root: string, project: string, params: { readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string }): Promise<PhoneFlowPreviewResult> {
     const { key } = params, goal = params.goal.trim()
     if (!await this.enabled()) return { key, ...OFF }
-    if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key) || this.#lost(device.id, key)) {
+    if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key) || this.#lost(device.id, key) || this.#lostStop(device.id, key)) {
       return { key, ...refused('keyUsed', 'This request was already sent. Check what became of it before starting again.') }
     }
     const saved = await this.#saved(root, params.flow)
@@ -326,6 +331,8 @@ export class PhoneFlowDoor {
     const lost = this.#lost(device.id, params.key)
     if (lost?.goal) return { id: lost.goal, run: lost.id }
     if (lost?.running) return { id: '', ...refused('keyUsed', STILL_FINISHING) }
+    // And a key that stopped a Run is a stop's, record or none: it starts nothing.
+    if (this.#lostStop(device.id, params.key)) return { id: '', ...refused('keyUsed', KEY_STOPS) }
     if (!await this.enabled()) return { id: '', ...OFF }
     if (root === null) return { id: '', ...refused('projectGone', 'That project is not open on the computer now, or more than one has its name.') }
     const held = this.#heldPreview(device.id, params.key)
@@ -351,6 +358,11 @@ export class PhoneFlowDoor {
   #lost(device: string, key: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
     const made = this.#ports.runOfRequest(device, key, this.#ports.now() - PHONE_KEY_TTL_MS)
     return made && (made.goal || made.running) ? made : null
+  }
+
+  /** The Run this device's key stopped, by the stamp on the Run itself, within the time a key is remembered. */
+  #lostStop(device: string, key: string): { readonly id: string; readonly goal: string } | null {
+    return this.#ports.runStoppedBy(device, key, this.#ports.now() - PHONE_KEY_TTL_MS)
   }
 
   async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
@@ -453,28 +465,30 @@ export class PhoneFlowDoor {
       // A key that started a Run is that Run's, with or without the desk's record of it.
       if (this.#starting.has(slot) || (!held && this.#lost(device.id, key))) throw elsewhere
       if (!held) {
-        const now = await runs.latest()
+        // No record of the key. The Run it stopped may say so itself, where the record was lost and set again: the
+        // key is then that Run's, and it does not reach the one the Team is on now.
+        const before = this.#lostStop(device.id, key)
+        if (before && before.goal !== team) throw elsewhere
+        const now = before ? { run: before.id, running: true } : await runs.latest()
         // Written before anything is stopped. A record that cannot be written stops nothing: the phone is told, and
         // the Run is the desk's to stop.
         const claim = await starts.claimStop(device.id, key, team, now.run)
         if (claim.state === 'full') throw new Error(TOO_MANY_STOPS)
-        if (claim.state === 'claimed') {
-          if (!now.running) { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
-          await runs.stop(now.run)
-          // If this write is lost the key stays claimed for that Run, and the next call settles it from the Run itself.
-          await starts.stopped(device.id, key, 'stopped').catch(() => {})
-          return 'stopped'
-        }
-        held = claim.record
+        if (claim.state === 'claimed' && !now.running) { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
+        held = claim.state === 'claimed' ? { kind: 'stop', device: device.id, key, at: this.#ports.now(), team, run: now.run } : claim.record
       }
       if (held.kind !== 'stop' || held.team !== team) throw elsewhere
       if (held.result) return held.result
-      // Claimed and never answered: the desk stopped in between. The Run it named is the only one this key may stop.
+      // Claimed and not answered yet: by this call, or by one that was cut short. The Run it named is the only one
+      // this key may stop. A Run that reads stopped already is asked all the same: stopping is safe to ask twice, and
+      // what a stop still owes after the Run has ended (the person's cards) is done only when it returns. So the key
+      // is answered after that, and a stop that fails there fails again here instead of reading as done.
       const state = held.run ? runs.stateOf(held.run) : 'ended'
-      if (state === 'running') await runs.stop(held.run)
-      const result = state === 'ended' ? 'not-running' : 'stopped'
-      await starts.stopped(device.id, key, result).catch(() => {})
-      return result
+      if (state === 'ended') { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
+      await runs.stop(held.run)
+      // If this write is lost the key stays claimed for that Run, and the next call asks the stop again.
+      await starts.stopped(device.id, key, 'stopped').catch(() => {})
+      return 'stopped'
     })()
     this.#stopping.set(slot, { team, done })
     try { return { state: await done } } finally { this.#stopping.delete(slot) }

@@ -3,6 +3,8 @@ import type { HostMethodName, HostParams, HostResult, PhoneLinkState, PhonePairi
 interface PhoneTransport {
   request<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>>
 }
+/** The host's name for a save refused because these settings were changed since this window read them. */
+const PHONE_STARTS_STALE = 'phoneStartsStale'
 const off: PhoneLinkState = { enabled: false, deskName: '', deskId: '', port: null, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 }
 
 /**
@@ -52,16 +54,22 @@ export const createPhoneState = (transport: PhoneTransport) => {
     async refreshStarts() { setStarts(await current(transport.request('phone/starts/get', {}))) },
     /**
      * The switch, saved against the revision this window read. When another window has changed these settings the
-     * save is refused, and it would be refused every time with the same old revision: so they are read again, the
-     * page shows what is saved, and the next press is sent against that. On is left for the person to press again,
-     * now that they see what the other window chose. Off is not: while it is unsaved a phone can still start work,
-     * so it is sent once more against what was just read.
+     * save is refused (`phoneStartsStale`), and it would be refused every time with the same old revision: so they
+     * are read again, the page shows what is saved, and the next press is sent against that. On is left for the
+     * person to press again, now that they see what the other window chose. Off is not: while it is unsaved a phone
+     * can still start work, so it is sent once more against what was just read.
+     *
+     * Only that refusal is answered this way, and only while Mobile is still the one the press was made in. Any other
+     * failure is shown as it is. Mobile turned off and on meanwhile is another Mobile: a press made before is not
+     * sent to it.
      */
     async setMayStart(mayStart: boolean) {
+      const pressed = generation
       const held = starts ?? await current(transport.request('phone/starts/get', {}))
       try {
         setStarts(await current(transport.request('phone/starts/set', { revision: held.revision, mayStart })))
       } catch (refused) {
+        if (pressed !== generation || (refused as { readonly code?: unknown } | null)?.code !== PHONE_STARTS_STALE) throw refused
         let fresh: PhoneStartsView
         try { fresh = await current(transport.request('phone/starts/get', {})) } catch { throw refused }
         setStarts(fresh)

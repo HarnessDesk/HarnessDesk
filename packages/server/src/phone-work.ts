@@ -137,7 +137,7 @@ export interface PhoneWorkPorts {
    */
   readonly teamRun?: (team: string, brief?: boolean) => Promise<PhoneTeamRunSource | null>
   /** The desk's own stop of a Run, as the person's. */
-  readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
+  readonly stopTeamRun?: (run: string, reason: string, from: { readonly device: string; readonly key: string }) => Promise<void>
   /** One Run by its id, as it stands: still going, stopped, or ended some other way (or gone). */
   readonly runState?: (run: string) => 'running' | 'stopped' | 'ended'
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
@@ -1107,7 +1107,8 @@ export class PhoneWork {
         return { run: execution.id, running: execution.state === 'running' || execution.state === 'stalled' }
       },
       stateOf: state,
-      stop: run => stop(run, `Stopped from ${scrub(device.name, 40) || 'a phone'}`),
+      // The request goes with it, for the Run to keep: who asked, as the link proved the phone, and under which key.
+      stop: run => stop(run, `Stopped from ${scrub(device.name, 40) || 'a phone'}`, { device: device.id, key: params.key }),
     }))
   }
 

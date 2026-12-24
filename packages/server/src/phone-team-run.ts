@@ -229,17 +229,32 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     (round.state !== 'closed' || (round === lastRound && !round.cards.every(answered))))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
-  // The three facts are about one commit. Whether that commit waits for its person is the Flow's to say, and it has
-  // said so in one of two ways. It opened a step of the person's: the last round is theirs. Or it has nothing more of
-  // its own to do: after its last round no rule may open a step for an agent, a check or a plugin. A reader the Flow
-  // sends the change to next, or a repair it may still call for, is work the Flow asked for and nobody did; stopped,
-  // stalled or out of rounds before that round opened, or caught between two rounds, the Run is not ready. A step of
-  // the person's that had not opened yet leaves nothing undone, however the Run ended.
-  const atPerson = lastRound !== undefined && stepKind(policy, lastRound.role) === 'person'
-  const owed = lastRound !== undefined && !atPerson && mayOpenAfter(policy, lastRound.role, lastRound.cards.map(id => cardOf.get(id)?.outcome ?? null))
-    .some(next => stepKind(policy, next) !== 'person')
-  const handed = atPerson || !owed
-  const ready = subject.commit !== null && !unsettled && !declined && handed &&
+  // The three facts are about one commit. Whether that commit waits for its person is the Flow's to say, so ready is
+  // not what is left when nothing speaks against it: it is said in three cases, and in no other.
+  //
+  //  1. The Flow has opened a step of the person's and they have not answered it. However the Run stands.
+  //  2. The engine settled the Run after a round that was an agent's, a check's or a plugin's, and was answered. It
+  //     read every rule there and fired none, so nothing is owed, whatever a rule that waits on evidence looks like.
+  //  3. The Run was cut short (stopped, out of rounds, stalled) after a round whose cards were all answered, and all
+  //     the Flow's rules may open after those answers is a step of the person's. After a person's own answer there
+  //     must be such a step: an answer of theirs that no rule leaves ended the Run, and it was not a merge.
+  //
+  // Everything else is not ready: a round with no card yet, a card nobody answered, a plugin's step that is not
+  // finished (on any Run, one started at the desk too), a Run still running between two rounds, a person's answer
+  // that sent the change back or ended it, and a reader or a repair the rules may still call for.
+  const lastKind = lastRound ? stepKind(policy, lastRound.role) : null
+  const lastCards = lastRound?.cards ?? []
+  const allAnswered = lastCards.length > 0 && lastCards.every(answered)
+  const noneAnswered = lastCards.length > 0 && !lastCards.some(answered)
+  const mayOpen = lastRound && allAnswered ? mayOpenAfter(policy, lastRound.role, lastCards.map(id => cardOf.get(id)?.outcome ?? null)) : []
+  const onlyPersons = mayOpen.every(next => stepKind(policy, next) === 'person')
+  const cutShort = execution.state === 'stopped' || execution.state === 'stalled'
+  const handed = (lastKind === 'person' && noneAnswered) ||
+    (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && allAnswered) ||
+    (cutShort && allAnswered && onlyPersons && (lastKind !== 'person' || mayOpen.length > 0))
+  // A round before the last that is not closed is work under way, whoever's step it is but the person's.
+  const earlier = execution.rounds.some(round => round !== lastRound && round.state !== 'closed' && stepKind(policy, round.role) !== 'person')
+  const ready = subject.commit !== null && handed && !earlier && !unsettled && !declined &&
     checks.every(check => check.state === 'passed') &&
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'

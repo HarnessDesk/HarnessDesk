@@ -1104,7 +1104,10 @@ export interface HostMethods {
   'phone/state': { params: Record<string, never>; result: PhoneLinkState }
   /** Whether a paired phone may start a saved Flow here, and today's count. Window only: no phone method reaches it. */
   'phone/starts/get': { params: Record<string, never>; result: import('./phone.js').PhoneStartsView }
-  /** The switch in Settings › Mobile, and the number of starts a day. Refused when `revision` is not the current one. */
+  /**
+   * The switch in Settings › Mobile, and the number of starts a day. Refused with `phoneStartsStale` when `revision`
+   * is not the current one: the one refusal a window answers by reading the settings again.
+   */
   'phone/starts/set': {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView

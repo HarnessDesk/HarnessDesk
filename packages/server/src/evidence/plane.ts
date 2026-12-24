@@ -13,9 +13,9 @@ import { readChecks } from './checks-file.js'
 import { readPullRequest, type GhInCheckout, type PullRequestRead } from './forge.js'
 import { boundPullRequest, repositoryOf } from '../findings/publication.js'
 import { Observer, type Look } from './observe.js'
-import { idOfLine, LINE_LIMIT, lineOf, LINE_VERSION, mintId, type StoreFile, type StoredLine } from './records.js'
+import { idOfLine, keptTail, LINE_LIMIT, lineOf, LINE_VERSION, mintId, type StoreFile, type StoredLine } from './records.js'
 import { headMarkOf, headOf, projectOf, revisionOf } from './revision.js'
-import { runCommand, TAIL_LIMIT, type CommandRun } from './run.js'
+import { runCommand, type CommandRun } from './run.js'
 import { SeatBook } from './seats.js'
 import { CommandsSeen, incarnationOf } from './seen.js'
 import { EvidenceMergeError, EvidenceStore, type Admit } from './store.js'
@@ -818,7 +818,7 @@ export class EvidencePlane {
       else if (after === null) movement = `Not counted: HEAD moved away from ${revision.head} while this check ran.`
       else movement = `Not counted: HEAD moved from ${revision.head} to ${after} while this check ran.`
     }
-    const tail = (result.tail + (result.tail && movement ? '\n\n' : '') + movement).slice(-TAIL_LIMIT)
+    const tail = keptTail(result.tail + (result.tail && movement ? '\n\n' : '') + movement)
     const board = this.#port.board(card.goal)
     if (!board) return { result, evidence: null, problem: null }
     const project = await projectOf(board.cwd ?? board.root, board.root)

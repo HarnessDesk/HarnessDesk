@@ -18339,6 +18339,7 @@ export class Host {
         preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
         start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
         runOfRequest: (device, key, since) => this.#flows.startedFromPhone(device, key, since),
+        runStoppedBy: (device, key, since) => this.#flows.stoppedFromPhone(device, key, since),
         // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
         paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
         brand: runtime => {
@@ -18348,7 +18349,7 @@ export class Host {
       }),
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
-      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      stopTeamRun: async (run, reason, from) => { await this.#flows.stopRun(run, reason, 'person', { via: 'phone', client: from.device, request: from.key }) },
       runState: run => this.#flows.runState(run),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,

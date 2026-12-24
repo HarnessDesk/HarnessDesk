@@ -424,7 +424,9 @@ hours, each key with the device id that sent it and its outcome (the Team and
 Run ids, or the refusal's sentence; for a stop, the Team and the Run it stops) in `phone-starts.json` in its state
 directory; the goal's text is not kept there. A `phone-starts.json` the desk
 cannot read is left as it is and, once the person sets the switch again, kept
-beside the new one as `phone-starts.json.damaged-<time>`. A Run started this way records
+beside the new one as `phone-starts.json.damaged-<hash>`. A Run a phone stopped
+keeps that phone's device id and the request's key in the desk's own record of
+the Run, which no window or phone is sent. A Run started this way records
 the phone's device id and name. With Read, a phone can read a Team's latest
 Flow run: the Run id, the Flow's name, the name of the phone that started it,
 each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status, commit

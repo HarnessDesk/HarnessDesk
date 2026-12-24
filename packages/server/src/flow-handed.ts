@@ -36,17 +36,20 @@ export const writerRole = (compiled: CompiledFlow) => (role: string): boolean =>
  */
 export const checksBeforeAnyWriter = (flow: FlowPolicy, writer: (role: string) => boolean): readonly string[] => {
   const kind = new Map(flow.roles.map((one) => [one.id, one.kind]))
-  const before = (id: string): readonly string[] => [...new Set(flow.rules.filter((rule) => rule.then.role === id).map((rule) => rule.on))]
-  // Whether some route back from this role reaches the seed with no writer round on it. A role met twice on one
-  // route is an earlier round of the same loop, and the way out of the loop is read where the loop was entered.
-  const bare = (id: string, seen: ReadonlySet<string>): boolean => {
-    if (seen.has(id)) return false
-    if (kind.get(id) === 'agent' && writer(id)) return false
-    if (flow.seed.role === id) return true
-    const here = new Set(seen).add(id)
-    return before(id).some((from) => bare(from, here))
+  const after = new Map<string, string[]>()
+  for (const rule of flow.rules) after.set(rule.on, [...(after.get(rule.on) ?? []), rule.then.role])
+  // One walk forward from the seed, along the rules, that stops at a writer and enters each role once. Whatever it
+  // reaches has a route from the seed with no writer on it. The cost is the size of the file: a Flow with many ways
+  // through it is read as fast as one with a single way, and listing it for a phone cannot hold the desk.
+  const reached = new Set<string>()
+  const todo = [flow.seed.role]
+  while (todo.length > 0) {
+    const id = todo.pop()!
+    if (reached.has(id) || (kind.get(id) === 'agent' && writer(id))) continue
+    reached.add(id)
+    todo.push(...(after.get(id) ?? []))
   }
-  return flow.roles.filter((one) => one.kind === 'check' && (flow.seed.role === one.id || before(one.id).some((from) => bare(from, new Set([one.id]))))).map((one) => one.id)
+  return flow.roles.filter((one) => one.kind === 'check' && reached.has(one.id)).map((one) => one.id)
 }
 
 /** Whether every route, or only some route, opens a role in a predecessor lane. */
@@ -68,19 +71,39 @@ export const rolesAtPredecessor = (compiled: CompiledFlow, againRole: string | n
   const role = new Map(flow.roles.map((one) => [one.id, one]))
   const writers = (id: string): number => compiled.bindings.filter((one) => one.role === id && writes(one)).length
   const before = (id: string): readonly string[] => [...new Set(flow.rules.filter((rule) => rule.then.role === id).map((rule) => rule.on))]
-  // Each route reaches the nearest writer roles, never crossing a round twice.
-  const nearest = (id: string, seen: Set<string>): readonly (readonly string[])[] => {
-    if (seen.has(id)) return [[]]
-    seen.add(id)
-    const one = role.get(id)
-    if (one?.kind === 'agent' && writers(id) > 0) return [[id]]
-    const prior = before(id)
-    return prior.length === 0 ? [[]] : prior.flatMap((from) => nearest(from, new Set(seen)))
+  // Each route back reaches its nearest writer role, never crossing a round twice. What the routes of a role come to
+  // is a set: each writer role some route reaches, and whether some route reaches none (it starts at a role no rule
+  // opens, or comes round to a role it already crossed). Only that set is read below, so it is found by entering
+  // each role once, in time by the size of the file; walking every route one by one takes time by their number,
+  // which doubles with each pair of roles that both lead on.
+  const found = new Map<string, readonly (readonly string[])[]>()
+  const nearest = (start: string): readonly (readonly string[])[] => {
+    const known = found.get(start)
+    if (known) return known
+    const reached = new Set<string>()
+    let none = false
+    const mark = new Map<string, 'on this route' | 'done'>()
+    const walk = (id: string): void => {
+      const seen = mark.get(id)
+      if (seen === 'on this route') { none = true; return }
+      if (seen === 'done') return
+      const one = role.get(id)
+      if (one?.kind === 'agent' && writers(id) > 0) { reached.add(id); mark.set(id, 'done'); return }
+      mark.set(id, 'on this route')
+      const prior = before(id)
+      if (prior.length === 0) none = true
+      for (const from of prior) walk(from)
+      mark.set(id, 'done')
+    }
+    walk(start)
+    const routes = [...(none ? [[]] : []), ...[...reached].map((writer) => [writer])]
+    found.set(start, routes)
+    return routes
   }
   const routes = (id: string): readonly (readonly string[])[] => [
     ...(flow.seed.role === id ? [[]] : []),
     ...(againRole === id ? [[]] : []),
-    ...flow.rules.filter((rule) => rule.then.role === id).flatMap((rule) => nearest(rule.on, new Set())),
+    ...flow.rules.filter((rule) => rule.then.role === id).flatMap((rule) => nearest(rule.on)),
   ]
   // A writer reached by mixed routes can be either in the Goal tree or apart;
   // only an isolated role or one whose every route is apart is always apart.

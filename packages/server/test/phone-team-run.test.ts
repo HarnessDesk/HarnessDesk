@@ -363,16 +363,31 @@ test('what a check printed is cleaned whole and then cut, so a cut never leaves 
 })
 
 test('a kept record that begins inside a line loses that piece: a path cut there no longer looks like a path', () => {
-  // A record keeps the last 4,000 characters, so a full one can begin in the middle of a home path.
-  const piece = 'ers/jane/code/app/a.ts:3 failed'
-  const rest = `${'x'.repeat(60)}\n`.repeat(80)
-  const kept = `${piece}\n${rest}`.slice(0, 4000).padEnd(4000, '.')
+  // A record keeps the last 4,000 characters, so a full one can begin in the middle of a home path. Here that first,
+  // partial line is longer than what a phone is sent, so cutting to the last 2,000 characters alone would keep its end.
+  const intact = 'the one whole line'
+  const first = `ers/jane/code/app/a.ts:3 ${'word '.repeat(800)}`.slice(0, 4000 - intact.length - 1 - 24) + ' the end of a cut line: '
+  const kept = `${first}\n${intact}`
   assert.equal(kept.length, 4000)
+  assert.ok(first.length > 2000 && kept.slice(-2000).includes('the end of a cut line'), 'the cut alone would keep the end of the partial line')
   const tail = phoneTeamRun(atReferee([check(A, 1, { tail: kept }), review(A, 'approve')]))!.checks[0]!.tail ?? ''
-  assert.ok(!tail.includes('jane'), tail.slice(0, 60))
+  assert.equal(tail, intact)
   // A shorter record is whole, and its first line stays.
   const short = phoneTeamRun(atReferee([check(A, 1, { tail: 'first line\nsecond line' }), review(A, 'approve')]))!.checks[0]!.tail
   assert.equal(short, 'first line\nsecond line')
+})
+
+test('a Run started at the desk is cleaned the same way: what its check printed reaches a phone with no cookie or credential in it', () => {
+  // Nobody previewed this Run's commands for a phone. A phone with Read still reads its checks.
+  const printed = [
+    '< Set-Cookie: sid="abc123def"; Path=/', 'headers: {"cookie":"sid=abc123def; theme=dark"}', "  'set-cookie': [ 'sid=abc123def; Path=/' ],",
+    '> Authorization: Token abc123def', 'password="abc123def ghi', '1 test failed',
+  ].join('\n')
+  const run = phoneTeamRun(atReferee([check(A, 1, { tail: printed }), review(A, 'approve')], A, [], { startedBy: null }))!
+  const tail = run.checks[0]!.tail ?? ''
+  assert.equal(run.startedBy, 'desk')
+  for (const secret of ['abc123def', 'theme=dark', 'ghi']) assert.ok(!tail.includes(secret), tail)
+  assert.match(tail, /1 test failed$/)
 })
 
 test('a Run the Lead started is another door’s, not the desk’s', () => {
@@ -456,9 +471,11 @@ test('a Run stopped where its Flow may still call for a repair is not ready, and
 
 test('a Run that ended with only its person’s step left is ready, however it ended: nothing an agent was asked for is missing', () => {
   // The Flow of the first tests: after the reader's approval the one step left is the person's.
-  for (const [what, over] of [['stopped by the person', STOPPED], ['out of rounds', OUT], ['stalled', STALLED], ['between the rounds', {}]] as const) {
+  for (const [what, over] of [['stopped by the person', STOPPED], ['out of rounds', OUT], ['stalled', STALLED]] as const) {
     assert.equal(phoneTeamRun(afterFirstRead(SOURCE, 'reviewer', over))!.landing, 'waiting-for-you', what)
   }
+  // Still running between two rounds, the engine has not said what comes next: not ready until it opens the person's step.
+  assert.equal(phoneTeamRun(afterFirstRead(SOURCE, 'reviewer'))!.landing, 'not-ready')
   // A stall is still said, for the person to look at.
   assert.ok(phoneTeamRun(afterFirstRead(SOURCE, 'reviewer', STALLED))!.needs.some(need => need.kind === 'desk' && /stalled/.test(need.title)))
 })
@@ -497,3 +514,115 @@ test('what the reading says may still open after a round is never less than what
   }
   assert.ok(asked > 100)
 })
+
+// ------------------------------------------------------------------ ready, cell by cell
+
+type LastKind = 'agent' | 'check' | 'person' | 'host'
+type Cards = 'none' | 'open' | 'abandoned' | 'answered'
+type Next = 'nothing' | 'person' | 'agent'
+const WORD: Record<LastKind, string> = { agent: 'approve', check: 'pass', person: 'go', host: 'succeeded' }
+const LAST: Record<LastKind, string> = {
+  agent: '  last: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [] }',
+  check: '  last: { kind: check, run: "pnpm lint", exits: { "0": pass }, otherwise: fail, timeout: 900 }',
+  person: '  last: { kind: person, outcomes: [go, merged] }',
+  host: '  last: { kind: job, job: { plugin: release, kind: upload, input: {} } }',
+}
+const AFTER: Record<Exclude<Next, 'nothing'>, string> = {
+  person: '  after: { kind: person, outcomes: [merged, dropped] }',
+  agent: '  after: { kind: agent, uses: [implementer], isolate: true, grant: edit, independentOf: [] }',
+}
+/** Writer, check, an approving reader, then the step under test and what the Flow's rules may open after it. */
+const tableFlow = (last: LastKind, next: Next): string => flowOf(
+  [READER('first'), LAST[last], ...(next === 'nothing' ? [] : [AFTER[next]])],
+  ['  - { id: to-first, on: verify, when: { every: [pass] }, then: { role: first, title: Read it } }',
+    '  - { id: to-last, on: first, when: { every: [approve] }, then: { role: last, title: The last step } }',
+    ...(next === 'nothing' ? [] : [`  - { id: to-after, on: last, when: { every: [${WORD[last]}] }, then: { role: after, title: What follows } }`])], '')
+const STATES = { running: {}, settled: { state: 'settled', end: { kind: 'complete' } }, stopped: STOPPED, stalled: STALLED } as const
+
+const cell = (state: keyof typeof STATES, last: LastKind, cards: Cards, next: Next): PhoneRunFacts => {
+  const source = tableFlow(last, next)
+  assert.equal(parseFlowPolicy(source).document?.format, 'agents', `${last}/${next}: ${JSON.stringify(parseFlowPolicy(source).problems)}`)
+  const fourth = cards === 'none' ? [] : [cards === 'answered' ? card(4, 'last', 'done', WORD[last]) : { ...card(4, 'last', 'open'), state: cards } as PhoneRunFacts['cards'][number]]
+  // As the engine leaves it: a round is closed once its cards were answered, and every round is closed when a Run ends.
+  const open = state === 'running' && cards !== 'answered'
+  return afterFirstRead(source, 'first', STATES[state], {
+    rounds: [{ ...round(4, 'last', open ? 'running' : 'closed'), cards: cards === 'none' ? [] : [4] }], cards: fourth,
+    // A check that was answered has its result, on this commit; one that was not has none.
+    records: last === 'check' && cards === 'answered' ? [check(A, 0, { name: 'last', run: 'pnpm lint' }, { card: { board: GOAL, id: 4 }, round: 4 })] : [],
+  })
+}
+
+/**
+ * R: the phone says the change waits for its person. A dash: it does not. One letter for each state, in the order
+ * running, settled, stopped, stalled. The checks passed and an independent reader approved in every cell, so what
+ * differs is only where the Flow stands.
+ */
+const READY: Record<string, string> = {
+  // The last round is the person's. It waits for them while their card has no answer, however the Run stands.
+  'person/none': '----', 'person/open': 'RRRR', 'person/abandoned': 'RRRR',
+  // They answered, and it was not a merge: over, unless a Run that was cut short had only another step of theirs left.
+  'person/answered/nothing': '----', 'person/answered/person': '--RR', 'person/answered/agent': '----',
+  // The last round is an agent's, a check's or a plugin's. Unanswered, it is work still owed.
+  'agent/none': '----', 'agent/open': '----', 'agent/abandoned': '----',
+  'check/none': '----', 'check/open': '----', 'check/abandoned': '----',
+  'host/none': '----', 'host/open': '----', 'host/abandoned': '----',
+  // Answered: ready once the engine settled the Run there; or, cut short, when nothing but a person's step could follow.
+  // Still running, the engine has not said what comes next.
+  'agent/answered/nothing': '-RRR', 'agent/answered/person': '-RRR', 'agent/answered/agent': '-R--',
+  'check/answered/nothing': '-RRR', 'check/answered/person': '-RRR', 'check/answered/agent': '-R--',
+  'host/answered/nothing': '-RRR', 'host/answered/person': '-RRR', 'host/answered/agent': '-R--',
+}
+
+test('ready is said in three cases and no other: every state, kind of last round, card and next step', () => {
+  const states = Object.keys(STATES) as (keyof typeof STATES)[]
+  let cells = 0
+  const wrong: string[] = []
+  for (const last of ['person', 'agent', 'check', 'host'] as const) {
+    for (const cards of ['none', 'open', 'abandoned', 'answered'] as const) {
+      for (const next of cards === 'answered' ? ['nothing', 'person', 'agent'] as const : ['nothing'] as const) {
+        const key = cards === 'answered' ? `${last}/${cards}/${next}` : `${last}/${cards}`
+        const expected = READY[key]
+        assert.equal(expected?.length, 4, `the table has a row for ${key}`)
+        states.forEach((state, at) => {
+          const run = phoneTeamRun(cell(state, last, cards, next))!
+          const said = run.landing === 'waiting-for-you' ? 'R' : '-'
+          cells += 1
+          if (said !== expected![at]) wrong.push(`${key} while ${state}: said ${run.landing} (${run.state}), expected ${expected![at] === 'R' ? 'waiting-for-you' : 'not-ready'}`)
+          if ((run.state === 'ready') !== (run.landing === 'waiting-for-you')) wrong.push(`${key} while ${state}: state ${run.state} with landing ${run.landing}`)
+        })
+      }
+    }
+  }
+  assert.equal(cells, 96)
+  assert.deepEqual(wrong, [])
+})
+
+test('the four Runs that read wrongly: a drop with no complete map, changes asked for, a round with no card yet, an unused repair rule', () => {
+  const referee = '  referee: { kind: person, outcomes: [merged, dropped, changes], review: true }'
+  const toRef = '  - { id: to-person, on: first, when: { every: [approve] }, then: { role: referee, title: Merge the change } }'
+  const toFirst = '  - { id: to-first, on: verify, when: { every: [pass] }, then: { role: first, title: Read it } }'
+  // The person answered `dropped`, in a Flow that lists no ending answers: the engine ends the Run on any answer of a step no rule leaves.
+  const plain = flowOf([READER('first'), referee], [toFirst, toRef], '')
+  const dropped = phoneTeamRun(afterFirstRead(plain, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'referee', 'closed')], cards: [card(4, 'referee', 'done', 'dropped')] }))!
+  assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
+  // The same Flow, and the person merged: landed, as before.
+  const merged = phoneTeamRun(afterFirstRead(plain, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'referee', 'closed')], cards: [card(4, 'referee', 'done', 'merged')] }))!
+  assert.deepEqual([merged.landing, merged.state], ['landed', 'done'])
+  // The person sent it back to the writer, and the Run stopped before that round opened.
+  const back = flowOf([READER('first'), referee], [toFirst, toRef, '  - { id: again, on: referee, when: { any: [changes] }, then: { role: writer, title: Answer the person } }'], '')
+  for (const [what, over] of [['stopped', STOPPED], ['stalled', STALLED], ['out of rounds', OUT]] as const) {
+    const run = phoneTeamRun(afterFirstRead(back, 'first', over, { rounds: [round(4, 'referee', 'closed')], cards: [card(4, 'referee', 'done', 'changes')] }))!
+    assert.equal(run.landing, 'not-ready', what)
+    assert.notEqual(run.state, 'ready', what)
+  }
+  // A second reader's round was journaled and the Run stopped before its first card was added.
+  const empty = phoneTeamRun(afterFirstRead(TWO_READERS, 'first', STOPPED, { rounds: [{ ...round(4, 'second', 'closed'), cards: [] }] }))!
+  assert.deepEqual([empty.landing, empty.state], ['not-ready', 'stopped'])
+  // The reader approved with nothing open, and the engine settled the Run: the repair rule it did not use owes nothing.
+  const repair = flowOf([READER('first')], [toFirst, '  - { id: repair, on: first, when: { every: [approve], findings: open }, then: { role: writer, title: Close the findings } }'], '')
+  const settled = phoneTeamRun(afterFirstRead(repair, 'first', { state: 'settled', end: { kind: 'unrouted', card: 3, outcome: 'approve' } }))!
+  assert.deepEqual([settled.landing, settled.state], ['waiting-for-you', 'ready'])
+  // The same Run stopped there, before the engine had said so: it may still owe the repair.
+  assert.equal(phoneTeamRun(afterFirstRead(repair, 'first', STOPPED))!.landing, 'not-ready')
+})
+

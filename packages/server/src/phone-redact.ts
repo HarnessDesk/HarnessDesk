@@ -31,7 +31,23 @@ const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
 const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
 const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
 const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?["']?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
-const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)[ \t]+[^\s,;"'<>)}\]]+|[^\s,;"'<>)}\]]+)/i
+/** A value read whole: a string in quotes that closes, or a plain run with no quote in it. */
+const QUOTED_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/
+const PLAIN_VALUE = /^[^\s,;"'<>)}\]]+/
+/**
+ * What may follow a value for it to have been read whole: the end of its line, or the punctuation that separates one
+ * value from the next. Never a space: `Bearer abc`, `my secret phrase` and `"a" "b"` all go on after one, and what
+ * goes on is hidden with it.
+ */
+const AFTER_QUOTED = /^(?:$|[\r\n,;)}\]>])/
+/** A plain run may also stop at the quote that closes a string the whole assignment sits in, itself at such a boundary. */
+const AFTER_PLAIN = /^(?:$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
+const REST_OF_LINE = /^[^\r\n]*/
+/**
+ * The mark this cleaning leaves, where a whole value stood: at the end of its line or before a separator. Cleaning a
+ * cleaned line again then changes nothing, and a mark with more words after it is treated as any other value is.
+ */
+const ALREADY_HIDDEN = /^…(?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
 
 const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
 
@@ -40,9 +56,36 @@ export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
   name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_'),
 )
 
-/** `Cookie:` and `Set-Cookie:`, whose value is a list of pairs that ends with the line or the quote the header sits in. */
+/** `Cookie:` and `Set-Cookie:`, whose value is a list of pairs in whatever quoting its printer used. */
 const COOKIE_HEADER = /^(?:set-)?cookie$/i
-const COOKIE_VALUE = /^[^"'\r\n]+/
+
+/**
+ * How much of what follows a secret's name is its value. The rule is turned towards hiding: two shapes are read whole,
+ * and anything else takes the rest of its line. Losing the end of a line is nothing; sending the part of a value that
+ * a pattern did not foresee is the fault this exists to prevent.
+ *
+ *  - A cookie, by any spelling of its header or key: the rest of the line. Its value is a list, quoted or not.
+ *  - A string in quotes that closes, at the end of its line or before a separator: that string.
+ *  - After `=`, a plain run with no quote or space in it, at the end of its line or before a separator: that run.
+ *  - After `:`, a value is a header's or a mapping's and runs to the end of its line: `Token abc`, `Digest a="b"`.
+ *  - Everything else (a quote that never closes, a run that goes on into a quote, a value with more words after it,
+ *    as `Bearer abc` has): the rest of the line.
+ */
+const secretValueLength = (prefix: string, rest: string, cookie: boolean): number => {
+  const line = REST_OF_LINE.exec(rest)![0].length
+  if (cookie) return line
+  if (ALREADY_HIDDEN.test(rest)) return 1
+  const whole = (match: RegExpExecArray | null, after: RegExp): number | null => match && after.test(rest.slice(match[0].length, match[0].length + 2)) ? match[0].length : null
+  const quoted = QUOTED_VALUE.exec(rest)
+  if (quoted) {
+    // A string in quotes may run over several lines. It is hidden to its closing quote, and, where something other
+    // than a separator follows that, on to the end of the line it closes on.
+    const closed = quoted[0].length
+    return whole(quoted, AFTER_QUOTED) ?? closed + REST_OF_LINE.exec(rest.slice(closed))![0].length
+  }
+  if (/:[ \t]*$/.test(prefix)) return line
+  return whole(PLAIN_VALUE.exec(rest), AFTER_PLAIN) ?? line
+}
 
 type Edit = (from: number, to: number, size: number) => void
 
@@ -56,11 +99,11 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
     // A cookie header is a secret whole: every `name=value` pair in it, to the end of the header's value.
     const cookie = COOKIE_HEADER.test(name)
     if (!cookie && !phoneSecretName(name)) continue
-    const value = (cookie ? COOKIE_VALUE : ASSIGNMENT_VALUE).exec(text.slice(match.index + prefix.length))?.[0]
-    if (!value) continue
-    result += text.slice(at, match.index) + prefix + '…'
     const from = match.index + prefix.length
-    at = from + value.length
+    const length = secretValueLength(prefix, text.slice(from), cookie)
+    if (length === 0) continue
+    result += text.slice(at, match.index) + prefix + '…'
+    at = from + length
     edit?.(from, at, 1)
   }
   return result + text.slice(at)

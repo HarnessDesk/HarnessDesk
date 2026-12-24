@@ -54,6 +54,22 @@ export const LINE_LIMIT = 64 * 1024
 /** The most of what a check printed that a record keeps: enough to say why it failed. */
 export const TAIL_LIMIT = 4_000
 
+/**
+ * The end of what a command printed, as a record keeps it: the last `limit` characters, in whole lines. A text that
+ * is cut begins wherever the cut fell, and a path or a key that lost its start there no longer looks like one to
+ * anything that cleans the record later, for a phone say. So the line the cut fell in is left out. `cut` says the
+ * text was already cut on its way here, wherever that was.
+ */
+export const keptTail = (text: string, limit = TAIL_LIMIT, cut = false): string => {
+  const over = text.length > limit
+  if (!over && !cut) return text
+  const tail = over ? text.slice(-limit) : text
+  // Cut exactly where a line begins, nothing of that line was lost.
+  if (over && text[text.length - limit - 1] === '\n') return tail
+  const line = tail.indexOf('\n')
+  return line < 0 ? '' : tail.slice(line + 1)
+}
+
 /** The longest command a record keeps. A flow's check step may say more than a checks file allows. */
 const RUN_LIMIT = 8_192
 

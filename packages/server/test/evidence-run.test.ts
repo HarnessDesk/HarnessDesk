@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { keptTail } from '../src/evidence/records.js'
 import { checkEnvironment, runCommand, TAIL_LIMIT } from '../src/evidence/run.js'
 import { recordCheckProcess } from '../src/evidence/check-processes.js'
 import { tempDir } from './scratch.js'
@@ -159,9 +160,32 @@ test('only the last of a long output is kept, and without its colour codes', asy
   const script = "i=0; while [ $i -lt 3000 ]; do echo line-$i; i=$((i+1)); done; printf '\\033[31mcolour-sentinel\\033[0m\\n'"
   const run = await runCommand(script, { cwd, timeoutSec: 20 })
   assert.equal(run.exit, 0)
-  assert.equal(run.tail.length, TAIL_LIMIT)
+  // The last 4,000 characters, less the line the cut fell in: a record never begins in the middle of a line.
+  assert.ok(run.tail.length <= TAIL_LIMIT && run.tail.length > TAIL_LIMIT - 12, String(run.tail.length))
+  assert.match(run.tail.split('\n')[0]!, /^line-\d{4}$/)
   assert.ok(run.tail.includes('colour-sentinel'))
   assert.equal(run.tail.includes('\x1b'), false)
+})
+
+test('output cut before its colour codes are taken out still begins with a whole line, however short it ends up', async () => {
+  const cwd = tempDir('hd-run-')
+  // Each line is mostly colour codes: 21,000 characters as printed, about 3,000 once they are gone. The runner keeps
+  // the last 16,000 as printed, so its cut falls inside a line, and what is left of that line has lost its start.
+  await writeFile(join(cwd, 'coloured.cjs'), "for (let i = 0; i < 200; i++) process.stdout.write('START-' + i + '\\x1b[31m\\x1b[0m'.repeat(10) + '-END\\n')\n")
+  const run = await runCommand('node coloured.cjs', { cwd, timeoutSec: 20 })
+  assert.equal(run.exit, 0)
+  const lines = run.tail.trimEnd().split('\n')
+  assert.ok(run.tail.length < TAIL_LIMIT && lines.length > 100, `${run.tail.length} characters, ${lines.length} lines`)
+  assert.deepEqual(lines.filter(line => !/^START-\d+-END$/.test(line)), [], 'every line kept is a whole one')
+})
+
+test('the kept end of a text is whole lines: cut, it loses the line the cut fell in', () => {
+  assert.equal(keptTail('one\ntwo\nthree', 100), 'one\ntwo\nthree', 'not cut: as it is')
+  assert.equal(keptTail('one\ntwo\nthree', 7), 'three', 'cut inside "two"')
+  assert.equal(keptTail('one\ntwo\nthree', 9), 'two\nthree', 'cut exactly at a line’s start keeps that line')
+  assert.equal(keptTail('one long line with no end', 8), '', 'nothing whole is left')
+  assert.equal(keptTail('ne\ntwo', 100, true), 'two', 'cut before it got here: its first line is not to be trusted')
+  assert.equal(keptTail('', 10), '')
 })
 
 test('the retained tail has no Unicode C1, string, or incomplete terminal controls', async () => {

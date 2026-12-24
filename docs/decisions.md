@@ -10832,15 +10832,28 @@ by passing through that one.
   that is there and cannot be read whole says none of the three, so it is not
   treated as a new desk's missing file: the door reads as off whatever the
   launch default says, nothing is admitted or written over it, and the person
-  setting the switch is what starts a new record, with the damaged file kept
-  beside it and the day's count taken from the Runs themselves. One key that
-  cannot be read is enough, because a key the desk has lost is a request it
-  could start twice.
+  setting the switch is what starts a new record, with the damaged bytes
+  copied beside it and the day's count taken from the Runs themselves. The
+  new record replaces the file in one step and the record counts as good only
+  once that succeeded: a moment with no file would read, after a restart, as
+  a desk that never kept one. One key that cannot be read is enough, and so
+  is a saved choice that is neither yes nor no, because a key the desk has
+  lost is a request it could start twice and a choice it cannot read is not a
+  choice never made.
 - **A stop is one key, one Run.** The key is written down with the Run's id
   before anything is stopped, kept for its two days and never dropped early to
   make room; past 200 a phone is refused another, and a key that cannot be
   written stops nothing. A stop sent again therefore finds the Run it named
-  and no later one, and a key that stops a Run never starts one.
+  and no later one, and a key that stops a Run never starts one. The request
+  is written on the Run it stops as well, as a start's is on the Run it made,
+  so the Run answers for it when the desk's record of the key is gone. And a
+  key is answered only after the stop has returned: a stop that ended the Run
+  and failed at what it still owed is asked again, not reported as done.
+- **A key lives its two days, no less and no more.** Past them it is not
+  found, whether or not the file was written since. Inside them it is never
+  dropped to make room: a start that failed keeps its key and gives its place
+  in the day back, so the day's count does not bound them, and a phone that
+  holds 400 is refused a new one, as stops are.
 - **The Flow that starts is the entry the person looked at.** The catalogue's
   entry and its text are read together, at the listing, the preview and the
   start. The start checks the entry's layer and its rules again, not only the
@@ -10868,13 +10881,18 @@ by passing through that one.
   stopped with a round unanswered is not ready, however much was recorded
   before it stopped. A person's step that ended the Run without merging it is
   a decision already made, so the Run is not ready either. And the three
-  facts are not enough while the Flow still has work of its own to do: a Run
-  is ready only when the Flow has opened its person's step, or when no rule
-  may open another step for an agent, a check or a plugin after its last
-  round. A reader the Flow calls for next has not read the change because
-  the Run stopped before asking. Where the derivation cannot tell (a rule
-  that waits on evidence or on open findings), it says not ready and leaves
-  the question to the desk.
+  facts are not enough while the Flow still has work of its own to do. Ready
+  was first written as what is left when nothing speaks against it, and each
+  case found was taken away: a person's answer the Flow did not list as an
+  ending, a round opened with no card yet, an answer that sent the change
+  back. It is now said in three cases and in no other (the person's step is
+  open and unanswered; the engine settled the Run after a round that was not
+  theirs; the Run was cut short where only a step of theirs could follow),
+  and a table in the tests gives the word for every state, kind of last
+  round, card and next step. Where the reading cannot tell (a rule that
+  waits on evidence or on open findings, in a Run that was cut short), it
+  says not ready and leaves the question to the desk; where the engine has
+  settled the Run, the engine has told.
 - **Rejected:** requiring a verdict from every role the Flow declares
   independent. A Flow with a second reader on one branch only would never
   read ready on the other. Reading the Flow's own rules says which reader is
@@ -10883,9 +10901,17 @@ by passing through that one.
 - **What a phone is sent is cleaned as a whole.** A check's command is offered
   only when it reaches the phone exactly as it will run, by the phone's own
   text cleaning and by the desk's credential screen together. What a check
-  printed is cleaned before it is cut to length, and a kept record that begins
-  inside a line loses that piece. A Flow's id is a file's name, so a Flow
-  whose name would not be sent whole is not listed.
+  printed is cleaned before it is cut to length, and the desk keeps it in
+  whole lines. A Flow's id is a file's name, so a Flow whose name would not be
+  sent whole is not listed.
+- **A secret's value is read whole or to the end of its line.** The cleaning
+  named the shapes of a value and hid what matched; a quoted cookie, a scheme
+  word before a credential and a quote that never closed each got past a
+  shape. It is turned round: two shapes are read whole (a string in quotes
+  that closes, a plain run), each only where it ends its line or stops at a
+  separator, and everything else takes the rest of its line. A line loses its
+  end more often than before, on a phone and in a search hit, and that is the
+  price.
 - **Rejected:** forcing every seat of a phone start into its own checkout,
   whatever the Flow says. A reviewer must read the writer's commit, which the
   engine arranges from the Flow's own roles; a second rule beside it would be a
