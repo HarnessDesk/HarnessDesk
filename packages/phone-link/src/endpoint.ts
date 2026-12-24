@@ -255,11 +255,13 @@ export class PhoneEndpoint {
   }
 
   async #take(frame: Uint8Array): Promise<void> {
-    if (this.#stage === 'closed') return
+    // Nothing more is taken from a removed device while its last words go out. The same key may be let in again
+    // meanwhile, on a connection of its own, and a request that came in here must not run as that one's.
+    if (this.closed || this.#removed) return
     if (this.#stage === 'hello') return this.#hello(frame)
     const session = this.#session!
     const message = await session.openJson(frame as Uint8Array<ArrayBuffer>)
-    if (this.closed) return
+    if (this.closed || this.#removed) return
     if (this.#stage === 'auth') return this.#first(message)
     return this.#message(message)
   }

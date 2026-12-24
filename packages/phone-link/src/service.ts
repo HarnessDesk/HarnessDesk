@@ -256,6 +256,11 @@ export class PhoneLinkService {
     return { id: issued.id, url: encodePairingOffer(offer), offer, expiresAt }
   }
 
+  /** The way in through the account was closed: a code for a device that has no other pairs nothing from now on. */
+  retireAccountCodes(): void {
+    if (this.registry.retireOffers(kind => kind !== 'phone')) this.#changed('codes')
+  }
+
   /**
    * The connection a phone has now: the open session it signed in on last. A phone that came back on a new connection
    * is reached there, never on one that has not noticed yet that it is gone.

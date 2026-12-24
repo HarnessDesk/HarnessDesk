@@ -44,7 +44,8 @@ get it refused, and nothing else.**
   Reachable from your phone is on. It carries the account's invite and no
   address on this network: a browser reaches the computer through the
   account's relay and no other way. The invite is asked for as a browser's, so
-  the account links the device as one.
+  the account links the device as one. Signing out, or turning Reachable off,
+  ends a link that was not used yet; turning it on again does not bring it back.
 - The desk holds a browser to that way in (`EndpointDeps.nearby`). On this
   network a browser's link pairs nothing and stays good, and a paired browser
   does not sign in. It is not told it is unpaired, since its key is still good

@@ -847,6 +847,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     } else {
       relay?.stop()
       dropLaterRead()
+      // Turned on again, it is a new way in: a code copied before does not open it.
+      service.retireAccountCodes()
     }
   }
   const unfollow = account?.onChange(follow)
@@ -879,6 +881,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
           return undefined
         })
         if (!invite) throw Object.assign(new Error(kind === 'browser' ? BROWSER_NOT_YET : ASSISTANT_NOT_YET), { wireCode: 'badInput' })
+        // Turned off while the account was making the invite: a code made now would outlive the switch that ends it.
+        if (!reachable) throw Object.assign(new Error(kind === 'browser' ? BROWSER_NEEDS_ACCOUNT : ASSISTANT_NEEDS_ACCOUNT), { wireCode: 'badInput' })
         const code = service.createPairingCode(600, invite, kind)
         return { id: code.id, kind, url: code.url, expiresAt: code.expiresAt, addresses: [], away: true }
       }

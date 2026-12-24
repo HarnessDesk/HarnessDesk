@@ -60,8 +60,11 @@ class FakeAccount implements PhoneRelayAccount {
   async status() { return this.snapshot }
   onChange(listener: (status: HarnessDeskAccountStatus) => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   async relayAccess() { return { url: this.relay.url, deskId: DESK, token: 'desk-token', prove: async () => 'proof' } }
+  /** An invite held open until the test lets it finish. */
+  holdInvite: Promise<void> | null = null
   async createPhoneInvite(kind?: 'browser' | 'assistant') {
     this.invites.push(kind)
+    if (this.holdInvite) await this.holdInvite
     if (kind !== undefined && this.refusesBrowsers) throw new Error('bad request')
     return { invite: 'i'.repeat(43), api: 'https://cloud.example.com', relay: this.relay.url, expiresAt: Date.now() + 600_000 }
   }
@@ -319,6 +322,43 @@ test('a browser’s link is made only while signed in and Reachable, says it is 
   account.refusesBrowsers = true
   await assert.rejects(desk.pairing('browser'), new RegExp(BROWSER_NOT_YET.slice(0, 30)))
   assert.deepEqual(desk.state().replacedCodes, [near.id, link.id], 'nothing was retired for a link that could not be made')
+})
+
+test('turning Reachable off, or signing out, ends a code for a device that has no other way in; a phone’s stands', async () => {
+  const desk = await online()
+  const back = async () => { account.reachable(true); await relayIs('connected') }
+  for (const [kind, off] of [['assistant', () => account.reachable(false)], ['browser', () => account.reachable(false)], ['assistant', () => account.signedOut()]] as const) {
+    const link = await desk.pairing(kind), sim = await PhoneSim.fromCode(link.url)
+    off()
+    assert.ok(desk.state().replacedCodes.includes(link.id), 'the page that showed it is told')
+    await back()
+    // A copy of it, shown once the way in is open again: nobody is asked, and nothing is paired.
+    await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+    await sim.enroll(sim.offer!.enroll, 'Jane’s other one', kind)
+    const refused = await sim.next(m => m.t === 'error' || m.t === 'enroll.ok')
+    assert.deepEqual([refused.t, refused.message], ['error', 'pairing code not accepted'])
+    assert.deepEqual([desk.state().pending, desk.state().devices], [[], []])
+    sim.close()
+  }
+  // Turned off while the account was still making the invite: no code is made.
+  let release = () => {}
+  account.holdInvite = new Promise<void>(resolve => { release = resolve })
+  const asked = account.invites.length, made = desk.pairing('assistant')
+  await until(() => account.invites.length > asked, 'the invite to be asked for')
+  account.reachable(false)
+  release()
+  account.holdInvite = null
+  await assert.rejects(made, /Reachable/)
+  // A phone's code also works on this network, and that way in is still open.
+  await back()
+  const code = await desk.pairing(), before = desk.state().replacedCodes.length
+  account.reachable(false)
+  assert.equal(desk.state().replacedCodes.length, before)
+  const phone = await PhoneSim.fromCode(code.url)
+  await phone.open(running!.service.port, phone.offer!.deskPub)
+  await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
+  await until(() => desk.state().pending.length === 1, 'the phone to ask')
+  phone.close()
 })
 
 test('a browser is allowed as a browser, reads only, and is held to four calls and one topic', async () => {

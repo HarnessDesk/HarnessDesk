@@ -46,7 +46,7 @@ export class AssistantStarts implements FlowDoorStarts {
     const admission = await this.#count.admit()
     if (!admission.ok) return { state: 'refused', code: 'limitReached', problem: admission.detail }
     let claim: PhoneStartClaim
-    try { claim = await this.#keys.claim(device, key, flow) }
+    try { claim = await this.#keys.claim(device, key, flow, admission.ticket) }
     catch (error) { await this.#count.refund(admission.ticket); throw error }
     if (claim.state !== 'claimed') { await this.#count.refund(admission.ticket); return claim }
     return { state: 'claimed', ticket: admission.ticket, at: claim.at }
@@ -54,13 +54,14 @@ export class AssistantStarts implements FlowDoorStarts {
 
   /**
    * A start that failed gives its place back, by the call that writes the failure down and by no later one. When the
-   * claim's own ticket is gone with the desk that held it (`'claimed'`), the day is the one the key was written on.
+   * claim's own ticket is gone with the desk that held it (`'claimed'`), the day is the one kept with the key: that of
+   * the count it came out of, which may be the day before the key was written.
    */
   settle(...[device, key, outcome, refund]: Parameters<FlowDoorStarts['settle']>): Promise<PhoneKeyRecord | null> {
     return this.#inTurn(async () => {
       const held = await this.#keys.record(device, key), settled = await this.#keys.settle(device, key, outcome)
       if (refund && held?.kind === 'start' && held.state === 'starting' && settled?.kind === 'start' && settled.state === 'failed') {
-        await this.#count.refund(refund === 'claimed' ? { day: localDay(settled.at) } : refund)
+        await this.#count.refund(refund === 'claimed' ? { day: held.day ?? localDay(held.at) } : refund)
       }
       return settled
     })
