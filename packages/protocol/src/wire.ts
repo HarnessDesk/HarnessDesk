@@ -1104,7 +1104,10 @@ export interface HostMethods {
   'phone/state': { params: Record<string, never>; result: PhoneLinkState }
   /** Whether a paired phone may start a saved Flow here, and today's count. Window only: no phone method reaches it. */
   'phone/starts/get': { params: Record<string, never>; result: import('./phone.js').PhoneStartsView }
-  /** The switch in Settings › Mobile, and the number of starts a day. Refused when `revision` is not the current one. */
+  /**
+   * The switch in Settings › Mobile, and the number of starts a day. Refused with `phoneStartsStale` when `revision`
+   * is not the current one: the one refusal a window answers by reading the settings again.
+   */
   'phone/starts/set': {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView
@@ -1198,8 +1201,12 @@ export interface HostMethods {
   'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
-  /** Stops the Team's running Run for the paired phone the link names. The same `key` again answers the same. Run tier. */
-  'workspace/team/stop': { params: { readonly id: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
+  /**
+   * Stops one Run of the Team, the one `run` names, for the paired phone the link names: never the Run the Team has
+   * gone on to since. `not-running` when that Run has already ended. The same `key` again answers the same. Refused
+   * when `run` is not a Run of that Team. Run tier.
+   */
+  'workspace/team/stop': { params: { readonly id: string; readonly run: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }

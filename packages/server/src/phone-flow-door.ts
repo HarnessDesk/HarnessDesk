@@ -9,6 +9,7 @@ import {
 
 import { leadDataContainsCredential } from '@harnessdesk/lead'
 import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
+import { phoneStartStands } from './flows.js'
 import { scrub, scrubText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStarts } from './phone-starts.js'
 
@@ -86,6 +87,7 @@ const checkBeforeWriter = (check: string): string =>
   `The ${scrub(check, 60) || 'first'} check of this Flow can run before any step has written a change, so it would run in the project’s own folder. A phone starts only a Flow whose checks follow a step that writes in a checkout of its own.`
 const GONE = 'That Flow is no longer saved in this project.'
 const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
+const NOT_THIS_TEAMS_RUN = 'That is not a Run of this Team on this computer. Open the Team again and stop the Run it shows.'
 const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
 /** Whether a catalogue id, which is a file's name, reaches a phone exactly as it is: no address, nothing key-shaped. */
 const sendable = (id: string): boolean => id.length <= 128 && scrub(id, 200) === id && scrubText(id, 200) === id
@@ -179,7 +181,7 @@ export class PhoneFlowDoor {
   /** Starts under way in this process, by device and key: a second call with the key waits for the first one's answer. */
   readonly #starting = new Map<string, Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>>>()
   /** Stops under way in this process, by device and key, with the Team each is for: a second call with the key waits for the first. */
-  readonly #stopping = new Map<string, { readonly team: string; readonly done: Promise<'stopped' | 'not-running'> }>()
+  readonly #stopping = new Map<string, { readonly team: string; readonly run: string; readonly done: Promise<'stopped' | 'not-running'> }>()
 
   constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports }
 
@@ -350,7 +352,7 @@ export class PhoneFlowDoor {
    */
   #lost(device: string, key: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
     const made = this.#ports.runOfRequest(device, key, this.#ports.now() - PHONE_KEY_TTL_MS)
-    return made && (made.goal || made.running) ? made : null
+    return made && phoneStartStands(made) ? made : null
   }
 
   async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
@@ -410,7 +412,8 @@ export class PhoneFlowDoor {
     // Journaled, its Team not yet made, and still running: the desk is finishing that start, so the key is not settled
     // yet. One that stopped with no Team was given up: nothing was started, and the key says so.
     if (made && !made.goal && made.running) return record
-    return this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' })
+    // An admission that has just run out is no longer there to settle, and the key reads as it did.
+    return await this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' }) ?? record
   }
 
   #answerOf(record: PhoneKeyRecord): { readonly id: string; readonly run?: string } & Partial<PhoneStartRefused> {
@@ -422,28 +425,23 @@ export class PhoneFlowDoor {
   }
 
   /**
-   * Stops a Team's Run once for a key: the first answer is kept under the device and the key, and the same key again
-   * answers it without stopping anything more. A key that started a Run is not a stop's key.
-   */
-  /**
-   * Stops one Run for a key, once. The key is written down with that Run's id before anything is stopped, so however
-   * often the stop is sent, and whatever the Team is on by then, it is that Run the key stops and no later one.
+   * Stops the Run the call names, for a key, once. The Run must be one of the Team's, and it is that Run and no other
+   * that is stopped: a stop sent again, after the Team has gone on or the desk's record of the key was lost, can
+   * reach nothing else. The key is written down with the Run before anything is stopped.
    *
-   * `runs.latest` is the Team's Run as the person saw it when they asked. `runs.stateOf` reads one Run by its id, and
-   * `runs.stop` stops that one.
+   * `runs.of` reads one Run by its id: the Team it is of and how it stands, or null. `runs.stop` stops that one.
    */
-  async stop(device: PhoneCallerDevice, team: string, key: string, runs: {
-    readonly latest: () => Promise<{ readonly run: string; readonly running: boolean }>
-    readonly stateOf: (run: string) => 'running' | 'stopped' | 'ended'
+  async stop(device: PhoneCallerDevice, team: string, run: string, key: string, runs: {
+    readonly of: (run: string) => { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null
     readonly stop: (run: string) => Promise<void>
   }): Promise<{ readonly state: 'stopped' | 'not-running' }> {
     const slot = this.#slot(device.id, key)
     const elsewhere = new Error('That key was already used for something else. Use a new one to stop this Run.')
     // The key is taken before anything is awaited, so a call that arrives while the first is still reading or
-    // stopping waits for that one's answer instead of stopping again, or stopping another Team under the same key.
+    // stopping waits for that one's answer instead of stopping again, or stopping another Run under the same key.
     const under = this.#stopping.get(slot)
     if (under) {
-      if (under.team !== team) throw elsewhere
+      if (under.team !== team || under.run !== run) throw elsewhere
       return { state: await under.done }
     }
     if (this.#starting.has(slot)) throw elsewhere
@@ -452,31 +450,37 @@ export class PhoneFlowDoor {
       let held = await starts.record(device.id, key)
       // A key that started a Run is that Run's, with or without the desk's record of it.
       if (this.#starting.has(slot) || (!held && this.#lost(device.id, key))) throw elsewhere
+      // A key is one Run's. A record from before Runs were kept with their keys names none, and has its answer.
+      if (held && (held.kind !== 'stop' || held.team !== team || (held.run !== run && held.run !== ''))) throw elsewhere
+      if (held?.kind === 'stop' && held.result) return held.result
+      const named = runs.of(run)
+      // Nothing is claimed for a Run the desk does not have, or one that is another Team's.
+      if (!named || named.team !== team) throw new Error(NOT_THIS_TEAMS_RUN)
+      // A key the desk already holds without an answer is an earlier try at this stop, cut short: `stopped` when done.
+      const again = held !== null
       if (!held) {
-        const now = await runs.latest()
         // Written before anything is stopped. A record that cannot be written stops nothing: the phone is told, and
         // the Run is the desk's to stop.
-        const claim = await starts.claimStop(device.id, key, team, now.run)
+        const claim = await starts.claimStop(device.id, key, team, run)
         if (claim.state === 'full') throw new Error(TOO_MANY_STOPS)
-        if (claim.state === 'claimed') {
-          if (!now.running) { await starts.stopped(device.id, key, 'not-running').catch(() => {}); return 'not-running' }
-          await runs.stop(now.run)
-          // If this write is lost the key stays claimed for that Run, and the next call settles it from the Run itself.
-          await starts.stopped(device.id, key, 'stopped').catch(() => {})
-          return 'stopped'
-        }
-        held = claim.record
+        if (claim.state === 'used' && (claim.record.kind !== 'stop' || claim.record.team !== team || claim.record.run !== run)) throw elsewhere
+        if (claim.state === 'used' && claim.record.kind === 'stop' && claim.record.result) return claim.record.result
       }
-      if (held.kind !== 'stop' || held.team !== team) throw elsewhere
-      if (held.result) return held.result
-      // Claimed and never answered: the desk stopped in between. The Run it named is the only one this key may stop.
-      const state = held.run ? runs.stateOf(held.run) : 'ended'
-      if (state === 'running') await runs.stop(held.run)
-      const result = state === 'ended' ? 'not-running' : 'stopped'
-      await starts.stopped(device.id, key, result).catch(() => {})
-      return result
+      // The Run is looked at again, now that the key is written: it may have ended by itself meanwhile, and a Run that
+      // did is not told to stop and is not said to have been stopped.
+      const settle = async (result: 'stopped' | 'not-running'): Promise<'stopped' | 'not-running'> => { await starts.stopped(device.id, key, result).catch(() => {}); return result }
+      const before = runs.of(run)?.state ?? 'ended'
+      if (before === 'ended') return settle('not-running')
+      // Running, or stopped already: it is asked to stop either way. Stopping is safe to ask twice, and what a stop
+      // still owes after the Run has ended (the person's cards) is done only when it returns: a stop that fails there
+      // fails again here, and the key is answered after it. That holds for a key the desk has lost, too.
+      await runs.stop(run)
+      // If the answer's write is lost the key stays claimed for that Run, and the next call asks the stop again.
+      // A Run this key found stopped was not stopped by it, unless the key is an earlier try of its own; and one that
+      // ended by itself while it was being asked was not stopped at all.
+      return settle(runs.of(run)?.state !== 'ended' && (before === 'running' || again) ? 'stopped' : 'not-running')
     })()
-    this.#stopping.set(slot, { team, done })
+    this.#stopping.set(slot, { team, run, done })
     try { return { state: await done } } finally { this.#stopping.delete(slot) }
   }
 

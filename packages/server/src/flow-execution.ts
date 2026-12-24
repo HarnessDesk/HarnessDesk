@@ -763,6 +763,13 @@ export const CHECK_CWD_OUTSIDE = 'This check points outside the project. Choose 
  * would run there. The phone's door refuses such a Flow before it starts; this is the same rule where the check runs.
  */
 export const CHECK_IN_PROJECT_FROM_PHONE = 'This check has no checkout of its own to run in, so it would run in the project’s own folder. Work started from a phone never runs there. Start this Flow at the computer.'
+/**
+ * The same rule for a seat. A role that is not isolated opens where the work it is handed was written, or in a lane
+ * cut from it. With nothing to be handed and no `base`, what is left is the Goal's checkout, the project's own folder.
+ * A Flow file cannot show every way there: a writer's card abandoned behind a rule with no `when` lets the Flow go on
+ * with nothing to hand the next seat.
+ */
+export const SEAT_IN_PROJECT_FROM_PHONE = 'This step has no checkout of its own to open in, so it would open in the project’s own folder. Work started from a phone never opens there. Start this Flow at the computer.'
 export const CHECK_UNPLANNED = 'This check’s checkouts were not recorded when its round opened, so it was not run. Start a new run.'
 const LANE_REFUSED = 'This step needs its own checkout and ports, and they could not all be prepared, so its Seat was released.'
 
@@ -3297,6 +3304,42 @@ export class FlowExecutions {
     }
   }
 
+  /**
+   * A start that never recorded its Goal: the Goal is looked for by its origin before another could ever be made, and
+   * the Run is settled by what is found. More than one stalls it; none stops it with `why`, since nothing outside the
+   * desk happened; one is the Run's own, and the Run is returned with it. Shared by a restart that finds a start half
+   * done and by a start whose Goal could not be made while the desk was up.
+   */
+  async #settleStart(id: string, why: string): Promise<StoredFlowExecution | null> {
+    const run = this.#get(id)
+    const goals = this.#port.goalsOf(id)
+    if (goals.length > 1) {
+      await this.#put({ ...run, state: 'stalled', reason: 'More than one Goal claims this run. Keep one, then start a new run.' })
+      return null
+    }
+    if (goals.length === 0) {
+      const stopped = await this.#put(this.#pendingBaseDrop(this.#operation({ ...run, state: 'stopped', reason: why },
+        'start', { kind: 'round', state: 'finished', card: null, seat: null })))
+      await this.#dropBase(stopped)
+      return null
+    }
+    return this.#put(this.#operation({ ...run, goal: goals[0]! }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
+  }
+
+  /** The Goal a failed start turned out to have, or null once the Run was ended for what went wrong. */
+  async #settleFailedStart(id: string, error: unknown): Promise<string | null> {
+    const run = this.#runs.get(id)
+    // Ended already by the base's own cleanup, or never journaled.
+    if (!run || run.state !== 'running' || run.goal !== '') return null
+    try {
+      return (await this.#settleStart(id, error instanceof Error ? error.message : String(error)))?.goal ?? null
+    } catch (failure) {
+      // The journal could not be written either: the restart's own reconciliation is what is left.
+      this.#port.log('a Flow start that failed could not be settled', { run: id, error: failure instanceof Error ? failure.message : String(failure) })
+      return null
+    }
+  }
+
   async startGoal(request: FlowStartRequest): Promise<FlowExecution> {
     if (request.continues) {
       const earlier = this.#runs.get(request.continues)
@@ -3375,6 +3418,7 @@ export class FlowExecutions {
     if (run.lead) await this.#lead!.validateStart?.(run.lead)
     const base = run.base
     let goal: { readonly id: string }
+    let kept = false
     if (earlier) {
       try {
         await this.#port.reserveContinuation!({ goal: earlier.goal, run: id, root: request.root,
@@ -3409,7 +3453,13 @@ export class FlowExecutions {
         })
       } catch (error) {
         await this.#abortBaseStart(id, error)
-        throw error
+        // With no base that had nothing to clean up, and the Run would stay journaled as running with no Goal:
+        // "starting" to whoever asks after it, until a restart. It is settled now, the way a restart settles it. A Goal
+        // that was made before the call failed is found and kept, and the start goes on from it.
+        const made = await this.#settleFailedStart(id, error)
+        if (made === null) throw error
+        goal = { id: made }
+        kept = true
       }
     }
     run = await this.#put(this.#operation({ ...this.#get(id), goal: goal.id }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
@@ -3423,7 +3473,10 @@ export class FlowExecutions {
       })
       return this.#projectExecution(run)
     }
-    await opening
+    // A Goal that was kept after its creation failed may have no board behind it yet. Opening then fails outside any
+    // round, and the Run would read as running with no step until a restart: it is stalled with what went wrong.
+    if (kept) await opening.catch((error: unknown) => this.#queue.within(id, () => this.#stall(id, error instanceof Error ? error.message : String(error))))
+    else await opening
     return this.#projectExecution(this.#get(id))
   }
 
@@ -4130,6 +4183,12 @@ export class FlowExecutions {
         const current = this.#get(id)
         await this.#put({ ...current, seatPlans: { ...current.seatPlans, [String(round.n)]: planned } })
         seating = planned
+      }
+      // A seat that is not isolated and is cut from nothing opens in the Goal's checkout. In a Run a phone started
+      // that is refused before any Seat opens, as its check is (`SEAT_IN_PROJECT_FROM_PHONE`).
+      if (this.#get(id).startedBy?.via === 'phone' && !role.isolate && seating.base === null) {
+        await this.#stall(id, SEAT_IN_PROJECT_FROM_PHONE)
+        return this.#get(id).rounds.find((one) => one.n === round.n)!
       }
       const opened = await this.#seatRound(id, round, bindings, role.isolate, role.independentOf, seating.base)
       if (!opened) return this.#get(id).rounds.find((one) => one.n === round.n)!
@@ -6290,21 +6349,12 @@ export class FlowExecutions {
         { kind: 'round', state: 'uncertain', card: null, seat: null }))
       return
     }
-    // An interrupted start: find its Goal by origin before ever making another.
+    // An interrupted start: find its Goal by origin before ever making another. With none, nothing outside the desk
+    // happened yet; the person starts it again rather than the desk guessing its folder.
     if (run.goal === '') {
-      const goals = this.#port.goalsOf(id)
-      if (goals.length > 1) {
-        await this.#put({ ...run, state: 'stalled', reason: 'More than one Goal claims this run. Keep one, then start a new run.' })
-        return
-      }
-      if (goals.length === 0) {
-        // Nothing outside the desk happened yet; the person starts it again rather than the desk guessing its folder.
-        const stopped = await this.#put(this.#pendingBaseDrop(this.#operation({ ...run, state: 'stopped', reason: 'This run stopped before its Goal was made. Start it again.' },
-          'start', { kind: 'round', state: 'finished', card: null, seat: null })))
-        await this.#dropBase(stopped)
-        return
-      }
-      run = await this.#put(this.#operation({ ...run, goal: goals[0]! }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
+      const settled = await this.#settleStart(id, 'This run stopped before its Goal was made. Start it again.')
+      if (!settled) return
+      run = settled
     }
     const board = run.goal ? this.#team.stateFor(run.goal) : null
     for (const operation of run.operations) {

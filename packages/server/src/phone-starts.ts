@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { open, readFile, rename, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import {
   PHONE_DAILY_STARTS_DEFAULT, PHONE_DAILY_STARTS_MAX, PHONE_START_KEY, PHONE_START_REFUSALS,
   type PhoneStartRefusal, type PhoneStartsView,
 } from '@harnessdesk/protocol'
 
+import { syncDirectory } from './directory-sync.js'
 import { localDay, type McpStartsClock } from './mcp-starts.js'
 
 /**
@@ -30,26 +32,18 @@ import { localDay, type McpStartsClock } from './mcp-starts.js'
 /** How long a key is remembered. A phone that was away for a day still gets its answer. */
 export const PHONE_KEY_TTL_MS = 48 * 60 * 60 * 1000
 /**
- * The most start keys kept. A day's admitted starts are at most `PHONE_DAILY_STARTS_MAX`, so the keys of Runs that
- * were made always fit; past the number it is the oldest failed ones that go.
- */
-const STARTS_KEPT = 400
-/**
- * The most stop keys one device may hold inside the two days a key is remembered. A stop's key is never forgotten
- * early to make room: a stop sent again after its key was gone would find the Team's newest Run and stop that. So
- * past this number a new stop is refused, and said to be the desk's to do.
+ * The most keys of each kind one device may hold inside the two days a key is remembered. A key in its two days is
+ * never forgotten to make room for another: a stop sent again after its key was gone would find the Team's newest Run
+ * and stop that, and a start sent again would start a second time. So past these numbers the new request is refused,
+ * and said to be the desk's to do. A start that failed gives its place in the day back and keeps its key, which is
+ * why the day's count alone does not bound them.
  */
 export const PHONE_STOPS_HELD = 200
+export const PHONE_STARTS_HELD = 400
 
-/** The keys to keep: none past its time, a stop's key for all of its time, and never in place of a start's. */
-const kept = (keys: readonly PhoneKeyRecord[], now: number): PhoneKeyRecord[] => {
-  const live = keys.filter(record => now - record.at < PHONE_KEY_TTL_MS)
-  const starts = live.filter(record => record.kind === 'start')
-  const over = Math.max(0, starts.length - STARTS_KEPT)
-  // A failed start made nothing; a key that made a Run, or is making one, is the last to be forgotten.
-  const dropped = new Set([...starts.filter(record => record.kind === 'start' && record.state === 'failed'), ...starts.filter(record => record.kind === 'start' && record.state !== 'failed')].slice(0, over))
-  return live.filter(record => record.kind === 'stop' || !dropped.has(record))
-}
+/** The keys still in their time. One past it is not there, for a lookup as for a write, whatever was written since. */
+const live = (keys: readonly PhoneKeyRecord[], now: number): readonly PhoneKeyRecord[] =>
+  keys.some(record => now - record.at >= PHONE_KEY_TTL_MS) ? keys.filter(record => now - record.at < PHONE_KEY_TTL_MS) : keys
 
 export type PhoneKeyRecord =
   | {
@@ -103,6 +97,26 @@ export type PhoneStartClaim =
   | { readonly state: 'used'; readonly record: PhoneKeyRecord }
   | { readonly state: 'refused'; readonly code: 'off' | 'limitReached'; readonly problem: string }
 
+/** What a change answers with: a value it already has, or one read from the record once that was saved. */
+type Change<T> =
+  | { readonly next: PhoneStartsState | null; readonly value: T }
+  | { readonly next: PhoneStartsState; readonly saved: (state: PhoneStartsState) => T }
+
+/** Puts the new text in the file's place in one step: written beside it and renamed over it, so there is always a file. */
+const replaceFile = async (path: string, text: string): Promise<void> => {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(text)
+      await handle.sync()
+    } finally { await handle.close() }
+    await rename(temporary, path)
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
 export type PhoneStopClaim = { readonly state: 'claimed' } | { readonly state: 'used'; readonly record: PhoneKeyRecord } | { readonly state: 'full' }
 
 export const PHONE_STARTS_OFF = 'Starting a Flow from a phone is off on this computer. Turn it on in Settings › Mobile.'
@@ -154,19 +168,25 @@ export class PhoneStarts {
    */
   #damaged = false
   readonly #startedOn: (sameDay: (ms: number) => boolean) => number
+  readonly #replace: (path: string, text: string) => Promise<void>
+  readonly #flush: (folder: string) => Promise<void>
   /** Every read and change goes through one chain, so two admissions never see the same count or the same free key. */
   #chain: Promise<unknown> = Promise.resolve()
 
   /**
    * `startedOn` counts the Runs phones started on a day, from the Runs themselves. It is asked once, when a damaged
-   * record is replaced: the day's count was lost with the record, and the Runs still say what it was.
+   * record is replaced: the day's count was lost with the record, and the Runs still say what it was. `replace` puts
+   * a new record in the file's place; a test hands one that fails.
    */
   constructor(path: string, clock: McpStartsClock = systemClock, launchDefault: () => boolean = () => process.env['HARNESSDESK_PHONE_STARTS'] === '1',
-    startedOn: (sameDay: (ms: number) => boolean) => number = () => 0) {
+    startedOn: (sameDay: (ms: number) => boolean) => number = () => 0, replace: (path: string, text: string) => Promise<void> = replaceFile,
+    flush: (folder: string) => Promise<void> = syncDirectory) {
     this.#path = path
     this.#clock = clock
     this.#launchDefault = launchDefault
     this.#startedOn = startedOn
+    this.#replace = replace
+    this.#flush = flush
   }
 
   /** Whether the door is on: the person's saved choice, and the launch default only while there is none. */
@@ -178,7 +198,8 @@ export class PhoneStarts {
 
   set(revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number }): Promise<PhoneStartsView> {
     return this.#transact(state => {
-      if (revision !== state.revision) throw coded('These phone settings changed. Read them again before saving.', 'HD_PHONE_STARTS_STALE')
+      // Named on the wire (`phoneStartsStale`): the one refusal a window answers by reading again, never by a sentence.
+      if (revision !== state.revision) throw Object.assign(coded('These phone settings changed. Read them again before saving.', 'HD_PHONE_STARTS_STALE'), { wireCode: 'phoneStartsStale' })
       if (patch.dailyStarts !== undefined && (!Number.isSafeInteger(patch.dailyStarts) || patch.dailyStarts < 1 || patch.dailyStarts > PHONE_DAILY_STARTS_MAX)) {
         throw Object.assign(new Error(`Starts a day must be a whole number from 1 to ${PHONE_DAILY_STARTS_MAX}.`), { wireCode: 'badRequest' })
       }
@@ -190,7 +211,8 @@ export class PhoneStarts {
         ...(patch.mayStart !== undefined ? { mayStart: patch.mayStart, chosen: true } : {}),
         ...(patch.dailyStarts !== undefined ? { dailyStarts: patch.dailyStarts } : {}),
       }
-      return { next, value: this.#viewOf(next) }
+      // Answered from the record as it was saved: a repair counts today's Runs into it after this point.
+      return { next, saved: saved => this.#viewOf(saved) }
     }, true)
   }
 
@@ -214,6 +236,9 @@ export class PhoneStarts {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used', record } }
       if (!this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
+      if (state.keys.filter(one => one.kind === 'start' && one.device === device).length >= PHONE_STARTS_HELD) {
+        return { next: null, value: { state: 'refused', code: 'limitReached', problem: 'This phone has sent as many start requests as this computer keeps for two days. Start this at the computer.' } }
+      }
       if (state.started >= state.dailyStarts) {
         return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from phones are used. They reset at midnight.` } }
       }
@@ -224,20 +249,23 @@ export class PhoneStarts {
 
   /**
    * What an admitted start came to. A failure gives its count back (`refund`): a start that failed costs nothing. One
-   * that began and then stopped still counts, and so does yesterday's.
+   * that began and then stopped still counts, and so does yesterday's. Only an admission that is still there is
+   * settled: one whose key has run out (a desk asleep for two days with the start still out) is gone, and nothing is
+   * written in its place. Null then.
    */
-  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord> {
-    return this.#transact((state, now) => {
+  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord | null> {
+    return this.#transact<PhoneKeyRecord | null>(state => {
       const held = state.keys.find(one => sameKey(one, device, key))
+      if (held?.kind !== 'start') return { next: null, value: null }
       // Settled once: whatever a later caller believes, the first recorded answer is the key's answer.
-      if (held && (held.kind !== 'start' || held.state !== 'starting')) return { next: null, value: held }
-      const base = { kind: 'start' as const, device, key, at: held?.at ?? now, flow: held?.kind === 'start' ? held.flow : '' }
+      if (held.state !== 'starting') return { next: null, value: held }
+      const base = { kind: 'start' as const, device, key, at: held.at, flow: held.flow }
       const settled: PhoneKeyRecord = 'run' in outcome
         ? { ...base, state: 'started', id: outcome.id, run: outcome.run }
         : { ...base, state: 'failed', problem: outcome.problem.slice(0, 400) || 'The start failed.', code: outcome.code }
       const refunded = refund !== undefined && !('run' in outcome) && state.day === refund.day && state.started > 0
       return {
-        next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: [...state.keys.filter(one => !sameKey(one, device, key)), settled] },
+        next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: state.keys.map(one => one === held ? settled : one) },
         value: settled,
       }
     })
@@ -252,7 +280,7 @@ export class PhoneStarts {
     return this.#transact<PhoneStopClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used' as const, record } }
-      if (kept(state.keys, now).filter(one => one.kind === 'stop' && one.device === device).length >= PHONE_STOPS_HELD) return { next: null, value: { state: 'full' as const } }
+      if (state.keys.filter(one => one.kind === 'stop' && one.device === device).length >= PHONE_STOPS_HELD) return { next: null, value: { state: 'full' as const } }
       const stopping: PhoneKeyRecord = { kind: 'stop', device, key, at: now, team, run }
       return { next: { ...state, keys: [...state.keys, stopping] }, value: { state: 'claimed' as const } }
     })
@@ -276,40 +304,69 @@ export class PhoneStarts {
   }
 
   /** `repair`: the person setting the switch, the one change that may write over a damaged record (kept aside first). */
-  #transact<T>(change: (state: PhoneStartsState, now: number) => { readonly next: PhoneStartsState | null; readonly value: T }, repair = false): Promise<T> {
+  #transact<T>(change: (state: PhoneStartsState, now: number) => Change<T>, repair = false): Promise<T> {
     const run = this.#chain.then(async () => {
       const at = this.#clock.now()
       const loaded = this.#state ?? await this.#load(at)
       // A new local day starts the count again. A clock set back keeps the stored day and its count, so changing the
       // clock cannot reset the cap.
       const today = this.#clock.localDay(at)
-      const current = today > loaded.day ? { ...loaded, day: today, started: 0 } : loaded
+      const dayed = today > loaded.day ? { ...loaded, day: today, started: 0 } : loaded
+      // A key past its two days is gone for whoever asks now. The file loses it with the next write.
+      const keys = live(dayed.keys, at)
+      const current = keys === dayed.keys ? dayed : { ...dayed, keys }
       this.#state = current
       const changed = change(current, at)
-      const { value } = changed
       let next = changed.next
-      if (next) {
-        if (this.#damaged) {
-          // Nothing is written over a record that could not be read, except by the person setting the switch: then the
-          // damaged file is moved aside and kept, and the door starts again from what they chose.
-          if (!repair) throw new Error(PHONE_STARTS_DAMAGED)
-          await rename(this.#path, `${this.#path}.damaged-${at}`).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
-          this.#damaged = false
-          // The day's count went with the record. The Runs phones started today are still there to be counted.
-          const day = next.day
-          let counted = 0
-          try { counted = this.#startedOn(ms => this.#clock.localDay(ms) === day) } catch { counted = next.dailyStarts }
-          next = { ...next, started: Math.max(next.started, counted) }
-        }
-        // Old keys leave as new ones are written, never on a read: a read changes nothing on disk.
-        const pruned = { ...next, keys: kept(next.keys, at) }
-        await this.#write(pruned)
-        this.#state = pruned
+      if (!next) return (changed as { readonly value: T }).value
+      if (this.#damaged) {
+        // Nothing is written over a record that could not be read, except by the person setting the switch. Its bytes
+        // are copied aside first and the file itself stays where it is until the new record replaces it in one step:
+        // there is no moment with no file, which a restart would read as a desk that never kept one.
+        if (!repair) throw new Error(PHONE_STARTS_DAMAGED)
+        await this.#keepAside()
+        // The day's count went with the record. The Runs phones started today are still there to be counted.
+        const day = next.day
+        let counted = 0
+        try { counted = this.#startedOn(ms => this.#clock.localDay(ms) === day) } catch { counted = next.dailyStarts }
+        next = { ...next, started: Math.max(next.started, counted) }
       }
-      return value
+      await this.#replace(this.#path, JSON.stringify(next))
+      // Only now is the record a good one again. A write that failed leaves it damaged, and the next repair starts over.
+      this.#damaged = false
+      this.#state = next
+      return 'saved' in changed ? changed.saved(next) : changed.value
     })
     this.#chain = run.catch(() => {})
     return run
+  }
+
+  /**
+   * Copies the damaged record's bytes beside it, under a name made from what they are, so trying a repair again keeps
+   * one copy. The copy is written to a file of its own, synced, and only then given its name: a copy that failed part
+   * way never stands under that name. One that is already there is compared byte for byte, and written again if it is
+   * not the whole record. Then the folder is flushed, which is what makes the copy's name in it last. Only after this
+   * may the record be replaced: a folder that cannot be flushed fails the repair, and the door stays closed.
+   */
+  async #keepAside(): Promise<void> {
+    let bytes: Buffer
+    try { bytes = await readFile(this.#path) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+    const aside = `${this.#path}.damaged-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`
+    if (!await readFile(aside).then(kept => kept.equals(bytes), () => false)) {
+      const temporary = `${aside}.${randomUUID()}.tmp`
+      try {
+        const handle = await open(temporary, 'wx', 0o600)
+        try {
+          await handle.writeFile(bytes)
+          await handle.sync()
+        } finally { await handle.close() }
+        await rename(temporary, aside)
+      } finally {
+        await rm(temporary, { force: true })
+      }
+    }
+    await this.#flush(dirname(aside))
   }
 
   async #load(now: number): Promise<PhoneStartsState> {
@@ -329,9 +386,11 @@ export class PhoneStarts {
           typeof value.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.day) && integer(value.started, 0) && Array.isArray(value.keys)) {
         const keys = value.keys.map(recordOf)
         // One key that cannot be read is a key the desk no longer knows was used: the whole record is not to be trusted.
-        if (keys.every((record): record is PhoneKeyRecord => record !== null)) {
+        const saidChosen = (value as { chosen?: unknown }).chosen
+        // A choice that is there is yes or no. Anything else is a record this desk did not write, not a choice never made.
+        if ((saidChosen === undefined || typeof saidChosen === 'boolean') && keys.every((record): record is PhoneKeyRecord => record !== null)) {
           // A file from before `chosen` was kept: a switch saved on was the person's choice; one that reads off may never have been set.
-          const chosen = (value as { chosen?: unknown }).chosen === true || ((value as { chosen?: unknown }).chosen === undefined && value.mayStart)
+          const chosen = saidChosen === true || (saidChosen === undefined && value.mayStart)
           return { version: 1, revision: value.revision, mayStart: value.mayStart, chosen, dailyStarts: value.dailyStarts, day: value.day, started: value.started, keys }
         }
       }
@@ -349,17 +408,4 @@ export class PhoneStarts {
     return { ...fresh, mayStart: false, chosen: true }
   }
 
-  async #write(state: PhoneStartsState): Promise<void> {
-    const temporary = `${this.#path}.${randomUUID()}.tmp`
-    try {
-      const handle = await open(temporary, 'wx', 0o600)
-      try {
-        await handle.writeFile(JSON.stringify(state))
-        await handle.sync()
-      } finally { await handle.close() }
-      await rename(temporary, this.#path)
-    } finally {
-      await rm(temporary, { force: true })
-    }
-  }
 }

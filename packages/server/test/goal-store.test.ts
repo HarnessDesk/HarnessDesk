@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -98,11 +98,18 @@ test('a create interrupted after its document rename repairs the index on restar
     await atomicJson(file, value)
   })
   await store.load()
-  await assert.rejects(store.save(document(), null), /index sync failed/)
-  assert.deepEqual(store.list(), [])
+  const made = document()
+  const run = 'run-1'
+  await assert.rejects(store.save({ ...made, goal: { ...made.goal, origin: { kind: 'flow', run } } }, null), /index sync failed/)
+  // Its own file was written, and that file is what a start reads the store back from. So the Goal is there at once,
+  // as it will be after a restart: a start that asks for the Goal of its Run finds it, and is not settled as having none.
+  assert.deepEqual(store.list().map(one => one.goal.id), ['g1'])
+  assert.deepEqual(store.forRun(run), ['g1'])
+  assert.equal(store.problem, 'index sync failed', 'the failed write is still said')
   const reopened = new GoalStore(home)
   await reopened.load()
   assert.equal(reopened.read('g1').goal.id, 'g1')
+  assert.deepEqual(reopened.forRun(run), ['g1'])
   assert.deepEqual(JSON.parse(await readFile(join(home, 'goals', 'index.json'), 'utf8')).ids, ['g1'])
 })
 
@@ -324,3 +331,33 @@ test('backup duplicate comparison ignores local read and ready times', async () 
   assert.equal(store.read('g1').readyAt, 10)
   assert.equal(await store.restore({ ...backup, goal: { ...backup.goal, sentence: 'Different work' } }, 30), 'conflict')
 })
+
+test('a Goal whose file was put in place before the save failed is looked at by its id, and one that cannot be told is not said to be missing', async () => {
+  const made = document()
+  const run = 'run-1'
+  const flowGoal = { ...made, goal: { ...made.goal, origin: { kind: 'flow' as const, run } } }
+  // The file is renamed into place, and the flush of its folder fails: the save fails with the Goal on disk.
+  const landed = await empty()
+  const store = new GoalStore(landed, async (file, value) => {
+    await atomicJson(file, value)
+    if (!file.endsWith('/index.json')) throw new Error('folder flush failed')
+  })
+  await store.load()
+  await assert.rejects(store.save(flowGoal, null), /folder flush failed/)
+  assert.deepEqual(store.forRun(run), ['g1'], 'the Goal is there, by the id and revision this save gave it')
+  // Nothing was written at all: there is no Goal, and that is certain.
+  const none = await empty()
+  const refused = new GoalStore(none, async () => { throw new Error('disk refused') })
+  await refused.load()
+  await assert.rejects(refused.save(flowGoal, null), /disk refused/)
+  assert.deepEqual(refused.forRun(run), [])
+  // Something stands where the file would be and cannot be read: whether the Goal was saved cannot be told from here.
+  const unknown = await empty()
+  await mkdir(join(unknown, 'goals', 'g1.json'))
+  const blind = new GoalStore(unknown, async () => { throw new Error('disk refused') })
+  await blind.load().catch(() => {})
+  await assert.rejects(blind.save(flowGoal, null))
+  assert.throws(() => blind.forRun(run), /could not tell/)
+  assert.deepEqual(blind.forRun('run-other'), [], 'only that run is in doubt')
+})
+

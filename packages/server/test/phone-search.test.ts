@@ -108,7 +108,9 @@ test('a match counts only in words a person can read, never in what redaction pu
   assert.deepEqual(red.hits.map(hit => [hit.id, hit.line, hit.line.slice(hit.start, hit.end)]), [[`${RT}:beside`, 'The red build used … today', 'red']])
   // The hidden value happens to begin with the mark redaction leaves, so the query matches only that mark.
   assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'token=…' })).hits, [], 'the mark redaction leaves is not something the conversation said')
-  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'token=' })).hits.map(hit => hit.line), ['The token=… stays put'], 'the readable words around it still count')
+  // A plain value with more words after it may go on, so the rest of that line is hidden with it; the words before it still count.
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'token=' })).hits.map(hit => hit.line), ['The token=…'], 'the readable words before it still count')
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'stays put' })).hits, [])
 })
 
 test('a value the thread hides as a whole message stays hidden when one of its lines matches', async t => {
@@ -117,7 +119,9 @@ test('a value the thread hides as a whole message stays hidden when one of its l
   assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'orchid-value' })).hits, [])
   assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'orchid' })).hits.map(hit => [hit.id, hit.line]), [[`${RT}:quoted`, 'Water the orchid on Friday']],
     'the conversation is still found by the words it shows')
-  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'is set' })).hits.map(hit => hit.line), ['password=… is set'])
+  // What follows a hidden value on its line is hidden with it, here as in the thread.
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'is set' })).hits, [])
+  assert.deepEqual((await work.sessionsSearch({ v: 1, query: 'password' })).hits.map(hit => hit.line), ['password=…'])
 })
 
 test('a long line is cut around its match, and a full page or the clock says the search stopped short', async t => {

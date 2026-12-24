@@ -1359,8 +1359,6 @@ export interface PhoneRunCheck {
   readonly outcome?: string
   readonly commit: string | null
   readonly at?: number
-  /** The last of what it printed, scrubbed, at most 2,000 characters. */
-  readonly tail?: string
 }
 
 /** The latest review each reviewing seat recorded, with the commit it read. */

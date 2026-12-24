@@ -230,6 +230,12 @@ export const runCheck = async (
 export const newestPhoneRun = <R extends Pick<FlowExecution, 'startedBy' | 'startedAt'>>(runs: readonly R[], device: string, request: string, since = 0): R | undefined =>
   runs.findLast(one => one.startedBy?.via === 'phone' && one.startedBy.client === device && one.startedBy.request === request && (one.startedAt ?? 0) >= since)
 
+/**
+ * Whether a Run a phone started stands as a start: its Team was made, or the desk may still make it. One that ended
+ * with no Team started nothing. The one rule for a key's answer and for the day's count.
+ */
+export const phoneStartStands = (run: { readonly goal: string; readonly running: boolean }): boolean => run.goal !== '' || run.running
+
 export class Flows implements TeamFlows {
   readonly #dir: string
   readonly #port: FlowPort
@@ -409,15 +415,19 @@ export class Flows implements TeamFlows {
     return run ? { id: run.id, goal: run.goal, running: run.state === 'running' } : null
   }
 
-  /** How many Runs phones started at a time `when` accepts: the day's count, read from the Runs themselves. */
+  /**
+   * How many starts phones made at a time `when` accepts: the day's count, read from the Runs themselves. A start
+   * that ended before its Team was made is not one (`phoneStartStands`): its place in the day was given back.
+   */
   phoneStartsWhere(when: (ms: number) => boolean): number {
-    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt)).length
+    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt) &&
+      phoneStartStands({ goal: one.goal, running: one.state === 'running' })).length
   }
 
-  /** One Run as it stands, for a stop that names it: still going, stopped, or ended some other way (a Run that is gone reads as ended). */
-  runState(id: string): 'running' | 'stopped' | 'ended' {
+  /** One Run by its id, for a stop that names it: the Team it is of, and whether it is still going, was stopped, or ended some other way. Null when the desk has no such Run. */
+  runOf(id: string): { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null {
     const run = this.#executions?.stored(id)
-    return !run ? 'ended' : run.state === 'running' || run.state === 'stalled' ? 'running' : run.end?.kind === 'stopped' ? 'stopped' : 'ended'
+    return run ? { team: run.goal, state: run.state === 'running' || run.state === 'stalled' ? 'running' : run.end?.kind === 'stopped' ? 'stopped' : 'ended' } : null
   }
 
   takePhoneDone(id: string, at: number): Promise<boolean> {
