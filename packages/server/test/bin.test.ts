@@ -20,3 +20,16 @@ for (const [args, code] of [[['--help'], 0], [['-h'], 0], [['--unknown'], 2], [[
     assert.deepEqual(await readdir(home), [])
   })
 }
+
+for (const args of [['allow', '-aB3dE6gH9jK2mN5pQ8sT0'], ['remove', '--B3dE6gH9jK2mN5pQ8sT0'], ['sign-ins', '-h_3dE6gH9jK2mN5pQ8sT0', 'on']]) {
+  test(`host phone ${args[0]} takes a phone id that begins with a dash`, async t => {
+    const home = await mkdtemp('/tmp/hd-dash-id-')
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const result = spawnSync(process.execPath, [bin, 'phone', ...args], {
+      env: { ...process.env, HOME: home, HARNESSDESK_HOME: join(home, 'desk') }, encoding: 'utf8', timeout: 10_000,
+    })
+    // Read as an id, it gets as far as looking for the host, which is not running here.
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /not running/)
+  })
+}

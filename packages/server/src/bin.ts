@@ -54,6 +54,12 @@ const unlockHost = async (home: string): Promise<Buffer> => {
   return openHostKey(home, passphrase)
 }
 
+/** One phone id in 64 begins with a dash. It is still an id, not an option. */
+const withPhoneId = (args: readonly string[]): string[] => {
+  const id = args.findIndex((arg, index) => index > 1 && args[index - 2] === 'phone' && /^-[\w-]{21}$/.test(arg))
+  return id < 0 ? [...args] : [...args.slice(0, id), '--', ...args.slice(id)]
+}
+
 const here = dirname(fileURLToPath(import.meta.url))
 const main = async (): Promise<number> => {
   const [major = 0, minor = 0] = process.versions.node.split('.').map(Number)
@@ -62,7 +68,7 @@ const main = async (): Promise<number> => {
     return 69
   }
   let parsed
-  try { parsed = parseArgs({ options, allowPositionals: true, tokens: true }) }
+  try { parsed = parseArgs({ args: withPhoneId(process.argv.slice(2)), options, allowPositionals: true, tokens: true }) }
   catch (error) { process.stderr.write(`${String(error)}\n\n${usage}`); return 2 }
   const { values, positionals, tokens } = parsed
   if (values.help) { process.stdout.write(usage); return 0 }
