@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { LEAD_LIMITS } from '@harnessdesk/protocol'
 import { createLeadJournal, leadCheckpoint, parseLeadCheckpoint, leadWorkerDispatchBlockedByOpenPr, leadRepairResultReady } from '@harnessdesk/lead'
 import { leadRig } from './fixtures/lead.js'
 import { FakeForge, iso, REPO } from './fixtures/intake-forge.js'
@@ -8,8 +9,8 @@ import { factOf } from '../src/intake/store.js'
 
 const load = async (): Promise<any> => import('../src/lead/' + 'handback.js')
 const head = 'a'.repeat(40)
-const setup = async (t: any) => {
-  const s = await leadRig(t), run = await s.start(); await s.observe(0)
+const setup = async (t: any, uncapped = false) => {
+  const s = await leadRig(t, undefined, uncapped ? { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } } : {}), run = await s.start(); await s.observe(0)
   const card: any = { version: 1, id: 'result', revision: 1, type: 'result', contractDigest: s.contract.digest,
     outcome: 'reviewed', summary: 'Reviewed fixture', assertions: [], budget: { version: 1, revision: 1, caps: s.contract.caps,
       leadUsdMicros: 0, workerUsdMicros: 0, reservedUsdMicros: 0, roundsAdmitted: 1, spend: 'known', stop: null } }
@@ -480,4 +481,18 @@ for (const check of [null, { state: 'pending', total: 1 }, { state: 'absent', to
   await s.owner.recover()
   assert.equal(s.journal.state.phase, 'following')
   assert.equal(s.journal.state.managementReason, null)
+})
+
+
+for (const uncapped of [true, false]) test(`repair dispatch with unreadable worker usage (uncapped=${uncapped})`, async t => {
+  const s = await setup(t, uncapped)
+  s.eligible(false)
+  await s.owner.observe([s.fact])
+  const op = s.journal.state.handbacks[0]!, run = s.rig.flows.leadRuns()[0]!
+  const budget = s.journal.state.budget!
+  await s.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: budget.revision + 1, source: 'worker-samples',
+    sourceIds: [], goalId: run.goal, executionIds: [run.id], quality: 'partial', usdMicros: null })
+  if (uncapped) await s.budgets.prepareRepair(run, op.key, op.round)
+  else await assert.rejects(s.budgets.prepareRepair(run, op.key, op.round), /lead-repair-not-approved/)
+  assert.equal(s.journal.state.budget!.stop, null)
 })

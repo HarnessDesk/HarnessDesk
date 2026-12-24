@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseClientMessage, parseLeadAcceptanceContract, parseLeadBudgetState, parseLeadPermissionPolicy, type LeadPermissionPolicy } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, parseClientMessage, parseLeadAcceptanceContract, parseLeadBudgetState, parseLeadPermissionPolicy, type LeadPermissionPolicy } from '@harnessdesk/protocol'
 import * as lead from '../src/index.js'
 
 const contract = parseLeadAcceptanceContract({
@@ -25,7 +25,7 @@ const context = () => ({
   approved: { contract, consent: { contractDigest: contract.digest, contractRevision: 1, policyRevision: 1, expiresAt: 200 }, runIds: ['run-1'], teamIds: ['team-1'] },
   budget: parseLeadBudgetState({ version: 1, revision: 1, caps: contract.caps, leadUsdMicros: 10,
     workerUsdMicros: 20, reservedUsdMicros: 0, roundsAdmitted: 1, spend: 'known', stop: null }),
-  now: 100, policyInterpretation: 'idle',
+  budgetWorkHeld: false, now: 100, policyInterpretation: 'idle',
 })
 const request = () => ({ method: 'flow/execution/stop', params: { run: 'run-1', reason: 'Stop work' },
   project: contract.project, runId: 'run-1', start: null })
@@ -44,7 +44,7 @@ test('ordinary chats use project policy and known headroom without a reviewed co
       assert.equal(decide(r, { ...c, desk: policy('plan') }).effect, 'deny')
       assert.equal(decide(r, { ...c, desk: policy('default') }).effect, 'ask')
       assert.equal(decide(r, { ...c, policyInterpretation: 'interpreting' }).effect, 'deny')
-      assert.equal(decide(r, { ...c, budget: { ...c.budget, spend: 'unknown' } }).effect, 'deny')
+      assert.equal(decide(r, { ...c, budgetWorkHeld: true, budget: { ...c.budget, spend: 'unknown' } }).effect, 'deny')
       assert.equal(decide(r, { ...c, budget: { ...c.budget, leadUsdMicros: 500 } }).effect, 'deny')
     }
   }
@@ -130,9 +130,9 @@ test('every immutable floor survives project allow, manage mode and an approved 
     { label: 'stale policy consent', floor: 'consent', context: { approved: { ...context().approved, consent: { ...context().approved.consent, policyRevision: 0 } } } },
     { label: 'caps', floor: 'budget', context: { budget: { ...context().budget, leadUsdMicros: 500, stop: { reason: 'budget', revision: 1 } } } },
     { label: 'rounds', floor: 'budget', context: { budget: { ...context().budget, roundsAdmitted: 3 } } },
-    { label: 'unknown spend', floor: 'budget', context: { budget: { ...context().budget, spend: 'unknown' } } },
-    { label: 'stale spend', floor: 'budget', context: { budget: { ...context().budget, spend: 'stale' } } },
-    { label: 'partial spend', floor: 'budget', context: { budget: { ...context().budget, spend: 'partial' } } },
+    { label: 'unknown spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'unknown' } } },
+    { label: 'stale spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'stale' } } },
+    { label: 'partial spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'partial' } } },
     { label: 'missing budget', floor: 'budget', context: { budget: null } },
     { label: 'policy interpretation', floor: 'policy-interpretation', context: { policyInterpretation: 'interpreting' } },
   ]
@@ -362,7 +362,7 @@ test('approved stop and abandon remain available under every degraded admission 
     { now: 200 }, { now: NaN },
     { budget: null },
     { budget: { ...context().budget, stop: { reason: 'budget', revision: 1 } } },
-    ...['unknown', 'stale', 'partial'].map(spend => ({ budget: { ...context().budget, spend } })),
+    ...['unknown', 'stale', 'partial'].map(spend => ({ budgetWorkHeld: true, budget: { ...context().budget, spend } })),
     { budget: { ...context().budget, roundsAdmitted: 3 } },
     { budget: { ...context().budget, leadUsdMicros: 480 } },
     { budget: { ...context().budget, reservedUsdMicros: 470 } },
@@ -526,4 +526,14 @@ test('the Lead sets and cancels a reminder with no selected project', () => {
   const c = { ...context(), project: null, approved: null }
   assert.equal(decide({ method: 'lead/reminder/set', params: { text: 'Send the notes', inMinutes: 30 }, project: null, runId: null, start: null }, c).effect, 'allow')
   assert.equal(decide({ method: 'lead/reminder/cancel', params: { id: 'remind-1' }, project: null, runId: null, start: null }, c).effect, 'allow')
+})
+
+
+test('chat start trusts the ledger hold verdict and refuses when it is missing', () => {
+  const base = context()
+  const c = { ...base, approved: null, budget: { ...base.budget, spend: 'unknown', caps: { ...base.budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros } } }
+  const r = { method: 'lead/chat/start', params: { text: 'Do work' }, project: contract.project, runId: null, start: null }
+  assert.equal(decide(r, { ...c, budgetWorkHeld: false }).effect, 'allow')
+  assert.equal(decide(r, { ...c, budgetWorkHeld: undefined }).floor, 'budget')
+  assert.equal(decide(r, { ...c, budgetWorkHeld: true }).floor, 'budget')
 })

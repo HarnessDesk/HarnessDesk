@@ -3,7 +3,7 @@ import { leadClockLine } from './clock.js'
 import { LEAD_REVIEWED_RESULT } from './recipes/reviewed-result.js'
 import { LEAD_OWN_CALLS, isWaitingOnYou, type LeadStage } from '@harnessdesk/protocol'
 import type { LeadChildFailureStage, LeadJournalPort } from './child-ipc.js'
-import { leadProactiveReport, type LeadWakeRecord, clientTierFor, parseLeadAcceptanceContract, type LeadAcceptanceContract, type LeadAction, type LeadProject, type LeadThreadState, type LeadAssertionResult, type LeadBudgetState } from '@harnessdesk/protocol'
+import { leadProactiveReport, type LeadWakeRecord, clientTierFor, leadNoSpendLimit, parseLeadAcceptanceContract, type LeadAcceptanceContract, type LeadAction, type LeadProject, type LeadThreadState, type LeadAssertionResult, type LeadBudgetState } from '@harnessdesk/protocol'
 import type { ClientEvent, ClientSnapshot } from '@harnessdesk/client'
 import { isLeadQuiet, leadApprovedPlan, leadInstructions, leadObservation, type LeadSeatChoices } from './instructions.js'
 import { leadWakeAutonomy } from './autonomy.js'
@@ -15,7 +15,7 @@ import { leadWorkCards } from './work.js'
 import { parseLeadWorkBoard } from '@harnessdesk/protocol'
 import { createLeadTools, LEAD_TOPICS, leadWorkerApprovalRelay, type LeadResolvedTool } from './tools.js'
 import { leadAcceptanceObservation, evaluateLeadAcceptance, leadResultSummary, leadPublicationEvidenceRevision, type LeadAcceptanceEvidence, type LeadAcceptanceResult } from './acceptance.js'
-import { leadBudgetProjection } from './budget.js'
+import { leadBudgetProjection, leadBudgetWorkHeld } from './budget.js'
 import { leadRepairResultReady, leadPlanRuns } from './state.js'
 import type { LeadDeskPort } from './ports.js'
 import type { LeadPermissionCall } from './permissions.js'
@@ -104,8 +104,8 @@ export interface LeadLoopState {
 const terminal = (phase: LeadThreadState) => ['accepted', 'declined', 'stopped'].includes(phase)
 const resultSignature = (contract: string, assertions: readonly LeadAssertionResult[], budget: LeadBudgetState) => JSON.stringify({
   contract, assertions: assertions.map(({ revision: _revision, ...fact }) => fact),
-  budget: { caps: budget.caps, leadUsdMicros: budget.leadUsdMicros, workerUsdMicros: budget.workerUsdMicros,
-    reservedUsdMicros: budget.reservedUsdMicros, spend: budget.spend, stop: budget.stop },
+  budget: { caps: budget.caps, reservedUsdMicros: budget.reservedUsdMicros, stop: budget.stop,
+    ...(!leadNoSpendLimit(budget.caps.usdMicros) && { leadUsdMicros: budget.leadUsdMicros, workerUsdMicros: budget.workerUsdMicros, spend: budget.spend }) },
 })
 /**
  * The wait a failed request's own cause names, or null when the result names none and its status says all there is.
@@ -326,9 +326,10 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         // Step 8 runs stop effects for caps crossed by observed worker spend,
         // uncertain-request write-offs, or Messages usage settlements.
         if (facts.spend) await journal.updateBudget(facts.spend)
-        const accounting = journal.state.budget && leadBudgetProjection(journal.state.budget!, clock.now())
+        const accounting = journal.state.budget
         evaluated.unshift({ runId: run.runId, result: evaluateLeadAcceptance(contract, { ...facts,
-          spendComplete: facts.spendComplete && accounting?.spend === 'known' && accounting.reservedUsdMicros === 0 },
+          spendComplete: !!accounting && (facts.spendComplete || leadNoSpendLimit(accounting.caps.usdMicros)) &&
+            !leadBudgetWorkHeld(accounting, clock.now()) && accounting.reservedUsdMicros === 0 },
           { now: clock.now(), freshnessMs: options.freshnessMs ?? 60_000, revision: journal.state.seq }) })
       }
       if (closed || generation !== expected) return
@@ -342,10 +343,11 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         for (const look of handled) gate.handledStop(look.stopKey, look.runId, snapshot, owned(), personActions)
       }
       publicationSources = sources
-      const budget = journal.state.budget && leadBudgetProjection(journal.state.budget!, clock.now())
+      const ledger = journal.state.budget, now = clock.now()
+      const budget = ledger && leadBudgetProjection(ledger, now), budgetWorkHeld = leadBudgetWorkHeld(ledger, now)
       const reviewed = contract && state.steps.every(step => step.state === 'started') && evaluated.length > 0 &&
         (!state.handbacks.length || sources.every(source => source.reviewedHead === journal.state.pr?.head)) &&
-        evaluated.every(item => item.result.status === 'reviewed') && budget?.spend === 'known' && budget.reservedUsdMicros === 0
+        evaluated.every(item => item.result.status === 'reviewed') && budget && !budgetWorkHeld && budget.reservedUsdMicros === 0
       if (!reviewed || !leadRepairResultReady(journal.state)) await invalidate()
       else if (journal.state.pr?.branchOwner !== 'person' && !terminal(journal.state.phase) && journal.state.phase !== 'following' && (!journal.state.publication || ['completed', 'superseded'].includes(journal.state.publication.stage) || journal.state.publication.stage === 'needs-you' && journal.state.publication.effectStarted === false)) {
         const assertions: LeadAssertionResult[] = contract.assertions.map(assertion => {
@@ -391,7 +393,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       }
       acceptance = evaluated
       if (journal.state.budget?.stop) reason = 'lead-budget-stopped'
-      else if (!terminal(journal.state.phase) && budget && budget.spend !== 'known') reason = 'lead-budget-unknown'
+      else if (!terminal(journal.state.phase) && budget && budgetWorkHeld) reason = 'lead-budget-unknown'
       else if (reason === 'lead-budget-unknown') reason = null
       if (generation === expected && !closed) {
         synchronized = true; deskReadAt = latestDeskReadAt
@@ -405,13 +407,14 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     }
   }
   const blocked = () => {
-    const state = journal.state, budget = state.budget && leadBudgetProjection(state.budget, clock.now())
+    const state = journal.state, budget = state.budget
     if (terminal(state.phase)) { reason ??= state.budget?.stop ? 'lead-budget-stopped' : 'lead-terminal'; return true }
     if (state.phase === 'waiting-for-user') { waitingForResume = true; return true }
     if (waitingForResume) { noProgressTurns = 0; waitingForResume = false }
     if (state.recoveryBlocked || !synchronized || closed) return true
-    if (!budget || budget.stop || budget.spend !== 'known' || state.budget!.requests.length) {
-      if (budget?.spend !== 'known') reason = 'lead-budget-unknown'
+    const budgetWorkHeld = leadBudgetWorkHeld(budget, clock.now())
+    if (!budget || budget.stop || budgetWorkHeld || budget.requests.length) {
+      if (budgetWorkHeld) reason = 'lead-budget-unknown'
       return true
     }
     if (reason === 'lead-budget-unknown') reason = null
@@ -612,7 +615,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       const evaluated = acceptance
       const budget = state.budget && leadBudgetProjection(state.budget, clock.now())
       if (contract && publicationSources.length === 1 && state.steps.every(step => step.state === 'started') && evaluated.length && evaluated.every(item => item.result.status === 'reviewed') &&
-        budget?.spend === 'known' && !budget.stop && budget.reservedUsdMicros === 0) {
+        budget && !leadBudgetWorkHeld(state.budget, clock.now()) && !budget.stop && budget.reservedUsdMicros === 0) {
         const assertions = contract.assertions.map(assertion => {
           const rows = evaluated.map(item => item.result.assertions.find(result => result.assertionId === assertion.id)!)
           return { ...rows[0]!, evidence: rows.flatMap(row => row.evidence) }
@@ -932,8 +935,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (closed || !journal.state.budget) return { status: 'refused', reason: 'lead-context-unavailable' }
         await start()
         // Stopped, finished or out of budget: a compaction queued before that never spends.
-        const state = journal.state, budget = leadBudgetProjection(state.budget!, clock.now())
-        if (closed || terminal(state.phase) || budget.stop || budget.spend !== 'known') return { status: 'refused', reason: 'lead-context-blocked' }
+        const state = journal.state
+        if (closed || terminal(state.phase) || state.budget?.stop || leadBudgetWorkHeld(state.budget, clock.now())) return { status: 'refused', reason: 'lead-context-blocked' }
         // The desk's conversation is of another epoch than this copy: take it, history and epoch together, so the
         // next turn is built on the conversation the checkpoint summarises.
         if (input.epoch !== undefined && input.epoch !== epoch && options.context && !continuationPending) {

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
-import { formatLeadDollars } from '@harnessdesk/protocol'
 
 // The Lead's own turn runs through the real host, so this file is in the Lead group, which runs on the runtime the Lead's child needs.
 
@@ -65,16 +64,20 @@ test('after half an hour with no window or phone looked at, the next person turn
   await desk.host.call('lead/presence/read', { device, active: true } as never)
   await desk.host.call('lead/thread/send', { idempotencyKey: 'away-1', text: 'Start on the status list' })
   await settled(1)
-  t.mock.timers.tick(31 * 60_000)
+  t.mock.timers.tick(10 * 60_000)
+  await desk.host.call('lead/memory/change', { action: 'add', text: 'Keep pull requests small.', kind: 'preference' })
+  t.mock.timers.tick(21 * 60_000)
   await desk.host.call('lead/presence/read', { device, active: true } as never)
   await desk.host.call('lead/thread/send', { idempotencyKey: 'away-2', text: 'What happened while I was away?' })
   await settled(2)
   assert.doesNotMatch(requests[0]!, /The person was away/)
   assert.match(requests.at(-1)!, /<host-note>[^<]*The person was away from/, 'the turn after the absence is told the window')
-  // The first reply's spend is metered after the person's last look, so their away card shows it; the note gives the
-  // window and the spend that card shows, by the card's rule, never a figure of its own (#2147).
-  const presence = await desk.host.call('lead/presence/read', { device, active: true } as never) as unknown as { digest?: { kind: string; spentUsdMicros: number } }
+  // The note gives the items the person's away card shows, and no figure of what the first reply cost (#2147).
+  const presence = await desk.host.call('lead/presence/read', { device, active: true } as never) as unknown as { digest?: { kind: string; items: { title: string }[] } }
   assert.equal(presence.digest?.kind, 'away', 'the card the person sees')
-  assert.ok(requests.at(-1)!.includes(`${formatLeadDollars(presence.digest!.spentUsdMicros)} was spent in that span.`), 'the card\'s spend, by the card\'s rule')
+  assert.deepEqual(presence.digest!.items.map(item => item.title), ['Keep pull requests small.'])
+  const note = /<host-note>[^<]*The person was away from[^<]*/.exec(requests.at(-1)!)![0]
+  assert.ok(note.includes('Keep pull requests small.'), note)
+  assert.doesNotMatch(note, /\$|spent/)
   assert.doesNotMatch(requests.at(-1)!, /no away digest was shown/)
 })

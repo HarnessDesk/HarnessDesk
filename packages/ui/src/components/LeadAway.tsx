@@ -5,7 +5,6 @@ import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import type { LeadState } from '../state/lead'
 import { ChevronIcon, CrossIcon, ExternalIcon, HistoryIcon } from './Icons'
-import { leadDollars } from './LeadCards'
 import { leadDigestTarget, openLeadRefTarget } from './LeadRefs'
 
 const clock = (at: number) => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
@@ -52,9 +51,8 @@ export const useLeadPresence = (enabled: boolean): void => {
   }, [store, enabled])
 }
 
-/** The digest's last line: what the list had no room for, then what was spent. */
 export const leadDigestNote = (digest: LeadDigest): string =>
-  `${digest.more > 0 ? `${leadDigestMore(digest.more)} · ` : ''}${leadDollars(digest.spentUsdMicros)} spent${digest.kind === 'away' ? ' while away' : ''}`
+  digest.more > 0 ? leadDigestMore(digest.more) : ''
 export const leadDigestTitle = (digest: LeadDigest): string =>
   digest.kind === 'brief' ? 'Morning brief' : digest.kind === 'recap' ? 'What happened' : `While you were away · ${clock(digest.from)}–${clock(digest.to)} ${zone(digest.to)}`.trim()
 
@@ -155,6 +153,6 @@ export const LeadAway = ({ active, state, label }: { readonly active: boolean; r
           : <ListRow key={`${item.kind}-${item.id}`} {...row} />
       })}</ListRows>
     </ToolGroup>)}
-    <ToolProse variant="note"><span data-slot="lead-away-note">{leadDigestNote(digest)}</span></ToolProse>
+    {digest.more > 0 && <ToolProse variant="note"><span data-slot="lead-away-note">{leadDigestNote(digest)}</span></ToolProse>}
   </ToolSection></div>
 }

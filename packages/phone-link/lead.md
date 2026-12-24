@@ -405,7 +405,7 @@ When the person turns Mobile off on the computer, a phone connected on the same 
 
 ## Set or turn off the spending limit
 
-The spending limit is the person's standing dollar cap for each goal, and it is Off on a new desk. Off means no dollar cap: the goal still stops at its round cap, when the person stops it, on unknown or overflowing spend, and on the desk's own safety stops. Request:
+The spending limit is the person's standing dollar cap for each goal, and it is Off on a new desk. With the limit Off, unreadable worker cost does not hold work. The round cap, deadline, the person's Stop and the desk's safety stops still apply. Overflowing or incomplete accounting and unresolved effects still hold or stop work. Request:
 
 ```json
 {
@@ -463,7 +463,7 @@ At 80%:
 }
 ```
 
-Render At 80%, the observed dollar total and cap in warning tone, “At $5.00 the goal stops”, and Raise limit…. The figure was known at observation time; do not infer current spend from it. The thread's budget now includes its current `logicalGoalId`. Use its caps only for a matching warning. Hide Raise limit after acceptance or decline, or when the warning belongs to a different goal; keep it for a stopped current goal. Open a local person dialog for dollars, rounds or both, using the current projection's caps as the starting values. Submit `lead/budget/raise` with this `logicalGoalId` and the latest projection revision. A finished or different goal returns `lead-thread-closed`; a stale revision also refuses the change.
+The host writes this only for a goal with a spending limit. The computer shows “At 80% of the spending limit”, “At $5.00 the goal stops” and Raise limit…, without the observed total; a phone leaves the entry out. A client that does offer the raise follows these rules. The thread's budget now includes its current `logicalGoalId`. Use its caps only for a matching warning. Hide Raise limit after acceptance or decline, or when the warning belongs to a different goal; keep it for a stopped current goal. Open a local person dialog for dollars, rounds or both, using the current projection's caps as the starting values. Submit `lead/budget/raise` with this `logicalGoalId` and the latest projection revision. A finished or different goal returns `lead-thread-closed`; a stale revision also refuses the change.
 
 Second-look and allowance-warning cards from earlier goals remain in `thread.decisions`, with their original `position` and **no `choice` field**. Other entries still require their existing person choice. Render these informational entries read-only in journal order. The history shares the existing newest-64 and byte limits. For example:
 

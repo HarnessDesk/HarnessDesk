@@ -6,7 +6,7 @@ import {
   parseLeadBudgetRaise, parseLeadSpendLimitSet, leadNoSpendLimit, type LeadBudgetRaise, type LeadSpendLimitSet, type LeadScheduledTask, type LeadAcceptanceContract, type LeadCard, type LeadCardDecision, type LeadWindowProjection, type LeadControlRefusal, type LeadProject,
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
-import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetProjection, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
+import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
 import type { LeadService } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
@@ -541,8 +541,8 @@ export class LeadControls {
         }
       }
       else if (result.status === 'refused' && !['accepted', 'declined', 'stopped', 'waiting-for-user'].includes(journal.state.phase) && journal.state.budget &&
-        leadBudgetProjection(journal.state.budget, this.options.now()).spend !== 'known') {
-        // The Lead declines to spend while the workers' spend is unknown. Say so, rather than leave a message unanswered.
+        leadBudgetWorkHeld(journal.state.budget, this.options.now())) {
+        // Explain a ledger or spending-limit hold so a refusal does not leave the message unanswered.
         await journal.setManagementPhase('waiting-for-user', 'lead-budget-unknown')
       }
       else await journal.settingsChanged()
@@ -580,7 +580,10 @@ export class LeadControls {
     const stopped = state.phase === 'stopped' && !state.cards.some(card => card.type === 'stopped' && !state.decidedCards.includes(`${card.id}:${card.revision}`))
     // A failure is one by the projection's own rule: a wait on the person whose reason is a request that did not complete.
     const failure = stopped || state.phase !== 'waiting-for-user' ? null : leadRequestFailure(state.managementReason, leadDisplayName(state.name), this.options.readRateLimit?.() ?? null)
-    const line = stopped ? LEAD_STOP_RECORD[state.budget?.stop?.reason ?? 'cancelled'] : failure ? leadFailureRecord(failure.detail) : null
+    const budget = state.budget, stop = budget?.stop?.reason ?? 'cancelled'
+    const limited = !!budget && !leadNoSpendLimit(budget.caps.usdMicros)
+    const line = stopped ? stop === 'budget' && budget && !limited ? 'Stopped by a spending safeguard.'
+      : stop === 'unknown-spend' && limited ? 'Stopped, because the desk could not confirm what the workers spent.' : LEAD_STOP_RECORD[stop] : failure ? leadFailureRecord(failure.detail) : null
     if (!line) return false
     // The line is written when the thread moves on, which may be long after (a message queued while the desk was away);
     // it carries the time of what it records, so a surface dates it there and not at the moment it was written.
@@ -711,9 +714,9 @@ export class LeadControls {
       // Give it a fresh spend reading even when the previous one is still young;
       // half of a short freshness window may not cover those evidence reads.
       const budget = journal.state.budget, observed = budget?.observation?.at
-      if (card.type !== 'plan' && budget && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
+      if (card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
         observed === undefined || this.options.now() - observed > budget.freshnessMs / 2))
-        try { await this.options.meterSpend?.() } catch { /* The decision refuses while spend stays unknown. */ }
+        try { await this.options.meterSpend?.() } catch { /* The decision still checks the ledger and spending limit. */ }
       if (card.type === 'branch-ownership' && decision.choice === 'reclaim-branch') {
         if (!this.options.reclaimBranch) throw leadRefusal('lead-operation-refused')
         try { await this.options.reclaimBranch(card, decision) } catch { throw leadRefusal('lead-card-stale') }

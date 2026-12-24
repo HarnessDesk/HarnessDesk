@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { decideLeadPermission, leadBudgetProjection, leadRequestFenced, leadWorkerDispatchBlockedByOpenPr, leadReviewedResultSourceFor, type LeadJournal, type LeadAcceptanceResult } from '@harnessdesk/lead'
-import { LEAD_LIMITS, type LeadBudgetEvent, type LeadProject, type SeatRecord } from '@harnessdesk/protocol'
+import { decideLeadPermission, leadBudgetProjection, leadBudgetRoundHeld, leadBudgetWorkHeld, leadRequestFenced, leadWorkerDispatchBlockedByOpenPr, leadReviewedResultSourceFor, type LeadJournal, type LeadAcceptanceResult } from '@harnessdesk/lead'
+import { LEAD_LIMITS, leadNoSpendLimit, type LeadBudgetEvent, type LeadProject, type SeatRecord } from '@harnessdesk/protocol'
 import { attributeSample, goalSpend, meterSample, meterTurn, openMeter } from '../intake/spend.js'
 import { seatWindowOf } from '../insight/attribution.js'
 import type { UsageSample } from '../ledger/insight.js'
@@ -87,7 +87,7 @@ export class LeadBudgets implements FlowLeadGuard {
     if ((!uncertain && state.stopEffectsPending === null) || this.#observing.has(id)) return
     const task = Promise.resolve().then(async () => {
       // A Messages reservation already bounds its unknown bill. Charge that
-      // bound in full; worker usage with no bound still stops at the dispatch gate.
+      // bound in full; unreadable worker usage still stops dispatch under a spending limit.
       for (const request of journal.state.budget?.requests ?? []) if (request.uncertain)
         await journal.updateBudget({ version: 1, type: 'write-off', now: this.port.now(), requestId: request.reservation.requestId })
       if (journal.state.stopEffectsPending !== null) await this.cleanup(id)
@@ -99,7 +99,9 @@ export class LeadBudgets implements FlowLeadGuard {
    * allowance without charging it twice or treating its own placeholder as lost. */
   startBudget(journal: LeadJournal, startId: string) {
     const budget = journal.state.budget!
-    return leadBudgetProjection({ ...budget, rounds: budget.rounds.filter(round => round.startId !== startId || round.executionId !== null) }, this.port.now())
+    const ledger = { ...budget, rounds: budget.rounds.filter(round => round.startId !== startId || round.executionId !== null) }
+    const now = this.port.now()
+    return { budget: leadBudgetProjection(ledger, now), budgetWorkHeld: leadBudgetWorkHeld(ledger, now) }
   }
   prepared(startId: string): boolean { return this.#pending.has(startId) }
   /** Starts that are prepared but have not become a run yet. */
@@ -128,7 +130,7 @@ export class LeadBudgets implements FlowLeadGuard {
     }
     if (round !== run.rounds.length + 1) throw new Error('lead-second-look-round-changed')
     // The journal atomically claims the stop and admits one round from the
-    // original known projection. Flow marks the run active next; its existing
+    // existing ledger and spending limit. Flow marks the run active next; its existing
     // dispatch gate then meters cumulative usage afresh before any new work.
     await journal.reopenSecondLook(run.id, key, roundId, this.port.now())
   }
@@ -144,7 +146,7 @@ export class LeadBudgets implements FlowLeadGuard {
     if (!op || op.key !== key || op.round !== round || op.runId !== run.id || op.teamId !== run.goal || op.stage !== 'prepared' || !state.follow[op.kind] ||
       state.pr?.state !== 'open' || state.pr.branchOwner === 'person' || state.handbackLimit || state.recoveryBlocked ||
       !state.consent || state.consent.expiresAt <= this.port.now() || state.consent.renewalCardRevision !== undefined || state.phase !== 'running' ||
-      !await this.port.member(state.contract!.project) || leadBudgetProjection(journal.state.budget!, this.port.now()).spend !== 'known' || journal.state.budget?.stop)
+      !await this.port.member(state.contract!.project) || leadBudgetWorkHeld(journal.state.budget, this.port.now()) || journal.state.budget?.stop)
       throw new Error('lead-repair-not-approved')
   }
   async validateStart(binding: FlowLeadBinding): Promise<void> {
@@ -161,7 +163,7 @@ export class LeadBudgets implements FlowLeadGuard {
     const decision = decideLeadPermission({ method: 'flow/start-goal', params: pending.params, project: pending.project, runId: null, start: step },
       { desk: current.policy!, projectPolicy: null, project: pending.project, approved: current.contract && current.consent ?
         { contract: current.contract, consent: current.consent, runIds: current.runs.map(run => run.runId), teamIds: current.teams } : null,
-      budget: current.budget ? this.startBudget(journal, binding.startId) : null, now: this.port.now(), policyInterpretation: 'idle' })
+      ...(current.budget ? this.startBudget(journal, binding.startId) : { budget: null }), now: this.port.now(), policyInterpretation: 'idle' })
     if (decision.effect !== 'allow') throw new Error('lead-start-not-approved')
   }
   #journal(run: StoredFlowExecution): LeadJournal {
@@ -195,16 +197,18 @@ export class LeadBudgets implements FlowLeadGuard {
       if (!await this.port.member(state.contract!.project)) throw new Error('lead-project-withdrawn')
       await this.#refresh(run, journal)
       // Read again after membership awaits: a latch may have landed meanwhile.
-      const current = journal.state, budget = leadBudgetProjection(current.budget!, this.port.now())
+      const current = journal.state, budget = current.budget!
       if (budget.stop || leadWorkerDispatchBlockedByOpenPr(current, run.id) || ['stopped', 'accepted', 'declined'].includes(current.phase) || current.recoveryBlocked) throw new Error('lead-budget-stopped')
       // A request from an issue or pull request dispatches nothing while its plan waits for the person — a renewal
       // offered after its consent ran out included, on a reopened journal too — nor once that consent has run out.
       if (leadRequestFenced(current, this.port.now())) throw new Error('lead-plan-not-approved')
       if (current.pr?.state === 'open' && (!current.consent || current.consent.expiresAt <= this.port.now() || current.phase !== 'running' || current.consent.renewalCardRevision !== undefined)) throw new Error('lead-repair-consent')
-      // A brand-new execution has no worker turn to meter. Once work exists,
-      // missing or stale attribution stops it rather than inferring zero.
+      // Only a spending limit needs the workers' cost. A brand-new execution has no worker turn to meter; once work
+      // exists, missing or stale attribution stops it rather than inferring zero. Without a limit the cost holds
+      // nothing: an overflow or an incomplete ledger is already a stop, and a start that is not settled is refused
+      // where the next one is admitted.
       const worked = this.port.runs().some(one => one.lead?.logicalGoalId === run.lead!.logicalGoalId && one.operations.some(op => op.kind === 'turn' && op.state === 'finished'))
-      if (worked && budget.spend !== 'known') {
+      if (worked && !leadNoSpendLimit(budget.caps.usdMicros) && leadBudgetWorkHeld(budget, this.port.now())) {
         await journal.updateBudget({ version: 1, type: 'stop', now: this.port.now(), reason: 'unknown-spend' })
         throw new Error('lead-budget-unknown')
       }
@@ -280,9 +284,10 @@ export class LeadBudgets implements FlowLeadGuard {
     await journal.updateBudget({ version: 1, type: 'observe', now, at: now, revision: budget.revision + 1,
       source: 'worker-samples', sourceIds: [source], goalId: budget.goalId!, executionIds: budget.executionIds,
       quality: complete ? 'known' : 'unknown', usdMicros: total === null ? null : Math.min(LEAD_LIMITS.maxUsdMicros, total) })
-    // Unknown spend stops work that can still spend. Once every run has ended, the Lead's own refusal to spend is enough.
+    // Under a limit, unknown spend stops work that can still spend. Once every run has ended, the Lead's own refusal to spend is enough.
     const live = runs.some(one => one.state === 'running' || one.state === 'stalled')
-    if (!complete && live && !journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now, reason: 'unknown-spend' })
+    const ledger = journal.state.budget!
+    if (!complete && live && !ledger.stop && !leadNoSpendLimit(ledger.caps.usdMicros)) await journal.updateBudget({ version: 1, type: 'stop', now, reason: 'unknown-spend' })
     return false
   }
   /** Usage monitoring belongs to the host and survives the child's exit. */
@@ -293,6 +298,7 @@ export class LeadBudgets implements FlowLeadGuard {
     this.#turns.set(seat.id, { ...previous, ...(change === 'started' ? { started: at } : { ended: at }) })
     const journal = this.#journals.get(run.lead.logicalGoalId)
     if (journal) void this.#refresh(run, journal).catch(async () => {
+      // #meter handles missing usage. Other failures, such as a ledger write failing, still stop the goal.
       if (!journal.state.budget!.stop) await journal.updateBudget({ version: 1, type: 'stop', now: at, reason: 'unknown-spend' })
     }).catch(() => {})
   }
@@ -305,10 +311,10 @@ export class LeadBudgets implements FlowLeadGuard {
     }
     try { await journal.updateBudget({ version: 1, type: 'round', now: this.port.now(), executionId: run.id, roundId }) }
     catch {
-      const view = leadBudgetProjection(journal.state.budget!, this.port.now())
+      const ledger = journal.state.budget!, now = this.port.now(), view = leadBudgetProjection(ledger, now)
       const reason = view.stop ? null : view.roundsAdmitted >= view.caps.rounds ? 'rounds'
         : view.leadUsdMicros + view.workerUsdMicros >= view.caps.usdMicros ? 'budget'
-        : view.spend !== 'known' ? 'unknown-spend' : null
+        : leadBudgetRoundHeld(ledger, now) ? 'unknown-spend' : null
       // An outstanding Messages reservation and a terminal execution refuse this
       // round without converting temporary headroom or closed work into a cap.
       if (reason) await journal.updateBudget({ version: 1, type: 'stop', now: this.port.now(), reason })
@@ -348,8 +354,7 @@ export class LeadBudgets implements FlowLeadGuard {
     })
     return task
   }
-  /** Workers that have gone quiet are metered by nothing else, and a reading past its freshness is not known spend:
-   * a goal still going would then never be offered its result, nor have it accepted. Read again before it ages out. */
+  /** Refresh quiet workers' usage for reporting and for decisions under an active spending limit. */
   #freshen(id: string, journal: LeadJournal): void {
     this.#freshening.get(id)?.(); this.#freshening.delete(id)
     const state = journal.state, budget = state.budget

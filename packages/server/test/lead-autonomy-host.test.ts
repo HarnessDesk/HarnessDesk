@@ -94,14 +94,17 @@ test('host wiring: the morning brief honours the mode the person set', async t =
     await r.setMode('brief', mode)
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     await r.host.leadPresence.updateBrief({ enabled: true, at: '00:00' })
-    t.mock.timers.setTime(Date.now() + 26 * 3_600_000)
+    // A brief shows only when it has something to say; a kept note is one, and nothing a push counts. The memory store
+    // dates it by the real clock, so the brief falls exactly a day later, with the note still inside its day.
+    await r.host.call('lead/memory/change', { action: 'add', text: 'Keep pull requests small.', kind: 'preference' })
+    t.mock.timers.setTime(Date.now() + 24 * 3_600_000)
     await r.host.leadTick()
     const made = (await r.host.leadPresence.read({ id: 'window:check', label: 'Desktop' })).digest?.kind === 'brief'
     t.mock.timers.reset()
     assert.equal(made, mode === 'act', `${mode}: the brief ${made ? 'was made' : 'stayed home'}`)
-    // An empty brief is shown on every device but pushes nothing: "Nothing new." on a lock screen is noise (#2147).
+    // A note alone is on every device's card but pushes nothing: "Nothing new." on a lock screen is noise (#2147).
     const sent = r.notifications.some(one => one.method === 'lead/presence/changed' && !!one.params.notice)
-    assert.equal(sent, false, `${mode}: an empty brief pushes nothing`)
+    assert.equal(sent, false, `${mode}: a brief with only a note pushes nothing`)
     assert.equal(r.observed().filter(wake => wake.observed === 'brief').length, mode === 'observe' ? 1 : 0, mode)
   }
 })

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { leadHandbackTerminal, leadBudgetProjection, type LeadJournal, type LeadPublicationSource } from '@harnessdesk/lead'
+import { leadHandbackTerminal, leadBudgetWorkHeld, type LeadJournal, type LeadPublicationSource } from '@harnessdesk/lead'
 import { LEAD_HANDBACK_DETAIL_CHARS, type LeadHandback, type TriggerFact } from '@harnessdesk/protocol'
 
 function repairDetail(fact: TriggerFact, event: string): string {
@@ -123,7 +123,7 @@ export class LeadHandbacks {
     await journal.renewPlan(this.port.now())
     if (!journal.state.consent || journal.state.consent.expiresAt <= this.port.now() || journal.state.consent.renewalCardRevision !== undefined ||
       journal.state.phase === 'awaiting-plan' || journal.state.recoveryBlocked || journal.state.budget?.stop ||
-      leadBudgetProjection(journal.state.budget!, this.port.now()).spend !== 'known' || await this.port.gate(op)) return
+      leadBudgetWorkHeld(journal.state.budget, this.port.now()) || await this.port.gate(op)) return
     if (op.stage === 'prepared') {
       if (await this.port.open(op) !== op.round) throw new Error('lead-handback-round-changed')
       await journal.handback({ ...op, stage: 'running' })

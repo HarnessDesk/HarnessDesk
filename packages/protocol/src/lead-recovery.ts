@@ -34,7 +34,7 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   'lead-request-invalid-response': 'The provider returned an unreadable response.',
   // Handed to the model service with no answer the desk could settle: the cost is unknown, so the whole amount held
   // for the request is counted, and the sentence says so, never leaving a try that cost the goal something unsaid.
-  'lead-request-uncertain': "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again.",
+  'lead-request-uncertain': "The request was interrupted before an answer came back. What it cost is unknown, so the desk records the full estimate. Try again.",
   'lead-request-unsent': "This computer did not send {label}'s last request, so nothing was spent. Sending a message tries again.",
   'lead-request-unsent-again': "This computer again did not send {label}'s request, so nothing was spent. This computer's log names the check that stopped it. Sending a message tries again.",
   'lead-request-held': "This computer held back {label}'s last request because part of the conversation looked like a password, key or token, so nothing was spent. Sending a message tries again.",
@@ -49,9 +49,9 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   'lead-request-rejected': "The model service refused {label}'s request, so nothing was spent. Try again, or send it in other words.",
   'lead-request-too-long': "The conversation is too long for the model, so nothing was spent. Summarise it from {label}'s menu, or start a new request.",
   // A server error can follow a request the model service ran, so its cost is never called nothing.
-  'lead-request-provider-error': "The model service had an error. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again.",
+  'lead-request-provider-error': "The model service had an error. What this try cost is unknown, so the desk records the full estimate. Try again.",
   'lead-request-unreachable': "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.",
-  'lead-request-timed-out': "The model service took too long to answer. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again.",
+  'lead-request-timed-out': "The model service took too long to answer. What this try cost is unknown, so the desk records the full estimate. Try again.",
 } as const
 export type LeadRequestFailureReason = keyof typeof LEAD_REQUEST_FAILURE_TEXT
 /**
@@ -67,7 +67,7 @@ export const LEAD_STOP_RECORD = {
   cancelled: 'This goal was stopped.',
   budget: 'Stopped at the spending limit.',
   rounds: 'Stopped at the round limit.',
-  'unknown-spend': 'Stopped, because the desk could not confirm what the workers spent.',
+  'unknown-spend': 'Stopped because the desk could not verify that the goal could continue.',
   'connection-lost': 'Stopped when the connection to the workers was lost.',
   recovery: 'Stopped, because the work could not be recovered.',
   error: 'Stopped by an error.',

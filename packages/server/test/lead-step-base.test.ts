@@ -31,7 +31,7 @@ const rig = () => {
     readIntents: () => [acceptance],
     previews: { bindLead(_params: unknown, value: unknown) { binding = value; return true } },
     budgets: { port: { member: async () => true, runs: () => [previous] }, prepared: () => false,
-      startBudget: () => ({ stop: null, spend: 'known', reservedUsdMicros: 0 }), prepare() { prepared++ } },
+      startBudget: () => ({ budget: { stop: null, spend: 'known', reservedUsdMicros: 0 }, budgetWorkHeld: false }), prepare() { prepared++ } },
   } as any)
   const params = { root: project.path, source: leadReviewedResultSource, token: 'preview-second', sentence: state.contract.goal,
     vars: {}, attended: true, seats: Object.fromEntries(assignments.map(one => [one.role, [one.seat]])) }

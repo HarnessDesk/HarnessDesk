@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { LEAD_LIMITS } from '@harnessdesk/protocol'
 import { initialLeadState, type LeadState } from '@harnessdesk/lead'
 import { decideLeadSecondLook, leadDoneStopId, leadSecondLookAuthorized, leadSecondLookKey, type LeadSecondLookInput } from '../src/lead/second-look.js'
 import { sourceDigest, type FlowLeadGuard, type StoredFlowExecution } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
 const input = (over: Partial<LeadSecondLookInput> = {}): LeadSecondLookInput => ({
-  now: 3_000, approved: true, runningWorker: false, seen: [],
+  now: 3_000, approved: true, budgetWorkHeld: false, runningWorker: false, seen: [],
   stop: { logicalGoalId: 'goal-1', runId: 'run-1', stopId: 'stop-1', kind: 'blocked', said: 'Blocked on #231', at: 1_000,
     blocker: { kind: 'pull-request', repository: 'acme/acme-web', number: 231 } },
   budget: { version: 1, revision: 1, caps: { usdMicros: 3_000_000, rounds: 3 }, leadUsdMicros: 100_000,
@@ -54,7 +55,7 @@ test('restart requires approved scope and known dollar and round allowance, incl
   for (const over of [{ roundsAdmitted: 3 }, { workerUsdMicros: 2_900_000 }, { reservedUsdMicros: 2_600_000 },
     { spend: 'unknown' as const }, { spend: 'stale' as const }, { spend: 'partial' as const }, { spend: 'ambiguous' as const },
     { stop: { reason: 'budget' as const, revision: 1 } }])
-    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, ...over } })), null)
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, ...over }, budgetWorkHeld: 'spend' in over })), null)
 })
 
 const done = (): LeadSecondLookInput => {
@@ -91,7 +92,7 @@ test('incomplete or temporally impossible edit and check records do not infer mi
 test('no second look can steer past an existing budget latch or an unknown allowance', () => {
   const base = done()
   assert.equal(decideLeadSecondLook({ ...base, budget: { ...base.budget, stop: { reason: 'rounds', revision: 1 } } }), null)
-  assert.equal(decideLeadSecondLook({ ...base, budget: { ...base.budget, spend: 'unknown' } }), null)
+  assert.equal(decideLeadSecondLook({ ...base, budgetWorkHeld: true, budget: { ...base.budget, spend: 'unknown' } }), null)
 })
 
 test('said and check names are bounded plain text, never executable instructions', () => {
@@ -209,4 +210,12 @@ test('a first-round worker blocker gets a second look with the real acceptance g
   assert.equal(s.rig.executions.stored(run.id)!.state, 'running')
   assert.equal(s.journal.state.secondLooks.length, 1)
   assert.equal((await s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop))).n, 2)
+})
+
+
+test('an uncapped second look can retry a cleared blocker despite stale worker usage', () => {
+  const base = input()
+  const candidate = { ...base, budget: { ...base.budget, caps: { ...base.budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros },
+    spend: 'stale' as const }, budgetWorkHeld: false }
+  assert.equal(decideLeadSecondLook(candidate)?.action, 'restart')
 })

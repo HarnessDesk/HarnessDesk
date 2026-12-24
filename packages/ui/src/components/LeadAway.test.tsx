@@ -45,7 +45,7 @@ it('shows the host digest at the top, names this window to the host, and replace
   const card = box.querySelector<HTMLElement>('[data-slot="lead-away"]')!
   expect(card).not.toBeNull()
   expect(card.querySelector('[data-digest-item="work-4"]')!.textContent).toContain('An approval waits for you')
-  expect(card.textContent).toContain('$1.20 spent while away')
+  expect(card.textContent).not.toMatch(/\$|spent while away/)
   const read = calls.find(call => call.method === 'lead/presence/read')!
   expect(read.params.device.id).toMatch(/^window:[0-9a-f]{24}$/)
   expect(read.params.active).toBe(true)
@@ -115,8 +115,8 @@ it('a stop says who made it: you, the Lead by name, or the host’s fact when no
 
 it('says that dismissing also clears the items the list had no room for, in the words every surface uses', () => {
   const digest = leadPresenceFixture(1_000_000_000_000).digest!
-  expect(leadDigestNote({ ...digest, more: 3 })).toMatch(/^3 more not shown; dismissing clears them too · \$/)
-  expect(leadDigestNote({ ...digest, more: 0 })).not.toMatch(/more/)
+  expect(leadDigestNote({ ...digest, more: 3 })).toMatch(/^3 more not shown; dismissing clears them too$/)
+  expect(leadDigestNote({ ...digest, more: 0 })).toBe('')
   expect(leadDigestMore(3)).toBe('3 more not shown; dismissing clears them too')
 })
 

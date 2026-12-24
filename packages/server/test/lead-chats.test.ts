@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget, summarizeLeadArguments, type LeadState, type LeadPermissionContext } from '@harnessdesk/lead'
-import { leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, leadMessageEnvelope, leadMessageKey, parseLeadAcceptanceContract, type UserContent, runtimeId, sessionId, type SessionSummary, type UsageReport } from '@harnessdesk/protocol'
 import { LEAD_CHAT_HELD, type LeadChatsPorts } from '../src/lead/chats.js'
 import { SessionIndex } from '../src/session-index.js'
 import { LeadPresenceStore } from '../src/lead/presence.js'
@@ -1227,4 +1227,18 @@ test('chat_start forwards a test commit with the brief', async t => {
   r.authorize('lead/chat/start', params)
   assert.equal((await r.service.start(params)).id, 'fixture:created')
   assert.equal(r.calls.find(one => one.method === 'start')?.params.commit, 'candidate')
+})
+
+
+test('uncapped chat start admits missing worker usage and a newly set limit refuses it', async t => {
+  const r = await rig(t)
+  const budget = reduceLeadBudget(r.state().budget, { version: 1, type: 'bind', now: 100, goalId: 'team', executionId: 'run' })
+  const params = { text: 'Do work' }
+  r.setState({ budget: { ...budget, caps: { ...budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros } } })
+  r.authorize('lead/chat/start', params)
+  assert.equal((await r.service.start(params)).id, 'fixture:created')
+  r.setState({ budget })
+  r.authorize('lead/chat/start', params)
+  await assert.rejects(r.service.start(params), /budget/i)
+  assert.equal(r.calls.filter(call => call.method === 'start').length, 1)
 })

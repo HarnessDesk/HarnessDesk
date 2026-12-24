@@ -25,12 +25,12 @@ export const exported = (name: string): any => {
   assert.equal(typeof value, 'function', `${name} must enforce the portable management guard`)
   return value
 }
-export const fixture = async (steps: FakeStep[] = [message()]) => {
+export const fixture = async (steps: FakeStep[] = [message()], caps = contract.caps) => {
   const records: lead.LeadJournalRecord[] = []
   const storage = { async read() { return structuredClone(records) }, async append(record: lead.LeadJournalRecord) { records.push(structuredClone(record)) } }
   const journal = await lead.createLeadJournal(storage)
   await journal.setPolicy(policy)
-  await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical-1', caps: contract.caps, freshnessMs: 1000 })
+  await journal.updateBudget({ version: 1, type: 'initialize', now: 100, logicalGoalId: 'logical-1', caps, freshnessMs: 1000 })
   const calls: any[] = [], scheduled: (() => void)[] = [], fake = fakeMessages(steps)
   let now = 100, seq = 0, ready = true, generation = 0, previewExpires = 200, resolvedStep = contract.steps[0]
   let snapshot: any = { teams: [], runs: [], boards: [], seats: [], approvals: [], reviews: [], waiting: [] }
@@ -70,7 +70,7 @@ export const fixture = async (steps: FakeStep[] = [message()]) => {
   return { journal, records, storage, calls, fake, options, emit, scheduled,
     setNow(value: number) { now = value }, setReady(value: boolean) { ready = value }, setPreviewExpires(value: number) { previewExpires = value },
     setStep(value: any) { resolvedStep = value }, setSnapshot(value: any) { snapshot = value }, setEvidence(value: any) { currentEvidence = value },
-    async approve() { await journal.offerCard({ version: 1, id: 'plan', revision: 1, type: 'plan', contractDigest: contract.digest, contract }); await journal.decideCard(click, 1000) },
+    async approve() { await journal.offerCard({ version: 1, id: 'plan', revision: 1, type: 'plan', contractDigest: contract.digest, contract: { ...contract, caps } }); await journal.decideCard(click, 1000) },
     async drain() { for (let i = 0; i < 40; i++) await Promise.resolve() },
     async tick() { for (const callback of scheduled.splice(0)) callback(); for (let i = 0; i < 100; i++) await Promise.resolve() } }
 }

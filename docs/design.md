@@ -2683,7 +2683,7 @@ rest; Ready and No folder open stay in the status popover. The chosen name
 occupies the title slot and composer placeholder.
 In a Lead turn, the face's vertical centre meets the centre of the first block's first line box, including paragraphs, bold labels, lists, headings and cards; the working row keeps that same alignment.
 The tools slot holds the rail toggle (`PageRailToggle`) and the settings glyph opening Settings › Lead;
-the rail is LeadDetails, and the allowance lives on its Spend card, not under the composer.
+the rail is LeadDetails, and its Limits section shows rounds and any spending limit.
 Active goals outside terminal predecessor waits use ComposerTrack name="send":
 Stop occupies the session's composer corner, with Send inboard when a message is typed.
 
@@ -2692,7 +2692,7 @@ Timeline diagram with one node per step, responsible role words, decorative
 connectors and a final Approve to start node. Acceptance checks, allowance/folder
 meta and the separate-approval fine print follow the diagram. Long labels wrap;
 accessible reading order includes each step once. Its result
-uses compact qualified statuses, reason prose and separately attributed spend.
+uses compact qualified statuses and reason prose.
 No internal ids or revision facts render. Decisions use the canonical docked
 ApprovalDialog and its keyboard policy, pending states, proceed actions and
 focusable surface. The thread retains a one-word decided state. Window revision
@@ -2701,9 +2701,9 @@ Automatic plan arrivals never move composer focus; explicit navigation focuses
 the dock. A visible decision has no duplicate plan banner. When its plan is absent,
 the dock states that a decision is needed without offering an action.
 
-Recurring plans add a neutral Repeats chip, a How it repeats block and a per-run allowance. Runs on recurring plans/results opens the existing Settings › Lead list. A task's Runs view composes Row, Rows, Text and Button for its next slot, bounded history and Pause, Resume, Stop and Run once now controls; an Approved once chip distinguishes saved approval from a legacy scheduled request. History reasons wrap and unknown spend is omitted.
+Recurring plans add a neutral Repeats chip, a How it repeats block and a per-run allowance. Runs on recurring plans/results opens the existing Settings › Lead list. A task's Runs view composes Row, Rows, Text and Button for its next slot, bounded history and Pause, Resume, Stop and Run once now controls; an Approved once chip distinguishes saved approval from a legacy scheduled request. History rows show the run time and rounds, and reasons wrap.
 
-Second look is informational LeadContract prose with three host-supplied facts, Said, Found and Did. At 80% is another informational entry, using the warning Text tone for the known dollar total and cap. Neither enters the approval dock. Raise limit… uses the canonical Dialog with Row/Input fields and a direct Apply action. It changes caps under the person's authority without an approval card, and explains that a stopped goal stays stopped. Preview scenes repeating-plan, settings-runs, second-look and allowance-warning cover both themes.
+Second look is informational LeadContract prose with three host-supplied facts, Said, Found and Did. At 80% is another informational entry, showing the threshold for a goal with a spending limit. Neither enters the approval dock. Raise limit… uses the canonical Dialog with Row/Input fields and a direct Apply action. It changes caps under the person's authority without an approval card, and explains that a stopped goal stays stopped. Preview scenes repeating-plan, settings-runs, second-look and allowance-warning cover both themes.
 Refusal, Resume and renewal banners share ComposerNoticeStack with the decision
 controls, using the session's gap above the composer. Renewal's banner states
 only the earlier expiry time, once. An idle dock has

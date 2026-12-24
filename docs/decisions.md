@@ -10802,3 +10802,24 @@ already share.
   Rejected: the service keeping a request until the desk comes back (the desk
   gives no preview while it is off, so the person would agree to nothing they
   could read, and a start hours later is unattended in all but name).
+
+
+## The Lead shows limits and leaves costs to Usage — 2026-12-23
+
+A person deciding whether to approve a plan or accept a result needs the work
+and its evidence. An amount beside each reply or result reads as a bill for
+that reply, and the person has no decision to make about it there. Dashboard
+and Usage are where the desk reports cost.
+
+- **The person sets a spending limit.** It starts Off. A set limit earns an
+  allowance in the plan and Limits rail, a notice at 80%, and a stop at the
+  limit. An unreadable worker cost holds work when the desk needs it to
+  enforce that limit.
+- **Work with the limit Off can continue when a worker's cost is unreadable.**
+  The desk still records the costs it can verify. Reviews, checks and the
+  person's decision still govern acceptance and publication. The round
+  allowance, deadline, project withdrawal and the person's Stop still apply.
+- **Unresolved effects still hold work.** An incomplete record, an overflowing
+  ledger or a Lead request with an uncertain outcome still holds or stops the
+  goal. A start that may already have created a run blocks the next start
+  until the desk can reconcile it. Sending another could create duplicate work.

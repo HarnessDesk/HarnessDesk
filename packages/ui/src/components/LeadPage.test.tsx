@@ -143,12 +143,12 @@ it.each([
 it.each([
   ['lead-request-rejected', "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words."],
   ['lead-request-too-long', "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request."],
-  ['lead-request-provider-error', "The model service had an error. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+  ['lead-request-provider-error', "The model service had an error. What this try cost is unknown, so the desk records the full estimate. Try again."],
   ['lead-request-key-locked', "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again."],
   ['lead-request-unreachable', "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again."],
-  ['lead-request-timed-out', "The model service took too long to answer. What this try cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+  ['lead-request-timed-out', "The model service took too long to answer. What this try cost is unknown, so the desk records the full estimate. Try again."],
   ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.'],
-  ['lead-request-uncertain', "The request was interrupted before an answer came back. What it cost is unknown, so its full estimate counts toward the spending limit. Try again."],
+  ['lead-request-uncertain', "The request was interrupted before an answer came back. What it cost is unknown, so the desk records the full estimate. Try again."],
 ] as const)('says %s in its own sentence beside Resume', async (waitReason, words) => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: 'resume', waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
   expect(box.textContent).toContain(words)
@@ -161,6 +161,15 @@ it('says how long the model service asked to wait, in the host\'s own sentence',
   const { box } = await mount({ ...base, wayOut: 'resume', waitReason: 'lead-request-rate-limited', failure, thread: { ...base.thread, state: 'waiting-for-user' } })
   expect(box.textContent).toContain('The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.')
   expect(box.textContent).not.toContain('Try again in a few minutes')
+})
+it('gives the workers\' cost as what it waits on only when the goal has a spending limit', async () => {
+  const base = leadProjection(), waiting = (usdMicros: number): LeadWindowProjection => ({ ...base, wayOut: 'resume', waitReason: 'lead-budget-unknown',
+    thread: { ...base.thread!, state: 'waiting-for-user', budget: { ...leadBudget, caps: { ...leadBudget.caps, usdMicros } } } })
+  const { box, update } = await mount(waiting(5_000_000))
+  expect(box.textContent).toContain("HarnessDesk can't confirm what the workers have spent, so Dex won't make another request. Sending a message tries again.")
+  await update(waiting(LEAD_LIMITS.maxUsdMicros))
+  expect(box.textContent).toContain('HarnessDesk needs to verify this goal before Dex can continue. Sending a message tries again.')
+  expect(box.textContent).not.toContain('spent')
 })
 it('says a stored key this computer cannot read is not Configured, and offers to enter it again', async () => {
   const base = leadProjection()
@@ -195,7 +204,7 @@ it('offers the rail toggle only where a shell draws the rail', async () => {
 it('shows initial allowances in the rail, not the composer, and disables Send during requestInFlight', async () => {
   const { box, update } = await mount()
   const rail = box.querySelector('[data-testid="lead-rail"]')!
-  expect(rail.querySelector('[aria-label="Spend"]')?.textContent).toContain('$5'); expect(rail.textContent).toContain('4 rounds')
+  expect(rail.querySelector('[aria-label="Limits"]')?.textContent).toContain('$5'); expect(rail.textContent).toContain('4 rounds')
   expect(box.querySelector('form[aria-label="Lead composer"]')?.textContent).not.toContain('$5')
   await input(box.querySelector('textarea')!, 'Inspect the empty state')
   expect(button('Send').disabled).toBe(false)
@@ -627,8 +636,12 @@ it('says the goal was stopped when nothing else in the thread does', async () =>
 
 it('names why a goal stopped when the stop was not the person\'s', async () => {
   const base = leadProjection(), stopped = { ...base.thread, state: 'stopped' as const, messages: [goalMessage], contract: leadPlan.contract }
-  const { box, update } = await mount({ ...base, thread: { ...stopped, budget: { ...leadBudget, stop: { reason: 'unknown-spend', revision: leadBudget.revision } } } })
+  const unread = (usdMicros: number) => ({ ...stopped, budget: { ...leadBudget, caps: { ...leadBudget.caps, usdMicros }, stop: { reason: 'unknown-spend' as const, revision: leadBudget.revision } } })
+  // Only a spending limit makes the workers' cost the reason.
+  const { box, update } = await mount({ ...base, thread: unread(5_000_000) })
   expect(liveLine(box)?.textContent).toBe("This goal was stopped because HarnessDesk couldn't confirm what the workers spent.")
+  await update({ thread: unread(LEAD_LIMITS.maxUsdMicros) })
+  expect(liveLine(box)?.textContent).toBe('This goal was stopped because HarnessDesk could not verify that it could continue.')
   await update({ thread: { ...stopped, budget: { ...leadBudget, stop: { reason: 'rounds', revision: leadBudget.revision } } } })
   expect(liveLine(box)?.textContent).toBe('This goal was stopped at its round allowance.')
 })
@@ -701,12 +714,13 @@ it.each(['accepted', 'declined'] as const)('keeps informational history read-onl
   const look = { version: 1 as const, id: 'look-old', revision: 1, type: 'second-look' as const, contractDigest: null,
     logicalGoalId: 'goal-old', runId: 'run-old', stopKey: 'stop-old', said: 'Blocked on #231', found: '#231 merged', did: 'Restarted' }
   const { box, update } = await mount({ ...base, thread: { ...base.thread, state: outcome, budget: { ...leadBudget, logicalGoalId: 'goal-old' }, cards: [warning, look] } })
-  expect(box.textContent).toContain('At 80%')
+  expect(box.textContent).toContain('At 80% of the spending limit')
   expect(box.textContent).not.toContain('Raise limit…')
   await update({ thread: { ...base.thread, state: 'running', budget: { ...leadBudget, logicalGoalId: 'goal-new', caps: { usdMicros: 15000000, rounds: 4 } },
     cards: [], decisions: [{ card: warning, position: 1 }, { card: look, position: 2 }] } })
   expect(box.textContent).toContain('Second look')
-  expect(box.textContent).toContain('$4.00 of $5.00')
+  expect(box.textContent).toContain('At $5.00 the goal stops')
+  expect(box.textContent).not.toContain('$4.00')
   expect(box.textContent).not.toContain('Raise limit…')
 })
 
@@ -1170,13 +1184,15 @@ it('names the step the host publishes on the live line, not only Thinking, and n
 })
 it('puts the wake ledger at the end of the thread, after the latest reply, never above the conversation (#2149)', async () => {
   const { box, update, store, request } = await mount()
-  const wakes = [{ id: 'silent-1', at: Date.now() - 60_000, source: 'desk-change' as const, decision: 'silent' as const, modelTurn: false, usdMicros: null }]
+  const wakes = [{ id: 'spoke-1', at: Date.now() - 60_000, source: 'desk-change' as const, decision: 'spoke' as const, modelTurn: true, usdMicros: 120_000 }]
   request.mockImplementation(async method => (method === 'lead/wakes/read' ? { revision: Number.MAX_SAFE_INTEGER, wakes } : store.lead.state) as never)
   await update({ thread: { ...store.lead.state.thread!, messages: [{ version: 1, id: 'message-1', revision: 1, role: 'assistant', text: 'The latest reply' }] } })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   const ledger = box.querySelector('section[aria-label="Wake ledger"]')!
   const reply = [...box.querySelectorAll('[aria-label="Dex thread"] *')].find(node => node.textContent === 'The latest reply')!
   expect(ledger).not.toBeNull()
+  expect(ledger.textContent).not.toContain('$0.12')
+  expect(ledger.querySelector('[title]')?.getAttribute('title')).not.toContain('$0.12')
   expect(reply.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 it('#2168: "What happened?" is one click in the top bar, never at the foot of the rail a narrow window draws over the thread', async () => {

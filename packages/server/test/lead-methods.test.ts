@@ -957,6 +957,30 @@ test('multi-run result retry finishes a matching partial save with the same Lead
   assert.deepEqual(Object.values(g.intents).map(i => i.state), ['done', 'done'])
   assert.equal(g.answers(), 2); assert.ok(g.journal.state.decidedCards.includes('result:1'))
 })
+for (const usdMicros of [LEAD_LIMITS.maxUsdMicros, contract.caps.usdMicros]) test(`person accepts unreadable worker spend only without a limit (${usdMicros})`, async t => {
+  const g = await gateRig()
+  t.after(() => g.controls.close())
+  if (usdMicros !== contract.caps.usdMicros) {
+    const raise = await g.journal.changeBudgetCaps({ ...contract.caps, usdMicros }, { id: 'off', revision: 1 }, 100)
+    await g.journal.decideCard({ version: 1, cardId: raise!.id, cardType: 'budget-change', expectedRevision: raise!.revision, contractDigest: raise!.contractDigest, choice: 'approve' })
+  }
+  await g.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'team-1', executionId: 'run-1' })
+  const card = { ...g.card, budget: leadBudgetProjection(g.journal.state.budget!, 100) }
+  assert.equal(card.budget.spend, 'unknown')
+  await g.journal.offerCard(card)
+  const accept = () => g.journal.decideCard(g.click, null, undefined, () => g.answerLeadResult(g.options, card, g.click, g.c))
+  if (usdMicros !== LEAD_LIMITS.maxUsdMicros) {
+    await assert.rejects(accept(), code('lead-gate-changed'))
+    assert.equal(g.answers(), 0)
+    return
+  }
+  await g.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 2, source: 'worker-samples',
+    sourceIds: ['synthetic'], goalId: 'team-1', executionIds: ['run-1'], quality: 'partial', usdMicros: 10 })
+  await accept()
+  assert.equal(g.answers(), 1)
+  assert.equal(g.journal.state.phase, 'accepted')
+})
+
 test('a partial gate with the opposite outcome refuses retry', async () => {
   const g = await gateRig(true)
   g.intents['team-1']!.state = 'done'; g.intents['team-1']!.outcome = 'declined'

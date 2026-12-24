@@ -8,7 +8,7 @@ import { compareLeadPolicyAuthority, sameLeadPolicyValues, decideLeadPermission,
 import { prepareLeadJournalData, mergeLeadJournalSecurity, type LeadJournalSecurity } from './journal-security.js'
 import type { LeadPersistencePort } from './ports.js'
 import { isLeadPlanRenewal, hasUncertainLeadChatEffect, isLeadCancellation, canReportLeadChatEffect, leadDecisionRevisionMatches, reduceLeadRecord, replayLeadJournal, fenceLeadWorkerDispatch, hasPendingLeadPlan, leadRequestFenced, leadWorkerDispatchBlockedByOpenPr, assertPlanApprovable, leadGoalSpendCap, type LeadState } from './state.js'
-import { leadBudgetProjection, type LeadBudgetLedger } from './budget.js'
+import { leadBudgetWorkHeld, leadBudgetProjection, type LeadBudgetLedger } from './budget.js'
 import { parseLeadMemoryCore, type LeadMemoryCore } from './memory.js'
 import { leadChatNamings, leadChatHandleOf, leadChatHandleText, leadChatBaseValid, leadChatIdShaped, LEAD_CHAT_HANDLES, type LeadChatNaming } from './chat-handles.js'
 
@@ -1001,18 +1001,18 @@ export class LeadJournal {
         policyRevision: this.#state.policy?.revision ?? null, projectPolicyRevision: capturedContext?.projectPolicy?.revision ?? null, contractRevision: this.#state.contract?.revision ?? null })
       const approved = this.#state.contract && this.#state.consent ? { contract: this.#state.contract, consent: this.#state.consent,
         runIds: this.#state.runs.map(run => run.runId), teamIds: this.#state.teams } : null
-      let budget: LeadBudgetState | null = null
+      let budget: LeadBudgetState | null = null, budgetWorkHeld = true
       try { if (this.#state.budget && capturedContext) {
         budget = leadBudgetProjection(this.#state.budget, capturedContext.now)
         const unbound = this.#state.runs.some(run => !this.#state.budget!.executionIds.includes(run.runId)) ||
           this.#state.steps.some(step => ['admitted', 'uncertain'].includes(step.state) && !this.#state.runs.some(run =>
             run.correlationId === step.attemptId && this.#state.budget!.executionIds.includes(run.runId)))
-        if (unbound) budget = { ...budget, spend: 'unknown' }
+        budgetWorkHeld = unbound || leadBudgetWorkHeld(this.#state.budget, capturedContext.now)
       } } catch { /* Invalid time cannot manufacture headroom. */ }
       // No context, no clock: NaN fails every expiry comparison closed.
       const now = capturedContext === null ? Number.NaN : this.#state.budget ? Math.max(capturedContext.now, this.#state.budget.now) : capturedContext.now
       let decision = capturedContext === null ? refusal('invalid-input', 'Invalid permission context')
-        : decideLeadPermission(request, { ...capturedContext, budget, now,
+        : decideLeadPermission(request, { ...capturedContext, budget, budgetWorkHeld, now,
           desk: this.#state.policy ?? capturedContext.desk, approved })
       const step = this.#state.steps.find(step => step.id === stepId)
       const cancellation = isLeadCancellation(method, action)
