@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { after, test } from 'node:test'
 
 import { ArtifactStore, JobBoard, PluginStore, PluginWorkHost, setPluginStore } from '@harnessdesk/cordis-host'
@@ -62,7 +63,17 @@ export const plugin = { name: 'keeper', inject: ['tools', 'fs'], apply(ctx) {
 
 interface Setup {
   readonly plugins?: Readonly<Record<string, { readonly permissions?: Record<string, unknown>; readonly proposedApi?: readonly string[] }>>
+  /** How long the installer may take, with a clean-up that takes longer. */
+  readonly slowCleanUp?: number
 }
+
+/** The installer's process, and no plugin's, with a clean-up that never ends. */
+const SLOW_CLEAN_UP = `import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+const rm = fs.rm
+fs.rm = (path, ...rest) => /\\.(previous|removed)-/.test(String(path)) ? new Promise(() => { setInterval(() => {}, 1000) }) : rm(path, ...rest)
+syncBuiltinESMExports()
+`
 
 const setup = async (t: { after(fn: () => unknown): void }, spec: Setup = {}) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-plugin-store-host-')))
@@ -83,7 +94,12 @@ const setup = async (t: { after(fn: () => unknown): void }, spec: Setup = {}) =>
   const board = new JobBoard({ directory: join(base, 'state', 'jobs') })
   const artifacts = new ArtifactStore({ directory: join(base, 'state', 'artifacts') })
   await board.load()
-  const host = hosts.make('plugin store', { env: { HARNESSDESK_PLUGINS: plugins }, confine: true, proposedApiAllowed: () => true })
+  const slow = join(base, 'slow.mjs')
+  if (spec.slowCleanUp) await writeFile(slow, SLOW_CLEAN_UP)
+  const host = hosts.make('plugin store', {
+    env: { HARNESSDESK_PLUGINS: plugins, ...(spec.slowCleanUp ? { NODE_OPTIONS: `--import=${pathToFileURL(slow).href}` } : {}) },
+    ...(spec.slowCleanUp ? { invokeTimeoutMs: spec.slowCleanUp } : {}), confine: true, proposedApiAllowed: () => true,
+  })
   const work = new PluginWorkHost({ board, store: artifacts, describeKind: (id, kind) => host.definesJob(id, kind) ? { title: kind } : null })
   host.setPluginWork(work)
   board.setRunner((run) => host.runJob({
@@ -264,6 +280,27 @@ test('an uninstall is done once the plugin is out of its place, though some of i
     await chmod(kept, 0o755).catch(() => undefined)
     for (const left of await readdir(staging)) await chmod(join(staging, left, 'fixed'), 0o755)
   }
+  assert.equal(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
+  assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
+})
+
+test('an install or uninstall is what is on disk, though the clean-up after it never answers', async (t) => {
+  const { base, projects, host, stored, call } = await setup(t, { slowCleanUp: 5000 })
+  const source = join(base, 'again'), manifest = join(source, 'harnessdesk.plugin.json')
+  await cp(join(base, 'plugins', 'keeper'), source, { recursive: true })
+  const install = async (version: string) => {
+    await writeFile(manifest, JSON.stringify({ ...JSON.parse(await readFile(manifest, 'utf8')) as object, version }))
+    const shown = await host.inspectPlugin(source)
+    await host.installPlugin(source, shown.manifestDigest, { review: shown.review })
+    return host.plugins().find((plugin) => plugin.identity.id === 'keeper')
+  }
+  // The second has no copy kept before it to clean up; the third has.
+  for (const version of ['1.1.0', '1.2.0', '1.3.0']) {
+    const now = await install(version)
+    assert.deepEqual([now?.identity.version, now?.state.type], [version, 'active'])
+  }
+  await call('keeper', 'set', { key: 'state', value: 1 })
+  assert.deepEqual(await host.uninstallPlugin('keeper'), {})
   assert.equal(host.plugins().some((plugin) => plugin.identity.id === 'keeper'), false)
   assert.equal(await stored.get('keeper', projects[0], 'state'), undefined)
 })

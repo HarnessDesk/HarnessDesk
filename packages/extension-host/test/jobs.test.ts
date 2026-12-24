@@ -718,6 +718,38 @@ test('a file a job was still putting as it answered is on its record when it end
   assert.equal(done.artifacts.length, 1)
 })
 
+test('a file a job was still putting as it failed is on its record when it ends', async (t) => {
+  const source = `export const plugin = { name: 'clips', apply(ctx) {
+    ctx.jobs.define('hasty', { title: 'Fail first', run: async (_input, job) => { void job.artifacts.put({ name: 'one.txt', bytes: new TextEncoder().encode('one') }); throw new Error('no good') } })
+  } }`
+  const { host, board, artifacts, project, work } = await setup(t, undefined, { source, commitOf: () => new Promise((resolve) => setTimeout(resolve, 300, undefined)) })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const job = await work.startJob(plugin, { kind: 'hasty', startedBy: 'person', scope: { workspaceRoot: project } })
+  const done = await board.settled(job.id)
+  assert.match(done.error ?? '', /no good/)
+  assert.deepEqual(done.artifacts, artifacts.list({ plugin: 'clips' }).map((facts) => facts.reference))
+  assert.equal(done.artifacts.length, 1)
+})
+
+test('a file that is never done being put holds its job, and Stop frees the place it took', async (t) => {
+  const source = `export const plugin = { name: 'clips', apply(ctx) {
+    ctx.jobs.define('hasty', { title: 'Answer first', run: async (_input, job) => { void job.artifacts.put({ name: 'one.txt', bytes: new TextEncoder().encode('one') }); return 'done' } })
+    ctx.jobs.define('note', { title: 'Note something', run: async () => 'noted' })
+  } }`
+  let asked = false
+  const { host, board, project, work } = await setup(t, undefined, { source, concurrency: 1, commitOf: () => { asked = true; return new Promise(() => {}) } })
+  const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }
+  const start = (kind: string) => work.startJob(plugin, { kind, startedBy: 'person', scope: { workspaceRoot: project } })
+  const first = await start('hasty'), next = await start('note')
+  await until(() => asked)
+  // Long enough for its answer: what it still puts is what it waits for.
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(board.get(first.id)?.state, 'running')
+  await work.stopJob(plugin, first.id)
+  await until(() => board.get(next.id)?.state === 'succeeded', 5000)
+  assert.equal(board.get(first.id)?.state, 'cancelled')
+})
+
 test('nothing a job asks for along with its answer, or ever after, is the job’s, or starts a program', { skip: process.platform === 'win32', timeout: 60_000 }, async (t) => {
   const { host, board, project, work } = await setup(t, undefined, { source: AFTER_ITS_ANSWER })
   const plugin = { id: 'clips', permissions: host.plugins().find((one) => one.identity.id === 'clips')!.permissions }

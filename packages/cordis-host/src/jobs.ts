@@ -385,7 +385,8 @@ export class PluginWorkHost implements PluginWork {
     const real = await realpath(target).catch(() => {
       throw new Error(`No file at ${path}.`)
     })
-    const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+    // Without waiting: a pipe opened to be read holds the open until something writes to it.
+    const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch((error: NodeJS.ErrnoException) => {
       throw error.code === 'ELOOP' || error.code === 'EMLINK' ? changedUnderfoot(path) : new Error(`No file at ${path}.`)
     })
     try {

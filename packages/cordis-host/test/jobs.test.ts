@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -623,6 +624,16 @@ test('a plugin puts files from its job’s folder or, with workspace.read, from 
   release()
   await board.settled(job.id)
   await assert.rejects(work.putArtifact(blind, { name: 'late.txt', bytes: Buffer.from('late'), job: job.id }), /has ended/)
+})
+
+test('a pipe is no file to put, and is refused without waiting for something to write to it', { skip: process.platform === 'win32', timeout: 10_000 }, async (t) => {
+  const { work, project } = await workHost(t)
+  const pipe = join(project, 'pipe')
+  execFileSync('mkfifo', [pipe])
+  // Were it waited for, this would let the open go and the file end.
+  later(t)(async () => { execFileSync(process.execPath, ['-e', 'const fs = require("fs"); try { fs.closeSync(fs.openSync(process.argv[1], fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)) } catch {}', pipe]) })
+  const put = work.putArtifact(reader, { name: 'x', path: pipe }, project, project)
+  await assert.rejects(Promise.race([put, new Promise((_resolve, reject) => setTimeout(reject, 3000, new Error('still waiting')).unref())]), /is not a file/)
 })
 
 test('a file swapped for a link while it is being put is not what gets kept', async (t) => {

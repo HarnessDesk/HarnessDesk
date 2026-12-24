@@ -729,6 +729,10 @@ test('an install is held to the code its review was of, and to the installed cop
     const shown = await d.host.inspectPlugin(from)
     await writeFile(path, `${code}\n// other\n`)
     await assert.rejects(d.host.installPlugin(from, shown.manifestDigest, { review: shown.review }), /The package of word-count changed after it was shown to you, so nothing was installed/)
+    // Nor is the digest of another review the one of this one.
+    const other = await d.host.inspectPlugin(from)
+    assert.notEqual(other.packageDigest, shown.packageDigest)
+    await assert.rejects(d.host.installPlugin(from, shown.manifestDigest, { review: shown.review, packageDigest: other.packageDigest! }), /The package of word-count changed after it was shown to you, so nothing was installed/)
     await d.install(from)
     await writeFile(path, code)
     const update = await d.host.inspectPlugin(from)
@@ -750,6 +754,25 @@ test('a yes to call a plugin is for a copy whose own record says it came from th
     const note = join(d.store, 'word-count', '.harnessdesk-source.json')
     await writeFile(note, JSON.stringify({ ...JSON.parse(await readFile(note, 'utf8')) as object, path: join(d.dir, 'elsewhere'), real: join(d.dir, 'elsewhere') }))
     assert.match(refusal(await d.use('count_words', { path: 'notes.txt' })), /Word count is not the plugin Release was allowed to call, or comes from another place than it did then/)
+    await d.install(join(d.dir, 'release'))
+    assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
+  } finally { await d.cleanup() }
+})
+
+test('a yes to call a plugin is one for the copy of the caller it was given to', async () => {
+  const d = await desk('record of a caller')
+  try {
+    await d.both()
+    // What an install leaves that ended before its copy: the yes is for the copy that never came.
+    const note = join(d.store, 'release', '.harnessdesk-source.json')
+    await writeFile(note, JSON.stringify({ ...JSON.parse(await readFile(note, 'utf8')) as object, path: join(d.dir, 'elsewhere'), real: join(d.dir, 'elsewhere') }))
+    assert.equal(refusal(await d.use('count_words', { path: 'notes.txt' })), 'Refused: nobody has allowed Release to call Word count yet. Install Release again to allow it.')
+    // The other plugin's review promises no call that it could not give.
+    const called = join(d.dir, 'word-count')
+    const shown = await d.host.inspectPlugin(called)
+    assert.deepEqual([...shown.permissions, ...(shown.update?.changes ?? []).map((change) => change.line)].filter((line) => line.startsWith('Let Release')), [])
+    await d.install(called)
+    assert.match(refusal(await d.use('count_words', { path: 'notes.txt' })), /Install Release again to allow it/)
     await d.install(join(d.dir, 'release'))
     assert.equal(json(await d.use('count_words', { path: 'notes.txt' }))['words'], 3)
   } finally { await d.cleanup() }

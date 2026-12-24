@@ -1438,7 +1438,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | `job.signal` | Aborts when someone presses Stop or the desk shuts down; your own waits should listen for it. A program the job runs through `ctx.shell` or `ctx.programs`, with everything it started, and a request still under way end then, and also when `run` returns, so wait for what you still need. After either, a program you ask for is not started: it answers `exitCode: -1` |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
 | `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
-| `job.artifacts.put(spec)` | Keeps a file this job made (below) |
+| `job.artifacts.put(spec)` | Keeps a file this job made (below). In an installed plugin, a job with a file still being put when `run` ends reads as running until it is kept |
 
 A job runs where your tool calls run — in its own process for an installed
 plugin — under your manifest's grants, as whoever started it. It outlives the

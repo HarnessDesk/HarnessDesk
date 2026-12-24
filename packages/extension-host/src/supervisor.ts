@@ -775,10 +775,13 @@ export class PluginHostProcess {
     signal.addEventListener('abort', cancel, { once: true })
     try {
       const { value } = await pending
-      // What was being put as it answered is the job's, and on its record before it reads as ended. No more can come.
-      await Promise.allSettled(puts)
       return value
     } finally {
+      // What was being put as it answered, failed or crashed is the job's, and on its record before it reads as ended.
+      // No more can come. A Stop does not wait for it: a file that never arrives would keep the job's place for good.
+      if (puts.size > 0 && !signal.aborted) {
+        await Promise.race([Promise.allSettled(puts), new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))])
+      }
       if (agent) this.#agentCalls -= 1
       if (overdue) clearTimeout(overdue)
       signal.removeEventListener('abort', cancel)
@@ -4069,17 +4072,32 @@ export class SupervisedExtensionHost {
     const entry = await this.#consent.entry(id).catch(() => undefined)
     const member = this.#members.get(id)
     if (!member || !entry || member.manifest !== entry.manifest) return undefined
-    const noted = member.identity ? await placeOf(member.identity.source, member.directory) : undefined
+    const noted = await this.#notedPlace(id)
     // Installed before the record kept sources: the installer's own note, for a copy nothing has replaced since.
     const source = entry.source ?? noted
     if (source === undefined) return undefined
     return { source: noted === undefined || noted === source ? source : JSON.stringify([source, noted]), manifest: entry.manifest }
   }
 
-  /** What the person agreed to about the plugin `id` may call, by its record. */
+  /** Where the copy of `id` that is here came from, by its own record. */
+  async #notedPlace(id: string): Promise<string | undefined> {
+    const member = this.#members.get(id)
+    return member?.identity ? placeOf(member.identity.source, member.directory) : undefined
+  }
+
+  /**
+   * Whether the last yes to `id` was for a copy from another place than the
+   * one that is here, as an install that was cut short leaves it.
+   */
+  async #yesIsAnothers(id: string): Promise<boolean> {
+    const source = (await this.#consent.entry(id).catch(() => undefined))?.source, noted = await this.#notedPlace(id)
+    return source !== undefined && noted !== undefined && noted !== source
+  }
+
+  /** What the person agreed to about the plugin `caller` may call, by the record of the copy that is here. */
   async #agreedCall(caller: string, called: string): Promise<AgreedCall | undefined> {
     const calls = (await this.#consent.entry(caller).catch(() => undefined))?.calls
-    return calls && Object.hasOwn(calls, called) ? calls[called] : undefined
+    return calls && Object.hasOwn(calls, called) && !await this.#yesIsAnothers(caller) ? calls[called] : undefined
   }
 
   /** Why `caller` may not call the copy of `called` that is here now; null when a yes covers it. */
@@ -4222,7 +4240,8 @@ export class SupervisedExtensionHost {
     const place = await placeOf(inspected.source)
     const callers = new Map<string, PluginCopy>()
     for (const member of [...this.#members.values()]) {
-      if (this.#toolsOf(inspected, member).length === 0) continue
+      // One whose yes is for another copy of it takes a new yes of its own first.
+      if (this.#toolsOf(inspected, member).length === 0 || await this.#yesIsAnothers(member.id)) continue
       const copy = await this.#copyOf(member.id)
       const agreed = await this.#agreedCall(member.id, inspected.id)
       if (copy && (!agreed || agreed.source === place)) callers.set(member.id, copy)
@@ -4817,7 +4836,8 @@ export class SupervisedExtensionHost {
     if (isGitSpecifier(resolved.specifier) && gitCommit === undefined) {
       throw new Error('Read this git source again before installing so the reviewed commit can be used.')
     }
-    const shown = options.packageDigest ?? (options.review === undefined ? undefined : this.#reviews.get(options.review)?.digest)
+    const reviewed = options.review === undefined ? undefined : this.#reviews.get(options.review)?.digest
+    const shown = reviewed ?? options.packageDigest
     const changed = (what: string, id: string): Error => new Error(
       `The ${what} of ${id} changed after it was shown to you, so nothing was installed. Read it again before installing.`,
     )
@@ -4826,7 +4846,7 @@ export class SupervisedExtensionHost {
     }
     const inspected = await this.#inspectResolved(resolved, gitCommit)
     if (inspected.manifestDigest !== manifestDigest) throw changed('manifest', inspected.id)
-    if (shown !== undefined && inspected.packageDigest !== shown) throw changed('package', inspected.id)
+    if ([reviewed, options.packageDigest].some((digest) => digest !== undefined && digest !== inspected.packageDigest)) throw changed('package', inspected.id)
     // Asked again here, not only when it was shown: the computer, or the project's file, may have changed since.
     const refused = await this.#installRefusal(inspected, options.projectPlugin)
     if (refused) throw new Error(refused)
@@ -4845,7 +4865,7 @@ export class SupervisedExtensionHost {
     inspected: InspectedPlugin, specifier: string,
     held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string }, review: string | undefined,
   ): Promise<string> {
-    const { id, name, manifestDigest } = inspected
+    const { id, name, manifestDigest: shownManifest } = inspected
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
     // In this plugin's turn, and before anything stops: a plugin replaced while this one waited counts as changed.
@@ -4857,35 +4877,41 @@ export class SupervisedExtensionHost {
     // that was running still matches what the person agreed to for it.
     // The whole entry, so a failed install puts back the copy kept for rollback's digest as well.
     let previous: ConsentEntry | undefined
+    const directory = join(this.#root, id), replaced = await folderMark(directory)
     try {
       previous = await this.#consent.entry(id)
       // A plugin that is not installed starts with nothing kept: what an uninstall left behind is another package's,
       // and so is what is there with the plugin's folder gone, though it is still listed or its yes still recorded.
       if (!await this.#inPlace(id) && !await this.#cutShort(inspected, previous)) await this.#clearStore(id)
-      await this.#consent.record(id, manifestDigest, agreed.bound)
+      await this.#consent.record(id, shownManifest, agreed.bound)
     } catch (error) {
       if (existing?.enabled) await this.#start(existing)
       throw error
     }
     try {
-      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest, ...held })
+      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest: shownManifest, ...held })
       if (installed.id !== id) throw new Error(`The package installed as ${JSON.stringify(installed.id)}, not ${JSON.stringify(id)}.`)
     } catch (error) {
-      // The install did not happen, so the version that was running comes back.
-      await this.#consent.put(id, previous).catch((restoreError: unknown) =>
-        this.#logger.error?.('the plugin consent record could not be put back', { plugin: id, error: String(restoreError) }),
-      )
-      if (existing?.enabled) await this.#start(existing)
-      throw error
+      // What is on disk says whether it happened: the installer may have ended, or run out of time, in the clean-up after.
+      const now = await folderMark(directory)
+      const done = now !== null && now !== replaced && await readInstalledManifest(directory).then(({ bytes }) => manifestDigest(bytes) === shownManifest, () => false)
+      if (!done) {
+        // The install did not happen, so the version that was running comes back.
+        await this.#consent.put(id, previous).catch((restoreError: unknown) =>
+          this.#logger.error?.('the plugin consent record could not be put back', { plugin: id, error: String(restoreError) }),
+        )
+        if (existing?.enabled) await this.#start(existing)
+        throw error
+      }
+      this.#logger.warn?.('the installer did not finish cleaning up after an install', { plugin: id, error: String(error) })
     }
     if (review !== undefined) this.#reviews.delete(review)
     // The plugins the review named as calling this one: their yes covers this copy as well now.
     for (const [caller, copy] of agreed.callers) {
-      await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: manifestDigest }, copy).catch((error: unknown) =>
+      await this.#consent.bindCall(caller, id, { source: agreed.bound.source, manifest: shownManifest }, copy).catch((error: unknown) =>
         this.#logger.error?.('a yes to call this plugin could not be recorded, so those calls stay refused', { plugin: id, caller, error: String(error) }),
       )
     }
-    const directory = join(this.#root, id)
     const member = this.#members.get(id) ?? { id, directory, proc: null, enabled: true, problem: null, config: this.#installedPluginConfig(id), identity: null, configSchema: null, permissions: null, uninstalling: false, generation: 0, app: null, log: [], lastExit: null, actions: [] }
     this.#members.set(id, member)
     if (member !== existing && existing) await this.#stop(existing)
@@ -5114,10 +5140,14 @@ export class SupervisedExtensionHost {
     try {
       await this.#installer.call('plugin/uninstall', { pluginId })
     } catch (error) {
-      member.uninstalling = false
-      member.problem = `It could not be removed: ${error instanceof Error ? error.message : String(error)}`
-      this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
-      throw error
+      // With no copy left in its place it is done, whatever the installer could not finish after that.
+      if (await copyOnDisk(pluginId, this.#root).catch(() => pluginId) !== null) {
+        member.uninstalling = false
+        member.problem = `It could not be removed: ${error instanceof Error ? error.message : String(error)}`
+        this.#emit({ type: 'plugin/updated', plugin: this.#describe(member) })
+        throw error
+      }
+      this.#logger.warn?.('the installer did not finish cleaning up after an uninstall', { plugin: pluginId, error: String(error) })
     }
     // The files are gone, so the plugin is too, whatever happens to its
     // entry in the record. One left behind grants nothing new: a later install
@@ -5498,6 +5528,9 @@ const placeOf = async (source: PluginSource, directory?: string): Promise<string
   const installed = directory === undefined ? null : (await installedFrom(directory))?.real ?? null
   return pluginSourceKey({ kind: 'local', path: installed ?? await realpath(source.path).catch(() => source.path) })
 }
+
+/** What tells one folder from another in the same place; null with none there. */
+const folderMark = (path: string): Promise<string | null> => lstat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, () => null)
 
 /** The package a review is of. */
 const packageShown = (inspected: InspectedPlugin): string => JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])
