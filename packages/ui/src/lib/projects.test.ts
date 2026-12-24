@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionKey } from '@harnessdesk/protocol'
 import type { RepoInfo, SessionSummary, TeamState, WorkspaceEntry } from '@harnessdesk/protocol'
 
-import { commandShown, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
+import { commandShown, folderName, folderShown, groupByProject, groupHolding, isWorktreeSession, migratedRoots, newSessionRootOf, projectGroupRootOf, projectNamer, projectRootOf, repoKey, roomGroupRootOf, seatProjectsOf } from './projects'
 
 const session = (
   id: string,
@@ -700,6 +700,32 @@ describe('migratedRoots', () => {
     expect(migratedRoots(['/a', '/b'], null)).toEqual(['/a', '/b'])
     const plain = workspace('/w/main', { root: '/w/main', worktree: false })
     expect(migratedRoots(['/a', '/w/main'], plain)).toEqual(['/a', '/w/main'])
+  })
+})
+
+describe('folderName', () => {
+  it.each([
+    ['C:\\work\\demo-api', 'demo-api'],
+    ['C:\\work\\demo-api\\', 'demo-api'],
+    ['c:/work/demo-api', 'demo-api'],
+    ['C:\\work/mixed\\demo-api', 'demo-api'],
+    ['\\\\server\\share\\demo-api', 'demo-api'],
+    ['C:\\', 'C:\\'],
+  ])('names the Windows folder %s', (path, name) => expect(folderName(path)).toBe(name))
+
+  it.each([
+    ['/work/demo-api', 'demo-api'],
+    ['/work/demo-api/', 'demo-api'],
+    ['/', '/'],
+    // Outside Windows a backslash is an ordinary character in a name.
+    ['/work/odd\\name', 'odd\\name'],
+  ])('names %s as before', (path, name) => expect(folderName(path)).toBe(name))
+})
+
+describe('groupByProject — on Windows', () => {
+  it('names the project by its folder and keeps the full path as its root', () => {
+    const [group] = groupByProject([session('a', 'C:\\work\\demo-api', null)], [])
+    expect(group).toMatchObject({ name: 'demo-api', root: 'C:\\work\\demo-api' })
   })
 })
 

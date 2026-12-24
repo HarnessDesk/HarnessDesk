@@ -4,6 +4,7 @@ import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protoc
 
 import { handOverToComposer } from '../lib/compose'
 import { addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
+import { folderName } from '../lib/projects'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
@@ -117,7 +118,7 @@ export const FirstRunWelcome = ({
   // The composer's own folder choice, so a carried draft survives it.
   const chooseFolder = () => chooseProjectForDraft(store, shell.chooseProject)
   const folderPath = snapshot.workspace?.path ?? null
-  const folder = folderPath ? folderPath.split('/').filter(Boolean).pop() ?? folderPath : null
+  const folder = folderPath ? folderName(folderPath) : null
 
   // Rows keep the place they first had while the card is open: an Add turns
   // an offer into a runtime and reshuffles both lists, and the next click must

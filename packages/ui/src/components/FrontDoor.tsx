@@ -5,6 +5,7 @@ import { DEFAULT_FLOW_BUDGET, runtimeId } from '@harnessdesk/protocol'
 import type { AgentEntry, AgentEntrySelection, FlowEntry, FlowExecution, FlowPolicy, FlowPreviewSeat, FlowSeat, GoalView, StartContext, WorkspaceFolderBinding } from '@harnessdesk/protocol'
 
 import { ActionError, Banner, Button, Checkbox, Chip, Dialog, DisclosureChevron, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Field, Fieldset, FlowCard, FlowCardGrid, FormStack, Input, IssueMark, Note, Row, Rows, SectionHead, Search, SelectedFlow, SubRows, Text, Textarea } from '../design'
+import { folderName } from '../lib/projects'
 import { ANSWER_FIRST, firstUseDefaults, pickerSections, quickFlowChoices, readShapeStarts, recordShapeStart, refusalAtSeat, shapeSummary, sharedAttemptRuntime, startingModel, varySharedAttempts } from '../lib/team-start'
 import { agentName, inForce, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import styles from './FrontDoor.module.css'
@@ -775,7 +776,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
       setStartProblem(error instanceof Error ? error.message : 'The desk did not create this Team.')
     } finally { setStarting(false) }
   }
-  const project = root.split('/').filter(Boolean).at(-1) ?? root
+  const project = folderName(root)
   const openProject = async (): Promise<void> => {
     if (openingProject) return
     const mine = ++sequence.current
@@ -839,7 +840,7 @@ export const FrontDoor = ({ context, goal, initial, initialPlain = false, initia
           <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={locked} title={root} aria-label={`Project: ${project}`}>{project}<CaretIcon size={14} /></Button>} />
           <DropdownMenuContent>
             <DropdownMenuRadioGroup value={root} onValueChange={(next: string) => { if (next !== root) projects.choose(next) }}>
-              {[...new Set([root, ...projects.roots])].map(one => <DropdownMenuRadioItem key={one} value={one} closeOnClick title={one}>{one.split('/').filter(Boolean).at(-1) ?? one}</DropdownMenuRadioItem>)}
+              {[...new Set([root, ...projects.roots])].map(one => <DropdownMenuRadioItem key={one} value={one} closeOnClick title={one}>{folderName(one)}</DropdownMenuRadioItem>)}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>

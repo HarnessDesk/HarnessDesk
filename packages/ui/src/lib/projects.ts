@@ -89,7 +89,19 @@ const checkoutOf = (path: string): string | null => {
 export const isWorktreeSession = (summary: SessionSummary): boolean =>
   summary.repo ? summary.repo.worktree : isWorktreePath(summary.cwd)
 
-export const folderName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
+/** A drive (`C:\`, `C:/`) or a network share: the paths where a backslash separates folders. */
+const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/
+
+/**
+ * A folder's own name. Read by the shape of the path, not the computer the
+ * window is on: elsewhere a backslash is an ordinary character in a name.
+ */
+export const folderName = (path: string): string => {
+  const windows = WINDOWS_PATH.test(path)
+  const name = path.split(windows ? /[\\/]/ : '/').filter(Boolean).at(-1)
+  // A drive on its own has no folder to name.
+  return name === undefined || (windows && /^[A-Za-z]:$/.test(name)) ? path : name
+}
 
 /**
  * The project a conversation belongs to, named the way a row beside other

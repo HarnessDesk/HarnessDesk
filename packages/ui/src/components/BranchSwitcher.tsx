@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { folderName } from '../lib/projects'
 import { useStore } from '../state/context'
 import { BranchIcon, PlusIcon } from './Icons'
 import { ActionError, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MiddleTruncate } from '../design'
@@ -36,7 +37,7 @@ export const BranchSwitcher = ({ root, onDone, onCreate }: { root: string; onDon
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const now = useMemo(() => Date.now(), [])
-  const folder = root.split('/').filter(Boolean).at(-1) ?? root
+  const folder = folderName(root)
 
   useEffect(() => {
     let cancelled = false

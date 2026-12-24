@@ -20,6 +20,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { shortPath } from './paths'
+import { folderName } from './projects'
 
 /**
  * Agents, in words.
@@ -70,7 +71,7 @@ export const originWords = (origin: AgentOrigin, project: string | null): string
 export const projectName = (workspace: WorkspaceEntry | null): string | null => {
   if (!workspace) return null
   const root = workspace.checkoutRoot ?? workspace.path
-  return root.split('/').filter(Boolean).at(-1) ?? workspace.name
+  return /^\/*$/.test(root) ? workspace.name : folderName(root)
 }
 
 /** Authoring addresses files at the checkout top. A selected alias can move after the folder is opened. */

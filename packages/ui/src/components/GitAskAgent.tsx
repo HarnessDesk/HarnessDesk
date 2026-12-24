@@ -18,6 +18,7 @@ import {
 import { RuntimeMark } from './BrandIcons'
 import { AgentIcon, CheckIcon } from './Icons'
 import { troubleHeadline, troublePrompt, type GitTrouble } from '../lib/git-trouble'
+import { folderName } from '../lib/projects'
 import styles from './GitAskAgent.module.css'
 
 /**
@@ -59,7 +60,7 @@ export const AskAgentDialog = ({
   const [prompt, setPrompt] = useState(() => troublePrompt(trouble))
   const [busy, setBusy] = useState(false)
 
-  const folder = useMemo(() => trouble.root.split('/').filter(Boolean).at(-1) ?? trouble.root, [trouble.root])
+  const folder = useMemo(() => folderName(trouble.root), [trouble.root])
 
   const start = (): void => {
     if (!runtime || busy || prompt.trim().length === 0) return
