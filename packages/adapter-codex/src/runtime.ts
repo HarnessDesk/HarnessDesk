@@ -950,13 +950,14 @@ export class CodexRuntime implements AgentRuntime {
    * another starts, which arrives as a failed `account/loginCompleted` for the
    * old id — the interface is expected to ignore ids it did not start.
    */
-  async login(method: string): Promise<LoginStart> {
+  async login(method: string, beforeStart?: () => void): Promise<LoginStart> {
     this.#identityEpoch++
     this.#identityActionEpoch++
     const params = loginParamsFor(method)
     if (!params) {
       throw new Error(`Sign-in method ${JSON.stringify(method)} cannot be started from the interface.`)
     }
+    beforeStart?.()
     const response = await this.#server.request('account/login/start', params)
     return mapLoginStart(response)
   }

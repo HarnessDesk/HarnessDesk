@@ -21,6 +21,8 @@ Taking it back, removing the phone or turning phone access off ends a sign-in th
 
 A phone cannot sign an agent out, add a second account or store an API key. Those stay on the computer. The computer starts the agent and asks it before each sign-in, and goes no further with one that says it is signed in, or that cannot say. A refused conversation does not count as that answer from an agent that has a command to say who is signed in. So a sign-in the service has stopped accepting, but the agent still lists, is renewed on the computer. A check of Claude Code or Cursor that fails reads as signed out, so there a start goes ahead.
 
+The computer asks again whenever the agent says its account moved while a sign-in is open. If the agent is signed in by then, the attempt ends as `done` and its own flow is stopped. If the agent cannot say, the attempt ends as `failed`. A code sent meanwhile waits for that answer, and is never handed to an agent that holds an account.
+
 ## Which agents
 
 A phone can finish a sign-in in two ways: the vendor gives a code to type on any device, or the vendor's page works on any device and, where it asks, gives a code to paste back. A sign-in that ends by sending the browser to an address on the computer itself cannot finish on a phone, and is not offered there. Neither is an API key.

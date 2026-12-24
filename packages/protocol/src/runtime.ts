@@ -1408,8 +1408,13 @@ export interface AgentRuntime {
    * Starts one of the methods `getAccount` declared. The outcome arrives as an
    * `account/loginCompleted` event, never as the return value: a browser flow
    * finishes in another application, and polling for it is what this avoids.
+   *
+   * `beforeStart` is given by a caller whose right to ask can end meanwhile. An
+   * implementation calls it once, after everything it waits for and with nothing
+   * between it and the sign-in reaching the agent; when it throws, nothing is
+   * started and the error is the answer.
    */
-  login?(method: string): Promise<LoginStart>
+  login?(method: string, beforeStart?: () => void): Promise<LoginStart>
   /** A method delivered to the running agent requires the host to wake it first. */
   loginRequiresStart?(method: string): boolean
   /** Abandons a sign-in in progress. Unknown ids are not an error. */

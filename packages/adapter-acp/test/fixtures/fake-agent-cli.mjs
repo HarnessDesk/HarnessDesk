@@ -23,10 +23,12 @@
  *                                       `login` that succeeds writes it,
  *                                       `status` is `in` while it is there and
  *                                       `logout` removes it
+ *   FAKE_CLI_LOGINS <path>            — a file each `login` adds a line to, so
+ *                                       a test can tell how many were started
  *   FAKE_CLI_TOUCH  <path>            — a file `logout` writes, so a test can
  *                                       tell that this CLI ran and not ACP
  */
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const [verb] = process.argv.slice(2)
@@ -34,6 +36,7 @@ const style = process.env.FAKE_CLI_STYLE ?? 'json'
 const keep = process.env.FAKE_CLI_KEEP
 const state = keep ? (existsSync(keep) ? 'in' : 'out') : process.env.FAKE_CLI_STATE ?? 'in'
 const signedIn = () => { if (keep) writeFileSync(keep, 'in') }
+if (verb === 'login' && process.env.FAKE_CLI_LOGINS) appendFileSync(process.env.FAKE_CLI_LOGINS, 'login\n')
 
 if (verb === 'status') {
   /* Signed out, each the way its CLI answers, measured with an empty HOME

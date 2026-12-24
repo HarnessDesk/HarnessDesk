@@ -18283,7 +18283,14 @@ export class Host {
         // Ended where it was started: another agent may answer to this id by then.
         return { start, stop: async () => target.cancelLogin?.(start.loginId) }
       },
-      submitCode: (runtime, loginId, code) => this.call('runtime/login/code', { runtime, loginId, code }),
+      submitCode: async (runtime, loginId, code, check) => {
+        const target = this.#runtime({ runtime })
+        // Nothing waits after this: with the agent up, the code is with its sign-in in this same turn.
+        await this.#ensureStarted(target)
+        check()
+        if (!target.submitLoginCode) throw new Error('This sign-in does not take a pasted code.')
+        await target.submitLoginCode(loginId, code)
+      },
       log: (message, fields) => this.#logger.info(message, fields),
     })
   }

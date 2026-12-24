@@ -121,19 +121,17 @@ export const runtimeMethods = {
 } satisfies MethodsUnder<'runtime/', AccountRuntimePrefix | InstallRuntimePrefix | RuntimeExtensionPrefix>
 
 /**
- * Starts an agent's own sign-in. A caller whose right to ask can end meanwhile gives a `check`: it runs once everything
- * that takes time is done, with nothing between it and the agent, and throws to start nothing.
+ * Starts an agent's own sign-in. A caller whose right to ask can end meanwhile gives a `check`, which goes with the
+ * request to the adapter (`AgentRuntime.login`): only there is everything that takes time over.
  */
 export const startLogin = async (ctx: HostContext, runtime: AgentRuntime, method: string, check?: () => void): Promise<LoginStart> => {
   if (!runtime.login) throw new Error(signInUnavailable(runtime))
   if (runtime.loginRequiresStart?.(method)) await ctx.runtimes.ensureStarted(runtime)
   await ctx.usage().forgetHistory(runtime.info.id)
-  if (check) {
-    // Again, and last: an agent that went meanwhile would be started inside `login`, after the check.
-    await ctx.runtimes.ensureStarted(runtime)
-    check()
-  }
-  return runtime.login(method)
+  if (!check) return runtime.login(method)
+  // An agent removed meanwhile is not started again only to be told no.
+  if (ctx.runtimes.resolve({ runtime: runtime.info.id }) !== runtime) throw new Error('This agent was removed from the computer.')
+  return runtime.login(method, check)
 }
 
 /**

@@ -23,9 +23,10 @@ const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; star
   const listeners = new Set<() => void>()
   const s = {
     agents: over.agents ?? [agent()], status: over.status ?? signedOut(DEVICE, PASTE), needs: false, started: 0, published: 0,
-    logins: [] as string[], cancelled: [] as string[], codes: [] as string[], logged: [] as string[],
+    asks: true, logins: [] as string[], cancelled: [] as string[], codes: [] as string[], logged: [] as string[],
     account: async (): Promise<AccountStatus> => s.status,
     prepare: async (): Promise<void> => {},
+    deliver: async (): Promise<void> => {},
     login: async (method: string): Promise<LoginStart> => method === 'device'
       ? { type: 'deviceCode', loginId: `login-${s.logins.length}`, url: PAGE, code: 'ABCD-1234' }
       : { type: 'browser', loginId: `login-${s.logins.length}`, url: PAGE },
@@ -35,12 +36,12 @@ const rig = (over: { agents?: PhoneSignInRuntime[]; status?: AccountStatus; star
     runtimes: () => s.agents, account: () => s.account(), needsSignIn: () => s.needs, ensureStarted: async () => { s.started++ },
     login: async (_runtime, method, check) => {
       await s.prepare()
-      check()
+      if (s.asks) check()
       s.logins.push(method)
       const start = await s.login(method)
       return { start, stop: async () => { s.cancelled.push(start.loginId) } }
     },
-    submitCode: async (_runtime, id, code) => { s.codes.push(`${id}:${code}`); return s.submit(code) },
+    submitCode: async (_runtime, id, code, check) => { await s.deliver(); check(); s.codes.push(`${id}:${code}`); return s.submit(code) },
     log: (message, fields) => { s.logged.push(`${message} ${JSON.stringify(fields)}`) },
     ...(over.startAnswerMs !== undefined ? { startAnswerMs: over.startAnswerMs } : {}), ...(over.waitMs !== undefined ? { waitMs: over.waitMs } : {}),
   })
@@ -230,6 +231,110 @@ test('an agent signed in another way meanwhile ends a phone’s sign-in, before 
     assert.equal(attemptOf(await early.start()).step, 'done')
     assert.deepEqual(early.s.cancelled, ['login-1'])
   }
+})
+
+test('an account that moves while a phone’s sign-in is open is asked about before anything more goes in', async () => {
+  const held: AccountStatus = { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [PASTE] }
+  const changed = (r: ReturnType<typeof rig>) => r.service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
+  const open = async () => {
+    const r = rig({ status: signedOut(PASTE), startAnswerMs: 100 })
+    r.s.login = async () => ({ type: 'browser', loginId: 'login-1', url: PAGE, pasteCode: true })
+    const attempt = attemptOf(await r.start('jane', 'page'))
+    assert.deepEqual([attempt.step, attempt.takesCode], ['open', true])
+    return { ...r, code: () => r.service.code({ id: attempt.id, code: 'right', phone: 'jane' }) }
+  }
+
+  // Signed in some way that names no sign-in: this one is over, and its code does not go in even if it was on its way.
+  const taken = await open()
+  taken.s.status = held
+  changed(taken)
+  assert.equal(attemptOf(await taken.code()).step, 'done')
+  assert.deepEqual([taken.s.codes, taken.s.cancelled], [[], ['login-1']])
+
+  // Still signed out: it goes on where it was, and the code that waited is delivered.
+  const same = await open()
+  changed(same)
+  const waiting = same.code()
+  assert.deepEqual(same.s.codes, [], 'not before the agent has answered')
+  assert.equal(attemptOf(await waiting).url, PAGE)
+  assert.deepEqual([same.s.codes, same.s.cancelled], [['login-1:right'], []])
+
+  // Still being asked: the code can be sent again, and is not lost on an agent that is slow.
+  const slow = await open()
+  let answer = (_status: AccountStatus) => {}
+  slow.s.account = () => new Promise(resolve => { answer = resolve })
+  changed(slow)
+  const notNow = await slow.code()
+  assert.ok('problem' in notNow && notNow.code === 'codeNotTaken' && /is checking whether/.test(notNow.problem), JSON.stringify(notNow))
+  assert.equal((await slow.service.cancel({ id: 'x', phone: 'jane' }) as { code: string }).code, 'ended')
+  await until(() => answer.length === 1)
+  answer(signedOut(PASTE))
+  await eventually(async () => refusal(await slow.code()) === 'attempt checking')
+  assert.deepEqual(slow.s.codes, ['login-1:right'])
+
+  // On its way when the account moves: the last look before the agent keeps it out.
+  const late = await open()
+  late.s.deliver = async () => { late.s.status = held; changed(late) }
+  assert.equal(refusal(await late.code()), 'codeNotTaken')
+  await until(() => late.s.cancelled.length === 1)
+  assert.deepEqual([(await late.row()).attempt!.step, late.s.codes], ['done', []])
+
+  // It cannot say, or its account never rests: a sign-in that works may be there.
+  for (const never of ['unchecked', 'moving'] as const) {
+    const lost = await open()
+    lost.s.account = async () => {
+      if (never === 'moving') changed(lost)
+      return { ...signedOut(PASTE), ...(never === 'unchecked' ? { unchecked: true as const } : {}) }
+    }
+    changed(lost)
+    await until(() => lost.s.cancelled.length === 1)
+    const over = attemptOf(await lost.code())
+    assert.equal(over.step, 'failed')
+    assert.match(over.error!, /did not say whether it is signed in/)
+    assert.deepEqual(lost.s.codes, [], never)
+  }
+})
+
+test('an account that moves before a sign-in has its name keeps the page back until the agent has said more', async () => {
+  for (const now of ['in', 'out'] as const) {
+    const { s, service, start, says, row } = rig()
+    let asked = 0
+    s.account = async () => { asked++; return asked > 1 && now === 'in' ? { accounts: [{ kind: 'chatgpt', label: 'dev@example.com' }], signInMethods: [DEVICE] } : signedOut(DEVICE) }
+    s.login = async () => {
+      service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
+      return { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' }
+    }
+    const attempt = attemptOf(await start())
+    assert.deepEqual([attempt.step, attempt.url, asked], now === 'in' ? ['done', undefined, 2] : ['open', PAGE, 2])
+    assert.deepEqual(s.cancelled, now === 'in' ? ['login-1'] : [])
+    if (now === 'in') continue
+    says({ loginId: 'login-1', success: true })
+    assert.equal((await row()).attempt!.step, 'done')
+  }
+})
+
+test('neither the page nor the code to type is shown while an agent is asked again', async () => {
+  const { s, service, start, row } = rig({ startAnswerMs: 20 })
+  let answer = (_status: AccountStatus) => {}
+  s.login = async () => {
+    service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
+    s.account = () => new Promise(resolve => { answer = resolve })
+    return { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' }
+  }
+  const attempt = attemptOf(await start())
+  assert.deepEqual([attempt.step, attempt.url, attempt.code], ['starting', undefined, undefined])
+  s.account = async () => s.status
+  answer(s.status)
+  await eventually(async () => (await row()).attempt!.step === 'open')
+  const open = (await row()).attempt!
+  assert.deepEqual([open.url, open.code], [PAGE, 'ABCD-1234'])
+})
+
+test('a sign-in an agent started without asking whether it still may is stopped', async () => {
+  const { s, start } = rig()
+  s.asks = false
+  assert.equal(attemptOf(await start()).step, 'failed')
+  assert.deepEqual([s.logins, s.cancelled], [['device'], ['login-1']])
 })
 
 test('the computer’s own sign-in keeps its words while a phone’s is only being prepared', async () => {
