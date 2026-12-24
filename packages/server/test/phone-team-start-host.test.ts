@@ -72,6 +72,7 @@ const desk = async (t: TestContext) => {
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
       devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, kind, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
+    signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
   return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind) => { kind = next } }

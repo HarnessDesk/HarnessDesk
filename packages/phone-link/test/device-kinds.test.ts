@@ -46,12 +46,12 @@ const anAssistant = (id: string, over: Partial<Device> = {}): Device => phone(id
 describe('what each kind may hold', () => {
   test('a kind is let in with what it is for, and never past its ceiling', () => {
     assert.deepEqual(DEVICE_KINDS, ['phone', 'browser', 'assistant'])
-    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen'], browser: ['read'], assistant: ['read', 'run'] })
+    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen', 'signIn'], browser: ['read'], assistant: ['read', 'run'] })
     // A phone has what was ticked and no more; the other kinds are let in to read, and what is ticked beside it is cut.
     assert.deepEqual(tiersOnAllow('phone', ['run']), ['run'])
-    assert.deepEqual(tiersOnAllow('browser', ['run', 'answer', 'screen']), ['read'])
+    assert.deepEqual(tiersOnAllow('browser', ['run', 'answer', 'screen', 'signIn']), ['read'])
     assert.deepEqual(tiersOnAllow('assistant', []), ['read'])
-    assert.deepEqual(tiersOnAllow('assistant', ['screen', 'answer', 'run']), ['read', 'run'])
+    assert.deepEqual(tiersOnAllow('assistant', ['signIn', 'screen', 'answer', 'run']), ['read', 'run'])
   })
 })
 
@@ -583,7 +583,9 @@ describe('a browser or an assistant on the link', () => {
       const { sim } = await enroll(kind, kind)
       await until(() => service.pending().length === 1, 'it waits')
       const [asked] = service.pending()
-      assert.deepEqual(Object.keys(asked!).filter(name => !['id', 'name', 'devicePub', 'deviceId', 'kind', 'requestedAt'].includes(name)), [])
+      // `code` names the pairing code it showed, as `usedCodes()` does; it is not the code's secret.
+      assert.equal(asked!.code, service.usedCodes().at(-1))
+      assert.deepEqual(Object.keys(asked!).filter(name => !['id', 'name', 'devicePub', 'deviceId', 'kind', 'code', 'requestedAt'].includes(name)), [])
       sim.close()
       await until(() => service.pending().length === 0, 'its request goes with it')
       assert.equal(service.allow(asked!.id, ['read', 'run']), false)

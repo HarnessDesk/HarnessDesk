@@ -290,6 +290,7 @@ const desk = async (t: TestContext) => {
       { id: PHONE.phone, name: 'Jane’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: 'nearby' },
     ] }),
     onChange: () => () => {}, refresh: () => {},
+    signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
   return { host, work, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next }, pairAgain: () => { paired++ }, setKind: (next: PhoneDeviceKind) => { kind = next } }
 }

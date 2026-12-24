@@ -1211,6 +1211,7 @@ test('the account’s list of what it links here reaches the window with what th
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
       devices: live.map(one => ({ ...one, name: one.id, tiers: ['read'] as const, createdAt: 1, lastSeenAt: null, route: null })) }),
     onChange: () => () => {}, refresh: () => {},
+    signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
   assert.deepEqual(kindsSent(await host.accountForWindow(listed)).map(([, kind]) => kind), ['phone', 'browser', 'browser'])
   // Mobile turned off: what the link held is what the list goes on reading as.
