@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { connect } from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
@@ -2211,7 +2211,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       try { all = JSON.parse(readFileSync(path, 'utf8')) as Record<string, Record<string, string>> } catch { all = {} }
       if (Object.keys(values).length === 0) delete all[sessionId]
       else all[sessionId] = values
-      mkdirSync(dirname(path), { recursive: true })
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      chmodSync(dirname(path), 0o700)
       writeFileSync(path, JSON.stringify(all, null, 2))
       if (values.effort) writeFileSync(join(this.#stateDir, 'efforts.json'), JSON.stringify({ [sessionId]: { effort: values.effort } }, null, 2))
     } catch (error) { this.#log(`claude-acp: could not persist options: ${error instanceof Error ? error.message : String(error)}`) }
