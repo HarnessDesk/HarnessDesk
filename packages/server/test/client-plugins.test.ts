@@ -167,9 +167,15 @@ test('a file whose own name reads like many matches cannot hide what kind of fil
   const { assistant, use, first } = await rig(t)
   await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:deploy.yaml'), 'password: swordfish\n')
   await writeFile(join(first.path, 'a:1:b:2:c:3:d:4:signing.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
+  // Where one reading ends, the next can begin: the last number of these names is beside the line's own.
+  for (const name of ['signing.txt:4', 'a:1:b:2:c:3:signing.txt:4']) await writeFile(join(first.path, name), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
+  // The shorter names are files too, with nothing to hide.
+  for (const name of ['signing.txt', 'a']) await writeFile(join(first.path, name), 'nothing\n')
+  // A name with a line break in it is two lines here, and neither says which file it is.
+  await writeFile(join(first.path, 'two\nlines.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
   await writeFile(join(first.path, 'log.txt'), 'swordfish at 10:12:13\n')
   const found = ok(await use(await assistant({ start: true }), 'search', 'search_text', { pattern: 'swordfish|MIIE' })).text
-  assert.match(found, /log\.txt:1:swordfish at 10:12:13/); assert.match(found, /2 lines left out/)
+  assert.match(found, /log\.txt:1:swordfish at 10:12:13/); assert.match(found, /5 lines left out/)
   assert.doesNotMatch(found, /password: |MIIE/)
 })
 

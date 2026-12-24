@@ -10,6 +10,7 @@ import { openClientDoor } from '../src/client-door.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import { LibraryUpdates } from '../src/library-updates.js'
 import { startedByAgent } from '../src/own-agents.js'
+import { SessionWorktrees } from '../src/session-worktrees.js'
 import { readWorkspaceFolder } from '../src/workspace.js'
 import { allowAssistant, askedPage, assistantHello, Peer } from './fixtures/door-peer.js'
 import { silent, start, stop } from './fixtures/harness.js'
@@ -128,6 +129,20 @@ test('an assistant works in the projects that are open: not in another folder, t
   assert.equal(code(await one.call('brief/changes', { run })), 'folderNotOpen', 'what it changed is that project’s too')
 })
 
+test('the home folder is no project of an assistant when the computer reaches it through a link', async t => {
+  const { host, assistant, outside } = await rig(t)
+  const home = join(outside, 'jane'), link = join(outside, 'home'), before = process.env['HOME']
+  await mkdir(join(home, 'notes'), { recursive: true }); await symlink(home, link)
+  // One saved before it was the home folder: opening it now is refused for the person too.
+  await host.call('workspace/open', { path: home })
+  process.env['HOME'] = link
+  t.after(() => { if (before === undefined) delete process.env['HOME']; else process.env['HOME'] = before })
+  const one = await assistant({ start: true })
+  for (const cwd of [link, home, join(home, 'notes')]) assert.equal(code(await one.call('brief/start', { brief: 'Look', cwd, mode: 'read' })), 'folderNotOpen', cwd)
+  assert.deepEqual(host.assistantGround.projects(), [])
+  assert.equal(code(await one.call('workspace/open', { path: home })), 'folderNotOpen')
+})
+
 test('an assistant asks for a folder and the person adds it', async t => {
   const { host, assistant, page, project, outside } = await rig(t)
   await host.call('workspace/open', { path: project })
@@ -193,16 +208,25 @@ test('taking Start work away stops a task at every point before it is sent, give
   await assert.rejects(host.clientBriefStart({ brief: 'More', continue: task!.id, title: 'Another name' }, after(1)), { wireCode: 'assistantNotAllowed' })
   assert.deepEqual((await conversations()).map(one => one.title), [named])
   assert.equal(await started(), 1)
-  // One the person has begun to write in is theirs, and stays with what they wrote.
-  asked = 0
-  await assert.rejects(host.clientBriefStart({ brief: 'Look again', cwd: project, mode: 'read' }, () => {
-    if (++asked < 5) return
-    host.registry.enqueue(host.registry.get(agent.info.id, agent.opened.at(-1)!.session.id)!, 'mine', [{ type: 'text', text: 'Mine' }])
-    after(0)()
-  }), { wireCode: 'assistantNotAllowed' })
-  const { session } = agent.opened.at(-1)!
-  assert.ok((await conversations()).some(one => one.id === session.id), 'it is still there')
-  assert.equal(host.registry.get(agent.info.id, session.id)!.queue.messages.length, 1)
+  // One the person has begun to write in is theirs, and stays with what they wrote: before the refusal, or while its folder is read to take it away.
+  const write = () => host.registry.enqueue(host.registry.get(agent.info.id, agent.opened.at(-1)!.session.id)!, 'mine', [{ type: 'text', text: 'Mine' }])
+  for (const when of ['before', 'while'] as const) {
+    asked = 0
+    const remember = SessionWorktrees.prototype.remember
+    const reading = t.mock.method(SessionWorktrees.prototype, 'remember', async function (this: SessionWorktrees, ...given: Parameters<typeof remember>) {
+      await remember.apply(this, given)
+      if (when === 'while' && asked >= 5) write()
+    })
+    await assert.rejects(host.clientBriefStart({ brief: 'Look again', cwd: project, mode: 'read' }, () => {
+      if (++asked < 5) return
+      if (when === 'before') write()
+      after(0)()
+    }), { wireCode: 'assistantNotAllowed' })
+    reading.mock.restore()
+    const { session } = agent.opened.at(-1)!
+    assert.ok((await conversations()).some(one => one.id === session.id), `it is still there, written in ${when}`)
+    assert.equal(host.registry.get(agent.info.id, session.id)!.queue.messages.length, 1, when)
+  }
 })
 
 test('the copy made to test a commit goes with a start that was refused, and comes back with its conversation', async t => {

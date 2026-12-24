@@ -6272,10 +6272,11 @@ export class Host {
 
   /** The projects an assistant may work in, under the path it knows each by. */
   #assistantProjects() {
+    const home = canonicalPath(homedir())
     // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is not followed.
     return new Map(this.#state.state.workspaces.filter(one => !isManagedChatFolder(this.#state, one.path))
       .map(one => [savedWorkspaceFolder(one) ?? one.path, one] as const)
-      .filter(([path]) => !samePath(path, homedir()) && !samePath(path, parse(path).root)))
+      .filter(([path]) => !samePath(path, home) && !samePath(path, parse(path).root)))
   }
 
   /** Where an assistant may work and what it may read, as the desk stands now. */

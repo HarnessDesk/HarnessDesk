@@ -16,7 +16,7 @@ import { assertAbsoluteCwd } from '../workspace.js'
 import { phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
-import { createConversation, sessionMethods } from './sessions.js'
+import { createConversation, removeConversation, sessionMethods } from './sessions.js'
 import { sendTurn, stopAsPerson } from './turns.js'
 import { sessionCheckout } from './walkthrough.js'
 
@@ -134,12 +134,14 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check)
     .catch(async (error: unknown) => {
       // Unless the person has begun to use it: then it is theirs.
-      const record = ctx.registry.get(runtime, receipt.sessionId)
-      const unused = !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
-      if (assistant && !previous && !sent && unused) {
-        await sessionMethods['session/remove'](ctx, { ...at, removed: true }).catch(() => {})
+      const unused = () => {
+        const record = ctx.registry.get(runtime, receipt.sessionId)
+        return !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
+      }
+      if (assistant && !previous && !sent) {
+        const removed = await removeConversation(ctx, at, unused).catch(() => null)
         // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
-        if (ctx.sessionWorktrees.test(runtime, receipt.sessionId)) await ctx.sessionWorktrees.cleanup(runtime, receipt.sessionId).catch(() => {})
+        if (removed && ctx.sessionWorktrees.test(runtime, receipt.sessionId)) await ctx.sessionWorktrees.cleanup(runtime, receipt.sessionId).catch(() => {})
       }
       throw error
     })

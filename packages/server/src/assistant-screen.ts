@@ -99,13 +99,13 @@ const byLine = (text: string, keeps: (line: string) => boolean = line => !holdsS
 
 /** Longer than this, a file is not searched for a key, and what was found in it is left out. */
 const SEARCHED_FILE = 4 * 1024 * 1024
-/** Whether a file in this folder has a private key in it. One line of a key says nothing about itself. */
-const keyFile = async (root: string, path: string): Promise<boolean> => {
+/** Whether a file in this folder has a private key in it: one line of a key says nothing about itself. Null when there is no such file. */
+const keyFile = async (root: string, path: string): Promise<boolean | null> => {
   // A path read out of a match can be what the matched line says, so where it leads is looked at before the file is.
   const real = await realpath(resolve(root, path)).catch(() => null)
-  if (real === null || !isWithinPath(root, real)) return false
+  if (real === null || !isWithinPath(root, real)) return null
   const info = await stat(real).catch(() => null)
-  if (!info?.isFile()) return false
+  if (!info?.isFile()) return null
   return info.size > SEARCHED_FILE || PRIVATE_KEY.test(await readFile(real, 'latin1').catch(() => ''))
 }
 
@@ -114,23 +114,25 @@ const READINGS = 4
 /** The ways to read `path:line:text`, as ripgrep prints a match: a file's own name can have `:12:` in it. Null when there are too many. */
 const readings = (line: string): readonly { readonly path: string; readonly text: string }[] | null => {
   const ways: { path: string; text: string }[] = []
-  for (const { index, 0: at } of line.matchAll(/:\d+:/g)) {
+  // One can begin with the colon another ends with: `notes:4:2:text` is line 2 of `notes:4`, or line 4 of `notes`.
+  for (const { index, 1: at } of line.matchAll(/(?=(:\d+:))/g)) {
     if (ways.length === READINGS) return null
-    ways.push({ path: line.slice(0, index), text: line.slice(index + at.length) })
+    ways.push({ path: line.slice(0, index), text: line.slice(index + at!.length) })
   }
   return ways
 }
 
-/** The matches of a search, without the ones a credential is in or beside. A line that is not a match is judged whole. */
+/** The matches of a search, without the ones a credential is in or beside, or whose file is not found. A line that is not a match is judged whole. */
 async function matchesKept(text: string, root: string): Promise<string> {
   const paths = [...new Set(text.split('\n').flatMap(line => readings(line)?.map(one => one.path) ?? []))]
   const real = await realpath(root).catch(() => root)
-  const keys = new Set<string>()
-  for (const path of paths) if (await keyFile(real, path)) keys.add(path)
+  const keys = new Map<string, boolean | null>()
+  for (const path of paths) keys.set(path, await keyFile(real, path))
   return byLine(text, line => {
     const ways = readings(line)
     return ways !== null && (ways.length === 0 ? !holdsSecret(line)
-      : ways.every(({ path, text: found }) => !keys.has(path) && !holdsCredentials(path) && !holdsSecret(found, settingsFile(path))))
+      : ways.some(({ path }) => keys.get(path) === false)
+        && ways.every(({ path, text: found }) => !keys.get(path) && !holdsCredentials(path) && !holdsSecret(found, settingsFile(path))))
   })
 }
 
