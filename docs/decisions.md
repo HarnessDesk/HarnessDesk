@@ -10869,14 +10869,22 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
-- **A cut in the power leaves nothing for its person to repair.** A host that ends
-  without closing leaves `desk-writer.lock` with its process number, and the next
-  boot gives the same low numbers out again, so a host could be refused by its own
-  old lock at every boot. On Linux the lock now also says which boot and which start
-  of a process took it, and it is left over once its number means another process.
-  Whatever cannot be told counts as running. That includes a process on another
-  machine or in another container, which cannot be seen, so a host whose container
-  was killed may still need the lock removed by hand.
+- **A host starts again after the power was cut.** A host that ends without closing
+  leaves `desk-writer.lock` with its process number, and the next boot gives the
+  same low numbers out again, so a host could be refused by its own old lock at
+  every boot. On Linux the lock now also says which boot and which start of a
+  process took it, and it is left over once its number means another process.
+  A number that is alive here and cannot be told apart counts as running. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  taken over, as before.
+- **Another boot is proof only on a disk that one machine mounts at a time.** Two
+  machines made from one image can have the same id, and their boots differ while
+  both run. So the old host and the new one must both have had the folder on ext,
+  XFS, Btrfs, ZFS or F2FS. One side is not enough, because a disk that is local
+  here can be shared from here.
+- **Still for a hand:** a cut while the lock is being written, or while an old one
+  is being taken over. Both are short, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back

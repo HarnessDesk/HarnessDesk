@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
-import { acquireDeskWriter, processStart } from '../src/goals/writer-lease.js'
+import { acquireDeskWriter, onLocalDisk, processStart } from '../src/goals/writer-lease.js'
 import { tempDir } from './scratch.js'
+
+/** The number of a process that runs until the test is over, and no longer than this one. */
+const running = async (t: TestContext): Promise<number> => {
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] })
+  t.after(() => { child.kill() })
+  await once(child, 'spawn')
+  return child.pid!
+}
+
+const machineId = (): string => {
+  if (process.platform !== 'linux') return ''
+  try { return readFileSync('/etc/machine-id', 'utf8').trim() } catch { return '' }
+}
 
 test('a second writer refuses and an ordinary release admits the next one', async () => {
   const home = tempDir('hd-goal-writer-')
@@ -34,53 +49,73 @@ test('a demonstrably dead owner is recovered under the recovery directory', asyn
   await lease.release()
 })
 
-test('a lock is left over when its number means another process now, and only where that can be seen', async () => {
+test('a lock is left over when its number means another process now, and only where that can be seen', async t => {
   const home = tempDir('hd-goal-writer-reused-')
   const file = join(home, 'desk-writer.lock')
-  const at = (text: string) => { const [space, boot, tick] = text.split(' ') as [string, string, string]; return { space, boot, tick } }
   // The number is a running process's, as after a power cut.
-  const left = (start?: string) => JSON.stringify({ version: 1, pid: process.ppid, token: 'left', startedAt: 1, ...(start ? { start: at(start) } : {}) })
-  const acquire = (now: string | null, mine: string | null = 'machine boot-2 90') => acquireDeskWriter(home, undefined, async pid => {
-    const start = pid === process.ppid ? now : mine
-    return start === null ? null : at(start)
-  })
-  const kept: readonly [string, string | undefined, string | null, (string | null)?][] = [
-    ['its owner runs', 'machine boot-2 71', 'machine boot-2 71'],
-    ['this boot, and the number cannot be looked up', 'machine boot-2 71', null],
-    ['another container, this boot', 'container-1 boot-2 71', 'machine boot-2 80'],
-    ['another container, which says another boot', 'container-1 boot-1 71', 'machine boot-2 80'],
-    ['another machine on the same storage', 'machine-2 boot-1 71', 'machine boot-2 80'],
-    ['a lock from before locks said this', undefined, 'machine boot-2 80'],
-    ['a lock that leaves out the boot', 'machine  71', 'machine boot-2 80'],
-    ['a lock that leaves out the tick', 'machine boot-1', 'machine boot-2 80'],
-    ['a machine that does not say', 'machine boot-1 71', null, null],
+  const pid = await running(t)
+  const left = (start: unknown) => JSON.stringify({ version: 1, pid, token: 'left', startedAt: 1, start })
+  const was = { space: 'machine', boot: 'boot-1', tick: '71', localDisk: true }
+  const same = { ...was, boot: 'boot-2' }
+  const now = { space: 'machine', boot: 'boot-2', tick: '80' }
+  const me = { space: 'machine', boot: 'boot-2', tick: '90' }
+  type Look = typeof now | null
+  const acquire = (number: Look, { mine = me, disk = true }: { mine?: Look, disk?: boolean } = {}) =>
+    acquireDeskWriter(home, undefined, async asked => asked === pid ? number : mine, async () => disk)
+  const kept: readonly [string, unknown, Look, { mine?: Look, disk?: boolean }?][] = [
+    ['its owner runs', same, { ...now, tick: '71' }],
+    ['this boot, and the number cannot be looked up', same, null],
+    ['another container, this boot', { ...same, space: 'container-1' }, now],
+    ['another container, which says another boot', { ...was, space: 'container-1' }, now],
+    ['another machine from the same image, both over the network', { ...was, localDisk: undefined }, now, { disk: false }],
+    ['another machine from the same image, on this one\'s disk over the network', { ...was, localDisk: undefined }, now],
+    ['another machine from the same image, whose disk this one has over the network', was, now, { disk: false }],
+    ['a lock from before locks said this', undefined, now],
+    ['a start that is none', 'boot-1', now],
+    ['an empty start', null, now],
+    ['no boot', { ...was, boot: undefined }, now],
+    ['an empty boot', { ...was, boot: '' }, now],
+    ['a boot that is a number', { ...was, boot: 1 }, now],
+    ['a boot that is an object', { ...was, boot: {} }, now],
+    ['no tick', { ...was, tick: undefined }, now],
+    ['an empty tick', { ...same, tick: '' }, now],
+    ['a tick that is a number', { ...same, tick: 80 }, now],
+    ['a disk that is text', { ...was, localDisk: 'true' }, now],
+    ['a machine that does not say', was, null, { mine: null }],
   ]
-  for (const [why, start, now, mine] of kept) {
+  for (const [why, start, number, here] of kept) {
     await writeFile(file, left(start))
-    await assert.rejects(acquire(now, mine), /Another desk holds this state directory/, why)
+    await assert.rejects(acquire(number, here), /Another desk holds this state directory/, why)
     assert.equal(await readFile(file, 'utf8'), left(start), why)
   }
-  for (const [start, now] of [['machine boot-1 71', 'machine boot-2 71'], ['machine boot-1 71', null], ['machine boot-2 71', 'machine boot-2 80']] as const) {
+  const taken: readonly [string, unknown, Look, { disk?: boolean }?][] = [
+    ['another boot, and another process', was, now],
+    ['another boot, and the number cannot be looked up', was, null],
+    ['this boot, and another process', same, now],
+    ['this boot needs no disk', { ...same, localDisk: undefined }, now, { disk: false }],
+  ]
+  for (const [why, start, number, here] of taken) {
     await writeFile(file, left(start))
-    const next = await acquire(now)
-    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).start, at('machine boot-2 90'))
+    const next = await acquire(number, here)
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).start, here?.disk === false ? me : { ...me, localDisk: true }, why)
     // A second attempt of its own meets its own lock.
-    await assert.rejects(acquire(now), /Another desk holds this state directory/)
+    await assert.rejects(acquire(number, here), /Another desk holds this state directory/, why)
     await next.release()
   }
 })
 
-test('a lock that is replaced while its owner is looked up is left alone', async () => {
+test('a lock that is replaced while its owner is looked up is left alone', async t => {
   const home = tempDir('hd-goal-writer-replaced-')
   const file = join(home, 'desk-writer.lock')
-  const lock = (token: string, boot: string) => JSON.stringify({ version: 1, pid: process.ppid, token, startedAt: 1, start: { space: 'machine', boot, tick: '71' } })
+  const pid = await running(t)
+  const lock = (token: string, boot: string) => JSON.stringify({ version: 1, pid, token, startedAt: 1, start: { space: 'machine', boot, tick: '71', localDisk: true } })
   await writeFile(file, lock('left', 'boot-1'))
   let asked = 0
   await assert.rejects(acquireDeskWriter(home, undefined, async () => {
     // Asked for its own start first, then again to compare: by then another desk has the place.
     if (++asked === 2) await writeFile(file, lock('new', 'boot-2'))
     return { space: 'machine', boot: 'boot-2', tick: '90' }
-  }), /changed during recovery/)
+  }, async () => true), /changed during recovery/)
   assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'new')
   assert.deepEqual(await readdir(home), ['desk-writer.lock'])
 })
@@ -91,34 +126,56 @@ test('a process start is read past the program\'s name, and is nothing where it 
     '/proc/71/stat': `71 (a ) b) S ${Array.from({ length: 48 }, (_, index) => index + 4).join(' ')}\n`,
     '/proc/72/stat': '72 (cut short) S 1\n',
   }
-  const read = (all: Record<string, string>) => async (path: string) => { if (all[path] === undefined) throw new Error('ENOENT'); return all[path] }
-  const startOf = (pid: number, platform: NodeJS.Platform = 'linux', all = files) => processStart(pid, platform, read(all), read(all))
+  const read = (all: Record<string, string>, code = 'ENOENT') => async (path: string) => {
+    if (all[path] === undefined) throw Object.assign(new Error(code), { code })
+    return all[path]
+  }
+  const startOf = (pid: number, platform: NodeJS.Platform = 'linux', all = files, code?: string) => processStart(pid, platform, read(all), read(all, code))
   const without = (path: string) => Object.fromEntries(Object.entries(files).filter(([name]) => name !== path))
   assert.deepEqual(await startOf(71), { space: 'aaaa pid:[1] time:[2]', boot: 'b007', tick: '22' })
-  // An older system has one clock for everything, and no name for it.
+  // An older system has one clock for everything, and no name for it. One that will not say which it is may have several.
   assert.deepEqual(await startOf(71, 'linux', without('/proc/self/ns/time')), { space: 'aaaa pid:[1] one clock', boot: 'b007', tick: '22' })
+  for (const code of ['EACCES', 'EPERM', 'EIO']) assert.equal(await startOf(71, 'linux', without('/proc/self/ns/time'), code), null, code)
   for (const path of ['/etc/machine-id', '/proc/self', '/proc/self/ns/pid', '/proc/sys/kernel/random/boot_id']) {
     assert.equal(await startOf(71, 'linux', without(path)), null, path)
   }
-  assert.equal(await startOf(71, 'linux', { ...files, '/etc/machine-id': '\n' }), null)
+  for (const path of ['/etc/machine-id', '/proc/sys/kernel/random/boot_id']) assert.equal(await startOf(71, 'linux', { ...files, [path]: '\n' }), null, `empty ${path}`)
   assert.equal(await startOf(72), null)
   assert.equal(await startOf(73), null)
   assert.equal(await startOf(71, 'darwin'), null)
   assert.equal(await startOf(71, 'linux', { ...files, '/proc/self': String(process.pid + 1) }), null)
 })
 
-test('on Linux a lock says which process really took it, and one with its number from another start is left over', { skip: process.platform !== 'linux' || !existsSync('/etc/machine-id') }, async () => {
+test('only a disk that one machine mounts at a time is a local one', async () => {
+  const on = (type: number, platform: NodeJS.Platform = 'linux') => onLocalDisk('/srv', platform, async () => type)
+  for (const [name, type] of Object.entries({ ext4: 0xef53, xfs: 0x58465342, btrfs: 0x9123683e, zfs: 0x2fc12fc1, f2fs: 0xf2f52010 })) {
+    assert.equal(await on(type), true, name)
+    assert.equal(await on(type, 'darwin'), false, name)
+  }
+  for (const [name, type] of Object.entries({ nfs: 0x6969, cifs: 0xff534d42, smb2: 0xfe534d42, '9p': 0x01021997, 'fuse and virtiofs': 0x65735546,
+    ceph: 0x00c36400, gfs2: 0x01161970, ocfs2: 0x7461636f, overlay: 0x794c7630, tmpfs: 0x01021994, unknown: 0 })) {
+    assert.equal(await on(type), false, name)
+  }
+  assert.equal(await onLocalDisk('/srv', 'linux', async () => { throw new Error('no answer') }), false)
+})
+
+test('on Linux a lock says which process really took it, and one with its number from another start is left over', { skip: !machineId() }, async () => {
   const home = tempDir('hd-goal-writer-start-')
   const file = join(home, 'desk-writer.lock')
+  const disk = await onLocalDisk(home)
   const first = await acquireDeskWriter(home)
   const owner = JSON.parse(await readFile(file, 'utf8'))
-  assert.deepEqual(owner.start, await processStart(process.pid))
+  assert.deepEqual(owner.start, { ...await processStart(process.pid), ...(disk ? { localDisk: true } : {}) })
   assert.match(owner.start.boot, /^[0-9a-f-]{36}$/)
   assert.match(owner.start.tick, /^\d+$/)
   await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, tick: `${owner.start.tick}0` } }))
   const second = await acquireDeskWriter(home)
   await first.release()
+  // An earlier boot counts on a disk of this machine's own, and on nothing else.
+  await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, boot: 'an earlier one' } }))
+  if (disk) await (await acquireDeskWriter(home)).release()
+  else await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   await second.release()
 })
 
