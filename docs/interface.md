@@ -1051,6 +1051,14 @@ new Team, its writers in a checkout of their own); once on it also says how
 many of the day's starts are left. Turning it off refuses the next start at
 once and leaves running Teams as they are.
 
+**Sign agents in from a phone** lists each paired phone with its own switch
+(**Let Jane’s iPhone sign agents in**), off until turned on; allowing a phone
+to pair never turns it on. One line above them says what it changes: the
+account an agent works as here, for everyone who uses the computer
+([signing agents in from your phone](phone-sign-in.md)). Turning it off ends a
+sign-in that phone has open. A browser or an assistant never has the switch,
+and the section is absent while no phone is paired.
+
 **This computer's apps** holds one switch, **Use this computer's apps from a
 phone**, off until turned on and kept across launches ([phone
 screen](phone-screen.md)). Turning it off ends a running session. While it is

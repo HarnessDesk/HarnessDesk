@@ -126,6 +126,11 @@
       "title": "Settings \u203a Phone \u2014 start work from a phone, on"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-sign-ins\"] > div",
+      "id": "settings-phone-sign-ins",
+      "title": "Settings \u203a Phone \u2014 sign agents in from a phone"
+    },
+    {
       "selector": "[data-frame-id=\"settings-phone-browser\"] > div",
       "id": "settings-phone-browser",
       "title": "Settings \u203a Phone \u2014 a browser link, and a paired browser"

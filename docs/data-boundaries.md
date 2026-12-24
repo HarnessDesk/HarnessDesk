@@ -530,8 +530,8 @@ The same plugins can send the person a note (`ctx.notify`, the `notify` proposal
 
 ### Signing agents in from a phone
 
-Off for every phone until its person allows it for that phone
-(`harnessdesk-host phone sign-ins <id> on`). It is a permission of its own,
+Off for every phone until its person allows it for that phone, in Settings ›
+Mobile or with `harnessdesk-host phone sign-ins <id> on`. It is a permission of its own,
 `signIn`, and no default or other permission includes it.
 
 A phone with it receives, over its end-to-end encrypted session, each agent's id,

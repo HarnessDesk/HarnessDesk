@@ -1,5 +1,5 @@
 import type {
-  HarnessDeskAccountStatus, HostMethodName, HostParams, HostResult, PhoneDeviceView, PhoneLinkState, PhoneRelayState, PhoneTier, WireNotification,
+  HarnessDeskAccountStatus, HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneDeviceView, PhoneLinkState, PhoneRelayState, PhoneTier, WireNotification,
 } from '@harnessdesk/protocol'
 import { renderUnicodeCompact } from 'uqr'
 import { WebSocket } from 'ws'
@@ -107,18 +107,29 @@ const minutesLeft = (at: number) => { const n = Math.max(1, Math.round((at - Dat
 const usageError = (usage: string): never => { throw new Error(`Usage: harnessdesk-host <command>\n\n${usage}`) }
 const yes = (answer: string) => /^y(es)?$/i.test(answer.trim())
 
+/** What a device is called when it gave no name of its own, and the head its kind is listed under. */
+const KIND_WORDS: Readonly<Record<PhoneDeviceKind, { readonly one: string; readonly many: string }>> = {
+  phone: { one: 'Phone', many: 'Paired phones' }, browser: { one: 'Browser', many: 'Browsers' }, assistant: { one: 'Assistant', many: 'Assistants' },
+}
+const kindOf = (device: { readonly kind?: PhoneDeviceKind }): PhoneDeviceKind => device.kind ?? 'phone'
+const called = (device: { readonly name: string; readonly kind?: PhoneDeviceKind }): string => printable(device.name) || KIND_WORDS[kindOf(device)].one
+
 const phoneLine = (device: PhoneDeviceView): string =>
-  `  ${device.id}\n    ${printable(device.name) || 'Phone'} (${device.tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'nothing'}), ${
+  `  ${device.id}\n    ${called(device)} (${device.tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'nothing'}), ${
     device.route === 'nearby' ? 'connected on this network' : device.route === 'account' ? 'connected through your account'
       : device.lastSeenAt === null ? 'not seen yet' : `last seen ${new Date(device.lastSeenAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`}\n`
 
-const phoneSummary = (state: PhoneLinkState): string => {
+export const phoneSummary = (state: PhoneLinkState): string => {
   if (!state.enabled) return 'Phone access is off. Turn it on with "harnessdesk-host phone on".\n'
   let text = `Phone access is on, port ${state.port ?? 'unknown'}. Away from this network: ${RELAY_WORDS[state.relay]}.\n`
   if (state.pending.length > 0) {
-    text += 'Waiting for your answer:\n' + state.pending.map(one => `  ${one.id}\n    ${printable(one.name) || 'Phone'}\n`).join('')
+    text += 'Waiting for your answer:\n' + state.pending.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}\n`).join('')
   }
-  return text + (state.devices.length > 0 ? 'Paired phones:\n' + state.devices.map(phoneLine).join('') : 'No phone is paired.\n')
+  // Each kind under its own head: a browser or an assistant is not a phone, and holds less than one.
+  const listed = (kind: PhoneDeviceKind) => state.devices.filter(device => kindOf(device) === kind)
+  text += listed('phone').length > 0 ? '' : 'No phone is paired.\n'
+  return text + (['phone', 'browser', 'assistant'] as const).filter(kind => listed(kind).length > 0)
+    .map(kind => `${KIND_WORDS[kind].many}:\n${listed(kind).map(phoneLine).join('')}`).join('')
 }
 
 /** An id as listed, or its first characters when only one entry starts with them. */
@@ -222,7 +233,7 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
   } finally { stop() }
 }
 
-const phoneCommand = async (host: HostConnection, args: readonly string[], io: CommandIo): Promise<number> => {
+export const phoneCommand = async (host: HostConnection, args: readonly string[], io: CommandIo): Promise<number> => {
   const [verb = 'list', id, value] = args
   const most = verb === 'sign-ins' ? 3 : ['allow', 'deny', 'remove'].includes(verb) ? 2 : 1
   if (args.length > most) usageError(PHONE_USAGE)
@@ -249,19 +260,20 @@ const phoneCommand = async (host: HostConnection, args: readonly string[], io: C
     case 'allow': case 'deny': {
       const waiting = pick((await state()).pending, id, 'No phone with that id is waiting. "harnessdesk-host phone list" shows them.')
       await host.call(verb === 'allow' ? 'phone/allow' : 'phone/deny', { id: waiting.id })
-      io.write(`${verb === 'allow' ? 'Allowed' : 'Not allowed'}: "${printable(waiting.name) || 'Phone'}".\n`)
+      io.write(`${verb === 'allow' ? 'Allowed' : 'Not allowed'}: "${called(waiting)}".\n`)
       return 0
     }
     case 'remove': {
       const device = pick((await state()).devices, id, NOT_PAIRED)
       const after = await host.call('phone/revoke', { device: device.id })
       if (after.devices.some(one => one.id === device.id)) throw new Error('That phone could not be removed.')
-      io.write(`Removed "${printable(device.name) || 'Phone'}". Its connection has ended.\n`)
+      io.write(`Removed "${called(device)}". Its connection has ended.\n`)
       return 0
     }
     case 'sign-ins': {
       if (value !== 'on' && value !== 'off') return usageError(PHONE_USAGE)
       const device = pick((await state()).devices, id, NOT_PAIRED)
+      if (kindOf(device) !== 'phone') throw new Error(`Only a phone can sign agents in. "${called(device)}" is ${kindOf(device) === 'browser' ? 'a browser' : 'an assistant'}.`)
       await host.call('phone/device/update', { device: device.id, tiers: withSignIn(device.tiers, value === 'on') })
       io.write(`"${printable(device.name) || 'Phone'}" ${value === 'on' ? 'can sign this machine\'s agents in' : 'can no longer sign agents in here'}.\n`)
       return 0

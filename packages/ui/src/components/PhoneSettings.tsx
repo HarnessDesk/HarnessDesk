@@ -281,6 +281,22 @@ const PhoneScreenSettings = ({ screen, devices, busy, actions }: {
   </Section>
 }
 
+/** Per phone, named as the act on that phone, as Use apps is. */
+export const signInsLabel = (phone: string): string => `Let ${phone} sign agents in`
+const SIGN_INS_DESC = 'Changes which account an agent works as here, for everyone who uses this computer. The sign-in stays on this computer.'
+
+/** Which phones may sign this computer's agents in. No phone may until it is turned on here, and Allow never gives it. */
+const PhoneSignInSettings = ({ devices, busy, onChange }: {
+  readonly devices: readonly PhoneDeviceView[]
+  readonly busy: boolean
+  readonly onChange: (device: PhoneDeviceView, allowed: boolean) => void
+}) => <Section title="Sign agents in from a phone">
+  <Text role="meta" ink="secondary">{SIGN_INS_DESC}</Text>
+  <Rows>{devices.map(device => <Row key={device.id} title={signInsLabel(device.name)}
+    control={<Switch aria-label={signInsLabel(device.name)} checked={device.tiers.includes('signIn')} disabled={busy}
+      onCheckedChange={allowed => onChange(device, allowed)} />} />)}</Rows>
+</Section>
+
 const STARTS_LABEL = 'Let paired phones start a saved Flow'
 const STARTS_DESC = 'A paired phone can start a Flow saved in an open project. It runs as a new Team, and its writers work in a checkout of their own.'
 
@@ -300,7 +316,7 @@ const PhoneStartsSettings = ({ starts, busy, onChange }: {
   </Rows>
 </Section>
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, clock = SYSTEM_CLOCK }: {
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, onSignIns, clock = SYSTEM_CLOCK }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -315,6 +331,8 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   /** Whether a paired phone may start a saved Flow, as the host holds it; the row is left out until it is read. */
   readonly starts?: PhoneStartsView | null
   readonly onStarts?: (mayStart: boolean) => void
+  /** Whether that phone may sign this computer's agents in. */
+  readonly onSignIns?: (device: PhoneDeviceView, allowed: boolean) => void
   /** Where the countdown reads the time; the system clock unless a test hands it one. */
   readonly clock?: PairingClock
 }) => {
@@ -393,6 +411,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>
     </Section>}
     {starts && onStarts && <PhoneStartsSettings starts={starts} busy={busy} onChange={onStarts} />}
+    {onSignIns && phones.length > 0 && <PhoneSignInSettings devices={phones} busy={busy} onChange={onSignIns} />}
     {screenActions && <PhoneScreenSettings screen={screen} devices={phones} busy={busy} actions={screenActions} />}
     {removing && removing.kind === 'browser' && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove browser" cancelLabel="Keep browser" tone="destructive" busy={busy}
       onConfirm={() => { onRevoke(removing); setRemoving(null) }} onCancel={() => setRemoving(null)}>
@@ -471,6 +490,8 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     starts={starts} onStarts={mayStart => void run(() => store.phone.setMayStart(mayStart))}
+    onSignIns={(device, allowed) => void run(() => store.phone.setTiers(device.id,
+      allowed ? [...device.tiers.filter(tier => tier !== 'signIn'), 'signIn'] : device.tiers.filter(tier => tier !== 'signIn')))}
     screen={screen} screenActions={{
       turning,
       onEnable: enabled => { setTurning(enabled); void run(() => store.phone.setScreenEnabled(enabled)).finally(() => setTurning(null)) },

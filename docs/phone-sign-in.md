@@ -10,7 +10,7 @@ This page is the contract the phone app follows. The shapes are `packages/protoc
 
 Signing in changes which account an agent works as, who is billed for it and who can read that work, for everyone who uses the computer. So it is a permission of its own, `signIn`, and no phone has it by default: not reading, not running work and not answering questions implies it. One permission covers all four calls, because a phone that may not sign an agent in has no use for the list.
 
-Give it to one phone on the computer, with the id `phone list` shows, and take it back the same way:
+Give it to one phone on the computer, and take it back the same way: **Settings › Mobile › Sign agents in from a phone** has a switch for each paired phone. On a computer with no window, use the id `phone list` shows:
 
 ```sh
 harnessdesk-host phone sign-ins <id> on
@@ -211,13 +211,12 @@ A wrong code can also end the attempt as `failed`: that is the agent's choice. S
 - **Hold nothing.** Do not write `url`, `code` or a pasted code to disk, a log, a notification or analytics.
 - **Open `url` in the system browser,** where the person's own sign-in and password manager are. Do not read the page, or fill it in.
 - **Show the whole code,** offer to copy it, and show the time left from `expiresAt`.
-- **A phone learns it has no `signIn` from the refusal** `tierNotGranted` to `phone/signin/list`. Say where it is given: `harnessdesk-host phone sign-ins <id> on` on that computer.
+- **A phone learns it has no `signIn` from the refusal** `tierNotGranted` to `phone/signin/list`. Say where it is given: Settings › Mobile on that computer, or `harnessdesk-host phone sign-ins <id> on` on one with no window.
 
 ## Limits
 
 - One sign-in at a time for each agent. One started in the desk's own window is not shown to phones, and either can replace the other.
 - When an agent holds several accounts as separate entries, each is its own row. An extra one a person could name is shown as the agent and a number, `Agent (account 2)`, whatever it is called on the computer.
-- Settings › Mobile does not show this permission yet, so it is given on the command line.
 
 ## What leaves the computer, and what is kept
 

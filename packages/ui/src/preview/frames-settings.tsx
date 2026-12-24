@@ -193,6 +193,12 @@ export const SettingsFrames = () => {
           </div>
         </Frame>
       ))}
+      <Frame id="settings-phone-sign-ins" title="Settings › Phone — sign agents in from a phone">
+        <div className="p-4">
+          <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} onSignIns={() => {}} />
+        </div>
+      </Frame>
       <Frame id="settings-phone-browser" title="Settings › Phone — a browser link, and a paired browser">
         <div className="p-4">
           <PhoneSettings state={PHONE_LINK_BROWSER} pairing={PHONE_BROWSER_LINK} error={null} busy={false}

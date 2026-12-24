@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 
-import { HostConnection, managedCommand, printable, type CommandIo } from '../src/managed-commands.js'
+import { HostConnection, managedCommand, phoneCommand, phoneSummary, printable, type CommandIo } from '../src/managed-commands.js'
 import { runningManagedHost } from '../src/managed-host.js'
 import { until } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
@@ -245,4 +245,30 @@ test('the passphrase opens encrypted storage for one run, and a host without it 
 
 test('text from elsewhere is made safe for a terminal', () => {
   assert.equal(printable('Jane\u001b]0;x\u0007 \u202eDoe\n'), 'Jane ]0;x Doe')
+})
+
+test('a browser and an assistant are listed as what they are, and only a phone may sign agents in', async () => {
+  const device = (id: string, name: string, kind?: 'browser' | 'assistant') => ({
+    id, name, ...(kind ? { kind } : {}), tiers: ['read'] as const, createdAt: 1, lastSeenAt: null, route: null,
+  })
+  const state = {
+    enabled: true, port: 4100, relay: 'off', usedCodes: [], replacedCodes: [], refusals: [],
+    pending: [{ id: 'ask-1', deviceId: 'x', name: '', kind: 'assistant', requestedAt: 1 }],
+    devices: [device('browser-1', 'Jane Doe’s browser', 'browser'), device('phone-1', 'Jane’s phone'), device('assistant-1', '', 'assistant')],
+  } as unknown as Parameters<typeof phoneSummary>[0]
+  const listed = phoneSummary(state)
+  assert.match(listed, /Waiting for your answer:\n {2}ask-1\n {4}Assistant \(assistant\)/)
+  assert.match(listed, /Paired phones:\n {2}phone-1\n {4}Jane’s phone \(read\)/)
+  assert.match(listed, /Browsers:\n {2}browser-1\n {4}Jane Doe’s browser \(read\)/)
+  assert.match(listed, /Assistants:\n {2}assistant-1\n {4}Assistant \(read\)/)
+  assert.match(phoneSummary({ ...state, devices: [device('browser-1', 'Jane Doe’s browser', 'browser')] }), /No phone is paired\.\nBrowsers:/)
+
+  const called: string[] = []
+  const host = { call: async (method: string) => { called.push(method); return state } } as unknown as HostConnection
+  const io: CommandIo = { interactive: false, write: () => {}, ask: async () => '' }
+  await assert.rejects(phoneCommand(host, ['sign-ins', 'browser-1', 'on'], io), /Only a phone can sign agents in\. "Jane Doe’s browser" is a browser\./)
+  await assert.rejects(phoneCommand(host, ['sign-ins', 'assistant-1', 'on'], io), /"Assistant" is an assistant\./)
+  assert.ok(!called.includes('phone/device/update'), 'nothing was changed')
+  assert.equal(await phoneCommand(host, ['sign-ins', 'phone-1', 'on'], io), 0)
+  assert.ok(called.includes('phone/device/update'))
 })

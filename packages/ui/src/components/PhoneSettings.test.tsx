@@ -1058,3 +1058,28 @@ it('asking for a browser’s link sends its kind, and a phone’s code sends non
   await phone.pairing('phone')
   expect(sent).toEqual([['phone/pairing', { kind: 'browser' }], ['phone/pairing', {}], ['phone/pairing', {}]])
 })
+
+it('signing agents in is off for every phone until its own switch is turned on, and a browser never has one', () => {
+  const label = 'Let Jane Doe’s phone sign agents in'
+  const mounted = (state: PhoneLinkState) => {
+    const box = document.createElement('div'); document.body.append(box)
+    const root = createRoot(box), onSignIns = vi.fn()
+    act(() => root.render(<PhoneSettings state={state} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onSignIns={onSignIns} />))
+    clean.push(() => { act(() => root.unmount()); box.remove() })
+    return { box, onSignIns }
+  }
+  const phones = { ...linked, pending: [], devices: [...linked.devices, browserRow] }
+  const off = mounted(phones)
+  expect(off.box.querySelector(`[aria-label="${label}"]`)!.getAttribute('aria-checked')).toBe('false')
+  expect(off.box.textContent).toContain('Changes which account an agent works as here')
+  expect(off.box.querySelector('[aria-label="Let Jane Doe’s browser sign agents in"]')).toBeNull()
+  toggle(label, off.box)
+  expect(off.onSignIns).toHaveBeenCalledWith(linked.devices[0], true)
+  const held = { ...linked.devices[0]!, tiers: ['read', 'signIn'] as const }
+  const on = mounted({ ...phones, devices: [held] })
+  expect(on.box.textContent).toContain('Read, Sign agents in')
+  toggle(label, on.box)
+  expect(on.onSignIns).toHaveBeenCalledWith(held, false)
+  // With no phone paired there is nobody to allow.
+  expect(mounted({ ...phones, devices: [browserRow] }).box.textContent).not.toContain('Sign agents in')
+})
