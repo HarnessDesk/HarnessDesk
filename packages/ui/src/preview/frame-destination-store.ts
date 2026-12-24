@@ -6,6 +6,7 @@ import type { Worktree, HostMethodName, HostParams, RuntimeId, SessionId } from 
 import { runtimeId, sessionId, sessionKey, sessionIndexCompare, sessionIndexCursorOf } from '@harnessdesk/protocol'
 import { focusedPane } from '../state/layout'
 import { destinationOf } from '../state/destinations'
+import { answerAssistants } from './assistants-fixture'
 import { PREVIEW_PAGE_PICTURE, PREVIEW_PLAY, playFindingTurn } from './browser-work-fixture'
 import { captureHealth, provenancePage, sceneCommit } from './provenance-fixture'
 export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit = false, playConversation = false } = {}): AppStore => {
@@ -189,11 +190,12 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
     }
     if (method === 'app/state/get') return {}
     if (method === 'app/state/set') return {}
-    // MCP client starts are host state, answered by the fixture's own stub.
+    // Assistants and their daily number are host state, answered by the fixture's own stubs.
+    if (method.startsWith('assistants/')) return answerAssistants(store.assistants.state, method, params)
     if (method === 'app/mcpStarts/get') return fixture.loadMcpStarts()
     if (method === 'app/mcpStarts/set') {
-      const { revision, ...patch } = params as HostParams<'app/mcpStarts/set'>
-      return fixture.setMcpStarts(revision, patch)
+      const { revision, dailyStarts } = params as HostParams<'app/mcpStarts/set'>
+      return fixture.setMcpStarts(revision, dailyStarts)
     }
     const query = params as { runtime: RuntimeId; root: string; project: string; account: string; plan?: string|null }
     if (method === 'runtime/account') return store.getSnapshot().accountsByRuntime[query.runtime] ?? seed.accountsByRuntime[query.runtime] ?? {accounts:[],signInMethods:[]}

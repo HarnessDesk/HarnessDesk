@@ -19,6 +19,7 @@ import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
 import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
+import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
 import { readDiffPrefs } from '../editor'
@@ -1011,7 +1012,7 @@ export class AppStore {
     return this.#writePreference({ clientsMayAnswer: value }, 'Letting local clients answer for you')
   }
 
-  /** Whether MCP clients may start work on this desk, and how many starts today has left. `null` when the desk cannot say. */
+  /** How many starts assistants may make a day, and how many today has left. `null` when the desk cannot say. */
   async loadMcpStarts(): Promise<McpStartsView | null> {
     try {
       return await this.transport.request('app/mcpStarts/get', {})
@@ -1020,12 +1021,12 @@ export class AppStore {
     }
   }
 
-  /** Changes the MCP start switch or the daily number, from the revision last read. `null` when it was not saved, with a notice saying why. */
-  async setMcpStarts(revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number }): Promise<McpStartsView | null> {
+  /** Changes the daily number, from the revision last read. `null` when it was not saved, with a notice saying why. */
+  async setMcpStarts(revision: number, dailyStarts: number): Promise<McpStartsView | null> {
     try {
-      return await this.transport.request('app/mcpStarts/set', { revision, ...patch })
+      return await this.transport.request('app/mcpStarts/set', { revision, dailyStarts })
     } catch (error) {
-      this.resultNotice('error', `Letting MCP clients start work could not be saved. ${describe(error)}`)
+      this.resultNotice('error', `Starts a day could not be saved. ${describe(error)}`)
       return null
     }
   }
@@ -1143,6 +1144,8 @@ export class AppStore {
   hostTime(): HostTimeInterval | null { return this.#hostClock.read() }
   readonly lead: ReturnType<typeof createLeadState>
   readonly phone: ReturnType<typeof createPhoneState>
+  /** The assistants the person lets use this desk, and any asking now. */
+  readonly assistants: ReturnType<typeof createAssistantsState>
   /** Carry-on questions of Team and Flow seats, answered from the Team's `limit` notice. */
   readonly seatCarryOn: ReturnType<typeof createSeatCarryOnState>
   #featureRevision = 0
@@ -2052,6 +2055,7 @@ export class AppStore {
         if (notification.method === 'app/features/changed') { ++this.#featureRevision; this.#applyFeatures(notification.params) }
         if (this.#snapshot.leadAvailable) this.lead.changed(notification)
         if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
+        this.assistants.changed(notification)
         this.seatCarryOn.changed(notification)
         if (notification.method === 'provenance/changed') {
           const { project, revision, health } = notification.params
@@ -2523,6 +2527,7 @@ export class AppStore {
           this.#patch({ status, features: null, leadAvailable: false, captureHealth: new Map(), provenanceRevision: new Map() })
           this.lead.reset()
           this.phone.reset()
+          this.assistants.reset()
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
@@ -2541,6 +2546,8 @@ export class AppStore {
             }).catch(() => {})
           }
           if (previous !== 'open') void this.loadCaptureHealth().catch(() => {})
+          // An assistant that opened HarnessDesk may already be asking when the window first connects.
+          if (previous !== 'open') void this.assistants.refresh().catch(() => {})
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
           // A Flow's approval answered or withdrawn while the link was down.
@@ -2555,6 +2562,7 @@ export class AppStore {
     this.#hostClock = new HostClockController(() => this.transport.request('host/clock', {}), () => this.#patch({}))
     this.lead = createLeadState(this.transport, () => this.#snapshot.leadAvailable)
     this.phone = createPhoneState(this.transport)
+    this.assistants = createAssistantsState(this.transport)
     this.phone.subscribe(() => { const phoneLink = this.#snapshot.features?.mobile === true && !this.#snapshot.features.problem; if (phoneLink !== this.#snapshot.phoneLink) this.#patch({ phoneLink }) })
     this.seatCarryOn = createSeatCarryOnState(this.transport)
     this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state, seatMoves: this.seatCarryOn.moves }))

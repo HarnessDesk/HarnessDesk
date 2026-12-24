@@ -34,6 +34,7 @@ import { Toaster } from '../design'
 import { Notices } from '../components/Notices'
 import { PluginReview } from '../components/PluginReview'
 import { conversationAttention, useConversationOrder } from '../components/SessionTree'
+import { AssistantAsk } from '../components/Assistants'
 import { PhoneAsk } from '../components/PhoneSettings'
 import { CommandQuestion } from '../components/CommandQuestion'
 import { CommandPalette } from '../components/CommandPalette'
@@ -660,6 +661,7 @@ export const App = () => {
         }} />
       )}
       <PhoneAsk />
+      <AssistantAsk />
       <Toaster theme={theme} />
       {foldersOpen && <FolderPicker onChoose={path => store.openWorkspace(path, folderChoice.current?.options)} onClose={(chosen = false) => {
         setFoldersOpen(false)

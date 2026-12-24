@@ -21,6 +21,7 @@ import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOn
 import { CEILING_LEVELS } from './ceiling.js'
 import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
+import { ASSISTANT_PERMISSIONS, ASSISTANT_WAIT_MAX_MS, type AssistantPermission } from './assistants.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE } from './capability.js'
 import { PLUGIN_INDEX_PREFERENCE, isFullCommit, isPackageDigest } from './plugin-updates.js'
@@ -28,6 +29,7 @@ import type {
   ClientToHost,
   GitWorktreeCheckout,
   HostMethodName,
+  HostParams,
   WireError,
   WireNotification,
   WireRequest,
@@ -565,8 +567,31 @@ const goalCitation = goalShape({
   at: goalHex([40, 64]),
 })
 
+const assistantPermission = literalUnion(...ASSISTANT_PERMISSIONS)
+const assistantId = atMost(128, isFilled)
+const assistantNeeds: Validator<readonly AssistantPermission[]> = (value, path = '') => {
+  const needs = arrayOf(assistantPermission)(value, path)
+  if (needs.length > ASSISTANT_PERMISSIONS.length || new Set(needs).size !== needs.length) throw new ValidationError(path, 'expected each permission at most once')
+  return needs
+}
+const assistantWait: Validator<number> = (value, path = '') => {
+  const ms = goalInteger(0)(value, path)
+  if (ms > ASSISTANT_WAIT_MAX_MS) throw new ValidationError(path, `expected at most ${ASSISTANT_WAIT_MAX_MS}`)
+  return ms
+}
+const assistantAllow = goalShape({ id: assistantId, allow: isBoolean, start: isBoolean, settings: isBoolean })
+const assistantDeny = goalShape({ id: assistantId, allow: isBoolean })
+/** Allowing says each choice in full: a choice left out must not read as either answer. */
+const assistantAnswer: Validator<HostParams<'assistants/answer'>> = (value, path = '') =>
+  isBoolean(isObject(value, path)['allow'], `${path}.allow`)
+    ? { ...assistantAllow(value, path), allow: true }
+    : { id: assistantDeny(value, path).id, allow: false }
+
 const goalValidators = {
-  'client/hello': goalShape({ client: goalShape({ name: atMost(64, isFilled), version: atMost(64, isFilled) }), protocol: isNumber, pid: optional(isNumber), surface: optional(literalUnion('mcp')) }),
+  'client/hello': goalShape({
+    client: goalShape({ name: atMost(64, isFilled), version: atMost(64, isFilled) }), protocol: isNumber, pid: optional(isNumber),
+    surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
+  }),
   'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),
@@ -2363,7 +2388,11 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
-  'app/mcpStarts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(mcpDailyStarts) }),
+  'app/mcpStarts/set': goalShape({ revision: goalInteger(0), dailyStarts: mcpDailyStarts }),
+  'assistants/state': goalShape({}),
+  'assistants/answer': assistantAnswer,
+  'assistants/update': goalShape({ id: assistantId, permission: assistantPermission, allowed: isBoolean }),
+  'assistants/remove': goalShape({ id: assistantId }),
   'app/signIns/list': goalShape({}),
   'app/signIns/add': goalShape({ site: signInAddress, username: atMost(320, isFilled), password: signInPassword, seed: optional(atMost(1024, isFilled)) }),
   'app/signIns/replace': goalShape({ id: atMost(128, isFilled), password: signInPassword }),

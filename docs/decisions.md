@@ -6657,6 +6657,8 @@ A conversation that reached its usage limit used to stop where it was. The usage
 
 ## An MCP client starts work only when you let it — 2026-11-11
 
+*Superseded in part on 2026-12-23: the switch is gone, and each assistant is asked about by name. See [An assistant is allowed once, by name](#an-assistant-is-allowed-once-by-name--2026-12-23). The daily number, the refund, saved flows only and the stamp stand.*
+
 `harnessdesk mcp` serves the command table to any MCP client, so an agent can read the desk, wait on a run and read cards. Starting work spends, and the person deciding to let an agent spend is not the agent. A client that says hello with `surface: 'mcp'` may start a flow only when Let MCP clients start work is on in Settings › Permissions › MCP clients, and then up to a number of starts a day (5 unless changed, from 1 to 50).
 
 - **Consent, not security.** The surface is stated by the client, so the switch is a person's consent for well-behaved clients, not a lock: the socket's file permissions stay the authority, as they are for the command line. Rejected: treating the stated surface as an identity (anything that can open the socket can say it is the command line).
@@ -10736,3 +10738,42 @@ of turn would put on the queue.
   it, with the reason first in the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
+
+## An assistant is allowed once, by name — 2026-12-23
+
+A person asks their assistant to use HarnessDesk, and the first thing it met was
+a refusal naming a switch three pages deep. Now the first call opens one page,
+**Allow this assistant?**, and the answer is kept for that assistant and listed
+in Settings › Permissions › Assistants. Three permissions, in the words the page
+uses: Read, Start work and Change settings. Reading asks too, which it did not
+before.
+
+- **One place to allow, not two.** Let MCP clients start work is removed. A
+  person who had it on is asked once; nothing carries over silently, since the
+  switch was never about one assistant.
+- **The name is a claim, and the page says so.** Every program the person runs
+  reaches the same private socket and can give any name, so the answer is
+  consent and a record, not a lock. Rejected: a key given to each assistant (the
+  same programs can read the file it is in), and leaving the sentence out
+  (the page would then vouch for something nobody checked).
+- **A no is remembered.** An assistant that could ask again would ask until the
+  answer was yes. One more page appears only for a permission it was never asked
+  about; after that, Settings is where it changes.
+- **What the call needs is marked, never ticked.** Start work and Change settings
+  begin off, whatever the assistant asked for.
+- **Never, for any assistant:** answering an agent's request or a card addressed
+  to the person. The `answer` tier is not given to one even while command-line
+  clients hold it, so `card_answer` is no longer a tool.
+- **Being let in is not being let do everything.** With Read allowed the
+  connection opens, and the one request that needs more is refused. Rejected:
+  refusing the connection, which would hide the desk over a tick the person left
+  off on purpose.
+- **Only `connect` opens the app.** Any other call says no desk is running and
+  points there, so an app the person quit does not come back because an
+  assistant was polling a run. It opens only the app it ships inside, with the
+  person's own basic environment and none of the assistant's.
+- **A question that grows is a new question.** A page that comes to ask for more
+  gets a new id, so a press meant for the narrower one is refused rather than
+  applied to words the person had not read.
+- **The desk's own agents never bring the page up.** A seat has its board tools;
+  its connection leaves the ask out.

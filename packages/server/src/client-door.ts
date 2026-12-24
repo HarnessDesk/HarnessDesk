@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import {
-  CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
+  ASSISTANT_PERMISSIONS, ASSISTANT_TIERS, CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
   wireCodeOf, wireDataOf, wireError,
   type ClientTier, type ClientTopic, type ClientMethodName, type FlowExecutionSummary, type GoalView, type HostParams,
   type HostToClient, type WireNotification,
@@ -227,7 +227,14 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
     if (notification.method === 'flow/execution-changed') observed.covered.add(notification.params.execution.id)
     return true
   }
-  const effectiveTiers = () => options.host.clientTiers().filter(tier => policy === undefined || policy.maximumTiers.includes(tier))
+  /** Read for every request, so what the person changes applies to a connection already open. An assistant's come from its own record. */
+  const effectiveTiers = (assistant: string | null): readonly ClientTier[] => {
+    if (assistant !== null) {
+      const may = options.host.assistants.may(assistant)
+      return ASSISTANT_PERMISSIONS.filter(one => may[one]).map(one => ASSISTANT_TIERS[one])
+    }
+    return options.host.clientTiers().filter(tier => policy === undefined || policy.maximumTiers.includes(tier))
+  }
   const publishDiscovery = options.discovery !== false
   if (process.platform === 'win32') {
     logger.info('client door is not available on this platform')
@@ -285,6 +292,8 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
       /* What the connection says it serves, like its name: stated, never trusted.
          A host-policy door (the Lead's) is its own surface and states none. */
       let surface: 'mcp' | undefined
+      /** The name an assistant was let in under, once it was. */
+      let assistant: string | null = null
       let statedPid: number | null = null
       let subscription: Subscription = { topics: [] }
       let proposal: { snapshots: WireNotification[] } | null = null
@@ -327,6 +336,10 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               inScope(notification, await scopeViews(options.host, subscription.scope), subscription.scope)) send(notification)
         })
       })
+      // Taking Read away, or removing the assistant, ends what it has open.
+      const detachAssistants = options.host.assistants.onChange(() => {
+        if (assistant !== null && !options.host.assistants.may(assistant).look) ws.close(1008, 'assistant-not-allowed')
+      })
       const lifetime = new AbortController()
       ws.on('message', raw => enqueue(async () => {
         let value: unknown
@@ -345,7 +358,12 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         const { id, method } = envelope
         const params = typeof value === 'object' && value !== null && 'params' in value ? value.params : undefined
         tier = clientTierFor(method, params)
-        const refused = clientRefusal(method, hello, effectiveTiers(), params, policy !== undefined)
+        const refused = clientRefusal(method, hello, effectiveTiers(assistant), params, policy !== undefined)
+        if (refused === 'tierNotGranted' && assistant !== null) {
+          refuse(id, method, 'assistantNotAllowed', tier === 'answer'
+            ? 'An assistant cannot answer for the person. Ask them to answer in HarnessDesk.'
+            : 'HarnessDesk does not let this assistant do that. The person can change it in HarnessDesk, in Settings › Permissions › Assistants.'); return
+        }
         if (refused) {
           const message = refused === 'tierNotGranted' && tier === 'answer'
             ? 'Enable Let command-line clients answer for me in Settings › Permissions.'
@@ -366,7 +384,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           catch { denied = 'connectionPolicy' }
           if (denied !== null) { refuse(id, method, denied, `Client request refused: ${denied}.`); return }
           // Authorization can await host facts; a live desk revocation still wins.
-          const revoked = clientRefusal(method, hello, effectiveTiers(), params, true)
+          const revoked = clientRefusal(method, hello, effectiveTiers(null), params, true)
           if (revoked) { refuse(id, method, revoked, `Client request refused: ${revoked}.`); return }
         }
         if (parsed.method === 'client/hello') {
@@ -374,6 +392,17 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
           if (params.protocol !== CLIENT_PROTOCOL) {
             refuse(id, method, 'incompatible', 'The client and desk speak different protocol versions.', { clientProtocol: params.protocol, hostProtocol: CLIENT_PROTOCOL })
             ws.close(1002, 'incompatible'); return
+          }
+          if (!policy && params.surface === 'mcp') {
+            // Asked before anything about this desk is read, so a name nobody allowed learns only that it must wait.
+            try { await options.host.assistants.admit(params.client.name, params.ask) }
+            catch (error) {
+              identity = `${params.client.name}@${params.client.version}`
+              surface = 'mcp'
+              statedPid = params.pid ?? null
+              refuse(id, method, wireCodeOf(error) ?? 'methodFailed', error instanceof Error ? error.message : String(error)); return
+            }
+            assistant = params.client.name
           }
           try {
             const info = await options.host.call('host/hello', { clientVersion: params.client.version })
@@ -390,7 +419,8 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             hello = true
             greeted.add(ws)
             send({ id, ok: true, result: { protocolVersion: CLIENT_PROTOCOL, hostVersion: options.hostVersion,
-              desk: { home, pid: process.pid, startedAt }, tiers: effectiveTiers(),
+              desk: { home, pid: process.pid, startedAt }, tiers: effectiveTiers(assistant),
+              ...(assistant !== null ? { assistant: await options.host.assistantHello(assistant) } : {}),
               methods: Object.keys(CLIENT_METHODS).filter(method =>
                 (policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)) &&
                 (!(policy || surface === 'mcp') || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
@@ -508,7 +538,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         }
       }))
       ws.on('close', () => {
-        lifetime.abort(); detach(); greeted.delete(ws)
+        lifetime.abort(); detach(); detachAssistants(); greeted.delete(ws)
         audit({ kind: 'client/closed', client: identity, statedPid })
       })
       ws.on('error', error => logger.warn('client socket error', { error: String(error) }))

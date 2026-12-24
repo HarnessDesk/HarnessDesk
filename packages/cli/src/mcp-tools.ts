@@ -59,8 +59,10 @@ export class ToolInputError extends Error {}
 
 /** Commands with no tool, and why. A command added to `COMMANDS` needs a tool or a line here. */
 export const MCP_EXCLUDED: Readonly<Record<string, string>> = {
+  desks: 'greets every desk running here, and each would ask the person; an assistant uses the one its server was given',
   watch: 'streams forever; use run_wait or status',
   'run start': 'starts an ordinary conversation with local permission choices',
+  'card answer': 'speaks as the person, which an assistant never does; the person answers at the desk',
   record: 'reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal',
   'plugin new': 'writes a folder on the person\'s machine; plugin work is done at the command line',
   'plugin check': 'reads a folder on the person\'s machine; plugin work is done at the command line',
@@ -117,10 +119,17 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
     description: 'Waits for a flow to finish or need a person, up to the requested timeout.',
     returns: '`run`, `state`, `reason`, `exit` and `ended`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
   },
+  connect: {
+    description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
+    returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left).',
+  },
   runs: { description: 'Lists flow runs, newest first. Set all to include ended runs.' },
   'run show': { description: 'Reads a flow run and its recorded state, rounds and ending.' },
   'library show': { returns: 'The library entry, usage and definition as JSON. With text set to true, returns the readable definition as plain text.' },
 }
+
+/** What each tier is called on the page that asks the person, and in Settings. */
+const PERMISSION: Readonly<Record<string, string>> = { read: 'Read', run: 'Start work', settings: 'Change settings' }
 
 function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
   const described = slot.spelling
@@ -129,6 +138,8 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
   const words = slot.key === 'card' ? 'The whole-number card id, written as a string of digits (for example, "42"). Keep its Team id for follow-up calls.'
     : command.name === 'flow start' && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue.'
     : command.name === 'run stop' && slot.key === 'run' ? 'The flow run id returned by runs or flow_start.'
+    : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow or a task.'
+    : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, or turn a plugin on or off.'
     : described
   const description = words === undefined ? {} : { description: words }
   if (!slot.spelling) {
@@ -177,11 +188,10 @@ function toolOf(command: CommandLike): McpTool {
   for (const slot of slots) properties[slot.key] = propertyOf(command, slot)
   const required = slots.filter(slot => slot.required).map(slot => slot.key)
   const confirms = command.flags.includes('yes')
-  const starts = command.tier === 'run' && command.methods.includes('flow/start-goal')
   const description = [
     MCP_COPY[command.name]?.description ?? command.description,
     `Returns: ${MCP_COPY[command.name]?.returns ?? command.json}`,
-    `Tier: ${command.tier}.${starts ? ' Starting work must be allowed in HarnessDesk Settings › Permissions › MCP clients; refused otherwise.' : ''}`,
+    `Needs: ${PERMISSION[command.tier] ?? command.tier}, which the person allows in HarnessDesk.`,
   ].join('\n\n')
   const name = command.name.replace(/ /g, '_')
   return {

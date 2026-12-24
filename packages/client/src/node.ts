@@ -6,9 +6,9 @@ import { existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { WebSocket } from 'ws'
-import { CLIENT_METHODS, type ClientMethodName, type HostToClient } from '@harnessdesk/protocol'
+import { CLIENT_METHODS, type ClientMethodName, type HostParams, type HostToClient } from '@harnessdesk/protocol'
 import { WireCallError, type ClientTransport } from './index.js'
 
 /** The same path, as a process that is not Electron would have to open it. */
@@ -130,6 +130,64 @@ export async function resolveDesk(options: { home?: string; env?: Environment } 
   }
 }
 
+/** The macOS app this program ships inside, or `null` when it runs from anywhere else. */
+export const packagedApp = (execPath = process.execPath, platform: NodeJS.Platform = process.platform): string | null => {
+  const app = dirname(dirname(dirname(execPath)))
+  return platform === 'darwin' && app.endsWith('.app') && basename(dirname(dirname(execPath))) === 'Contents' ? app : null
+}
+
+/**
+ * What the app is opened with: the person's own basics, as opening it from the
+ * Dock would give it. An assistant runs this program with settings, tokens and
+ * switches of its own, and the agents on the desk must not inherit them.
+ */
+const launchEnvironment = (env: Environment): Environment =>
+  Object.fromEntries(['HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'TMPDIR', '__CF_USER_TEXT_ENCODING']
+    .flatMap(name => env[name] === undefined ? [] : [[name, env[name]]]))
+
+export interface OpenDeskOptions {
+  readonly home?: string
+  readonly env?: Environment
+  readonly signal?: AbortSignal
+  /** How long the app has to be ready. */
+  readonly withinMs: number
+  /** Injected by tests; `null` when there is no app to open. */
+  readonly app?: string | null
+  readonly launch?: (app: string, args: readonly string[]) => Promise<void>
+}
+
+/**
+ * The running desk, opening the app when there is none. Only the app this
+ * program ships inside is ever opened, by its own path, never one found by
+ * name or named by the caller. The home goes with it: an app opened by the
+ * system does not inherit the environment this program was given.
+ */
+export async function openDesk(options: OpenDeskOptions): Promise<{ readonly desk: DeskPointer; readonly opened: boolean }> {
+  const env = options.env ?? process.env
+  const missing = async (): Promise<DeskPointer | null> => {
+    try { return await resolveDesk({ home: options.home, env }) }
+    catch (error) { if (error instanceof WireCallError && error.code === 'noDesk') return null; throw error }
+  }
+  const running = await missing()
+  if (running) return { desk: running, opened: false }
+  const app = options.app === undefined ? packagedApp() : options.app
+  if (app === null) throw new WireCallError('noDesk', 'HarnessDesk is not running, and this copy of its command line cannot open it. Ask the person to open HarnessDesk, then call again.')
+  const home = options.home ?? env['HARNESSDESK_HOME']
+  const until = Date.now() + options.withinMs
+  try {
+    await (options.launch ?? (async (path, args) => { await promisify(execFile)('/usr/bin/open', ['-a', path, ...args], { env: { ...launchEnvironment(env) } }) }))(
+      app, home === undefined ? [] : ['--env', `HARNESSDESK_HOME=${resolve(home)}`])
+  } catch (error) {
+    throw new WireCallError('noDesk', `HarnessDesk could not be opened: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  while (Date.now() < until && !options.signal?.aborted) {
+    await new Promise(wake => setTimeout(wake, 250))
+    const desk = await missing()
+    if (desk) return { desk, opened: true }
+  }
+  throw new WireCallError('noDesk', 'HarnessDesk is still opening. Call again in a moment.')
+}
+
 /** WebSocket over the private unix socket. Rechecks the boundary on every connection. */
 export async function localTransport(desk: DeskPointer, options: { env?: Environment; signal?: AbortSignal } = {}): Promise<ClientTransport> {
   try {
@@ -173,10 +231,16 @@ export async function localTransport(desk: DeskPointer, options: { env?: Environ
       // not authentication: another process owned by the user can remove them.
       const env = options.env ?? process.env
       const tier = CLIENT_METHODS[message.method as ClientMethodName]
-      if (tier && tier !== 'read' && (env['HARNESSDESK_GOAL_ID'] !== undefined || env['HARNESSDESK_LANE_ID'] !== undefined)) {
+      const seat = env['HARNESSDESK_GOAL_ID'] !== undefined || env['HARNESSDESK_LANE_ID'] !== undefined
+      if (tier && tier !== 'read' && seat) {
         throw new WireCallError('refused', 'This is one of the desk’s own Seats; use its board tools to run work.')
       }
       if (ws.readyState !== WebSocket.OPEN) throw new WireCallError('disconnected', 'The desk connection is closed.')
+      // Nor may a Seat bring up the page that asks the person to allow an assistant: nobody at the desk just asked for one.
+      if (seat && message.method === 'client/hello') {
+        const { ask: _ask, ...params } = message.params as HostParams<'client/hello'>
+        ws.send(JSON.stringify({ ...message, params })); return
+      }
       ws.send(JSON.stringify(message))
     },
     onMessage: listener => { messages.add(listener); return () => { messages.delete(listener) } },

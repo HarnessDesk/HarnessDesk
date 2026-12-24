@@ -2,7 +2,8 @@ import type { FlowExecution } from './flow-policy.js'
 import type { GoalId } from './goal.js'
 import type { HostMethodName } from './wire.js'
 
-export type ClientTier = 'read' | 'run' | 'answer'
+/** `settings` changes what new work runs with. Only an assistant the person allowed holds it; the command line does not. */
+export type ClientTier = 'read' | 'run' | 'answer' | 'settings'
 export type ClientTopic = 'runs' | 'cards' | 'teams' | 'waiting' | 'notices' | 'seats' | 'reviews' | 'chats'
 
 /** Classified private methods: available only on a host-policy client door.
@@ -99,6 +100,9 @@ export function clientTierFor(method: string, params?: unknown): ClientTier | nu
   return CLIENT_METHODS[method as keyof typeof CLIENT_METHODS]
 }
 
+/** The Lead reads and runs, whatever other tiers the surface comes to have: it never answers for the person or changes their settings. */
+export const isLeadTier = (tier: ClientTier | null): tier is 'read' | 'run' => tier === 'read' || tier === 'run'
+
 export type ClientMethodName = keyof typeof CLIENT_METHODS
 /** The local user's private socket is the authority to spend. Tiers restrict
  * verbs, not that user's processes; no caller-supplied pid proves a Seat.
@@ -107,25 +111,23 @@ export const CLIENT_TIERS_GRANTED_BY_DEFAULT: readonly ClientTier[] = ['read', '
 export const CLIENT_PROTOCOL = 1
 
 /**
- * Whether an MCP client may start work on this desk, and how much of today's
- * allowance it has used. Host-owned state, set only from the window: no method
- * on the client surface reads or changes it. The day is the desk's local
- * calendar day; `remaining` is what is left of it.
+ * How many starts assistants may make a day on this desk, together, and how
+ * much of today's number is used. Whether one may start work at all is its own
+ * permission (`assistants.ts`). Host-owned state, set only from the window: no
+ * method on the client surface reads or changes it. The day is the desk's
+ * local calendar day; `remaining` is what is left of it.
  */
 export interface McpStartsView {
   readonly version: 1
   readonly revision: number
-  readonly mayStart: boolean
   readonly dailyStarts: number
   /** The local day `started` counts, as `YYYY-MM-DD`. */
   readonly day: string
   readonly started: number
   readonly remaining: number
-  /** `environment`: a scripted desk set `HARNESSDESK_MCP_MAY_START=1`, and the switch cannot turn it off. */
-  readonly source: 'stored' | 'environment'
 }
 
-/** The most starts a day an MCP client can be allowed. */
+/** The most starts a day assistants can be allowed. */
 export const MCP_DAILY_STARTS_MAX = 50
 
 export interface FlowExecutionSummary {

@@ -150,7 +150,7 @@ test('the MCP section lists a tool for each command it is given and says why a c
   const mcp = {
     tools: [
       { name: 'ping', command: 'ping', tier: 'read' },
-      { name: 'pour_out', command: 'pour out', tier: 'answer' },
+      { name: 'pour_out', command: 'pour out', tier: 'run' },
     ],
     excluded: { drip: 'never stops dripping' },
     waitDefault: 600,
@@ -161,8 +161,10 @@ test('the MCP section lists a tool for each command it is given and says why a c
   assert.match(text, /## Using it from an agent \(MCP\)\n/)
   assert.ok(text.indexOf('## A first session') < text.indexOf('## Using it from an agent (MCP)'))
   assert.match(text, /claude mcp add harnessdesk -- harnessdesk mcp/)
-  assert.match(text, /\| `ping` \| \[`ping`\]\(#harnessdesk-ping\) \| read \|/)
-  assert.match(text, /\| `pour_out` \| \[`pour out`\]\(#harnessdesk-pour-out\) \| answer \|/)
+  assert.match(text, /\| `ping` \| \[`ping`\]\(#harnessdesk-ping\) \| Read \|/)
+  assert.match(text, /\| `pour_out` \| \[`pour out`\]\(#harnessdesk-pour-out\) \| Start work \|/)
+  assert.match(text, /`connect` opens HarnessDesk/)
+  assert.match(text, /assistantNotAllowed/)
   assert.match(text, /No `drip` tool:\*\* it never stops dripping\./)
   assert.match(text, /waits 600 seconds when no timeout is given, and at most 3600/)
 })

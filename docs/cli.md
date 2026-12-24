@@ -56,7 +56,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | 1 | The desk answered with an error not covered below, or the command failed for another reason. |
 | 2 | An ambiguous Team prefix or conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`. |
 | 3 | No desk: none is running for this home. |
-| 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
+| 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, something the person has not allowed this assistant, or a start with none left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
 | 5 | A wait ended on a person card, a question, a tool approval or evidence needing attention. |
 | 6 | Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs. |
 | 7 | The run stopped, failed or stalled. |
@@ -68,6 +68,7 @@ Every command ends with one of these. A command's own section lists the codes th
 
 | Command | What it does | Tier |
 | --- | --- | --- |
+| [`connect`](#harnessdesk-connect) | Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. | read |
 | [`desks`](#harnessdesk-desks) | Lists the desks running for you: the folder each keeps its state in, its version and when it started. | read |
 | [`status`](#harnessdesk-status) | Shows one desk at a glance: its agents, and each Team with a run in flight. | read |
 | [`teams`](#harnessdesk-teams) | Lists the desk's Teams: each one's id, what it is doing or its state, and its sentence. | read |
@@ -95,6 +96,30 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
 | [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
 | [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save and has the desk reload it. | run |
+
+### `harnessdesk connect`
+
+```
+harnessdesk connect [--start] [--settings]
+```
+
+Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.
+
+Needs the **read** tier.
+
+**Flags**
+
+- `--start`: From an assistant: also ask to start work.
+- `--settings`: From an assistant: also ask to change settings.
+
+**With `--json`**
+
+A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).
+
+**Exit codes**
+
+- `0`: The desk is running.
+- `3`: HarnessDesk is not running and could not be opened, or is still opening.
 
 ### `harnessdesk desks`
 
@@ -857,39 +882,40 @@ harnessdesk card answer TEAM 4 merged
 claude mcp add harnessdesk -- harnessdesk mcp
 ```
 
-Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call, and a call made while no desk is running says so.
+Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call. `connect` opens HarnessDesk when it is not running; every other tool says that no desk is running and points to it. Only the command line inside the app can open it, and only on macOS.
 
 Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default. Run tools on this surface work with flows.
 
-| Tool | Command | Tier |
+| Tool | Command | Needs |
 | --- | --- | --- |
-| `desks` | [`desks`](#harnessdesk-desks) | read |
-| `status` | [`status`](#harnessdesk-status) | read |
-| `teams` | [`teams`](#harnessdesk-teams) | read |
-| `runs` | [`runs`](#harnessdesk-runs) | read |
-| `open` | [`open`](#harnessdesk-open) | run |
-| `flows` | [`flows`](#harnessdesk-flows) | read |
-| `flow_preview` | [`flow preview`](#harnessdesk-flow-preview) | read |
-| `flow_start` | [`flow start`](#harnessdesk-flow-start) | run |
-| `session_show` | [`session show`](#harnessdesk-session-show) | read |
-| `run_show` | [`run show`](#harnessdesk-run-show) | read |
-| `run_stop` | [`run stop`](#harnessdesk-run-stop) | run |
-| `run_wait` | [`run wait`](#harnessdesk-run-wait) | read |
-| `library_list` | [`library list`](#harnessdesk-library-list) | read |
-| `library_show` | [`library show`](#harnessdesk-library-show) | read |
-| `card_show` | [`card show`](#harnessdesk-card-show) | read |
-| `card_handoff` | [`card handoff`](#harnessdesk-card-handoff) | read |
-| `card_answer` | [`card answer`](#harnessdesk-card-answer) | answer |
-| `card_abandon` | [`card abandon`](#harnessdesk-card-abandon) | run |
-| `waiting` | [`waiting`](#harnessdesk-waiting) | read |
-| `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | read |
+| `connect` | [`connect`](#harnessdesk-connect) | Read |
+| `status` | [`status`](#harnessdesk-status) | Read |
+| `teams` | [`teams`](#harnessdesk-teams) | Read |
+| `runs` | [`runs`](#harnessdesk-runs) | Read |
+| `open` | [`open`](#harnessdesk-open) | Start work |
+| `flows` | [`flows`](#harnessdesk-flows) | Read |
+| `flow_preview` | [`flow preview`](#harnessdesk-flow-preview) | Read |
+| `flow_start` | [`flow start`](#harnessdesk-flow-start) | Start work |
+| `session_show` | [`session show`](#harnessdesk-session-show) | Read |
+| `run_show` | [`run show`](#harnessdesk-run-show) | Read |
+| `run_stop` | [`run stop`](#harnessdesk-run-stop) | Start work |
+| `run_wait` | [`run wait`](#harnessdesk-run-wait) | Read |
+| `library_list` | [`library list`](#harnessdesk-library-list) | Read |
+| `library_show` | [`library show`](#harnessdesk-library-show) | Read |
+| `card_show` | [`card show`](#harnessdesk-card-show) | Read |
+| `card_handoff` | [`card handoff`](#harnessdesk-card-handoff) | Read |
+| `card_abandon` | [`card abandon`](#harnessdesk-card-abandon) | Start work |
+| `waiting` | [`waiting`](#harnessdesk-waiting) | Read |
+| `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | Read |
 
-- **Starting work is off until you turn it on.** A tool that starts a flow is refused, with `mcpStartsOff`, until **Let MCP clients start work** is on in Settings › Permissions › MCP clients. Then it counts against a number of starts a day that you choose there, 5 unless you change it, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an MCP client cannot pass `--unattended`. Runs started this way carry an **MCP** chip in the app. A desk started by a script can set `HARNESSDESK_MCP_MAY_START=1` in its environment instead of the switch.
-- **Answers.** `card_answer` speaks as you, so it needs the same **answer** tier as the command line, which is off by default. The Team's channel shows the answer as given from an MCP client, with the name the client gave.
+- **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking.
+- **Starts a day.** Work an assistant starts counts against one number for all of them, 5 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Runs started this way carry an **MCP** chip in the app.
 - **Waiting.** `run_wait` waits 600 seconds when no timeout is given, and at most 3600. A wait that runs out is an answer, not an error: call it again. A client that asks for progress hears from it every 15 seconds and whenever the run changes state, and a client that cancels the call ends the wait.
-- **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: mcpStartsOff: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
+- **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: assistantNotAllowed: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
+- **No `desks` tool:** it greets every desk running here, and each would ask the person; an assistant uses the one its server was given.
 - **No `watch` tool:** it streams forever; use run_wait or status.
 - **No `run start` tool:** it starts an ordinary conversation with local permission choices.
+- **No `card answer` tool:** it speaks as the person, which an assistant never does; the person answers at the desk.
 - **No `record` tool:** it reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal.
 - **No `plugin new` tool:** it writes a folder on the person's machine; plugin work is done at the command line.
 - **No `plugin check` tool:** it reads a folder on the person's machine; plugin work is done at the command line.

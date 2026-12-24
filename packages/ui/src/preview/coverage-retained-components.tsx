@@ -1,3 +1,4 @@
+import { AssistantsSection } from '../components/Assistants'
 import { LeadAway } from '../components/LeadAway'
 import { LeadProactiveCard } from '../components/LeadCards'
 import { LeadCheck } from '../components/LeadCheck'
@@ -7,6 +8,7 @@ import { MentionDecisionRows, MentionStopAttention, type MentionTriageState } fr
 import { LeadStatusPanel, useLeadControls } from '../components/LeadControls'
 import { PhoneAsk, PhoneSettingsSection } from '../components/PhoneSettings'
 import { PromptLinkMarker } from '../components/PromptLinkMarker'
+import { assistantsFixture } from './assistants-fixture'
 import { createLeadFixtureStore } from './frames-lead'
 import { leadContextFacts, leadSceneProjection } from './lead-fixture'
 import { useMemo, useState, useSyncExternalStore } from 'react'
@@ -61,6 +63,16 @@ const LeadAndPhoneCoverage = () => {
     <LeadContextSection />
     <PhoneSettingsSection /><PhoneAsk />
   </StoreProvider>
+}
+
+/** Settings' assistants: one row for each that has asked. The page one brings up is the frame wall's (`frame-assistants=ask`). */
+const AssistantsCoverage = () => {
+  const own = useMemo(() => {
+    const fixture = createLeadFixtureStore('presence')
+    fixture.assistants.changed({ method: 'assistants/changed', params: assistantsFixture(Date.now()) })
+    return fixture
+  }, [])
+  return <StoreProvider store={own}><AssistantsSection /></StoreProvider>
 }
 
 /** The Lead's work list over the work-ledger fixture: one item in each stage's group, as the host would hand it over. */
@@ -123,6 +135,7 @@ export const RetainedComponentsCoverage = () => {
       </Section>
       <Section title="Run budget" level="heading"><BudgetFooter state={budget} now={now} /></Section>
       <LeadAndPhoneCoverage />
+      <AssistantsCoverage />
       <LeadWorkCoverage />
       <MentionTriageCoverage />
       <PromptLinkCoverage />

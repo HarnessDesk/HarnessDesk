@@ -94,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['connect', 'desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -137,7 +137,7 @@ test('arguments permit global flags around a command and validate scopes and com
 })
 
 test('exit codes preserve client boundary and compatibility refusals', () => {
-  for (const [code, expected] of [['noDesk', 3], ['unsafeDirectory', 4], ['unsafeSocket', 4], ['unsafePointer', 4], ['tierNotGranted', 4], ['notOnClientSurface', 4], ['helloFirst', 4], ['badRequest', 4], ['incompatible', 6], ['deskTooOld', 6], ['deadline', 1], ['methodFailed', 1]] as const) {
+  for (const [code, expected] of [['noDesk', 3], ['unsafeDirectory', 4], ['unsafeSocket', 4], ['unsafePointer', 4], ['tierNotGranted', 4], ['assistantWaiting', 4], ['assistantNotAllowed', 4], ['assistantsBusy', 4], ['notOnClientSurface', 4], ['helloFirst', 4], ['badRequest', 4], ['incompatible', 6], ['deskTooOld', 6], ['deadline', 1], ['methodFailed', 1]] as const) {
     assert.equal(errorExit(new WireCallError(code, 'demo')), expected, code)
   }
   assert.equal(errorExit(new Error('error')), 1)

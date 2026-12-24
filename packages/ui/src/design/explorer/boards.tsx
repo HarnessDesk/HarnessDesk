@@ -701,6 +701,13 @@ const RowBoard = () => {
           onCheckedChange={(next) => setPicked(next === true)}
           label={<Text role="navigation">Install for Codex</Text>}
         />
+        <Checkbox
+          data-catalog-case="checkbox-hint"
+          checked={picked}
+          onCheckedChange={(next) => setPicked(next === true)}
+          label="Start work"
+          hint="Tasks and saved Flows. This can use your agents’ plans."
+        />
 
         <SectionHead level="label"
           name="Account marks"

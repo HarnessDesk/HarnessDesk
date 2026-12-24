@@ -1,6 +1,8 @@
 import { createLeadState } from '../state/lead'
 import { sessionBranchesFixture } from './session-branches-fixture'
 import { GITHUB_SOURCE, githubFile, githubPlan } from './library-github-fixture'
+import { createAssistantsState } from '../state/assistants'
+import { answerAssistants } from './assistants-fixture'
 import { createPhoneState } from '../state/phone'
 import { FRAME } from '../design/frame'
 import { DOCUMENT_DIFF } from './run-shapes-fixture'
@@ -1031,6 +1033,10 @@ class PreviewStore {
   readonly phone: ReturnType<typeof createPhoneState> = createPhoneState({
     request: async (method: string, params?: unknown) => (this.answerPhone(method, params) ?? this.phone.state) as never,
   })
+  /** The assistants, answered as the host would from what a frame puts there with `assistants.changed`. */
+  readonly assistants: ReturnType<typeof createAssistantsState> = createAssistantsState({
+    request: async (method: string, params?: unknown) => answerAssistants(this.assistants.state, method, params) as never,
+  })
   #snapshot: AppSnapshot
   #teamFrameSerial = 0
   #pairingSerial = 0
@@ -1842,14 +1848,11 @@ class PreviewStore {
   loadClientsMayAnswer = async (): Promise<boolean> => this.clientsMayAnswer
   setClientsMayAnswer = async (value: boolean): Promise<boolean> => { this.clientsMayAnswer = value; return true }
   private mcpStarts: import('@harnessdesk/protocol').McpStartsView = {
-    version: 1, revision: 0, mayStart: false, dailyStarts: 5, day: '2026-11-11', started: 0, remaining: 5, source: 'stored',
+    version: 1, revision: 0, dailyStarts: 5, day: '2026-11-11', started: 0, remaining: 5,
   }
   loadMcpStarts = async (): Promise<import('@harnessdesk/protocol').McpStartsView> => this.mcpStarts
-  setMcpStarts = async (
-    _revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number },
-  ): Promise<import('@harnessdesk/protocol').McpStartsView> => {
-    const dailyStarts = patch.dailyStarts ?? this.mcpStarts.dailyStarts
-    this.mcpStarts = { ...this.mcpStarts, ...patch, revision: this.mcpStarts.revision + 1, remaining: Math.max(0, dailyStarts - this.mcpStarts.started) }
+  setMcpStarts = async (_revision: number, dailyStarts: number): Promise<import('@harnessdesk/protocol').McpStartsView> => {
+    this.mcpStarts = { ...this.mcpStarts, dailyStarts, revision: this.mcpStarts.revision + 1, remaining: Math.max(0, dailyStarts - this.mcpStarts.started) }
     return this.mcpStarts
   }
   loadQuestionWait = async (): Promise<'5m'> => '5m'

@@ -48,7 +48,7 @@ export const appMethods = {
 
   'app/mcpStarts/get': (ctx) => ctx.mcpStarts.view(),
 
-  'app/mcpStarts/set': (ctx, params) => ctx.mcpStarts.set(params.revision, params),
+  'app/mcpStarts/set': (ctx, params) => ctx.mcpStarts.set(params.revision, params.dailyStarts),
 
   'app/signIns/list': ctx => ctx.credentials.signIns(),
   'app/signIns/add': (ctx, params) => ctx.credentials.addSignIn(params),

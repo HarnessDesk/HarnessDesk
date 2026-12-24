@@ -6,12 +6,13 @@
 import { spawn } from 'node:child_process'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { AssistantsState, HostParams } from '@harnessdesk/protocol'
 
 export const bin = fileURLToPath(new URL('../src/bin.js', import.meta.url))
 /** A ceiling sized for a starved machine, not a wait: every wait ends on the message it waits for (#1289). */
 export const LOADED_MACHINE_MS = 30_000
 /** What the person and a seat put in the environment, which a test sets only on purpose. */
-const AMBIENT = ['HARNESSDESK_GOAL_ID', 'HARNESSDESK_LANE_ID', 'HARNESSDESK_MCP_TRACE', 'HARNESSDESK_MCP_MAY_START', 'HARNESSDESK_CLIENTS_MAY_ANSWER']
+const AMBIENT = ['HARNESSDESK_GOAL_ID', 'HARNESSDESK_LANE_ID', 'HARNESSDESK_MCP_TRACE', 'HARNESSDESK_ASSISTANTS', 'HARNESSDESK_CLIENTS_MAY_ANSWER']
 
 export const cleanEnv = (extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -80,6 +81,27 @@ export const mcpServer = (t: TestContext, env: Readonly<Record<string, string>>)
   const tool = async (name: string, input: object = {}, meta?: object) =>
     (await request('tools/call', { name, arguments: input, ...(meta ? { _meta: meta } : {}) })).result
   return { close, send, request, tool, waitFor, messages, nextId: () => next++, stderr: () => stderr }
+}
+
+/** The desk's own window, as far as answering the page an assistant brings up goes. */
+interface Window { call(method: 'assistants/state', params: Record<string, never>): Promise<AssistantsState>; call(method: 'assistants/answer', params: HostParams<'assistants/answer'>): Promise<AssistantsState> }
+
+/** The page an assistant brought up, once it is there. */
+export const askedPage = async (host: Window) => {
+  const deadline = Date.now() + LOADED_MACHINE_MS
+  for (;;) {
+    const [ask] = (await host.call('assistants/state', {})).asking
+    if (ask) return ask
+    if (Date.now() > deadline) throw new Error('no page asked the person')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+/** Connects as an assistant does, and allows it as the person does. */
+export const allow = async (host: Window, server: McpServer, may: { start?: boolean; settings?: boolean } = {}) => {
+  const connected = server.tool('connect')
+  await host.call('assistants/answer', { id: (await askedPage(host)).id, allow: true, start: may.start ?? false, settings: may.settings ?? false })
+  return await connected
 }
 
 /** Says hello as the placeholder client every MCP test uses. */

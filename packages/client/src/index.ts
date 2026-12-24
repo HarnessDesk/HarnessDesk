@@ -1,5 +1,5 @@
 import {
-  CLIENT_METHODS, CLIENT_PROTOCOL, checkoutWait, pullRequestWait, sessionKey, parseLeadChatChangedParams,
+  type AssistantHelloAsk, CLIENT_METHODS, CLIENT_PROTOCOL, checkoutWait, pullRequestWait, sessionKey, parseLeadChatChangedParams,
   type CheckoutWaitSurface, type ClientMethodName, type ClientTier, type FindingRunView, type FlowExecution, type GoalActivity,
   type HostParams, type HostResult, type HostToClient, type Intent, type TeamState,
   type SeatActivity, type FindingRoundPublication, type Approval, type GoalView, type RuntimeId, type SessionId, type WireNotification, type WireRequest,
@@ -55,8 +55,13 @@ export interface Client {
 export interface ConnectOptions {
   readonly transport: () => Promise<ClientTransport>
   readonly client: HostParams<'client/hello'>['client']
-  /** Stated on the hello, like `client`: `mcp` when serving an MCP client. The desk gates starting work on it. */
+  /** Stated on the hello, like `client`: `mcp` when serving an assistant, which the person allows on the desk. */
   readonly surface?: 'mcp'
+  /**
+   * What an assistant's first hello may ask the person for, and how long it waits for the answer. A reconnect never
+   * asks: what the person has taken away since is refused, not requested again.
+   */
+  readonly ask?: AssistantHelloAsk
   /** Local recovery instructions for checkout waits. */
   readonly checkoutWaitSurface?: CheckoutWaitSurface
   readonly subscribe?: HostParams<'client/subscribe'>
@@ -582,7 +587,9 @@ export async function connect(options: ConnectOptions): Promise<Client> {
       if (readyToReconnect && !reconnecting) void reconnect()
     })]
     try {
-      hello = await request('client/hello', { client: options.client, protocol: CLIENT_PROTOCOL, ...(options.surface ? { surface: options.surface } : {}) })
+      const ask = reconnected ? undefined : options.ask
+      hello = await request('client/hello', { client: options.client, protocol: CLIENT_PROTOCOL, ...(options.surface ? { surface: options.surface } : {}),
+        ...(ask ? { ask } : {}) }, Date.now() + 30_000 + (ask?.waitMs ?? 0))
       if (hello.protocolVersion !== CLIENT_PROTOCOL) throw new WireCallError('incompatible', 'The client and desk speak different protocol versions.')
       ready = true
       readyToReconnect = true

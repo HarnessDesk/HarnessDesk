@@ -2475,6 +2475,41 @@ as an explicit decision. The same section is focused when a seating refusal's
 fix opens Settings; Approvals and Rules remain beside it and do not
 auto-answer held peer actions.
 
+**Allow this assistant?** An assistant on this computer reaches the desk through
+`harnessdesk mcp`. The first time one calls, whatever page is open, one dialog
+asks (`AssistantAsk`, mounted beside the phone's), and the window comes forward
+once for it. It gives the name the program calls itself, in code type, and says
+that HarnessDesk can't check it. **Where** says it is only on this computer, with
+no account; it is text because there is one answer today, and the line keeps the
+place of the choice an assistant elsewhere will need. **What it may do** has
+three ticks: Read, on and not to be taken off here; Start work and Change
+settings, off, with **Asked for** beside what the call needs. A line says what no
+tick gives. Escape is Don't allow, a click outside does nothing, and no control
+is focused. One question shows at a time, after a phone's.
+
+- **Already allowed:** no page.
+- **Not allowed:** no page again. The assistant is told where you can change it.
+- **Allowed, and a later call needs more:** the page once more, titled **Allow
+  this assistant to do more?**, with what it has ticked and fixed. Allow stays
+  disabled until something more is ticked.
+- **HarnessDesk was closed:** the assistant's `connect` opens it, and the page is
+  there when the window is.
+- **Not answered:** the call gives up after 40 seconds and says so. The page
+  stays for ten minutes, and the next call finds the answer.
+
+**Settings › Permissions › Assistants** lists everyone who has asked: the name,
+a chip with what it may do or **Not allowed**, and when it was last used.
+**Change** opens the same three ticks, where Read can be taken away too, and that
+takes the rest with it. **Remove** disconnects it now; it asks again next time,
+and work it started goes on. Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
+5 unless changed) is one number for all assistants together, counted from local
+midnight, and its row says how many are used; a start that fails is not counted.
+All of it is host state (`assistants/*`, `app/mcpStarts/*`), checked on every
+call, so a change applies to an assistant already connected. There is no other
+switch that allows one. `HARNESSDESK_ASSISTANTS=1` allows every assistant on a
+scripted desk, and the section says so. A run started this way carries an **MCP**
+chip before its title in a Team's Runs, whose hover title names the client.
+
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
 clients. The per-desk preference `clientsMayAnswer` grants the `answer` tier
@@ -2483,16 +2518,6 @@ turning it off revokes answering for clients already connected.
 For a scripted desk, `HARNESSDESK_CLIENTS_MAY_ANSWER=1` also grants that tier,
 regardless of the stored switch. The switch shows and changes the stored
 preference; disabling it does not remove that environment override.
-
-Beneath it, **MCP clients** has **Let MCP clients start work**, off by default,
-and **Starts a day** (1, 3, 5, 10, 20 or 50; 5 unless changed). While the switch
-is on, its row says how many of the day's starts are used, counted from local
-midnight; a start that fails is not counted. Both are host state
-(`app/mcpStarts/get` and `app/mcpStarts/set`, saved against a revision), so a
-second window or a client already connected sees the change on its next call.
-`HARNESSDESK_MCP_MAY_START=1` grants starts for a scripted desk and locks the
-switch, whose hover title names it. A run started this way carries an **MCP**
-chip before its title in a Team's Runs, whose hover title names the client.
 
 **Runtimes** lists every registered runtime with its accounts beneath it.
 Its Process cost section lists runtimes holding processes, with process count and

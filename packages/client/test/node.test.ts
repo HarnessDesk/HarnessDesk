@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocketServer } from 'ws'
-import { findDesks, resolveDesk, localTransport, canonicalProject, type DeskPointer } from '../src/node.js'
+import { findDesks, openDesk, packagedApp, resolveDesk, localTransport, canonicalProject, type DeskPointer } from '../src/node.js'
 import { WireCallError } from '../src/index.js'
 
 const rig = async () => {
@@ -20,11 +20,13 @@ const rig = async () => {
   const server = createServer()
   const sockets = new WebSocketServer({ noServer: true })
   const urls: (string | undefined)[] = []
+  const params: unknown[] = []
   server.on('upgrade', (request, socket, head) => {
     urls.push(request.url)
     sockets.handleUpgrade(request, socket, head, ws => {
       ws.on('message', raw => {
         const request = JSON.parse(raw.toString())
+        params.push(request.params)
         ws.send(JSON.stringify({ id: request.id, ok: true, result: [] }))
       })
     })
@@ -33,7 +35,7 @@ const rig = async () => {
   await fs.chmod(socketPath, 0o600)
   const write = async (patch: Record<string, unknown> = {}) => fs.writeFile(pointerPath, JSON.stringify({ ...desk, socketPath: undefined, ...patch }), { mode: 0o600 })
   await write()
-  return { directory, home, socketPath, pointerPath, desk, urls, write, env: { HARNESSDESK_CLIENT_DIR: directory },
+  return { directory, home, socketPath, pointerPath, desk, urls, params, write, env: { HARNESSDESK_CLIENT_DIR: directory },
     cleanup: async () => { for (const ws of sockets.clients) ws.terminate(); await new Promise<void>(resolve => sockets.close(() => server.close(() => resolve()))); await fs.rm(directory, { recursive: true, force: true }) } }
 }
 
@@ -125,3 +127,52 @@ for (const marker of ['HARNESSDESK_GOAL_ID', 'HARNESSDESK_LANE_ID']) {
     transport.close()
   })
 }
+
+test('the Node transport lets a Seat greet the desk, never ask the person to allow an assistant', async t => {
+  const r = await rig(); t.after(r.cleanup)
+  const ask = { needs: ['start'], waitMs: 1000 } as const
+  const hello = { client: { name: 'example-client', version: '1' }, protocol: 1, surface: 'mcp' } as const
+  for (const [env, expected] of [[{}, { ...hello, ask }], [{ HARNESSDESK_GOAL_ID: 'demo' }, hello]] as const) {
+    const transport = await localTransport(r.desk, { env })
+    const response = new Promise(resolve => transport.onMessage(resolve))
+    transport.send({ id: 1, method: 'client/hello', params: { ...hello, ask } })
+    await response
+    assert.deepEqual(r.params.at(-1), expected)
+    transport.close()
+  }
+})
+
+test('only the app this program ships inside can be opened, and only on macOS', () => {
+  assert.equal(packagedApp('/Applications/HarnessDesk.app/Contents/MacOS/HarnessDesk', 'darwin'), '/Applications/HarnessDesk.app')
+  for (const path of ['/opt/homebrew/bin/node', '/Applications/HarnessDesk.app/Contents/node', '/x/Demo.app/Other/MacOS/Demo']) assert.equal(packagedApp(path, 'darwin'), null, path)
+  assert.equal(packagedApp('/Applications/HarnessDesk.app/Contents/MacOS/HarnessDesk', 'linux'), null)
+})
+
+test('openDesk finds a running desk without opening anything, and opens the app for the home it was given', async t => {
+  const r = await rig(); t.after(r.cleanup)
+  const launched: { app: string; args: readonly string[] }[] = []
+  const options = { home: r.home, env: r.env, withinMs: 5_000, app: '/Applications/Demo.app' }
+  const running = await openDesk({ ...options, launch: async (app, args) => { launched.push({ app, args }) } })
+  assert.equal(running.opened, false)
+  assert.equal(running.desk.home, r.home)
+  assert.equal(launched.length, 0)
+
+  await fs.rename(r.pointerPath, `${r.pointerPath}.away`)
+  const opened = await openDesk({ ...options, launch: async (app, args) => { launched.push({ app, args }); setTimeout(() => void fs.rename(`${r.pointerPath}.away`, r.pointerPath), 300) } })
+  assert.equal(opened.opened, true)
+  assert.deepEqual(launched, [{ app: '/Applications/Demo.app', args: ['--env', `HARNESSDESK_HOME=${r.home}`] }])
+})
+
+test('openDesk says plainly when there is no app to open, it cannot be opened, or it is not ready in time', async t => {
+  const r = await rig(); t.after(r.cleanup)
+  await fs.rm(r.pointerPath)
+  const noDesk = (words: RegExp) => (error: unknown) => error instanceof WireCallError && error.code === 'noDesk' && words.test(error.message)
+  const options = { home: r.home, env: r.env, withinMs: 300 }
+  await assert.rejects(openDesk({ ...options, app: null }), noDesk(/Ask the person to open HarnessDesk/))
+  await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => { throw new Error('no such app') } }), noDesk(/could not be opened: no such app/))
+  await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => {} }), noDesk(/still opening/))
+  const cancelled = new AbortController(); cancelled.abort()
+  const started = Date.now()
+  await assert.rejects(openDesk({ ...options, withinMs: 60_000, app: '/x.app', launch: async () => {}, signal: cancelled.signal }), noDesk(/still opening/))
+  assert.ok(Date.now() - started < 5_000, 'a cancelled call stops waiting')
+})

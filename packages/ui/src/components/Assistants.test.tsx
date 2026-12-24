@@ -1,0 +1,223 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import type { AssistantsState, HostMethodName, McpStartsView } from '@harnessdesk/protocol'
+
+import { answerAssistants, assistantAskFixture, assistantsFixture } from '../preview/assistants-fixture'
+import { previewStore } from '../preview/harness'
+import { createAssistantsState } from '../state/assistants'
+import { StoreProvider } from '../state/context'
+import { AppStore } from '../state/store'
+import { SettingsTestPage as Settings } from '../test-support/settings-page'
+import { ASSISTANT_NEVER, ASSISTANT_WHERE, AssistantAsk } from './Assistants'
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const clean: (() => void)[] = []
+afterEach(() => { clean.splice(0).forEach(fn => fn()); document.body.innerHTML = '' })
+
+const NOW = Date.UTC(2026, 11, 23, 20)
+const desk = (first: AssistantsState) => {
+  const store = previewStore()
+  const calls: [string, unknown][] = []
+  let refuse: string | null = null
+  const assistants = createAssistantsState({
+    request: (async (method: HostMethodName, params: unknown) => {
+      calls.push([method, params])
+      if (refuse) throw new Error(refuse)
+      return answerAssistants(assistants.state, method, params)
+    }) as never,
+  })
+  assistants.changed({ method: 'assistants/changed', params: first })
+  Object.assign(store, { assistants })
+  return { store, assistants, calls, refuse: (message: string | null) => { refuse = message } }
+}
+const mount = async (node: React.ReactNode, store: AppStore) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}>{node}</StoreProvider>) })
+  return box
+}
+const page = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const button = (within: ParentNode, words: string) => [...within.querySelectorAll('button')].find(one => (one.getAttribute('aria-label') ?? one.textContent) === words)!
+const press = (within: ParentNode, words: string) => act(async () => { button(within, words).click() })
+/** The three boxes by the words that name them, as a screen reader would find them. */
+const tick = (within: ParentNode, words: string) => [...within.querySelectorAll<HTMLElement>('[role="checkbox"]')]
+  .find(one => document.getElementById(one.getAttribute('aria-labelledby')!)?.textContent?.startsWith(words))!
+const ticks = (within: ParentNode) => ['Read', 'Start work', 'Change settings'].map(one => tick(within, one).getAttribute('aria-checked') === 'true')
+
+it('says the name is only what the program calls itself, and starts with Read alone', async () => {
+  const { store, calls } = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, store as never)
+  const ask = page()!
+  expect(ask.textContent).toContain('Allow this assistant?')
+  expect(ask.textContent).toContain('A program on this computer calls itself example-client')
+  expect(ask.textContent).toContain('HarnessDesk can’t check that name.')
+  expect(ask.textContent).toContain(ASSISTANT_WHERE)
+  expect(ask.textContent).toContain(ASSISTANT_NEVER)
+  expect(ask.textContent).not.toMatch(/sign in/i)
+  expect(ticks(ask)).toEqual([true, false, false])
+  expect(tick(ask, 'Read').hasAttribute('data-disabled')).toBe(true)
+  // What the call needs is marked, never ticked for the person.
+  expect(tick(ask, 'Start work').closest('label')!.textContent).toContain('Asked for')
+  expect(tick(ask, 'Change settings').closest('label')!.textContent).not.toContain('Asked for')
+  await press(ask, 'Allow')
+  expect(calls).toEqual([['assistants/answer', { id: 'ask-1', allow: true, start: false, settings: false }]])
+  expect(page()).toBeNull()
+})
+
+it('sends what was ticked, and Don’t allow or Escape turns it away', async () => {
+  const first = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, first.store as never)
+  await act(async () => { tick(page()!, 'Start work').click() })
+  await act(async () => { tick(page()!, 'Change settings').click() })
+  await press(page()!, 'Allow')
+  expect(first.calls).toEqual([['assistants/answer', { id: 'ask-1', allow: true, start: true, settings: true }]])
+  clean.splice(0).forEach(fn => fn())
+
+  const second = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, second.store as never)
+  await press(page()!, 'Don’t allow')
+  expect(second.calls).toEqual([['assistants/answer', { id: 'ask-1', allow: false }]])
+  clean.splice(0).forEach(fn => fn())
+
+  const third = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, third.store as never)
+  await act(async () => { page()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(third.calls).toEqual([['assistants/answer', { id: 'ask-1', allow: false }]])
+})
+
+it('asked for more, keeps what it has and lets Allow be pressed only once something more is ticked', async () => {
+  const { store, calls } = desk(assistantAskFixture(NOW, true))
+  await mount(<AssistantAsk />, store as never)
+  const ask = page()!
+  expect(ask.textContent).toContain('Allow this assistant to do more?')
+  expect(ticks(ask)).toEqual([true, false, false])
+  expect(button(ask, 'Allow').disabled).toBe(true)
+  await act(async () => { tick(ask, 'Start work').click() })
+  expect(button(ask, 'Allow').disabled).toBe(false)
+  await press(ask, 'Allow')
+  expect(calls).toEqual([['assistants/answer', { id: 'ask-1', allow: true, start: true, settings: false }]])
+})
+
+it('asks one at a time, after a phone, and never carries a tick from one question to the next', async () => {
+  const one = assistantAskFixture(NOW).asking[0]!
+  const { store, assistants } = desk({ everyone: false, assistants: [], asking: [one, { ...one, id: 'ask-2', name: 'notes-helper' }] })
+  const phone = { ...store.phone.state, pending: [{ id: 'p1', name: 'Jane Doe’s phone', deviceId: 'd2e4f6a8b0c1', requestedAt: 1 }] }
+  store.phone.changed({ method: 'phone/changed', params: phone })
+  await mount(<AssistantAsk />, store as never)
+  expect(page()).toBeNull()
+  await act(async () => { store.phone.changed({ method: 'phone/changed', params: { ...phone, pending: [] } }) })
+  expect(page()!.textContent).toContain('example-client')
+  await act(async () => { tick(page()!, 'Start work').click() })
+  // The first is gone (it gave up, or another window answered): the next page is its own question.
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { everyone: false, assistants: [], asking: [{ ...one, id: 'ask-2', name: 'notes-helper' }] } }) })
+  expect(page()!.textContent).toContain('notes-helper')
+  expect(ticks(page()!)).toEqual([true, false, false])
+})
+
+it('keeps the page up and says why when the desk refuses the answer', async () => {
+  const { store, refuse } = desk(assistantAskFixture(NOW))
+  await mount(<AssistantAsk />, store as never)
+  refuse('This request is no longer waiting. Ask the assistant to try again.')
+  await press(page()!, 'Allow')
+  expect(page()!.querySelector('[role="alert"]')!.textContent).toContain('no longer waiting')
+})
+
+const settings = (store: unknown) => mount(<Settings section="permissions" onSection={() => {}} onClose={() => {}} onSignIn={() => {}} />, store as never)
+const row = (box: ParentNode, name: string) => [...box.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.startsWith(name))!
+
+it('lists who has asked with what each may do, and has no switch that allows one', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  expect(row(box, 'example-client').textContent).toMatch(/Read, Start work.*Last used /)
+  expect(row(box, 'notes-helper').textContent).toMatch(/Read.*Not used yet/)
+  expect(row(box, 'build-watcher').textContent).toContain('Not allowed')
+  expect(box.textContent).not.toMatch(/MCP client/i)
+  expect(box.querySelector('[role="switch"][aria-label*="start work" i]')).toBeNull()
+  expect(row(box, 'Starts a day').textContent).toContain('0 of 5 used today')
+})
+
+it('changes what one may do from the same three ticks, and taking Read away takes everything', async () => {
+  const { store, calls } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  await press(box, 'Change what example-client may do')
+  expect(ticks(dialog()!)).toEqual([true, true, false])
+  await act(async () => { tick(dialog()!, 'Start work').click() })
+  await act(async () => { tick(dialog()!, 'Change settings').click() })
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([
+    ['assistants/update', { id: 'a1', permission: 'start', allowed: false }],
+    ['assistants/update', { id: 'a1', permission: 'settings', allowed: true }],
+  ])
+  expect(dialog()).toBeNull()
+  expect(row(box, 'example-client').textContent).toContain('Read, Change settings')
+
+  calls.length = 0
+  await press(box, 'Change what example-client may do')
+  await act(async () => { tick(dialog()!, 'Read').click() })
+  expect(ticks(dialog()!)).toEqual([false, false, false])
+  await press(dialog()!, 'Save')
+  expect(calls).toEqual([['assistants/update', { id: 'a1', permission: 'look', allowed: false }]])
+  expect(row(box, 'example-client').textContent).toContain('Not allowed')
+})
+
+it('asks before removing one', async () => {
+  const { store, calls } = desk(assistantsFixture(Date.now()))
+  const box = await settings(store)
+  await press(box, 'Remove notes-helper')
+  expect(calls).toEqual([])
+  expect(page()!.textContent).toContain('has to ask you again')
+  await press(page()!, 'Remove')
+  expect(calls).toEqual([['assistants/remove', { id: 'a2' }]])
+  expect(row(box, 'notes-helper')).toBeUndefined()
+})
+
+it('saves the daily number from the revision it read, and puts it back when the desk refuses', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  const view = (over: Partial<McpStartsView> = {}): McpStartsView => ({ version: 1, revision: 3, dailyStarts: 5, day: '2026-12-23', started: 2, remaining: 3, ...over })
+  const load = vi.fn(async () => view()), save = vi.fn(async (_revision: number, dailyStarts: number): Promise<McpStartsView | null> => view({ revision: 4, dailyStarts }))
+  Object.assign(store, { loadMcpStarts: load, setMcpStarts: save })
+  const box = await settings(store)
+  const daily = () => box.querySelector<HTMLSelectElement>('select[aria-label="Starts a day"]')!
+  expect([...daily().options].map(option => option.value)).toEqual(['1', '3', '5', '10', '20', '50'])
+  const choose = (value: string) => act(async () => { daily().value = value; daily().dispatchEvent(new Event('change', { bubbles: true })) })
+  await choose('20')
+  expect(save).toHaveBeenCalledWith(3, 20)
+  expect(row(box, 'Starts a day').textContent).toContain('2 of 20 used today')
+  save.mockResolvedValueOnce(null)
+  await choose('50')
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(daily().value).toBe('5')
+})
+
+it('names no agent of its own in either place', async () => {
+  const { store } = desk({ ...assistantsFixture(Date.now()), asking: assistantAskFixture(Date.now()).asking })
+  await mount(<AssistantAsk />, store as never)
+  expect(page()!.textContent).not.toMatch(/Codex|Claude|Cursor|Gemini/i)
+})
+
+it('reads who is asking when the window connects, and forgets it when the link drops', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string) => method === 'assistants/state' ? assistantAskFixture(NOW) : null) as never)
+  const handlers = (store.transport as unknown as { handlers: { onStatus(status: string): void } }).handlers
+  handlers.onStatus('open')
+  await vi.waitFor(() => expect(store.assistants.state.asking).toHaveLength(1))
+  handlers.onStatus('reconnecting')
+  expect(store.assistants.state.asking).toHaveLength(0)
+  request.mockImplementation((async (method: string) => { if (method === 'app/mcpStarts/set') throw new Error('stale'); return null }) as never)
+  expect(await store.setMcpStarts(3, 9)).toBeNull()
+  expect(request).toHaveBeenLastCalledWith('app/mcpStarts/set', { revision: 3, dailyStarts: 9 })
+  expect(store.getSnapshot().notices.map(notice => notice.message).join(' ')).toContain('Starts a day could not be saved')
+})
+
+it('an answer the desk has already moved past is not put back over its newer state', async () => {
+  let settle: (state: AssistantsState) => void = () => {}
+  const assistants = createAssistantsState({ request: (() => new Promise(resolve => { settle = resolve as never })) as never })
+  const reading = assistants.refresh()
+  assistants.changed({ method: 'assistants/changed', params: assistantAskFixture(NOW) })
+  settle({ everyone: false, assistants: [], asking: [] })
+  await reading
+  expect(assistants.state.asking).toHaveLength(1)
+})

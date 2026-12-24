@@ -5,7 +5,7 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 
 /** The tool list `harnessdesk mcp` serves, pinned: a change here is a change to what every MCP client sees. */
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
-  ['desks', 'read', [], []],
+  ['connect', 'read', ['start', 'settings'], []],
   ['status', 'read', ['team'], []],
   ['teams', 'read', ['project'], []],
   ['runs', 'read', ['team', 'project', 'all'], []],
@@ -21,7 +21,6 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['library_show', 'read', ['name', 'project', 'kind', 'text'], ['name']],
   ['card_show', 'read', ['team', 'card'], ['team', 'card']],
   ['card_handoff', 'read', ['team', 'card'], ['team', 'card']],
-  ['card_answer', 'answer', ['team', 'card', 'outcome', 'contextFile'], ['team', 'card', 'outcome']],
   ['card_abandon', 'run', ['team', 'card', 'reason'], ['team', 'card', 'reason']],
   ['waiting', 'read', [], []],
   ['plugin_inspect', 'read', ['id'], []],
@@ -41,9 +40,11 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
     for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats']) {
       assert.equal(Object.hasOwn(tool.inputSchema.properties, key), false, `${tool.name} offers ${key}`)
     }
-    assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nTier: (read|run|answer)\./)
+    assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nNeeds: (Read|Start work|Change settings), which the person allows in HarnessDesk\.$/)
   }
-  assert.match(tools.find(tool => tool.name === 'flow_start')!.description, /Settings › Permissions › MCP clients/)
+  const needs = (name: string) => /Needs: ([^,]+),/.exec(tools.find(tool => tool.name === name)!.description)?.[1]
+  assert.deepEqual([needs('connect'), needs('status'), needs('flow_start'), needs('run_stop')], ['Read', 'Read', 'Start work', 'Start work'])
+  assert.ok(tools.every(tool => tool.tier !== 'answer'), 'no tool answers for the person')
   assert.equal(tools.find(tool => tool.name === 'run_wait')!.inputSchema.properties['timeout']!['maximum'], MCP_RUN_WAIT_MAX)
   assert.deepEqual(tools.find(tool => tool.name === 'flow_start')!.inputSchema.properties['briefFile']!['not'], { const: '-' })
 })
@@ -63,7 +64,8 @@ test('every tool call becomes a command line the parser accepts, naming the same
   const parsed = parseArgs([...argv, '--json'])
   assert.equal(parsed.unattended, undefined, 'unattended is never passed')
   assert.deepEqual(tools.find(tool => tool.name === 'run_wait')!.toArgv({ run: 'r1', timeout: 3600 }), ['run', 'wait', 'r1', '--timeout', '3600'])
-  assert.deepEqual(tools.find(tool => tool.name === 'card_answer')!.toArgv({ team: 't', card: '3', outcome: 'approved' }), ['card', 'answer', 't', '3', 'approved'])
+  assert.deepEqual(tools.find(tool => tool.name === 'card_show')!.toArgv({ team: 't', card: '3' }), ['card', 'show', 't', '3'])
+  assert.deepEqual(tools.find(tool => tool.name === 'connect')!.toArgv({ start: true, settings: false }), ['connect', '--start'])
   assert.deepEqual(tools.find(tool => tool.name === 'runs')!.toArgv({ all: false }), ['runs'], 'a switch is passed only for true')
   assert.deepEqual(tools.find(tool => tool.name === 'runs')!.toArgv({ all: true }), ['runs', '--all'])
 })
@@ -82,7 +84,7 @@ test('every argument is held to its schema before it becomes a command line, wha
   const numeric = tools.flatMap(one => Object.entries(one.inputSchema.properties).filter(([, schema]) => schema['type'] === 'number' || schema['type'] === 'integer').map(([key]) => `${one.name}.${key}`))
   assert.deepEqual(numeric, ['run_wait.timeout'])
   assert.throws(() => wait.toArgv({ run: 42 }), ToolInputError, 'a positional is a string')
-  assert.throws(() => tool('card_answer').toArgv({ team: 't', card: 3, outcome: 'approved' }), ToolInputError, 'a card is its number as a string')
+  assert.throws(() => tool('card_show').toArgv({ team: 't', card: 3 }), ToolInputError, 'a card is its number as a string')
   assert.throws(() => tool('runs').toArgv({ all: 'yes' }), ToolInputError, 'a switch is a boolean')
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', input: 'a=1' }), ToolInputError, 'a list is a list')
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', input: [1] }), ToolInputError, 'a list holds strings')
@@ -101,7 +103,7 @@ test('a value given by position cannot be read as a flag', () => {
 test('every command has a tool or a written reason not to, so a new command needs a decision', () => {
   const named = new Set(tools.map(tool => tool.command))
   assert.deepEqual(COMMANDS.filter(command => !named.has(command.name)).map(command => command.name), Object.keys(MCP_EXCLUDED))
-  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['watch', 'run start', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['desks', 'watch', 'run start', 'card answer', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   assert.deepEqual(MCP_EXCLUDED['watch'], 'streams forever; use run_wait or status')
   assert.deepEqual(MCP_EXCLUDED['run start'], 'starts an ordinary conversation with local permission choices')
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)

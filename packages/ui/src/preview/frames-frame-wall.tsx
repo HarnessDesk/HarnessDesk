@@ -16,6 +16,7 @@ import { comparisonVerdictStore } from './comparison-verdict-fixture'
 import { signInSeed } from './signin-fixture'
 import { App } from '../app/App'
 import { FRAME_WALL_DESTINATIONS, type FrameWallDestination } from './frame-wall-kinds'
+import { assistantAskFixture, assistantsFixture } from './assistants-fixture'
 import { frameDestinationStore, setFrameConnection } from './frame-destination-store'
 import { framePageIds, framePageRoute } from './frame-page-route'
 import { shortcutFor } from '../lib/shortcuts'
@@ -327,6 +328,8 @@ export const FrameWall = () => {
         next.phone.changed({ method: 'phone/changed', params: { enabled: true, deskName: 'Studio', deskId: 'preview-desk', port: 4455, relay: 'off', devices: [], pending: [], usedCodes: [], replacedCodes: [], refusals: [], refusalsMore: 0 } })
       }
     }
+    const assistantScene = query.get('frame-assistants')
+    if (assistantScene) next.assistants.changed({ method: 'assistants/changed', params: assistantScene === 'list' ? assistantsFixture(Date.now()) : assistantAskFixture(Date.now(), assistantScene === 'more') })
     if (destination === 'library') installSkillPageFixture(next, query.get('frame-skill-state'))
     if (destination === 'library' && (query.get('frame-kind') === 'changes' || query.has('frame-write-toast'))) installLibraryChangesFixture(next, query.get('frame-changes-empty') === '1')
     if (destination === 'library' && query.get('frame-empty') === '1') {

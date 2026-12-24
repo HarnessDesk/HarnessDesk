@@ -267,6 +267,7 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
+import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
@@ -1213,8 +1214,10 @@ export class Host {
   readonly #credentials: CredentialBroker
   readonly #gateways: GatewaySupervisor
   readonly #audit: AuditLog
-  /** Whether MCP clients may start work, and today's count (`client-starts.json`). */
+  /** The starts assistants have had today, and the most a day may have (`client-starts.json`). */
   readonly #mcpStarts: McpStarts
+  /** The assistants the person lets use this desk, and the ones asking (`assistants.json`). The client door admits against it. */
+  readonly assistants: Assistants
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1664,6 +1667,11 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
+    this.assistants = new Assistants({
+      path: join(this.#state.directory, 'assistants.json'),
+      record: (event, name, may) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', ...(may ? { may } : {}) }),
+    })
+    this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -4978,6 +4986,7 @@ export class Host {
     for (const reads of this.#accountReads.values()) reads.dispose()
     this.#accountReads.clear()
     this.#seatActivities.dispose()
+    const assistantsClosed = this.assistants.dispose()
     if (this.#idleReaper !== null) clearInterval(this.#idleReaper)
     this.#idleReaper = null
     for (const timer of this.#retryTimers.splice(0)) clearTimeout(timer)
@@ -5094,6 +5103,7 @@ export class Host {
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
     await this.#walkthroughs.settled()
+    await assistantsClosed
     this.#sessionIndex.close()
     await this.#gateways.dispose()
     this.#usage?.dispose()
@@ -6232,6 +6242,12 @@ export class Host {
       ? [...CLIENT_TIERS_GRANTED_BY_DEFAULT, 'answer'] : CLIENT_TIERS_GRANTED_BY_DEFAULT
   }
 
+  /** What an assistant's greeting says about itself: what it may do here, and how many starts today has left. */
+  async assistantHello(name: string): Promise<NonNullable<HostResult<'client/hello'>['assistant']>> {
+    const { remaining, dailyStarts } = await this.#mcpStarts.view()
+    return { may: this.assistants.may(name), starts: { remaining, daily: dailyStarts } }
+  }
+
   /** The client's name is stated attribution, not authority. The door's live
    * action tier is checked again here; wire params cannot spoof provenance. */
   async clientIntent(params: HostParams<'team/intent'>, client: string, surface?: 'mcp'): Promise<HostResult<'team/intent'>> {
@@ -6275,26 +6291,26 @@ export class Host {
   }
 
   /**
-   * A flow start from an MCP client. Off until the person turns it on, then
-   * counted against today's number; a start that fails is refunded. It never
-   * raises a ceiling: only attended work, and only a Flow saved where the
-   * catalogue finds it, so every grant a run from MCP holds is one the person
-   * saved. Seat overrides carry no ceiling, so they cannot raise one.
+   * A flow start from an assistant the person lets start work (the door holds
+   * it to that), counted against today's number; a start that fails is
+   * refunded. It never raises a ceiling: only attended work, and only a Flow
+   * saved where the catalogue finds it, so every grant such a run holds is one
+   * the person saved. Seat overrides carry no ceiling, so they cannot raise one.
    */
   async clientStart(params: HostParams<'flow/start-goal'>, client: string): Promise<FlowExecution> {
     const admission = await this.#mcpStarts.admit()
     if (!admission.ok) throw Object.assign(new Error(admission.detail), { wireCode: admission.code })
     try {
       if (params.attended === false) {
-        throw Object.assign(new Error('An MCP client starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
+        throw Object.assign(new Error('An assistant starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
       }
       // A front-door Goal is the window's to reuse, and Run again continues an
       // earlier Run in its Team and checkout: both are work on an existing Team.
       if (params.goal !== undefined || (params.continues !== undefined && params.continues !== null)) {
-        throw Object.assign(new Error('An MCP client cannot start work on an existing Team.'), { wireCode: 'refused' })
+        throw Object.assign(new Error('An assistant cannot start work on an existing Team.'), { wireCode: 'refused' })
       }
       if (!await this.#savedFlowSource(params.root, params.source)) {
-        throw Object.assign(new Error('Start a Flow saved in this project; an MCP client cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
+        throw Object.assign(new Error('Start a Flow saved in this project; an assistant cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
       }
       return await this.clientFlowStart(params, client, 'mcp')
     } catch (error) {
@@ -8140,6 +8156,7 @@ export class Host {
       harnessDeskAccount: this.#harnessDeskAccount,
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
+      assistants: this.assistants,
       browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,

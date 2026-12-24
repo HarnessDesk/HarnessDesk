@@ -121,10 +121,13 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
-`harnessdesk mcp` speaks only to the MCP client that started it, over standard
+`harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
-The number of starts MCP clients have made today is kept in
-`client-starts.json` in the desk's state folder.
+What you allow is what it can hand that assistant, which sends what it reads to
+its own vendor. Which assistants you have answered, and what each may do, is
+kept in `assistants.json` in the desk's state folder: the name each gave, your
+answer, and when it was last used. How many times they started work today is in
+`client-starts.json` beside it. Neither file holds a key.
 
 **Retention:** yours. Deleting the folder deletes it.
 

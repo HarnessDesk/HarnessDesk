@@ -16,6 +16,7 @@ import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpend
 import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
+import type { AssistantHelloAsk, AssistantMay, AssistantPermission, AssistantsState } from './assistants.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
@@ -1265,8 +1266,11 @@ export interface HostMethods {
   /** How full the Lead's conversation is, as one figure: read by the Lead about itself and by a phone. */
   'lead/context/use': { params: Record<string, never>; result: LeadContextUse }
   'client/hello': {
-    /** `surface` is stated, like `client`: `mcp` says the caller is serving an MCP client, which the desk gates starting work on. */
-    params: { readonly client: { readonly name: string; readonly version: string }; readonly protocol: number; readonly pid?: number; readonly surface?: 'mcp' }
+    /**
+     * `surface` is stated, like `client`: `mcp` says the caller serves an assistant, which the person allows on this
+     * desk before anything is read. `ask` lets this hello bring that question up and wait for the answer.
+     */
+    params: { readonly client: { readonly name: string; readonly version: string }; readonly protocol: number; readonly pid?: number; readonly surface?: 'mcp'; readonly ask?: AssistantHelloAsk }
     result: {
       readonly protocolVersion: number
       readonly hostVersion: string
@@ -1274,6 +1278,8 @@ export interface HostMethods {
       readonly tiers: readonly ClientTier[]
       readonly methods: readonly string[]
       readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean; readonly models?: readonly ModelInfo[] }[]
+      /** For an assistant: what the person allowed it, and today's starts. */
+      readonly assistant?: { readonly may: AssistantMay; readonly starts: { readonly remaining: number; readonly daily: number } }
     }
   }
   'client/subscribe': {
@@ -3852,11 +3858,19 @@ export interface HostMethods {
    * installs Brave the week after they chose Chrome.
    */
   'app/browsers': { params: Record<string, never>; result: readonly InstalledBrowser[] }
-  /** Window only. Whether MCP clients may start work, and today's count; never on the client surface. */
+  /** Window only. The assistants the person has answered, and the ones waiting for an answer; never on the client surface. */
+  'assistants/state': { params: Record<string, never>; result: AssistantsState }
+  /** Window only. The person's answer to one that is waiting. */
+  'assistants/answer': { params: { readonly id: string; readonly allow: false } | { readonly id: string; readonly allow: true; readonly start: boolean; readonly settings: boolean }; result: AssistantsState }
+  /** Window only. Changes what one may do. Without Read it may do nothing. */
+  'assistants/update': { params: { readonly id: string; readonly permission: AssistantPermission; readonly allowed: boolean }; result: AssistantsState }
+  /** Window only. Forgets one: its connections end, and its next call asks as new. */
+  'assistants/remove': { params: { readonly id: string }; result: AssistantsState }
+  /** Window only. How many starts assistants may make a day, and today's count; never on the client surface. */
   'app/mcpStarts/get': { params: Record<string, never>; result: McpStartsView }
-  /** Window only. Turns starting work from MCP clients on or off, or sets the daily number; a stale revision is refused. */
+  /** Window only. Sets the daily number; a stale revision is refused. */
   'app/mcpStarts/set': {
-    params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
+    params: { readonly revision: number; readonly dailyStarts: number }
     result: McpStartsView
   }
   /** Window only. Which sites an agent's browser tools may use without asking, and which never. */
@@ -4018,6 +4032,8 @@ export type WireNotification =
   | { readonly method: 'account/changed'; readonly params: { readonly status: HarnessDeskAccountStatus } }
   | { readonly method: 'command/questionClosed'; readonly params: { readonly ask: string } }
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
+  /** An assistant asked, was answered, changed or left. For the window only. */
+  | { readonly method: 'assistants/changed'; readonly params: AssistantsState }
   /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
   | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
   | { readonly method: 'lead/changed'; readonly params: LeadChanged }

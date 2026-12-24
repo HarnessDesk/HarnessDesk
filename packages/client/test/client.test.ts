@@ -322,6 +322,22 @@ test('a client set to outlive a restart reconnects on host shutdown, through a d
   client.close()
 })
 
+test('only the first hello asks the person: a reconnect states who it is and asks for nothing', async () => {
+  const first = new ScriptedTransport(), second = new ScriptedTransport()
+  let opens = 0
+  const client = await connect({
+    transport: async () => ++opens === 1 ? first : second,
+    client: clientInfo, surface: 'mcp', ask: { needs: ['start'], waitMs: 1000 }, subscribe: { topics: ['runs'] },
+  })
+  const events = client.events()[Symbol.asyncIterator]()
+  first.close()
+  for (;;) if ((await next(events)).type === 'gap') break
+  const hello = (transport: ScriptedTransport) => transport.requests.find(request => request.method === 'client/hello')!.params as { surface?: string; ask?: unknown }
+  assert.deepEqual([hello(first).surface, hello(first).ask], ['mcp', { needs: ['start'], waitMs: 1000 }])
+  assert.deepEqual([hello(second).surface, hello(second).ask], ['mcp', undefined])
+  client.close()
+})
+
 function typeRefusal(client: Awaited<ReturnType<typeof connect>>) {
   // @ts-expect-error terminal/open exists on the wire, but not on the client surface.
   void client.call('terminal/open', { cwd: '/tmp/demo' })

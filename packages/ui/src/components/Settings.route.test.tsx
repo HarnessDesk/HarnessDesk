@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Library, RuntimeInfo } from '@harnessdesk/protocol'
 import { NO_CAPABILITIES } from '@harnessdesk/protocol'
 
+import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import type { Profile } from '../lib/profile'
@@ -124,6 +125,8 @@ const makeStore = (runtimes: readonly RuntimeInfo[], profile: Profile = {}): App
     loadHooks: vi.fn(async () => []),
     // The Account page reads how the relay stands beside Reachable from your phone.
     phone: { subscribe: () => () => {}, state: { relay: 'off' } },
+    assistants: createAssistantsState({ request: () => new Promise<never>(() => {}) }),
+    loadMcpStarts: vi.fn(async () => null),
   } as unknown as AppStore
 }
 

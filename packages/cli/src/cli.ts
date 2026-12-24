@@ -1,8 +1,8 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
@@ -45,6 +45,8 @@ interface Arguments {
   epochs?: boolean
   seats?: boolean
   turn?: string
+  start?: boolean
+  settings?: boolean
 }
 interface Command {
   readonly name: string
@@ -71,6 +73,18 @@ interface Command {
 }
 /** The executable dispatch table is also the client-surface coverage contract. */
 export const COMMANDS = [
+  {
+    name: 'connect', tier: 'read', methods: ['client/hello'], flags: ['start', 'settings'], execute: connectDesk,
+    usage: 'connect [--start] [--settings]',
+    description: 'Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.',
+    arguments: [],
+    options: [
+      { flag: '--start', description: 'From an assistant: also ask to start work.' },
+      { flag: '--settings', description: 'From an assistant: also ask to change settings.' },
+    ],
+    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).',
+    exits: { 0: 'The desk is running.', 3: 'HarnessDesk is not running and could not be opened, or is still opening.' },
+  },
   {
     name: 'desks', tier: 'read', methods: ['client/hello'], flags: [], execute: desks,
     usage: 'desks',
@@ -457,9 +471,9 @@ function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeH
 /** Commands whose one positional value is optional: the folder, which is the current one when left out. */
 const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
-const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
+const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings' }
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
@@ -566,7 +580,7 @@ export function errorExit(error: unknown): number {
   if (error.code === 'ambiguous') return 2
   if (error.code === 'noDesk') return 3
   if (['incompatible', 'deskTooOld'].includes(error.code)) return 6
-  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'mcpStartsOff', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
+  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'assistantWaiting', 'assistantNotAllowed', 'assistantsBusy', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
   return 1
 }
 
@@ -589,8 +603,10 @@ export interface CommandIo {
   readonly interactive: boolean
   /** Cancels the command as Ctrl-C would. The command line uses its own SIGINT and SIGTERM instead. */
   readonly signal?: AbortSignal
-  /** Stated to the desk on `client/hello`: the desk gates starting work on it. */
+  /** Stated to the desk on `client/hello`: the person allows an assistant on the desk before it may do anything. */
   readonly surface?: 'mcp'
+  /** What this call may ask the person to allow, and how long it can wait for the answer. */
+  readonly ask?: AssistantHelloAsk
   /** The MCP client's own name and version, stated, never trusted. */
   readonly peer?: { readonly name: string; readonly version: string }
   /** `run wait` only: called as the run is seen, so a long wait can report progress. */
@@ -657,6 +673,7 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
     ...(io.surface ? { surface: io.surface } : {}),
+    ...(io.surface && io.ask ? { ask: io.ask } : {}),
     // A wait an MCP client holds outlives a graceful desk restart: it keeps
     // reconnecting, to the desk found again, until its own deadline.
     ...(refind && policy.outliveRestart ? { reconnectOnShutdown: true } : {}),
@@ -673,6 +690,25 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
       } satisfies ClientTransport
     },
   })
+}
+
+/** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
+const OPENING_MS = 30_000
+
+async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
+  const until = Date.now() + ASSISTANT_WAIT_MAX_MS
+  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
+  const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
+  const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
+  try {
+    const { desk, hostVersion, tiers, runtimes, assistant } = client.hello
+    const agents = runtimes.map(runtime => ({ id: runtime.id, name: runtime.name, state: runtime.health.state }))
+    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, agents }, () => {
+      line(io, [opened ? 'Opened' : 'Running', desk.home, hostVersion])
+      for (const agent of agents) line(io, [agent.name, agent.id, agent.state])
+    })
+    return 0
+  } finally { client.close() }
 }
 
 async function desks(args: Arguments, io: CommandIo): Promise<number> {

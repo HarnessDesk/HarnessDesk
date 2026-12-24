@@ -1,0 +1,41 @@
+import type { AssistantMay, AssistantPermission, AssistantsState } from '@harnessdesk/protocol'
+
+/** Placeholder-named, as any program may call itself: a name is only what it says. */
+export const ASSISTANT_NAME = 'example-client'
+const MAY: AssistantMay = { look: true, start: false, settings: false }
+
+/** Three who have asked: one that reads, one that may do everything, and one the person turned away. */
+export const assistantsFixture = (now: number): AssistantsState => ({
+  everyone: false,
+  assistants: [
+    { id: 'a1', name: ASSISTANT_NAME, where: 'this-computer', account: null, look: true, start: true, settings: false, asked: ['look', 'start'], decidedAt: now - 86_400_000, lastUsedAt: now - 600_000 },
+    { id: 'a2', name: 'notes-helper', where: 'this-computer', account: null, look: true, start: false, settings: false, asked: ['look'], decidedAt: now - 3_600_000, lastUsedAt: null },
+    { id: 'a3', name: 'build-watcher', where: 'this-computer', account: null, look: false, start: false, settings: false, asked: ['look'], decidedAt: now - 3 * 86_400_000, lastUsedAt: null },
+  ],
+  asking: [],
+})
+
+/** One asking: for the first time, or for more than it already has. */
+export const assistantAskFixture = (now: number, more = false): AssistantsState => ({
+  everyone: false, assistants: [],
+  asking: [{ id: 'ask-1', name: ASSISTANT_NAME, needs: ['look', 'start'], may: more ? MAY : null, askedAt: now }],
+})
+
+/** What the host would hold after each call, without its rules: enough to press every control in a frame. */
+export const answerAssistants = (state: AssistantsState, method: string, params?: unknown): AssistantsState => {
+  if (method === 'assistants/answer') {
+    const { id, allow, start = false, settings = false } = params as { id: string; allow: boolean; start?: boolean; settings?: boolean }
+    const ask = state.asking.find(one => one.id === id)
+    if (!ask) return state
+    const may = allow ? { look: true, start, settings } : ask.may ?? { look: false, start: false, settings: false }
+    return { ...state, asking: state.asking.filter(one => one !== ask), assistants: [...state.assistants.filter(one => one.name !== ask.name),
+      { id: `allowed-${id}`, name: ask.name, where: 'this-computer', account: null, ...may, asked: ask.needs, decidedAt: ask.askedAt, lastUsedAt: null }] }
+  }
+  if (method === 'assistants/update') {
+    const { id, permission, allowed } = params as { id: string; permission: AssistantPermission; allowed: boolean }
+    return { ...state, assistants: state.assistants.map(one => one.id !== id ? one
+      : permission === 'look' && !allowed ? { ...one, look: false, start: false, settings: false } : { ...one, [permission]: allowed }) }
+  }
+  if (method === 'assistants/remove') return { ...state, assistants: state.assistants.filter(one => one.id !== (params as { id: string }).id) }
+  return state
+}

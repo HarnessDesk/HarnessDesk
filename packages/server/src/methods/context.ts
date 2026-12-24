@@ -2,6 +2,7 @@ import type { OpenAuthority } from '../open-coordinator.js'
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
+import type { Assistants } from '../assistants.js'
 import type { McpStarts } from '../mcp-starts.js'
 import type { BrowserAccessGate } from '../browser-access.js'
 import type { ConfigOption, ConversationLoadouts } from '@harnessdesk/protocol'
@@ -153,7 +154,9 @@ export interface HostContext {
   readonly harnessDeskAccount: HarnessDeskAccount
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
-  /** Whether MCP clients may start work, and today's count. The window sets it; the client door admits against it. */
+  /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove'>
+  /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
   /** Settings › Browser › Sites: the local default and the standing rules. */
   readonly browserSites: Pick<BrowserAccessGate, 'view' | 'change'>

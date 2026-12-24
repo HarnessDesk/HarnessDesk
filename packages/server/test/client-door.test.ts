@@ -11,6 +11,25 @@ import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { GoalStore } from '../src/goals/store.js'
 
 const load = async () => doorModule
+type Host = Awaited<ReturnType<typeof start>>['host']
+/** What an assistant's hello says: who it is, and that it may bring up the page that asks. */
+const assistantHello = (needs: readonly string[] = [], waitMs = 30_000, name = 'example-client') =>
+  ({ client: { name, version: '1.0.0' }, protocol: 1, pid: 42, surface: 'mcp', ask: { needs, waitMs } })
+/** The page an assistant brought up, once it is there. */
+const askedPage = async (host: Host) => {
+  const deadline = Date.now() + LOADED_MACHINE_MS
+  for (;;) {
+    const [ask] = (await host.call('assistants/state', {})).asking
+    if (ask) return ask
+    assert.ok(Date.now() < deadline, 'no page asked the person'); await new Promise(r => setTimeout(r, 10))
+  }
+}
+/** Lets an assistant in the way the person does: it asks, and the page is answered. */
+const allowAssistant = async (host: Host, peer: Peer, may: { start?: boolean; settings?: boolean } = {}, name = 'example-client'): Promise<any> => {
+  const hello = peer.call('client/hello', assistantHello([], 30_000, name))
+  await host.call('assistants/answer', { id: (await askedPage(host)).id, allow: true, start: may.start ?? false, settings: may.settings ?? false })
+  return await hello
+}
 // A ceiling sized for a starved machine, not a wait: every wait below ends on the
 // state it waits for, so a passing run never reaches it (#1289). Windows that prove
 // nothing arrives stay short.
@@ -158,10 +177,10 @@ test('the client hello exposes library reads and the door refuses its write meth
 })
 
 test('an outside client reads what the desk offers plugins, and one plugin, but not the list they are built from', async t => {
-  const { door } = await rig(t)
+  const { h, door } = await rig(t)
   const peer = await Peer.open(door.socketPath)
   t.after(() => peer.socket.close())
-  const hello = await peer.call('client/hello', { client: { name: 'example-client', version: '1.0.0' }, protocol: 1, pid: 42, surface: 'mcp' })
+  const hello = await allowAssistant(h.host, peer)
   assert.equal(hello.ok, true, JSON.stringify(hello))
   for (const method of ['plugin/api', 'plugin/describe']) assert.ok(hello.result.methods.includes(method), method)
   const offer = await peer.call('plugin/api', {})
@@ -1232,7 +1251,7 @@ test('private summaries, chat methods and subscriptions require host-policy acce
   assert.equal(doorModule.clientRefusal('client/subscribe', true, ['read'], { topics: ['runs'] }), null)
 })
 
-test('an MCP client cannot continue an earlier Run: Run again is work on an existing Team, refused and refunded', async t => {
+test('an assistant cannot continue an earlier Run: Run again is work on an existing Team, refused and refunded', async t => {
   const { home, h, door } = await rig(t)
   // The Flow is saved in the project, so the only thing wrong with the start below is what it continues.
   await mkdir(join(home, '.harnessdesk', 'flows'), { recursive: true })
@@ -1246,11 +1265,9 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   while ((await h.host.call('flow/execution', { run: earlier.id })).state === 'running') {
     assert.ok(Date.now() < settled, 'the earlier Run settles'); await new Promise(r => setTimeout(r, 10))
   }
-  await h.host.call('app/mcpStarts/set', { revision: 0, mayStart: true })
-
   const peer = await Peer.open(door.socketPath)
   t.after(() => peer.socket.close())
-  const hello = await peer.call('client/hello', { client: { name: 'example-client', version: '1.0.0' }, protocol: 1, pid: 42, surface: 'mcp' })
+  const hello = await allowAssistant(h.host, peer, { start: true })
   assert.ok(hello.result, JSON.stringify(hello))
   const again = await peer.call('flow/preview', { root: home, source, continues: earlier.id })
   assert.ok(again.result?.token, JSON.stringify(again))
@@ -1261,7 +1278,7 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   const teams = (await h.host.call('flow/executions', { active: false })).filter(run => run.team === earlier.goal)
   assert.equal(teams.length, 1, 'nothing new ran in the earlier Team')
 
-  // The same saved Flow, started fresh, is a start an MCP client may make.
+  // The same saved Flow, started fresh, is a start an assistant may make.
   const fresh = await peer.call('flow/preview', { root: home, source })
   const started = await peer.call('flow/start-goal', { root: home, source, sentence: 'Demo fresh', token: fresh.result.token })
   assert.ok(started.result?.id, JSON.stringify(started))
@@ -1269,14 +1286,14 @@ test('an MCP client cannot continue an earlier Run: Run again is work on an exis
   assert.equal((await h.host.call('app/mcpStarts/get', {})).started, 1)
 })
 
-test('the plugin reload door answers the command line only, never an MCP client', async t => {
-  const { door } = await rig(t)
+test('the plugin reload door answers the command line only, never an assistant', async t => {
+  const { h, door } = await rig(t)
   const client = await Peer.open(door.socketPath)
   const tool = await Peer.open(door.socketPath)
   t.after(() => { client.socket.close(); tool.socket.close() })
   const hello = await client.hello()
   assert.ok(hello.result.methods.includes('plugin/reload'))
-  await tool.call('client/hello', { client: { name: 'test', version: '1' }, protocol: 1, surface: 'mcp' })
+  await allowAssistant(h.host, tool, { start: true })
   const params = { folder: '/work/demo', fingerprint: 'a'.repeat(64) }
   assert.equal((await tool.call('plugin/reload', params)).error.code, 'notOnClientSurface')
   for (const method of ['plugin/reload/read', 'plugin/reload/allow']) {
@@ -1289,12 +1306,12 @@ test('the plugin reload door answers the command line only, never an MCP client'
 })
 
 test('a client cannot use a brief to bypass the start policy or send into an arbitrary chat', async t => {
-  const { door, home } = await rig(t)
+  const { h, door, home } = await rig(t)
   const client = await Peer.open(door.socketPath)
   const tool = await Peer.open(door.socketPath)
   t.after(() => { client.socket.close(); tool.socket.close() })
   await client.hello()
-  await tool.call('client/hello', { client: { name: 'test', version: '1' }, protocol: 1, surface: 'mcp' })
+  await allowAssistant(h.host, tool, { start: true })
   const params = { brief: 'Read', cwd: home, mode: 'full' }
   assert.equal((await tool.call('brief/start', params)).error.code, 'notOnClientSurface')
   assert.equal((await tool.call('brief/read', { run: 'brief-example' })).error.code, 'notOnClientSurface')
@@ -1304,4 +1321,79 @@ test('a client cannot use a brief to bypass the start policy or send into an arb
   const unsupported = await client.call('brief/start', params)
   assert.equal(unsupported.error.code, 'refused')
   assert.match(unsupported.error.message, /cannot hold --mode full/)
+})
+
+test('an assistant nobody has answered for learns nothing: not the desk, its agents or a refusal it could read past', async t => {
+  const { h, door } = await rig(t)
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  // A client that cannot ask is refused without a page.
+  const { ask: _ask, ...silentHello } = assistantHello()
+  const refused = await peer.call('client/hello', silentHello)
+  assert.equal(refused.error?.code, 'assistantNotAllowed', JSON.stringify(refused))
+  assert.equal(refused.result, undefined)
+  assert.deepEqual((await h.host.call('assistants/state', {})).asking, [])
+  assert.equal((await peer.call('goal/list', {})).error.code, 'helloFirst')
+  // One that asks and cannot wait is told to come back; the page stays for the person.
+  const waiting = await peer.call('client/hello', assistantHello(['start'], 1))
+  assert.equal(waiting.error?.code, 'assistantWaiting', JSON.stringify(waiting))
+  assert.deepEqual((await askedPage(h.host)).needs, ['look', 'start'])
+  // The command line beside it is not an assistant, and is not asked about.
+  const line = await Peer.open(door.socketPath)
+  t.after(() => line.socket.close())
+  assert.equal((await line.hello()).result.assistant, undefined)
+})
+
+test('an assistant holds what the person ticked and nothing else, and a change reaches a connection already open', async t => {
+  const { h, door } = await rig(t)
+  await h.host.call('app/state/set', { patch: { clientsMayAnswer: true } })
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  const hello = await allowAssistant(h.host, peer)
+  assert.deepEqual(hello.result.tiers, ['read'])
+  assert.deepEqual(hello.result.assistant, { may: { look: true, start: false, settings: false }, starts: { remaining: 5, daily: 5 } })
+  assert.equal((await peer.call('goal/list', {})).ok, true)
+  const start = await peer.call('flow/start-goal', { root: '/tmp', source, sentence: 'Demo', token: 'x' })
+  assert.equal(start.error.code, 'assistantNotAllowed')
+  assert.match(start.error.message, /Settings › Permissions › Assistants/)
+  // "Let command-line clients answer for me" is about the command line. An assistant never answers for the person.
+  const answer = await peer.call('team/intent', { room: 'x', id: 1, action: 'done', outcome: 'done' })
+  assert.equal(answer.error.code, 'assistantNotAllowed')
+  assert.match(answer.error.message, /cannot answer for the person/)
+
+  const { id } = (await h.host.call('assistants/state', {})).assistants[0]!
+  await h.host.call('assistants/update', { id, permission: 'start', allowed: true })
+  const allowed = await peer.call('flow/start-goal', { root: '/tmp', source, sentence: 'Demo', token: 'x' })
+  assert.notEqual(allowed.error?.code, 'assistantNotAllowed', 'the next request finds the new answer')
+
+  // A second assistant is its own answer.
+  const other = await Peer.open(door.socketPath)
+  t.after(() => other.socket.close())
+  assert.equal((await other.call('client/hello', assistantHello([], 1, 'another-client'))).error?.code, 'assistantWaiting')
+})
+
+test('removing an assistant ends what it has open, and leaves the command line alone', async t => {
+  const { h, door } = await rig(t)
+  const peer = await Peer.open(door.socketPath)
+  const line = await Peer.open(door.socketPath)
+  t.after(() => { peer.socket.close(); line.socket.close() })
+  await line.hello()
+  await allowAssistant(h.host, peer)
+  const closed = new Promise<[number, string]>(resolve => peer.socket.once('close', (code, reason) => resolve([code, reason.toString()])))
+  await h.host.call('assistants/remove', { id: (await h.host.call('assistants/state', {})).assistants[0]!.id })
+  assert.deepEqual(await closed, [1008, 'assistant-not-allowed'])
+  assert.equal((await line.call('goal/list', {})).ok, true)
+})
+
+test('who may use the desk is decided in its window, never over the door', async t => {
+  const { h, door } = await rig(t)
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  await allowAssistant(h.host, peer, { start: true, settings: true })
+  for (const [method, params] of [
+    ['assistants/state', {}], ['assistants/answer', { id: 'x', allow: true, start: true, settings: true }],
+    ['assistants/update', { id: 'x', permission: 'start', allowed: true }], ['assistants/remove', { id: 'x' }],
+    ['app/mcpStarts/set', { revision: 0, dailyStarts: 50 }],
+  ] as const) assert.equal((await peer.call(method, params)).error?.code, 'notOnClientSurface', method)
+  assert.ok(!peer.messages.some(one => one.method === 'assistants/changed'), 'nor is it told about the others')
 })

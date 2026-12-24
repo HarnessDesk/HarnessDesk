@@ -1,0 +1,314 @@
+import { randomUUID } from 'node:crypto'
+import { open, readFile, rename, rm } from 'node:fs/promises'
+
+import {
+  ASSISTANT_PERMISSIONS, assistantName,
+  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPermission, type AssistantsState,
+} from '@harnessdesk/protocol'
+
+/**
+ * Which assistants the person lets use this desk, and the ones asking now.
+ *
+ * Nothing is allowed until the person says so. An assistant's first call
+ * brings up one page, and the answer is kept by the name the program states.
+ * That name is all there is to go on: every program the person runs reaches
+ * the same private socket, so this is consent and a record, not a lock
+ * (`docs/decisions.md`). What it does hold is that nothing is read, started or
+ * changed under a name nobody has allowed, and that a refusal is remembered
+ * rather than asked again.
+ */
+
+/** How long a page stays for the person when the call that brought it up has already gone. */
+export const ASSISTANT_ASK_MS = 10 * 60_000
+/** The most pages waiting at once: a program that changes its name each time cannot bury the person in them. */
+export const ASSISTANT_ASKS_MAX = 3
+/** The most assistants remembered. The least useful record goes first, and what is forgotten asks again. */
+export const ASSISTANTS_MAX = 50
+/** How stale "last used" may get before it is written again. */
+const TOUCH_MS = 60_000
+
+const NOT_ALLOWED = 'The person does not let this assistant use HarnessDesk. They can change that in HarnessDesk, in Settings › Permissions › Assistants.'
+const NOTHING: AssistantMay = { look: false, start: false, settings: false }
+const EVERYTHING: AssistantMay = { look: true, start: true, settings: true }
+const refusal = (wireCode: string, message: string): Error => Object.assign(new Error(message), { wireCode })
+const inOrder = (permissions: Iterable<AssistantPermission>): AssistantPermission[] => {
+  const held = new Set(permissions)
+  return ASSISTANT_PERMISSIONS.filter(one => held.has(one))
+}
+const mayOf = (assistant: AssistantMay): AssistantMay => ({ look: assistant.look, start: assistant.start, settings: assistant.settings })
+
+export type AssistantEvent = 'asked' | 'allowed' | 'refused' | 'changed' | 'removed'
+
+export interface AssistantsOptions {
+  readonly path: string
+  readonly now?: () => number
+  /** A scripted desk's switch: every assistant may do everything, and nobody is asked. */
+  readonly everyone?: () => boolean
+  /** What the person decided, for the desk's own record. */
+  readonly record?: (event: AssistantEvent, name: string, may: AssistantMay | null) => void
+}
+
+export type AssistantAnswer = { readonly allow: false } | { readonly allow: true; readonly start: boolean; readonly settings: boolean }
+
+interface Waiting {
+  readonly ask: AssistantAsk
+  readonly expiry: ReturnType<typeof setTimeout>
+  /** The calls held open until the person answers. */
+  readonly calls: Set<(answered: boolean) => void>
+}
+
+export class Assistants {
+  readonly #options: AssistantsOptions
+  readonly #now: () => number
+  readonly #listeners = new Set<(state: AssistantsState) => void>()
+  /** By name: one page for a name, however many calls it makes. */
+  readonly #waiting = new Map<string, Waiting>()
+  #assistants: readonly Assistant[] = []
+  #loaded: Promise<void> | null = null
+  /** Every change goes through one chain, so two answers never start from the same record. */
+  #chain: Promise<unknown> = Promise.resolve()
+
+  constructor(options: AssistantsOptions) {
+    this.#options = options
+    this.#now = options.now ?? Date.now
+  }
+
+  onChange(listener: (state: AssistantsState) => void): () => void {
+    this.#listeners.add(listener)
+    return () => { this.#listeners.delete(listener) }
+  }
+
+  async state(): Promise<AssistantsState> {
+    await this.#load()
+    return this.#view()
+  }
+
+  /** What a name may do right now. Read after `admit`, and again for every request, so a change applies at once. */
+  may(stated: string): AssistantMay {
+    if (this.#everyone()) return EVERYTHING
+    const held = this.#held(assistantName(stated))
+    return held ? mayOf(held) : NOTHING
+  }
+
+  /**
+   * Lets a connection in once the person lets it read, asking them first when
+   * it needs something they have not been asked about. What they answered no to
+   * is not asked again: the connection is let in without it, and the request
+   * that needs it is refused. Without `ask` nobody is asked: a client that
+   * reconnects by itself finds what it already has.
+   */
+  async admit(stated: string, ask?: AssistantHelloAsk): Promise<AssistantMay> {
+    await this.#load()
+    if (this.#everyone()) return EVERYTHING
+    const name = assistantName(stated)
+    const needs = inOrder(['look', ...ask?.needs ?? []])
+    const held = this.#held(name)
+    if (held && !held.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
+    if (!held && !ask) throw refusal('assistantNotAllowed', 'The person has not been asked about this assistant yet. Call connect to ask them.')
+    // Once answered, a permission is the person's to change in Settings, never an assistant's to ask for again.
+    const unasked = needs.filter(one => !held?.[one] && !held?.asked.includes(one))
+    if (ask && unasked.length > 0 && !await this.#ask(name, needs, held, ask.waitMs)) {
+      throw refusal('assistantWaiting', 'HarnessDesk is asking the person whether to allow this. Ask them to answer in HarnessDesk, then call again.')
+    }
+    const may = this.may(name)
+    if (!may.look) throw refusal('assistantNotAllowed', NOT_ALLOWED)
+    this.#touch(name)
+    return may
+  }
+
+  /** The person's answer to a page. */
+  answer(id: string, answer: AssistantAnswer): Promise<AssistantsState> {
+    return this.#transact(async () => {
+      const found = [...this.#waiting].find(([, one]) => one.ask.id === id)
+      if (!found) throw refusal('assistantAskGone', 'This request is no longer waiting. Ask the assistant to try again.')
+      const [name, { ask }] = found
+      const held = this.#held(name)
+      const may: AssistantMay = answer.allow ? { look: true, start: answer.start, settings: answer.settings } : held ? mayOf(held) : NOTHING
+      await this.#save({
+        ...this.#recordOf(name, held), ...may,
+        asked: inOrder([...held?.asked ?? [], ...ask.needs, ...ASSISTANT_PERMISSIONS.filter(one => may[one])]),
+        decidedAt: this.#now(),
+      })
+      this.#options.record?.(answer.allow ? 'allowed' : 'refused', name, may)
+      this.#close(name, true)
+    })
+  }
+
+  /** A choice changed in Settings. Without Read an assistant may do nothing, and anything else needs Read. */
+  update(id: string, permission: AssistantPermission, allowed: boolean): Promise<AssistantsState> {
+    return this.#transact(async () => {
+      const held = this.#byId(id)
+      const may: AssistantMay = permission === 'look' && !allowed ? NOTHING
+        : { ...mayOf(held), [permission]: allowed, ...(allowed ? { look: true } : {}) }
+      await this.#save({ ...held, ...may, asked: inOrder([...held.asked, permission]), decidedAt: this.#now() })
+      this.#options.record?.('changed', held.name, may)
+    })
+  }
+
+  remove(id: string): Promise<AssistantsState> {
+    return this.#transact(async () => {
+      const held = this.#byId(id)
+      await this.#write(this.#assistants.filter(one => one !== held))
+      this.#options.record?.('removed', held.name, null)
+    })
+  }
+
+  /** The desk is closing: the pages go with it, and a call still waiting is told to come back. Resolves once what was answered is saved. */
+  async dispose(): Promise<void> {
+    for (const name of [...this.#waiting.keys()]) this.#close(name, false)
+    this.#listeners.clear()
+    await this.#chain
+  }
+
+  #everyone(): boolean {
+    return this.#options.everyone ? this.#options.everyone() : process.env['HARNESSDESK_ASSISTANTS'] === '1'
+  }
+
+  #held(name: string): Assistant | null {
+    return this.#assistants.find(one => one.name === name) ?? null
+  }
+
+  #byId(id: string): Assistant {
+    const found = this.#assistants.find(one => one.id === id)
+    if (!found) throw refusal('assistantGone', 'This assistant is no longer in the list.')
+    return found
+  }
+
+  #recordOf(name: string, held: Assistant | null): Assistant {
+    return held ?? { id: randomUUID(), name, where: 'this-computer', account: null, ...NOTHING, asked: [], decidedAt: this.#now(), lastUsedAt: null }
+  }
+
+  /** Puts the page up, or joins the one that name already has, and waits for as long as the call can. */
+  #ask(name: string, needs: readonly AssistantPermission[], held: Assistant | null, waitMs: number): Promise<boolean> {
+    let waiting = this.#waiting.get(name)
+    if (!waiting && this.#waiting.size >= ASSISTANT_ASKS_MAX) {
+      throw refusal('assistantsBusy', 'HarnessDesk is already asking the person about other assistants. Ask them to answer in HarnessDesk, then call again.')
+    }
+    const wider = waiting ? inOrder([...waiting.ask.needs, ...needs]) : inOrder(needs)
+    if (!waiting || wider.length > waiting.ask.needs.length) {
+      // A page that now asks for more is a new page: an answer to the narrower one must not decide what it never showed.
+      const before = waiting
+      if (before) clearTimeout(before.expiry)
+      const expiry = setTimeout(() => { this.#close(name, false); this.#changed() }, ASSISTANT_ASK_MS)
+      expiry.unref()
+      waiting = {
+        ask: { id: randomUUID(), name, needs: wider, may: held?.look ? mayOf(held) : null, askedAt: this.#now() },
+        expiry, calls: before?.calls ?? new Set(),
+      }
+      this.#waiting.set(name, waiting)
+      if (!before) this.#options.record?.('asked', name, null)
+      this.#changed()
+    }
+    const { calls } = waiting
+    return new Promise(resolve => {
+      const done = (answered: boolean) => { clearTimeout(timer); calls.delete(done); resolve(answered) }
+      const timer = setTimeout(() => done(false), waitMs)
+      calls.add(done)
+    })
+  }
+
+  #close(name: string, answered: boolean): void {
+    const waiting = this.#waiting.get(name)
+    if (!waiting) return
+    this.#waiting.delete(name)
+    clearTimeout(waiting.expiry)
+    for (const done of [...waiting.calls]) done(answered)
+  }
+
+  #touch(name: string): void {
+    const held = this.#held(name)
+    const now = this.#now()
+    if (!held || (held.lastUsedAt !== null && now - held.lastUsedAt < TOUCH_MS)) return
+    // When it was used is worth showing, never worth failing a call for.
+    void this.#transact(async () => {
+      const current = this.#held(name)
+      if (current) await this.#save({ ...current, lastUsedAt: now })
+    }).catch(() => {})
+  }
+
+  #view(): AssistantsState {
+    return { assistants: this.#assistants, asking: [...this.#waiting.values()].map(one => one.ask), everyone: this.#everyone() }
+  }
+
+  #changed(): void {
+    const state = this.#view()
+    for (const listener of [...this.#listeners]) listener(state)
+  }
+
+  #transact(change: () => Promise<void>): Promise<AssistantsState> {
+    const run = this.#chain.then(async () => {
+      await this.#load()
+      await change()
+      this.#changed()
+      return this.#view()
+    })
+    this.#chain = run.catch(() => {})
+    return run
+  }
+
+  async #save(next: Assistant): Promise<void> {
+    // Kept in the order they were first answered, so a row does not move under the pointer.
+    const known = this.#assistants.some(one => one.id === next.id)
+    let kept = known ? this.#assistants.map(one => one.id === next.id ? next : one) : [...this.#assistants, next]
+    if (kept.length > ASSISTANTS_MAX) {
+      const worth = (one: Assistant): number => (one.look ? Number.MAX_SAFE_INTEGER / 2 : 0) + (one.lastUsedAt ?? one.decidedAt)
+      const least = kept.filter(one => one.id !== next.id).reduce((worst, one) => worth(one) < worth(worst) ? one : worst)
+      kept = kept.filter(one => one !== least)
+    }
+    await this.#write(kept)
+  }
+
+  #load(): Promise<void> {
+    return this.#loaded ??= (async () => {
+      let text: string
+      try { text = await readFile(this.#options.path, 'utf8') }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        this.#loaded = null
+        throw error
+      }
+      this.#assistants = readAssistants(text)
+    })()
+  }
+
+  async #write(assistants: readonly Assistant[]): Promise<void> {
+    const temporary = `${this.#options.path}.${randomUUID()}.tmp`
+    try {
+      const handle = await open(temporary, 'wx', 0o600)
+      try {
+        await handle.writeFile(JSON.stringify({ version: 1, assistants }))
+        await handle.sync()
+      } finally { await handle.close() }
+      await rename(temporary, this.#options.path)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+    this.#assistants = assistants
+  }
+}
+
+/** A file, or a record in it, that this desk cannot read allows nothing: the assistant asks again. */
+export const readAssistants = (text: string): readonly Assistant[] => {
+  let raw: unknown
+  try { raw = JSON.parse(text) } catch { return [] }
+  const file = raw as { version?: unknown; assistants?: unknown } | null
+  if (typeof file !== 'object' || file === null || file.version !== 1 || !Array.isArray(file.assistants)) return []
+  const instant = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+  const seen = new Set<string>()
+  const read: Assistant[] = []
+  for (const value of file.assistants as unknown[]) {
+    const one = value as Partial<Assistant> | null
+    if (typeof one !== 'object' || one === null) continue
+    const { id, name, look, start, settings, asked, decidedAt, lastUsedAt } = one
+    if (typeof id !== 'string' || !id || typeof name !== 'string' || assistantName(name) !== name || seen.has(name) || seen.has(id)) continue
+    // One this desk has no words for (another computer, an account) is not a grant it can show, so not one it can honour.
+    if (one.where !== 'this-computer' || one.account !== null) continue
+    if (typeof look !== 'boolean' || typeof start !== 'boolean' || typeof settings !== 'boolean' || (!look && (start || settings))) continue
+    if (!Array.isArray(asked) || !asked.every(value => ASSISTANT_PERMISSIONS.includes(value))) continue
+    if (!instant(decidedAt) || !(lastUsedAt === null || instant(lastUsedAt))) continue
+    seen.add(name); seen.add(id)
+    read.push({ id, name, where: 'this-computer', account: null, look, start, settings, asked: inOrder(asked), decidedAt, lastUsedAt })
+    if (read.length === ASSISTANTS_MAX) break
+  }
+  return read
+}

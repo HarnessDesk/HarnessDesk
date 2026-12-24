@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { McpStartsView } from '@harnessdesk/protocol'
-import { bin, cleanEnv, LOADED_MACHINE_MS, type McpMessage } from './mcp-server.js'
+import { askedPage, bin, cleanEnv, LOADED_MACHINE_MS, type McpMessage } from './mcp-server.js'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
 const { silent } = await import(new URL('../../../server/dist/test/fixtures/harness.js', import.meta.url).href) as typeof import('../../server/test/fixtures/harness.js')
 const flowRig = await import(new URL('../../../server/dist/test/fixtures/flow-host-evidence.js', import.meta.url).href) as typeof import('../../server/test/fixtures/flow-host-evidence.js')
@@ -35,9 +35,6 @@ test('a real MCP client starts a saved Flow and waits on its run until it settle
   await writeFile(join(d.root, '.harnessdesk', 'flows', 'mcp-agent.yml'), SAVED)
   await flowRig.git(d.root, 'add', '.harnessdesk')
   await flowRig.git(d.root, 'commit', '-q', '-m', 'Save the MCP proof flow')
-  const before = await d.host.call('app/mcpStarts/get', {}) as McpStartsView
-  await d.host.call('app/mcpStarts/set', { revision: before.revision, mayStart: true })
-
   const child = spawn(process.execPath, [client, JSON.stringify({ bin, flow: 'mcp-agent', project: d.root, input: ['question=Where does the time go?'], timeout: 120 })], {
     env: cleanEnv({ HARNESSDESK_CLIENT_DIR: directory, HARNESSDESK_HOME: d.stateDir }), stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -55,6 +52,10 @@ test('a real MCP client starts a saved Flow and waits on its run until it settle
     changed.add(check); check()
   })
 
+  // Its first call needs to start work, so that is what the person is asked, once; the call goes on with the answer.
+  const ask = await askedPage(d.host)
+  assert.deepEqual([ask.name, ask.needs], ['example-client', ['look', 'start']])
+  await d.host.call('assistants/answer', { id: ask.id, allow: true, start: true, settings: false })
   const started = await when(message => message.id === 2, 'the flow_start answer')
   assert.equal(started.result.isError, undefined, JSON.stringify(started))
   const runId = started.result.structuredContent.run as string
