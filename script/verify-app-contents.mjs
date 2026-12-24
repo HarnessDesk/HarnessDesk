@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 
 /**
  * What a signature cannot prove: that the bundle holds the app.
@@ -67,10 +67,33 @@ export function verifyAppArchive(archive) {
   }
 }
 
-/** The release check: the interface is there, nothing extra is, and the bundle is the version being published. */
+/**
+ * Everyone can read the app, and run what its owner can.
+ *
+ * An update leaves the app to root, so a file only its owner can read is lost
+ * to the person using it. Both 0.8.0 betas carried ten (#2893);
+ * `packages/desktop/script/after-pack.mjs` opens them before signing.
+ */
+export function verifyAppReadable(app) {
+  const closed = []
+  const walk = (path) => {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) return
+    if ((stat.mode & 0o004) === 0 || ((stat.mode & 0o100) !== 0 && (stat.mode & 0o001) === 0)) closed.push(relative(app, path) || '.')
+    if (stat.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name))
+  }
+  walk(app)
+  if (closed.length > 0) {
+    const shown = closed.length > 6 ? [...closed.slice(0, 6), `${closed.length - 6} more`] : closed
+    throw new Error(`only its owner can read or run ${closed.length} of the app's files and folders: ${shown.join(', ')}. After an update the app belongs to root, and nobody else could load them.`)
+  }
+}
+
+/** The release check: the interface is there, nothing extra is, everyone can read it, and the bundle is the version being published. */
 export function verifyAppContents(app, expected, options = {}) {
   verifyAppInterface(app, options)
   verifyAppArchive(join(app, 'Contents/Resources/app.asar'))
+  verifyAppReadable(app)
   verifyAppVersion(app, expected, options)
 }
 
