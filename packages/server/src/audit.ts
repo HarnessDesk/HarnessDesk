@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { pathWithin } from '@harnessdesk/cordis-host'
-import type { AgentEvent, AssistantMay, ClientTier, RuntimeId } from '@harnessdesk/protocol'
+import type { AgentEvent, AssistantMay, AssistantWhere, ClientTier, RuntimeId } from '@harnessdesk/protocol'
 
 /**
  * The audit log: one append-only record of what every agent did,
@@ -85,6 +85,8 @@ export interface ClientAuditEntry {
   readonly surface?: 'mcp'
   /** What an assistant may do from here on, after a decision about it. */
   readonly may?: AssistantMay
+  /** Where an assistant connects from: a program on this computer, or the person's account. */
+  readonly where?: AssistantWhere
 }
 
 export type AuditEntry = SessionAuditEntry | ClientAuditEntry

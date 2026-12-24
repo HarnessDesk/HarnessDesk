@@ -1,4 +1,4 @@
-import { PHONE_FLOW_GOAL_CHARS, PHONE_START_REFUSALS, type PhoneRunState, type PhoneStartRefusal, type PhoneTier, type PhoneWorkPhase } from '@harnessdesk/protocol'
+import { PHONE_FLOW_GOAL_CHARS, PHONE_START_KEY, PHONE_START_REFUSALS, type PhoneRunState, type PhoneStartRefusal, type PhoneTier, type PhoneWorkPhase } from '@harnessdesk/protocol'
 import { PhoneCallError, type DeviceSurface } from '@harnessdesk/phone-link'
 
 /**
@@ -70,6 +70,8 @@ const RECEIPTS: ReadonlySet<unknown> = new Set<AssistantReceipt['state']>(['unkn
 const REFUSALS: ReadonlySet<unknown> = new Set(PHONE_START_REFUSALS)
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const REVISION = /^[0-9a-f]{6,64}$/
+/** A saved Flow's file, without its ending: one name in the person's own letters, never a path and never two lines. */
+const FLOW_ID = /^[^/\\\p{Cc}\u2028\u2029]+$/u
 
 type Fields = Readonly<Record<string, unknown>>
 const fields = (value: unknown): Fields => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {}
@@ -77,16 +79,18 @@ const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? valu
 const words = (value: unknown, limit: number): string => typeof value === 'string' ? value.slice(0, limit) : ''
 /** An id is letters and a few marks: it can hold no path and no sentence, whatever it was handed. */
 const ident = (value: unknown): string => typeof value === 'string' && ID.test(value) ? value : ''
+const flowIdent = (value: unknown): string => typeof value === 'string' && value.trim() && value.length <= 128 && FLOW_ID.test(value) ? value : ''
+const requestKey = (value: unknown): string => typeof value === 'string' && PHONE_START_KEY.test(value) ? value : ''
 const amount = (value: unknown): number => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0
 const moment = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 /** Why a start was refused, as its code. The sentence beside it can name an agent or a seat, so it stays here. */
 const refusal = (value: unknown): PhoneStartRefusal => REFUSALS.has(value) ? value as PhoneStartRefusal : 'failed'
 const refused = (from: Fields): boolean => from['code'] !== undefined || from['problem'] !== undefined
 
-const team = (value: unknown): AssistantTeam | null => {
+const team = (value: unknown, wrapped: ReadonlySet<string>): AssistantTeam | null => {
   const item = fields(value), id = ident(item['id']), updatedAt = moment(item['updatedAt'])
-  // A conversation's row carries a conversation's title: only Teams are told, and none the person put away.
-  if (item['kind'] !== 'team' || item['archived'] === true || !id || !PHASES.has(item['phase']) || updatedAt === undefined) return null
+  // A conversation's row carries a conversation's title: only Teams are told, and none the person wrapped.
+  if (item['kind'] !== 'team' || !id || wrapped.has(id) || !PHASES.has(item['phase']) || updatedAt === undefined) return null
   const project = words(item['project'], 120), run = fields(fields(item['team'])['run']), runId = ident(run['id'])
   return {
     id, kind: 'team', title: words(item['title'], 300), ...(project ? { project } : {}), phase: item['phase'] as PhoneWorkPhase, updatedAt,
@@ -94,22 +98,22 @@ const team = (value: unknown): AssistantTeam | null => {
   }
 }
 
-const RESULTS: Readonly<Record<string, (from: Fields, tiers: readonly PhoneTier[]) => unknown>> = {
-  'workspace/read': (from, tiers): AssistantWork => ({
+const RESULTS: Readonly<Record<string, (from: Fields, tiers: readonly PhoneTier[], wrapped: ReadonlySet<string>) => unknown>> = {
+  'workspace/read': (from, tiers, wrapped): AssistantWork => ({
     projects: list(from['projects']).flatMap(name => { const said = words(name, 120); return said ? [said] : [] }),
-    items: list(from['items']).flatMap(item => { const row = team(item); return row ? [row] : [] }),
+    items: list(from['items']).flatMap(item => { const row = team(item, wrapped); return row ? [row] : [] }),
     // Its own permission, never the phones' switch: what it may do is on its own row.
     capabilities: { startFlow: tiers.includes('run') },
   }),
   'workspace/team/flows': (from): AssistantFlows => refused(from) ? { flows: [], code: refusal(from['code']) } : {
     flows: list(from['flows']).flatMap(value => {
-      const flow = fields(value), id = ident(flow['id']), revision = words(flow['revision'], 64)
+      const flow = fields(value), id = flowIdent(flow['id']), revision = words(flow['revision'], 64)
       return id && REVISION.test(revision) ? [{ id, revision, name: words(flow['name'], 80) }] : []
     }),
   },
   // The goal goes back whole, as the desk took it: the person agrees to exactly that sentence.
-  'workspace/team/preview': (from): AssistantPreview => refused(from) ? { key: ident(from['key']), code: refusal(from['code']) } : {
-    key: ident(from['key']), goal: words(from['goal'], PHONE_FLOW_GOAL_CHARS), project: words(from['project'], 120),
+  'workspace/team/preview': (from): AssistantPreview => refused(from) ? { key: requestKey(from['key']), code: refusal(from['code']) } : {
+    key: requestKey(from['key']), goal: words(from['goal'], PHONE_FLOW_GOAL_CHARS), project: words(from['project'], 120),
     flow: { name: words(fields(from['flow'])['name'], 80) }, expiresAt: moment(from['expiresAt']) ?? 0, startsLeft: amount(from['startsLeft']),
   },
   'workspace/team/start': (from): AssistantStart => {
@@ -132,9 +136,12 @@ const RESULTS: Readonly<Record<string, (from: Fields, tiers: readonly PhoneTier[
   'phone/unpair': () => ({}),
 }
 
-/** An assistant's answer to a call in its table, made field by field. A call with no entry here answers nothing. */
-export const assistantResult = (method: string, result: unknown, tiers: readonly PhoneTier[]): unknown =>
-  Object.hasOwn(RESULTS, method) ? RESULTS[method]!(fields(result), tiers) : {}
+/**
+ * An assistant's answer to a call in its table, made field by field. A call with no entry here answers nothing.
+ * `wrapped` is the Teams the person wrapped, which a phone's rows do not say: to a phone one is a Team that is done.
+ */
+export const assistantResult = (method: string, result: unknown, tiers: readonly PhoneTier[], wrapped: ReadonlySet<string> = new Set()): unknown =>
+  Object.hasOwn(RESULTS, method) ? RESULTS[method]!(fields(result), tiers, wrapped) : {}
 
 const PARAMS: Readonly<Record<string, readonly string[]>> = {
   'workspace/read': [],

@@ -119,6 +119,9 @@ let running: RunningPhoneLink | null = null
 let control: PhoneLinkControl | null = null
 /** What the host throws for a Run asked for, while a test says so. */
 let fails: Error | null = null
+/** The Teams the person wrapped, as the host's own list says; and what it throws instead, while a test says so. */
+let wrapped: string[] = []
+let failsGoals: Error | null = null
 let snapshot = snapshotOf()
 let broadcast: (notification: WireNotification) => void = () => {}
 const calls: string[] = []
@@ -138,6 +141,8 @@ beforeEach(async () => {
   sent.length = 0
   reads.length = 0
   away = 0
+  wrapped = []
+  failsGoals = null
 })
 afterEach(async () => {
   await running?.close()
@@ -146,14 +151,19 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-const start = async () => {
-  const host = {
+const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {}) => {
+  const host = over.host ? {
+    call: (method: string, params: unknown) => over.host!.call(method as never, params as never),
+    addBroadcaster: (listener: (notification: WireNotification) => void) => over.host!.addBroadcaster(listener),
+    attachPhoneLink: (attached: PhoneLinkControl) => { control = attached; return over.host!.attachPhoneLink(attached) },
+  } : {
     call: async (method: string, params: unknown) => {
       calls.push(method)
       sent.push({ method, params })
       if (method === 'workspace/read') { reads.push(params); return snapshot }
       if (fails && method === 'workspace/team/run/read') throw fails
       if (method === 'workspace/team/run/read') return { run: 'flow-run-1', team: 'goal-1', state: 'needs-you' }
+      if (method === 'goal/list') { if (failsGoals) throw failsGoals; return wrapped.map(id => ({ goal: { id, state: 'wrapped' } })) }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
       return { echoed: method }
@@ -164,6 +174,8 @@ const start = async () => {
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
     now: () => Date.now() + away,
+    // What the link waits for, at once, when a test asks for it.
+    ...(over.soon ? { setTimer: (fn: () => void, ms: number) => setTimeout(fn, Math.min(ms, 20)), clearTimer: (timer: unknown) => { clearTimeout(timer as never) } } : {}),
   })
   return control!
 }
@@ -175,7 +187,7 @@ const until = async (check: () => boolean | Promise<boolean>, what: string) => {
   }
 }
 const relayIs = (state: PhoneLinkState['relay']) => until(() => control!.state().relay === state, `relay ${state}`)
-const online = async () => { const desk = await start(); account.reachable(true); await relayIs('connected'); return desk }
+const online = async (over?: Parameters<typeof start>[0]) => { const desk = await start(over); account.reachable(true); await relayIs('connected'); return desk }
 
 /** A browser pairs the only way it can: with its link, through the account's relay. */
 const pairBrowser = (desk: PhoneLinkControl, name = 'Jane’s browser') => pairLinked(desk, 'browser', name)
@@ -385,11 +397,41 @@ test('an assistant is held to its seven calls, sent only what they name, and ref
   sim.close()
 })
 
+test('an assistant is told of no Team the person wrapped, and of nothing when the desk cannot say which those are', async t => {
+  const stateDir = tempDir('hd-wrapped-teams-'), work = tempDir('hd-wrapped-teams-project-')
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-wrapped-teams-builtins-'), catalogRefreshMs: 0 })
+  await host.start()
+  t.after(() => host.dispose())
+  await host.call('workspace/open', { path: work })
+  const kept = await host.call('goal/create', { root: work, sentence: 'Fix the reconnect banner' })
+  const done = await host.call('goal/create', { root: work, sentence: 'Tidy the settings page' })
+  const desk = await online({ host })
+  const { sim } = await pairAssistant(desk), phone = await pairPhone(desk)
+  const teams = async (who: PhoneSim) => ((await who.request('workspace/read', {})).result.items as { id: string }[]).map(one => one.id).sort()
+  const both = [String(kept.goal.id), String(done.goal.id)].sort()
+  assert.deepEqual(await teams(sim), both)
+  const choices = { summary: 'Done.', cards: [] }
+  await host.call('goal/wrap', { goal: done.goal.id, stamp: (await host.call('goal/preview', { goal: done.goal.id, choices })).stamp, choices })
+  assert.deepEqual(await teams(sim), [String(kept.goal.id)], 'gone from the assistant’s list at once')
+  assert.deepEqual(await teams(phone), both, 'a phone’s list is as it was')
+  sim.close(); phone.close()
+  await running!.close()
+
+  // Not knowing which are wrapped is not the same as none being.
+  const other = await online()
+  const assistant = await pairAssistant(other)
+  wrapped = ['goal-1']
+  assert.deepEqual((await assistant.sim.request('workspace/read', {})).result.items, [])
+  failsGoals = new Error('The list could not be read.')
+  assert.deepEqual((await assistant.sim.request('workspace/read', {})).error, { code: 'methodFailed', message: 'The computer could not do that.' })
+  assistant.sim.close()
+})
+
 test('an assistant from the account is asked about, listed, changed and removed beside those on this computer', async t => {
   const desk = await online()
   const path = join(tempDir('hd-account-assistants-'), 'assistants.json')
-  const events: [string, string, unknown][] = []
-  const assistants = new Assistants({ path, record: (event, name, may) => { events.push([event, name, may && [may.look, may.start, may.settings]]) } })
+  const events: [string, string, unknown][] = [], places = new Set<string>()
+  const assistants = new Assistants({ path, record: (event, name, may, where) => { places.add(`${where} ${event}`); events.push([event, name, may && [may.look, may.start, may.settings]]) } })
   t.after(() => assistants.dispose())
   const pushed: AssistantsState[] = []
   assistants.onChange(state => { pushed.push(state) })
@@ -469,6 +511,9 @@ test('an assistant from the account is asked about, listed, changed and removed 
     ['asked', 'Third assistant', null], ['allowed', 'Third assistant', [true, false, false]], ['removed', 'Third assistant', null],
   ])
 
+  // The record says which of the two each was: they can carry one name.
+  assert.deepEqual([...places].sort(), ['account allowed', 'account asked', 'account changed', 'account refused', 'account removed', 'this-computer allowed', 'this-computer asked'])
+
   // With Mobile off none is listed, and that is no removal. A window is told of both kinds even when nobody read the file first.
   const fourth = await enroll('Fourth assistant')
   await assistants.answer(fourth.ask.id, { allow: true, start: false, settings: false })
@@ -498,6 +543,13 @@ test('the desk lets an assistant go as it does a browser: its link ended, or the
   await until(() => desk.state().devices.length === 1, 'the other to be dropped at sign-out')
   assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
   phone.close()
+})
+
+test('only a phone’s row says whether a notification reaches it, and only a phone’s answer is news to the phones', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk), browser = await pairBrowser(desk), assistant = await pairAssistant(desk)
+  assert.deepEqual(desk.state().devices.map(device => [device.kind, 'alerts' in device]), [[undefined, true], ['browser', false], ['assistant', false]])
+  phone.close(); browser.sim.close(); assistant.sim.close()
 })
 
 test('the desk lets a browser go when the account ends its link or the desk signs out, and a phone stays', async () => {
@@ -587,6 +639,42 @@ test('a browser the account’s list has never named is settled by a read asked 
   await until(() => !desk.state().devices.some(device => device.id === sim.id), 'the browser to be dropped by the read')
   sim.close()
 })
+
+for (const [how, meanwhile] of [
+  ['its link was ended', () => {}],
+  ['the desk signed out and in again', () => { account.signedOut() }],
+] as const) {
+  test(`a browser and an assistant are let go when ${how} while Mobile was off, by one read once it is on`, async () => {
+    const desk = await online()
+    const phone = await pairPhone(desk, 'Jane’s phone', 'account')
+    const browser = await pairBrowser(desk), assistant = await pairAssistant(desk), kept = await pairAssistant(desk, undefined, 'Another assistant')
+    phone.close(); browser.sim.close(); assistant.sim.close(); kept.sim.close()
+    await running!.close()
+    running = null
+    // Nobody here is told: the relay says a link ended to a desk that is connected, once.
+    account.ended.add(phone.id).add(browser.sim.id).add(assistant.sim.id)
+    meanwhile()
+    account.emit({ status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null }, desk: { name: 'Studio', reachable: true }, phones: [] })
+    account.failReads = true
+    const before = account.reads
+    const again = await start({ soon: true })
+    await until(() => account.reads > before, 'the read')
+    await settled()
+    assert.equal(account.reads, before + 1, 'a read that fails is not asked again by itself')
+    assert.equal(again.state().devices.length, 4, 'and drops nothing')
+    // The account is heard from again, by any word of its own.
+    account.failReads = false
+    away += 2 * 60_000
+    account.emit({ phones: account.linked() })
+    await until(() => again.state().devices.length === 2, 'the two to be let go')
+    assert.deepEqual(again.state().devices.map(device => device.name), ['Jane’s phone', 'Another assistant'], 'a phone keeps its pairing on this network, and one still linked stays')
+    const reads = account.reads
+    assert.equal(reads, before + 2)
+    account.emit({ phones: account.linked() })
+    await settled()
+    assert.equal(account.reads, reads, 'settled: nothing more is asked')
+  })
+}
 
 test('a browser that pairs while a read is under way stays: that read began before its link', async () => {
   const desk = await online()

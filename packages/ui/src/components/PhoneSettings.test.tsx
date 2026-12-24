@@ -268,6 +268,16 @@ it('a used code with no new phone and no ask seen still says it was used', () =>
   expect(box.textContent).toContain('A phone used this code.')
 })
 
+it('keeps saying a phone used the code while an assistant asks or connects, since that is answered on its own page', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, pending: [], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+  render({ ...linked, pending: [{ id: 'a1', kind: 'assistant', name: 'Example Assistant', deviceId: 'd9', requestedAt: 1 }], usedCodes: [pairing.id] })
+  render({ ...linked, pending: [], devices: [...linked.devices, { ...linked.devices[0]!, id: 'd9', kind: 'assistant', name: 'Example Assistant' }], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+})
+
 it('a code a newer code replaced leaves the page and says so, and New code stays', () => {
   const pairing = code(Date.now() + 600_000)
   const { box, render } = mount({ ...linked, pending: [], replacedCodes: ['code-0'] }, pairing)

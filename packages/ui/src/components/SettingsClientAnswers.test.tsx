@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
+import { createPhoneState } from '../state/phone'
 import { AppStore, emptySnapshot } from '../state/store'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -35,6 +36,7 @@ const mount = (load?: () => Promise<boolean>, save?: (value: boolean) => Promise
     loadCarryOnPolicy: vi.fn(async () => ({ onLimit: 'ask', otherAgents: true })),
     readCarryOnRules: async () => true,
     assistants: createAssistantsState({ request: () => new Promise<never>(() => {}) }),
+    phone: createPhoneState({ request: () => new Promise<never>(() => {}) }),
     loadMcpStarts: vi.fn(async () => null),
     ...(load ? { loadClientsMayAnswer: load } : {}),
     ...(save ? { setClientsMayAnswer: save } : {}),

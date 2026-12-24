@@ -122,24 +122,39 @@ and this table differ:
 <!-- /assistant-fields -->
 
 - `title` is the Team's goal. Only Teams are listed, never a conversation, and
-  none the person put away. `needs` is a number: what a Run waits for is read
-  on the desk or the phone.
+  none the person wrapped. A phone's row does not say a Team was wrapped, so
+  the desk looks at its own list of Teams for each read, and when it cannot,
+  the read fails rather than list one. `needs` is a number: what a Run waits
+  for is read on the desk or the phone.
+- An assistant that knows a wrapped Team's id, such as one it started, can
+  still read the state of its Run: that is one of the four things above, and
+  how it learns that the work ended.
 - **Never:** a conversation, code, a command, a check's name or output, a path,
   a branch, a commit, a review, a reason in words, an agent, a model, a seat,
   or the name of a computer, a phone or a person.
 - **A refusal is a code.** The desk's sentence can name an agent or a seat, so
   it stays here. A failure is `badRequest`, `phone-link-unavailable` or
-  `methodFailed` with a fixed sentence of our own.
+  `methodFailed`, and the link itself answers `notOnPhoneSurface`,
+  `tierNotGranted`, `revoked` or `busy`: each with a fixed sentence of our own.
 - **It hears nothing.** No topic is an assistant's, and no notification is sent
   to one. It is connected while it asks.
 - **Starting is its own permission** (`run` on its row), not the phones' switch
   in Settings › Mobile. Listing Flows answers `off` without it. A start needs
   the key of a preview, so the phone's older start without one is not here.
+- **Without Read it may do nothing.** Every kind but a phone is let in to read,
+  so a row with no `read` holds no tier at all. An answer still being made when
+  Read is taken away is not sent.
+- **A start is asked about to the last moment.** Whether the assistant may
+  still start work, and whether the project is still open, is looked at again
+  right before the Team is made, as for an assistant on this computer. If
+  either went, no Team is made and the start does not count.
 - **One count.** Its starts come out of the one daily number of every
   assistant, the ones on this computer included (`McpStarts`, Settings ›
   Permissions). A second way in is not a second allowance. The phones' number
   is apart. What became of each request is kept in `assistant-starts.json`
-  (`AssistantStarts`), as a phone's is.
+  (`AssistantStarts`), as a phone's is. A request whose record is gone, by age
+  or because the file could not be read, is looked for on the Runs, which carry
+  the device and the request they came from. So it never makes a second Run.
 - **The Run says who.** `startedBy` is stamped `assistant` with the device's id
   and the name it paired with.
 
@@ -149,6 +164,16 @@ and this table differ:
 device as. A page that is not told it is a browser with exactly `read` shows
 nothing and removes itself.
 
+An assistant is told those two and, as it pairs, its own device id. It is not
+told the rest of what a phone or a browser is: the key its notifications would
+be sealed with, what the desk runs on, and the event position (`epoch`, `seq`),
+which would say how busy the computer is. It hears no event, so a `resume` from
+one is a message the desk does not know, and closes the connection.
+
+A key is one kind here. A second pairing of the same key as another kind, even
+one the person allows while the first is still being answered, is refused as a
+code that is not accepted, and what is paired stays as it is.
+
 ## What the desk keeps
 
 - **The device file** (`phone-devices.json`). `devices` holds phones only.
@@ -157,6 +182,10 @@ nothing and removes itself.
   it can never load a browser as a phone. When such a build rewrites the file
   it drops `others`: a downgrade forgets browsers and assistants. A forgotten
   one is refused as not paired.
+- **A Run an assistant started** says so (`startedBy.via` is `assistant`). A
+  build from before assistants cannot read that word, so after a downgrade it
+  holds back the Team of such a Run instead of carrying it on. The Run itself
+  is kept, and reads again on a build that knows it.
 - **A kind this build does not know** is written back as the JSON it was. It
   gets no access and no row, is not counted, and is not told it is unpaired,
   which would have it delete a key that is still good on the build that made
@@ -181,6 +210,11 @@ holds for one as for a browser.
   when a read asked after it paired does not name it, and when the list named
   it before and no longer does. A read that began before the browser paired,
   a status older than its link and a read that fails drop nothing.
+- A link can end while Mobile is off, or while the desk is signed out, and the
+  relay says that to nobody. So when the desk is signed in and still holds a
+  browser or an assistant that the account's list has not named, the link reads
+  the account once more. One read that succeeds settles it. One that fails is
+  asked again when the account is next heard from, never on a timer.
 - This computer signs out: every browser is dropped. That is a sign-out made
   here, one the account made from elsewhere, and one made while Mobile was
   off, which the link hears as it starts.

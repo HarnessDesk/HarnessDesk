@@ -3,7 +3,7 @@ import { open, readFile, rename, rm } from 'node:fs/promises'
 
 import {
   ASSISTANT_PERMISSIONS, assistantName,
-  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState,
+  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState, type AssistantWhere,
 } from '@harnessdesk/protocol'
 
 import { AccountAssistants, type AccountLink } from './account-assistants.js'
@@ -58,7 +58,7 @@ export interface AssistantsOptions {
   /** A host that runs with no window of its own: the person answers in a terminal, so no call is held open for them. */
   readonly noWindow?: boolean
   /** What the person decided, for the desk's own record. */
-  readonly record?: (event: AssistantEvent, name: string, may: AssistantMay | null) => void
+  readonly record?: (event: AssistantEvent, name: string, may: AssistantMay | null, where: AssistantWhere) => void
 }
 
 export type AssistantAnswer = { readonly allow: false } | { readonly allow: true; readonly start: boolean; readonly settings: boolean }
@@ -89,7 +89,7 @@ export class Assistants {
   constructor(options: AssistantsOptions) {
     this.#options = options
     this.#now = options.now ?? Date.now
-    this.#account = new AccountAssistants((event, name, may) => options.record?.(event, name, may))
+    this.#account = new AccountAssistants((event, name, may) => options.record?.(event, name, may, 'account'))
   }
 
   onChange(listener: (state: AssistantsState) => void): () => void {
@@ -171,7 +171,7 @@ export class Assistants {
         asked: inOrder([...held?.asked ?? [], ...ask.needs, ...ASSISTANT_PERMISSIONS.filter(one => may[one])]),
         decidedAt: this.#now(),
       })
-      this.#options.record?.(answer.allow ? 'allowed' : 'refused', name, may)
+      this.#options.record?.(answer.allow ? 'allowed' : 'refused', name, may, 'this-computer')
       this.#close(name, true)
     })
   }
@@ -188,7 +188,7 @@ export class Assistants {
       if (allowed && permission !== 'look' && !held.look) throw refusal('refused', `“${held.name}” may no longer read. Allow Read first.`)
       const may: AssistantMay = permission === 'look' && !allowed ? NOTHING : { ...mayOf(held), [permission]: allowed }
       await this.#save({ ...held, ...may, asked: inOrder([...held.asked, permission]), decidedAt: this.#now() })
-      this.#options.record?.('changed', held.name, may)
+      this.#options.record?.('changed', held.name, may, 'this-computer')
       // A page still up shows what stood before this. Answering it would put that back.
       this.#close(held.name, true)
     })
@@ -199,7 +199,7 @@ export class Assistants {
       if (this.#account.holds(id)) return this.#account.remove(id)
       const held = this.#byId(id)
       await this.#write(this.#assistants.filter(one => one !== held))
-      this.#options.record?.('removed', held.name, null)
+      this.#options.record?.('removed', held.name, null, 'this-computer')
       this.#close(held.name, false)
     })
   }
@@ -291,7 +291,7 @@ export class Assistants {
         expiry, calls: before?.calls ?? new Set(),
       }
       this.#waiting.set(name, waiting)
-      if (!before) this.#options.record?.('asked', name, null)
+      if (!before) this.#options.record?.('asked', name, null, 'this-computer')
       this.#changed()
     }
     const { calls } = waiting

@@ -333,10 +333,11 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   }, [pairingId])
   useEffect(() => {
     if (!pairingId || !used || settled === pairingId) return
-    const joined = shownWith?.id === pairingId && state.devices.some(device => !shownWith.devices.has(device.id))
-    if (state.pending.length > 0) setAsked(pairingId)
+    // An assistant is connected and answered on its own page: one that comes or asks meanwhile did not use this code.
+    const joined = shownWith?.id === pairingId && state.devices.some(device => device.kind !== 'assistant' && !shownWith.devices.has(device.id))
+    if (state.pending.some(one => one.kind !== 'assistant')) setAsked(pairingId)
     else if (joined || asked === pairingId) setSettled(pairingId)
-  }, [pairingId, used, state.pending.length, state.devices, shownWith, asked, settled])
+  }, [pairingId, used, state.pending, state.devices, shownWith, asked, settled])
   if (!state.enabled) return error ? <Banner role="alert" tone="warning">{error}</Banner> : <Banner>The phone link is off on this desk.</Banner>
   const shown = pairing && settled === pairing.id ? null : pairing
   // New code here retires the code on the page before its answer comes back; while that request is out the page keeps

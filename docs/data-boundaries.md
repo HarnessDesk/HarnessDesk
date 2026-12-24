@@ -1255,9 +1255,9 @@ assistant's own token, and times. This computer keeps the assistant's entry, wit
 the name it gave and what you allowed, in `phone-devices.json` beside your
 phones; the keys of its start requests and what became of each in
 `assistant-starts.json`; and its share of the day's starts in
-`client-starts.json`. The connection ends when you remove it in Settings ›
-Permissions, when the account ends its link, when this computer signs out, or
-after 30 days without use.
+`client-starts.json`. The audit log keeps what each asked, what you decided and
+which name it was. The connection ends when you remove it in Settings ›
+Permissions, when the account ends its link, or when this computer signs out.
 
 ## Account transport boundary
 

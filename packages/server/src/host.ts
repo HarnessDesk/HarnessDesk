@@ -1695,7 +1695,7 @@ export class Host {
     this.assistants = new Assistants({
       path: join(this.#state.directory, 'assistants.json'),
       noWindow: options.noWindow === true,
-      record: (event, name, may) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', ...(may ? { may } : {}) }),
+      record: (event, name, may, where) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', where, ...(may ? { may } : {}) }),
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
     this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
@@ -18454,9 +18454,26 @@ export class Host {
     return value
   }
 
-  /** Whether a device is paired now and may run things: `run` on its own row. */
+  /** Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. */
   #deviceMayRun(device: string): boolean {
-    return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false
+    return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run') &&
+      (one.kind !== 'assistant' || one.tiers.includes('read'))) ?? false
+  }
+
+  /**
+   * Asked until the moment an account assistant's Flow becomes a Team, as one on this computer is (`clientStart`): it
+   * may still start work, and the project it named is still open.
+   */
+  #heldAccountStart(device: string, root: string): () => void {
+    return () => {
+      // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
+      const open = this.#state.state.workspaces.find(one => one.path === root)
+      holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, () => {
+        if (!this.#deviceMayRun(device)) {
+          throw Object.assign(new Error('This assistant is no longer allowed to start work on this computer.'), { wireCode: 'assistantNotAllowed' })
+        }
+      })()
+    }
   }
 
   /**
@@ -18472,7 +18489,8 @@ export class Host {
       source: (root, id) => this.#flows.catalogSource(root, id),
       // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
       preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
-      start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+      start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy,
+        via === 'assistant' ? this.#heldAccountStart(startedBy.client, request.root) : undefined),
       runOfRequest: (device, key) => this.#flows.startedFromDevice(via, device, key),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),

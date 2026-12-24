@@ -518,6 +518,47 @@ test('keys are remembered across a restart, and a start the restart cut short is
   } finally { await second.done() }
 })
 
+test('a key whose record is gone never makes a second Run: the Run it made answers for it', async () => {
+  const first = await door()
+  let phoneKey: PhoneSim['key'], deskPub: string, id: string
+  try {
+    await first.allowStarts()
+    const phone = await first.pair()
+    phoneKey = phone.key; deskPub = phone.offer!.deskPub; id = phone.id
+    await phone.request('workspace/team/preview', look(1))
+    assert.deepEqual((await phone.request('workspace/team/start', go(1))).result, { id: 'goal-1', run: 'run-1' })
+    phone.close()
+  } finally { await first.close() }
+  // The keys go: kept long enough, or in a file that could not be read. The Runs do not.
+  const file = join(first.dir, 'phone-starts.json')
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), keys: [], started: 0 }))
+  const second = await door(first.dir)
+  try {
+    second.state.runs.push({ id: 'run-1', goal: 'goal-1', device: id!, key: key(1), running: false }, { id: 'run-2', goal: '', device: id!, key: key(2), running: true },
+      { id: 'run-3', goal: '', device: id!, key: key(3), running: false }, { id: 'run-4', goal: 'goal-4', device: 'another-device', key: key(4), running: true })
+    const phone = await PhoneSim.create(phoneKey!)
+    await phone.open(second.running.service.port, deskPub!)
+    await phone.auth()
+    await phone.next(m => m.t === 'auth.ok')
+    const ask = async (method: string, params: unknown) => (await phone.request(method, params)).result
+    assert.equal((await ask('workspace/team/preview', look(1))).code, 'keyUsed')
+    assert.deepEqual(await ask('workspace/team/start', go(1)), { id: 'goal-1', run: 'run-1' })
+    assert.deepEqual(await ask('workspace/team/receipt', { key: key(1) }), { state: 'started', id: 'goal-1', run: 'run-1' })
+    // One still being made waits, and one that ended with no Team started nothing.
+    assert.equal((await ask('workspace/team/start', go(2))).code, 'keyUsed')
+    assert.deepEqual(await ask('workspace/team/receipt', { key: key(2) }), { state: 'starting' })
+    assert.equal((await ask('workspace/team/preview', look(3))).code, 'keyUsed')
+    assert.equal((await ask('workspace/team/receipt', { key: key(3) })).state, 'failed')
+    // Another device's Run is not this one's, whatever the key: this start is its own.
+    assert.deepEqual(await ask('workspace/team/receipt', { key: key(4) }), { state: 'unknown' })
+    assert.equal(second.state.starts.length, 0, 'nothing was started again')
+    assert.equal((await ask('workspace/team/preview', look(4))).key, key(4))
+    assert.equal((await ask('workspace/team/start', go(4))).code, undefined)
+    assert.equal(second.state.starts.length, 1)
+    phone.close()
+  } finally { await second.done() }
+})
+
 test('the wire holds a key and a goal to their form', async () => {
   const d = await door()
   try {

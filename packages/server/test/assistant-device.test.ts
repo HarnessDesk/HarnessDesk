@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { ASSISTANT_PLACES, type FlowExecution, type PhoneTier } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult } from '../src/assistant-device.js'
 import { AssistantStarts } from '../src/assistant-starts.js'
+import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
 import { McpStarts } from '../src/mcp-starts.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
@@ -38,7 +39,7 @@ const PHONE_ANSWERS: Readonly<Record<string, unknown>> = {
         team: { stage: 'build', startedAt: 1, waiting: hidden('waiting'), roomId: hidden('room'), workers: [{ id: 's', title: hidden('seat') }],
           run: { id: 'flow-1', state: 'needs-you', needs: 2, fromPhone: true, reason: hidden('reason'), later: hidden('added later') } } },
       { id: 'agent-a:s1', kind: 'session', title: hidden('conversation'), project: 'acme-app', phase: 'running', line: hidden('line'), updatedAt: 30 },
-      { id: 'goal-0', kind: 'team', title: hidden('put away'), archived: true, project: 'acme-app', phase: 'done', line: '', updatedAt: 1 },
+      { id: 'goal-0', kind: 'team', title: hidden('wrapped'), project: 'acme-app', stage: 'idle', stageReason: 'idle', phase: 'done', line: '', updatedAt: 1 },
     ],
   },
   'workspace/team/flows': {
@@ -69,6 +70,9 @@ const REFUSED: Readonly<Record<string, unknown>> = {
   'workspace/team/receipt': { state: 'failed', problem: hidden('sentence'), code: 'failed' },
 }
 
+/** The Teams the person wrapped, as the desk names them beside the rows: no row says so itself. */
+const WRAPPED: ReadonlySet<string> = new Set(['goal-0'])
+
 const pathsOf = (value: unknown, at = ''): string[] =>
   Array.isArray(value) ? value.flatMap(one => pathsOf(one, `${at}[]`))
     : value !== null && typeof value === 'object' ? Object.entries(value).flatMap(([key, one]) => pathsOf(one, at ? `${at}.${key}` : key))
@@ -97,7 +101,7 @@ test('an assistant is told exactly the fields the page lists, and nothing else a
   assert.deepEqual(Object.keys(PHONE_ANSWERS).sort(), Object.keys(ASSISTANT_SURFACE.methods).sort(), 'and every one of them is answered here')
   for (const [method, row] of table) {
     assert.equal(ASSISTANT_SURFACE.methods[method], row.needs, method)
-    const answers = [PHONE_ANSWERS[method], REFUSED[method]].filter(one => one !== undefined).map(one => assistantResult(method, one, ['read', 'run']))
+    const answers = [PHONE_ANSWERS[method], REFUSED[method]].filter(one => one !== undefined).map(one => assistantResult(method, one, ['read', 'run'], WRAPPED))
     assert.deepEqual(unique(answers.flatMap(one => pathsOf(one))), row.answered, `${method} answers a field the page does not list, or leaves out one it does`)
     assert.ok(!JSON.stringify(answers).includes(KEPT_BACK), `${method} passes on something of the desk's`)
     // What is asked: only the named words go on, and a caller cannot say who it is.
@@ -109,11 +113,11 @@ test('an assistant is told exactly the fields the page lists, and nothing else a
 })
 
 test('what an assistant is told reads as the desk has it', () => {
-  assert.deepEqual(assistantResult('workspace/read', PHONE_ANSWERS['workspace/read'], ['read']), {
+  assert.deepEqual(assistantResult('workspace/read', PHONE_ANSWERS['workspace/read'], ['read'], WRAPPED), {
     projects: ['acme-app'],
     items: [{ id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', phase: 'needsYou', updatedAt: 40, team: { run: { id: 'flow-1', state: 'needs-you', needs: 2 } } }],
     capabilities: { startFlow: false },
-  }, 'no conversation, and nothing the person put away')
+  }, 'no conversation, and no Team the person wrapped')
   assert.deepEqual((assistantResult('workspace/read', PHONE_ANSWERS['workspace/read'], ['read', 'run']) as { capabilities: unknown }).capabilities, { startFlow: true },
     'its own permission, whatever the phones’ switch says')
   assert.deepEqual(assistantResult('workspace/team/run/read', PHONE_ANSWERS['workspace/team/run/read'], ['read']),
@@ -125,6 +129,14 @@ test('what an assistant is told reads as the desk has it', () => {
   assert.equal((assistantResult('workspace/team/run/read', { state: KEPT_BACK }, ['read']) as { state: string }).state, 'unknown')
   assert.deepEqual(assistantResult('workspace/team/flows', { flows: [], problem: KEPT_BACK, code: KEPT_BACK }, ['read']), { flows: [], code: 'failed' })
   assert.deepEqual(assistantResult('workspace/thread/read', { turns: [KEPT_BACK] }, ['read']), {}, 'a call with no entry answers nothing')
+  // A saved Flow is told by its file's name, in whatever letters the person wrote it; a path or two lines is no name.
+  const flows = (ids: readonly string[]) => (assistantResult('workspace/team/flows', { flows: ids.map(id => ({ id, name: 'Named', revision: 'a1b2c3d4e5f6' })) }, ['read', 'run']) as { flows: { id: string }[] }).flows.map(one => one.id)
+  const names = ['修复 横幅', 'corrige l’état', 'Fix & check (v2)', '.quick', 'a'.repeat(128)]
+  assert.deepEqual(flows(names), names)
+  assert.deepEqual(flows(['../secrets', 'a/b', 'a\\b', 'one\ntwo', 'one\u2028two', 'nul\0', '', '  ', 'a'.repeat(129)]), [])
+  // A key goes back only in the shape a key has.
+  const key = (given: unknown) => (assistantResult('workspace/team/preview', { key: given, code: 'keyUsed' }, ['read', 'run']) as { key: string }).key
+  assert.deepEqual(['key-12345', '-key.123:4', 'short', 'k'.repeat(65), '/home/dev/app', 7].map(key), ['key-12345', '-key.123:4', '', '', '', ''])
   assert.deepEqual(assistantResult('workspace/read', KEPT_BACK, ['read']), { projects: [], items: [], capabilities: { startFlow: false } })
 })
 
@@ -213,7 +225,7 @@ const desk = async (t: TestContext) => {
     ] }),
     onChange: () => () => {}, refresh: () => {},
   } as unknown as PhoneLinkControl)
-  return { host, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next } }
+  return { host, work, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next } }
 }
 
 test('an assistant starts a saved Flow by its own permission and the assistants’ count, and the Run says so', async t => {
@@ -252,4 +264,60 @@ test('an assistant starts a saved Flow by its own permission and the assistants�
   assert.equal((await host.call('workspace/team/start', { ...asked, key: 'key-00002', ...ASSISTANT })).code, 'off')
   assert.equal((await host.call('flow/executions', { active: false })).length, 1)
   assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before.remaining - 1)
+})
+
+test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {
+  const { host, work, project, setTiers } = await desk(t)
+  const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })
+  const { id: flow, revision } = flows.flows.find(one => one.id === 'fix-and-check')!
+  const before = (await host.call('app/mcpStarts/get', {})).remaining
+  // The last moment: the Run is journaled, and its Team is about to be kept.
+  const { create } = GoalPlane.prototype
+  let atLast: () => unknown = () => {}
+  t.mock.method(GoalPlane.prototype, 'create', async function (this: GoalPlane, ...given: Parameters<typeof create>) {
+    await atLast()
+    return await create.apply(this, given)
+  })
+  let n = 0
+  const start = async (then: () => unknown, who = ASSISTANT) => {
+    const asked = { project, flow, goal: 'Fix the reconnect banner', key: `key-0000${++n}`, ...who }
+    const preview = await host.call('workspace/team/preview', { ...asked, revision })
+    assert.ok(!('code' in preview), JSON.stringify(preview))
+    atLast = then
+    const { goal: _goal, project: _project, flow: _flow, ...key } = asked
+    return { started: await host.call('workspace/team/start', asked), receipt: () => host.call('workspace/team/receipt', key) }
+  }
+  for (const [why, then] of [
+    ['Start work', () => setTiers(['read'])], ['Read', () => setTiers(['run'])], ['everything', () => setTiers([])],
+    ['the project', () => host.call('workspace/forget', { path: work })],
+  ] as const) {
+    const { started, receipt } = await start(then)
+    assert.deepEqual([started.id, started.code], ['', 'failed'], `${why}: ${JSON.stringify(started)}`)
+    setTiers(['read', 'run'])
+    assert.equal((await receipt()).state, 'failed', why)
+    assert.deepEqual(await host.call('goal/list', {}), [], why)
+    assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before, `${why}: the start is given back`)
+    for (const run of await host.call('flow/executions', {})) assert.equal(run.state, 'stopped', why)
+    if (why === 'the project') assert.deepEqual(await host.call('workspace/recent', {}), [], 'and it is not opened again')
+  }
+  await host.call('workspace/open', { path: work })
+  const { started } = await start(() => {})
+  assert.equal(started.code, undefined, JSON.stringify(started))
+  assert.deepEqual((await host.call('goal/list', {})).map(one => String(one.goal.id)), [started.id])
+  // Start work alone, with Read taken away, is nothing.
+  setTiers(['run'])
+  assert.equal(((await host.call('workspace/team/flows', { project, ...ASSISTANT })) as { code?: string }).code, 'off')
+})
+
+test('a Flow named in the person’s own letters is offered to an assistant and starts by that name', async t => {
+  const { host, work, project } = await desk(t)
+  await writeFile(join(work, '.harnessdesk', 'flows', '修复 横幅.yml'), FLOW.replace('Fix and check', '修复横幅'))
+  await git(work, 'add', '.')
+  await git(work, 'commit', '-q', '-m', 'second')
+  const told = assistantResult('workspace/team/flows', await host.call('workspace/team/flows', { project, ...ASSISTANT }), ['read', 'run']) as { flows: { id: string; name: string; revision: string }[] }
+  const flow = told.flows.find(one => one.name === '修复横幅')
+  assert.equal(flow?.id, '修复 横幅', JSON.stringify(told))
+  const asked = { project, flow: flow.id, goal: 'Fix the reconnect banner', key: 'key-00001', ...ASSISTANT }
+  assert.ok(!('code' in await host.call('workspace/team/preview', { ...asked, revision: flow.revision })))
+  assert.equal((await host.call('workspace/team/start', asked)).code, undefined)
 })

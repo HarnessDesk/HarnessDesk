@@ -230,7 +230,7 @@ export class PhoneFlowDoor {
   async preview(device: PhoneCallerDevice, root: string, project: string, params: { readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string }): Promise<PhoneFlowPreviewResult> {
     const { key } = params, goal = params.goal.trim()
     if (!await this.enabled(device.id)) return { key, ...OFF }
-    if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key)) {
+    if (this.#starting.has(this.#slot(device.id, key)) || await this.#recordOf(device.id, key)) {
       return { key, ...refused('keyUsed', 'This request was already sent. Check what became of it before starting again.') }
     }
     const saved = await this.#saved(root, params.flow)
@@ -300,7 +300,7 @@ export class PhoneFlowDoor {
     const slot = this.#slot(device.id, params.key)
     const under = this.#starting.get(slot)
     if (under) return under
-    const used = await this.#ports.starts.record(device.id, params.key)
+    const used = await this.#recordOf(device.id, params.key)
     // A start with this key may have begun while the record was read: its answer is this call's too.
     const begun = this.#starting.get(slot)
     if (begun) return begun
@@ -365,6 +365,21 @@ export class PhoneFlowDoor {
   }
 
   /**
+   * What became of a key, or null for one never used. Keys are kept for a while and in a file that may not be readable
+   * later, so one with no record is looked for on the Runs themselves: the stamp the host wrote there outlives both,
+   * and a request that made a Run never makes another.
+   */
+  async #recordOf(device: string, key: string): Promise<PhoneKeyRecord | null> {
+    const record = await this.#ports.starts.record(device, key)
+    if (record) return record
+    const made = this.#ports.runOfRequest(device, key)
+    if (!made) return null
+    const base = { kind: 'start' as const, device, key, at: this.#ports.now(), flow: '' }
+    return made.goal ? { ...base, state: 'started', id: made.goal, run: made.id }
+      : made.running ? { ...base, state: 'starting' } : { ...base, state: 'failed', problem: RESTARTED, code: 'failed' }
+  }
+
+  /**
    * A key's record as it stands. One still `starting` with no start under way here was left by a desk that stopped
    * mid-start: the stamp the host wrote on a Run says whether one was made.
    */
@@ -403,7 +418,7 @@ export class PhoneFlowDoor {
     }
     if (this.#starting.has(slot)) throw elsewhere
     const done = (async () => {
-      const used = await this.#ports.starts.record(device.id, key)
+      const used = await this.#recordOf(device.id, key)
       if (used?.kind === 'stop' && used.team === team) return used.result
       if (used || this.#starting.has(slot)) throw elsewhere
       const result = await stop()
@@ -418,7 +433,7 @@ export class PhoneFlowDoor {
   async receipt(device: PhoneCallerDevice, key: string): Promise<PhoneStartReceipt> {
     const slot = this.#slot(device.id, key)
     if (this.#starting.has(slot)) return { state: 'starting' }
-    const record = await this.#ports.starts.record(device.id, key)
+    const record = await this.#recordOf(device.id, key)
     if (this.#starting.has(slot)) return { state: 'starting' }
     if (record?.kind === 'start') {
       const settled = await this.#resolved(device.id, record)

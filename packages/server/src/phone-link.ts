@@ -389,7 +389,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       }
       const result = phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
       // An assistant's answer is made of the few things the person agreed may be read on the way, and nothing else.
-      if (assistant) return assistantResult(method, result, device.tiers)
+      // Which Teams the person wrapped is read after the rows, so one wrapped meanwhile is left out too.
+      if (assistant) return assistantResult(method, result, device.tiers, method === 'workspace/read'
+        ? new Set((await host.call('goal/list', {})).flatMap(({ goal }) => goal.state === 'wrapped' ? [String(goal.id)] : [])) : undefined)
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
       return kindOf(device) === 'browser' ? browserResult(method, result) : result
     } catch (error) {
@@ -643,7 +645,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   const alertsOf = (id: string) => phoneAlertsOf(account ? phoneReach(accountStatus, service.devices(), id, reports.get(id)) : 'no-account')
   const announceAlerts = () => {
     if (closed) return
-    const now = JSON.stringify(service.devices().map(device => [device.id, alertsOf(device.id)]))
+    const now = JSON.stringify(service.devices().filter(device => !linkedOnly(device)).map(device => [device.id, alertsOf(device.id)]))
     if (now === alertsSaid) return
     const first = alertsSaid === ''
     alertsSaid = now
@@ -709,15 +711,33 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
    * let go when the read was asked after the link saw it paired, so one that paired while the read was under way
    * stays. A read that fails, or finds the desk not signed in, drops nothing here.
    */
+  let linksRead = false
   const readLinks = (): Promise<unknown> => {
     const askedAt = now()
     return account!.refreshPhones!().then(read => {
       const status = read as Partial<HarnessDeskAccountStatus> | null | undefined
       if (closed || !status || status.status !== 'signedIn' || !Array.isArray(status.phones)) return read
+      linksRead = true
       const named = new Set(status.phones.map(phone => phone.deviceId))
       dropLinked(device => !named.has(device.id) && linkOf(device).seenAt < askedAt, 'its account link ended')
       return read
     })
+  }
+  /**
+   * A browser or an assistant this desk already held when the link came up, or the sign-in came back, and that the
+   * account's list has not named since: its link may have ended while Mobile was off, and the relay says that once.
+   * Turning Mobile on has the account read by itself, so only one still not named a little later costs a read. One
+   * read that succeeds settles it; one that fails is asked again when the account next says something, never in a loop.
+   */
+  let settleRead: unknown
+  const dropSettleRead = (): void => { if (settleRead !== undefined) clearTimer(settleRead); settleRead = undefined }
+  const unsettled = (): boolean => !linksRead && service.devices().some(device => linkedOnly(device) && !linkOf(device).named)
+  const settleLinks = (): void => {
+    if (settleRead !== undefined || !unsettled()) return
+    settleRead = setTimer(() => {
+      settleRead = undefined
+      if (accountStatus?.status === 'signedIn' && unsettled()) readForEvent('a linked device not named yet')
+    }, SETTLE_READ_MS)
   }
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
@@ -732,6 +752,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const named = new Set(status.phones.map(phone => phone.deviceId))
       dropLinked(device => !named.has(device.id) && linkOf(device).named, 'its account link ended')
       for (const device of service.devices()) if (linkedOnly(device) && named.has(device.id)) linkOf(device).named = true
+      settleLinks()
+    } else {
+      linksRead = false
+      dropSettleRead()
     }
     accountStatus = status
     push?.accountChanged()
@@ -758,7 +782,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     enabled: true, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     // One list, each row with its kind: a browser and an assistant are listed and removed as a phone is.
     devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
-      alerts: alertsOf(id) })),
+      // A phone's alone: no other kind is ever sent a notification.
+      ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
     pending: service.pending().map(({ id, kind, name, deviceId, requestedAt }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],
@@ -869,7 +894,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   return {
     service, control,
     noticeRequest: pushId => push?.noticeRequest(pushId) ?? null,
-    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); cards.close(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
+    close: async (reason = 'desk-closed') => { closed = true; dropLaterRead(); dropEventRead(); dropSettleRead(); service.seal(reason); detach(); for (const held of threadMoves.values()) clearTimeout(held.timer); threadMoves.clear(); detachPush?.(); unfollow?.(); relay?.stop(); feed.dispose(); cards.close(); push?.dispose(); await Promise.allSettled([...controls]); await service.close(); await unlinks?.idle(); if (typeof detachControl === 'function') detachControl(); listeners.clear() },
   }
 }
 
@@ -978,6 +1003,8 @@ const LINK_CHECK_MS = 5_000
 const RECONNECT_READ_MS = 10 * 60_000
 /** The least time between two account reads made because the relay or the account service said something; one sooner waits for it. */
 const EVENT_READ_MS = 60_000
+/** How long a paired browser or assistant the account's list has not named waits for a read made for another reason. */
+const SETTLE_READ_MS = 5_000
 /** How long after the relay is turned on its first connect still counts as following the read that turned it on. */
 const FIRST_CONNECT_MS = 60_000
 /** How long a phone's ask waits for that read before it is answered from what the account said last. */
