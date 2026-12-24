@@ -569,6 +569,12 @@ test('the rows a table of kinds cannot name: how a plugin’s step ended, a pers
     assert.equal(parseFlowPolicy(source).document?.format, 'agents', JSON.stringify(parseFlowPolicy(source).problems))
     return afterFirstRead(source, 'first', over, { rounds: [round(4, 'last', 'closed')], cards: [fourth] })
   }
+  /** The Flow lists these words as endings of its last step, an agent's, and the Run settled complete on `word`. */
+  const listing = (words: readonly string[], word: string): PhoneRunFacts => {
+    const source = tableFlow('agent', 'nothing').replace('seed:', `complete: { last: [${words.join(', ')}] }\nseed:`)
+    assert.equal(parseFlowPolicy(source).document?.format, 'agents', JSON.stringify(parseFlowPolicy(source).problems))
+    return afterFirstRead(source, 'first', { state: 'settled', end: { kind: 'complete' } }, { rounds: [round(4, 'last', 'closed')], cards: [card(4, 'last', 'done', word)] })
+  }
   const left = (state: 'open' | 'abandoned') => ({ ...card(4, 'last', 'open'), state }) as PhoneRunFacts['cards'][number]
   const rows: readonly (readonly [string, PhoneRunFacts, 'waiting-for-you' | 'not-ready'])[] = [
     // The person abandoned their card, a rule with no `when` leads on to an agent, and the round budget ended the Run before that round opened.
@@ -590,8 +596,15 @@ test('the rows a table of kinds cannot name: how a plugin’s step ended, a pers
       [`settled on an agent’s "${word}"`, lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: word } }, card(4, 'last', 'done', word)), 'waiting-for-you'] as const),
     ...(['refused', 'request-changes', 'disagree', 'neither', 'not-met', 'blocked', 'a-word-of-its-own'] as const).map(word =>
       [`settled on an agent’s "${word}"`, lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: word } }, card(4, 'last', 'done', word)), 'not-ready'] as const),
-    // Where the Flow itself lists the word as an ending, it is the Flow's to say.
-    ['settled complete on a word of the Flow’s own', lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'complete' } }, card(4, 'last', 'done', 'a-word-of-its-own')), 'waiting-for-you'],
+    // A Flow with no rule and no list of endings for its last step is ended by the engine as complete whatever the
+    // word was, and a word a person gave at the desk records no review. The word is judged all the same.
+    ...(['refused', 'request-changes', 'disagree', 'a-word-of-its-own'] as const).map(word =>
+      [`settled complete with no list of endings, on "${word}"`, lastIs('agent', 'nothing', { state: 'settled', end: { kind: 'complete' } }, card(4, 'last', 'done', word)), 'not-ready'] as const),
+    // Where the Flow itself lists a word of its own as an ending, it is the Flow's to say.
+    ['settled complete on a word of its own that the Flow lists', listing(['a-word-of-its-own'], 'a-word-of-its-own'), 'waiting-for-you'],
+    // A word that refuses is never a change waiting to be merged, listed or not.
+    ...(['refused', 'request-changes', 'disagree', 'neither', 'not-met'] as const).map(word => [`settled complete on "${word}", which the Flow lists`, listing([word, 'approve'], word), 'not-ready'] as const),
+    ['settled complete on "approve", which the Flow lists', listing(['approve'], 'approve'), 'waiting-for-you'],
   ]
   for (const [what, facts, expected] of rows) {
     const run = phoneTeamRun(facts)!

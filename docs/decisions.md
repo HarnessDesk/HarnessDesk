@@ -10933,7 +10933,8 @@ by passing through that one.
   back. It is now said in two cases and in no other: the Run is running and
   the person's step is really open, with an answer that lands the change, or
   the engine settled the Run after an answered round that was not theirs,
-  on a word that says the work was finished where no rule took the word up.
+  on a last word of an agent's that says the work was finished, or that the
+  Flow lists as an ending and that does not refuse.
   Only the step that ended the Run can decline it: an earlier answer the
   Flow went on from declines nothing. A Run that was stopped or stalled is
   never ready: it did not end by itself, and what it still owed cannot be

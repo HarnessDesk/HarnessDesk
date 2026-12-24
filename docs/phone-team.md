@@ -233,12 +233,17 @@ is said in two cases, and in no other.
    listed as such, and not a change waiting to be merged.
 2. The engine settled the Run after a round that was an agent's, a check's or
    a plugin's, and every card of it was answered. The engine read every rule
-   there and fired none, so nothing is owed. Where it settled on an agent's
-   word that no rule took up, the word must say the work was finished or
-   approved (`approve`, `approved`, `agreed`, `committed`, `done`,
-   `gathered`, `merged`, `met`, `picked`, `published`): a refusal, or a word
-   of the Flow's own that the reading cannot judge, does not wait to be
-   merged.
+   there and fired none, so nothing is owed. Where that round was an agent's,
+   its last word must say the work was finished or approved (`approve`,
+   `approved`, `agreed`, `committed`, `done`, `gathered`, `merged`, `met`,
+   `picked`, `published`), or be a word of the Flow's own that the Flow lists
+   as an ending of that step (`complete`). A word that refuses (`refused`,
+   `request-changes`, `disagree`, `neither`, `not-met`) never waits to be
+   merged, listed or not, and neither does a word the reading cannot judge.
+   This holds however the engine named the ending: a Flow with no rule and no
+   list of endings for its last step is ended as complete whatever the word
+   was, and a word a person gives at the desk for an agent's card records no
+   review that would speak against it.
 
 Everything else is not ready. A Run that was stopped or stalled did not end by
 itself and waits for nobody: it says stopped or stalled, whatever its checks

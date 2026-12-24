@@ -94,11 +94,15 @@ const landsChange = (policy: FlowPolicy, roleId: string): boolean => {
 }
 
 /**
- * The words by which an agent says its work was finished or approved, as the agents this desk ships with say it. A
- * Run that ended on any other word of an agent's, one no rule took up, does not wait to be merged: a refusal, a
- * disagreement, or a word of the Flow's own that the reading cannot judge.
+ * The words by which an agent says its work was finished or approved, as the agents this desk ships with say it, and
+ * the words by which they say no. A Run that settled on an agent's last word waits to be merged only when that word
+ * says finished or approved, or is a word of the Flow's own that the Flow lists as an ending of that step
+ * (`complete`). A word that refuses never does, listed or not; nor does a word the reading cannot judge.
  */
 const FINISHED: ReadonlySet<string> = new Set(['approve', 'approved', 'agreed', 'committed', 'done', 'gathered', 'merged', 'met', 'picked', 'published'])
+const REFUSING: ReadonlySet<string> = new Set(['refused', 'request-changes', 'disagree', 'neither', 'not-met'])
+const endsWell = (policy: FlowPolicy, roleId: string, word: string): boolean =>
+  FINISHED.has(word) || (!REFUSING.has(word) && (policy.complete?.[roleId] ?? []).includes(word))
 
 const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
   const kind = policy.roles.find(one => one.id === roleId)?.kind
@@ -214,8 +218,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   //     done nor abandoned, and none is answered. And one of that step's answers lands the change (`landsChange`): a
   //     step whose only answer sends the work on is something the Run needs, not a change waiting to be merged.
   //  2. The engine settled the Run after a round that was an agent's, a check's or a plugin's, and every card of it
-  //     was answered. The engine read every rule there and fired none, so nothing is owed. Where it settled on an
-  //     agent's word that no rule took up, that word must say the work was finished or approved (`FINISHED`).
+  //     was answered. The engine read every rule there and fired none, so nothing is owed. Where that round was an
+  //     agent's, its last word must say the work was finished or approved, or be an ending the Flow lists that does
+  //     not refuse (`endsWell`), however the engine named the ending.
   //
   // A Run that was stopped or stalled did not end by itself and waits for nobody: it says stopped or stalled, whatever
   // its checks and reviews say. So does one whose person abandoned their card, or answered it in the round that ended
@@ -224,7 +229,9 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const lastKind = lastRound ? stepKind(policy, lastRound.role) : null
   const lastCards = lastRound?.cards ?? []
   const open = (id: number): boolean => { const card = cardOf.get(id); return card !== undefined && card.state !== 'done' && card.state !== 'abandoned' }
-  const refused = execution.end?.kind === 'unrouted' && lastKind === 'agent' && !lastCards.every(id => FINISHED.has(cardOf.get(id)?.outcome ?? ''))
+  // However the engine settled it. With no rule and no list of endings for its last step, the engine ends a Run as
+  // complete whatever the word was; and a word a person gave at the desk for an agent's card records no review.
+  const refused = lastKind === 'agent' && !lastCards.every(id => endsWell(policy, lastRound!.role, cardOf.get(id)?.outcome ?? ''))
   const handed = (running && lastKind === 'person' && lastCards.some(open) && !lastCards.some(answered) && landsChange(policy, lastRound!.role)) ||
     (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && lastCards.length > 0 && lastCards.every(answered) && !refused)
   // A round before the last that is not closed is work under way, whoever's step it is but the person's.
