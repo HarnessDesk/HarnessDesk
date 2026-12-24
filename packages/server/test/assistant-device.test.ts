@@ -357,7 +357,9 @@ test('taking Start work or Read away, or closing the project, stops an assistant
     if (why === 'the project') assert.deepEqual(await host.call('workspace/recent', {}), [], 'and it is not opened again')
   }
   await host.call('workspace/open', { path: work })
+  const opened = async () => (await host.call('workspace/recent', {})).map(one => one.lastOpenedAt), last = await opened()
   const { started } = await start(() => {})
+  assert.deepEqual(await opened(), last, 'an assistant’s start is not the person opening the project')
   assert.equal(started.code, undefined, JSON.stringify(started))
   assert.deepEqual((await host.call('goal/list', {})).map(one => String(one.goal.id)), [started.id])
   // Start work alone, with Read taken away, is nothing.

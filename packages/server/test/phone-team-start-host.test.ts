@@ -373,8 +373,12 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     assert.equal((await host.call('phone/starts/get', {})).started, before, `${why}: its place in the day went back`)
     for (const run of await host.call('flow/executions', {})) assert.equal(run.state, 'stopped', why)
   }
-  // And a phone that keeps its right through the same moment gets its Team.
+  // And a phone that keeps its right through the same moment gets its Team. It is the person’s own, so its start opens
+  // the project as the window’s does.
+  const opened = async () => (await host.call('workspace/recent', {})).map(one => one.lastOpenedAt)
+  const [last] = await opened()
   const { started } = await start(() => {})
+  assert.ok((await opened())[0]! > last!, 'the project is the one last opened')
   assert.equal(started.code, undefined, JSON.stringify(started))
   assert.deepEqual((await host.call('goal/list', {})).map(one => String(one.goal.id)), [started.id])
   assert.equal((await host.call('phone/starts/get', {})).started, before + 1)
