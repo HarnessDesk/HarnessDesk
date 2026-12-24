@@ -257,6 +257,7 @@
 --hd-nav-padding = 0 8px
 --hd-nav-radius = 10px
 --hd-notice-bar = 3px
+--hd-notice-radius = 16px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
 --hd-page-settings = 784px
@@ -891,6 +892,7 @@
 --hd-nav-padding = 0 8px
 --hd-nav-radius = 10px
 --hd-notice-bar = 3px
+--hd-notice-radius = 16px
 --hd-page-aside = 320px
 --hd-page-gutter = 24px
 --hd-page-settings = 784px
@@ -1527,6 +1529,7 @@
 --hd-nav-padding = 0 10px
 --hd-nav-radius = 6px
 --hd-notice-bar = 3px
+--hd-notice-radius = 16px
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px
@@ -2166,6 +2169,7 @@
 --hd-nav-padding = 0 10px
 --hd-nav-radius = 6px
 --hd-notice-bar = 3px
+--hd-notice-radius = 16px
 --hd-page-aside = 320px
 --hd-page-group-gap = 0px
 --hd-page-gutter = 24px

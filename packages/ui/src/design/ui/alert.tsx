@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils'
  */
 
 const alertVariants = cva(
-  'relative flex w-full items-start gap-2.5 rounded-(--hd-radius) border px-3 py-2.5 text-base [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0',
+  'relative flex w-full items-start gap-2.5 rounded-(--hd-notice-radius) border px-3 py-2.5 text-base [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0',
   {
     variants: {
       variant: {

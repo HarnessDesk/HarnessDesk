@@ -34,7 +34,9 @@ const footerMetrics = async (dialog: Locator) => dialog.locator('[data-slot="dia
   }).sort((a, b) => a.x - b.x)
   const actionsBox = actions?.getBoundingClientRect()
   const surfaceBox = surface.getBoundingClientRect()
-  return { rightInset: actionsBox ? surfaceBox.right - actionsBox.right : null, buttons }
+  // The dialog draws its own border, so its inset starts inside that.
+  const border = parseFloat(getComputedStyle(surface).borderRightWidth)
+  return { rightInset: actionsBox ? surfaceBox.right - border - actionsBox.right : null, buttons }
 })
 
 const DIALOG_WIDTHS = [460, 520, 560, 620, 860]
