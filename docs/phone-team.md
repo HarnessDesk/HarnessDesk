@@ -261,6 +261,13 @@ foresaw is the fault. One gap is known and stays: a value on the line after
 its name (a header's name at the end of one line and its value on the next)
 is not hidden by its name, only by its own shape if it has one.
 
+The rules that could begin again at every word of a long run (an address, a
+name before `=` or `:`, a link's scheme, a link's credentials) are read in
+one pass, not as one pattern each, so the work grows with the length of the
+text however it is written. Tests hold each reading to the pattern it
+replaced, on thirty thousand made texts, and count the characters it looks
+at.
+
 `startedBy` is `phone` for a Run this door started, `desk` for one the person
 started in the window, and `other` for every other origin: a trigger, the MCP
 door, and the Lead, which the host reports for the Run itself.
