@@ -227,8 +227,8 @@ export interface PhoneRelayAccount {
   status(): Promise<HarnessDeskAccountStatus>
   onChange(listener: (status: HarnessDeskAccountStatus) => void): () => void
   relayAccess(fresh: boolean): Promise<RelayAccess>
-  /** `kind`: said for a browser's invite, so the account links it as a browser. A phone's invite is asked as it always was. */
-  createPhoneInvite(kind?: 'browser'): Promise<PhoneInvite>
+  /** `kind`: said for a browser's or an assistant's invite, so the account links it as one. A phone's invite is asked as it always was. */
+  createPhoneInvite(kind?: 'browser' | 'assistant'): Promise<PhoneInvite>
   unlinkPhone(deviceId: string): Promise<HarnessDeskAccountStatus>
   /** One sealed push for a phone the account linked; the account service carries it and can read none of it. */
   sendPush(push: SealedPhonePush): Promise<PhonePushStatus>

@@ -1,12 +1,12 @@
 import { join } from 'node:path'
 
-import { DeviceRegistry } from '@harnessdesk/phone-link'
+import { DEVICE_KINDS, DeviceRegistry } from '@harnessdesk/phone-link'
 import type { HarnessDeskAccountStatus, PhoneDeviceKind } from '@harnessdesk/protocol'
 
 /**
  * What the account links to this computer, said with what each device is.
  *
- * The account's list names every device it links here, phones and browsers alike, and says of none which it is. This
+ * The account's list names every device it links here, whatever its kind, and says of none which it is. This
  * computer's own device list does: a device's kind was fixed by the button that made its code. So the kind is joined
  * here, by the device's id, before the list reaches the window. A device this computer has no record of gets no kind,
  * and the page calls it a device: never a phone.
@@ -16,8 +16,8 @@ export type DeviceKinds = ReadonlyMap<string, PhoneDeviceKind>
 /** The kind of each paired device, by id. A device stored with no kind is a phone, as every one paired before kinds is. */
 export const deviceKindsOf = (devices: readonly { readonly id: string; readonly kind?: string }[]): DeviceKinds =>
   new Map(devices.flatMap((device): [string, PhoneDeviceKind][] => {
-    const kind = device.kind ?? 'phone'
-    return kind === 'phone' || kind === 'browser' ? [[device.id, kind]] : []
+    const kind = DEVICE_KINDS.find(one => one === (device.kind ?? 'phone'))
+    return kind ? [[device.id, kind]] : []
   }))
 
 /**

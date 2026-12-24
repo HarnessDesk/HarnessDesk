@@ -11,13 +11,22 @@ export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'scre
  * button made, is written on the device when it pairs, and never changes after. A stored device that names none is a
  * phone: every device paired before kinds existed.
  */
-export type DeviceKind = 'phone' | 'browser'
-export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser']
-/** The most a kind can ever hold. No caller and no restored file widens a device past it. */
-export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'] }
+export type DeviceKind = 'phone' | 'browser' | 'assistant'
+export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser', 'assistant']
+/**
+ * The most a kind can ever hold. No caller and no restored file widens a device past it. An assistant looks, and
+ * starts work when the person ticked that; it never answers for the person and never sees this computer's apps.
+ */
+export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'], assistant: ['read', 'run'] }
 export const kindOf = (device: { readonly kind?: DeviceKind }): DeviceKind => device.kind ?? 'phone'
 /** The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. */
 export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): PhoneTier[] => KIND_CEILING[kind].filter(tier => tiers.includes(tier))
+/**
+ * What a device holds as the person lets it in. A phone has exactly the tiers that were ticked. Letting any other kind
+ * in is letting it read, which is all a browser has; whatever else the kind may hold it has only when it was ticked.
+ */
+export const tiersOnAllow = (kind: DeviceKind, ticked: readonly PhoneTier[]): PhoneTier[] =>
+  cappedTiers(kind, kind === 'phone' ? ticked : ['read', ...ticked])
 
 export interface Device {
   readonly id: string
@@ -37,12 +46,12 @@ export interface Device {
 /**
  * The device file. `devices` holds phones only: a build from before kinds reads that list alone and takes every entry
  * for a phone, so nothing that is not one may ever be in it. Every other device, and every entry of a kind this build
- * does not know, is in `others`. An older build that rewrites the file drops `others`: a downgrade forgets browsers,
- * and never turns one into a phone.
+ * does not know, is in `others`. An older build that rewrites the file drops `others`: a downgrade forgets browsers and
+ * assistants, and never turns one into a phone.
  */
 interface Stored { readonly v: 1; readonly devices: readonly Device[]; readonly revoked: Readonly<Record<string, number>>; readonly others?: readonly unknown[] }
 
-/** The relay admits eight devices to a desk; the desk holds itself to the same number, phones and browsers together. */
+/** The relay admits eight devices to a desk; the desk holds itself to the same number, every kind together. */
 export const MAX_DEVICES = 8
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
@@ -51,12 +60,13 @@ const knownOther = (entry: unknown): Device | null => {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
   const raw = entry as Record<string, unknown>
   // Never a phone from this list, whatever the entry says: phones are read from `devices` alone.
-  if (raw['kind'] !== 'browser') return null
+  const kind = DEVICE_KINDS.find(one => one !== 'phone' && one === raw['kind'])
+  if (!kind) return null
   if (!text(raw['id']) || !text(raw['pub']) || typeof raw['name'] !== 'string' || !Array.isArray(raw['tiers']) || !text(raw['pushKey']) ||
       typeof raw['kid'] !== 'number' || typeof raw['createdAt'] !== 'number' || (raw['lastSeenAt'] !== null && typeof raw['lastSeenAt'] !== 'number')) return null
   const device = raw as unknown as Device
   // A file from a backup, or one edited by hand, is cut to the kind's ceiling as it is read: a restore never widens.
-  return { ...device, kind: 'browser', tiers: cappedTiers('browser', device.tiers) }
+  return { ...device, kind, tiers: cappedTiers(kind, device.tiers) }
 }
 /**
  * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
@@ -126,7 +136,7 @@ export class DeviceRegistry {
   list(): readonly Device[] { return [...this.#devices.values()] }
   get(id: string): Device | null { return this.#devices.get(id) ?? null }
   isRevoked(id: string): boolean { return this.#revoked.has(id) }
-  /** Eight devices in all, phones and browsers together. An entry of an unknown kind is not one of them. */
+  /** Eight devices in all, every kind together. An entry of an unknown kind is not one of them. */
   get full(): boolean { return this.#devices.size >= MAX_DEVICES }
   /** Whether an id belongs to an entry this build keeps without understanding: it is not removed, and not let in. */
   isUnknownKind(id: string): boolean {

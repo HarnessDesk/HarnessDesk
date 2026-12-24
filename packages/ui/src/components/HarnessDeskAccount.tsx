@@ -5,9 +5,9 @@ import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
 import { formatAge } from '../lib/usage'
 import { LINKED_WORD, linkedKind, linkedTitle, onlyPhones, type LinkedKind } from '../lib/linked-devices'
-import { GlobeIcon, MobileIcon, ResponsiveIcon } from './Icons'
+import { AgentIcon, GlobeIcon, MobileIcon, ResponsiveIcon } from './Icons'
 
-const LINKED_MARK: Readonly<Record<LinkedKind, ReactNode>> = { phone: <MobileIcon size={16} />, browser: <GlobeIcon size={16} />, device: <ResponsiveIcon size={16} /> }
+const LINKED_MARK: Readonly<Record<LinkedKind, ReactNode>> = { phone: <MobileIcon size={16} />, browser: <GlobeIcon size={16} />, assistant: <AgentIcon size={16} />, device: <ResponsiveIcon size={16} /> }
 
 /** Account actions always return the host's current state; no credentials enter the renderer. */
 export const useHarnessDeskAccountAction = () => {
@@ -197,7 +197,7 @@ export const HarnessDeskMobileSection = () => {
         ? 'Mobile is stopped until feature settings are repaired. Your saved reachability choice is kept.'
         : 'Turn on Mobile to make this desk reachable. Your saved reachability choice is kept.'}</Note>}
     </Section>
-    {/* The account links phones and browsers alike. While the list holds only phones it reads as it always has; once
+    {/* The account links phones, browsers and assistants alike. While the list holds only phones it reads as it always has; once
         it holds anything else it is a list of devices, and each row says in a word what it is. A device this computer
         has no record of is a device: never called a phone. */}
     <Section title={linkedTitle(status.phones)}><Rows>{status.phones.map(phone => { const kind = linkedKind(phone); return <Row key={phone.deviceId} mark={LINKED_MARK[kind]} title={phone.name}

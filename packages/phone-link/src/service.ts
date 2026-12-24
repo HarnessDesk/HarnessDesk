@@ -9,7 +9,7 @@ import { deskPlatform, PhoneEndpoint, type DeviceSurface, type EndpointTransport
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
-import { DeviceRegistry, KIND_CEILING, kindOf, PHONE_TIERS, type Device, type DeviceKind, type PhoneTier } from './registry.js'
+import { DeviceRegistry, kindOf, tiersOnAllow, type Device, type DeviceKind, type PhoneTier } from './registry.js'
 import type { RelayAttachment } from './relay.js'
 import { EventRing } from './ring.js'
 
@@ -235,7 +235,7 @@ export class PhoneLinkService {
    * still has to show the code's secret, and the person still answers "Allow this phone?".
    */
   createPairingCode(ttlSeconds = 600, account?: AccountOffer, kind: DeviceKind = 'phone'): PairingCode {
-    // A browser has no way in but the relay: its code is made only with the account's invite, and names no address here.
+    // Only a phone has a way in but the relay: any other kind's code is made only with the account's invite, and names no address here.
     if (kind !== 'phone' && !account) throw new Error('A code for a device that is not a phone needs the account’s invite.')
     // The desk holds the secret no longer than the code says, so a code past the invite's end is refused here too.
     const now = this.#now()
@@ -320,12 +320,12 @@ export class PhoneLinkService {
   }
 
   /**
-   * Answer "Allow this phone?". An id that is no longer waiting is ignored. A device that is not a phone is granted
-   * what its kind is for and nothing of what was asked: a browser reads, whatever the person's defaults are.
+   * Answer "Allow this phone?". An id that is no longer waiting is ignored. The person's defaults are a phone's alone:
+   * a device of another kind is let in to read, with what was ticked beside it as far as its kind goes.
    */
-  allow(id: string, tiers: readonly PhoneTier[] = this.options.policy.defaultTiers): boolean {
+  allow(id: string, tiers?: readonly PhoneTier[]): boolean {
     const kind = this.#pending.get(id)?.kind ?? 'phone'
-    return this.#settle(id, kind === 'phone' ? PHONE_TIERS.filter(tier => tiers.includes(tier)) : [...KIND_CEILING[kind]])
+    return this.#settle(id, tiersOnAllow(kind, tiers ?? (kind === 'phone' ? this.options.policy.defaultTiers : [])))
   }
   deny(id: string): boolean { return this.#settle(id, null) }
 

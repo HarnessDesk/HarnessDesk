@@ -984,7 +984,7 @@ export interface HarnessDeskPhone {
    * of none which it is. Absent when this computer has no record of the device, which is then called a device and
    * never a phone.
    */
-  readonly kind?: 'phone' | 'browser'
+  readonly kind?: import('./phone.js').PhoneDeviceKind
 }
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
@@ -1125,8 +1125,7 @@ export interface HostMethods {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView
   }
-  /** A new single-use pairing code for a phone on the same network. */
-  /** A new pairing code, for a phone unless `kind` says a browser. Making one retires every other live code, of either kind. */
+  /** A new single-use pairing code, for a phone unless `kind` says otherwise. Making one retires every other live code, of any kind. */
   'phone/pairing': { params: { readonly kind?: import('./phone.js').PhoneDeviceKind }; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }

@@ -25,10 +25,11 @@ export type PhoneRoute = 'nearby' | 'account'
 export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
 
 /**
- * What a paired device is: a phone, or a browser that only reads. Fixed by the button the person pressed at the desk
- * to make its code, and never changed after. Absent on a row means a phone, as every device paired before kinds is.
+ * What a paired device is: a phone, a browser that only reads, or an assistant that reaches this computer through the
+ * account. Fixed by the button the person pressed at the desk to make its code, and never changed after. Absent on a
+ * row means a phone, as every device paired before kinds is.
  */
-export type PhoneDeviceKind = 'phone' | 'browser'
+export type PhoneDeviceKind = 'phone' | 'browser' | 'assistant'
 
 export interface PhoneDeviceView {
   readonly id: string

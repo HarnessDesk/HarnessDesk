@@ -1,10 +1,10 @@
 import type { HarnessDeskPhone } from '@harnessdesk/protocol'
 
 /**
- * What the account links to this computer, in words. The list holds phones and browsers alike. Each entry says what
+ * What the account links to this computer, in words. The list holds phones, browsers and assistants alike. Each entry says what
  * this computer holds it as; one it has no record of says nothing, and is called a device, never a phone.
  */
-export type LinkedKind = 'phone' | 'browser' | 'device'
+export type LinkedKind = 'phone' | 'browser' | 'assistant' | 'device'
 
 export const linkedKind = (device: Pick<HarnessDeskPhone, 'kind'>): LinkedKind => device.kind ?? 'device'
 
@@ -15,4 +15,4 @@ export const onlyPhones = (devices: readonly Pick<HarnessDeskPhone, 'kind'>[]): 
 export const linkedTitle = (devices: readonly Pick<HarnessDeskPhone, 'kind'>[]): string => onlyPhones(devices) ? 'Linked phones' : 'Linked devices'
 
 /** The one word for a row's kind, shown beside its name in a list that mixes kinds. */
-export const LINKED_WORD: Readonly<Record<LinkedKind, string>> = { phone: 'Phone', browser: 'Browser', device: 'Device' }
+export const LINKED_WORD: Readonly<Record<LinkedKind, string>> = { phone: 'Phone', browser: 'Browser', assistant: 'Assistant', device: 'Device' }

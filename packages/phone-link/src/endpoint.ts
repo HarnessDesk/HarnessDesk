@@ -5,7 +5,7 @@ import {
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
-import { cappedTiers, KIND_CEILING, kindOf, PHONE_TIERS, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
+import { cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
 import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
@@ -272,10 +272,10 @@ export class PhoneEndpoint {
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
     const pushKey = generatePushKey()
-    // A phone gets what the person granted. A kind held to less gets exactly what that kind is for, whatever was granted.
+    // What the person granted, held to what this kind may ever have.
     const device: Device = {
       id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
-      tiers: kind === 'phone' ? PHONE_TIERS.filter(tier => tiers.includes(tier)) : [...KIND_CEILING[kind]], pushKey: b64u(pushKey), kid: 1,
+      tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
     }
     await registry.add(device)
@@ -334,7 +334,7 @@ export class PhoneEndpoint {
     const surface = this.#surface(device)
     const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
     if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
-    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', 'This phone was not allowed to do that.')
+    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', kindOf(device) === 'phone' ? 'This phone was not allowed to do that.' : 'This device was not allowed to do that.')
     try {
       const result = await this.deps.call(method, params, device)
       await this.#send({ t: 'res', id, ok: true, result: result ?? null })
