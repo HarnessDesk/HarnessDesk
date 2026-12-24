@@ -106,6 +106,8 @@ export class PhoneEndpoint {
   #device: Device | null = null
   #queue: Promise<void> = Promise.resolve()
   #outbound: Promise<void> = Promise.resolve()
+  /** Set the moment this phone is removed: nothing more is taken for it or sent to it but the words that say so. */
+  #removed = false
   #timer: ReturnType<typeof setTimeout> | null = null
   #liveFrom = 0
   readonly #requests = new Set<Promise<void>>()
@@ -140,7 +142,7 @@ export class PhoneEndpoint {
 
   /** A new event for this phone, if it is signed in and allowed to hear the topic. */
   deliver(event: RingEvent): void {
-    if (this.#stage !== 'open' || event.seq <= this.#liveFrom) return
+    if (this.#stage !== 'open' || this.#removed || event.seq <= this.#liveFrom) return
     this.#sendEvent(event)
   }
 
@@ -154,7 +156,7 @@ export class PhoneEndpoint {
   sendMedia(body: Uint8Array): boolean {
     const session = this.#session
     const pressure = this.transport.pressure
-    if (this.#stage !== 'open' || !session || !pressure) return false
+    if (this.#stage !== 'open' || this.#removed || !session || !pressure) return false
     const limit = Math.min(this.transport.maxFrameBytes?.() ?? DEFAULT_MAX_FRAME, DEFAULT_MAX_FRAME)
     if (body.byteLength + SEALED_OVERHEAD > limit) return false
     if (pressure.call(this.transport) + body.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return false
@@ -162,7 +164,7 @@ export class PhoneEndpoint {
     // Copied now: the caller may reuse its buffer before this frame's turn.
     const plain = new Uint8Array(body)
     this.#outbound = this.#outbound.then(async () => {
-      if (this.closed) return
+      if (this.closed || this.#removed) return
       // Checked again in the frame's turn, before it takes a counter: what went ahead of it may still be waiting.
       if (pressure.call(this.transport) + plain.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return
       const frame = await session.seal(plain, KIND_MEDIA)
@@ -192,6 +194,9 @@ export class PhoneEndpoint {
    */
   async removed(): Promise<void> {
     if (this.closed) return
+    // From here on it is served nothing: what was waiting its turn to go is dropped in that turn, before it takes a
+    // counter, so the words below are the next thing the phone reads and nothing of the desk's follows a removal.
+    this.#removed = true
     const session = this.#session
     const reason = 'this phone was removed'
     const within = async (work: Promise<void>, ms: number): Promise<void> => {
@@ -365,12 +370,12 @@ export class PhoneEndpoint {
 
   async #send(message: unknown): Promise<void> {
     const session = this.#session
-    if (this.closed || !session) return
+    if (this.closed || this.#removed || !session) return
     try {
       const plain = utf8(JSON.stringify(message))
       if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       const send = this.#outbound.then(async () => {
-        if (this.closed) return
+        if (this.closed || this.#removed) return
         const frame = await session.seal(plain)
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))

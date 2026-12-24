@@ -10910,10 +10910,14 @@ trying a computer that would never answer it again.
   sealed `error` message with `reason: 'removed'`, the same message a removed
   phone already gets when it signs in again, and then the close with 4423. The
   message is end to end, so no route can say it for the desk.
-- **The close never waits on the words for long.** They go behind what is
-  already on its way to the phone for at most a second, and are not weighed
-  against the send budget. A phone that cannot take them is still closed as
-  removed.
+- **Nothing else is sent from that moment.** What was waiting its turn to go
+  to that phone is dropped, and nothing more is taken for it, so the words
+  are the next thing it reads: a removed phone is not served for the second
+  the close may take.
+- **The close never waits on the words for long.** They go behind the one
+  frame that may already be on its way for at most a second, and are not
+  weighed against the send budget. A phone that cannot take them is still
+  closed as removed.
 - **The account's unlink comes after, and waits for the socket to end.** The
   unlink makes the relay end the phone's socket itself, with its own close and
   no words. Sent as soon as the desk's words were written, it could overtake
