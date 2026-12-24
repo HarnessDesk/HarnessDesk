@@ -221,6 +221,15 @@ export class PhoneStarts {
     return this.#transact(state => ({ next: null, value: this.#on(state) }))
   }
 
+  /**
+   * Whether the switch is on, as this desk last read or wrote it, without waiting: for the last look before a start
+   * becomes a Team, which is asked where nothing may wait. Every change of the switch goes through here, so what is
+   * held is what is saved. A record never read yet, or one that could not be read, is off.
+   */
+  onNow(): boolean {
+    return this.#state !== null && !this.#damaged && this.#on(this.#state)
+  }
+
   /** What this desk remembers of a key this device sent, or null. */
   record(device: string, key: string): Promise<PhoneKeyRecord | null> {
     return this.#transact(state => ({ next: null, value: state.keys.find(record => sameKey(record, device, key)) ?? null }))

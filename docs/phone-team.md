@@ -91,7 +91,12 @@ and its own count, and a Run it starts says a phone started it).
    call. Removing a phone closes its link at once and refuses a new one, and a
    start asks once more, right before it begins, whether the phone is still
    paired and may still run things: one removed while its request was being
-   admitted starts nothing.
+   admitted starts nothing. It is asked a last time at the moment the Flow
+   would become a Team: still paired, under the pairing the request came in
+   with (a phone removed and paired again is another one), still allowed to
+   run things, and starting from a phone still on. A start refused there
+   makes no Team, ends as failed with a sentence that says why, and gives its
+   place in the day's count back.
 6. **A daily count of its own.** Ten starts a local day by default, taken when
    a start is admitted and given back when that start fails. A start that
    began and then stopped still counts. The plan path is not counted.

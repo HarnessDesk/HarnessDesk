@@ -270,6 +270,8 @@ export interface FlowStartRequest {
   readonly target?: FlowStartTarget
   /** Host-stamped for a start that came through the client door; never a request field. */
   readonly startedBy?: NonNullable<FlowExecution['startedBy']>
+  /** Host-only, and never kept with the run: throws once whoever asked may no longer start it. Asked right before its Goal is made. */
+  readonly stillAllowed?: () => void
 }
 
 /**
@@ -369,8 +371,8 @@ export interface FlowExecutionPort {
   openSeat(input: GoalSeatRequest & { readonly role: string; readonly base?: string; readonly reading?: true; readonly unattended?: true }): Promise<SeatRecord>
   release(goal: string, seat: string): Promise<void>
   canDispatch(goal: string): { ok: true } | { ok: false; reason: string }
-  /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. */
-  createGoal(input: GoalCreateInput & { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding }): Promise<{ readonly id: string }>
+  /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. `stillAllowed` is asked right before the Goal is kept. */
+  createGoal(input: GoalCreateInput & { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly stillAllowed?: () => void }): Promise<{ readonly id: string }>
   /**
    * Reserves an existing empty Goal for this run, in the Goal queue, against
    * the revision its preview saw: open, same project, no card, no Seat, ready
@@ -3443,15 +3445,22 @@ export class FlowExecutions {
       }
       goal = { id: request.goal.id }
     } else {
+      // Asked right before the Goal is written, so until it has passed there is no Goal.
+      let writing = false
+      const stillAllowed = request.stillAllowed && ((): void => { request.stillAllowed!(); writing = true })
       try {
         goal = await this.#port.createGoal({
           root: request.root, ...(request.cwd ? { cwd: request.cwd } : {}), sentence: request.sentence.trim() || policy.name,
           origin: { kind: 'flow', run: id },
           ...(request.expectedFolder ? { expectedFolder: request.expectedFolder } : {}),
+          ...(stillAllowed ? { stillAllowed } : {}),
           // Every Seat of a review of a branch, a pull request or a diff works at the commit its preview resolved.
           ...(base || request.lead?.base || request.target?.head ? { at: base?.at ?? request.lead?.base ?? request.target!.head! } : {}),
         })
-      } catch (error) {
+      } catch (failure) {
+        let error: unknown = failure
+        // A project closed while this waited fails on its folder first. What the person did is the reason to give.
+        if (stillAllowed && !writing) try { request.stillAllowed!() } catch (refusal) { error = refusal }
         await this.#abortBaseStart(id, error)
         // With no base that had nothing to clean up, and the Run would stay journaled as running with no Goal:
         // "starting" to whoever asks after it, until a restart. It is settled now, the way a restart settles it. A Goal

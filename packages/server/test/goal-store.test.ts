@@ -361,3 +361,18 @@ test('a Goal whose file was put in place before the save failed is looked at by 
   assert.deepEqual(blind.forRun('run-other'), [], 'only that run is in doubt')
 })
 
+test('a Goal is not written once whoever asked for it may no longer have it, and the store goes on', async () => {
+  const dir = await empty()
+  const store = new GoalStore(dir)
+  await store.load()
+  const refusal = new Error('No longer allowed.')
+  await assert.rejects(store.save(document('g1'), null, () => { throw refusal }), (error: unknown) => error === refusal)
+  assert.equal(store.standing('g1' as never), undefined)
+  assert.deepEqual((await readdir(join(dir, 'goals')).catch(() => [])).filter(name => name.startsWith('g1')), [])
+  // Asked once, right before the write; and a refusal is not a fault of the store's, so the next Goal is saved.
+  let asked = 0
+  await store.save(document('g2'), null, () => { asked += 1 })
+  assert.equal(asked, 1)
+  assert.ok(store.standing('g2' as never))
+})
+

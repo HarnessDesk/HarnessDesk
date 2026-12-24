@@ -46,7 +46,7 @@ export interface PhoneFlowDoorPorts {
   /** `flow/preview`, for attended work with no seat choices: spends nothing. */
   readonly preview: (root: string, source: string, vars: Readonly<Record<string, string>>) => Promise<FlowPreview>
   /** `flow/start-goal` with the token the preview minted, stamped with the phone's origin by the host. */
-  readonly start: (request: { readonly root: string; readonly source: string; readonly token: string; readonly sentence: string; readonly vars: Readonly<Record<string, string>> }, startedBy: FlowStartedBy) => Promise<FlowExecution>
+  readonly start: (request: { readonly root: string; readonly source: string; readonly token: string; readonly sentence: string; readonly vars: Readonly<Record<string, string>> }, startedBy: FlowStartedBy, pairing: number | null) => Promise<FlowExecution>
   /**
    * The Run a phone's key started, found by the stamp the host wrote on it; null when there is none. `goal` is empty
    * for a Run journaled before its Team was made, and `running` says whether the desk may still make it.
@@ -54,6 +54,8 @@ export interface PhoneFlowDoorPorts {
   readonly runOfRequest: (device: string, key: string, since: number) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
   /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
   readonly paired: (device: string) => boolean
+  /** Which pairing a start came under, taken as it comes in: a device removed and paired again is another one. */
+  readonly pairing?: (device: string) => number | null
   /** The agent's mark, a brand key; null when it has none. */
   readonly brand?: (runtime: string) => string | null
 }
@@ -107,6 +109,7 @@ const OFF = refused('off', PHONE_STARTS_OFF)
 const CHANGED = 'This Flow changed on the computer. Look at it again before you start.'
 const PREVIEW_GONE = 'Look at this Flow again before you start: the computer holds no current look at it for this request.'
 const RESTARTED = 'The computer stopped or restarted before this start finished. Nothing was started.'
+const NOT_ALLOWED_NOW = 'This phone is no longer allowed to start work on this computer.'
 const STILL_FINISHING = 'The computer is still finishing this start. Check what became of it in a moment.'
 
 /**
@@ -313,7 +316,7 @@ export class PhoneFlowDoor {
    * across a restart too, gets the first answer and starts nothing.
    */
   async start(device: PhoneCallerDevice, root: string | null, project: string, params: { readonly flow: string; readonly goal: string; readonly key: string }): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
-    const slot = this.#slot(device.id, params.key)
+    const slot = this.#slot(device.id, params.key), pairing = this.#ports.pairing?.(device.id) ?? null
     const under = this.#starting.get(slot)
     if (under) return under
     // One key does one thing. A key that is stopping a Run here starts nothing, whichever arrived first.
@@ -341,7 +344,7 @@ export class PhoneFlowDoor {
     const racing = this.#starting.get(slot)
     if (racing) return racing
     if (this.#stopping.has(slot)) return { id: '', ...refused('keyUsed', KEY_STOPS) }
-    const work = this.#admitted(device, slot, held, params.key)
+    const work = this.#admitted(device, slot, held, params.key, pairing)
     this.#starting.set(slot, work)
     try { return await work } finally { this.#starting.delete(slot) }
   }
@@ -355,7 +358,7 @@ export class PhoneFlowDoor {
     return made && phoneStartStands(made) ? made : null
   }
 
-  async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
+  async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string, pairing: number | null): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
     const claim = await this.#ports.starts.claim(device.id, key, held.flow)
     if (claim.state === 'used') return this.#answerOf(await this.#resolved(device.id, claim.record))
     if (claim.state === 'refused') return { id: '', ...refused(claim.code, claim.problem) }
@@ -363,15 +366,17 @@ export class PhoneFlowDoor {
     // The link proved the phone when the call arrived. It may have been removed, or lost Run, while the Flow was read
     // and the key admitted: nothing starts for it then, and its count goes back.
     if (!this.#ports.paired(device.id)) {
-      const gone = refused('failed', 'This phone is no longer allowed to start work on this computer.')
+      const gone = refused('failed', NOT_ALLOWED_NOW)
       await this.#ports.starts.settle(device.id, key, gone, claim.ticket).catch(() => {})
       return { id: '', ...gone }
     }
+    // The host asks once more at the last moment, right before the Flow becomes a Team, under the pairing the request
+    // came in with. Refused there, no Team is made, and the failure below gives the count back.
     const name = scrub(device.name, 40)
     try {
       const execution = await this.#ports.start(
         { root: held.root, source: held.source, token: held.token, sentence: held.goal, vars: held.vars },
-        { via: 'phone', client: device.id, ...(name ? { name } : {}), request: key })
+        { via: 'phone', client: device.id, ...(name ? { name } : {}), request: key }, pairing)
       const answer = { id: execution.goal, run: execution.id }
       // A record that cannot be written leaves the key as starting: the stamp on the Run answers for it after a restart.
       await this.#ports.starts.settle(device.id, key, answer).catch(() => {})

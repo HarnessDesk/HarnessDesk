@@ -411,7 +411,8 @@ export class GoalStore {
     return checkoutRetirements(current?.retiredWork ?? [], [...(proposed.retiredWork ?? []), ...added])
   }
 
-  save(document: GoalDocument, expectedRevision: number | null): Promise<void> {
+  /** `stillAllowed` throws once whoever asked for this may no longer have it: it is asked in this queue, with nothing left to wait for before the write. */
+  save(document: GoalDocument, expectedRevision: number | null, stillAllowed?: () => void): Promise<void> {
     const copy = structuredClone(document)
     return this.#enqueue(async () => {
       documentOf(copy)
@@ -435,6 +436,7 @@ export class GoalStore {
           ? { ...card, previousClaim: null } : card) } : copy.board
       const retained = { ...copy, board, ...(retiredWork.length || copy.retiredWork ? { retiredWork } : {}), ...(current?.lastSeenAt === undefined ? {} : { lastSeenAt: current.lastSeenAt }),
         ...(current?.readyAt === undefined ? {} : { readyAt: current.readyAt }) }
+      stillAllowed?.()
       const file = join(this.#directory, goalFile(copy.goal.id))
       try {
         await this.#persist(file, retained)

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 
 import { approvalId, type FlowExecution, type GoalView, type PhoneTier } from '@harnessdesk/protocol'
 
+import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -64,13 +65,15 @@ const desk = async (t: TestContext) => {
   // The phone link as the host sees it: one paired phone that may read, run and answer. A start asks it again, right
   // before it begins, whether the phone that sent the request is still paired and may still run things.
   let tiers: readonly PhoneTier[] = ['read', 'run', 'answer']
+  // When the phone paired, or null once it is removed: pairing it again is a later time.
+  let pairedAt: number | null = 1
   host.attachPhoneLink({
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1',
-      devices: [{ id: PHONE.phone, name: 'Jane’s phone', tiers, createdAt: 1, lastSeenAt: null, route: 'nearby' }] }),
+      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
   } as unknown as PhoneLinkControl)
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next } }
+  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
@@ -324,3 +327,51 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
   const after = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([after.state, after.needs.length], ['running', 0])
 })
+
+test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {
+  const { host, project, allow, setTiers, setPaired } = await desk(t)
+  await allow(true)
+  const choice = (await host.call('workspace/team/flows', { project })).flows.find(flow => flow.id === 'fix-and-check')!
+  // The last moment: the Run is journaled, and its Team is about to be kept.
+  const { create } = GoalPlane.prototype
+  let atLast: () => unknown = () => {}
+  t.mock.method(GoalPlane.prototype, 'create', async function (this: GoalPlane, ...given: Parameters<typeof create>) {
+    await atLast()
+    return await create.apply(this, given)
+  })
+  let n = 0
+  const start = async (then: () => unknown) => {
+    const key = `6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0b${String(++n).padStart(2, '0')}`
+    const asked = { project, flow: 'fix-and-check', goal: 'Fix the reconnect banner', key, ...PHONE }
+    const preview = await host.call('workspace/team/preview', { ...asked, revision: choice.revision })
+    assert.ok(!('code' in preview), JSON.stringify(preview))
+    atLast = then
+    const started = await host.call('workspace/team/start', asked) as { id: string; code?: string; problem?: string }
+    atLast = () => {}
+    return { started, receipt: () => host.call('workspace/team/receipt', { key, ...PHONE }) }
+  }
+  const before = (await host.call('phone/starts/get', {})).started
+  for (const [why, then, sentence] of [
+    ['Run taken away', () => setTiers(['read', 'answer']), /no longer allowed/],
+    ['the phone removed', () => setPaired(null), /no longer allowed/],
+    // Removed and paired again while its start was under way, with the same rights: that is another pairing.
+    ['the phone removed and paired again', () => setPaired(2), /no longer allowed/],
+    ['starting turned off', () => allow(false), /is off on this computer/],
+  ] as const) {
+    const { started, receipt } = await start(then)
+    assert.deepEqual([started.id, started.code], ['', 'failed'], `${why}: ${JSON.stringify(started)}`)
+    assert.match(started.problem ?? '', sentence, why)
+    // The person gives the right back; what was refused stays refused, and nothing of it is left.
+    setTiers(['read', 'run', 'answer']); setPaired(1); await allow(true)
+    assert.equal((await receipt()).state, 'failed', why)
+    assert.deepEqual(await host.call('goal/list', {}), [], `${why}: no Team was made`)
+    assert.equal((await host.call('phone/starts/get', {})).started, before, `${why}: its place in the day went back`)
+    for (const run of await host.call('flow/executions', {})) assert.equal(run.state, 'stopped', why)
+  }
+  // And a phone that keeps its right through the same moment gets its Team.
+  const { started } = await start(() => {})
+  assert.equal(started.code, undefined, JSON.stringify(started))
+  assert.deepEqual((await host.call('goal/list', {})).map(one => String(one.goal.id)), [started.id])
+  assert.equal((await host.call('phone/starts/get', {})).started, before + 1)
+})
+

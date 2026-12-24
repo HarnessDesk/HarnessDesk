@@ -381,6 +381,8 @@ export const goalRig = async (
       const fails = rig.goalFails
       rig.goalFails = null
       if (fails === 'before') throw new Error('The Goal could not be made: the project folder moved.')
+      // As the Goals store asks it: right before the Goal is written.
+      input.stillAllowed?.()
       if (fails === 'unknown' && input.origin?.kind === 'flow') { rig.goalsUnknown.add(input.origin.run); throw new Error('The Goal could not be made: its folder could not be flushed.') }
       if (fails === 'unpublished' && input.origin?.kind === 'flow') { rig.goals.set('goal-with-no-board', input.origin.run); throw new Error('The Goal could not be made: its list was not saved.') }
       const room = await team.createRoom('/repo', input.sentence)

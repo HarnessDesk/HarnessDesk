@@ -268,7 +268,7 @@ import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settin
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { McpStarts } from './mcp-starts.js'
-import { PhoneStarts } from './phone-starts.js'
+import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
 import { PhoneActs, steerRejection } from './phone-acts.js'
 import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
@@ -2324,8 +2324,8 @@ export class Host {
       release: (goal, seat) => this.#goals.release(goal, seat as SeatId),
       canDispatch: (goal) => this.#goals.canDispatch(goal),
       createGoal: async (input) => {
-        const { at, expectedFolder, ...goal } = input
-        return (await this.#goals.create(goal, { at, expectedFolder })).goal
+        const { at, expectedFolder, stillAllowed, ...goal } = input
+        return (await this.#goals.create(goal, { at, expectedFolder, stillAllowed })).goal
       },
       // A front-door run's empty Goal, reserved in the Goal queue against the revision its preview saw.
       reserveGoal: async (input) => { await this.#goals.reserveEmptyFlowGoal(input) },
@@ -18312,6 +18312,28 @@ export class Host {
     return value
   }
 
+  /** Whether a device is paired now and may run things: `run` on its own row. */
+  #deviceMayRun(device: string): boolean {
+    return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false
+  }
+
+  /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */
+  #pairingOf(device: string): number | null {
+    return this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt ?? null
+  }
+
+  /**
+   * Asked until the moment a phone's Flow becomes a Team: the phone is still paired under the pairing it asked with,
+   * it may still run things, and starting from a phone is still on. Preparing a start can take a while, and the
+   * person may change any of the three meanwhile.
+   */
+  #heldPhoneStart(device: string, pairing: number | null): () => void {
+    return () => {
+      if (!this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) throw new Error('This phone is no longer allowed to start work on this computer.')
+      if (!this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
+    }
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18346,10 +18368,11 @@ export class Host {
         catalog: root => this.#flows.catalogWithSource(root),
         // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
         preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
-        start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+        start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy, this.#heldPhoneStart(startedBy.client, pairing)),
         runOfRequest: (device, key, since) => this.#flows.startedFromPhone(device, key, since),
         // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
-        paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
+        paired: device => this.#deviceMayRun(device),
+        pairing: device => this.#pairingOf(device),
         brand: runtime => {
           const known = this.#runtimes.get(runtime)
           return known ? brandForRuntime(this.#infoOf(known)) : null

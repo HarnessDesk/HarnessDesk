@@ -360,6 +360,33 @@ test('a start whose Team could not be made is settled then and there, not left r
     root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: rig.compile(CHECK_FLOW, agents),
     authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, ...(startedBy ? { startedBy } : {}),
   })
+  // Whoever asked may no longer start it by the time its Team is to be made: no Team, the Run stopped with that reason,
+  // and the reason is what the caller hears. Also when the project went first: what the person did is the reason to give.
+  for (const goalFails of [null, 'before'] as const) {
+    const withdrawn = await goalRig(t)
+    withdrawn.goalFails = goalFails
+    let asked = 0
+    const refusal = new Error('This phone is no longer allowed to start work on this computer.')
+    await assert.rejects(withdrawn.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: withdrawn.compile(CHECK_FLOW, agents),
+      authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy: byPhone,
+      stillAllowed: () => { asked += 1; throw refusal },
+    }), (error: unknown) => error === refusal)
+    assert.ok(asked >= 1)
+    assert.equal(withdrawn.goals.size, 0, 'no Team was made')
+    const [left] = withdrawn.executions.runs()
+    assert.deepEqual([left!.state, left!.goal, left!.reason], ['stopped', '', refusal.message])
+    assert.deepEqual(withdrawn.events.filter((one) => one.startsWith('open:')), [])
+  }
+  // And one that is still allowed is asked once, and starts.
+  const allowed = await goalRig(t)
+  let once = 0
+  const began = await allowed.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: allowed.compile(CHECK_FLOW, agents),
+    authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, stillAllowed: () => { once += 1 },
+  })
+  assert.deepEqual([once, began.state, allowed.goals.size], [1, 'running', 1])
+
   // Started at the desk and from a phone alike: the Run was journaled, its Team could not be made, and nothing else exists.
   for (const startedBy of [undefined, byPhone]) {
     const rig = await goalRig(t)
