@@ -96,7 +96,8 @@ const serveDetached = async (options: Options, file: string): Promise<number> =>
   // The umask stays the person's own: agents inherit it, and one that installs
   // packages under a private umask fills shared caches with files only its
   // owner can read.
-  await chmod(options.home, 0o700)
+  // A home someone else owns cannot be closed, so there the umask is the guard.
+  await chmod(options.home, 0o700).catch(() => { process.umask(0o077) })
   // SQLite's OS write lock is per home and releases even after SIGKILL. The
   // status file can be replaced under that lock without PID or unlink races.
   const lease = new DatabaseSync(join(options.home, 'managed-host.lock.sqlite'))

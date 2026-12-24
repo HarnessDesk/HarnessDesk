@@ -17,7 +17,7 @@ export const afterPack = ({ appOutDir }) => {
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) return
     const mode = stat.mode & 0o7777
-    const wanted = mode | 0o444 | (mode & 0o100 ? 0o111 : 0)
+    const wanted = mode | 0o444 | (stat.isDirectory() || mode & 0o100 ? 0o111 : 0)
     if (wanted !== mode) chmodSync(path, wanted)
     if (stat.isDirectory()) for (const name of readdirSync(path)) open(join(path, name))
   }

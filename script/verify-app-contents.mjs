@@ -68,7 +68,8 @@ export function verifyAppArchive(archive) {
 }
 
 /** Whether someone other than the owner is refused what the owner may read or run. */
-const closedToOthers = (mode) => (mode & 0o044) !== 0o044 || ((mode & 0o100) !== 0 && (mode & 0o011) !== 0o011)
+const closedToOthers = (mode, directory) =>
+  (mode & 0o044) !== 0o044 || ((directory || (mode & 0o100) !== 0) && (mode & 0o011) !== 0o011)
 
 const refuseClosed = (closed) => {
   if (closed.length === 0) return
@@ -89,29 +90,34 @@ export function verifyAppReadable(app) {
   const walk = (path) => {
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) return
-    if (closedToOthers(stat.mode)) closed.push(relative(top, path) || '.')
+    if (closedToOthers(stat.mode, stat.isDirectory())) closed.push(relative(top, path) || '.')
     if (stat.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name))
   }
   walk(top)
   refuseClosed(closed)
 }
 
-const listZip = (zip) => execFileSync('zipinfo', ['-s', zip], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+// ZIPINFO and ZIPINFOOPT add options of the person's own, which change the columns.
+const listZip = (zip) => execFileSync('zipinfo', ['-s', '-h', '-t', zip], {
+  encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ZIPINFO: '', ZIPINFOOPT: '' },
+})
 const ZIP_ENTRY = /^([-dl])([-rwxsStT]{9})\s+\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+ (.+)$/
 
 /** The same promise for the ZIP, which is what an update installs: read from the permissions it records. */
 export function verifyZipReadable(zip, { list = listZip } = {}) {
   const closed = []
   let entries = 0
-  for (const line of list(zip).split('\n')) {
+  const listing = list(zip)
+  for (const line of listing.split('\n')) {
     const [, kind, text, name] = ZIP_ENTRY.exec(line) ?? []
     if (!kind) continue
     entries += 1
     if (kind === 'l') continue
     const mode = [...text].reduce((bits, letter) => bits * 2 + (/[-ST]/.test(letter) ? 0 : 1), 0)
-    if (closedToOthers(mode)) closed.push(name)
+    if (closedToOthers(mode, kind === 'd')) closed.push(name)
   }
-  if (entries === 0) throw new Error('its files could not be listed.')
+  const said = Number(/number of entries: (\d+)/.exec(listing)?.[1] ?? 0)
+  if (entries === 0 || entries !== said) throw new Error(`its files could not be listed: ${entries} of ${said} were read.`)
   refuseClosed(closed)
 }
 

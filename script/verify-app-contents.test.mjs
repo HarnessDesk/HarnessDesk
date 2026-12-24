@@ -100,13 +100,14 @@ test('a file or folder that only its owner can read fails, naming it', { skip: p
 })
 
 test('an update ZIP that records a closed file is refused, and so is one that lists nothing', () => {
-  const zip = (...modes) => ({ list: () => ['Archive:  app.zip', 'Zip file size: 9 bytes, number of entries: 1',
+  const zip = (...modes) => ({ list: () => ['Archive:  app.zip', `Zip file size: 9 bytes, number of entries: ${modes.length}`,
     ...modes.map((mode, index) => `${mode}  2.1 unx      982 bX defN 26-Dec-13 23:03 HarnessDesk.app/My Helper (GPU).app/${index}`), '1 file, 982 bytes'].join('\n') })
   verifyZipReadable('app.zip', zip('drwxr-xr-x', '-rw-r--r--', '-rwxr-xr-x', '-rwsr-xr-x', 'lrwx------'))
-  for (const mode of ['-rw-------', '-rw----r--', '-rwxr--r--', '-rwSr-----', 'drwx------']) {
+  for (const mode of ['-rw-------', '-rw----r--', '-rwxr--r--', '-rwSr-----', 'drwx------', 'drw-r--r--']) {
     assert.throws(() => verifyZipReadable('app.zip', zip('-rw-r--r--', mode)), /run 1 of the app's files.*My Helper \(GPU\)\.app\/1\b/, mode)
   }
   assert.throws(() => verifyZipReadable('app.zip', zip()), /could not be listed/)
+  assert.throws(() => verifyZipReadable('app.zip', zip('-rw-r--r--', 'unreadable row')), /1 of 2 were read/)
 })
 
 /** An app whose "binaries" are files that hold the architecture lipo would list. */

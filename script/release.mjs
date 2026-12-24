@@ -53,7 +53,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -200,7 +200,8 @@ const verifyArtifacts = dirArg => {
   if (shasum.status !== 0) fail(`\nSHA256SUMS.txt does not match what is on disk in ${dir} — stop here.`)
 
   // An update installs the ZIP, not the DMG.
-  for (const zip of readdirSync(dir).filter(f => f.endsWith('.zip')).sort()) {
+  for (const zip of new Set([...dmgs.map(dmg => dmg.replace(/\.dmg$/, '.zip')), ...readdirSync(dir).filter(f => f.endsWith('.zip'))])) {
+    if (!existsSync(join(dir, zip))) fail(`\n${zip} is missing, and an update needs it.`)
     try { verifyZipReadable(join(dir, zip)) }
     catch (error) { fail(`\n${zip}: ${error instanceof Error ? error.message : String(error)} Do not publish it.`) }
     console.log(`${zip}: everyone can read what it installs`)

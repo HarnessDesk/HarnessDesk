@@ -653,6 +653,10 @@ test('a Cursor conversation survives the bridge process', async () => {
       [id],
       'only the chat that was spoken to is remembered',
     )
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(dir).mode & 0o777, 0o700, 'the previews are the person\'s alone')
+      assert.equal(statSync(join(dir, 'sessions.json')).mode & 0o777, 0o600)
+    }
   } finally {
     await first.dispose()
   }
