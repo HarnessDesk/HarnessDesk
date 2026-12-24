@@ -10737,6 +10737,36 @@ of turn would put on the queue.
 - **Rejected:** interrupting the turn to deliver it. A refusal is an answer to
   one request, not a request to stop.
 
+## Browser shards are named by topic, and our own machines add to them — 2026-12-23
+
+This amends "A self-hosted runner takes work only while it is shown to be up"
+and the twelve-shard deal above. The deal put the longest spec on the lightest
+shard, so a shard held a bit of everything and its name could only be a number:
+a failure in "shard 10/12" said nothing about where to look. Its timing table
+had also aged, and one shard took 29 minutes while another took 15.
+
+Specs now have a topic, read from the file name, and the suite is cut into
+neighbouring topics of even length. A job is named for what it runs, such as
+"Browser tests: Teams, Lead". The names carry no number; when one topic fills
+several shards, each adds the name of its longest spec.
+
+Our own Linux machines take browser shards instead of typecheck and gates. The
+browser shards are what a run waits for, and those two gain nothing by moving.
+Each machine that is on and idle takes one shard. A pull request that runs the
+whole suite is cut into one more shard for each, on top of the twelve hosted
+ones, so it finishes sooner without taking more of the account's twenty hosted
+slots. A selection that needs fewer shards than that, and a recording run, keep their
+count and leave hosted slots free instead.
+The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
+default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
+browser shard starts later in a run and takes longer than the old two jobs did.
+
+- **Rejected:** a hand-written list of specs per job. It goes out of balance
+  with the next spec and lets a new one go unrun; a spec no topic claims runs
+  under "Other screens".
+- **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
+  then wait for each other, and the split would cost more than it saves.
+
 ## A phone starts a saved Flow through a door of its own — 2026-12-23
 
 A paired phone could ask this computer for a plan and nothing more. Work that
@@ -10830,4 +10860,3 @@ a browser that only reads.
   opened on the wrong link, the code names its kind, and the code still works.
 - **Rejected:** telling a device of an unknown kind it is not paired. It would
   delete a key that is still good on the build that made it.
-
