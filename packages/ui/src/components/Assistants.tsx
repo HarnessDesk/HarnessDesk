@@ -150,7 +150,7 @@ const AssistantChange = ({ assistant, onClose }: { readonly assistant: Assistant
     ? { look: false, start: false, settings: false } : { ...pressed, [one]: allowed, ...(allowed && !may.look ? { look: true } : {}) })
   return <Dialog title={sanitizeText(assistant.name)} onClose={onClose} footer={<>
     <Button disabled={busy} onClick={() => void run(() => store.assistants.set(assistant.id, pressed)).then(saved => { if (saved) onClose() })}>Save</Button>
-    <Button variant="quiet" disabled={busy} onClick={onClose}>Cancel</Button>
+    <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
   </>}>
     <AssistantTicks where={assistant.where} may={may} busy={busy} onChange={change} />
     {error && <Banner role="alert" tone="warning">{error}</Banner>}

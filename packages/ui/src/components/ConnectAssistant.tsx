@@ -79,7 +79,7 @@ const ConnectDialog = ({ pairing, replaced, busy, error, clock, onNew, onClose }
   useEffect(() => { setNow(clock.now()); return clock.every(1000, () => setNow(clock.now())) }, [clock, pairing])
   const gone = replaced ? 'A newer code replaced this one.' : now >= pairing.expiresAt ? 'This code expired.' : null
   return <Dialog title={CONNECT} onClose={onClose} footer={gone
-    ? <><Button variant="quiet" onClick={onClose}>Close</Button><Button variant="default" disabled={busy} onClick={onNew}>New code</Button></>
+    ? <><Button variant="secondary" onClick={onClose}>Close</Button><Button variant="default" disabled={busy} onClick={onNew}>New code</Button></>
     : <Button variant="default" onClick={onClose}>Close</Button>}>
     <FormStack>
       <Text as="p" role="prose">Add HarnessDesk in the assistant. On the HarnessDesk page it opens, sign in to your account and paste this code. Then allow the assistant here.</Text>

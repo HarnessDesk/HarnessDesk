@@ -18560,7 +18560,7 @@ export class Host {
     if (via === 'phone') return still
     return () => {
       // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
-      const open = this.#state.state.workspaces.find(one => one.path === root)
+      const open = this.#state.state.workspaces.find(one => samePath(one.path, root))
       holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, still)()
     }
   }
