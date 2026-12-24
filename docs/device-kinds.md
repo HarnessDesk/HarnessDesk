@@ -126,6 +126,15 @@ and this table differ:
   the desk looks at its own list of Teams for each read, and when it cannot,
   the read fails rather than list one. `needs` is a number: what a Run waits
   for is read on the desk or the phone.
+- **A Flow's id is a word made for assistants**, not the name of its file: a
+  file can be named after a person. The word is made with a key of the desk's
+  own that is never written or sent, so nobody on the way can check a guess
+  against it. It lasts until HarnessDesk quits, and then the list is asked for
+  again. What tells two projects of one name apart is made the same way.
+- `projects` are the ones an assistant may start work in, the same that a start
+  is held to. The home folder is not one of them, whichever way it was opened,
+  since its name is usually the person's. A Team in a folder that is not one of
+  them is listed without a `project`.
 - An assistant that knows a wrapped Team's id, such as one it started, can
   still read the state of its Run: that is one of the four things above, and
   how it learns that the work ended.
@@ -142,12 +151,13 @@ and this table differ:
   in Settings › Mobile. Listing Flows answers `off` without it. A start needs
   the key of a preview, so the phone's older start without one is not here.
 - **Without Read it may do nothing.** Every kind but a phone is let in to read,
-  so a row with no `read` holds no tier at all. An answer still being made when
-  Read is taken away is not sent.
+  so a row with no `read` holds no tier at all. An answer still being made, or
+  waiting behind another to be sent, when Read is taken away is not sent.
 - **A start is asked about to the last moment.** Whether the assistant may
-  still start work, and whether the project is still open, is looked at again
-  right before the Team is made, as for an assistant on this computer. If
-  either went, no Team is made and the start does not count.
+  still start work, whether it is still paired as it was when it asked, and
+  whether the project is still open, is looked at again right before the Team
+  is made, as for an assistant on this computer. If any of them went, no Team
+  is made and the start does not count.
 - **One count.** Its starts come out of the one daily number of every
   assistant, the ones on this computer included (`McpStarts`, Settings ›
   Permissions). A second way in is not a second allowance. The phones' number
@@ -168,7 +178,9 @@ An assistant is told those two and, as it pairs, its own device id. It is not
 told the rest of what a phone or a browser is: the key its notifications would
 be sealed with, what the desk runs on, and the event position (`epoch`, `seq`),
 which would say how busy the computer is. It hears no event, so a `resume` from
-one is a message the desk does not know, and closes the connection.
+one is a message the desk does not know, and closes the connection. The shared
+contract holds these two answers as messages of their own (`AssistantAuthOk`,
+`AssistantEnrollOk`), which refuse anything more; a phone's are as they were.
 
 A key is one kind here. A second pairing of the same key as another kind, even
 one the person allows while the first is still being answered, is refused as a
@@ -213,8 +225,14 @@ holds for one as for a browser.
 - A link can end while Mobile is off, or while the desk is signed out, and the
   relay says that to nobody. So when the desk is signed in and still holds a
   browser or an assistant that the account's list has not named, the link reads
-  the account once more. One read that succeeds settles it. One that fails is
-  asked again when the account is next heard from, never on a timer.
+  the account once more. One read that succeeds, asked after that device paired,
+  settles it for that device. The link does not repeat a read that fails on a
+  timer of its own: it asks again when the account is next heard from. (The
+  account service itself tries a failed read again, after 30 seconds and then
+  twice as long each time up to 15 minutes.)
+- One that is let in just as the desk signs out, or as the account ends its
+  link, is written to the list after that was heard. It is dropped as soon as
+  it is there.
 - This computer signs out: every browser is dropped. That is a sign-out made
   here, one the account made from elsewhere, and one made while Mobile was
   off, which the link hears as it starts.

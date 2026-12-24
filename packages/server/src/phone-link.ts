@@ -336,7 +336,7 @@ export const phoneActionRefusal = (method: string, params: unknown): string | nu
 }
 
 /** Starts the LAN listener against a running host and hands the window its controls. */
-export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink'>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
+export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
   const log = logger.child('phone-link')
   let closed = false
   const controls = new Set<Promise<unknown>>()
@@ -390,8 +390,10 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const result = phoneResult(method, await host.call(parsed.method as HostMethodName, parsed.params as never))
       // An assistant's answer is made of the few things the person agreed may be read on the way, and nothing else.
       // Which Teams the person wrapped is read after the rows, so one wrapped meanwhile is left out too.
-      if (assistant) return assistantResult(method, result, device.tiers, method === 'workspace/read'
-        ? new Set((await host.call('goal/list', {})).flatMap(({ goal }) => goal.state === 'wrapped' ? [String(goal.id)] : [])) : undefined)
+      if (assistant) return assistantResult(method, result, device.tiers, method === 'workspace/read' ? {
+        wrapped: new Set((await host.call('goal/list', {})).flatMap(({ goal }) => goal.state === 'wrapped' ? [String(goal.id)] : [])),
+        projects: host.assistantProjects(),
+      } : undefined)
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
       return kindOf(device) === 'browser' ? browserResult(method, result) : result
     } catch (error) {
@@ -680,20 +682,22 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (!linkedOnly(device) || !which(device)) continue
       reports.delete(device.id)
       linkChecks.delete(device.id)
-      accountLinks.delete(device.id)
       void service.revoke(device.id).then(
         () => log.info('linked device dropped', { device: device.id, kind: kindOf(device), why }),
         error => log.info('linked device not dropped', { device: device.id, kind: kindOf(device), error: error instanceof Error ? error.name : 'error' }))
     }
   }
   // What the link knows of each paired browser's or assistant's account link, by the pairing it belongs to (the same key paired again
-  // is a new link, which the list may not name yet): when the link first saw it paired, on the clock reads are asked
-  // by, and whether the account's list has named it since.
-  const accountLinks = new Map<string, { readonly paired: number; readonly seenAt: number; named: boolean }>()
-  const linkOf = (device: Device): { readonly paired: number; readonly seenAt: number; named: boolean } => {
+  // is a new link, which the list may not name yet): its turn among the reads asked, counted and not timed, so a clock
+  // set back changes nothing; whether the account's list has named it since; and whether a read asked after it paired
+  // has answered.
+  interface AccountLinkFacts { readonly paired: number; readonly seen: number; named: boolean; settled: boolean }
+  const accountLinks = new Map<string, AccountLinkFacts>()
+  let turn = 0
+  const linkOf = (device: Device): AccountLinkFacts => {
     const held = accountLinks.get(device.id)
     if (held?.paired === device.createdAt) return held
-    const fresh = { paired: device.createdAt, seenAt: now(), named: false }
+    const fresh = { paired: device.createdAt, seen: ++turn, named: false, settled: false }
     accountLinks.set(device.id, fresh)
     return fresh
   }
@@ -709,29 +713,35 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
    * browsers and assistants included, so a read that succeeds also says which of them lost their link while nothing
    * was listening: the relay tells a desk of an ended link only while it is connected. One the read does not name is
    * let go when the read was asked after the link saw it paired, so one that paired while the read was under way
-   * stays. A read that fails, or finds the desk not signed in, drops nothing here.
+   * stays and has a read of its own. A read that fails, or finds the desk not signed in, drops nothing here.
    */
-  let linksRead = false
   const readLinks = (): Promise<unknown> => {
-    const askedAt = now()
+    const asked = ++turn
     return account!.refreshPhones!().then(read => {
       const status = read as Partial<HarnessDeskAccountStatus> | null | undefined
       if (closed || !status || status.status !== 'signedIn' || !Array.isArray(status.phones)) return read
-      linksRead = true
       const named = new Set(status.phones.map(phone => phone.deviceId))
-      dropLinked(device => !named.has(device.id) && linkOf(device).seenAt < askedAt, 'its account link ended')
+      const covered = (device: Device): boolean => linkOf(device).seen < asked
+      for (const device of service.devices()) if (linkedOnly(device) && covered(device)) linkOf(device).settled = true
+      dropLinked(device => !named.has(device.id) && covered(device), 'its account link ended')
+      settleLinks()
       return read
     })
   }
   /**
-   * A browser or an assistant this desk already held when the link came up, or the sign-in came back, and that the
-   * account's list has not named since: its link may have ended while Mobile was off, and the relay says that once.
-   * Turning Mobile on has the account read by itself, so only one still not named a little later costs a read. One
-   * read that succeeds settles it; one that fails is asked again when the account next says something, never in a loop.
+   * A browser or an assistant the account's list has not named since the link saw it paired, or since the sign-in came
+   * back: its link may have ended while Mobile was off, or while it was being let in, and the relay says that once.
+   * Turning Mobile on, and a device coming in, have the account read by themselves, so only one still not named a
+   * little later costs a read. One read asked after it paired settles it; one that fails is asked again when the
+   * account next says something, never in a loop here.
    */
   let settleRead: unknown
   const dropSettleRead = (): void => { if (settleRead !== undefined) clearTimer(settleRead); settleRead = undefined }
-  const unsettled = (): boolean => !linksRead && service.devices().some(device => linkedOnly(device) && !linkOf(device).named)
+  const unsettled = (): boolean => service.devices().some(device => {
+    if (!linkedOnly(device)) return false
+    const { named, settled } = linkOf(device)
+    return !named && !settled
+  })
   const settleLinks = (): void => {
     if (settleRead !== undefined || !unsettled()) return
     settleRead = setTimer(() => {
@@ -739,12 +749,13 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (accountStatus?.status === 'signedIn' && unsettled()) readForEvent('a linked device not named yet')
     }, SETTLE_READ_MS)
   }
+  /** A sign-in the desk still holds and could not open or read (`held`) is not a sign-out. */
+  const signedOut = (status: HarnessDeskAccountStatus | null): boolean => status?.status === 'signedOut' && !status.held
   const follow = (status: HarnessDeskAccountStatus) => {
     if (closed) return
     // The desk is signed out: every browser's and assistant's way in went with the sign-in, and none has another. That holds for a
-    // sign-out made here, one the account made from elsewhere, and one this link first hears of as it starts. A
-    // sign-in the desk still holds and could not open or read (`held`) is not a sign-out, and drops nothing.
-    if (status.status === 'signedOut' && !status.held) dropLinked(() => true, 'the desk signed out')
+    // sign-out made here, one the account made from elsewhere, and one this link first hears of as it starts.
+    if (signedOut(status)) dropLinked(() => true, 'the desk signed out')
     // The account ended such a link while this desk was not listening: a list that named it and now does not.
     // A list that has never named it drops nothing here, since this status may be older than the link (what was
     // cached, say); a read asked after the device paired settles that one (`readLinks`).
@@ -754,7 +765,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       for (const device of service.devices()) if (linkedOnly(device) && named.has(device.id)) linkOf(device).named = true
       settleLinks()
     } else {
-      linksRead = false
+      // Whatever a read said of a link, it said of the sign-in that is gone.
+      for (const link of accountLinks.values()) link.settled = false
       dropSettleRead()
     }
     accountStatus = status
@@ -885,6 +897,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   const detachPush = service.onChange(change => {
     if (change !== 'devices') return
     noteLinked()
+    // One let in as the desk signed out, or as the account ended its link, is written after that was heard here.
+    if (signedOut(accountStatus)) dropLinked(() => true, 'the desk signed out')
+    else if (accountStatus?.status === 'signedIn') settleLinks()
     push?.poke()
     for (const device of service.devices()) if (service.routeOf(device.id) === 'account') void checkLinked(device.id)
     announceAlerts()

@@ -9540,8 +9540,9 @@ the relay being turned on reads nothing, since turning it on followed a read
 refuses a push because the phone is not linked to this desk. A paired phone
 the last read did not name asks about alerts or signs in through the relay, as
 before. This desk holds a browser or an assistant that the list has not named
-since the link came up or the desk signed in: its link may have ended while
-Mobile was off, and one read that succeeds settles it. Reasons that arrive before a read starts share it, and one that
+since it paired or the desk signed in: its link may have ended while Mobile was
+off or while it was being let in, and one read that succeeds, asked after it
+paired, settles it. Reasons that arrive before a read starts share it, and one that
 arrives while a read is under way gets the next, so a burst of them, such as
 every phone let go at once, costs one or two reads rather than one each. Reads
 for what the relay or the service said (a phone revoked, this desk refused, a

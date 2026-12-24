@@ -46,8 +46,9 @@ export class AccountAssistants {
 
   /**
    * The link came up, something it holds moved, or it went (`null`). Says whether anything shown did. One that asked,
-   * and one that is gone however it went (removed here, unlinked by the account, a sign-out), is put on the record;
-   * a link that comes up or goes says nothing of either.
+   * one that is let in, and one that is gone however it went (removed here, unlinked by the account, a sign-out), is
+   * put on the record; a link that comes up or goes says nothing of any. The person's Allow is not yet a device: one
+   * that left before it was answered, or that the desk could not write, is never recorded as allowed.
    */
   follow(link: AccountLink | null): boolean {
     const before = this.#view, same = link !== null && link === this.#link
@@ -56,6 +57,9 @@ export class AccountAssistants {
     if (same) {
       for (const ask of this.#view.asking) if (!before.asking.some(one => one.id === ask.id)) this.#record('asked', ask.name, null)
       for (const held of before.assistants) if (!this.#view.assistants.some(one => one.id === held.id)) this.#record('removed', held.name, null)
+      for (const { id, name, look, start, settings, decidedAt } of this.#view.assistants) {
+        if (!before.assistants.some(one => one.id === id && one.decidedAt === decidedAt)) this.#record('allowed', name, { look, start, settings })
+      }
     }
     return JSON.stringify(before) !== JSON.stringify(this.#view)
   }
@@ -73,9 +77,7 @@ export class AccountAssistants {
       return
     }
     if (answer.settings) throw this.#noSettings(ask.name)
-    const may: AssistantMay = { look: true, start: answer.start, settings: false }
-    link.allow(id, tiersOf(may))
-    this.#record('allowed', ask.name, may)
+    link.allow(id, tiersOf({ look: true, start: answer.start }))
   }
 
   /** As for one on this computer: without Read it may do nothing, and anything else needs Read allowed first. */

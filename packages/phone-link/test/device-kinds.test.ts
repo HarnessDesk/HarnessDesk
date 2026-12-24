@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { b64u } from '@harnessdesk/crypto'
-import { AuthOk, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
+import { Session, b64u } from '@harnessdesk/crypto'
+import { AssistantAuthOk, AssistantEnrollOk, AuthOk, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
   DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
   type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type PhonePolicy,
@@ -391,7 +391,7 @@ describe('a browser or an assistant on the link', () => {
     // Allowed with no tick: the person's defaults are a phone's, so it only reads.
     assert.equal((await allowNext()).kind, 'assistant', 'the page is told the kind from the desk’s own record of the code')
     // Its kind and what it may do, and nothing else: no push key, no platform, no count of the desk's events.
-    assert.deepEqual(await sim.next(m => m.t === 'enroll.ok'), { t: 'enroll.ok', deviceId: sim.id, kind: 'assistant', tiers: ['read'] })
+    assert.deepEqual(AssistantEnrollOk.parse(await sim.next(m => m.t === 'enroll.ok')), { t: 'enroll.ok', deviceId: sim.id, kind: 'assistant', tiers: ['read'] })
     assert.equal((await sim.request('work/read', {})).ok, true)
     assert.equal((await sim.request('work/start', {})).error.code, 'tierNotGranted')
     // Never on its table, whatever tiers it is given.
@@ -408,7 +408,7 @@ describe('a browser or an assistant on the link', () => {
     const back = await PhoneSim.create(sim.key)
     await connect(back, sim.offer!.deskPub, 'account')
     await back.auth()
-    assert.deepEqual(await back.next(m => m.t === 'auth.ok'), { t: 'auth.ok', kind: 'assistant', tiers: ['read', 'run'] })
+    assert.deepEqual(AssistantAuthOk.parse(await back.next(m => m.t === 'auth.ok')), { t: 'auth.ok', kind: 'assistant', tiers: ['read', 'run'] })
     // Nor is it told by asking what it missed: a device that hears nothing has nothing to resume.
     await back.send({ t: 'resume', epoch: service.ring.epoch, after: 0 })
     await until(() => back.closed !== null, 'the connection ends')
@@ -590,6 +590,38 @@ describe('a browser or an assistant on the link', () => {
     during = () => service.setTiers(phoneToo.sim.id, ['run'])
     assert.equal((await phoneToo.sim.request('work/read', {})).error.code, 'tierNotGranted')
     phoneToo.sim.close()
+  })
+
+  test('an answer that waits behind another to be sent is held back too, and each is told in words of its own', async t => {
+    await start()
+    for (const [kind, called, change, code] of [
+      ['assistant', 'This device was not allowed to do that.', () => service.setTiers(service.devices()[0]!.id, ['run']), 'tierNotGranted'],
+      ['assistant', 'This device was removed.', () => service.registry.revoke(service.devices()[0]!.id, Date.now()), 'revoked'],
+      ['phone', 'This phone was not allowed to do that.', () => service.setTiers(service.devices()[0]!.id, ['run']), 'tierNotGranted'],
+    ] as const) {
+      const { sim } = await enroll(kind)
+      await allowNext(['read', 'run'])
+      await sim.next(m => m.t === 'enroll.ok')
+      // The first answer is being sealed when the person takes Read back; the second is made and waits its turn.
+      let asked = 0, sealing = () => {}, release = () => {}
+      const sealed = new Promise<void>(resolve => { sealing = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+      const both = new Promise<void>(resolve => { during = async () => { if (++asked === 2) resolve(); await both } })
+      const { seal } = Session.prototype
+      const first = sim.request('work/read', { n: 1 }), second = sim.request('work/read', { n: 2 })
+      const held = t.mock.method(Session.prototype, 'seal', async function (this: Session, ...args: Parameters<typeof seal>) {
+        if (asked === 2) { sealing(); await gate }
+        return seal.apply(this, args)
+      })
+      await sealed
+      await new Promise(resolve => setTimeout(resolve, 20))
+      await change()
+      release()
+      assert.equal((await first).ok, true, 'on its way already')
+      assert.deepEqual((await second).error, { code, message: called })
+      held.mock.restore()
+      sim.close()
+      await service.revoke(sim.id)
+    }
   })
 
   test('a device of a kind this build does not know is not let in, and is not told it is unpaired', async () => {

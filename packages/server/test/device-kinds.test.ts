@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, test } from 'node:test'
-import { CloseCode, decodePairingOffer } from '@harnessdesk/contract'
-import { DeviceRegistry, type Device } from '@harnessdesk/phone-link'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, test, type TestContext } from 'node:test'
+import { AssistantEnrollOk, CloseCode, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
+import { DeviceKindConflict, DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { assistantName, type AssistantsState, type HarnessDeskAccountStatus, type PhoneLinkState, type PhoneTier, type WireNotification } from '@harnessdesk/protocol'
@@ -156,6 +158,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     call: (method: string, params: unknown) => over.host!.call(method as never, params as never),
     addBroadcaster: (listener: (notification: WireNotification) => void) => over.host!.addBroadcaster(listener),
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached; return over.host!.attachPhoneLink(attached) },
+    assistantProjects: () => over.host!.assistantProjects(),
   } : {
     call: async (method: string, params: unknown) => {
       calls.push(method)
@@ -170,6 +173,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached },
+    assistantProjects: () => ({ offered: ['acme-app'], known: new Set(['acme-app']) }),
   }
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
@@ -194,15 +198,34 @@ const pairBrowser = (desk: PhoneLinkControl, name = 'Jane’s browser') => pairL
 /** An assistant's service pairs the same way, with the person's answer: Start work ticked or not. */
 const pairAssistant = (desk: PhoneLinkControl, tiers?: readonly PhoneTier[], name = 'Example Assistant') => pairLinked(desk, 'assistant', name, tiers)
 const pairLinked = async (desk: PhoneLinkControl, kind: 'browser' | 'assistant', name: string, tiers?: readonly PhoneTier[]) => {
+  const { sim, link, asked } = await asksToPair(desk, kind, name)
+  desk.allow(asked.id, tiers)
+  const ok = await sim.next(m => m.t === 'enroll.ok')
+  // What the desk says to each is what the contract says it says: an assistant's answer is its own, and shorter.
+  assert.ok((kind === 'assistant' ? AssistantEnrollOk : EnrollOk).safeParse(ok).success, JSON.stringify(ok))
+  return { sim, link, asked, ok }
+}
+/** One that has shown its code and waits for the person. */
+const asksToPair = async (desk: PhoneLinkControl, kind: 'browser' | 'assistant', name: string) => {
   const link = await desk.pairing(kind)
   const sim = await PhoneSim.fromCode(link.url)
   await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
   await sim.enroll(sim.offer!.enroll, name, kind)
   await until(() => desk.state().pending.length > 0, `the ${kind} to ask`)
-  const asked = desk.state().pending[0]!
-  desk.allow(asked.id, tiers)
-  const ok = await sim.next(m => m.t === 'enroll.ok')
-  return { sim, link, asked, ok }
+  return { sim, link, asked: desk.state().pending[0]! }
+}
+/** Holds the next device being written until the test lets it, and says when the write was asked for. */
+const heldWrite = (t: TestContext) => {
+  const { add } = DeviceRegistry.prototype
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const write = { begun: false, release }
+  t.mock.method(DeviceRegistry.prototype, 'add', async function (this: DeviceRegistry, device: Device) {
+    write.begun = true
+    await gate
+    await add.call(this, device)
+  })
+  return write
 }
 /**
  * The computer was away for a while (asleep, off the network) and its connection to the relay comes back. The link
@@ -427,6 +450,72 @@ test('an assistant is told of no Team the person wrapped, and of nothing when th
   assistant.sim.close()
 })
 
+test('a home folder still on the list of projects is never named to an assistant, whose work is not done there', async t => {
+  // A home folder of the test's own, whose name stands for a person's sign-in name.
+  const at = tempDir('hd-assistant-home-'), home = join(at, 'jane-doe'), before = process.env['HOME']
+  const app = join(home, 'acme-app'), notes = join(home, 'notes')
+  for (const folder of [app, notes]) await mkdir(folder, { recursive: true })
+  process.env['HOME'] = home
+  t.after(() => { if (before === undefined) delete process.env['HOME']; else process.env['HOME'] = before })
+  // The home folder is a repository of its own, as some people keep their settings: `notes` is one folder of it. It is
+  // on the list by a second way to it, as where home folders are links: by its own, no paired device is ever told of it.
+  const linked = join(at, 'volume', 'jane-doe')
+  await mkdir(join(at, 'volume'))
+  await symlink(home, linked)
+  const git = (cwd: string, ...args: string[]) => promisify(execFile)('git', ['-C', cwd, '-c', 'user.email=dev@example.com', '-c', 'user.name=Jane Doe', ...args])
+  await git(app, 'init', '-q')
+  await git(home, 'init', '-q')
+  // This build opens neither: a list an earlier one saved can hold both.
+  const state = new StateStore(join(tempDir('hd-assistant-home-state-'), 'state.json'))
+  const host = new Host({ logger: silent, state, builtinAgents: tempDir('hd-assistant-home-builtins-'), catalogRefreshMs: 0 })
+  await host.start()
+  t.after(() => host.dispose())
+  await assert.rejects(host.call('workspace/open', { path: home }), /home directory/)
+  await host.call('workspace/open', { path: app })
+  for (const [path, name] of [[linked, 'jane-doe'], [notes, 'notes']] as const) await state.touchWorkspace({ path, name, realPath: await realpath(path), lastOpenedAt: 1 })
+  const goals: Record<string, string> = {}
+  for (const [root, sentence] of [[linked, 'Sort the home folder'], [app, 'Fix the reconnect banner'], [notes, 'Tidy the notes']] as const) {
+    goals[String((await host.call('goal/create', { root, sentence })).goal.id)] = sentence
+  }
+  const desk = await online({ host })
+  const { sim } = await pairAssistant(desk, ['read', 'run']), phone = await pairPhone(desk)
+  const told = (await sim.request('workspace/read', {})).result as { projects: string[]; items: { id: string; project?: string }[] }
+  assert.deepEqual(told.projects, ['acme-app', 'notes'], 'what it may work in, and nothing it would only be refused')
+  // The row of a Team in `notes` goes by its repository, which is the home folder: so it too is told without a project.
+  assert.deepEqual(told.items.map(one => [goals[one.id], one.project]).sort(), [['Fix the reconnect banner', 'acme-app'], ['Sort the home folder', undefined], ['Tidy the notes', undefined]])
+  assert.ok(!JSON.stringify(told).includes('jane-doe'))
+  // Asked for by name all the same, it is no project of the assistant's.
+  assert.equal((await sim.request('workspace/team/flows', { project: 'jane-doe' })).result.code, 'projectGone')
+  assert.equal((await sim.request('workspace/team/flows', { project: 'acme-app' })).result.code, undefined)
+  // A phone is the person's own, and is told as before.
+  assert.deepEqual((await phone.request('workspace/read', {})).result.projects, ['acme-app', 'jane-doe', 'notes'])
+  sim.close(); phone.close()
+})
+
+test('an assistant is on the record as allowed once it is let in, and never when it was not', async t => {
+  const desk = await online()
+  const events: [string, string][] = []
+  const assistants = new Assistants({ path: join(tempDir('hd-account-record-'), 'assistants.json'), record: (event, name) => { events.push([event, name]) } })
+  t.after(() => assistants.dispose())
+  assistants.follow(desk)
+  desk.onChange(() => assistants.follow(desk))
+  // The person says yes, and the desk cannot let it in: its key was let in as another kind meanwhile.
+  const add = t.mock.method(DeviceRegistry.prototype, 'add', async () => { throw new DeviceKindConflict() })
+  const { sim, asked } = await asksToPair(desk, 'assistant', 'Example Assistant')
+  await until(async () => (await assistants.state()).asking.length === 1, 'the page to ask')
+  await assistants.answer(asked.id, { allow: true, start: false, settings: false })
+  await until(() => sim.closed !== null, 'it to be turned away')
+  await settled()
+  assert.deepEqual(events, [['asked', 'Example Assistant']])
+  add.mock.restore()
+  const second = await asksToPair(desk, 'assistant', 'Another assistant')
+  await until(async () => (await assistants.state()).asking.length === 1, 'the page to ask again')
+  await assistants.answer(second.asked.id, { allow: true, start: false, settings: false })
+  await second.sim.next(m => m.t === 'enroll.ok')
+  assert.deepEqual(events.slice(1), [['asked', 'Another assistant'], ['allowed', 'Another assistant']])
+  sim.close(); second.sim.close()
+})
+
 test('an assistant from the account is asked about, listed, changed and removed beside those on this computer', async t => {
   const desk = await online()
   const path = join(tempDir('hd-account-assistants-'), 'assistants.json')
@@ -552,6 +641,25 @@ test('only a phone’s row says whether a notification reaches it, and only a ph
   phone.close(); browser.sim.close(); assistant.sim.close()
 })
 
+test('a browser or an assistant that comes or goes is no news to a phone about its alerts, and another phone is', async () => {
+  const desk = await online()
+  const phone = await pairPhone(desk)
+  await settled()
+  const said = () => phone.inbox.filter(message => message.t === 'evt' && message.topic === 'alerts').length
+  const before = said()
+  for (const pair of [pairBrowser, pairAssistant]) {
+    const { sim } = await pair(desk)
+    await settled()
+    await desk.revoke(sim.id)
+    await settled()
+    sim.close()
+  }
+  assert.equal(said(), before)
+  const second = await pairPhone(desk, 'Another phone')
+  await until(() => said() > before, 'a phone to be news')
+  phone.close(); second.close()
+})
+
 test('the desk lets a browser go when the account ends its link or the desk signs out, and a phone stays', async () => {
   const desk = await online()
   const phone = await pairPhone(desk)
@@ -638,6 +746,113 @@ test('a browser the account’s list has never named is settled by a read asked 
   await backAfterAWhile(desk)
   await until(() => !desk.state().devices.some(device => device.id === sim.id), 'the browser to be dropped by the read')
   sim.close()
+})
+
+test('each browser and assistant is settled by a read asked after it paired, whatever was settled before it and whatever the clock says', async () => {
+  const desk = await online({ soon: true })
+  const kept = await pairAssistant(desk)
+  await settled()
+  assert.ok(desk.state().devices.some(device => device.id === kept.sim.id))
+  // The account goes out of reach, a second one pairs, and its link ends with nobody here told. The clock is set back.
+  account.failReads = true
+  const { sim } = await pairAssistant(desk, undefined, 'Another assistant')
+  account.ended.add(sim.id)
+  await settled()
+  const before = account.reads
+  away -= 60 * 60_000
+  account.failReads = false
+  account.emit({ phones: [{ deviceId: kept.sim.id, name: 'A linked device', lastSeenAt: null }] })
+  await until(() => !desk.state().devices.some(device => device.id === sim.id), 'the second to be let go')
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Example Assistant'])
+  await settled()
+  assert.equal(account.reads, before + 1, 'by one read')
+  kept.sim.close(); sim.close()
+})
+
+for (const [how, ends] of [
+  ['the desk signs out', () => { account.signedOut() }],
+  ['the account ends its link', (id: string) => { account.ended.add(id); relay.notifyRevoked(id) }],
+] as const) {
+  test(`an assistant is not left on the list when ${how} while it is being let in`, async t => {
+    const desk = await online({ soon: true })
+    const phone = await pairPhone(desk)
+    const write = heldWrite(t)
+    const { sim, asked } = await asksToPair(desk, 'assistant', 'Example Assistant')
+    desk.allow(asked.id, ['read', 'run'])
+    await until(() => write.begun, 'the device to be written')
+    ends(sim.id)
+    sim.close()
+    await settled()
+    write.release()
+    await until(() => desk.state().devices.length === 2, 'it to be written').catch(() => {})
+    await until(() => desk.state().devices.length === 1, 'it to be let go')
+    await settled()
+    assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s phone'])
+    assert.deepEqual((JSON.parse(await readFile(join(home, 'phone-link', 'phone-devices.json'), 'utf8')) as { others?: unknown[] }).others ?? [], [])
+    phone.close()
+  })
+}
+
+test('one whose connection dropped while it was let in is on the list, and signs in again', async t => {
+  const desk = await online()
+  const write = heldWrite(t)
+  const { sim, asked } = await asksToPair(desk, 'browser', 'Jane’s browser')
+  desk.allow(asked.id)
+  await until(() => write.begun, 'the device to be written')
+  let told = 0
+  desk.onChange(() => { if (desk.state().devices.length === 1) told++ })
+  sim.close()
+  await settled()
+  write.release()
+  await until(() => told > 0, 'the page to be told of it')
+  const back = await PhoneSim.create(sim.key)
+  await back.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(back)}` })
+  await back.auth()
+  assert.equal((await back.next(m => m.t === 'auth.ok')).kind, 'browser')
+  await settled()
+  assert.deepEqual(desk.state().devices.map(device => device.name), ['Jane’s browser'])
+  back.close()
+})
+
+const signedInAgain = () => account.emit({ status: 'signedIn', account: { name: 'Jane Doe', email: 'dev@example.com', pictureUrl: null }, desk: { name: 'Studio', reachable: true }, phones: [] })
+
+test('a sign-in that comes back while Mobile is on has a link it never named read again', async () => {
+  const desk = await online({ soon: true })
+  account.failReads = true
+  const { sim } = await pairAssistant(desk)
+  await settled()
+  // The desk could not open its sign-in for a while, and nothing is dropped. The link ends meanwhile, unheard.
+  account.signedOut({ held: true })
+  await settled()
+  assert.equal(desk.state().devices.length, 1)
+  account.ended.add(sim.id)
+  account.failReads = false
+  sim.close()
+  const before = account.reads
+  signedInAgain()
+  await until(() => desk.state().devices.length === 0, 'it to be let go')
+  await settled()
+  assert.equal(account.reads, before + 1)
+})
+
+test('one that could not be taken off the list is not asked about over and over, and goes at the next sign-in', async t => {
+  const desk = await online({ soon: true })
+  account.failReads = true
+  const { sim } = await pairAssistant(desk)
+  await settled()
+  account.ended.add(sim.id)
+  account.failReads = false
+  sim.close()
+  const revoke = t.mock.method(DeviceRegistry.prototype, 'revoke', async () => { throw new Error('The disk is full.') })
+  const before = account.reads
+  account.emit({ phones: [] })
+  await until(() => revoke.mock.callCount() > 0, 'the removal to be tried')
+  for (let n = 0; n < 4; n++) { away += 2 * 60_000; await settled() }
+  assert.deepEqual([account.reads - before, desk.state().devices.length], [1, 1])
+  revoke.mock.restore()
+  account.signedOut({ held: true })
+  signedInAgain()
+  await until(() => desk.state().devices.length === 0, 'it to be let go')
 })
 
 for (const [how, meanwhile] of [

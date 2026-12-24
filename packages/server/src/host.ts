@@ -275,6 +275,7 @@ import { McpStarts } from './mcp-starts.js'
 import { PhoneStarts } from './phone-starts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import type { AssistantProjects } from './assistant-device.js'
 import { AssistantStarts } from './assistant-starts.js'
 import { PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
@@ -18454,22 +18455,30 @@ export class Host {
     return value
   }
 
+  /** The projects an assistant connected through the account is told of, by name. */
+  assistantProjects(): AssistantProjects { return this.#phoneWorkView().assistantProjects() }
+
   /** Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. */
   #deviceMayRun(device: string): boolean {
     return this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run') &&
       (one.kind !== 'assistant' || one.tiers.includes('read'))) ?? false
   }
 
+  /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */
+  #pairingOf(device: string): number | null {
+    return this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt ?? null
+  }
+
   /**
    * Asked until the moment an account assistant's Flow becomes a Team, as one on this computer is (`clientStart`): it
-   * may still start work, and the project it named is still open.
+   * may still start work under the pairing it asked with, and the project it named is still open.
    */
-  #heldAccountStart(device: string, root: string): () => void {
+  #heldAccountStart(device: string, pairing: number | null, root: string): () => void {
     return () => {
       // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
       const open = this.#state.state.workspaces.find(one => one.path === root)
       holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, () => {
-        if (!this.#deviceMayRun(device)) {
+        if (!this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
           throw Object.assign(new Error('This assistant is no longer allowed to start work on this computer.'), { wireCode: 'assistantNotAllowed' })
         }
       })()
@@ -18489,11 +18498,12 @@ export class Host {
       source: (root, id) => this.#flows.catalogSource(root, id),
       // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
       preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
-      start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy,
-        via === 'assistant' ? this.#heldAccountStart(startedBy.client, request.root) : undefined),
+      start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy,
+        via === 'assistant' ? this.#heldAccountStart(startedBy.client, pairing, request.root) : undefined),
       runOfRequest: (device, key) => this.#flows.startedFromDevice(via, device, key),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),
+      pairing: device => this.#pairingOf(device),
       brand: runtime => {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
@@ -18518,6 +18528,14 @@ export class Host {
     const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     if (this.#phoneWork) return this.#phoneWork
     const assistantDoor = this.#flowDoorFor('assistant', this.#assistantStarts)
+    const projectRoots = () => {
+      const roots = deskPhoneProjectRoots(this.#state)
+      const opened = new Set(roots.map(root => worktreePathKey(root)))
+      return roots.filter(root => {
+        const repo = this.#sessionIndex.repo(root)?.repo
+        return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
+      })
+    }
     return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
@@ -18628,15 +18646,17 @@ export class Host {
         const selected = typeof preferred === 'string' ? this.#runtimes.get(preferred)?.info.id : undefined
         return selected && !ready.includes(selected) ? [...ready, selected] : ready
       },
-      projectRoots: () => {
-        const roots = deskPhoneProjectRoots(this.#state)
-        const opened = new Set(roots.map(root => worktreePathKey(root)))
-        return roots.filter(root => {
-          const repo = this.#sessionIndex.repo(root)?.repo
-          return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
+      projectRoots,
+      projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
+      // What `holdFlow` would let one start in, and no more. A folder whose repository is the whole home folder goes by
+      // its own name: the home folder's is the person's.
+      assistantProjects: () => {
+        const home = canonicalPath(homedir()), may = new Set([...this.#assistantProjects().values()].map(one => one.path))
+        return projectRoots().filter(root => may.has(root)).map(root => {
+          const repo = this.#sessionIndex.repo(root)?.repo?.root
+          return { root, name: folderName(repo && !samePath(canonicalPath(repo), home) ? repo : root) ?? '' }
         })
       },
-      projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       canInterrupt: runtime => this.#runtimes.get(runtime)?.info.capabilities.interrupt === true,
       models: async runtime => {

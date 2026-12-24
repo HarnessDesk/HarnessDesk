@@ -285,8 +285,10 @@ export class PhoneEndpoint {
       if (!this.closed) await this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
       return
     }
-    if (this.closed) return
+    // Paired from here on, also when its connection went while it was written: it can sign in again, and whoever keeps
+    // the devices' account links has to hear of it now.
     this.deps.onPaired?.(device)
+    if (this.closed) return
     this.#device = device
     this.#signedIn()
     await this.#send({ t: 'enroll.ok', deviceId, ...(this.#hears(device) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(device) })
@@ -342,30 +344,31 @@ export class PhoneEndpoint {
   }
 
   async #request(id: string, method: string, params: unknown): Promise<void> {
-    const refuse = (code: string, text: string) => this.#send({ t: 'res', id, ok: false, error: { code, message: text } })
+    const refusal = (code: string, text: string) => ({ t: 'res', id, ok: false, error: { code, message: text } })
+    const refuse = (code: string, text: string) => this.#send(refusal(code, text))
+    const called = kindOf(this.#device!) === 'phone' ? 'This phone' : 'This device'
     const device = this.deps.registry.get(this.#device!.id)
     // A removal that landed while the request waited wins.
-    if (!device) return void refuse('revoked', 'This phone was removed.')
+    if (!device) return void refuse('revoked', `${called} was removed.`)
     // Chosen per call from the device as the registry holds it now, and before anything of the request is read.
     const surface = this.#surface(device)
     const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
     if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
-    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', kindOf(device) === 'phone' ? 'This phone was not allowed to do that.' : 'This device was not allowed to do that.')
-    // The person may remove the device, or take back what it may read, while the call runs: its answer goes to neither.
-    // What a call did rather than read is done by then, and is said to a device that may still do anything here.
-    const withheld = (): Promise<void> | null => {
+    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
+    // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
+    // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
+    // said to a device that may still do anything here.
+    const withheld = () => {
       const now = this.deps.registry.get(device.id)
-      if (!now) return refuse('revoked', 'This phone was removed.')
-      return (tier === 'read' ? now.tiers.includes('read') : now.tiers.length > 0) ? null : refuse('tierNotGranted', kindOf(now) === 'phone' ? 'This phone was not allowed to do that.' : 'This device was not allowed to do that.')
+      if (!now) return refusal('revoked', `${called} was removed.`)
+      return (tier === 'read' ? now.tiers.includes('read') : now.tiers.length > 0) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
     }
     try {
       const result = await this.deps.call(method, params, device)
-      await (withheld() ?? this.#send({ t: 'res', id, ok: true, result: result ?? null }))
+      await this.#send({ t: 'res', id, ok: true, result: result ?? null }, withheld)
     } catch (error) {
-      const kept = withheld()
-      if (kept) return kept
       const code = error instanceof PhoneCallError ? error.code : typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'methodFailed'
-      await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } })
+      await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } }, withheld)
     }
   }
 
@@ -397,7 +400,8 @@ export class PhoneEndpoint {
     void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data })
   }
 
-  async #send(message: unknown): Promise<void> {
+  /** `instead`: asked as the message's turn comes, right before it is sealed; what it answers is sent in its place. */
+  async #send(message: unknown, instead?: () => unknown): Promise<void> {
     const session = this.#session
     if (this.closed || !session) return
     try {
@@ -405,7 +409,8 @@ export class PhoneEndpoint {
       if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       const send = this.#outbound.then(async () => {
         if (this.closed) return
-        const frame = await session.seal(plain)
+        const other = instead?.() ?? null
+        const frame = await session.seal(other === null ? plain : utf8(JSON.stringify(other)))
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))
       this.#outbound = send

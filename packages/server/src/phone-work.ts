@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {
   actionSentenceText, parsePendingConsentAnswer, parsePendingConsentRead, PLUGIN_ACTION_LIMITS,
   type FlowJson, type LeadInboxItem, type PendingConsentAnswer, type PendingConsentView,
@@ -18,6 +18,7 @@ import { fallbackValue } from './option-fallback.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
+import type { AssistantProjects } from './assistant-device.js'
 import type { StateStore } from './state.js'
 import type { PhoneCallerDevice, PhoneFlowDoor } from './phone-flow-door.js'
 import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from './phone-team-run.js'
@@ -189,6 +190,8 @@ export interface PhoneWorkPorts {
   /** Admitted project roots, with no caller-supplied path and no per-chat folder the host made for a no-folder chat. */
   readonly projectRoots: () => readonly string[]
   readonly projectName?: (root: string) => string | null
+  /** The projects an assistant connected through the account may work in, and what each is called to it. */
+  readonly assistantProjects?: () => readonly { readonly root: string; readonly name: string }[]
   readonly canDelete?: (runtime: RuntimeId) => boolean
   readonly canInterrupt: (runtime: RuntimeId) => boolean
   readonly models: (runtime: RuntimeId) => Promise<readonly ModelInfo[]>
@@ -952,10 +955,23 @@ export class PhoneWork {
     return null
   }
 
-  #projectNames(): Map<string, string[]> {
+  /** The names an account assistant is told the projects by (`AssistantProjects`): none of a folder it may not work in. */
+  assistantProjects(): AssistantProjects {
+    const names = this.#projectNames(true)
+    // A Team's row goes by its folder's own name, which is not the project's where that is one folder of a repository.
+    const folders = (this.#ports.assistantProjects?.() ?? []).map(one => scrub(folderName(one.root) ?? '', 120)).filter(Boolean)
+    return { offered: [...names].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50), known: new Set([...names.keys(), ...folders]) }
+  }
+
+  /** What tells an assistant two projects of one name apart is made with: this desk's while it runs, and told to nobody. */
+  readonly #suffixes = randomBytes(32)
+
+  #projectNames(assistant = false): Map<string, string[]> {
     const names = new Map<string, string[]>()
-    for (const root of new Set(this.#ports.projectRoots())) {
-      const name = scrub(this.#ports.projectName?.(root) ?? folderName(root) ?? '', 60)
+    const open = assistant ? this.#ports.assistantProjects?.() ?? []
+      : [...new Set(this.#ports.projectRoots())].map(root => ({ root, name: this.#ports.projectName?.(root) ?? folderName(root) ?? '' }))
+    for (const { root, name: called } of open) {
+      const name = scrub(called, 60)
       if (!name) continue
       const roots = names.get(name) ?? []
       roots.push(root)
@@ -965,7 +981,8 @@ export class PhoneWork {
     for (const [name, roots] of [...names]) {
       if (roots.length < 2 || name.includes('…')) continue
       for (const root of roots) {
-        const suffix = createHash('sha256').update(root).digest('hex').slice(0, 8)
+        // An assistant's answers are read on the way, so its suffix cannot be checked against a guess of the folder.
+        const suffix = (assistant ? createHmac('sha256', this.#suffixes) : createHash('sha256')).update(root).digest('hex').slice(0, 8)
         const key = `${name} · ${suffix}`
         names.set(key, [...(names.get(key) ?? []), root])
       }
@@ -982,10 +999,10 @@ export class PhoneWork {
     return guarded(async () => ({ id: await this.#ports.startTeam!(roots[0]!, params.goal.trim()) }))
   }
 
-  /** The one admitted root a project name stands for now, or null when none or several do. */
-  #projectRoot(project: string): string | null {
+  /** The one admitted root a project name stands for now to this device, or null when none or several do. */
+  #projectRoot(project: string, device: string): string | null {
     try {
-      const roots = this.#projectNames().get(project)
+      const roots = this.#projectNames(!!this.#ports.flowDoorOf?.(device)).get(project)
       return roots?.length === 1 ? roots[0]! : null
     } catch { return null }
   }
@@ -1006,7 +1023,7 @@ export class PhoneWork {
   static readonly #PROJECT_GONE = { problem: 'That project is not open on the computer now, or more than one has its name.', code: 'projectGone' as const }
 
   async teamFlows(params: HostParams<'workspace/team/flows'>): Promise<HostResult<'workspace/team/flows'>> {
-    const device = params.phone ?? '', door = this.#door(device), root = this.#projectRoot(params.project)
+    const device = params.phone ?? '', door = this.#door(device), root = this.#projectRoot(params.project, device)
     // The switch is said first: an off desk says so whatever project the phone named.
     return guarded(async () => {
       if (!await door.enabled(device)) return door.flows('', device)
@@ -1016,7 +1033,7 @@ export class PhoneWork {
   }
 
   async teamPreview(params: HostParams<'workspace/team/preview'>): Promise<HostResult<'workspace/team/preview'>> {
-    const device = this.#caller(params), door = this.#door(device.id), root = this.#projectRoot(params.project)
+    const device = this.#caller(params), door = this.#door(device.id), root = this.#projectRoot(params.project, device.id)
     // A failure of the desk's own (a file it could not read or write) is said without its paths, as every other is.
     return guarded(async () => {
       if (root === null && await door.enabled(device.id)) return { key: params.key, ...PhoneWork.#PROJECT_GONE }
@@ -1027,7 +1044,7 @@ export class PhoneWork {
   async #flowStart(params: HostParams<'workspace/team/start'>): Promise<HostResult<'workspace/team/start'>> {
     const device = this.#caller(params), door = this.#door(device.id)
     if (params.key === undefined) return refuse('A saved Flow starts from a preview: send the key it was previewed with.')
-    const root = this.#projectRoot(params.project)
+    const root = this.#projectRoot(params.project, device.id)
     // A key already answered is answered again whatever became of the project since.
     const key = params.key
     return guarded(() => door.start(device, root, params.project, { flow: params.flow, goal: params.goal, key }))

@@ -425,7 +425,10 @@ export class PhoneLinkService {
       ...this.#platform(),
       confirm: enrollment => this.#ask(enrollment, endpoint),
       onCodeUsed: () => this.#changed('codes'),
-      onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },
+      onPaired: () => {
+        if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') }
+        this.#changed('devices')
+      },
       onRefused: ({ reason, name }) => this.recordRefusal(reason, name),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
       onAuthenticated: device => {

@@ -47,6 +47,15 @@ export const EnrollOk = z.object({
   ...Position,
 })
 /**
+ * The same two for a device that hears nothing: an assistant connected through the account, held by a service that has
+ * to read what it passes on. It is told its kind and what it may do, and its own id as it pairs. Not a phone's key for
+ * notifications, not what the desk runs on, and not where its events stand. The kind is always said, and a message
+ * with anything more is not one of these.
+ */
+const HeldAssistant = { kind: z.literal('assistant'), tiers: z.array(DeviceTier).max(4) }
+export const AssistantAuthOk = z.object({ t: z.literal('auth.ok'), ...HeldAssistant }).strict()
+export const AssistantEnrollOk = z.object({ t: z.literal('enroll.ok'), deviceId: DeviceId, ...HeldAssistant }).strict()
+/**
  * Why a sign-in was refused, for a phone to word: it is not on this desk's list, it was removed, or its pairing code is
  * not accepted (expired, used or replaced: the desk does not say which). Left out for every other refusal.
  */
@@ -66,6 +75,8 @@ export const ResumeOk = z.object({ t: z.literal('resume.ok'), epoch: z.string(),
 export const ResumeReset = z.object({ t: z.literal('resume.reset'), epoch: z.string() })
 
 export const DeskToPhone = z.union([AuthOk, EnrollOk, ErrorMessage, Response, Event, ResumeOk, ResumeReset])
+export const DeskToAssistant = z.union([AssistantAuthOk, AssistantEnrollOk, ErrorMessage, Response])
+export type DeskToAssistant = z.infer<typeof DeskToAssistant>
 export const PhoneToDesk = z.union([FirstPhoneMessage, Request, Resume])
 export type DeskToPhone = z.infer<typeof DeskToPhone>
 export type PhoneToDesk = z.infer<typeof PhoneToDesk>

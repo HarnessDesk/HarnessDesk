@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 
 import {
   brandKeyField, DEFAULT_FLOW_BUDGET, wireCodeOf,
@@ -29,7 +29,8 @@ import { PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type Phone
  *
  * An assistant connected through the account starts a Flow by the same rules, through a door of its own (`via`): its
  * own stamp, its own permission and the assistants' one count (`AssistantStarts`). It is sent less of what the door
- * answers (`assistant-device.ts`), which is not decided here.
+ * answers (`assistant-device.ts`), which is not decided here. What is: the word it knows a saved Flow by, since a
+ * Flow's id is its file's name and that name is not one of the words an assistant is told.
  */
 
 /** What a door starts by: whether this device may, how many starts are left, and what became of each request it sent. */
@@ -56,7 +57,7 @@ export interface PhoneFlowDoorPorts {
   /** `flow/preview`, for attended work with no seat choices: spends nothing. */
   readonly preview: (root: string, source: string, vars: Readonly<Record<string, string>>) => Promise<FlowPreview>
   /** `flow/start-goal` with the token the preview minted, stamped with the phone's origin by the host. */
-  readonly start: (request: { readonly root: string; readonly source: string; readonly token: string; readonly sentence: string; readonly vars: Readonly<Record<string, string>> }, startedBy: FlowStartedBy) => Promise<FlowExecution>
+  readonly start: (request: { readonly root: string; readonly source: string; readonly token: string; readonly sentence: string; readonly vars: Readonly<Record<string, string>> }, startedBy: FlowStartedBy, pairing: number | null) => Promise<FlowExecution>
   /**
    * The Run a phone's key started, found by the stamp the host wrote on it; null when there is none. `goal` is empty
    * for a Run journaled before its Team was made, and `running` says whether the desk may still make it.
@@ -64,6 +65,8 @@ export interface PhoneFlowDoorPorts {
   readonly runOfRequest: (device: string, key: string) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
   /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
   readonly paired: (device: string) => boolean
+  /** Which pairing a start came under, taken as it comes in: a device removed and paired again is another one. */
+  readonly pairing?: (device: string) => number | null
   /** The agent's mark, a brand key; null when it has none. */
   readonly brand?: (runtime: string) => string | null
 }
@@ -72,7 +75,9 @@ export interface PhoneFlowDoorPorts {
 interface HeldPreview {
   readonly root: string
   readonly project: string
+  /** The Flow as the device named it, and as the catalogue does. */
   readonly flow: string
+  readonly saved: string
   readonly goal: string
   readonly source: string
   readonly digest: string
@@ -179,6 +184,18 @@ export class PhoneFlowDoor {
   /** Whether the person lets this device start work: the one switch of all phones, or an assistant's own permission. */
   enabled(device = ''): Promise<boolean> { return this.#ports.starts.enabled(device) }
 
+  /** What an assistant's words for the saved Flows are made with. This desk's while it runs, and told to nobody. */
+  readonly #words = randomBytes(32)
+
+  /**
+   * What a device is told a saved Flow is, and names it by: its id for a phone, and for an assistant a word made from
+   * it, the same until the desk restarts. The word says nothing of the file and cannot be checked against a guess of
+   * its name or its folder; the list holds the Flow's own name beside it.
+   */
+  #told(root: string, id: string): string {
+    return this.#ports.via === 'assistant' ? createHmac('sha256', this.#words).update(`${root}\u0000${id}`).digest('hex').slice(0, 24) : id
+  }
+
   #slot(device: string, key: string): string { return `${device}\u0000${key}` }
 
   #heldPreview(device: string, key: string): HeldPreview | null {
@@ -201,7 +218,7 @@ export class PhoneFlowDoor {
       try { source = await this.#ports.source(root, entry.id) } catch { continue }
       const summary = scrub(entry.summary ?? '', 160)
       flows.push({
-        id: entry.id, revision: phoneFlowRevision(source), name: scrub(entry.name, 80) || entry.id,
+        id: this.#told(root, entry.id), revision: phoneFlowRevision(source), name: scrub(entry.name, 80) || this.#told(root, entry.id),
         ...(summary ? { summary } : {}),
         seats: can.policy.roles.flatMap(role => { const seat = roleSeat(can.policy, role.id); return seat ? [seat] : [] }),
         checks: checksOf(can.policy).map(check => check.name),
@@ -211,15 +228,15 @@ export class PhoneFlowDoor {
     return { flows }
   }
 
-  /** The catalogue's entry for an id and its saved text, or the refusal that says why there is none to start. */
-  async #saved(root: string, id: string): Promise<{ readonly entry: FlowEntry; readonly policy: FlowPolicy; readonly source: string } | PhoneStartRefused> {
+  /** The catalogue's entry a device named and its saved text, or the refusal that says why there is none to start. */
+  async #saved(root: string, flow: string): Promise<{ readonly entry: FlowEntry; readonly policy: FlowPolicy; readonly source: string } | PhoneStartRefused> {
     let entries: readonly FlowEntry[]
     try { entries = await this.#ports.catalog(root) } catch (error) { return refused('failed', error instanceof Error ? error.message : '') }
-    const entry = entries.find(one => one.id === id)
+    const entry = entries.find(one => this.#told(root, one.id) === flow)
     if (!entry) return refused('flowGone', 'That Flow is no longer saved in this project.')
     const can = startable(entry)
     if (!('policy' in can)) return refused('notStartable', can.why)
-    try { return { entry, policy: can.policy, source: await this.#ports.source(root, id) } }
+    try { return { entry, policy: can.policy, source: await this.#ports.source(root, entry.id) } }
     catch { return refused('flowGone', 'That Flow is no longer saved in this project.') }
   }
 
@@ -256,7 +273,7 @@ export class PhoneFlowDoor {
     const now = this.#ports.now(), expiresAt = now + PREVIEW_TTL_MS
     const slot = this.#slot(device.id, key)
     this.#previews.delete(slot)
-    this.#previews.set(slot, { root, project, flow: params.flow, goal, source: saved.source, digest: digestOf(saved.source), vars, token: preview.token, expiresAt })
+    this.#previews.set(slot, { root, project, flow: params.flow, saved: saved.entry.id, goal, source: saved.source, digest: digestOf(saved.source), vars, token: preview.token, expiresAt })
     for (const [held, one] of this.#previews) if (one.expiresAt <= now) this.#previews.delete(held)
     while (this.#previews.size > PREVIEWS_HELD) this.#previews.delete(this.#previews.keys().next().value!)
     const machine = scrub(this.#ports.deskName(), 60) || 'this computer'
@@ -297,7 +314,7 @@ export class PhoneFlowDoor {
    * across a restart too, gets the first answer and starts nothing.
    */
   async start(device: PhoneCallerDevice, root: string | null, project: string, params: { readonly flow: string; readonly goal: string; readonly key: string }): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
-    const slot = this.#slot(device.id, params.key)
+    const slot = this.#slot(device.id, params.key), pairing = this.#ports.pairing?.(device.id) ?? null
     const under = this.#starting.get(slot)
     if (under) return under
     const used = await this.#recordOf(device.id, params.key)
@@ -311,18 +328,18 @@ export class PhoneFlowDoor {
     if (!held || held.root !== root || held.project !== project || held.flow !== params.flow || held.goal !== params.goal.trim()) return { id: '', ...refused('previewGone', PREVIEW_GONE) }
     // The saved text is read again now: an edit since the preview refuses, and nothing is counted.
     let saved: string
-    try { saved = await this.#ports.source(root, held.flow) } catch { this.#previews.delete(slot); return { id: '', ...refused('flowGone', 'That Flow is no longer saved in this project.') } }
+    try { saved = await this.#ports.source(root, held.saved) } catch { this.#previews.delete(slot); return { id: '', ...refused('flowGone', 'That Flow is no longer saved in this project.') } }
     if (digestOf(saved) !== held.digest) { this.#previews.delete(slot); return { id: '', ...refused('flowChanged', CHANGED) } }
     // Another call with this key may have arrived while the file was read.
     const racing = this.#starting.get(slot)
     if (racing) return racing
-    const work = this.#admitted(device, slot, held, params.key)
+    const work = this.#admitted(device, slot, held, params.key, pairing)
     this.#starting.set(slot, work)
     try { return await work } finally { this.#starting.delete(slot) }
   }
 
-  async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
-    const claim = await this.#ports.starts.claim(device.id, key, held.flow)
+  async #admitted(device: PhoneCallerDevice, slot: string, held: HeldPreview, key: string, pairing: number | null): Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>> {
+    const claim = await this.#ports.starts.claim(device.id, key, held.saved)
     if (claim.state === 'used') return this.#answerOf(await this.#resolved(device.id, claim.record))
     if (claim.state === 'refused') return { id: '', ...refused(claim.code, claim.problem) }
     this.#previews.delete(slot)
@@ -337,7 +354,7 @@ export class PhoneFlowDoor {
     try {
       const execution = await this.#ports.start(
         { root: held.root, source: held.source, token: held.token, sentence: held.goal, vars: held.vars },
-        { via: this.#ports.via ?? 'phone', client: device.id, ...(name ? { name } : {}), request: key })
+        { via: this.#ports.via ?? 'phone', client: device.id, ...(name ? { name } : {}), request: key }, pairing)
       const answer = { id: execution.goal, run: execution.id }
       // A record that cannot be written leaves the key as starting: the stamp on the Run answers for it after a restart.
       await this.#ports.starts.settle(device.id, key, answer).catch(() => {})
