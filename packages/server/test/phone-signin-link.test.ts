@@ -382,6 +382,24 @@ test('an account signed in without saying so ends a phone’s open sign-in, and 
   phone.close()
 })
 
+test('a pasted code is looked at once more where it is handed over', { timeout: 60_000 }, async t => {
+  const { home, runtime, signingIn, rowOf } = await rig(t)
+  const { phone, ended } = await signingIn()
+  const { id } = (await rowOf(phone)).attempt!
+  const submit = runtime.submitLoginCode.bind(runtime)
+  // The last moment before the adapter has it: everything the host waits for is over.
+  runtime.submitLoginCode = async (...given: Parameters<typeof submit>) => {
+    await writeFile(join(home, 'signed-in'), 'another')
+    runtime.emit({ type: 'account/changed', runtime: runtimeId('rig-agent') })
+    return submit(...given)
+  }
+  assert.equal((await phone.request('phone/signin/code', { id, code: CODE })).result.code, 'codeNotTaken')
+  await until(() => ended.length === 1)
+  assert.equal((await rowOf(phone)).attempt!.step, 'done')
+  assert.equal(await readFile(join(home, 'signed-in'), 'utf8'), 'another', 'the code did not reach the command, which would have written here')
+  phone.close()
+})
+
 test('the computer keeps neither the page nor the agent’s answer once a phone’s sign-in is over', { timeout: 60_000 }, async t => {
   const { runtime, signingIn, rowOf } = await rig(t)
   const login = runtime.login.bind(runtime)

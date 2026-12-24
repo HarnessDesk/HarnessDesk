@@ -2894,8 +2894,9 @@ export class AcpRuntime implements AgentRuntime {
    * takes no input once sent, so only a flow the account commands started can
    * take one — and only when its login spec declared the prompt.
    */
-  async submitLoginCode(loginId: string, code: string): Promise<void> {
+  async submitLoginCode(loginId: string, code: string, beforeSubmit?: () => void): Promise<void> {
     if (this.#acpLogins.has(loginId) || !this.#account) throw new Error('This sign-in does not take a pasted code.')
+    beforeSubmit?.()
     await this.#account.submitCode(loginId, code)
   }
 

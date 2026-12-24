@@ -542,7 +542,8 @@ export class FakeRuntime implements AgentRuntime {
     })
   }
 
-  async submitLoginCode(loginId: string, code: string): Promise<void> {
+  async submitLoginCode(loginId: string, code: string, beforeSubmit?: () => void): Promise<void> {
+    beforeSubmit?.()
     if (this.refusePaste) throw new Error(this.refusePaste)
     this.pasted.push([loginId, code])
   }

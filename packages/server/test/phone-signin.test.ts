@@ -335,6 +335,38 @@ test('a sign-in an agent started without asking whether it still may is stopped'
   s.asks = false
   assert.equal(attemptOf(await start()).step, 'failed')
   assert.deepEqual([s.logins, s.cancelled], [['device'], ['login-1']])
+
+  // Also when the phone may no longer ask by the time that agent answers.
+  const gone = rig()
+  gone.s.asks = false
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  gone.s.login = async () => { await held; return { type: 'deviceCode', loginId: 'login-1', url: PAGE, code: 'ABCD-1234' } }
+  const asked = gone.start()
+  await until(() => gone.s.logins.length === 1)
+  gone.devices(() => gone.tiers.set('jane', ['read']))
+  release()
+  await assert.rejects(asked)
+  await until(() => gone.s.cancelled.length === 1)
+})
+
+test('asking an agent again comes to an end, whenever its account moves', async () => {
+  // So many turns after each answer: while it is read, before anything is done with it, or right after.
+  for (let late = 0; late < 10; late++) {
+    const { s, service, start, row } = rig()
+    await start()
+    let reads = 0
+    s.account = () => {
+      let turn = 0
+      const later = () => { if (turn++ === late) service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA }); else queueMicrotask(later) }
+      if (++reads < 100) queueMicrotask(later)
+      return Promise.resolve(s.status)
+    }
+    service.observe(ALPHA, { type: 'account/changed', runtime: ALPHA })
+    await until(() => reads >= 100 || s.cancelled.length === 1)
+    assert.ok(reads <= 30, `${reads} reads, ${late} turns late`)
+    assert.equal((await row()).attempt!.step, 'failed')
+  }
 })
 
 test('the computer’s own sign-in keeps its words while a phone’s is only being prepared', async () => {

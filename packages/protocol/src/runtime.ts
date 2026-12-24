@@ -1425,8 +1425,10 @@ export interface AgentRuntime {
    * delivered, not once it is accepted: that is the flow's
    * `account/loginCompleted`. The code is a secret — an implementation never
    * logs, keeps or repeats it, and no error it throws contains it.
+   * `beforeSubmit` is `login`'s `beforeStart` for the code: called once, right
+   * before the flow is given it, and when it throws the flow is not.
    */
-  submitLoginCode?(loginId: string, code: string): Promise<void>
+  submitLoginCode?(loginId: string, code: string, beforeSubmit?: () => void): Promise<void>
   logout?(): Promise<void>
   /**
    * The account's quota windows. `refresh` is the desk asking for a current reading because the one it holds is out of

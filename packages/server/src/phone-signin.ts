@@ -39,6 +39,8 @@ const CHECK_DEADLINE_MS = 20_000
  * so the next read is its own; and an answer from before the account moved is no answer.
  */
 const CHECK_READS = 3
+/** How often an agent is asked again during one sign-in because its account moved. One that never rests cannot say. */
+const ASKED_AGAIN_LIMIT = 10
 const CODE_SHOWN_LIMIT = 64
 const FLOWS_KEPT = 64
 const URL_LIMIT = 8_192
@@ -115,6 +117,8 @@ interface Attempt {
   moved: boolean
   /** While the agent is asked again because of that. No code goes in meanwhile. */
   asking: Promise<void> | null
+  /** How often it was asked again. */
+  askedAgain: number
   timer: ReturnType<typeof setTimeout> | null
   /** Why it was refused before it began; `start` answers with this instead of an attempt. */
   refused?: Refused
@@ -390,11 +394,12 @@ export class PhoneSignIns {
   #askAgain(attempt: Attempt): Promise<void> {
     if (attempt.asking) return attempt.asking
     const ask = async (): Promise<void> => {
-      const status = await within(this.#check(attempt), CHECK_DEADLINE_MS).catch(() => null)
+      const status = await (attempt.askedAgain++ < ASKED_AGAIN_LIMIT ? within(this.#check(attempt), CHECK_DEADLINE_MS).catch(() => null) : null)
       attempt.asking = null
       if (!this.#stillOpen(attempt)) return
       if (!status || status.unchecked) return this.#end(attempt, 'failed', this.#unsaid(attempt.runtime), true)
       if (status.accounts.length > 0) return this.#end(attempt, 'done', undefined, true)
+      // It moved again between that answer and here.
       if (attempt.moved) return this.#askAgain(attempt)
     }
     return attempt.asking = ask()
@@ -422,8 +427,10 @@ export class PhoneSignIns {
         this.ports.log('phone sign-in started', { id: attempt.id, device: attempt.phone, runtime: attempt.runtime, way: attempt.way })
       })
       if (told) return flow
-      // Its adapter did not ask, so nothing stood between this flow and a right that had ended.
+      // Its adapter did not ask, so nothing stood between this flow and a right that had ended. Stopped here, because an
+      // attempt that is over by now is not ended a second time.
       attempt.stop = flow.stop
+      await this.#stop(attempt)
       throw new Error('This agent cannot be signed in from a phone.')
     } catch (error) {
       if (moved) return null
@@ -439,7 +446,7 @@ export class PhoneSignIns {
     const settled = new Promise<void>(resolve => { settle = resolve })
     const attempt: Attempt = {
       id: randomBytes(16).toString('hex'), runtime, phone, way, expiresAt: this.#now() + waitMs, step: 'starting', loginId: null, stop: null,
-      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, timer: null, settled, settle,
+      takesCode: false, codeRefused: false, endedAt: null, early: new Map(), moved: false, asking: null, askedAgain: 0, timer: null, settled, settle,
     }
     attempt.timer = setTimeout(() => void this.#end(attempt, 'failed', 'This sign-in ran out of time.', true), waitMs)
     attempt.timer.unref?.()

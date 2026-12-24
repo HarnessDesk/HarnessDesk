@@ -18285,11 +18285,11 @@ export class Host {
       },
       submitCode: async (runtime, loginId, code, check) => {
         const target = this.#runtime({ runtime })
-        // Nothing waits after this: with the agent up, the code is with its sign-in in this same turn.
+        if (!target.submitLoginCode) throw new Error('This sign-in does not take a pasted code.')
+        // Here for an adapter that does not look itself, and again where one hands the code over.
         await this.#ensureStarted(target)
         check()
-        if (!target.submitLoginCode) throw new Error('This sign-in does not take a pasted code.')
-        await target.submitLoginCode(loginId, code)
+        await target.submitLoginCode(loginId, code, check)
       },
       log: (message, fields) => this.#logger.info(message, fields),
     })
