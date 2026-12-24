@@ -63,7 +63,7 @@ export const MessageActions = ({ text, at }: { text: string; at?: number | null 
         aria-label="Mark this response as good"
         title="Good response"
       >
-        <ThumbsUpIcon size={13} />
+        <ThumbsUpIcon />
       </Button>
       <Button
         variant="quiet" size="icon-xs"
@@ -72,7 +72,7 @@ export const MessageActions = ({ text, at }: { text: string; at?: number | null 
         aria-label="Mark this response as poor"
         title="Poor response"
       >
-        <ThumbsDownIcon size={13} />
+        <ThumbsDownIcon />
       </Button>
       <Button
         variant="quiet" size="icon-xs"
@@ -81,7 +81,7 @@ export const MessageActions = ({ text, at }: { text: string; at?: number | null 
         aria-label="Ask the runtime to try again"
         title={refusal ?? 'Try again'}
       >
-        <RetryIcon size={13} />
+        <RetryIcon />
       </Button>
       {/* What the row just did, or when the answer came: one quiet word at
           the body's small step, beside the buttons that did it. */}

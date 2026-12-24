@@ -19,7 +19,7 @@ export const shapeFixture = (scene: ShapeScene, count = 3): RunTimelineInput => 
   const groups = scene === 'comparison' ? [[1, 2], [3, 4], [5], [6]] : scene === 'alignment' ? [[1], [2]]
     : scene === 'investigation' ? [[1], [2]] : [[1], Array.from({ length: count }, (_, i) => i + 2)]
   const rounds = groups.map((cards, i) => ({ n: i + 1, role: roles[i]!.id, cards, seats: cards.filter(() => roles[i]!.kind === 'agent').map(id => `seat-${id}`),
-    evidence: [], state: (i === groups.length - 1 ? 'running' : 'closed') as 'running' | 'closed', cause: `cause-${i}`, blind: (scene === 'independent-review' || scene === 'shapes') && i === 1 && cards.length > 1 }))
+    evidence: [], state: (i === groups.length - 1 ? 'running' : 'closed') as 'running' | 'closed', cause: i ? `after:${i}:rule-${i - 1}` : 'seed', blind: (scene === 'independent-review' || scene === 'shapes') && i === 1 && cards.length > 1 }))
   const execution: FlowExecution = { version: 2, id: `run-${scene}`, goal: 'shape-team', state: 'running', reason: null, legacyRun: null,
     startedAt: start, revision: 'f'.repeat(40), brief: 'Improve the session store and keep the evidence with each step.', rounds,
     operations: rounds.flatMap(round => round.cards.map(card => ({ key: `seat-${card}`, kind: roles.find(role => role.id === round.role)?.kind === 'check' ? 'check' as const : 'seat' as const,

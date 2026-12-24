@@ -9,6 +9,7 @@ import type { AgentEntry, GoalId, GoalView, WorkspaceFolderBinding } from '@harn
 
 import { agentName, ceilingWords, projectName } from '../lib/agents'
 import { shortPath } from '../lib/paths'
+import { folderName } from '../lib/projects'
 import { retryWords } from '../lib/retry-words'
 import { projectActionFolder } from '../lib/chats'
 import { absentFolder, folderWayBack, takeFolderWayBack } from '../lib/folder-whereabouts'
@@ -48,7 +49,7 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   const store = useStore()
   const snapshot = useSnapshot()
   const listed = snapshot.workspaces.find((one) => one.path === root) ?? null
-  const name = listed ? (projectName(listed) ?? listed.name) : (root.split('/').filter(Boolean).at(-1) ?? root)
+  const name = listed ? (projectName(listed) ?? listed.name) : folderName(root)
 
   const bound = projectActionFolder(snapshot, root)
   const path = bound?.path, identity = bound?.identity

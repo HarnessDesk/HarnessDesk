@@ -5,6 +5,7 @@ import { DestinationBar, useDestinationActive } from '../panels/destination-page
 import { useSnapshot, useStore } from '../state/context'
 import { runsForPolicy, useFlowCatalogue, useFlowRunCoverage } from '../lib/flow-catalogue'
 import { flowModel } from '../lib/flow-model'
+import { folderName } from '../lib/projects'
 import { acceptsContext, FrontDoor } from './FrontDoor'
 import { ProjectTriggers } from './ProjectTriggers'
 import { TriggerSettings } from './TriggerSettings'
@@ -58,7 +59,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
     (origin === 'all' || origin === 'builtin' || origin === 'plugin' ? origin === 'all' || entry.origin === origin : (entry.origin === 'project' || entry.origin === 'plugin') && root === origin)
     && `${entry.name} ${entry.summary ?? ''} ${entry.description ?? ''}`.toLocaleLowerCase().includes(words))
   const plain = (origin === 'all' || origin === 'builtin') && 'just a team'.includes(words)
-  const projectName = (root: string) => snapshot.workspaces.find(workspace => workspace.path === root)?.name ?? root.split('/').filter(Boolean).at(-1) ?? root
+  const projectName = (root: string) => snapshot.workspaces.find(workspace => workspace.path === root)?.name ?? folderName(root)
 
   return <>
     <DestinationBar place="Flows" more={close => <MenuItem label="Manage triggers…" icon={<ClockIcon size={16} />} onSelect={() => { setTriggerRoot(selectedRoot); setTriggersOpen(true); close() }} />} />

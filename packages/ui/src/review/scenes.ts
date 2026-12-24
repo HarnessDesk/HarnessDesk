@@ -71,7 +71,7 @@ export const SECTIONS: readonly Section[] = [
       { id: 'team-board', title: 'Board', query: 'frame-wall=team', steps: [tab('board')] },
       { id: 'team-board-list', title: 'Board as a list', query: 'frame-wall=team', steps: [tab('board'), ...view('List')] },
       { id: 'team-chat', title: 'Chat', query: 'frame-wall=team', steps: [tab('room')] },
-      { id: 'team-chat-side', title: 'Chat side by side', query: 'frame-wall=team', steps: [tab('room'), { text: 'Chat', within: '[data-slot="page-options"] button' }, { text: 'Split', within: '[role="menuitemradio"]' }] },
+      { id: 'team-chat-side', title: 'Chat side by side', query: 'frame-wall=team', steps: [tab('room'), { text: 'Together', within: '[data-slot="page-options"] button' }, { text: 'Split', within: '[role="menuitemradio"]' }] },
       { id: 'team-findings', title: 'Findings', query: 'frame-wall=team', steps: [tab('board'), { click: '[data-slot="task-navigation"] button[aria-label^="Findings"]' }] },
       { id: 'team-runs', title: 'Runs', query: 'frame-wall=team-trigger', steps: [open('More'), { text: 'Run history', within: '[role="menuitem"]' }] },
       { id: 'team-receipt', title: 'Receipt', query: 'frame-wall=team-receipt', steps: [open('More'), { text: 'Receipt', within: '[role="menuitem"]' }] },

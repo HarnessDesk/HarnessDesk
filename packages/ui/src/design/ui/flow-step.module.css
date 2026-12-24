@@ -1,18 +1,36 @@
 /* Motion follows the graph's data curve; colour and cadence follow the foundation. */
-.ring {
-  pointer-events: none;
+.step {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--hd-space-1);
+  padding-inline: var(--hd-space-3);
+  border: var(--hd-border-width) solid var(--hd-border-strong);
+  background: var(--hd-background);
+  text-align: start;
 }
-/* The glow paints outside its card; its unpainted carrier keeps the card's
-   measured box, just as a shadow does, without becoming overflowing content. */
-.ring::before {
-  content: '';
-  animation: breathe calc(var(--hd-duration-pulse) * 2) ease-in-out infinite;
+button.step { cursor: pointer; }
+button.step:not([data-selected], [data-state='working'], [data-state='waiting']):hover { border-color: var(--hd-border-heavy); }
+/* The chosen step's ground says so too: the step at work keeps its own frame. */
+.step[data-selected] {
+  border-color: var(--hd-foreground);
+  background: linear-gradient(var(--hd-active), var(--hd-active)) var(--hd-background);
 }
-.ring::before {
-  box-shadow: 0 0 var(--hd-space-8) color-mix(in srgb, var(--hd-accent) 18%, transparent);
+/* The frame is drawn inside the card's own edge and its band outside it, so a
+   step that starts work moves nothing around it. */
+.step[data-state='working'],
+.step[data-state='waiting'] {
+  --flow-step-frame: var(--hd-accent-hover);
+  --flow-step-band: color-mix(in srgb, var(--hd-accent) 24%, transparent);
+  border-color: var(--flow-step-frame);
+  box-shadow: inset 0 0 0 var(--hd-border-width) var(--flow-step-frame), 0 0 0 calc(var(--hd-space-0-5) + var(--hd-border-width)) var(--flow-step-band); /* desk: a 32px glow → a 2px frame in the accent with a 3px band, the step at work reads at a glance */
 }
-.ring[data-state="waiting"]::before {
-  box-shadow: 0 0 var(--hd-space-8) color-mix(in srgb, var(--hd-warning) 18%, transparent);
+.step[data-state='waiting'] {
+  --flow-step-frame: var(--hd-warning);
+  --flow-step-band: color-mix(in srgb, var(--hd-warning) 24%, transparent);
 }
 .routeLabel {
   display: inline-flex;
@@ -27,11 +45,6 @@
   line-height: var(--hd-line-xs);
   text-align: center;
   pointer-events: auto; /* the .word carrier lets the canvas through; the label itself answers hover with its whole text */
-}
-.routeLabel[data-travelled] {
-  background: var(--hd-card);
-  color: var(--hd-accent);
-  box-shadow: inset 0 0 0 var(--hd-border-width) currentcolor;
 }
 .routeIcon {
   flex: none;
@@ -54,10 +67,6 @@
   animation: relay calc(var(--hd-duration-pulse) * 2) linear infinite;
   pointer-events: none;
 }
-@keyframes breathe {
-  0%, 100% { opacity: 0.5; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.02); }
-}
 @keyframes relay {
   0% { offset-distance: 0%; opacity: 0; }
   12% { opacity: 1; }
@@ -65,6 +74,6 @@
   100% { offset-distance: 100%; opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ring::before, .baton { animation: none; }
+  .baton { animation: none; }
   .baton { offset-distance: 88%; }
 }

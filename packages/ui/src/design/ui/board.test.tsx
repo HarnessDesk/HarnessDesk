@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { Board, BoardAddCard, BoardCard, BoardColumn } from './board'
+import { Board, BOARD_COLUMN_MAX_WIDTH, BOARD_COLUMN_MIN_WIDTH, BoardAddCard, BoardCard, BoardColumn } from './board'
 
 /**
  * Both of the board's layouts, pinned — because the default is a decision and
@@ -64,7 +64,8 @@ describe('Board', () => {
   })
 
   it('makes the columns fluid from the parent, leaving the column itself alone', () => {
-    const wrapped = draw(<Board wrap>{columns}</Board>)
+    const lanes = <><BoardColumn title="Waiting" onAdd={() => {}} /><BoardColumn title="Blocked" onAdd={() => {}} /></>
+    const wrapped = draw(<Board wrap>{lanes}</Board>)
     expect(wrapped.className).toContain('[&>[data-slot=board-column]]:w-auto')
 
     // The column keeps its own fixed width; only the parent's rule overrides it,
@@ -72,7 +73,7 @@ describe('Board', () => {
     const column = container.querySelector<HTMLElement>('[data-slot="board-column"]')
     expect(column?.className).toContain('w-(--hd-board-column-width)')
 
-    const plain = draw(<Board>{columns}</Board>)
+    const plain = draw(<Board>{lanes}</Board>)
     expect(plain.className).not.toContain('[&>[data-slot=board-column]]:w-auto')
   })
 
@@ -83,11 +84,12 @@ describe('Board', () => {
     ).toHaveLength(2)
   })
 
-  it('marks a derived board, suppresses every add path, and says when a column is empty', () => {
+  it('marks a derived board, suppresses every add path, and leaves an empty lane its name alone', () => {
     const board = draw(
       <Board derived>
         <BoardColumn
           title="Passed"
+          count={0}
           onAdd={() => {}}
           onAddTitle={() => {}}
         />
@@ -96,19 +98,32 @@ describe('Board', () => {
     expect(board.hasAttribute('data-derived')).toBe(true)
     expect(board.querySelector('button')).toBeNull()
     expect(board.querySelector('[data-slot="board-add"]')).toBeNull()
-    expect(board.querySelector('[data-slot="board-empty"]')?.textContent).toBe('Nothing here')
+    const lane = board.querySelector<HTMLElement>('[data-slot="board-column"]')!
+    expect(lane.hasAttribute('data-bare')).toBe(true)
+    expect(lane.textContent).toBe('Passed0')
+    expect(lane.className).not.toContain('bg-')
   })
 
   /* A caller writes `{cards.length > 0 && cards.map(...)}` as often as a bare
-     map, and `false` is a child React counts: the column is still empty. */
-  it('reads a column whose only child is a false condition as empty', () => {
+     map, and `false` is a child React counts: the lane is still empty. */
+  it('reads a lane whose only child is a false condition as empty', () => {
     const cards: string[] = []
     const board = draw(
       <Board derived>
         <BoardColumn title="Failed">{cards.length > 0 && cards.map((card) => <span key={card}>{card}</span>)}</BoardColumn>
       </Board>,
     )
-    expect(board.querySelector('[data-slot="board-empty"]')?.textContent).toBe('Nothing here')
+    expect(board.querySelector('[data-slot="board-column"]')?.hasAttribute('data-bare')).toBe(true)
+  })
+
+  it('shares the pane between the lanes that hold a card, each within its floor and its ceiling', () => {
+    draw(<Board derived><BoardColumn title="Working" count={1}><BoardCard title="Fix it" /></BoardColumn><BoardColumn title="Ready" count={0} /></Board>)
+    const [working, ready] = container.querySelectorAll<HTMLElement>('[data-slot="board-column"]')
+    expect([working!.style.minWidth, working!.style.maxWidth]).toEqual([`${BOARD_COLUMN_MIN_WIDTH}px`, `${BOARD_COLUMN_MAX_WIDTH}px`])
+    expect(working!.className).toContain('flex-1')
+    // An empty lane is as wide as its words, and gives the rest away.
+    expect(ready!.className).toContain('shrink-0')
+    expect(ready!.style.maxWidth).toBe('')
   })
 
   it('keeps both add controls on a manual board', () => {
@@ -231,27 +246,29 @@ describe('a card under content that does not fit', () => {
     expect(chips?.className).toContain('flex-wrap')
   })
 
-  it('an empty column is still a column: it keeps an edge and a floor', () => {
+  it('an empty column a person can fill keeps its ground, because that is where the card will land', () => {
     draw(
       <Board>
-        <BoardColumn title="Blocked" count={0} />
+        <BoardColumn title="Blocked" count={0} onAddTitle={() => {}} />
       </Board>,
     )
     const column = container.querySelector<HTMLElement>('[data-slot="board-column"]')
-    expect(column?.className).toContain('border')
-    expect(column?.className).toContain('min-h-40')
+    expect(column?.hasAttribute('data-bare')).toBe(false)
+    expect(column?.className).toContain('bg-(--hd-muted)')
+    expect(column?.querySelector('[data-slot="board-add"]')).not.toBeNull()
   })
 
-  it('aligns the header text with both cards and the empty-state line', () => {
+  it('stands a lane’s name on the line its cards’ words start on, with no dot before it', () => {
     draw(
       <Board derived>
-        <BoardColumn title="Ready" count={0} />
+        <BoardColumn title="Ready" count={1}><BoardCard title="Ship it" /></BoardColumn>
       </Board>,
     )
-    expect(container.querySelector('[data-slot="board-column"] header > span')?.className).toContain('size-1.5')
-    const empty = container.querySelector<HTMLElement>('[data-slot="board-empty"]')
-    expect(empty?.className).toContain('ps-[calc(var(--hd-inset-card)+var(--hd-border-width))]')
-    expect(empty?.className).toContain('text-left')
+    const header = container.querySelector<HTMLElement>('[data-slot="board-column"] header')!
+    expect(header.className).toContain('ps-[calc(var(--hd-inset-row)+var(--hd-border-width))]')
+    expect(header.firstElementChild?.tagName).toBe('H3')
+    // The count is beside the name, where the question is asked.
+    expect(header.children[1]?.textContent).toBe('1')
   })
 })
 
@@ -345,47 +362,9 @@ it('uses the system small tag and tone priority chips on a board card', () => {
   expect(chips[1]?.getAttribute('data-tone')).toBe('warning')
 })
 
- it('opens a folded column in place and keeps its cards mounted but hidden', () => {
-  const change = vi.fn()
-  draw(<Board derived><BoardColumn title="Ready" count={2} collapsed onCollapsedChange={change}><BoardCard title="Ship retry coverage" /></BoardColumn></Board>)
-  const rail = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
-  expect(rail).not.toBeNull()
-  expect(rail.textContent).toContain('Ready')
-  expect(rail.textContent).toContain('2')
-  expect(container.querySelector('[data-slot="board-column-content"]')?.hasAttribute('hidden')).toBe(true)
-  expect(container.querySelectorAll('[data-slot="board-card"]')).toHaveLength(1)
-  act(() => rail.click())
-  expect(change).toHaveBeenCalledWith(false)
-  draw(<Board derived><BoardColumn title="Ready" count={2} collapsed={false} onCollapsedChange={change}><BoardCard title="Ship retry coverage" /></BoardColumn></Board>)
-  expect(container.querySelector('[data-slot="board-column-content"]')?.hasAttribute('hidden')).toBe(false)
-  act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!.click())
-  expect(change).toHaveBeenLastCalledWith(true)
-})
-
-it('a rail announces its visible title and count, including zero', () => {
-  for (const count of [0, 2]) {
-    draw(<Board><BoardColumn title="Ready" count={count} collapsed /></Board>)
-    expect(container.querySelector('button')?.getAttribute('aria-label')).toBe(`Ready ${count} — Open column`)
-  }
-})
-
-it('a folded column owns its rail width without a caller class', () => {
-  draw(<Board><BoardColumn title="Ready" collapsed /></Board>)
-  const rail = container.querySelector<HTMLElement>('[data-slot="board-column"]')
-  expect(rail?.style.getPropertyValue('--board-rail-width')).toBe('44px')
-})
-
-it('a refused fold clears its focus request before a later external collapse', () => {
-  const change = vi.fn()
-  const board = (collapsed: boolean) => <Board><button>New job</button><BoardColumn title="To do" collapsed={collapsed} onCollapsedChange={change} /></Board>
-  draw(board(false))
-  const fold = container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
-  act(() => { fold.focus(); fold.click() })
-  expect(change).toHaveBeenCalledWith(true)
-  // The owner commits without accepting the collapse request.
-  draw(board(false))
-  const add = container.querySelector<HTMLButtonElement>('button')!
-  act(() => add.focus())
-  draw(board(true))
-  expect(document.activeElement).toBe(add)
+it('says a card’s state in its own words, and a card that waits on a person first', () => {
+  draw(<Board derived><BoardColumn title="Needs you" count={1}><BoardCard title="Choose a target" attention="Waiting on you" standing="Writer · 2m" /></BoardColumn></Board>)
+  const card = container.querySelector<HTMLElement>('[data-slot="board-card"]')!
+  expect(card.textContent!.indexOf('Waiting on you')).toBeGreaterThan(card.textContent!.indexOf('Choose a target'))
+  expect(card.textContent).toContain('Writer · 2m')
 })

@@ -22,6 +22,6 @@ export const ComparisonNotice = ({ title, reason, waiting, action, onDismiss, cl
       {reason ? <AlertDescription>{reason}</AlertDescription> : null}
     </AlertContent>
     {action ? <Button variant="secondary" size="sm" onClick={action.onSelect}>{action.label}</Button> : null}
-    {onDismiss ? <Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={14} aria-label="Dismiss verdict" onClick={onDismiss}><CrossIcon size={14} /></Button> : null}
+    {onDismiss ? <Button variant="muted" size="icon-xs" edge="end" aria-label="Dismiss verdict" onClick={onDismiss}><CrossIcon /></Button> : null}
   </Alert> : null}
 </div>

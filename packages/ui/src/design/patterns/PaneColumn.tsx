@@ -80,12 +80,16 @@ export type PaneColumnProps =
       clearComposer?: boolean
       /** A prose page keeps the reading gutter on all four edges. */
       page?: boolean
+      /** The scroll box around it keeps a scrollbar's strip at the end only, so
+       *  the end inset gives that much back and both edges stay the page's. */
+      besideScrollbar?: boolean
     })
   | (PaneColumnCommonProps & {
       inset: StaticInset
       /** Meaningless off `reading`: nothing else floats a composer over it. */
       clearComposer?: never
       page?: never
+      besideScrollbar?: never
     })
 
 /** `data-slot`/`data-inset` are for a test or a screen's own CSS to read, the
@@ -93,7 +97,7 @@ export type PaneColumnProps =
  *  keeps the full reading inset above and below its content; `Page` may set
  *  `--page-top` to start a page that opens with its title at the top. */
 export const PaneColumn = forwardRef<HTMLDivElement, PaneColumnProps>(
-  ({ inset, clearComposer = false, page = false, style, ...props }, ref) => (
+  ({ inset, clearComposer = false, page = false, besideScrollbar = false, style, ...props }, ref) => (
     <div
       ref={ref}
       data-slot="pane-column"
@@ -104,6 +108,7 @@ export const PaneColumn = forwardRef<HTMLDivElement, PaneColumnProps>(
           : page ? `var(--page-top, ${INLINE.reading}) ${INLINE[inset]} ${INLINE.reading}` : `${VERTICAL[inset] ?? '0'} ${INLINE[inset]}`,
         // Scrolling a turn into view stops above the floating composer, not behind it.
         ...(clearComposer ? { scrollPaddingBottom: CLEAR_COMPOSER } : {}),
+        ...(besideScrollbar ? { paddingInlineEnd: `calc(${INLINE.reading} - var(--hd-scrollbar-width, 8px))` } : {}),
         ...style,
       }}
       {...props}

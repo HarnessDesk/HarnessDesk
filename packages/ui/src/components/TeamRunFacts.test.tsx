@@ -72,18 +72,18 @@ it('keeps the first glance concise and puts the complete brief behind an explici
 })
 
 
-it('puts the flow file link on the Flow row and sets the brief as a paragraph, not a value in a key column', () => {
+it('says which Run on the Flow row, keeps the flow file with the record details, and sets the brief as a paragraph', () => {
   const fixture = runFixture()
   const container = document.createElement('div'), root = createRoot(container)
   try {
     act(() => root.render(<TeamRunFacts input={{ ...fixture, execution: { ...fixture.execution, brief: 'Retry the checkout call.' } }} number={1} at={null} flowFile={<button>Flow file</button>} />))
     const flow = [...container.querySelectorAll('[aria-label="Team Run facts"] [data-slot="summary-item"]')].find(one => one.querySelector('dt')?.getAttribute('title') === 'Flow')
-    expect(flow?.querySelector('[data-slot="summary-action"] button')?.textContent).toBe('Flow file')
-    expect(flow?.textContent).toContain('Run 1')
+    expect(flow?.querySelector('[data-slot="summary-action"]')?.textContent).toBe('Run 1')
+    expect(flow?.querySelector('button')).toBeNull()
     act(() => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Record details'))!.click())
     const details = container.querySelector('[aria-label="Run record details"]')!
     expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Brief')
-    expect([...details.querySelectorAll('dt')].map(one => one.textContent)).not.toContain('Flow file')
+    expect([...details.querySelectorAll('[data-slot="summary-item"]')].find(one => one.querySelector('dt')?.textContent === 'Flow')?.querySelector('button')?.textContent).toBe('Flow file')
     expect(details.textContent).not.toContain('Retry the checkout call.')
     expect(container.querySelector('[data-slot="tool-prose"]')?.textContent).toBe('Retry the checkout call.')
   } finally { act(() => root.unmount()) }

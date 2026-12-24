@@ -58,6 +58,8 @@ type EmptyStateProps = EmptyStateBase &
         variant?: 'panel'
         /** Drawn in a disc above the title. */
         icon?: React.ReactNode
+        /** Who is here, in their own marks, side by side above the title: a mark is a face already and takes no disc. */
+        marks?: React.ReactNode
         /** A footnote under everything — the way out for the reader none of the choices fit. */
         footer?: React.ReactNode
         /** The same words with less air, for a panel inside a card. */
@@ -93,8 +95,9 @@ type EmptyStateProps = EmptyStateBase &
 const EmptyState = (allProps: EmptyStateProps) => {
   const align = 'align' in allProps ? allProps.align : undefined
   const { align: _align, ...restProps } = allProps as EmptyStateProps & { align?: 'center' | 'start' }
-  const { className, variant = 'panel', icon, title, description, footer, tight, fill, stretchChildren, childrenInRow, children, ...props } = restProps as EmptyStateProps & {
+  const { className, variant = 'panel', icon, marks, title, description, footer, tight, fill, stretchChildren, childrenInRow, children, ...props } = restProps as EmptyStateProps & {
     align?: 'center' | 'start'
+    marks?: React.ReactNode
     stretchChildren?: boolean
     childrenInRow?: boolean
   }
@@ -149,6 +152,7 @@ const EmptyState = (allProps: EmptyStateProps) => {
       )}
       {...props}
     >
+      {marks != null && <span data-slot="empty-state-marks" aria-hidden="true" className="inline-flex items-center gap-(--hd-space-2) text-(--hd-muted-foreground)">{marks}</span>}
       {icon != null && (
         <span
           aria-hidden

@@ -489,7 +489,7 @@ export const FileView = (props: FileViewProps) => {
         ...(!pdf ? [{ value: 'source' as const, label: 'Source' }] : []),
         ...(counts ? [{ value: 'changes' as const, label: `Changes +${counts.added} −${counts.removed}` }] : []),
       ]} />}
-      {props.onPopOut && <Button variant="ghost" size="icon-sm" title="Pop out to Editor mode" aria-label="Pop out to Editor mode" onClick={() => props.onPopOut?.({ path, runtime, root, ...(subject ? { subject } : {}), view: state.head === undefined && mode === 'changes' ? mode : actualMode, document: documentOf(latestState()) })}><ExternalIcon size={14} /></Button>}
+      {props.onPopOut && <Button variant="ghost" size="icon-sm" title="Pop out to Editor mode" aria-label="Pop out to Editor mode" onClick={() => props.onPopOut?.({ path, runtime, root, ...(subject ? { subject } : {}), view: state.head === undefined && mode === 'changes' ? mode : actualMode, document: documentOf(latestState()) })}><ExternalIcon /></Button>}
     </div>
     {conflict && <Banner tone="warning" measure="container" title={conflict.kind === 'text' ? `${sanitizeText(path.split('/').pop() ?? path)} changed on disk while you had unsaved edits.` : conflict.kind === 'binary' ? 'This file is now binary. Your save was refused.' : 'This file is now too large to edit. Your save was refused.'} actions={conflict.kind === 'text' ? <>
       <BannerAction variant="secondary" disabled={state.saving} onClick={() => { update(one => ({ ...one, comparing: true })); changeView('changes') }}>Compare</BannerAction>

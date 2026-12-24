@@ -113,15 +113,9 @@
 .dismiss {
   grid-column: 4;
   grid-row: 1;
-  border-radius: var(--hd-radius-full); /* desk: the dismiss remains round through its token */
-  color: var(--hd-muted-foreground);
 }
 .banner[data-wrapped] .dismiss {
   align-self: start; /* desk: rule C pins only the wrapped dismiss to the top */
-}
-.dismiss:hover {
-  background: var(--hd-hover);
-  color: var(--hd-foreground);
 }
 .banner[data-stack] .actions {
   grid-column: 2 / -1;

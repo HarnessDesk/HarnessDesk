@@ -67,7 +67,11 @@ place's name changes one line rather than three patterns.
 A page names itself in the page role, on its content edge, one bar tall so the
 title centres on the wordmark's line: `PageOptions`' `title`
 (`design/patterns/PageOptions.tsx`), which sets it as `Text role="page"` with
-the page's primary choice and verb at the right. A band of the page's body is
+the page's primary choice and then its act at the right. The act is always last,
+flush with the content's right edge, and filled: New Team, New Agent…, Add skill,
+Add plugin, Add a runtime. An act that is not what the page is for — Refresh, a
+way back, Stop run… — says `quiet` and is drawn as an outline in the same place.
+A band of the page's body is
 named by `SectionHead` (`design/patterns/Settings.tsx`) in the section role,
 and a subject drilled into by `SectionHead level="label"`. The design
 explorer's **Page and subject type** board (`head` in
@@ -200,7 +204,7 @@ bottom hairline is additional to its content inset.
 | Board column around its cards, inspector group band, tool-pane content aligned with its bar | dense · 8px | `--hd-inset-dense` | The filled inspector band keeps symmetric vertical air and the rows' 12px inline edge; a non-bleeding tool body shares its header's leading edge. |
 | Compact panel section | row · 12px | `--hd-inset-row` | The section owns all four sides. |
 | Right-panel card (`ToolSection`) content | row · 12px | `--hd-inset-row` | The card's body has no inline padding; every child brings the row edge its label stands on. Rows, panel facts and `ToolProse` already do; a group's label is a `ToolGroup`, a muted line `ToolProse variant="note"`, buttons and fields `ToolBodyControls`, small list rows `ListRows surface="panel"`. A bare `Button`, `Text` or `SectionHead` lands on the border (`tool-section-inset.spec.ts`). A group's label sits 4px over its first row and 12px more under the group before it. A list of rows in a card (`ListRows surface="panel"`, Settings rows) carries no hairline between its rows; a summary of facts may rule its items, and any rule inside a card stops at the row edge on both sides. |
-| Modal question or sheet | dialog · 24px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
+| Modal question or sheet | dialog · 20px | `--hd-inset-dialog` | Header, body and footer; a bare primitive dialog owns the outer inset instead. A flush list body delegates to its rows. A subhead is a bar, keeping the same inline edge. |
 | Pane's reading column | reading · 24px | `PaneColumn inset="reading"` | The pane owns the gutter before the reading measure; scrollbar reservation is additional layout space. A floating composer's bottom reserve is clearance, not a surface inset. |
 | Bar and navigation rail | bar · 8px | `--hd-bar-pad`, `--hd-rail-inset` | The bar owns the control-box edge; `--hd-bar-ink` includes the control's own inset for labels. Native window controls may add clearance. |
 
@@ -233,9 +237,9 @@ Both keep the 40px full or 32px bare row floor and the 12px inline inset.
 A responsive framed table uses `Table inset="row"`
 to keep the same inline cell inset as the list replacing it. The table retains
 its existing head and data-cell pitch; this contract only sets the content edge. Borders stay outside
-those content insets. A board column's state dot hangs before its card-text
-edge; the heading and empty line derive that edge from the card tier and
-border. `ToolPaneHeader contentInset="board"` derives the same text column
+those content insets. A board column has no mark before its name: the name
+stands on the line its cards' own words start on, derived from the row tier and
+the card's border. `ToolPaneHeader contentInset="board"` derives the same text column
 through the dense body and column, and the card tier, rather than fixing their old numbers.
 `ToolPaneHeader contentInset="reading-table"` aligns its title with the first
 cell’s text inside a framed table in a reading `PaneColumn`: reading gutter
@@ -308,7 +312,7 @@ Rows:
 | --- | --- | --- |
 | `--hd-row-h` | 30px | a one-line row |
 | `--hd-nav-h` | `calc(--hd-line-sm + --hd-space-1 * 2 + 2px)` | a navigation row — solved, not written (30px) |
-| `--hd-control-h` | 26px | dense toolbar targets and icon buttons |
+| `--hd-control-h` | 26px | the composer's row, and a value that opens a menu |
 | `--hd-field-h` | 30px | inputs and selects: matches `--hd-btn-h` |
 | `--hd-bar-h` | 46px | the window's own bar, and a pane's |
 
@@ -387,8 +391,27 @@ why there are two of them.
 A control is a thing you aim at: 12px inside a 24px target is how Settings ended
 up with thirty actions that read as captions.
 
-`--hd-control-h` (26px, with `-sm` at 24px) answers how tall a square toolbar
-target or icon button stands. Boxed text controls and buttons answer a different
+**Where a button stands says how tall it is.** One height per place, so nothing
+in a row is a few pixels off its neighbour:
+
+| place | height | word | square | its glyph |
+| --- | --- | --- | --- | --- |
+| a page's top, a dialog, a form | 32px | `default` | `icon` | 16px |
+| a tool row, a bar, a pane's tabs | 28px | `sm` | `icon-sm` | 16px |
+| a row, a card, a tab, a notice, a chip | 24px | `xs` | `icon-xs` | 14px |
+
+**The square decides its glyph.** `Button` and a `Popover` trigger draw the size
+in the last column, and a screen passes the icon alone (`<CrossIcon />`, never
+`size={13}`). A glyph that has to differ says so on the icon
+(`className="size-3.5"`). The sidebar's list heading is the one
+place that keeps 16px in the 24px square, because the rows under it do.
+
+**One × and one ⋯.** In a bar both are `ghost` `icon-sm`. In a row, a card, a
+tab, a notice or a chip both are `muted` `icon-xs`: secondary ink, and a fill
+under the pointer. A dialog's × is the bar's one, standing on the dialog's inset.
+
+`--hd-control-h` (26px, with `-sm` at 24px) is the composer's own rung and the
+height of a value that opens a menu. Boxed text controls and buttons answer a different
 question: they need proportion between the box height and the cap height of the
 label inside it (about 0.715em in Geist). Measured across references:
 
@@ -416,11 +439,11 @@ do not remain as a second public vocabulary:
 
 | variant | where |
 | --- | --- |
-| `secondary` | the ordinary action (grey frame); drawn quiet in a dialog footer beside a filled act |
+| `secondary` | the ordinary action (grey plate), and every answer beside the act in a dialog |
 | `default` | the one action a group exists for — at most one per group (ink fill) |
 | `outline` | bordered action on a transparent ground |
 | `ghost` | no frame until hover, for an action that repeats down a list |
-| `quiet` | the way out of a question — Keep, Cancel, Close — beside a filled act |
+| `quiet` | words alone, for a small act beside something that names it, such as a link in a dialog's aside |
 | `destructive` | a remove action on a page or in a row, red on the label only |
 | `danger` | the act of a destructive confirm, filled red |
 
@@ -435,27 +458,30 @@ Two rules keep red meaning something:
    (`destructive`), because a column of filled red buttons is a column nobody
    reads.
 
-**A dialog footer has one filled button.** Every footer has exactly one
-filled act: the confirm, `default`, or `danger` when it destroys — never none
-(three text buttons with no default) and never two. A lone button is that
-act, filled: a lone Close or Done in `secondary` was a frame the grey of the
-footer it stood on (245 on 245, 49 on 49 in dark) and read as a caption.
-Beside a filled act, `secondary` is drawn quiet (no
-fill, secondary ink; the footer reads the act's `data-filled`), or write
-`quiet` itself. `destructive` never stands in a footer. Write the proceeding
+**A fill reaches the edge of its box.** A filled button and an outlined one of
+the same size are drawn the same height, so they line up side by side.
+
+**A dialog footer has one act, and one look for every other answer.** Every
+footer has exactly one filled act: the confirm, `default`, or `danger` when it
+destroys — never none (three text buttons with no default) and never two. A
+lone button is that act, filled: a lone `secondary` is a dialog whose only
+answer looks like the lesser one. Every other answer — Cancel, Keep, Close, a
+second way forward — is `secondary`, the grey plate. The audit refuses `quiet`
+and `outline` there: one answer had three looks, depending on the dialog. A
+link or a small tool in `footerAside` may be `quiet` or `secondary`. An
+approval follows the same rule. `destructive` never stands in a footer. Write the proceeding
 action first: the footer is `row-reverse`, so it paints rightmost and is the
 first a Tab reaches.
 
 A disabled filled act — ink or red — is drawn one way: its fill kept at 16%
-over the footer's ground and its label in its own ink mixed into that ground,
+over the sheet and its label in its own ink mixed into the sheet,
 solved so both land just over 3:1 (`--hd-btn-disabled-*-share`,
 `--hd-btn-danger-disabled-ink-share`, `--hd-btn-{primary,danger}-disabled-*`).
-The red ink loses contrast on its pale fill faster than the ink does on grey,
-so it keeps 85% of itself where the ink keeps 60%. It stays the act, in its own
+The red ink loses contrast on its pale fill faster than the ink does, so it keeps 85% of itself where the ink keeps 60%, and 76% on the dark sheet. It stays the act, in its own
 hue, and is clearly weaker than enabled: measured, the label goes from 17.2:1
-to 3.2:1 on the ink button in light (10.5 → 3.1 dark) and from 4.9:1 to 3.2:1
-on the red one (4.9 → 3.3 dark). Half opacity mixed the button into whatever
-lay under it — a mid-grey slab on the grey footer.
+to 3.3:1 on the ink button in light (10.5 → 3.5 dark) and from 4.9:1 to 3.3:1
+on the red one (4.9 → 3.4 dark). Half opacity mixed the button into whatever
+lay under it, which read as the second button.
 
 The design audit reads every `Dialog` footer as a syntax tree: both arms of
 each `?:`, with and without each `&&`, the `footerAside`, a hoisted `const`, a
@@ -951,7 +977,7 @@ Three shapes, and each one means something wherever it appears:
 
 | Shape | What it is | Examples |
 | --- | --- | --- |
-| Face | Someone: an agent at work, a runtime or a person | A sender in the chat, a member in a Team's popover, a board card's holder, a runtime, session or member card, your seat, a name inside a sentence |
+| Face | Someone: an agent at work, a runtime or a person | A sender in the chat, a member in a Team's popover, a runtime, session or member card, your seat, a name inside a sentence |
 | Ring | An account | The seat's account mark, the seat menu's account marks, an account card |
 | Square | A thing or a category | A plugin, a skill, a file, a section |
 
@@ -965,10 +991,13 @@ ignores the setting. The ring and the square do not move with Faces. An
 account is a hollow ring (`AccountMark`, or `IconTile shape="round"` with a
 `tint`): its colour on the edge, the agent's mark inside and no plate, so the
 seat's account beside your filled face never reads as a second face. A thing
-stays square whichever is chosen. An unassigned job uses `IconTile shape="face" empty`:
-an empty face outline means nobody is assigned, and follows the Faces setting.
-A finished job with no recoverable completer shows only a quiet dash; no empty
-face claims that nobody did the work.
+stays square whichever is chosen.
+
+A mark before a name in a list of Team work (a Team's seats, a board card's
+holder, a step's agents) is not a face: it says which agent, once, at 16px with
+no tile behind it, so the Faces setting does not reach it. A job nobody holds
+says **Unassigned**, with no mark and no empty outline, and a finished job with
+no recoverable completer shows only a quiet dash.
 
 A tinted face is filled with its tint's ink and uses the accent foreground for
 its mark or initials. A tinted ring is hollow, its edge in the tint and its
@@ -2245,59 +2274,65 @@ narrow navigation and both themes.
 
 `FlowGraph` draws a Flow read-only, and is the one picture that says what the
 product does: agents handing work on, a check that cannot be talked round, a
-person at the gate, a loop that has to end. A step is a raised `Card` with an
-`IconTile` for its kind (violet for an Agent, sky for a check, amber for a
-person: the tints the rail already uses), its name in a word, and one earned
-line — what an Agent may do (once a Run has seated it, the level its seats ran
-at, which is below the Flow's grant when the Agent's own ceiling is, and whether
-the runtime held it or only asked), the command a check runs, the words a
-person may answer. An Agent is a square tile: the Flow defines it, a Run seats
-it, and only then does it become a face. A step that opens several seats is a
-fan of up to three cards, so a count reads without a number. A rule is a line
-with an arrowhead and, only when something guards it, the outcome word above it
-in a neutral `Chip` with a ground of its own; a loop is a curve under the line
-whose word carries the retry mark. Cards sit on a faint dot grid with hairline
-borders and one soft shadow (`Card variant="raised"`). Colour is for what a step
-is, never decoration, and every value is a token.
+person at the gate, a loop that has to end. A step is a small flat card with its
+kind's mark, its name in a word, and one line. In a plan the line says what the
+step may do or runs; a person's step says **Planned decision**. In a Run it says
+where the step stands.
 
-Where things go is `lib/flow-layout.ts`, a pure function of the document:
-steps run left to right in the order their rules reach them, a loop falls under
-the line, a person who closes the Flow hangs under what handed it over, and a
-Flow's own `layout.positions` win when it carries them, with the edges derived
-again from the cards' boxes. A rule to a step the file does not define is
-skipped in the drawing and still named in the list. The component only draws
-what the layout says, so a screenshot, the list and a test read one answer.
+The drawing never shrinks. `lib/flow-drawing.ts`, a pure function of the
+document and the width there is, lays the steps left to right at reading size in
+the order their rules reach them, and a road that runs out of width starts a new
+line. So a card's place says only its order: next on the line, or first on the
+line below. A branch stands under the step it leaves. A way back runs under the
+cards, never through them or around the outside, and a Flow's own
+`layout.positions` win while its cards still stand apart at this width. A rule's
+outcome word is drawn only where a step has a choice or the line goes back: with
+one way on it would say what the line already does, and the Rules list still
+says it. A rule to a step the file does not define is skipped in the drawing and
+still named in the list.
 
 On the Flow tab the drawing has the whole pane: the inspector explains a row of
 the timeline and steps aside, and returns with the timeline.
 
-A Run lays its recorded state over this same drawing. `FlowStepSurface` keeps
-done badges at the upper right and durations and repeat counts at the lower
-left. Current work has a breathing ring and a Working chip; its doing line
-sits beneath the card, with room reserved inside the canvas. A waiting person
-has the warning ring and Needs you. A step's mark in `FlowGraph` is the face
-of the Seat that holds it; a step that opens several Seats at once draws as a
-fanned stack of cards, under the step kind's own mark labelled with the
-count ("2 seats"), and the step
-list's `FlowStepRow` sets each Seat's face side by side. Unreached steps and routes
-are dashed and quiet; travelled routes have the accent and a soft glow, and
-a loop records how often its rule fired. `FlowBaton` glides along the incoming
-curve, keeping its phase on snapshot updates and waiting for the faded end
-before changing curves. Reduced motion stops the baton and ring. A blueprint
-has neither. The step list carries the same state and shares selection with
-all the timeline rows of a step, including earlier rounds.
+A Run lays its recorded state over this same drawing, in the one line under the
+name, with the same marks every other list of Team work uses (`StateMark`,
+below): **Working · 2m**, **Working · 1 of 3** while several Seats answer,
+**Needs you**, **Published · 11m**, **Not started**. A step that ran again adds
+**×2**. The step at work has a deep blue frame with a soft band outside it, and a
+step waiting on the person the same in orange, so the place where the Run stands
+is found before a word is read; no other step has a frame. Before the name stand
+the marks of the agents that hold the step, up to three, and a step that opens
+several draws the edges of the cards behind it. A step nobody has started is
+only a name. A line the Run took is solid and a line it has not taken is dashed;
+a loop says how often it went round once that is more than one. `FlowBaton`, a
+short light, runs along the line into the step at work, keeps its phase across
+snapshots and stops for reduced motion.
 
-The drawing is for the eye. It is `aria-hidden`, and the list of steps and
-rules under it, built from `Rows`, carries the same facts. The drawing hides
-below `38rem` of its own container's width — the pane's, not the window's — and
-the list is then the view. Its curves and arrowheads are data geometry, as a
-chart's are: attributes on SVG marks that read `--hd-*` tokens, recorded in the
-design audit's list of such modules rather than excused. Everything else in it
-is composed from the system, so a palette, density or faces change reaches it
-and no screen draws its appearance. The `flow-graph` catalogue board mounts the
-production pattern for a straight Flow, a loop, a fan-out, a person step, a
-Flow with its own positions, a long Flow, one in the older format and one with
-no steps, in both faces.
+The drawing carries its own words: each step is one button or group named by its
+name, state and time, and each pressable line by both steps and its outcome.
+Under it `FlowStepRow`s and rules list the same facts and share its selection.
+Where the page beside the drawing already lists them, `listPlacement="summary"`
+keeps that list for a screen reader only. Curves and arrowheads are data
+geometry, as a chart's are, recorded by module in the design audit; everything
+else is composed from the system. The `flow-graph` catalogue board mounts the
+production pattern for a straight Flow, a loop, a fan-out, a person step, a Flow
+with its own positions, a long Flow, one in the older format and one with no
+steps; `preview.html?flow-graph=complex` draws the large ones.
+
+A Flow whose steps hold controls (New Team's own Agent pickers) stays on the
+canvas, whose cards take the height their controls need.
+
+### The state of Team work
+
+`StateMark` is the one look for how a piece of Team work stands, in the Flow
+drawing, the step list, the Seats beside the page, the Tasks board, the Teams
+page, Run history and the Receipt: a turning ring and **Working**, an orange dot
+and **Needs you**, a small check and **Done**, a red dot and **Failed**, and
+plain words for everything that asks for nothing (**Idle**, **Not started**,
+**Stopped**). Only the two that ask for something take the page's ink. A state
+is never a filled chip there: on a page with twelve of them, twelve plates
+outweigh the names they stand beside. The word picks the mark, so a screen
+passes the word and no colour.
 
 ### The wrapped Team
 
@@ -2341,11 +2376,13 @@ Seat, project and age facts without changing the frame.
 
 ### Board columns
 
-The Team Board keeps occupied state columns at their full width. Empty states
-start as narrow named rails with zero counts; their existing keyboard controls
-open and fold them in place without changing column order. The Board tab counts
-all cards, including completed work. An all-empty board has one quiet empty
-state. Below 600px of content width it switches to its compact list.
+The Team Board stands on the page's own ground. Columns that hold cards share
+its width evenly, from 220px each up to 640px, and scroll sideways only when
+220px each no longer fits. A column with nothing in it is its name and a zero in
+its place in the order: no plate, no rail to open, no words saying it is empty.
+The Tasks tab counts all cards, including completed work. An all-empty board has
+one quiet empty state. Below 600px of content width it switches to its compact
+list.
 
 Scrolling `Board` primitives keep the shared scrollbar thumb visible at rest
 through `data-scroll-affordance`; its fill, inset and hover treatment use the
@@ -2429,9 +2466,15 @@ Every application dialog composes the `DialogHead`, `DialogBody` and
 `DialogFooter` slots in `design/patterns/ModalDialog.tsx`; a confirmation uses
 the same slots. The header has a 16px semibold title with no leading icon, an
 optional context chip after the title, an optional one-line description in
-secondary ink, and a close control at the top right on the dialog's 24px inset.
-The body has 24px padding on all four sides in every layout, including a list
-or a reading body. Context that needs more room, such as a breadcrumb, starts
+secondary ink, and a close control at the top right whose cross stands on the
+dialog's 20px inset, on the name's line.
+
+A dialog is one sheet. Its head, body and footer share one ground, and what it
+holds stands 20px in from all four edges. Only space separates the parts: 16px
+from the name to the body, 20px from the body to the buttons. A line stands
+only where the body is cut: under the name once it has scrolled, and over the
+buttons while there is more below. A body that fits has no line. A sheet of
+panes (Sign in, an MCP server) hangs them from a rule under its head. Context that needs more room, such as a breadcrumb, starts
 inside the body through `bodyPrelude` rather than forming another header band.
 
 Dialog widths use the named `size` scale on `Dialog`: `sm`, `md`, `lg`, `xl`
@@ -2441,11 +2484,11 @@ New worktree uses `md`, and confirmations use the shared `sm` rung.
 
 Search fields use the shared `Search` component: its search glyph stays visible
 and its placeholder names the search plainly (`Search branches…`, not a
-colon-led instruction). The footer is one band with one shared minimum height.
+colon-led instruction). Every footer has one shared minimum height.
 Actions sit at the right, with the secondary action before the primary from
 left to right; write the primary first because the actions slot paints in
 reverse order. A quiet navigation link may sit at the left. The frame contract
-checks the title size and weight, close inset, body padding, footer height,
+checks the title size and weight, where the cross stands, body padding, footer height,
 action order, action inset and named width for every dialog the preview opens.
 The New Team shape step has Cancel and Continue at the right; Continue opens the
 highlighted shape, and clicking a card does the same. Back occupies the quiet
@@ -2459,7 +2502,7 @@ palette keep their own surface contracts.
 
 The search palette is a window-level surface, fixed at the top centre so its
 position does not change when results arrive or the query changes. Its content
-uses one 24px inset: query text, group labels and result icons share a left
+uses the dialog inset, 20px: query text, group labels and result icons share a left
 edge. The search field is borderless inside the header. Type tabs are **All**,
 **Sessions**, **Projects**, **Teams**, **Agents** and **Commands**; **Include tool output**
 remains a separate filter. With an empty query, **Recents** comes before

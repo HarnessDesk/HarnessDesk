@@ -95,12 +95,6 @@
   --shared-composer-h: var(--composer-h, 0px);
 }
 
-/* A live page cannot be scrolled out from under the dock, so a browser tile
-   ends above it: its whole viewport is seen and pressed. */
-.body[data-clear-composer][data-mode='browser'] {
-  margin-bottom: var(--browser-clear-h, var(--shared-composer-h));
-}
-
 .dock {
   position: absolute;
   left: 0;

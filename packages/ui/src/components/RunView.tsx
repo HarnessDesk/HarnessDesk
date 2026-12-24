@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { endedOnPersonAnswer } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, EmptyState, IconTile, ListRow, PaneColumn, Progress, Section, Text, Timeline, TimelineItem, type Tint, type TimelineState } from '../design'
+import { Banner, Button, Chip, EmptyState, IconTile, ListRow, Page, PaneColumn, Progress, Section, Text, Timeline, TimelineItem, type Tint, type TimelineState } from '../design'
 import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
+import { roundWords } from '../lib/team-run-facts'
 import { PluginIcon, ShieldIcon, AgentIcon, BlindIcon, CheckIcon, ReviewIcon } from './Icons'
 import { RetryCheck } from './RetryCheck'
 import { RunRoundCards, type SeatName } from './RunRoundCards'
@@ -203,26 +204,32 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             </TimelineItem>
 
   }
-  const stepRecords = stepsInput ? <RunSteps recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
+  const endingTitle = !ending || ['Settled', 'Stopped', 'Needs you', 'Stopped by you', 'Stopped by the desk'].includes(ending.title) ? undefined : words(ending.title)
+  // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
+  const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain
+    && !(header.interruptedCheck !== null && onReviewCheck)
+  const latest = execution?.rounds.length ? Math.max(...execution.rounds.map(one => one.n)) : undefined
+  const stepRecords = stepsInput ? <RunSteps doing={doing} recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
     onSelectStep={id => onSelect(`step:${id}`)} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
   const record = unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>
+  const standing = needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={unified ? undefined : styles.need}>
+    <Banner tone="warning" measure={unified ? 'container' : 'column'} title={words(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}
+      actions={needActions}>
+      {words(runReasonWords(need?.detail ?? execution?.reason ?? (waiting ? 'Waiting for your answer' : 'Review the recorded details to continue.'), execution?.document.flow.rules))}
+    </Banner>
+  </div>
   return <div data-slot="run-view" data-unified={unified || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
     <div data-slot="run-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       <PaneColumn inset="reading">
-        {lead}
-        {unified && flow && <Section title="Flow" level="heading">{flow}</Section>}
+        {/* What stands above the Flow brings the step under it, and says nothing where it is empty. */}
+        {unified ? <Page width="canvas" gutter="none">{lead}{standing}</Page> : <>{lead}{standing}</>}
         {introduction}
-        {needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={styles.need}>
-          <Banner tone="warning" title={words(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}
-            actions={needActions}>
-            {words(runReasonWords(need?.detail ?? execution?.reason ?? (waiting ? 'Waiting for your answer' : 'Review the recorded details to continue.'), execution?.document.flow.rules))}
-          </Banner>
-        </div>}
+        {unified && flow && <div data-slot="run-flow-section"><Section title="Flow" level="heading" action={latest === undefined || !execution ? undefined : <Text role="meta">{roundWords(execution, latest)}</Text>}>{flow}</Section></div>}
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
-        {stepsInput && header.end && !needsYou && <div data-slot="run-ending"><Banner title={!ending || ['Settled', 'Stopped', 'Needs you', 'Stopped by you', 'Stopped by the desk'].includes(ending.title) ? undefined : words(ending.title)} actions={endActions()}>
+        {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
           {[ending?.detail ? words(runReasonWords(ending.detail, execution?.document.flow.rules)) : null, header.end.kind === 'stopped' ? header.end.by === 'person' ? 'By you' : 'By the desk' : null].filter(Boolean).join(' · ')}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}

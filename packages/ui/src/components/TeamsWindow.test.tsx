@@ -51,12 +51,14 @@ it('shows three attention columns, cards and the existing face stack',async()=>{
  await mount('running',true)
  expect([...container.querySelectorAll('[data-slot="teams-board-column"]')].map(el=>el.getAttribute('aria-label'))).toEqual(['Needs you','Working','Ready to wrap'])
  expect(container.querySelector('[data-team-row]')?.textContent).toContain('Retry the checkout call')
- expect(container.querySelectorAll('[data-team-row] [data-shape="face"]')).toHaveLength(2)
- expect(container.querySelector('[data-team-row]')?.textContent).toContain('round 2')
+ const seats=container.querySelector('[data-team-row] [data-slot="avatar-stack"]')!
+ expect([...seats.querySelectorAll('[role="img"]')].map(seat=>seat.getAttribute('aria-label')).every(Boolean)).toBe(true)
+ expect(seats.querySelectorAll('[role="img"]')).toHaveLength(2)
+ expect(container.querySelector('[data-team-row]')?.textContent).toContain('Round 1')
  expect(container.querySelector('[role="tablist"]')).toBeNull()
- const faces=container.querySelector('[data-team-row] [data-slot="avatar-stack"] > span')!
- expect(faces.className).toContain('gap-(--hd-space-2)')
- expect(faces.className).not.toContain('-space-x-')
+ // The agents' own marks, whole and side by side: no tile behind one and none over another.
+ expect(seats.querySelector('[data-shape="face"]')).toBeNull()
+ expect(seats.querySelector('span')!.className).not.toContain('-space-x-')
 })
 it('keeps ready Teams visible without opening a fold',async()=>{
  await mount('done')
@@ -179,7 +181,7 @@ it('keeps the empty state behind a successful desk-wide read and retries a faile
 it('finds a Team by its displayed attention status and the names on its Seat avatars',async()=>{
  await mount('needs-you')
  const card=container.querySelector<HTMLButtonElement>('[data-team-row="overview-team"]')!
- const seat=card.querySelector<HTMLElement>('[data-shape="face"][role="img"]')!.getAttribute('aria-label')!
+ const seat=card.querySelector<HTMLElement>('[data-slot="avatar-stack"] [role="img"]')!.getAttribute('aria-label')!
  const search=container.querySelector<HTMLInputElement>('input[aria-label="Search Teams"]')!
  for(const query of ['Approval requested',seat]){
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,query);search.dispatchEvent(new Event('input',{bubbles:true}))})
@@ -200,7 +202,7 @@ it('moves a Team to Needs you only after publication is confirmed',async()=>{
  const review:FindingRunView={run:execution.id,goal:execution.goal,publication:'local',rounds:[{round:2,state:'local',reason:null,pr:7,cards:[2,3]}],boundPr:{repo:'acme/widgets',pr:7},reason:'The review is waiting to be posted.',
   round:2,finished:2,total:2,embargoed:false,open:0,blocking:0,ceilingStop:false,stamp:'read-1',reviewersFinished:null,reviewersTotal:null,pendingExceptions:[],repair:null,unbound:null,undecidable:null}
  await act(async()=>base.patch({findingRuns:new Map([[execution.id,review]])}))
- expect(container.querySelector('[aria-label="Needs you"] [data-slot="issue-mark"]')?.getAttribute('aria-label')).toBe(review.reason)
+ expect(container.querySelector('[aria-label="Needs you"] [data-slot="team-detail"]')?.textContent).toContain(review.reason)
 })
 
 type Snapshot=ReturnType<AppStore['getSnapshot']>

@@ -2302,7 +2302,7 @@ const ICON_MODULES = new Set([
   // A Flow's steps and rules drawn read-only: the curves and arrowheads are
   // computed from the document, the same data geometry as ShapeGraph's lines
   // and a chart's marks. Its cards, words and lists are all design parts.
-  'FlowGraph.tsx',
+  'FlowDrawing.tsx',
 ])
 
 // The thumbnail draws policy roles, branches and loops from flow-layout, not

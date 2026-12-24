@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { endedOnPersonAnswer, type FindingRunView, type FlowExecution, type TriggerGoalStatus, type TriggerPreferences, type TriggerView } from '@harnessdesk/protocol'
-import { ActionError, Button, Chip, EmptyState, Menu, MenuLabel, MenuToggle, SummaryItem, SummaryList, PanelFilter, PanelFooter, PaneColumn, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
+import { ActionError, Button, Chip, EmptyState, StateMark, Menu, MenuLabel, MenuToggle, SummaryItem, SummaryList, PanelFilter, PanelFooter, PaneColumn, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { elapsedSince } from '../lib/clock'
 import { formatMeterUsd, originSubject, triggerGroupingWords } from '../lib/intake'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
@@ -217,7 +217,7 @@ export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger,
               <span className="@[640px]/runs:hidden"> · {started(run)}</span>
             </Text>
           </div></TableCell>
-          <TableCell className="hidden @[460px]/runs:table-cell"><Chip tone={stateOf(run) === 'Needs you' ? 'warning' : run.state === 'running' ? 'info' : run.state === 'settled' ? 'success' : 'neutral'}>{stateOf(run)}</Chip></TableCell>
+          <TableCell className="hidden @[460px]/runs:table-cell"><StateMark>{stateOf(run)}</StateMark></TableCell>
           <TableCell className="hidden @[740px]/runs:table-cell"><Text role="meta">{reviewers(run)}</Text></TableCell>
           <TableCell numeric className="hidden @[520px]/runs:table-cell"><Text role="meta" numeric>{took(run)}</Text></TableCell>
           <TableCell numeric className="hidden @[640px]/runs:table-cell"><Text role="meta" numeric title={run.startedAt == null ? undefined : new Date(run.startedAt).toISOString()}>{started(run)}</Text></TableCell>

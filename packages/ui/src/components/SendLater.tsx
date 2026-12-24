@@ -24,7 +24,7 @@ export const SendLater = ({ onSchedule, disabled = false }: { onSchedule(sendAt:
       <Popover
         aria-label="Send later"
         title="Send later"
-        label={<ClockIcon size={15} />}
+        label={<ClockIcon />}
         disabled={disabled}
         drop="up"
         align="right"

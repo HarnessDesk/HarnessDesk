@@ -67,7 +67,6 @@ it('draws one title, description, body inset, and footer anatomy', () => {
   expect(head?.querySelector('[data-testid="leading-icon"]')).toBeNull()
   expect(head?.querySelector('button[aria-label="Close"]')).not.toBeNull()
   expect(head?.querySelector('[data-slot="dialog-description"]')?.textContent).toBe('From one agent to another')
-  expect(head?.hasAttribute('data-lines')).toBe(true)
   const body = document.body.querySelector('[data-slot="modal-dialog-body"]')
   expect(body?.getAttribute('data-layout')).toBe('form')
   expect(body?.firstElementChild?.getAttribute('data-slot')).toBe('dialog-body-prelude')
@@ -81,7 +80,9 @@ it('draws one title, description, body inset, and footer anatomy', () => {
   expect(footer?.querySelector('[data-slot="dialog-footer-navigation"]')?.textContent).toBe('Help')
   const actions = footer?.querySelector('[data-slot="dialog-footer-actions"]')
   expect([...actions?.querySelectorAll('button') ?? []].map(button => button.textContent)).toEqual(['Save', 'Cancel'])
-  expect(modalSheet).toMatch(/\.footer\s*\{[^}]*min-height:\s*calc\(var\(--hd-inset-dialog\)\s*\+\s*var\(--hd-inset-dialog\)\s*\+\s*var\(--hd-btn-h\)\s*\+\s*var\(--hd-border-width\)\)/s)
+  expect(modalSheet).toMatch(/\.footer\s*\{[^}]*min-height:\s*calc\(var\(--hd-space-4\)\s*\+\s*var\(--hd-btn-h\)\s*\+\s*var\(--hd-inset-dialog\)\)/s)
+  // One sheet: the footer has no ground and no rule of its own.
+  expect(/\.footer\s*\{([^}]*)\}/s.exec(modalSheet)?.[1]).not.toMatch(/background|border/)
   expect(modalSheet).toMatch(/\.footerActions\s*\{[^}]*flex-direction:\s*row-reverse/s)
 })
 
@@ -107,7 +108,6 @@ it('holds a head with lines under its name to their top, with the aside on the n
     </DialogHead>,
   )
   const head = document.body.querySelector('[data-slot="dialog-head"]')
-  expect(head?.hasAttribute('data-lines')).toBe(true)
   const title = head?.querySelector('h2')
   expect(title?.textContent).toBe('code-review')
   // The aside shares the name's line; the lines sit under it, in the heading.
@@ -115,7 +115,7 @@ it('holds a head with lines under its name to their top, with the aside on the n
   expect(title?.parentElement?.parentElement?.querySelector('[data-testid="line"]')).not.toBeNull()
   expect(head?.querySelector('button[aria-label="Close"]')).not.toBeNull()
   expect(head?.querySelector('[data-testid="tile"]')).toBeNull()
-  expect(modalSheet).toMatch(/\.header\[data-lines\]\s*\{[^}]*align-items:\s*flex-start/s)
+  expect(modalSheet).toMatch(/\.header\s*\{[^}]*align-items:\s*flex-start/s)
   expect(head?.querySelector('[data-slot="dialog-description"]')?.className).toContain('text-(--hd-secondary-foreground)')
   expect(head?.querySelector('[data-slot="dialog-description"]')?.className).toContain('text-(length:--hd-text-sm)')
 })

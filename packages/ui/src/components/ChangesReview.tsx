@@ -428,7 +428,7 @@ const ReviewBody = ({ root, returnTo }: ReviewProps) => {
         {/* The way back Escape and ⌘W take is a button at the head of the page, whatever the page holds:
             a review that is empty, clean or long is never a dead end, and the way out does not depend on
             where the keyboard is — a terminal that has the focus keeps Escape for its shell (2026-12-15). */}
-        <PageOptions actionLast action={{ label: returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation', run: () => store.returnToWork() }}
+        <PageOptions action={{ label: returnTo.kind === 'room' ? 'Back to the Team' : 'Back to the conversation', quiet: true, run: () => store.returnToWork() }}
           choices={read.gitNotInstalled || (empty && !ownedReview) ? [] : [{ id: 'view', label: 'Changes views', value: staged ? 'staged' : 'working', mode: 'menu',
             items: [{ value: 'working', label: 'Working tree' }, { value: 'staged', label: 'Staged' }],
             change: value => setStaged(value === 'staged') }]}>

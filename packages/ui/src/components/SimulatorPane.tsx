@@ -110,10 +110,10 @@ const SimulatorPreview = ({ turns }: { turns: readonly Turn[] }) => {
     {frame ? <>
       <Row density="compact" title={frame.device} tooltip={frame.device} desc={[frame.runtime, dimensions].filter(Boolean).join(' · ')}
         control={<>
-          {live && <Button variant="ghost" size="icon-sm" aria-label="Refresh simulator screen" title="Refresh simulator screen" disabled={tapping} onClick={refresh}><RefreshIcon size={15} /></Button>}
-          <Button variant="ghost" size="icon-sm" aria-label="Open simulator screenshot" title="Open simulator screenshot" onClick={() => setPreview({ url: shown!, name: frame.device })}><ZoomInIcon size={15} /></Button>
+          {live && <Button variant="ghost" size="icon-sm" aria-label="Refresh simulator screen" title="Refresh simulator screen" disabled={tapping} onClick={refresh}><RefreshIcon /></Button>}
+          <Button variant="ghost" size="icon-sm" aria-label="Open simulator screenshot" title="Open simulator screenshot" onClick={() => setPreview({ url: shown!, name: frame.device })}><ZoomInIcon /></Button>
           <Button variant="ghost" size="icon-sm" aria-label="Save simulator screenshot" title="Save simulator screenshot"
-            render={<a href={shown} download="simulator.png" />} nativeButton={false}><DownloadIcon size={15} /></Button>
+            render={<a href={shown} download="simulator.png" />} nativeButton={false}><DownloadIcon /></Button>
         </>} />
       <ToolPaneStage framed inset>
         <ToolPaneGuest as="img" framed src={shown} alt={live ? 'iOS Simulator screen. Click to tap.' : 'Latest iOS Simulator screenshot'}

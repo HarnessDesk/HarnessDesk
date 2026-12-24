@@ -67,9 +67,9 @@ for (const destination of WALL_DESTINATIONS) {
           await expect(facts).toBeInViewport()
         }
         if (destination.viewChoice === 'Flow') {
-          // The native Flow engine is lazy. Its outer Run is visible while
+          // The Flow drawing is lazy. Its outer Run is visible while
           // Suspense still shows loading text; capture the recorded drawing.
-          await expect(page.locator('[data-slot="workbench-main"] [data-slot="flow-canvas"] .react-flow__node')).toHaveCount(4)
+          await expect(page.locator('[data-slot="workbench-main"] [data-slot="flow-drawing"] [data-flow-node]')).toHaveCount(4)
         }
         await applyLeftColumnActions(page, destination)
         await applySettingsNavigationActions(page, destination)

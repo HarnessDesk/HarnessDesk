@@ -65,7 +65,7 @@ export const applyFrameActions = async (page: Page, actions: FrameActions): Prom
     if (actions.viewChoice === 'Flow' && await unified.count()) {
       await expect(unified.locator('[data-slot="run-flow"]')).toBeVisible()
     } else {
-      await page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: /^(View|Chat|Split|Board|List|All|Open|Blocking|Running)$/ }).click()
+      await page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: /^(View|Together|Split|Board|List|All|Open|Blocking|Running)$/ }).click()
       const choice = page.getByRole('menuitem', { name: actions.viewChoice, exact: true })
         .or(page.getByRole('menuitemradio', { name: actions.viewChoice, exact: true }))
         .or(page.getByRole('switch').filter({ has: page.getByText(actions.viewChoice, { exact: true }) }))

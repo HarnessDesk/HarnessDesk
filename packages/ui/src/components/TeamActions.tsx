@@ -72,7 +72,7 @@ export const useTeamActions = (room: string, options: {
     </>,
     dialogs: <>
       {renaming && goal && <Dialog title="Rename Team" onClose={() => setRenaming(false)} footer={<>
-        <Button disabled={!rename.trim() || record} onClick={() => void renameSubject()}>Rename</Button><Button variant="quiet" onClick={() => setRenaming(false)}>Cancel</Button>
+        <Button disabled={!rename.trim() || record} onClick={() => void renameSubject()}>Rename</Button><Button variant="secondary" onClick={() => setRenaming(false)}>Cancel</Button>
       </>}><FormStack><Field label="Brief">{control => <Input {...control} value={rename} onChange={event => setRename(event.target.value)} autoFocus onFocus={selectOnFocus}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void renameSubject() } }} />}</Field></FormStack>{renameError && <ActionError>{renameError}</ActionError>}</Dialog>}
       {wrapping && goal && <GoalWrap view={goal} onClose={() => setWrapping(false)} />}

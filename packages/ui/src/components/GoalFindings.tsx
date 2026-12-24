@@ -4,9 +4,6 @@ import { useEffect, useState } from 'react'
 import {
   Banner,
   Button,
-  Chip,
-  CodeText,
-  MetaList,
   NativeSelect,
   Note,
   Page,
@@ -16,15 +13,16 @@ import {
   Switch,
   Menu,
   MenuToggle,
-  SummaryList,
-  SummaryItem,
+  StateMark,
+  Text,
+  Toolbar,
   ToolPane,
   ToolPaneBody,
   ToolPaneEmptyState,
   ToolPaneMessage,
 } from '../design'
 import { ReviewIcon } from './Icons'
-import { emptyFindingsState, blockingWords, FILTER_LABEL, goalHasBoundPr, lifecycleTone, lifecycleWords, type FindingFilter } from '../lib/findings'
+import { emptyFindingsState, FILTER_LABEL, findingState, goalHasBoundPr, type FindingFilter } from '../lib/findings'
 import { runPublication } from '../lib/review-publication'
 import { goalRunLabel, goalRunOf, goalRunsOf } from '../lib/goal-run'
 import { usePane, useSnapshot, useStore } from '../state/context'
@@ -127,6 +125,8 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
     && state.totals?.all === 0 && rows.length === 0 && (runView?.open ?? 0) === 0 && (runView?.blocking ?? 0) === 0)
   const reports = runView?.play?.findings ?? []
   const hasCountedFindings = reports.length > 0 || rows.length > 0 || (state?.totals?.all ?? 0) > 0
+  const openCount = (state?.totals?.open ?? 0) + reports.filter(one => !one.verdict).length
+  const allCount = (state?.totals?.all ?? 0) + reports.length
   // Other runs' open findings stay decidable, each against its own run.
   const fromEarlier = run
     ? rows.filter((one) => one.origin.goal === goal && one.origin.run !== run.id && runs.some((other) => other.id === one.origin.run) &&
@@ -137,7 +137,7 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
   const refusal = record ? RECORD_REASON : runView?.undecidable ?? (!runView || (runView.reason === null && runView.blocking === 0)
     ? 'This Run has no decision waiting' : false)
   useTopBarView(owner, {
-    verb: { label: 'Decide this run', disabled: refusal, run: () => setDeciding(true) },
+    verb: { label: 'Decide this run', quiet: true, disabled: refusal, run: () => setDeciding(true) },
     view: { narrowed: filter !== 'all', content: close => <Menu close={close}>
       {FILTERS.map(one => <MenuToggle key={one} label={FILTER_LABEL[one]} checked={filter === one}
         onChange={() => { setFilter(one); close() }} />)}
@@ -145,14 +145,13 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
   }, Boolean(owner))
 
   return (
-    <ToolPane variant="integrated" aria-label="Findings">
+    <ToolPane variant="integrated" ground="page" aria-label="Findings">
       <ToolPaneBody bleed>
-        <Page width="reading">
-        {hasCountedFindings && <SummaryList aria-label="Findings summary">
-          <SummaryItem label="Open">{(state?.totals?.open ?? 0) + reports.filter(one => !one.verdict).length}</SummaryItem>
-          <SummaryItem label="Blocking">{state?.totals?.blocking ?? 'Not recorded'}</SummaryItem>
-          <SummaryItem label="All">{(state?.totals?.all ?? 0) + reports.length}</SummaryItem>
-        </SummaryList>}
+        <Page width="wide">
+        {!noFindings && (hasCountedFindings || !boundPr) && <Toolbar facts role="group" aria-label="Findings summary">
+          {hasCountedFindings && <span><Text role="member">{openCount} open</Text><Text role="muted">{` · ${state?.totals ? `${state.totals.blocking} blocking` : 'blocking not recorded'}${allCount > openCount ? ` · ${allCount} in all` : ''}`}</Text></span>}
+          {!boundPr && <Text role="meta" title={record ? undefined : 'These findings stay on this desk until the Team has a pull request.'}>{record ? 'No pull request was bound' : 'No pull request yet'}</Text>}
+        </Toolbar>}
         {runs.length > 1 && run && (
           <NativeSelect aria-label="Run" value={run.id} onChange={(event) => setChosen(event.target.value)}>
             {runs.map((one, index) => (
@@ -188,8 +187,6 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
               }
             />
           </Rows>
-        ) : !noFindings ? (
-          <Note>{record ? 'Local findings — no pull request was bound to this Team.' : 'Local findings — no pull request is bound to this Team yet.'}</Note>
         ) : null}
         {publicationError && (
           <Banner tone="danger" title="This preference could not be saved">{publicationError}</Banner>
@@ -213,26 +210,25 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
             <ToolPaneEmptyState icon={<ReviewIcon />} title="No findings recorded" />
         ) : (
           <Rows>
-            {rows.map((row) => (
-              <RowButton
+            {rows.map((row) => {
+              const { state: mark, word } = findingState(row)
+              const elsewhere = row.origin.goal !== goal || (run && row.origin.run !== run.id)
+              return <RowButton
                 key={row.id}
                 onClick={() => setOpened({
                   finding: row.id,
                   originRun: row.origin.goal === goal ? row.origin.run : null,
                 })}
+                kind="record"
                 layout="record"
-                title={row.title || 'Untitled finding'}
-                desc={
-                  <MetaList ink="muted">
-                    <CodeText size="inherit">#<span className="select-all">{row.id}</span></CodeText>
-                    <span>{blockingWords(row)}</span>
-                    {(row.origin.goal !== goal || (run && row.origin.run !== run.id)) && <span>Raised in round {row.origin.round} · of another {row.origin.goal !== goal ? 'Team' : 'run'}</span>}
-                    {row.restored && <span>from a backup</span>}
-                  </MetaList>
-                }
-                control={<Chip tone={lifecycleTone(row)}>{lifecycleWords(row)}</Chip>}
+                title={<span title={`#${row.id}`}>{row.title || 'Untitled finding'}</span>}
+                desc={elsewhere || row.restored ? [
+                  elsewhere ? `Raised in round ${row.origin.round} of another ${row.origin.goal !== goal ? 'Team' : 'run'}` : null,
+                  row.restored ? 'From a backup' : null,
+                ].filter(Boolean).join(' · ') : undefined}
+                control={<StateMark state={mark}>{word}</StateMark>}
               />
-            ))}
+            })}
           </Rows>
         )}
         {state?.next && !loadingFirstPage && (

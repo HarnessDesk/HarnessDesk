@@ -385,12 +385,16 @@ const SummaryItem = ({ className, label, icon, children, note, noteKind = 'text'
     noteKind?: 'text' | 'path'
   }) => {
   const panel = useContext(SummarySurface) === 'panel'
-  const iconKey = useContext(SummaryKeys) === 'icon' && icon != null
+  const iconKeys = useContext(SummaryKeys) === 'icon'
+  const iconKey = iconKeys && icon != null
   const onLine = panel && action != null
   return <div data-slot="summary-item" {...(numeric ? { 'data-numeric': '' } : {})}
     {...(kind === 'path' ? { 'data-kind': 'path' } : {})}
     className={cn('col-span-full grid grid-cols-subgrid gap-y-(--hd-space-0-5)',
-      panel ? cn(onLine ? PANEL_ACTION_ROW : 'py-(--hd-space-2)', 'border-b-(length:--hd-border-width) border-(--hd-border) last:border-b-0') : 'p-(--hd-inset-row) gap-x-(--hd-space-6) border-b-(length:--hd-border-width) border-[color:var(--hd-card-divider,var(--hd-border))] last:border-b-0', className)} {...props}>
+      panel ? iconKeys
+        /* Named by glyphs, the facts are one column of short lines: each is `--hd-panel-row-h` tall like every other row in the card, and needs no rule. */
+        ? !onLine && 'py-[calc((var(--hd-panel-row-h)_-_var(--hd-line-sm))_/_2)]'
+        : cn(onLine ? PANEL_ACTION_ROW : 'py-(--hd-space-2)', 'border-b-(length:--hd-border-width) border-(--hd-border) last:border-b-0') : 'p-(--hd-inset-row) gap-x-(--hd-space-6) border-b-(length:--hd-border-width) border-[color:var(--hd-card-divider,var(--hd-border))] last:border-b-0', className)} {...props}>
     {iconKey
       /* The glyph sits on the value's first line: one line box tall, centred in it. */
       ? <dt data-slot="summary-icon" title={typeof label === 'string' ? label : undefined}

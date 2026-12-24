@@ -1,17 +1,16 @@
-import { Children, createContext, forwardRef, useContext, useEffect, useId, useRef, useState } from 'react'
+import { Children, createContext, forwardRef, useContext, useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
-import { ArrowLeftIcon, MoreIcon, PaperclipIcon, PlusIcon, ReviewIcon } from '@/components/Icons'
+import { MoreIcon, PaperclipIcon, PlusIcon, ReviewIcon } from '@/components/Icons'
 import { AvatarStack, type StackMember } from './avatar-stack'
 import { Button, buttonEdge } from './button'
-import { EmptyState } from './empty-state'
-import { dotTint, type Tint, type Tone } from './tone'
+import { type Tint, type Tone } from './tone'
 import { Chip } from '../patterns/Settings'
 
-/** Shared fit geometry for readable open columns and their folded rails. */
+/** How far a lane that reports facts may give way, and how wide it may grow: a card stays readable at both. */
 export const BOARD_COLUMN_MIN_WIDTH = 220
-export const BOARD_RAIL_WIDTH = 44
+export const BOARD_COLUMN_MAX_WIDTH = 640
 
 /**
  * Work in columns: what is waiting, what is being done, and who has it.
@@ -22,45 +21,36 @@ export const BOARD_RAIL_WIDTH = 44
  * says who, how urgent, and how much conversation has accumulated, and none of
  * them says "in progress": the column already did.
  *
- * Two things the references got right and are kept:
+ * Three rules draw it:
  *
- *   The column is a panel, not a gap.   A tinted ground with the cards floating
- *                                       on it means a half-empty column still
- *                                       reads as a column, and a drag has an
- *                                       obvious target. Columns separated by
- *                                       whitespace collapse into ambiguity the
- *                                       moment one of them empties.
+ *   A lane with cards is a ground.      Its cards float on one quiet step, so
+ *                                       the lane needs no line round itself
+ *                                       and no dot before its name.
  *
- *                                       That claim was only three-quarters
- *                                       true as drawn: the ground was there
- *                                       and the *edge* was not, so an empty
- *                                       column shrank to the height of its own
- *                                       name and the row of five read as three
- *                                       panels and two labels. A column now
- *                                       carries a border and a floor, and both
- *                                       exist for the empty case — the full
- *                                       one never needed either.
+ *   A lane with nothing is its name.    "In review 0" on the page, with no box
+ *                                       under it: an empty panel is the
+ *                                       largest thing on a board and says the
+ *                                       least. A lane a person can add to is
+ *                                       never bare, because the ground is
+ *                                       where the card will land.
  *
- *   The count sits next to the name.    Not in a badge on the right. The
- *                                       question "how many are stuck in review"
- *                                       is asked while reading the name, and an
- *                                       answer at the other end of the header is
- *                                       a second saccade for no reason.
+ *   The count sits beside the name.     The question "how many are stuck in
+ *                                       review" is asked while reading the
+ *                                       name, and an answer at the other end
+ *                                       of the heading is a second look for no
+ *                                       reason.
  *
- * One thing they got wrong and is not kept: colouring the column by *state*
- * with the state palette — a green "Done" column and a red "Blocked" column
- * push every card inside them into a verdict they have not earned, and a card
- * sitting in red for three days starts to read as an incident. Columns take a
- * `tint`, which identifies; only the card's `priority` takes a `tone`, which
- * judges. That is the rule in tone.ts, applied where it bites hardest.
+ * A lane never takes a colour of its own. A green "Done" lane and a red
+ * "Blocked" lane push every card inside them into a verdict they have not
+ * earned, and a card sitting in red for three days starts to read as an
+ * incident. Only a card says what it needs.
  *
  * Drag-and-drop is deliberately not here. The board's *shape* is a design
  * question and belongs in the system; which dnd library moves the cards is an
  * application question, and every column and card below is a plain element a
  * draggable wrapper can take over without this file knowing.
  *
- * A scrolling board keeps its token-backed scrollbar visible at rest. Empty
- * states can use BoardColumn's controlled named rails, leaving room for work.
+ * A scrolling board keeps its token-backed scrollbar visible at rest.
  */
 
 type BoardProps = React.ComponentProps<'div'> & {
@@ -97,6 +87,9 @@ const Board = ({ className, wrap = false, derived = false, onFocus, ...props }: 
       {...(derived ? { 'data-derived': '' } : {})}
       className={cn(
         'items-start gap-3 pb-2',
+        /* A board of facts stands on the page itself: its inset puts a bare
+           lane's name on the page title's own line. */
+        derived && 'gap-4 px-(--hd-inset-dense) pt-(--hd-space-1)',
         wrap
           ? /* The parent decides the column is fluid; the column keeps its own
                fixed width for every other board, and knows nothing about this. */
@@ -131,13 +124,8 @@ type BoardColumnProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   width?: 'lane' | 'fluid'
   headingAs?: 'h2' | 'h3'
   title: React.ReactNode
-  /** A controlled rail: keep the contents mounted while the lane is folded. */
-  collapsed?: boolean
-  onCollapsedChange?: (collapsed: boolean) => void
   /** Shown beside the name. Pass `items.length`; it is not inferred. */
   count?: number
-  /** Which column this is. Identity, never a verdict — see above. */
-  tint?: Tint
   /** The ⋮ menu and anything else that acts on the whole column. */
   actions?: React.ReactNode
   /** Fires the add affordance in the header and the one at the foot. */
@@ -167,9 +155,6 @@ const BoardColumn = ({
   headingAs: Heading = 'h3',
   title,
   count,
-  collapsed = false,
-  onCollapsedChange,
-  tint = 'blue',
   actions,
   onAdd,
   addLabel = 'Add card',
@@ -179,67 +164,35 @@ const BoardColumn = ({
   style,
   ...props
 }: BoardColumnProps) => {
-  const contentId = useId()
-  const railRef = useRef<HTMLButtonElement>(null)
-  const foldRef = useRef<HTMLButtonElement>(null)
-  const [focusPending, setFocusPending] = useState<boolean | null>(null)
-  const toggle = (next: boolean) => {
-    setFocusPending(next)
-    onCollapsedChange?.(next)
-  }
-  useEffect(() => {
-    if (focusPending === null) return
-    setFocusPending(null)
-    // A controlled owner may refuse the request. Retire it at this commit,
-    // so a later resize cannot inherit a click's focus transfer.
-    if (collapsed !== focusPending) return
-    const target = collapsed ? railRef : foldRef
-    target.current?.focus()
-  }, [collapsed, focusPending])
   const derived = useContext(BoardContext)
-  const empty = Children.toArray(children).length === 0
+  const takesCards = !derived && (onAdd != null || onAddTitle != null)
+  const bare = !takesCards && Children.toArray(children).length === 0
+  /* Facts share the room the pane has: a lane of them gives way to its floor
+     and stops growing where a card would stretch. Lanes a person fills keep
+     the one width, so a card never moves under the pointer. */
+  const shares = derived && !bare && width === 'lane'
 
   return <section
     data-slot="board-column"
-    data-collapsed={collapsed || undefined}
+    data-bare={bare || undefined}
     className={cn(
-      /* The border is the half of "a column is a panel" that was missing, and
-         `min-h` is the other: an empty column has nothing to give it height,
-         and one that collapses to its own title has stopped being a target to
-         drop on. The floor is roughly two cards' worth — enough to read as a
-         column, short enough that five of them still fit a pane. */
+      'flex min-w-0 flex-col',
       /* A container, so a card can ask how much room *this column* has rather
          than how wide the pane is. The two are the same question on a board
          of one column and a very different one on a board of five inside a
-         room's right half. */
-      '@container/board-column flex h-fit min-w-0 min-h-40 shrink-0 flex-col gap-2 rounded-(--hd-plate-radius)',
-      'border border-(--hd-border-strong) bg-(--hd-muted) p-(--hd-inset-dense)',
-      width === 'fluid' ? 'w-full' : 'w-(--hd-board-column-width)',
-      collapsed && 'w-(--board-rail-width) self-stretch items-center px-(--hd-space-1-5)',
+         room's right half. A bare lane is as wide as its words, which a
+         container cannot be. */
+      !bare && '@container/board-column h-fit gap-2 rounded-(--hd-plate-radius) bg-(--hd-muted) p-(--hd-inset-dense)',
+      bare ? 'shrink-0' : shares ? 'flex-1' : width === 'fluid' ? 'w-full shrink-0' : 'w-(--hd-board-column-width) shrink-0',
       className,
     )}
     {...props}
-    style={collapsed ? { ...style, '--board-rail-width': `${BOARD_RAIL_WIDTH}px` } as React.CSSProperties : style}
+    style={shares ? { minWidth: BOARD_COLUMN_MIN_WIDTH, maxWidth: BOARD_COLUMN_MAX_WIDTH, ...style } : style}
   >
-    {collapsed && <Button ref={railRef} variant="ghost" size="content-min" className="flex h-full w-full flex-col justify-start gap-2 py-2" aria-label={`${title}${count != null ? ` ${count}` : ''} — Open column`} aria-expanded={false} aria-controls={contentId} onClick={() => toggle(false)}>
-      <span className="whitespace-nowrap [writing-mode:vertical-rl] rotate-180">{title}</span>
-      <span className="text-xs tabular-nums text-(--hd-muted-foreground)">{count}</span>
-    </Button>}
-    {/* The state dot hangs before the card's text column. Its size and gap
-        spend part of the card inset; the rest is clearance for the heading. */}
-    <header hidden={collapsed} className={cn(collapsed ? 'hidden' : 'flex', "items-center gap-1.5 pb-0.5 ps-[calc(var(--hd-inset-card)+var(--hd-border-width)-2*var(--hd-space-1-5))]")}>
-      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotTint({ tint }))} />
-      <Heading className="min-w-0 flex-1 truncate text-base font-medium">{title}</Heading>
-      {count != null && (
-        <span
-          /* A count is a fact, so it is set in the figure face and given a
-             ground of its own: at 280px the bare number sat close enough to
-             the ⋮ and the + to read as a third control. */
-          className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-(--hd-radius-sm) bg-(--hd-background) px-1 text-xs tabular-nums text-(--hd-muted-foreground)"
-        >
-          {count}
-        </span>
-      )}
+    {/* A name stands on the line its cards' own words start on; a bare one keeps the height that puts it level with them. */}
+    <header className={cn('flex items-center gap-2', bare ? 'p-(--hd-inset-dense)' : 'ps-[calc(var(--hd-inset-row)+var(--hd-border-width))]')}>
+      <Heading className={cn('min-w-0 truncate text-sm leading-(--hd-line-sm) font-medium', bare && 'text-(--hd-muted-foreground)')}>{title}</Heading>
+      {count != null && <span className="shrink-0 text-xs tabular-nums text-(--hd-muted-foreground)">{count}</span>}
       {!derived && onAdd && (
         <button
           type="button"
@@ -247,29 +200,25 @@ const BoardColumn = ({
           title={addLabel}
           aria-label={addLabel}
           className={cn(
-            'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+            'ms-auto inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
             /* Only the header's actual last item earns the pull onto the
                column's own inset — with `actions` after it, the + is not
                that item, and pulling it too would crowd it into `actions`
                instead of the gap the two currently share. */
-            !actions && buttonEdge('icon-xs', 'end', 14).className,
+            !actions && buttonEdge('icon-xs', 'end').className,
           )}
-          style={!actions ? buttonEdge('icon-xs', 'end', 14).style : undefined}
+          style={!actions ? buttonEdge('icon-xs', 'end').style : undefined}
         >
           <PlusIcon />
         </button>
       )}
-      {onCollapsedChange && <Button ref={foldRef} variant="ghost" size="icon-xs" className="my-[calc((var(--hd-line)-var(--hd-icon-target))/2)]" aria-label={`Fold ${title}`} title={`Fold ${title}`} aria-expanded={true} aria-controls={contentId} onClick={() => toggle(true)}><ArrowLeftIcon /></Button>}
       {actions}
     </header>
-    <div id={contentId} data-slot="board-column-content" hidden={collapsed} className={cn(collapsed ? 'hidden' : 'flex', 'min-w-0 flex-col gap-2')}>{children}</div>
-    {!collapsed && derived && empty && (
-      <EmptyState variant="inline" data-slot="board-empty" className="ps-[calc(var(--hd-inset-card)+var(--hd-border-width))] text-left" title="Nothing here" />
-    )}
+    {!bare && <div data-slot="board-column-content" className="flex min-w-0 flex-col gap-2">{children}</div>}
     {/* The second entry point, at the foot where the eye ends after reading the
         column. A composer when the column can take a title on the spot, and a
         plain slot when adding means opening something. */}
-    {!collapsed && !derived && (onAddTitle ? (
+    {!derived && (onAddTitle ? (
       <BoardAddCard onAdd={onAddTitle} label={addLabel} placeholder={addPlaceholder} />
     ) : (
       onAdd && (
@@ -398,6 +347,10 @@ const BoardAddCard = ({
 
 type BoardCardProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   title: React.ReactNode
+  /** The card's number, at the end of its title. It gives its place to `actions` while the card is pointed at. */
+  aside?: React.ReactNode
+  /** What the card asks of a person, straight under its title. */
+  attention?: React.ReactNode
   /** Who has it. Empty means unassigned, which the card says out loud. */
   assignees?: StackMember[]
   /** The one judgement a card carries. */
@@ -408,8 +361,10 @@ type BoardCardProps = Omit<React.ComponentProps<'div'>, 'title'> & {
   comments?: number
   /** A cover image, a diff stat, a `Progress` — anything above the title. */
   cover?: React.ReactNode
-  /** The current or recorded owner, immediately after the task description. */
+  /** The current or recorded owner, on the card's second line. */
   owner?: React.ReactNode
+  /** How the work stands, at the far end of the owner's line. */
+  standing?: React.ReactNode
   /** A direct response to work that needs a person. */
   nextAction?: React.ReactNode
   /**
@@ -424,11 +379,13 @@ type BoardCardProps = Omit<React.ComponentProps<'div'>, 'title'> & {
    */
   note?: React.ReactNode
   /**
-   * The foot's left end: a timestamp, a dependency count, anything small. An
-   * item in it that needs the card's width marks itself `data-board-row` and
-   * gets a line of its own above the rest (see the foot below).
+   * Facts the card has besides who and when: files, dependencies, evidence. A
+   * card with none passes nothing and draws no line for them. An item that
+   * needs the card's width marks itself `data-board-row` and gets a line of
+   * its own above the rest.
    */
   meta?: React.ReactNode
+  /** The card's menu. It stands on the title's line, shown while the card is pointed at, focused or open. */
   actions?: React.ReactNode
 }
 
@@ -463,7 +420,7 @@ const BoardCardNote = ({ note }: { readonly note: React.ReactNode }) => {
         {note}
       </p>
       {(clipped || open) && (
-        <Button variant="link" size="inline" className="self-start text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button variant="link" size="inline" edgePlate="line" className="self-start text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Show less' : 'Show all'}
         </Button>
       )}
@@ -474,6 +431,8 @@ const BoardCardNote = ({ note }: { readonly note: React.ReactNode }) => {
 const BoardCard = ({
   className,
   title,
+  aside,
+  attention,
   assignees,
   priority,
   tag,
@@ -481,134 +440,117 @@ const BoardCard = ({
   comments,
   cover,
   owner,
+  standing,
   nextAction,
   note,
   meta,
   actions,
   ...props
-}: BoardCardProps) => {
-  const hasFoot = attachments != null || comments != null || meta != null || actions != null
-
-  return (
-    <article
-      data-slot="board-card"
-      className={cn(
-        /* A card is a container, so it takes the container rung of the shape
-           ladder rather than the control rung it used to share with the chips
-           printed on it. The edge is the stronger of the two border steps:
-           a card floating on the column's own grey needs to enclose, and the
-           4%-black hairline it had reads as a fold in the ground rather than
-           as the edge of an object. */
-        'flex min-w-0 flex-col gap-2.5 rounded-(--hd-plate-radius) border border-(--hd-border-strong) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-card) shadow-(--hd-shadow-xs)',
-        className,
-      )}
-      {...props}
-    >
-      {cover}
-      {/* `min-w-0` and `break-words`, together, and both for the same string:
-          a title that is one long token with no spaces in it.
-
-          A card's title is written by whoever added the work, and on this
-          board that is often a path or a symbol —
-          `packages/server/src/methods/conversation.ts::resumeAfterCompaction`
-          is a real one. A flex child's minimum size is its content, so
-          without `min-w-0` the card widened to fit it; and a word with no
-          break opportunity does not wrap, so without `break-words` the text
-          simply ran on. Drawn together they let a card push its title
-          through its own edge, across the column beside it and out of the
-          pane — which is what it did until this fixture was written. */}
-      <div className="flex min-w-0 flex-col gap-1">
-        <h4 className="text-base leading-(--hd-line) font-medium break-words">{title}</h4>
-        {note && (
-          /* Clamped at two lines, and reachable in full on hover when it is
-             plain text. The clamp is the right call — a card that grows with
-             its description stops being scannable — but a blocked card whose
-             reason is three lines long was showing two of them and no way to
-             the third, which is the trip to the channel this line exists to
-             save. */
-          <BoardCardNote note={note} />
+}: BoardCardProps) => (
+  <article
+    data-slot="board-card"
+    className={cn(
+      /* The registry card's own edge and ground, at a row's inset: a board is
+         read down its lanes, so a card is two lines and stands close. */
+      'group/board-card flex min-w-0 flex-col gap-2 rounded-(--hd-plate-radius) border border-(--hd-card-border) bg-(--hd-card) [--stack-surface:var(--hd-card)] p-(--hd-inset-row)',
+      className,
+    )}
+    {...props}
+  >
+    {cover}
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 items-start gap-2">
+        {/* `min-w-0` and `break-words`, together, and both for the same string:
+            a title that is one long token with no spaces in it — a path or a
+            symbol. A flex child's minimum size is its content, so without the
+            first the card widens to fit it; a word with no break opportunity
+            does not wrap, so without the second it runs through the edge. */}
+        <h4 className="min-w-0 flex-1 text-base leading-(--hd-line) font-(--hd-member-weight) break-words">{title}</h4>
+        {(aside != null || actions != null) && (
+          <span className={cn('relative flex h-(--hd-line) shrink-0 items-center justify-end gap-1', actions != null && 'min-w-(--hd-icon-target)')}>
+            {aside != null && (
+              <span
+                className={cn(
+                  'text-xs tabular-nums text-(--hd-muted-foreground)',
+                  actions != null && '[@media(hover:hover)]:group-focus-within/board-card:opacity-0 [@media(hover:hover)]:group-hover/board-card:opacity-0 [@media(hover:hover)]:group-has-[[aria-expanded=true]]/board-card:opacity-0',
+                )}
+              >
+                {aside}
+              </span>
+            )}
+            {actions != null && (
+              <span className="flex items-center group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:hover)]:absolute [@media(hover:hover)]:end-0 [@media(hover:hover)]:opacity-0">
+                {actions}
+              </span>
+            )}
+          </span>
         )}
       </div>
-      {owner}
-      {(assignees != null || priority != null || tag != null) && (
-        /* Wraps, and the wrap is the point.
-           ------------------------------------------------------------------
-           Three things share this row and only two of them can give ground:
-           the avatars are a fixed size and the judgement is the news, so a
-           narrow column used to crush the tag down to `p.` — a chip with one
-           letter in it, which reads as breakage rather than as a truncated
-           path. Allowed to wrap, the tag takes a line of its own instead,
-           which costs 22px on a card that is already a column and keeps the
-           thing it was drawn to say.
-
-           `justify-end` with `mr-auto` on the avatars rather than a spacer
-           element, because a spacer is a flex item and would have taken a
-           whole line to itself the moment the row wrapped. */
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {assignees != null &&
-            (assignees.length > 0 ? (
-              <AvatarStack className="mr-auto" members={assignees} size="sm" max={3} />
-            ) : (
-              /* Said, not left blank. An unassigned card and a card whose
-                 avatars failed to load look identical otherwise, and the
-                 board's whole job is to show who has what. */
-              <span className="mr-auto text-xs text-(--hd-muted-foreground)">Unassigned</span>
-            ))}
-          {tag && (
-            /* A tag stays on one line: wrapping it spills into the note and foot. */
-            <Chip
-              size="sm"
-              tint={tag.tint}
-              className="min-w-0 max-w-full truncate"
-              {...(typeof tag.label === 'string' ? { title: tag.label } : {})}
-            >
-              {tag.label}
-            </Chip>
-          )}
-          {priority && (
-            /* Keep the priority whole: shrinking can wrap its reading through the pill. */
-            <Chip tone={priority.tone} className="shrink-0 whitespace-nowrap">{priority.label}</Chip>
-          )}
-        </div>
-      )}
-      {nextAction && <div className="flex min-w-0">{nextAction}</div>}
-      {hasFoot && (
-        /* A meta item that needs the card's whole width — a row of evidence
-           chips, whose facts are sentences — marks itself `data-board-row`.
-           The foot then flattens the group holding it into its own items and
-           wraps: the row takes a line of its own at the full width, and the
-           small facts and the ⋯ share the last line, the ⋯ at its end as on
-           every other card. Without the mark the foot is one line, as it
-           always was. */
-        <div
-          className={cn(
-            'flex items-center gap-3 border-t border-(--hd-border) pt-2 text-xs text-(--hd-muted-foreground)',
-            '[&:has(>*>[data-board-row])]:flex-wrap [&:has(>*>[data-board-row])]:gap-y-1.5 [&>:has(>[data-board-row])]:contents',
-          )}
-        >
-          {meta}
-          {attachments != null && (
-            <span className="inline-flex items-center gap-1 [&_svg]:size-3.5" title="Attachments">
-              <PaperclipIcon />
-              <span className="tabular-nums">{attachments}</span>
-            </span>
-          )}
-          {comments != null && (
-            <span className="inline-flex items-center gap-1 [&_svg]:size-3.5" title="Comments">
-              <ReviewIcon />
-              <span className="tabular-nums">{comments}</span>
-            </span>
-          )}
-          {/* Pushed to the end by a margin rather than a spacer: an empty
-              spacer is one more flex item, and the gap on each side of it
-              took 12px from the meta beside it — the width a card's evidence
-              chips need to show their fact whole. */}
-          {actions != null && <span className="ms-auto flex shrink-0 items-center gap-3">{actions}</span>}
-        </div>
-      )}
-    </article>
-  )
-}
+      {attention}
+      {note && <BoardCardNote note={note} />}
+    </div>
+    {(owner != null || assignees != null || tag != null || priority != null || standing != null) && (
+      /* One line while there is room and two when there is not: what cannot be
+         cut — a judgement, a time — moves down whole rather than being
+         crushed to a letter. */
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {owner != null && <div className="flex max-w-full min-w-0 flex-auto">{owner}</div>}
+        {assignees != null &&
+          (assignees.length > 0 ? (
+            <AvatarStack className="mr-auto" members={assignees} size="sm" max={3} />
+          ) : (
+            /* Said, not left blank. An unassigned card and a card whose
+               avatars failed to load look identical otherwise, and the
+               board's whole job is to show who has what. */
+            <span className="mr-auto text-xs text-(--hd-muted-foreground)">Unassigned</span>
+          ))}
+        {tag && (
+          /* A tag stays on one line: wrapping it spills into the note and foot. */
+          <Chip
+            size="sm"
+            tint={tag.tint}
+            className="min-w-0 max-w-full truncate"
+            {...(typeof tag.label === 'string' ? { title: tag.label } : {})}
+          >
+            {tag.label}
+          </Chip>
+        )}
+        {priority && (
+          /* Keep the priority whole: shrinking can wrap its reading through the pill. */
+          <Chip tone={priority.tone} className="shrink-0 whitespace-nowrap">{priority.label}</Chip>
+        )}
+        {standing != null && <span className="ms-auto inline-flex max-w-full min-w-0 shrink-0">{standing}</span>}
+      </div>
+    )}
+    {nextAction && <div className="flex min-w-0">{nextAction}</div>}
+    {(attachments != null || comments != null || meta != null) && (
+      /* A row of evidence, whose facts are sentences, marks itself
+         `data-board-row`: the group holding it flattens into this line's own
+         items, so the row takes the card's full width and the small facts
+         share the line under it. */
+      <div
+        className={cn(
+          'flex items-center gap-3 text-xs text-(--hd-muted-foreground)',
+          '[&:has(>*>[data-board-row])]:flex-wrap [&:has(>*>[data-board-row])]:gap-y-1.5 [&>:has(>[data-board-row])]:contents',
+        )}
+      >
+        {meta}
+        {attachments != null && (
+          <span className="inline-flex items-center gap-1 [&_svg]:size-3.5" title="Attachments">
+            <PaperclipIcon />
+            <span className="tabular-nums">{attachments}</span>
+          </span>
+        )}
+        {comments != null && (
+          <span className="inline-flex items-center gap-1 [&_svg]:size-3.5" title="Comments">
+            <ReviewIcon />
+            <span className="tabular-nums">{comments}</span>
+          </span>
+        )}
+      </div>
+    )}
+  </article>
+)
 
 /**
  * The ⋮ a column or a card hands to a menu. Sized for both.
@@ -632,11 +574,11 @@ const BoardMenuButton = forwardRef<HTMLButtonElement, React.ComponentProps<'butt
            column's header or a card's foot — so it always earns the pull
            that lands its own ⋮ (14px, `[&_svg]:size-3.5`) on the column
            rather than the box's invisible 5px of clearance either side. */
-        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
-        buttonEdge('icon-xs', 'end', 14).className,
+        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+        buttonEdge('icon-xs', 'end').className,
         className,
       )}
-      style={{ ...buttonEdge('icon-xs', 'end', 14).style, ...style }}
+      style={{ ...buttonEdge('icon-xs', 'end').style, ...style }}
       {...props}
     >
       <MoreIcon />

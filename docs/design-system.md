@@ -524,7 +524,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-inset-dense` | `8px` |
 | `--hd-inset-row` | `12px` |
 | `--hd-inset-card` | `16px` |
-| `--hd-inset-dialog` | `24px` |
+| `--hd-inset-dialog` | `20px` |
 | `--hd-card-padding` | `16px` |
 | `--hd-card-gap` | `12px` |
 | `--hd-seg-pad` | `2px` |
@@ -557,6 +557,7 @@ A block of related settings on a page. The reference's account-settings cards ar
 | `--hd-scrim-strong` | `color-mix(in srgb, rgba(7, 9, 14, 0.28), black 30%)` |
 | `--hd-palette-height` | `480px` |
 | `--hd-external-canvas` | `rgb(255, 255, 255)` |
+| `--hd-btn-danger-disabled-ink-share` | `85%` |
 | `--hd-switcher-selected-fill` | `rgb(255, 255, 255)` |
 | `--hd-secondary-foreground` | `rgb(49, 49, 49)` |
 | `--hd-tertiary-foreground` | `rgb(107, 107, 107)` |
@@ -746,19 +747,19 @@ having written the judgement down.
 
 ### `secondary`
 
-**Use** — An ordinary action inside something that already encloses it — a card, a row, and Cancel or Close in a dialog footer, where it is drawn quiet whenever a filled act stands beside it, so the confirm is the one filled button. Never alone in a footer: a lone footer button is the act, `default`.
+**Use** — An ordinary action inside something that already encloses it — a card, a row — and every button beside the act in a dialog's footer: Cancel, Close, Keep, a second way forward. Never alone in a footer: a lone footer button is the act, `default`.
 
 **Not** — In a page or section head. It is the same grey as the surfaces around it and disappears into them.
 
-**Why** — The enclosure supplies the separation, so the control does not have to. It is the app's most common button and the one an unqualified `Btn` has always drawn. In a footer that holds a filled act the footer decides its look (`:has()` on the footer slot), so a screen writes `secondary` and gets the quiet way out. A lone footer button is the act and is filled, which the audit holds.
+**Why** — The enclosure supplies the separation, so the control does not have to. It is the app's most common button and the one an unqualified `Btn` has always drawn. A dialog's second button wears the same grey plate in every dialog, so the pair reads the same whatever it asks: ink or red is the act, grey is the other answer. A lone footer button is the act and is filled, which the audit holds.
 
 ### `quiet`
 
-**Use** — The way out of a question — Keep, Cancel, Close — when the act beside it is filled.
+**Use** — A small act beside something that already names it: a link in a dialog's aside, a tool in a quiet row.
 
-**Not** — As the only action on a surface, or for the act itself: a quiet button is the answer that changes nothing.
+**Not** — As an answer in a dialog's footer — Cancel, Keep and Close are `secondary` there — or as the only action on a surface.
 
-**Why** — A footer with two equally weighted buttons has no default. The quiet one is still a button — it takes the hover fill and the ring — but the eye lands on the filled one first.
+**Why** — It is still a button — it takes the hover fill and the ring — but at rest it is only words, and an answer to a question has to look like something to press.
 
 ### `ghost`
 
@@ -1117,7 +1118,7 @@ rather than passed. The rest of this page is judgement; this part is enforced.
 | --- | --- | --- | --- | --- | --- |
 | `pageAction` | the historical page action slot, retained only for migration checks | `outline`, `default`, `primary`, `destructive`, `danger` | `--hd-btn-h` | one | Retired page actions remain checked until their last caller is removed. Destinations now put their verbs in the permanent top bar. |
 | `sectionAction` | the `action` of a `SectionHead` or a titled `Section` | `outline`, `destructive`, `danger` | `--hd-btn-h-sm` | any | One rung down, because a section heading is one rank down and its action should not outweigh the page's. `default` is missing on purpose: the page gets one ink action, and a section that claims a second one takes the first's meaning with it. |
-| `dialogFooter` | the `footer` of a `Dialog` | `default`, `primary`, `secondary`, `quiet`, `danger`, `outline` | `--hd-btn-h` | one | Every footer has exactly one filled act: the confirm, `default` — or `danger` when it destroys — never none (three text buttons with no default) and never two. A lone button is that act, filled: a lone `secondary` is a frame the grey of the footer under it. Cancel and Close are `secondary`, which the footer draws quiet when a filled act stands beside it, or `quiet` itself. Write the proceeding action first; the footer is `row-reverse`, so it paints rightmost and is the first a Tab reaches. A disabled act is dimmed toward the footer ground, never faded to half opacity. `destructive` is not allowed: soft red text is a page's remove action, not a confirm's act. Nor is `ghost`: its ink is the full foreground, so beside the confirm it reads as a second answer of equal weight. The audit reads every branch of the footer and its `footerAside`. |
+| `dialogFooter` | the `footer` of a `Dialog` | `default`, `primary`, `secondary`, `danger`; in the aside also `quiet` | `--hd-btn-h` | one | Every footer has exactly one filled act: the confirm, `default` — or `danger` when it destroys — never none (three text buttons with no default) and never two. A lone button is that act, filled: a lone `secondary` is a dialog whose only answer looks like the lesser one. Every other button there is `secondary`, the grey plate, whatever it says: Cancel, Keep, Close, a second way forward. `quiet` and `outline` are refused beside the act, because three looks for one answer is what this rule ended; a link or a small tool in `footerAside` is `quiet` or `secondary`. Write the proceeding action first; the footer is `row-reverse`, so it paints rightmost and is the first a Tab reaches. A disabled act is dimmed toward the sheet, never faded to half opacity. `destructive` is not allowed: soft red text is a page's remove action, not a confirm's act. Nor is `ghost`: its ink is the full foreground, so beside the confirm it reads as a second answer of equal weight. The audit reads every branch of the footer and its `footerAside`. |
 
 ## Primitives
 
@@ -1241,6 +1242,10 @@ pattern does not know which harness a member sits on, and must not.
 With `description`, the small face stays beside the name while the prose
 sits directly under the name, in that same text column. `meta` is the
 role or other recorded fact beside the name.
+
+`plain` is the name in a record or a list: the bare 16px mark every Team
+row wears, with no plate behind it, and what the member said under the mark
+rather than under the name, so a page of answers keeps one left edge.
 
 ### `AgentCatalogue`
 
@@ -2090,6 +2095,12 @@ A policy thumbnail reads the full canvas's topology in a fixed viewport, with en
 
 Flow destinations and New Team pickers share one content-sized, responsive card grid.
 
+### `FlowDrawing`
+
+`packages/ui/src/design/patterns/FlowDrawing.tsx`
+
+A Flow at reading size: DOM cards over one drawing of lines, folded to the width it has. It never scales, pans or scrolls the page.
+
 ### `FlowExample`
 
 `packages/ui/src/design/patterns/FlowExample.tsx`
@@ -2100,7 +2111,7 @@ Explicit local illustration. It never receives a host, admission token or record
 
 `packages/ui/src/design/patterns/FlowGraph.tsx`
 
-The frozen Flow on the shared read-only canvas, with recorded state and an accessible Steps seam for the Team dock.
+A Flow: its steps and rules at reading size, with a Run's recorded state on them, and the same in words.
 
 ### `FlowRoleConfiguration`
 
@@ -2144,11 +2155,11 @@ Read an agent-authored line as safe words, the same way the Flow drawing does.
 
 A recorded step or Seat state, toned once for the Flow list and main Run Timeline: a word, coloured only when the state is data. Unknown outcomes stay neutral, in fact ink.
 
-### `FlowStepRow`
+### `stepEnding`
 
 `packages/ui/src/design/patterns/FlowStepRow.tsx`
 
-A step in the Flow list or Timeline: kind and unframed Seat marks, a recorded state, and trailing time and run count. The caller owns its earned second line and selection.
+How a finished step ended, in the same word the list says, and whether that word is bad news.
 
 ### `MergeDialog`
 
@@ -2416,21 +2427,22 @@ A switch stays open; Base UI supplies checkbox-menu keyboard semantics.
 The head every dialog wears: its name, context, short description, and way out.
 
 `Dialog` draws it, and so does a sheet that lays out its own body — the
-MCP detail — so a dialog's name is one step, one inset and one rule under
-it whichever of them is open. The name is the title step (16/24, semibold).
+MCP detail — so a dialog's name is one step and one inset whichever of them
+is open. The name is the title step (16/24, semibold).
 
 `aside` sits after the name on its line (a context chip); `children` are one
-under it — an identifier, the sentence saying what the thing is — and the
-head then aligns to its top, so the title and the way out stay beside the
-name rather than drifting to the middle of a paragraph.
+under it — an identifier, the sentence saying what the thing is. The way out
+keeps to the name's line rather than drifting to the middle of a paragraph.
 
 ### `DialogBody`
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-A dialog's body, which scrolls and keeps 24px on every side in every layout.
+A dialog's body, which scrolls between the name and the buttons.
 
-Every body keeps the dialog inset on all four sides. `form` (what `Dialog`
+Every body keeps the dialog inset at its sides; the head and the footer hold
+the gaps above and below it, where a line is drawn while the body is cut.
+`form` (what `Dialog`
 draws unless it is `flush`) is the form stack: its children are 16px apart,
 a `SectionHead` in it is a legend, and a `Rows` radio group is a compact
 `ChoiceList`. `flush` changes the child grammar for a list; it does not
@@ -2440,7 +2452,7 @@ remove the body's inset. `reading` is an inset document or facts column.
 
 `packages/ui/src/design/patterns/ModalDialog.tsx`
 
-One footer band, with an optional quiet link at the left and actions that wrap within the dialog at the right.
+The footer, on the sheet's own ground, with an optional quiet link at the left and actions that wrap within the dialog at the right.
 
 ### `modalSurfaceClass`
 
@@ -2680,9 +2692,15 @@ Every page choice under it opens an in-page menu unless the choice names its own
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
 Current choices, search and read actions in the first body block. A title
-uses the page role on the content edge, with the primary choice and verb
-on the right. Search and secondary choices follow at the page stack gap;
-long titles and menu choices wrap within the page.
+uses the page role on the content edge, with the primary choice and the
+page's act on the right. Search and secondary choices follow at the page
+stack gap; long titles and menu choices wrap within the page.
+
+The act is the page's one filled button and it stands last, on the content's
+right edge, so it is in the same place on every page: a page is read from
+its name to what can be done with it. A row under a title or beside a field
+is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
+the View beside it.
 
 ### `PageTitle`
 
@@ -3296,7 +3314,7 @@ Fixed attention columns retain their order and stack together in a narrow pane.
 
 `packages/ui/src/design/patterns/TeamsBoard.tsx`
 
-A column says the state once, beside its tone and count.
+A column says the state once, with its count; with no Team in it, that is all it draws.
 
 ### `TeamsBoardCard`
 
@@ -3478,7 +3496,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1898 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1882 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3504,7 +3522,7 @@ before anyone edits the source.
 | `conversation-left-open` | 8 | 3 | 0 |
 | `draft` | 7 | 1 | 0 |
 | `conversation-details` | 8 | 3 | 0 |
-| `conversation-details-no-background` | 6 | 3 | 0 |
+| `conversation-details-no-background` | 7 | 3 | 0 |
 | `conversation-changes` | 9 | 3 | 0 |
 | `conversation-browser` | 10 | 3 | 0 |
 | `conversation-git` | 13 | 3 | 0 |
@@ -3518,14 +3536,14 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 22 | 2 | 0 |
+| `width-720` | 23 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
-| `team-run-flow` | 11 | 7 | 0 |
-| `team-run-not-reached` | 20 | 1 | 0 |
-| `team-run-repeated` | 28 | 1 | 0 |
-| `team-run-equivalent` | 20 | 1 | 0 |
-| `team-board` | 10 | 1 | 0 |
+| `team-run-flow` | 15 | 7 | 0 |
+| `team-run-not-reached` | 21 | 1 | 0 |
+| `team-run-repeated` | 32 | 1 | 0 |
+| `team-run-equivalent` | 24 | 1 | 0 |
+| `team-board` | 12 | 1 | 0 |
 | `team-board-list` | 11 | 1 | 0 |
 | `team-chat` | 12 | 1 | 0 |
 | `team-chat-side` | 14 | 1 | 1 |
@@ -3573,12 +3591,12 @@ before anyone edits the source.
 | `settings-account` | 3 | 0 | 0 |
 | `settings-project` | 3 | 0 | 0 |
 | `settings-skill` | 3 | 0 | 0 |
-| `left-work` | 9 | 1 | 0 |
-| `navigation` | 9 | 4 | 0 |
+| `left-work` | 10 | 1 | 0 |
+| `navigation` | 10 | 4 | 0 |
 | `left-start` | 8 | 3 | 0 |
 | `left-account` | 8 | 3 | 0 |
 | `left-inbox` | 8 | 3 | 0 |
-| `left-session-menu` | 9 | 1 | 0 |
+| `left-session-menu` | 10 | 1 | 0 |
 | `menu-model` | 8 | 3 | 0 |
 | `menu-permissions` | 8 | 3 | 0 |
 | `menu-icons` | 8 | 3 | 0 |
@@ -3589,4 +3607,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 739 | 162 | 11 |
+| **total** | 759 | 162 | 11 |

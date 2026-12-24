@@ -44,15 +44,15 @@ for (const theme of ['light', 'dark'] as const) {
       const board = pane.locator('[data-slot="board"]')
       const columns = board.locator('[data-slot="board-column"]')
       await expect(columns).toHaveCount(5)
-      await expect(board.locator('[data-slot="board-column"][data-collapsed]')).toHaveCount(2)
+      await expect(board.locator('[data-slot="board-column"][data-bare]')).toHaveCount(2)
       for (const column of await columns.all()) {
         const empty = await column.locator('[data-slot="board-card"]').count() === 0
-        expect((await column.boundingBox())!.width)[empty ? 'toBe' : 'toBeGreaterThanOrEqual'](empty ? 44 : 220)
+        expect((await column.boundingBox())!.width)[empty ? 'toBeLessThan' : 'toBeGreaterThanOrEqual'](220)
       }
       expect(await board.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(width < 1000)
     })
   }
-  test(`empty columns fold without reordering in ${theme}`, async ({ page }) => {
+  test(`empty columns narrow to their names without reordering in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 })
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/preview.html?team-frame=board')
@@ -60,10 +60,10 @@ for (const theme of ['light', 'dark'] as const) {
     const columns = board.locator('[data-slot="board-column"]')
     await expect(columns).toHaveCount(5)
     expect(await columns.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-column')))).toEqual(['needs', 'working', 'review', 'todo', 'ready'])
-    await expect(board.locator('[data-slot="board-column"][data-collapsed]')).toHaveCount(4)
+    await expect(board.locator('[data-slot="board-column"][data-bare]')).toHaveCount(4)
     for (const column of await columns.all()) {
       const empty = await column.locator('[data-slot="board-card"]').count() === 0
-      expect((await column.boundingBox())!.width)[empty ? 'toBe' : 'toBeGreaterThanOrEqual'](empty ? 44 : 220)
+      expect((await column.boundingBox())!.width)[empty ? 'toBeLessThan' : 'toBeGreaterThanOrEqual'](220)
     }
     expect(await board.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
   })
@@ -84,15 +84,16 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/preview.html?board-list')
     const pane = page.locator('[data-frame-id="board-list-page"]')
     // Constrain the pane independently of the window, as a side pane does.
-    await pane.evaluate(el => { el.style.width = '970px' })
+    await pane.evaluate(el => { el.style.width = '800px' })
     const board = pane.locator('[data-slot="board"]')
     const ready = board.locator('[data-column="ready"]')
     const seat = ready.getByRole('button', { name: 'Completed by Jane Doe' })
     const receipt = ready.getByRole('button', { name: 'What the desk observed on #1: Checks recorded' })
     const menu = ready.getByRole('button', { name: 'What to do with #1' })
-    await board.getByRole('button', { name: 'What to do with #3' }).focus()
+    await board.getByRole('button', { name: 'What the desk observed on #3: Running' }).focus()
     await expect.poll(() => seat.evaluate(el => el.getBoundingClientRect().right - el.closest('[data-slot="board"]')!.getBoundingClientRect().right)).toBeGreaterThan(0)
-    for (const [key, control] of [['Tab', seat], ['Tab', receipt], ['Tab', menu], ['Shift+Tab', receipt]] as const) {
+    // The menu stands on the title's line, so it comes before the seat and the receipt under it.
+    for (const [key, control] of [['Tab', menu], ['Tab', seat], ['Tab', receipt], ['Shift+Tab', seat]] as const) {
       await page.keyboard.press(key)
       await expect(control).toBeFocused()
       await expect.poll(() => control.evaluate(el => {
@@ -108,14 +109,16 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`empty Board columns keep their named rail width in ${theme}`, async ({ page }) => {
+  test(`empty Board columns are only as wide as their names in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 1000 })
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/preview.html?board-list')
     const board = page.locator('[data-slot="board"]')
     const empty = board.locator('[data-column="working"]')
-    await expect(empty).toHaveAttribute('data-collapsed', 'true')
-    expect((await empty.boundingBox())!.width).toBe(44)
+    await expect(empty).toHaveAttribute('data-bare')
+    const name = (await empty.locator('header').boundingBox())!
+    expect((await empty.boundingBox())!.width).toBe(name.width)
+    expect(name.width).toBeLessThan(220)
     expect(await board.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
   })
 
@@ -144,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(pane.locator('[data-slot="board"]')).toBeVisible()
   })
 
-  test(`scrolling Board keeps occupied columns readable and empty states folded through viewport changes in ${theme}`, async ({ page }) => {
+  test(`scrolling Board keeps occupied columns readable and empty ones narrow through viewport changes in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/preview.html?board-list')
     await page.addStyleTag({ content: '*::-webkit-scrollbar { display: block !important; width: 8px !important; } [data-slot="tool-pane-body"] { overflow-y: scroll !important; scrollbar-gutter: stable; }' })
@@ -156,21 +159,21 @@ for (const theme of ['light', 'dark'] as const) {
       await expect.poll(() => board.evaluate(el => {
         const columns = [...el.querySelectorAll('[data-slot="board-column"]')]
         return columns.length === 5 && columns.every(column => column.querySelector('[data-slot=board-card]')
-          ? !column.hasAttribute('data-collapsed') && column.getBoundingClientRect().width >= 220
-          : column.hasAttribute('data-collapsed') && column.getBoundingClientRect().width === 44)
+          ? !column.hasAttribute('data-bare') && column.getBoundingClientRect().width >= 220
+          : column.hasAttribute('data-bare') && column.getBoundingClientRect().width < 220)
       })).toBe(true)
     }
     // Removing and restoring a scrollbar remeasures without changing the pane's border box.
     await page.setViewportSize({ width: 990, height: 1000 })
     const todo = board.locator('[data-column="todo"]')
-    await expect(todo).not.toHaveAttribute('data-collapsed')
+    await expect(todo).not.toHaveAttribute('data-bare')
     await page.addStyleTag({ content: '[data-slot="tool-pane-body"] { overflow-y: hidden !important; scrollbar-gutter: auto; }' })
     await expect.poll(() => body.evaluate(el => el.offsetWidth - el.clientWidth)).toBe(0)
-    await expect(todo).not.toHaveAttribute('data-collapsed')
+    await expect(todo).not.toHaveAttribute('data-bare')
     await page.addStyleTag({ content: '[data-slot="tool-pane-body"] { overflow-y: scroll !important; scrollbar-gutter: stable; }' })
     await expect.poll(() => body.evaluate(el => el.offsetWidth - el.clientWidth)).toBe(8)
-    await expect(todo).not.toHaveAttribute('data-collapsed')
-    await expect.poll(() => board.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(10)
+    await expect(todo).not.toHaveAttribute('data-bare')
+    await expect.poll(() => board.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     if (process.env.HD_BOARD_WIDTH_FRAMES) await page.locator('[data-frame-id="board-list-page"]').screenshot({ path: `${process.env.HD_BOARD_WIDTH_FRAMES}/scrolling-990-${theme}.png` })
   })
@@ -184,7 +187,7 @@ test('the interface names board columns in their rendered order', async ({ page 
 })
 
 for (const theme of ['light', 'dark'] as const) {
-    test(`tall board keeps empty rails and their names in the first viewport in ${theme}`, async ({ page }) => {
+  test(`tall board keeps the empty columns' names in the first viewport in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 800 })
     await page.emulateMedia({ colorScheme: theme })
     await page.goto('/preview.html?board-list&tall=todo')
@@ -193,11 +196,8 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.fonts.ready)
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     if (process.env.HD_BOARD_REPAIR_FRAMES) await pane.screenshot({ path: `${process.env.HD_BOARD_REPAIR_FRAMES}/tall-${theme}.png` })
-    const ready = pane.locator('[data-column="working"]')
-    await expect(ready).toHaveAttribute('data-collapsed', 'true')
-    expect((await ready.boundingBox())!.width).toBe(44)
-    const empty = pane.getByRole('button', { name: /0 — Open column/ })
-    await expect(empty).toHaveCount(2)
+    const empty = pane.locator('[data-slot="board-column"][data-bare] h3')
+    await expect(empty).toHaveText(['Working', 'In review'])
     for (const label of await empty.all()) {
       const bounds = await label.boundingBox()
       expect(bounds!.y).toBeGreaterThanOrEqual(0)
@@ -214,7 +214,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.fonts.ready)
     expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
     expect((await ready.boundingBox())!.width).toBeGreaterThanOrEqual(220)
-    await expect(ready).not.toHaveAttribute('data-collapsed')
+    await expect(ready).not.toHaveAttribute('data-bare')
     if (process.env.HD_BOARD_REPAIR_FRAMES) await pane.screenshot({ path: `${process.env.HD_BOARD_REPAIR_FRAMES}/aligned-${theme}.png` })
     const needs = pane.locator('[data-column="needs"]')
     for (const selector of ['header', 'h3', '[data-slot="board-card"]']) {
@@ -234,7 +234,7 @@ test('the compact threshold is documented in content width', () => {
 test.describe('board fit with the app scrollbar skin', () => {
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`scrollbar-dependent layouts keep full columns and settle at compact threshold in ${theme}`, async ({ page }) => {
+    test(`scrollbar-dependent layouts fit every column and settle at compact threshold in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme })
       await page.setViewportSize({ width: 984, height: 1000 })
       await page.goto('/preview.html?board-list&tall=todo')
@@ -248,7 +248,7 @@ test.describe('board fit with the app scrollbar skin', () => {
           const read = () => {
             const body = el.querySelector<HTMLElement>('[data-slot="tool-pane-body"]')!
             const board = el.querySelector<HTMLElement>('[data-slot="board"]')!
-            return { width: body.clientWidth, folded: [...board.querySelectorAll('[data-collapsed]')].map(one => one.getAttribute('data-column')), overflow: board.scrollWidth - board.clientWidth }
+            return { width: body.clientWidth, bare: [...board.querySelectorAll('[data-bare]')].map(one => one.getAttribute('data-column')), overflow: board.scrollWidth - board.clientWidth }
           }
           for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame)
           const frames = []
@@ -259,11 +259,11 @@ test.describe('board fit with the app scrollbar skin', () => {
           return frames
         })
         expect(new Set(states.map(state => JSON.stringify(state))).size, `${width}px`).toBe(1)
-        expect(states[0]!.folded, `${width}px`).toEqual(['working', 'review'])
-        expect(states[0]!.overflow, `${width}px`).toBeGreaterThan(0)
+        expect(states[0]!.bare, `${width}px`).toEqual(['working', 'review'])
+        expect(states[0]!.overflow, `${width}px`).toBe(0)
       }
       await page.setViewportSize({ width: 990, height: 1000 })
-      await expect(pane.locator('[data-column="todo"]')).not.toHaveAttribute('data-collapsed')
+      await expect(pane.locator('[data-column="todo"]')).not.toHaveAttribute('data-bare')
       expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
       if (process.env.HD_BOARD_WIDTH_FRAMES) await pane.screenshot({ path: `${process.env.HD_BOARD_WIDTH_FRAMES}/stable-todo-${theme}.png` })
       await page.setViewportSize({ width: 603, height: 840 })
@@ -280,17 +280,17 @@ test.describe('board fit with the app scrollbar skin', () => {
       expect(views).toEqual(Array(12).fill(false))
     })
 
-    test(`only empty columns offer folding controls and occupied columns keep full width in ${theme}`, async ({ page }) => {
+    test(`no column offers a folding control and occupied columns keep full width in ${theme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme })
       await page.setViewportSize({ width: 900, height: 1000 })
       await page.goto('/preview.html?board-list')
       const columns = page.locator('[data-slot="board-column"]')
       await expect(columns).toHaveCount(5)
-      await expect(page.getByRole('button', { name: /Open column|Fold / })).toHaveCount(2)
-      await expect(page.locator('[data-slot="board-column"][data-collapsed]')).toHaveCount(2)
+      await expect(page.getByRole('button', { name: /Open column|Fold / })).toHaveCount(0)
+      await expect(page.locator('[data-slot="board-column"][data-bare]')).toHaveCount(2)
       for (const column of await columns.all()) {
         const empty = await column.locator('[data-slot="board-card"]').count() === 0
-        expect((await column.boundingBox())!.width)[empty ? 'toBe' : 'toBeGreaterThanOrEqual'](empty ? 44 : 220)
+        expect((await column.boundingBox())!.width)[empty ? 'toBeLessThan' : 'toBeGreaterThanOrEqual'](220)
       }
       expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
       if (process.env.HD_BOARD_WIDTH_FRAMES) await page.locator('[data-frame-id="board-list-page"]').screenshot({ path: `${process.env.HD_BOARD_WIDTH_FRAMES}/full-columns-${theme}.png` })
@@ -304,19 +304,19 @@ test.describe('board fit with the app scrollbar skin', () => {
       await page.emulateMedia({ colorScheme: theme })
       await page.setViewportSize({ width: 1112, height: 1000 })
       await page.goto('/preview.html?board-list')
-      const ready = page.locator('[data-column="working"]')
-      await expect(ready).toHaveAttribute('data-collapsed', 'true')
-      await page.addStyleTag({ content: 'body { --hd-space-2: 0.5rem; --hd-space-3: 0.75rem; }' })
+      const empty = page.locator('[data-column="working"]')
+      await expect(empty).toHaveAttribute('data-bare')
+      await page.addStyleTag({ content: 'body { --hd-space-2: 0.5rem; --hd-space-3: 0.75rem; --hd-space-4: 1rem; }' })
       // Trigger a measure after the foundation changes without changing the final width.
       await page.setViewportSize({ width: 1111, height: 1000 })
       await page.evaluate(async () => { for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame) })
       await page.setViewportSize({ width: 1112, height: 1000 })
       await page.evaluate(async () => { for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame) })
-      await expect(ready).toHaveAttribute('data-collapsed', 'true')
+      await expect(empty).toHaveAttribute('data-bare')
       const box = await page.locator('[data-slot="board"]').evaluate(el => ({ gap: getComputedStyle(el).columnGap, overflow: el.scrollWidth - el.clientWidth }))
-      expect(box.gap).toBe('12px')
+      expect(box.gap).toBe('16px')
       expect(box.overflow).toBe(0)
-      expect((await ready.boundingBox())!.width).toBe(44)
+      expect((await empty.boundingBox())!.width).toBeLessThan(220)
     })
   }
 })

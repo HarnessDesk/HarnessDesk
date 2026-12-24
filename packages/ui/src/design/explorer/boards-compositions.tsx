@@ -242,6 +242,7 @@ import {
 } from '../patterns/DockPanel'
 import { CodeText, Dot, Row, Rows, SectionHead, Spinner, Text } from '../patterns/Settings'
 import { HeatGrid, HeatLegend, type HeatGridRow } from '../ui/heat-grid'
+import { StateMark } from '../ui/state-mark'
 import {
   agentLevels,
   buildAgentRows,
@@ -992,7 +993,7 @@ const ToolPaneBoard = () => {
         </Case>
         <Case label="Seat browser — slim address bar">
           <ToolPane variant="integrated" className="h-56 w-full" data-catalog-case="seat-browser-slim">
-            <ToolPaneBar variant="address-slim"><Button variant="ghost" size="icon-sm" aria-label="Back"><ArrowLeftIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Forward"><ArrowRightIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Reload"><RetryIcon size={14} /></Button><Input variant="chrome" aria-label="Address" value="https://example.com" readOnly /></ToolPaneBar>
+            <ToolPaneBar variant="address-slim"><Button variant="ghost" size="icon-sm" aria-label="Back"><ArrowLeftIcon /></Button><Button variant="ghost" size="icon-sm" aria-label="Forward"><ArrowRightIcon /></Button><Button variant="ghost" size="icon-sm" aria-label="Reload"><RetryIcon /></Button><Input variant="chrome" aria-label="Address" value="https://example.com" readOnly /></ToolPaneBar>
             <ToolPaneBody bleed><ToolPaneMessage>Pages the runtime opens appear here.</ToolPaneMessage></ToolPaneBody>
           </ToolPane>
         </Case>
@@ -1142,10 +1143,10 @@ const SideBySideBoard = () => {
     <>
       <div className={styles.matrix}>
         <Case label="Team bar — Side by side · pressed">
-          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={barSideBySide} onClick={()=>setBarSideBySide(value=>!value)}><SideBySideIcon size={14} /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={barSideBySide} onClick={()=>setBarSideBySide(value=>!value)}><SideBySideIcon /></Button>
         </Case>
         <Case label="Team bar — Side by side · disabled with its reason">
-          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={false} disabled title="Seat an Agent to show conversations side by side"><SideBySideIcon size={14} /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={false} disabled title="Seat an Agent to show conversations side by side"><SideBySideIcon /></Button>
         </Case>
         <Case className="col-span-full" label="room — Side by side · two members, grid without a composer">{grid(two, setTwo, 'catalog-side-by-side-two', plainStore, undefined, false)}</Case>
         <Case className="col-span-full" label="room — Side by side · two members, waiting for you">{grid(waiting, setWaiting, 'catalog-side-by-side-waiting', waitingStore)}</Case>
@@ -1227,6 +1228,23 @@ const FieldBoard = () => (
       <code>aria-describedby</code> and <code>aria-invalid</code> itself, because that is exactly the
       attribute written on a project&rsquo;s first form and none of the next twelve.
     </Rule>
+  </>
+)
+
+const StateMarkBoard = () => (
+  <>
+    <Specimen measure="page" caption="StateMark: one look for each state, on a row’s meta line">
+      <div className="flex flex-wrap items-center gap-6">
+        <StateMark state="working" details={['2m']}>Working</StateMark>
+        <StateMark state="needs">Needs you</StateMark>
+        <StateMark state="done" details={['11m']}>Done</StateMark>
+        <StateMark state="failed">Failed</StateMark>
+        <StateMark state="quiet">Not started</StateMark>
+      </div>
+    </Specimen>
+    <Specimen caption="StateMark whole: a reason that has a card’s width is read, so it wraps">
+      <StateMark state="needs" whole>Verify out of date: a commit landed after the last check</StateMark>
+    </Specimen>
   </>
 )
 
@@ -1361,28 +1379,14 @@ const EmptyBoard = () => (
 
 // --- the board --------------------------------------------------------------
 
-const KanbanBoard = () => {
-  const [tinted, setTinted] = useState(true)
-  const [folded, setFolded] = useState(true)
-  const [emptyFolded, setEmptyFolded] = useState(true)
-  return (
+const KanbanBoard = () => (
     <>
-      <Toolbar className="mb-3">
-        <Button
-          size="sm"
-          variant={tinted ? 'default' : 'outline'}
-          onClick={() => setTinted((on) => !on)}
-        >
-          Column tint {tinted ? 'on' : 'off'}
-        </Button>
-      </Toolbar>
       <Board>
         {COLUMNS.map((column) => (
           <BoardColumn
             key={column.id}
             title={column.title}
             count={column.tasks.length}
-            tint={tinted ? column.tint : 'blue'}
             onAdd={() => undefined}
             addLabel="Add intent"
             actions={<BoardMenuButton />}
@@ -1403,24 +1407,30 @@ const KanbanBoard = () => {
         ))}
       </Board>
       <Board derived className="mt-3">
-        <BoardColumn title="No result" count={0} collapsed={emptyFolded} onCollapsedChange={setEmptyFolded} />
-        <BoardColumn title="Ready" count={1} collapsed={folded} onCollapsedChange={setFolded}>
-          <BoardCard title="Ship the retry coverage" />
+        <BoardColumn title="Needs you" count={1}>
+          <BoardCard title="Confirm the retry budget" aside="#2" attention={<StateMark state="needs" whole>Changes the public setting</StateMark>}
+            owner={<Text role="muted">Unassigned</Text>} standing={<StateMark state="quiet">4m</StateMark>} actions={<BoardMenuButton />} />
         </BoardColumn>
+        <BoardColumn title="Working" count={1}>
+          <BoardCard title="Ship the retry coverage" aside="#1"
+            owner={<Text role="muted">Writer</Text>} standing={<StateMark state="working">2m</StateMark>} actions={<BoardMenuButton />} />
+        </BoardColumn>
+        <BoardColumn title="In review" count={0} />
       </Board>
       <Rule>
         A card&rsquo;s column is its state, so no card repeats it — every card says who has it, how
         urgent it is and how much conversation it has collected, and none of them says &ldquo;in
-        progress&rdquo;. The columns take a <em>tint</em>, not a tone: a red &ldquo;Blocked&rdquo;
-        column pushes every card in it into a verdict it has not earned, and a card sitting there
-        three days starts to read as an incident. Only <code>priority</code> judges. Unassigned is
+        progress&rdquo;. A column takes no colour: a red &ldquo;Blocked&rdquo; column pushes every
+        card in it into a verdict it has not earned, and a card sitting there three days starts to
+        read as an incident. Only a card says what it needs, through <code>attention</code> or{' '}
+        <code>priority</code>. Unassigned is
         said out loud, because an unassigned card and a card whose avatars failed to load look
         identical otherwise. A derived board reports facts and therefore offers no way to add or
-        move one; its empty column says so without drawing a drop target.
+        move one; a column of it with nothing in it is its name and its count, with no box under
+        them.
       </Rule>
     </>
-  )
-}
+)
 
 // --- charts -----------------------------------------------------------------
 
@@ -3154,7 +3164,7 @@ export const TopBarBoard = () => {
         {doors.map(({ value, label, Icon }) => <TopBarToolButton key={value} data-work-tool={value} aria-label={label} title={label} aria-pressed={tool === value} onClick={() => setTool(current => current === value ? null : value)}><Icon /></TopBarToolButton>)}
       </>}
       more={close => <MenuItem icon={<ExpandIcon />} label="Fill the window" onSelect={close} />} />
-    <Page width="reading"><PageOptions action={{ label: 'Decide this run', run: () => {} }} choices={[
+    <Page width="reading"><PageOptions action={{ label: 'Decide this run', quiet: true, run: () => {} }} choices={[
       { id: 'page', label: 'Team views', value: tab, mode: 'menu', showCount: true, items: tabs, change: setTab },
       { id: 'filter', label: 'Findings filter', value: filter, mode: 'menu', items: ['All', 'Open', 'Blocking'].map(label => ({ value: label.toLowerCase(), label })), change: setFilter },
     ]} /></Page>
@@ -3493,6 +3503,12 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
     render: FieldBoard,
   },
   {
+    id: 'state-mark',
+    title: 'StateMark',
+    about: 'What a piece of Team work is doing, said the same way on a row, a card, a drawing and a receipt.',
+    render: StateMarkBoard,
+  },
+  {
     id: 'stepper',
     title: 'Stepper',
     about: 'A journey with a known length, drawn only when the length changes the decision.',
@@ -3602,7 +3618,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'flow-graph',
     title: 'FlowGraph',
-    about: 'The frozen Flow on FlowCanvas: pan, zoom and fit, recorded state and rule words, with an accessible Steps list.',
+    about: 'The frozen Flow laid out at the width there is: recorded state on each step, the words a choice needs, and an accessible Steps list.',
     render: () => <><FlowGraphBoard /><FlowOverlayBoard /></>,
   },
   {
@@ -3759,7 +3775,7 @@ export function LeftColumnWorkBoard() {
   const [focused, setFocused] = useState(false)
   return <LeftColumn head={<LeftColumnNavigation><LeftColumnRow label="New session" icon={<PlusIcon size={16} />} onClick={() => {}} /></LeftColumnNavigation>} body={<LeftColumnBody>
     <LeftColumnProjectsHead value={filter} onChange={setFilter} focused={focused} onFocusChange={setFocused}
-      onBrowseFolders={() => {}} options={<LeftColumnListOptions filtered={false}><Button variant="muted" size="icon-xs" aria-label="List options"><MoreIcon size={16} /></Button></LeftColumnListOptions>} />
+      onBrowseFolders={() => {}} options={<LeftColumnListOptions filtered={false}><Button variant="muted" size="icon-xs" aria-label="List options"><MoreIcon /></Button></LeftColumnListOptions>} />
     <LeftColumnGroup label="Conversations" heading={false}><LeftColumnList before={30} after={30} labels="Release plan|Rename">
       <LeftColumnRow label="Release plan" icon={<FolderIcon size={16} />} project current expanded
         action={{ kind: 'new', label: 'New session in Release plan', onClick: () => {} }} />
@@ -3844,9 +3860,9 @@ export const PageOptionsBoard = () => {
     {[736,320].map(width => <div key={width} style={{width,maxWidth:'100%'}}>
       <Page width="reading"><PageOptions choices={[{id:'scope',label:'Runtime scope',value:scope,items,change:setScope,mode:'menu'},
         {id:'layout',label:'Library layout',value:'list',items:[{value:'list',label:'List · 長いチェックアウトのレビュー'},{value:'matrix',label:'Matrix'}],change:()=>{}}]}
-        search={{label:'Search records',value:query,change:setQuery}} read="Read just now" action={{label:'Refresh',run:()=>{}}} />
+        search={{label:'Search records',value:query,change:setQuery}} read="Read just now" action={{label:'Refresh',quiet:true,run:()=>{}}} />
         <PageOptions choices={[{id:'pending',label:'Pending scope',value:'pending',items,change:()=>{}}]}
-          read="Reading current scope…" action={{label:'Refresh',disabled:true,run:()=>{}}} />
+          read="Reading current scope…" action={{label:'Refresh',quiet:true,disabled:true,run:()=>{}}} />
       </Page>
     </div>)}
   </div>

@@ -1020,6 +1020,21 @@ Conditional docks use a callback ref held in state: detaching releases the old
 observer and clears the root clearance variable; mounting a replacement measures
 and observes its border box.
 
+## The shared composer floats over the pages too
+
+In Split, a browser tile once ended above the message box, so a control fixed to
+a page's bottom edge was never covered. The price was a blank strip across the
+window under every pair of pages, the message box alone in the middle of it, and
+pages that changed size whenever a line appeared over the box.
+
+Pages now run to the bottom of their tiles and the box floats over them, as it
+does over a conversation. Beside its cards the page takes the pointer. What a
+card covers is one step away: **Expand tile** shows the whole page and no shared
+box.
+
+**The rule:** nothing in a tile ends early to make room for the composer. Text
+that must stay readable reserves the dock's height inside itself.
+
 ## Round is someone, square is a thing
 
 Faces are round and filled by default: an agent, a runtime, a Team's member, a
@@ -3727,6 +3742,9 @@ so adding one would sometimes count the same result twice. Working says that
 the check is unfinished; the count changes when a result is recorded.
 Incomplete or unavailable history remains unknown.
 
+*How the state is drawn was replaced on 2026-12-23 by “Team pages say each state
+one way”; what may be drawn as travelled was not.*
+
 The overlay leaves the blueprint's geometry intact. Its state marks are a
 specialized data view in `design/ui/flow-step`: node rings, completion and duration
 badges, seated faces and a baton on a measured curve. The strict audit records
@@ -4251,6 +4269,10 @@ Read-only plans retain selection and navigation but have no edit affordances.
 Keyboard connection belongs to the builder dock and will arrive in a later
 change; it is not part of this pattern.
 
+Since 2026-12-23 a Flow that is only read (a plan's picture, a Run's graph) is
+not on the canvas: it is laid out at the width there is and never zoomed. The
+canvas draws the builder and a Flow whose steps hold controls.
+
 ## ACP sessions release what they opened
 
 An ACP handle used to disappear only from the adapter's map. The peer kept its
@@ -4751,6 +4773,9 @@ check result.
 **Rule:** the recorded origin is read from the manifest on every read; a check is only ever an explicit request.
 
 ## Empty board columns collapse; the badge counts everything
+
+*The rails and their fold controls were replaced on 2026-12-23 by “Team pages say
+each state one way”. The count and the order stand.*
 
 The owner chose option B in [#1674](https://github.com/HarnessDesk/HarnessDesk/issues/1674)
 on 2026-10-15. A finished Team showed Board 3 above four full-width empty
@@ -10761,6 +10786,11 @@ The doubts that answered "hosted" still do. The count stops at 18:00 Pacific by
 default (`SELF_HOSTED_UNTIL`), an hour before the machines switch off, because a
 browser shard starts later in a run and takes longer than the old two jobs did.
 
+*Amended 2026-12-24:* the first idle machine starts the hosted Mac VM instead of
+taking a shard. That job only asks for the VM and follows its log, yet it once
+waited 25 minutes in the hosted queue for tests that took under six. With no
+machine idle it stays on a hosted one.
+
 - **Rejected:** a hand-written list of specs per job. It goes out of balance
   with the next spec and lets a new one go unrun; a spec no topic claims runs
   under "Other screens".
@@ -10797,3 +10827,100 @@ already share.
   Rejected: the service keeping a request until the desk comes back (the desk
   gives no preview while it is off, so the person would agree to nothing they
   could read, and a start hours later is unattended in all but name).
+
+## A dialog is one sheet, and its second button has one look — 2026-12-23
+
+This amends the dialog footer rule above ("A dialog footer has one filled
+button"). Measured across the 53 dialogs the preview opens, a dialog was three
+bands: a head with a rule under it, the body, and a grey footer. A question of
+one sentence stood 248px tall, and most of that was frame. Its content stood
+24px in while its close button's cross stood 31px in. The answer beside the act
+was words alone, a grey plate or a drawn frame, depending on who wrote the
+dialog.
+
+A dialog is now one sheet with 20px inside every edge, and only space separates
+its parts. The same question stands 174px tall. A line appears only where the
+body is cut by scrolling, which is the one place a line says something: there is
+more. It is tied to the scroll itself, so it needs no script, and it is there
+too when the person asks for less motion.
+
+Every answer that is not the act is the same grey plate, in a dialog and in an
+approval. The footer no longer restyles a button it holds, so a `secondary`
+looks the same wherever it stands, and the audit refuses the other two looks.
+
+- **Kept:** one filled act in every footer, a filled lone button, and the soft
+  red for a page's own remove action.
+- **Followed:** the command palette reads the same inset, so it is 20px too. Its
+  picked row now stands 10px from both sides; it was cut 4px by its own scroller
+  on the left and stood 30px in on the right.
+- **Kept:** the rule under the head of a sheet of panes. Its panes run from that
+  line, and without it their divider would start in mid-air.
+- **Rejected:** a line over the buttons in every dialog. It divides a short
+  question for nothing, and then says nothing when there really is more below.
+
+## A button's place says its height, and its box says its icon — 2026-12-23
+
+Every button in the app was drawn on one sheet and measured. The buttons
+themselves agreed. What did not was the row each stood in: the act at the top of
+a page was 32, 28 or 26 tall depending on the page and stood before the filter on
+some and after it on others; one tool row mixed 28 and 26; and about sixty icon
+buttons passed an icon size of their own, so the same square held 11, 12, 13, 14,
+15 or 16. The small × had twelve looks and the ⋯ fourteen.
+
+- **One height per place.** 32 at the top of a page, in a dialog and in a form;
+  28 in a tool row; 24 in a row, a card, a notice or a chip. The page action's
+  own 26px size is gone: it was made to match tabs that were themselves the odd
+  ones, and the tabs are 28 now.
+- **The same height is the same painted height.** A filled button has a clear
+  border, and its fill stopped inside it: black drew 30 beside an outline's 32.
+  The three filled kinds (`default`, `danger`, `secondary`) now paint to the edge
+  of the box. Hover plates keep the inset; they never stand beside an edge at rest.
+- **The box picks the glyph.** 16 in 32 and 28, 14 in 24, set in `Button`. A
+  screen passes an icon and no number. Rejected: a lint for wrong numbers, which
+  keeps the number in sixty places and argues about each. The sidebar is the one
+  exception: its rows draw 16 in 24, so the tools beside Projects do too, and
+  stand on the rows' own trailing line.
+- **The page's act is last, filled, and flush right.** The eye goes to one place
+  for it on every page. What is not the page's purpose (Refresh, a way back, Stop
+  run…) says `quiet` and stays an outline there. Rejected: filled for every
+  action in that slot, which made Refresh the loudest thing on the Dashboard.
+- **One × and one ⋯ for each kind of place.** A bar's are 28 and ink; a row's are
+  24 and grey, because a list of cards should not be a column of dark dots.
+
+## Team pages say each state one way — 2026-12-23
+
+The Team pages were drawn side by side and read as one set. The same fact had a
+different look on each. *Working* was a pulsing ring round a card, a blue chip, a
+green dot, a tinted plate and a word; a finished step wore a badge, a finished
+card a chip and a finished Seat a line of text. Five board columns each had a
+colour of their own, and an empty one was a grey rail with a button on it. The
+Run's graph shrank to fit its pane, so a long Flow was read at 60%.
+
+- **One mark for each state, everywhere.** A turning ring while it works, an
+  orange dot when it waits on the person, a check when it is done, a red dot when
+  it failed, plain words for the rest (`StateMark`). Rejected: a chip for each,
+  which puts twelve filled plates on a page whose subject is twelve names.
+- **One frame on the page, on the step at work.** Deep blue with a soft band
+  outside it, or orange when the step waits on the person. The owner asked for the
+  deeper blue: it is the one thing on Work that should be found without reading.
+  Every other card is flat, with a hairline border.
+- **The drawing never shrinks.** Steps keep their reading size and the road folds
+  onto a new line when the pane is full, so nothing on Work zooms or pans.
+  Rejected: fitting the whole Flow into the pane (unreadable past five steps) and
+  one line that scrolls sideways (the step at work can be off the edge).
+- **A card's place means its order and nothing else.** The first build let a
+  second row start wherever its lines suited, and the owner asked what the offset
+  stood for. It stood for nothing, so it went: a new line starts at the left, and
+  a branch stands under the step it leaves.
+- **A word on a line only where there is a choice.** *Done* on every arrow of a
+  straight Flow says what the arrow does.
+- **A board column is a place, not a category.** Columns lost their colours and
+  their dots. Those with cards share the width; one without is its name and a
+  zero, and opens nothing, because there is nothing in it.
+- **A board card leads with its title, then who has it, then how long.** Its
+  number is an aside, and what it asks of the person stands under the title in
+  words. The tag, the priority chip and the clock are gone from it.
+- **A mark says who, once.** The agent's own mark at 16px stands before its name,
+  with no tile behind it; faces keep their tile where the face is the subject.
+- **The Receipt opens on its own words.** What finished is the page's first
+  paragraph, not a card with a heading over it.

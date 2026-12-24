@@ -64,7 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
   })
 
-  test(`Team board folds empty columns and scrolls when expanded at 1280 in ${theme}`, async ({ page }) => {
+  test(`Team board fits at 1280 with its empty columns down to their names in ${theme}`, async ({ page }) => {
     await installFramePreviewFixture(page)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.emulateMedia({ colorScheme: theme })
@@ -78,28 +78,16 @@ for (const theme of ['light', 'dark'] as const) {
       columns: [...element.querySelectorAll<HTMLElement>('[data-slot="board-column"]')].map(column => ({
         id: column.dataset.column,
         width: column.getBoundingClientRect().width,
-        collapsed: column.hasAttribute('data-collapsed'),
+        bare: column.hasAttribute('data-bare'),
         empty: !column.querySelector('[data-slot="board-card"]'),
       })),
     }))
     expect(geometry.columns.map(column => column.id)).toEqual(['needs', 'working', 'review', 'todo', 'ready'])
-    expect(geometry.columns.find(column => column.id === 'todo')?.collapsed).toBe(true)
-    expect(geometry.columns.find(column => column.id === 'ready')?.collapsed).toBe(true)
-    expect(geometry.columns.find(column => column.id === 'todo')?.width).toBe(44)
-    expect(geometry.columns.find(column => column.id === 'ready')?.width).toBe(44)
+    expect(geometry.columns.filter(column => column.bare).map(column => column.id)).toEqual(['needs', 'review', 'todo', 'ready'])
     expect(geometry.columns.every(column => column.empty
-      ? column.width === 44 && column.collapsed
-      : column.width >= 220 && !column.collapsed)).toBe(true)
-
-    // Opening the empty rails restores the wide row this frame's scroll contract protects.
-    for (const column of await board.locator('[data-slot="board-column"]').all()) {
-      const rail = column.getByRole('button', { name: /0 — Open column/ })
-      if (await rail.count()) await rail.click()
-    }
-    await expect(board.locator('[data-slot="board-column"][data-collapsed]')).toHaveCount(0)
-    expect(await board.locator('[data-slot="board-column"]').evaluateAll(columns =>
-      columns.every(column => column.getBoundingClientRect().width >= 220))).toBe(true)
-    expect(await board.evaluate(element => element.scrollWidth)).toBeGreaterThan(geometry.width)
+      ? column.width < 220 && column.bare
+      : column.width >= 220 && !column.bare)).toBe(true)
+    expect(geometry.scrollWidth).toBe(geometry.width)
   })
 
   test(`Team Findings uses one empty state in ${theme}`, async ({ page }) => {

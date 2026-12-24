@@ -4,11 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { FlowEntry, FlowExecution } from '@harnessdesk/protocol'
 
-import { RunDockProvider } from '../panels/run-dock'
 import { flowGraphDocument } from '../preview/flow-graph-fixture'
-import { PaneProvider, StoreProvider } from '../state/context'
+import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { collapseDock, dock, dockViews, emptyWorkbench, fixedSubject, zoomArea, type Workbench } from '../state/workbench'
 import { RunFlow, RunFlowFile } from './RunFlow'
 import { ToolBody, ToolSection } from '../design'
 import { canvasDOM } from '../test/flow-canvas-dom'
@@ -17,12 +15,11 @@ import { canvasDOM } from '../test/flow-canvas-dom'
 
 let container: HTMLDivElement
 let root: Root
-beforeEach(async () => {
+beforeEach(() => {
   canvasDOM()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  await import('../design/patterns/FlowCanvas/Engine')
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -37,8 +34,8 @@ const entry = (over: Partial<FlowEntry> = {}): FlowEntry => ({
   description: null, format: 'agents', problem: null, shadows: [], ...over,
 })
 
-const fakeStore = (entries: readonly FlowEntry[], source: () => Promise<string> = async () => 'version: 2\nname: Write, review, land\n', workbench?: Workbench) => {
-  const snapshot = workbench ? { ...emptySnapshot(), workbench } : emptySnapshot()
+const fakeStore = (entries: readonly FlowEntry[], source: () => Promise<string> = async () => 'version: 2\nname: Write, review, land\n') => {
+  const snapshot = emptySnapshot()
   return {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -63,7 +60,6 @@ const render = async (store: AppStore, props: Partial<Parameters<typeof RunFlow>
       </StoreProvider>,
     )
   })
-  await act(async () => { await vi.waitFor(() => expect(container.querySelector('.react-flow__node')).not.toBeNull()) })
 }
 
 const openFile = (): HTMLButtonElement => {
@@ -269,74 +265,17 @@ it('shortens the check in both drawing and Steps, retaining its raw hover title'
   }
 })
 
-// The graph's own container decides, not the window: 500px is a narrow pane.
-// A Run is left to the Team dock only while the dock is drawing its Steps, so each case says what the window shows.
-const listInNarrowPane = async (docked: boolean, workbench?: Workbench, pane?: string, graphWidth = 500) => {
+it.each([500, 1100])('draws the Run at reading size in a pane of %ipx, with its Steps and Rules as the text alternative', async width => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
-  canvasDOM({ graphWidth })
-  const flow = <RunFlow execution={run()} root="/repo" seats={[]} />
-  const view = <StoreProvider store={fakeStore([], undefined, workbench)}>
-    {pane ? <PaneProvider scope={{ paneId: pane, view: { kind: 'room', room: 'flow-team' }, sessionKey: null }}>{flow}</PaneProvider> : flow}
-  </StoreProvider>
-  await act(async () => { root.render(docked ? <RunDockProvider>{view}</RunDockProvider> : view) })
-  await act(async () => { await vi.waitFor(() => expect(container.querySelector('.react-flow__node')).not.toBeNull()) })
-  return container.querySelector<HTMLElement>('[data-slot="flow-list"]')!
-}
-const stepsSeed = emptyWorkbench()
-const stepsMain = { root: { kind: 'pane' as const, id: 'flow-team', view: { kind: 'room' as const, room: 'flow-team' } }, focused: 'flow-team', expanded: null }
-const stepsRaw = dock({ ...stepsSeed, main: stepsMain }, 'right', { kind: 'run-steps' })
-const stepsSubject = fixedSubject(stepsMain)!
-const stepsDocked: Workbench = { ...stepsRaw,
-  frameTools: { [stepsSubject]: { tool: 'details', mode: 'run-details', open: true } },
-  toolOwners: Object.fromEntries(dockViews(stepsRaw.right).map(one => [one.id, stepsSubject])) }
-
-it('keeps Steps below a narrow Team Flow when canonical Details hides the retained legacy cache', async () => {
-  expect((await listInNarrowPane(true, stepsDocked)).dataset.placement).toBe('below')
-  expect(container.querySelectorAll('[data-step-row]')).toHaveLength(6)
-  expect(container.querySelector('section[aria-label="Rules"]')?.textContent).toContain('Review → Fix')
-})
-
-it('lists Steps and Rules below the drawing when intent hides a retained raw-open right dock', async () => {
-  const subject = fixedSubject(stepsDocked.main)!
-  const retained = { ...stepsDocked, frameTools: { [subject]: { tool: 'details' as const, mode: 'run-details', open: false } } }
-  expect(retained.right.collapsed).toBe(false)
-  expect((await listInNarrowPane(true, retained)).dataset.placement).toBe('below')
-  expect(container.querySelectorAll('[data-step-row]')).toHaveLength(6)
-  expect(container.querySelector('section[aria-label="Rules"]')?.textContent).toContain('Review → Fix')
-  expect(dockViews(retained.right)).toEqual(dockViews(stepsDocked.right))
-})
-
-it('lists the Steps under the drawing in a narrow pane that has no dock', async () => {
-  expect((await listInNarrowPane(false)).dataset.placement).toBe('below')
-})
-
-it('lists the Steps itself when the Run has no dock to publish to, whatever the window has mounted', async () => {
-  expect((await listInNarrowPane(false, stepsDocked)).dataset.placement).toBe('below')
-})
-
-it('lists the Steps itself while the Team dock is put away, so a narrow window still has them', async () => {
-  expect((await listInNarrowPane(true, collapseDock(stepsDocked, 'right', true))).dataset.placement).toBe('below')
-})
-
-it('lists the Steps itself while the Team dock shows the Run details instead', async () => {
-  expect((await listInNarrowPane(true, dock(stepsDocked, 'right', { kind: 'run-details' }))).dataset.placement).toBe('below')
-})
-
-it('lists the Steps itself while a zoom has taken the Team dock off the screen', async () => {
-  expect((await listInNarrowPane(true, zoomArea(stepsDocked, 'main', 'content'))).dataset.placement).toBe('below')
-})
-
-it('lists the Steps itself when the dock is following another pane’s Run', async () => {
-  const focused = (id: string): Workbench => ({ ...stepsDocked, main: { ...stepsMain, root: { ...stepsMain.root, id }, focused: id } })
-  expect((await listInNarrowPane(true, focused('other'), 'this')).dataset.placement).toBe('below')
-  expect((await listInNarrowPane(true, focused('this'), 'this')).dataset.placement).toBe('below')
-  expect(container.querySelectorAll('[data-step-row]')).toHaveLength(6)
-})
-
-it('keeps the native text alternative without invisible keyboard stops above the responsive breakpoint', async () => {
-  expect((await listInNarrowPane(true, stepsDocked, 'flow-team', 800)).dataset.placement).toBe('dock')
-  expect(container.querySelector('[data-slot="flow-list"]')?.classList.contains('sr-only')).toBe(true)
-  expect(container.querySelectorAll('[data-slot="flow-list"] button:not([tabindex="-1"])')).toHaveLength(0)
-  expect(container.querySelectorAll('[data-step-row]')).toHaveLength(6)
-  expect(container.querySelector('section[aria-label="Rules"]')?.textContent).toContain('Review → Fix')
+  canvasDOM({ graphWidth: width })
+  await render(fakeStore([]), { onSelectStep: vi.fn() })
+  const list = container.querySelector<HTMLElement>('[data-slot="flow-list"]')!
+  expect(list.dataset.placement).toBe('summary')
+  expect(list.classList.contains('sr-only')).toBe(true)
+  expect(list.querySelectorAll('button:not([tabindex="-1"])')).toHaveLength(0)
+  expect(list.querySelectorAll('[data-step-row]')).toHaveLength(6)
+  expect(list.querySelector('section[aria-label="Rules"]')?.textContent).toContain('Review → Fix')
+  // The cards themselves are the keyboard's way in, and none is shrunk to fit.
+  expect(container.querySelectorAll('[data-slot="flow-drawing"] button')).toHaveLength(6)
+  expect(container.querySelector('[data-slot="flow-canvas"]')).toBeNull()
 })

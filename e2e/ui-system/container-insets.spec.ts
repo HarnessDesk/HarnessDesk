@@ -29,18 +29,19 @@ for (const theme of ['light', 'dark'] as const) {
  * containers with an inset tier (docs/design.md). */
 const contracts = [
   { selector: '[data-slot="composer-tail"][data-variant="default"] > *', tier: 'row' },
-  { selector: '[data-slot="board-column"]:not([data-collapsed])', tier: 'dense' },
-  // A folded column reserves 6px per side for its single vertical trigger;
-  // open columns still use the dense 8px tier around their cards.
-  { selector: '[data-slot="board-column"][data-collapsed]', tier: 'dense', inlineToken: '--hd-space-1-5' },
-  { selector: '[data-slot="board-card"]', tier: 'card' },
+  { selector: '[data-slot="board-column"]:not([data-bare])', tier: 'dense' },
+  // An empty column has no box; its name keeps the inset a box would give it.
+  { selector: '[data-slot="board-column"][data-bare] > header', tier: 'dense' },
+  { selector: '[data-slot="board-card"]', tier: 'row' },
   { selector: '[data-slot="bubble"][data-variant="secondary"]', tier: 'card' },
   { selector: '[data-slot="agent-card-band"]', tier: 'row' },
   { selector: '[data-slot="inspector-group"]', tier: 'dense', inlineTier: 'row' },
   { selector: '[data-slot="section"][data-variant="panel"]', tier: 'row' },
   { selector: '[data-slot="approval-code"]', tier: 'row' },
   { selector: '[data-slot="list-row"][data-size="default"]:not([data-hd-table="compact"], [data-end-inset="none"])', tier: 'row' },
-  { selector: '[data-slot="list-row"][data-size="default"][data-hd-table="compact"]:not(:has([data-wrap-title], [data-wrap-subtitle]))', tier: 'row', blockInset: 1 },
+  { selector: '[data-slot="list-row"][data-size="default"][data-hd-table="compact"]:not([data-presentation="activity"], :has([data-wrap-title], [data-wrap-subtitle]))', tier: 'row', blockInset: 1 },
+  // Recent activity stands on the page's own edge, under its heading.
+  { selector: '[data-slot="list-row"][data-presentation="activity"]', tier: 'row', inlineToken: '--hd-space-0', blockInset: 1 },
   { selector: '[data-slot="list-row"][data-size="default"][data-hd-table="compact"]:has([data-wrap-title], [data-wrap-subtitle])', tier: 'dense', inlineTier: 'row' },
   { selector: '[data-slot="chart-frame"][data-surface="plain"] [data-slot="chart-card"]', tier: 'row', blockInset: 0 },
   { selector: '[data-slot="row"]:has([data-slot="row-desc"], [data-slot="row-mark"], [data-slot="row-face"])', tier: 'row' },
@@ -315,11 +316,15 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
           const css = getComputedStyle(element)
           const probe = document.createElement('div'); probe.style.padding = 'var(--hd-inset-dialog)'; element.append(probe)
           const tier = parseFloat(getComputedStyle(probe).paddingLeft); probe.remove()
-          return { tier, scrolling: element.scrollHeight > element.clientHeight, sides: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(parseFloat) }
+          return { tier, slot: element.getAttribute('data-slot'), scrolling: element.scrollHeight > element.clientHeight, sides: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(parseFloat) }
         })
-        expect(reading.sides, `${query}: ${selector}`).toEqual(Array(4).fill(reading.tier))
+        // The sheet's four edges are the tier. Where two parts meet, the gap
+        // is split between them: 12 + 4 under the name, 4 + 16 over the buttons.
+        const { tier } = reading
+        const sides = { 'dialog-head': [tier, tier, 12, tier], 'modal-dialog-body': [4, tier, 4, tier], 'dialog-footer': [16, tier, tier, tier] }[reading.slot!] ?? Array(4).fill(tier)
+        expect(reading.sides, `${query}: ${selector}`).toEqual(sides)
         const visibleContent = (await page.evaluate(readInsets, [{ selector, tier: 'dialog' }]))[0]!.boxes.at(-1)!
-        expect(visibleContent.insets?.every((value, side) => reading.scrolling && (side === 0 || side === 2) || value >= reading.tier - 2), `${query}: ${selector} content ${visibleContent.insets}`).toBe(true)
+        expect(visibleContent.insets?.every((value, side) => reading.scrolling && (side === 0 || side === 2) || value >= sides[side]! - 2), `${query}: ${selector} content ${visibleContent.insets}`).toBe(true)
       }
 
 
@@ -528,7 +533,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2000, 720])
     await page.evaluate(() => document.fonts.ready)
     const expected = {
       chat: 'reading', library: 'wide', agents: 'wide', agent: 'reading', dashboard: 'wide', plugins: 'wide', plugin: 'reading',
-      settings: 'settings', teams: 'wide', changes: 'canvas', overview: 'canvas', findings: 'reading', receipt: 'reading',
+      settings: 'settings', teams: 'wide', changes: 'canvas', overview: 'canvas', findings: 'wide', receipt: 'wide',
     } as const
     for (const [name, measure] of Object.entries(expected)) {
       const frame = page.locator(`[data-page-measure-probe="${name}"]`)

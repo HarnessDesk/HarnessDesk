@@ -1385,15 +1385,21 @@ test('a footer renders one filled act on every branch, a lone button included', 
     usage.footerOffenders('<Dialog footer={<><Button variant="danger">Delete</Button><Button>Save</Button></>} />', 'F.tsx'),
     ["F.tsx:1: 2 filled actions in a dialog's footer, which holds one"],
   )
-  // The footer's own grammar passes: one filled confirm, a quiet way out.
+  // The footer's own grammar passes: one filled confirm, a grey way out.
   assert.deepEqual(
     usage.footerOffenders('<Dialog footer={<><Button variant="danger">Delete</Button><Button variant="secondary">Cancel</Button></>} />', 'F.tsx'),
     [],
   )
-  assert.deepEqual(usage.footerOffenders('<Dialog footer={<><Button>Save</Button><Button variant="quiet">Close</Button></>} />', 'F.tsx'), [])
-  // A lone Close is the footer's act, and filled: a secondary alone on the
-  // footer's ground is a frame the colour of the ground. Two unfilled
-  // buttons have no default.
+  // Every second button is the same grey plate: words alone and a drawn
+  // frame are two more looks for the same answer.
+  for (const other of ['quiet', 'outline']) {
+    assert.deepEqual(usage.footerOffenders(`<Dialog footer={<><Button>Save</Button><Button variant="${other}">Close</Button></>} />`, 'F.tsx'), [
+      `F.tsx:1: <Button variant="${other}"> in a dialog's footer`,
+    ])
+  }
+  // A lone Close is the footer's act, and filled: a lone secondary is a
+  // dialog whose only answer looks like the lesser one. Two unfilled buttons
+  // have no default.
   assert.deepEqual(usage.footerOffenders('<Dialog footer={<Button>Close</Button>} />', 'F.tsx'), [])
   assert.deepEqual(usage.footerOffenders('<Dialog footer={<Button variant="secondary">Close</Button>} />', 'F.tsx'), [
     "F.tsx:1: a lone button in a dialog's footer is its act, and is not filled",
@@ -1436,6 +1442,11 @@ test('a footer counts its aside, a buttonVariants control, and a hoisted local',
     usage.footerOffenders('<Dialog footer={<Button>Save</Button>} footerAside={<Button variant="secondary" size="sm">Prune</Button>} />', 'F.tsx'),
     [],
   )
+  // …and a link there may be words alone, though never a drawn frame.
+  assert.deepEqual(usage.footerOffenders('<Dialog footer={<Button>Save</Button>} footerAside={<Button variant="quiet">Manage…</Button>} />', 'F.tsx'), [])
+  assert.deepEqual(usage.footerOffenders('<Dialog footer={<Button>Save</Button>} footerAside={<Button variant="outline">Manage…</Button>} />', 'F.tsx'), [
+    "F.tsx:1: <Button variant=\"outline\"> in a dialog's footer",
+  ])
   assert.deepEqual(
     usage.footerOffenders(
       "<Dialog footer={<><Button>Save</Button><DialogClose className={buttonVariants({ variant: 'ghost' })}>Cancel</DialogClose></>} />",
@@ -1716,7 +1727,7 @@ test('a single-area export is exempt only when its module, its name and its area
   assert.equal(isSingleAreaPrimitiveExempt(terminal, 'terminalAppearance', 'usage'), false)
   const flow = path.join(repoRoot, 'packages/ui/src/design/ui/flow-step.tsx')
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowStepSurface', 'room'), false)
-  assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowDoingLine', 'room'), false)
+  assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowControlCard', 'room'), false)
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowStepSurface', 'settings'), false)
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowFaces', 'room'), false)
   // These are shared through FlowCanvas now, so keeping an exemption would be stale.

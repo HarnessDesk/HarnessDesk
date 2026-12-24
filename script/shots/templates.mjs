@@ -43,7 +43,7 @@ try {
       const photograph = async (name) => {
         for (const theme of ['light', 'dark']) {
           await page.evaluate(value => window.__hdStore.setTheme(value), theme)
-          if (name.endsWith('-flow')) await expect(page.getByText('The path this Run took', { exact: true })).toBeVisible()
+          if (name.endsWith('-flow')) await expect(page.getByLabel('The path this Run took', { exact: true })).toBeVisible()
           await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
           await page.evaluate(TILDIFY(join(directory, 'person')))
           await page.evaluate(TILDIFY(scratch, '~/.template-scenes'))
@@ -213,8 +213,8 @@ try {
       }
       const chatView = async name => {
         await tab('Chat')
-        await page.locator('[data-slot="workbench-main"]:visible').getByRole('button', { name: /^(Chat|Split)$/ }).click()
-        await page.getByRole('menuitemradio', { name: name === 'Side by side' ? 'Split' : 'Chat', exact: true }).click()
+        await page.locator('[data-slot="workbench-main"]:visible').getByRole('button', { name: /^(Together|Split)$/ }).click()
+        await page.getByRole('menuitemradio', { name: name === 'Side by side' ? 'Split' : 'Together', exact: true }).click()
       }
       const completedSeats = async expected => {
         const toggle = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
@@ -223,7 +223,7 @@ try {
         const seats = page.locator('[data-frame-region="rail"] section[aria-label="Seats"]')
         const fold = seats.getByRole('button', { name: 'Seats', exact: true })
         if (await fold.getAttribute('aria-expanded') !== 'true') await fold.click()
-        const done = seats.locator('[data-slot="chip"]').filter({ hasText: /^Done$/ })
+        const done = seats.locator('[data-slot="state-mark"]').filter({ hasText: /^Done$/ })
         await expect(done.first()).toBeVisible({ timeout: 30000 })
         if (expected !== undefined) await expect(done).toHaveCount(expected)
         // The canonical Seats rail owns this fold now; Work does not repeat
@@ -240,7 +240,7 @@ try {
         await expect(runCard.locator('[aria-label="Team Run facts"] dt').filter({ hasText: /^State$/ })).toHaveCount(0)
         if (opened) await toggle.click()
       }
-      const boardTitle = title => page.getByRole('heading', { level: 4, name: new RegExp(`^#\\d+ ${title}$`) })
+      const boardTitle = title => page.getByRole('heading', { level: 4, name: title, exact: true })
       const boardColumn = name => page.locator('[data-slot="board-column"]').filter({ has: page.getByRole('heading', { level: 3, name, exact: true }) })
       const repository = async () => {
         await page.getByRole('button', { name: 'Search everything', exact: true }).click()
@@ -358,7 +358,7 @@ try {
       await expect(page.getByText(task, { exact: true }).first()).toBeVisible()
       await photograph('05-writing-timeline')
       await runView('Flow')
-      await expect(page.getByText('The path this Run took', { exact: true })).toBeVisible()
+      await expect(page.getByLabel('The path this Run took', { exact: true })).toBeVisible()
       await photograph('06-writing-flow')
       await tab('Board')
       if (template === 'comparison') {
@@ -387,13 +387,13 @@ try {
         assert.notEqual(readFileSync(join(diffs[0].checkout.cwd, 'rig-attempt.txt'), 'utf8'), readFileSync(join(diffs[1].checkout.cwd, 'rig-attempt.txt'), 'utf8'), 'the shared path contains distinct attempts')
         await expect(boardTitle('Check the attempt')).toHaveCount(2)
         const checkCards = page.locator('[data-slot="board-card"]').filter({ has: boardTitle('Check the attempt') })
-        await expect(boardColumn('Working').getByRole('heading', { level: 4, name: /^#\d+ Check the attempt$/ })).toHaveCount(1)
-        await expect(boardColumn('To do').getByRole('heading', { level: 4, name: /^#\d+ Check the attempt$/ })).toHaveCount(1)
+        await expect(boardColumn('Working').getByRole('heading', { level: 4, name: 'Check the attempt', exact: true })).toHaveCount(1)
+        await expect(boardColumn('To do').getByRole('heading', { level: 4, name: 'Check the attempt', exact: true })).toHaveCount(1)
         const runningCard = checkCards.filter({ has: page.getByRole('button', { name: /^What the desk observed on #\d+: Running$/ }) })
         await expect(runningCard).toHaveCount(1)
         await expect(boardColumn('Working').locator('[data-slot="board-card"]').filter({ has: page.getByRole('button', { name: /^What the desk observed on #\d+: Running$/ }) })).toHaveCount(1)
         await expect(boardColumn('To do').locator('[data-slot="board-card"]').filter({ has: page.getByRole('button', { name: /^What the desk observed on #\d+: Running$/ }) })).toHaveCount(0)
-        const runningId = Number((await runningCard.getByRole('heading', { level: 4 }).innerText()).match(/^#(\d+)/)[1])
+        const runningId = Number((await runningCard.getByRole('button', { name: /^What the desk observed on #\d+: Running$/ }).getAttribute('aria-label')).match(/#(\d+)/)[1])
         const runningFacts = await rig.host.call('evidence/board', { room: run.goal })
         assert.ok(runningFacts.cards.find(one => one.card === runningId)?.running.some(one => one.name === 'verify'), 'the Host records verify running on the displayed card')
         await runningCard.getByRole('button', { name: /What the desk observed/ }).click()
@@ -408,7 +408,7 @@ try {
         await expect(boardColumn('Ready').getByRole('heading', { level: 4 })).toHaveCount(4)
         await expect(boardColumn('Needs you').getByRole('heading', { level: 4 })).toHaveCount(0)
         await expect(page.getByText('nothing checked', { exact: true })).toHaveCount(0)
-        await expect(checkCards.getByText('pass', { exact: true })).toHaveCount(2)
+        await expect(checkCards.getByText('Pass', { exact: true })).toHaveCount(2)
         await expect(checkCards.getByRole('button', { name: /^What the desk observed on #\d+: Checks recorded$/ })).toHaveCount(2)
         for (const card of await checkCards.all()) {
           await card.getByRole('button', { name: /What the desk observed/ }).click()
@@ -424,7 +424,7 @@ try {
         const picked = await observe(cards => cards.some(one => one.role === 'referee' && one.state === 'open'), 'person merge step')
         if (phaseClock) assert.deepEqual([phaseClock.judge, phaseClock.transition, phaseClock.offset], [true, true, 33000], 'both controlled observation phases ran')
         await expect(boardTitle('Merge the picked change')).toBeVisible()
-        await expect(boardColumn('Needs you').getByRole('heading', { level: 4, name: /^#\d+ Merge the picked change$/ })).toBeVisible()
+        await expect(boardColumn('Needs you').getByRole('heading', { level: 4, name: 'Merge the picked change', exact: true })).toBeVisible()
         await photograph('10-referee-board')
         await chatView('Side by side')
         // Comparisons keep the Judge off the attempt grid. Its conversation
@@ -438,6 +438,8 @@ try {
         const seatsFold = page.locator('[data-frame-region="rail"] section[aria-label="Seats"]').getByRole('button', { name: 'Seats', exact: true })
         const unfolded = await seatsFold.getAttribute('aria-expanded') !== 'true'
         if (unfolded) await seatsFold.click()
+        // A row at rest shows its state; its menu button comes with the pointer.
+        await page.locator('[data-slot="list-row"]').filter({ has: judgeActions }).hover()
         await judgeActions.click()
         await page.getByRole('menuitem', { name: 'Open conversation', exact: true }).click()
         await expect(page.getByText('Verdict: picked', { exact: true })).toBeVisible()
@@ -474,7 +476,7 @@ try {
         rig.release('reviewer')
         const reviewed = await observe(cards => cards.some(one => one.role === 'referee' && one.state === 'open'), 'person handoff')
         await expect(boardTitle('Merge the reviewed change into main')).toBeVisible()
-        await expect(boardColumn('Needs you').getByRole('heading', { level: 4, name: /^#\d+ Merge the reviewed change into main$/ })).toBeVisible()
+        await expect(boardColumn('Needs you').getByRole('heading', { level: 4, name: 'Merge the reviewed change into main', exact: true })).toBeVisible()
         await photograph('09-referee-board')
         const referee = reviewed.view.board.intents.find(one => one.role === 'referee')
         assert.equal(JSON.parse(readFileSync(join(directory, 'home', 'template-forge.json'), 'utf8')).pr, null, 'nothing was published before the person handoff')
@@ -546,8 +548,6 @@ try {
       await runView('Timeline')
       await photograph('14-finished-run')
       await tab('Board')
-      const readyRail = page.getByRole('button', { name: /^Ready \d+ — Open column$/ })
-      if (await readyRail.isVisible()) await readyRail.click()
       await expect(boardColumn('Needs you').getByRole('heading', { level: 4 })).toHaveCount(0)
       await expect(boardColumn('In review').getByRole('heading', { level: 4 })).toHaveCount(0)
       await expect(boardColumn('Ready').getByRole('heading', { level: 4 })).toHaveCount(template === 'comparison' ? 6 : 3)

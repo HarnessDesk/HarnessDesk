@@ -812,7 +812,7 @@ export const RoomComposer = ({
           type="button" variant="ghost" size="icon-sm"
           aria-label="Stop addressed agents" title="Stop the addressed agents that are working"
           disabled={stopping} onClick={stop}
-        ><StopIcon size={14} /></Button>}
+        ><StopIcon /></Button>}
 
         {/* The count appears a thousand short of the ceiling and not before:
             a number on every message is a number nobody reads. */}

@@ -223,9 +223,8 @@ export const ConfirmDialog = ({
           things alone where the pointer goes to proceed. */}
       <DialogFooter actions={
         <>
-          {/* One filled button: the act, red when it destroys. The way to keep
-              things as they are is quiet — it is the answer that changes
-              nothing, and it should not compete with the one that does. */}
+          {/* One act, in ink, or red when it destroys. The ways to keep things
+              as they are wear the grey plate every second button wears. */}
           <Button
             variant={tone === 'destructive' ? 'danger' : 'default'}
             onClick={onConfirm}
@@ -238,10 +237,10 @@ export const ConfirmDialog = ({
               </span>
             )}
           </Button>
-          {alternative && <Button variant="quiet" onClick={alternative.onClick} disabled={busy}>
+          {alternative && <Button variant="secondary" onClick={alternative.onClick} disabled={busy}>
             {alternative.label}
           </Button>}
-          <Button ref={cancel} variant="quiet" onClick={onCancel} disabled={busy}>
+          <Button ref={cancel} variant="secondary" onClick={onCancel} disabled={busy}>
             {cancelLabel}
           </Button>
         </>

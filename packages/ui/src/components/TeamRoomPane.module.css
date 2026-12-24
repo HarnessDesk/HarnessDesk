@@ -17,41 +17,6 @@
   min-width: 0;
 }
 
-/* --- a member ------------------------------------------------------------
- *
- * The row itself is a `ListRow`; what lives here is only the geometry its
- * slots cannot supply — the light hanging off the tile, and the two-part name
- * that has to truncate from the right end and not the left.
- */
-
-/* A doubt rather than a refusal: the harness says it can reach the tools and
-   the board has never seen it use one. The row's own muted second line rather
-   than warning ink, so it cannot be mistaken for the line above it, which is a
-   fact. */
-.memberIdle {
-  overflow-wrap: anywhere; /* desk: nowrap + ellipsis → wraps, a sentence arrives whole (rule 9) */
-}
-
-/* A state somebody chose, which is neither of the two above: not a fault to
-   warn about and not a doubt to hedge. The row's own muted second line,
-   because a member set to hold its messages is a setting, not an alarm. */
-.memberInbound {
-  overflow-wrap: anywhere; /* desk: nowrap + ellipsis → wraps, a sentence arrives whole (rule 9) */
-}
-
-/* Warning ink, because this is the one line on a member row that is about
-   something being wrong rather than about what it is doing. */
-.memberWarn {
-  display: flex;
-  align-items: center;
-  gap: var(--hd-space-1);
-  min-width: 0;
-}
-
-.memberWarn svg {
-  flex: none;
-}
-
 /* --- the right half ------------------------------------------------------ */
 
 .body {
@@ -102,6 +67,12 @@
   flex-direction: column;
 }
 
+/* The way back is the first line of the page under it, which then starts just
+   below instead of opening a second top. */
+.back ~ .split {
+  --page-top: var(--hd-space-1);
+}
+
 /* The app's reading column, around rows that would otherwise be as wide as the
    window. The rows keep their own gutter inside it — a chat has faces and a
    transcript does not — but the column they hang in is the same one.
@@ -113,6 +84,12 @@
   width: 100%;
   max-width: var(--hd-column);
   margin: auto auto 0;
+}
+
+/* Before the first message there is nothing to sit on the composer: the
+   invitation takes the middle of the page. */
+.streamColumn:has([data-slot='empty-state'][data-variant='panel']) {
+  margin-block: auto;
 }
 
 /* How far behind the reader is, and the way back.

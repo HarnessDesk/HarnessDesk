@@ -50,7 +50,6 @@
 
 .dismiss {
   flex: none;
-  color: var(--hd-muted-foreground);
 }
 
 .pager {

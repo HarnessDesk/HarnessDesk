@@ -33,7 +33,7 @@ test('body choices print their current value and preserve the change callback', 
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
-test('the page verb starts the row and a disabled verb keeps its reason', async () => {
+test('the page act ends the row and a disabled act keeps its reason', async () => {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host), run = vi.fn()
   try {
@@ -41,8 +41,8 @@ test('the page verb starts the row and a disabled verb keeps its reason', async 
       items: [{ value: 'skill', label: 'Skills' }], change: () => {} }]}
       action={{ label: 'New skill', disabled: 'The library has not been read.', run }} />))
     const row = host.querySelector('[data-slot="page-options"]')!
-    expect(row.firstElementChild?.textContent).toBe('New skill')
-    const action = row.querySelector<HTMLButtonElement>('button')!
+    expect(row.lastElementChild?.textContent).toBe('New skill')
+    const action = row.lastElementChild as HTMLButtonElement
     expect(action.disabled).toBe(true)
     expect(action.title).toBe('The library has not been read.')
     act(() => action.click()); expect(run).not.toHaveBeenCalled()
@@ -53,15 +53,26 @@ test('a page head is one bar tall, the sidebar brand row\'s counterpart', () => 
   expect(css).toMatch(/\.head\s*\{[^}]*min-height:\s*var\(--hd-bar-h\)/)
 })
 
-test('the page action stands on the control height its neighbours use', () => {
-  /* The tabs and the View trigger beside it are on `--hd-control-h`; the
-     action's `sm` box was a rung above them, so in the compact tab row its
-     top and bottom edges did not share their line. */
+test('the page act is filled, and one that is not what the page is for says so', () => {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
+  const button = () => host.querySelector<HTMLButtonElement>('[data-slot="page-options"] button')!
   try {
-    void act(() => root.render(<PageOptions action={{ label: 'Stop run…', run: () => {} }} />))
-    const action = host.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button')!
-    expect(action.className).toContain('h-(--hd-control-h)')
+    void act(() => root.render(<PageOptions title="Teams" action={{ label: 'New Team', run: () => {} }} />))
+    expect(button().dataset.variant).toBe('default')
+    void act(() => root.render(<PageOptions title="Dashboard" action={{ label: 'Refresh', quiet: true, run: () => {} }} />))
+    expect(button().dataset.variant).toBe('outline')
+  } finally { void act(() => root.unmount()); host.remove() }
+})
+
+test('the page act is the page height beside a title and the tool row height in a row of tabs', () => {
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const button = () => host.querySelector<HTMLButtonElement>('[data-slot="page-options"] button')!
+  try {
+    void act(() => root.render(<PageOptions title="Teams" action={{ label: 'New Team', run: () => {} }} />))
+    expect(button().className).toContain('h-(--hd-btn-h) ')
+    void act(() => root.render(<PageOptions action={{ label: 'Stop run…', quiet: true, run: () => {} }} />))
+    expect(button().className).toContain('h-(--hd-btn-h-sm)')
   } finally { void act(() => root.unmount()); host.remove() }
 })

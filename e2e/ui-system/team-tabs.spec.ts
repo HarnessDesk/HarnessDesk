@@ -11,7 +11,7 @@ for (const theme of ['light', 'dark'] as const) {
       const frame = page.locator('[data-frame-id="comparison-combined"]')
       const tabs = frame.getByRole('tablist', { name: 'Team views', exact: true })
       await selectTeamPage(frame, 'room')
-      const view = frame.getByRole('button', { name: /^(Chat|Split)$/ })
+      const view = frame.getByRole('button', { name: /^(Together|Split)$/ })
       const tiles = frame.locator('[data-slot="side-by-side-tile"]')
       await expect(tiles).toHaveCount(2)
       await page.evaluate(() => document.fonts.ready)

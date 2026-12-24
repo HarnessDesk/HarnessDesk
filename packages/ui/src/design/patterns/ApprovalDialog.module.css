@@ -119,8 +119,23 @@
 .dialog .action { min-height: var(--hd-btn-h); }
 
 .docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
-/* Focus arrives on pointer down. Revealing the keycaps must leave the
-   same choice under the pointer until it is released. */
+/* The number answers only while the card has focus, and focus arrives on
+   pointer down. It stands in a place of its own at the button's end, with the
+   same room before the words: they stay centred, and neither they nor the
+   button move when it comes and goes. */
+@container hd-approval (width > 560px) {
+  .docked .action:has(> .shortcut) {
+    position: relative;
+    padding-inline: calc(var(--hd-space-6) + var(--hd-space-1)); /* desk: --hd-btn-padding-sm → 28px, the number's room on both sides, so the words stay centred */
+  }
+
+  .docked .shortcut {
+    position: absolute;
+    inset-inline-end: var(--hd-space-1);
+    margin-inline-start: 0; /* desk: 4px → 0, the button's end places it */
+  }
+}
+
 .docked:not(:focus-within) .shortcut { visibility: hidden; }
 
 .queue {

@@ -157,8 +157,8 @@ export const FindingDetail = ({
       // The decision stays in reach in the footer, however long the history above it runs.
       footer={verdict && (verdict.repaired ? <>
         <Button variant="default" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Accept the repair', 'repaired')}>{verdict.pending === 'Accept the repair' ? 'Working…' : 'Accept the repair'}</Button>
-        <Button variant="outline" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Reject the repair', 'open')}>{verdict.pending === 'Reject the repair' ? 'Working…' : 'Reject the repair'}</Button>
-        <Button variant="outline" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Withdraw it', 'withdrawn')}>{verdict.pending === 'Withdraw it' ? 'Working…' : 'Withdraw it'}</Button>
+        <Button variant="secondary" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Reject the repair', 'open')}>{verdict.pending === 'Reject the repair' ? 'Working…' : 'Reject the repair'}</Button>
+        <Button variant="secondary" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Withdraw it', 'withdrawn')}>{verdict.pending === 'Withdraw it' ? 'Working…' : 'Withdraw it'}</Button>
       </> : (
         <Button variant="default" disabled={verdict.blocked} title={verdict.refusal ?? undefined} onClick={() => void verdict.choose('Withdraw it', 'withdrawn')}>{verdict.pending === 'Withdraw it' ? 'Working…' : 'Withdraw it'}</Button>
       ))}>

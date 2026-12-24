@@ -45,7 +45,7 @@ export const TerminalShellTabs = ({
           <span className="truncate">{tab.label}</span>
           <Button type="button" variant="reveal" size="icon-xs" data-terminal-shell-close="" aria-label={`Close ${tab.label}`}
             title={`Close ${tab.label}`} onClick={event => { event.stopPropagation(); tab.onClose() }}>
-            <CrossIcon size={11} />
+            <CrossIcon />
           </Button>
         </ToolPaneDocumentTab>
       })}
@@ -58,7 +58,7 @@ export const TerminalShellTabs = ({
         aria-label="New shell"
         title={newShellTitle}
         onClick={onNewShell}
-      ><PlusIcon size={12} /></Button>
+      ><PlusIcon /></Button>
     </span>
   </DockPanelBar>
 )

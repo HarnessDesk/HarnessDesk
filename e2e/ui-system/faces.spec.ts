@@ -57,9 +57,8 @@ const PAGES: readonly { readonly name: string; readonly url: string; readonly re
     ready: PREVIEW_READY,
     how: 'attribute',
     surfaces: [
-      { what: 'the Team rail’s members and the chat’s senders', frame: 'goal-roster', selector: '[data-slot="icon-tile"][data-shape="face"]' },
+      { what: 'an Agent on the roster', frame: 'agents-roster', selector: '[data-slot="icon-tile"][data-shape="face"]' },
       { what: 'a notice carrying an agent’s face', frame: 'conversation-composer', selector: ':not([data-slot])[data-tone][data-shape="face"]' },
-      { what: 'a board card’s holder', frame: 'board-populated', selector: '[data-slot="icon-tile"][data-shape="face"]' },
       { what: 'Trajectory’s Events-filter rows', frame: 'panel-activity', selector: '[data-slot="icon-tile"][data-shape="face"]' },
       { what: 'a channel’s bare sender glyphs', frame: 'room-channel-grouping', selector: '[data-slot="icon-tile"][data-shape="face"][data-variant="bare"]' },
       { what: 'a person’s face in a channel', frame: 'room-channel-grouping', selector: 'span[data-shape="face"]:not([data-slot])' },
@@ -286,6 +285,19 @@ test.describe('rule: faces', () => {
     })
   }
 
+  // Before a name in a list of Team work the mark says which agent, once, and is not a face: nothing stands behind it.
+  test('rule: faces — a Team’s seats and a board card’s holder draw the mark bare', async ({ page }) => {
+    const spec = PAGES[0]!
+    await open(page, spec.url, spec.ready)
+    for (const place of ['[data-frame-id="goal-roster"] [data-slot="list-row-lead"]', '[data-frame-id="board-populated"] [data-slot="board-card"]']) {
+      const marks = page.locator(`${place} svg.brand:not(.brand-github), ${place} svg.lucide-bot`)
+      await expect(marks.first(), place).toBeVisible()
+      for (const mark of await marks.all()) {
+        expect(await mark.evaluate(el => ({ width: el.getBoundingClientRect().width, tile: el.closest('[data-shape]') !== null })), place).toEqual({ width: 16, tile: false })
+      }
+    }
+  })
+
   test('rule: faces — the preview, in dark', async ({ page }) => {
     const spec = PAGES[0]!
     await open(page, spec.url, spec.ready)
@@ -301,17 +313,17 @@ test.describe('rule: faces', () => {
     await open(page, spec.url, spec.ready)
     await setFaces(page, spec.how, 'round')
     expect((await faceReport(page, NOT_SOMEONE)).findings).toEqual([])
-    await page.addStyleTag({ content: '[data-frame-id="goal-roster"] [data-slot="icon-tile"][data-shape="face"] { border-radius: 2px !important; }' })
+    await page.addStyleTag({ content: '[data-frame-id="agents-roster"] [data-slot="icon-tile"][data-shape="face"] { border-radius: 2px !important; }' })
     const after = await faceReport(page, NOT_SOMEONE)
-    expect(after.findings.some((f) => f.rule === 'corner' && f.where === 'goal-roster')).toBe(true)
+    expect(after.findings.some((f) => f.rule === 'corner' && f.where === 'agents-roster')).toBe(true)
   })
 
   test('rule: faces — the checker catches a face that is not solid', async ({ page }) => {
     const spec = PAGES[0]!
     await open(page, spec.url, spec.ready)
-    await page.addStyleTag({ content: '[data-frame-id="goal-roster"] [data-slot="icon-tile"][data-shape="face"] { background-color: rgba(0, 0, 0, 0.1) !important; }' })
+    await page.addStyleTag({ content: '[data-frame-id="agents-roster"] [data-slot="icon-tile"][data-shape="face"] { background-color: rgba(0, 0, 0, 0.1) !important; }' })
     const after = await faceReport(page, NOT_SOMEONE)
-    expect(after.findings.some((f) => f.rule === 'solid' && f.where === 'goal-roster')).toBe(true)
+    expect(after.findings.some((f) => f.rule === 'solid' && f.where === 'agents-roster')).toBe(true)
   })
 
   test('rule: faces — the checker catches a bare sender glyph painted with a plate or wash', async ({ page }) => {
@@ -360,11 +372,11 @@ test.describe('rule: faces', () => {
     expect(before.findings.filter((f) => f.rule === 'mark')).toEqual([])
     // Someone drew an agent in a square: the next one a review would have found.
     await page.evaluate(() => {
-      const tile = document.querySelector('[data-frame-id="goal-roster"] [data-slot="icon-tile"][data-shape="face"]')
+      const tile = document.querySelector('[data-frame-id="agents-roster"] [data-slot="icon-tile"][data-shape="face"]:has(svg.brand, svg.lucide-bot)')
       tile?.setAttribute('data-shape', 'square')
     })
     const after = await faceReport(page, NOT_SOMEONE)
-    expect(after.findings.some((f) => f.rule === 'mark' && f.where === 'goal-roster')).toBe(true)
+    expect(after.findings.some((f) => f.rule === 'mark' && f.where === 'agents-roster')).toBe(true)
     // Setup now follows the same rule; putting its old square back is caught.
     await page.evaluate(() => {
       document.querySelector('[data-frame-id="setup-survey"] [data-slot="icon-tile"]')?.setAttribute('data-shape', 'square')

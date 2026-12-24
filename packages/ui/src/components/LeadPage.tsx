@@ -29,6 +29,7 @@ import { AtIcon, FolderIcon, FolderOpenIcon, PlusIcon, RouteIcon, SendIcon, Sett
 import { LeadStatusPanel, useLeadControls } from './LeadControls'
 import { pageRailOpen, sidebarPlacement } from '../state/workbench'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
+import { folderName } from '../lib/projects'
 import { LEAD_WORK_LANDING, leadVisibleReminders } from './LeadWork'
 import { formatLeadConsentTime } from './lead-consent-time'
 import { LeadMemoryProposals, leadMemoryPlacement } from './LeadMemory'
@@ -303,7 +304,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     placeAvatar: <LeadAvatar name={face} size="header" />, place: label, placeTitle: `${label} · ${presence.word}`,
     placeMenu: close => <LeadStatusPanel close={close} controls={controls} result={review} onChanges={openChanges} />,
     state: review && !state.error && !unavailable ? <Chip tone="warning" data-slot="lead-presence">Needs you</Chip> : !presence.quiet && <Text role="muted" data-slot="lead-presence">{presence.word}</Text>,
-    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
+    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon-sm" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
     compact: { lead: <WindowControls history={false} />, more: close => <>
       <WindowControls menu close={close} />
       {review && goalActive && <MenuItem icon={<StopIcon />} label="Stop goal" disabled={stopping || decisionPending !== null} onSelect={() => { close(); setConfirmStop(true) }} />}
@@ -416,7 +417,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
                       <MenuItem icon={<RouteIcon size={16} />} label="Steer the running worker" title="Sends your text to the worker mid-turn, without restarting it."
                         disabled={phase !== 'running' ? 'Only while a goal is running.' : !goal.trim() ? 'Type what to tell it first.' : requestPending}
                         onSelect={() => { close(); void steer() }} />
-                      <MenuItem icon={<FolderIcon size={16} />} label={state.thread?.project ? `Project: ${state.thread.project.path.split('/').filter(Boolean).at(-1) ?? state.thread.project.path}` : 'Project'} title={state.thread?.project?.path} disabled="This desk works in one project." onSelect={() => {}} />
+                      <MenuItem icon={<FolderIcon size={16} />} label={state.thread?.project ? `Project: ${folderName(state.thread.project.path)}` : 'Project'} title={state.thread?.project?.path} disabled="This desk works in one project." onSelect={() => {}} />
                     </Menu>}
                   </Popover>
                 </ComposerTrack>

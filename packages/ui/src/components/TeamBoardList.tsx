@@ -92,7 +92,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
     return b.updatedAt - a.updatedAt || a.id - b.id
   })
   const count = (column: FactColumn) => intents.filter(one => placed.get(one.id)?.column === column).length
-  return <PaneColumn ref={root} inset="reading" className="flex flex-col gap-3" data-slot="board-list" data-grouped={grouped || undefined}>
+  return <PaneColumn ref={root} inset="reading" besideScrollbar className="flex flex-col gap-3" data-slot="board-list" data-grouped={grouped || undefined}>
     <div className="flex flex-wrap items-center gap-2">
       <div className="min-w-0 basis-48"><PanelFilter value={query} placeholder="Filter jobs" onChange={setQuery} /></div>
       <Tabs value={state} onValueChange={value => setState(value as typeof state)}><TabsList aria-label="Task state" data-look="quiet"><TabsTrigger value="all" count={intents.length}>All </TabsTrigger>
@@ -103,7 +103,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
       })}
       </TabsList></Tabs>
       <span className="flex-1" />
-      <Popover label={<MoreIcon />} title="View: columns and sort" align="right" icons="none">
+      <Popover label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} title="View: columns and sort" align="right" icons="none">
         {close => <Menu close={close}>
           <MenuLabel>Sort</MenuLabel>
           <MenuItem label="Needs you first" current={sort === 'state'} onSelect={() => setSort('state')} />

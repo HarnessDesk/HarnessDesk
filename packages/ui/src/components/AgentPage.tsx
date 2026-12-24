@@ -257,7 +257,7 @@ const AgentPageBody = ({ entry, onBack }: { readonly entry: AgentEntry; readonly
       </>} />
       <Toolbar><SettingsBack onClick={onBack}>Back to Agents</SettingsBack></Toolbar>
       <PageOptions title={name}><Toolbar>
-        {definition && <Button variant="outline" size="sm" onClick={start}>Start a conversation as {definition.name}</Button>}
+        {definition && <Button variant="outline" onClick={start}>Start a conversation as {definition.name}</Button>}
       </Toolbar></PageOptions>
       <Toolbar>
         {definition && <Button variant="outline" size="sm" disabled={primaryChoiceDisabled}

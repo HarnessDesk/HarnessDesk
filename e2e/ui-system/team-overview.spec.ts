@@ -78,7 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (const row of await overview.locator('[data-seat]').all()) {
         const geometry = await row.evaluate(element => {
           const heading = element.querySelector('[data-slot="list-row-heading"]')!.getBoundingClientRect()
-          const face = element.querySelector('[data-slot="icon-tile"]')!.getBoundingClientRect()
+          const face = element.querySelector('[data-slot="list-row-lead"] svg')!.getBoundingClientRect()
           const description = element.querySelector('[data-slot="list-row-subtitle"]')!.getBoundingClientRect()
           const bounds = element.getBoundingClientRect()
           const style = getComputedStyle(element)
@@ -134,11 +134,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(wide.locator('[data-seat]')).toHaveCount(4)
     expect(await wide.locator('[data-seat]').evaluateAll(rows => rows.map(row => row.textContent))).toEqual(expect.arrayContaining([expect.stringContaining('Needs you'), expect.stringContaining('Unread'), expect.stringContaining('Working'), expect.stringContaining('Idle')]))
     expect(await wide.locator('[data-seat]').evaluateAll(rows => rows.map(row => row.getAttribute('data-seat')))).toEqual(['seat-1', 'seat-2', 'seat-0', 'seat-3'])
-    await expect(wide.locator('[data-shape="face"]')).toHaveCount(4)
+    await expect(wide.locator('[data-seat] [data-slot="table-cell-lead"] svg')).toHaveCount(4)
     // The face shares the whole cell centre, including the name and role.
     for (const row of await wide.locator('[data-seat]').all()) {
       const delta = await row.evaluate(e => {
-        const face = e.querySelector('[data-slot="icon-tile"]')!.getBoundingClientRect()
+        const face = e.querySelector('[data-slot="table-cell-lead"] svg')!.getBoundingClientRect()
         const cell = e.querySelector('[data-slot="table-cell"]')!.getBoundingClientRect()
         return Math.abs((face.top + face.bottom) / 2 - (cell.top + cell.bottom) / 2)
       })
@@ -170,7 +170,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(rig.locator('[data-slot="team-overview"] [aria-label="Seats"]')).toHaveCount(0)
     const members = await teamSeats(rig)
     await expect(members.locator('[data-slot="list-row"]')).toHaveCount(2)
-    const completed = members.locator('[data-slot="list-row-trail"] [data-slot="chip"]').filter({ hasText: /^Done$/ })
+    const completed = members.locator('[data-slot="list-row-trail"] [data-slot="state-mark"]').filter({ hasText: /^Done$/ })
     await expect(completed).toHaveCount(2)
     for (const state of await completed.all()) {
       expect(await state.evaluate(e => {
@@ -246,7 +246,7 @@ for (const theme of ['light', 'dark'] as const) {
   {
 
     for (const [item0, [scene, sentence]] of ([
-      ['running', 'Alpha is working'],
+      ['running', 'Working'],
       ['needs-you', 'Beta is waiting for your approval'],
       ['stalled', 'Choose the target before this Run can continue'],
     ]).entries()) test(`Team Work: live status and canonical Seat faces align in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
@@ -268,7 +268,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(frame.locator('[data-slot="approval-card"] [data-slot="approval-meta"][data-kind="person"]')).toContainText('Beta')
         await expect(frame.locator('[data-slot="approval-card"]')).toContainText('Beta asks to edit the checkout file before retrying the payment')
         await selectTeamPage(frame, 'overview')
-      } else await expect(overview.locator('[aria-label="Run"] [data-slot="room-live-line"]')).toContainText(sentence!)
+      } else await expect(frame.locator('[data-slot="flow-step"][data-step="writer"] [data-slot="flow-step-line"]')).toHaveText(sentence!)
       const seats = await teamSeats(frame)
       const rows = seats.locator('[data-slot="list-row"]')
       await expect(rows).toHaveCount(2)
@@ -280,10 +280,13 @@ for (const theme of ['light', 'dark'] as const) {
           const title = e.querySelector('[data-slot="list-row-title"]')!.getBoundingClientRect()
           const subtitle = e.querySelector('[data-slot="list-row-subtitle"]')?.getBoundingClientRect()
           return { face: Math.abs((face.top + face.bottom - content.top - content.bottom) / 2),
-            column: subtitle ? Math.abs(title.left - subtitle.left) : 0 }
+            // The role follows the name on its own line, never under it.
+            line: subtitle ? Math.abs((title.top + title.bottom - subtitle.top - subtitle.bottom) / 2) : 0,
+            after: subtitle ? subtitle.left - title.right : 1 }
         })
         expect(delta.face).toBeLessThan(1.5)
-        expect(delta.column).toBeLessThan(1.5)
+        expect(delta.line).toBeLessThan(1.5)
+        expect(delta.after).toBeGreaterThan(0)
         const opener = row.getByRole('button', { name: /^Actions for / })
         const box = (await opener.boundingBox())!
         expect(box.width).toBeGreaterThanOrEqual(24)
@@ -448,7 +451,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(frame.locator('[data-slot="run-need"]')).toBeVisible()
         await expect(frame.locator('[data-slot="run-need"]')).toContainText('Nothing in Build and review follows “revise”')
       } else {
-        const rows=frame.getByRole('region', { name: 'Pending', exact: true }).locator('[data-slot="list-row"]')
+        const rows=frame.getByRole('region', { name: 'Pending', exact: true }).locator('[data-slot="row"]')
         await expect(rows.first()).toBeVisible()
         expect(await rows.count()).toBeGreaterThan(0)
       }

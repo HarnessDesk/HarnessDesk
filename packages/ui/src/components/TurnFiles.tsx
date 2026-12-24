@@ -229,10 +229,9 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
             Review
           </Button>
           <Button
-            variant="ghost"
+            variant="muted"
             size="icon-xs"
             edge="end"
-            edgeGlyph={11}
             type="button"
             aria-label="Close"
             onClick={() => key && store.closeTurnFiles(key, turn.id)}
@@ -243,7 +242,7 @@ export const TurnFiles = ({ turn, changes, root }: { turn: Turn; changes: readon
                 ? 'Redo or keep these edits first — this card is the only way to write them back.'
                 : 'Hide this card. The changes stay in the Changes panel.'}
           >
-            <CrossIcon size={11} />
+            <CrossIcon />
           </Button>
         </ToolBodyControls>
       </div>

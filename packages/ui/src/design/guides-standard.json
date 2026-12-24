@@ -2,7 +2,7 @@
   "darwin": {
     "conversation": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -14,7 +14,7 @@
     },
     "conversation-left-open": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -34,7 +34,7 @@
     },
     "conversation-details": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -46,7 +46,7 @@
     },
     "conversation-details-no-background": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -58,8 +58,7 @@
     },
     "conversation-changes": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -71,8 +70,7 @@
     },
     "conversation-browser": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -84,10 +82,8 @@
     },
     "conversation-git": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "span[text] \"Description\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {
@@ -98,8 +94,7 @@
     },
     "conversation-file": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -113,8 +108,7 @@
     },
     "conversation-terminal": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -126,8 +120,7 @@
     },
     "conversation-tasks": {
       "offLine": {
-        "button[button] Δ2.5": 1,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -149,7 +142,7 @@
     },
     "conversation-update": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -161,7 +154,7 @@
     },
     "conversation-disconnected": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -173,7 +166,7 @@
     },
     "conversation-status-tasks": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ2": 1,
         "div[composer-track] Δ2": 1,
@@ -197,7 +190,7 @@
     },
     "plugin-unavailable": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -209,7 +202,7 @@
     },
     "width-1100": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -221,9 +214,8 @@
     },
     "width-720": {
       "offLine": {
-        "button[button] Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[hover-card-trigger] Δ2": 2,
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
         "button[popover-trigger] Δ2": 1,
         "div[composer-track] \"GPT-6.2-Sol High\" Δ2": 1,
         "div[composer-track] Δ2": 1,
@@ -257,6 +249,9 @@
     "team-run-flow": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 14m · ×2\" Δ3": 1,
+        "span[state-mark] \"Working · 14m · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -273,6 +268,9 @@
     "team-run-repeated": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 107m · ×18\" Δ3": 1,
+        "span[state-mark] \"Working · 107m · ×18\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -281,6 +279,9 @@
     "team-run-equivalent": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Published · ×2\" Δ3": 1,
+        "span[state-mark] \"Published · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -289,6 +290,8 @@
     "team-board": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
+        "span[hover-card-trigger] \"Alpha · Writer\" Δ1": 1,
+        "span[hover-card-trigger] \"Beta · Reviewer\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -313,8 +316,7 @@
     "team-chat-side": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "span[text] \"HarnessDesk\" Δ2": 1,
-        "span[text] Δ3": 1
+        "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
       "offScale": {
@@ -340,8 +342,7 @@
     "team-receipt": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "span[text] \"HarnessDesk\" Δ2": 1,
-        "span[text] \"Review the change\" Δ1": 1
+        "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
       "offScale": {}
@@ -368,9 +369,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "div[workbench-rail] \"HarnessDesk New session Tea…\" clipped": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "agent-detail": {
@@ -379,10 +378,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "div[fixed-shell] \"HarnessDesk New session Tea…\" clipped": 1,
-        "div[workbench-rail] \"HarnessDesk New session Tea…\" clipped": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "agent-parse": {
@@ -390,9 +386,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "div[workbench-rail] \"HarnessDesk New session Tea…\" clipped": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "agent-refused": {
@@ -401,9 +395,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "div[workbench-rail] \"HarnessDesk New session Tea…\" clipped": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "agent-missing": {
@@ -411,9 +403,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "div[workbench-rail] \"HarnessDesk New session Tea…\" clipped": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "library": {
@@ -436,7 +426,6 @@
     },
     "plugins-capabilities": {
       "offLine": {
-        "button[popover-trigger] \"Capabilities 14\" Δ2.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "select[native-select-control] \"All kinds Tools Hooks Conte…\" Δ2": 1,
         "span[chip-words] \"Own config only\" Δ2": 1,
@@ -722,7 +711,7 @@
     },
     "navigation": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 2,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -735,7 +724,7 @@
     },
     "left-start": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -747,7 +736,7 @@
     },
     "left-account": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -759,7 +748,7 @@
     },
     "left-inbox": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -779,7 +768,7 @@
     },
     "menu-model": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -791,7 +780,7 @@
     },
     "menu-permissions": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -803,7 +792,7 @@
     },
     "menu-icons": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -815,7 +804,7 @@
     },
     "menu-disabled": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -827,7 +816,7 @@
     },
     "menu-wide": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -839,7 +828,7 @@
     },
     "menu-metered": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -851,7 +840,7 @@
     },
     "menu-select": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -863,7 +852,7 @@
     },
     "menu-suggestions": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -875,7 +864,7 @@
     },
     "menu-inbox": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -887,7 +876,7 @@
     },
     "menu-palette": {
       "offLine": {
-        "button[popover-trigger] \"GPT-6.2-Sol High\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
@@ -966,6 +955,7 @@
     },
     "conversation-details-no-background": {
       "offLine": {
+        "button[button] Δ1": 1,
         "button[button] Δ2": 2,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
@@ -1227,6 +1217,7 @@
     "width-720": {
       "offLine": {
         "button[button] \"Review\" Δ2.5": 1,
+        "button[button] Δ1": 1,
         "button[button] Δ2": 1,
         "button[button] Δ2.5": 1,
         "button[hover-card-trigger] Δ2": 2,
@@ -1304,8 +1295,12 @@
         "button[button] Δ3": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #4 Answ…\" Δ1": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 14m · ×2\" Δ3": 1,
+        "span[state-mark] \"Working · 14m · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {
@@ -1333,6 +1328,7 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #4 Answ…\" Δ1": 1,
@@ -1359,14 +1355,18 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #20 Ans…\" Δ1": 1,
         "span[chip-words] \"Check\" Δ3": 1,
         "span[chip] \"Check\" Δ3": 1,
         "span[chip] \"Person\" Δ2": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Working · 107m · ×18\" Δ3": 1,
         "span[run-time] \"2m\" Δ1": 1,
         "span[run-time] \"3m\" Δ3": 1,
+        "span[state-mark] \"Working · 107m · ×18\" Δ3": 1,
         "span[switcher-count] \"20\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1,
         "span[text] \"View\" Δ3": 1
@@ -1390,9 +1390,13 @@
         "button[tabs-trigger] \"Overview 1\" Δ3": 1,
         "button[tabs-trigger] \"Overview\" Δ3": 1,
         "button[tabs-trigger] \"Run 1\" Δ1": 1,
+        "button[tool-section-fold] \"Seats 2\" Δ1": 1,
         "div[page-options] \"Stop run… View\" Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State settled…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · Writer…\" Δ1": 1,
+        "span[flow-node-mark] Δ3": 1,
+        "span[flow-step-line] \"Published · ×2\" Δ3": 1,
+        "span[state-mark] \"Published · ×2\" Δ3": 1,
         "span[text] \"HarnessDesk\" Δ2": 1,
         "span[text] \"View\" Δ3": 1
       },
@@ -1410,6 +1414,8 @@
         "button[popover-trigger] Δ3": 1,
         "section[tool-section] \"Run Run Run 1 State running…\" Δ1": 1,
         "section[tool-section] \"Seats Alpha Alpha · #1 Retr…\" Δ1": 1,
+        "span[hover-card-trigger] \"Alpha · Writer\" Δ1": 1,
+        "span[hover-card-trigger] \"Beta · Reviewer\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {
@@ -2062,6 +2068,7 @@
         "button[button] Δ3": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
+        "button[tool-section-fold] \"Seats 3\" Δ3": 1,
         "section[tool-section] \"Run No Run recorded.\" Δ1": 1,
         "section[tool-section] \"Seats Writer 2 Alpha · #4 B…\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
@@ -2073,7 +2080,7 @@
     },
     "navigation": {
       "offLine": {
-        "button[button] Δ1": 1,
+        "button[button] Δ1": 2,
         "button[button] Δ2": 2,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
@@ -2148,6 +2155,7 @@
         "button[button] Δ3": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "button[popover-trigger] Δ3": 1,
+        "button[tool-section-fold] \"Seats 3\" Δ3": 1,
         "section[tool-section] \"Run No Run recorded.\" Δ1": 1,
         "section[tool-section] \"Seats Writer 2 Alpha · #4 B…\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
