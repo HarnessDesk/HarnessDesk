@@ -65,8 +65,18 @@ token-gated loopback connection as everything else, for the plugin that made
 them. `jobs/start` and `artifacts/read` act as the person who holds that
 connection's token, for any installed plugin that is turned on, naming it as
 the panel that asks. Jobs and artifacts add no network request of their own: a job reaches
-the network only through the plugin's granted `ctx.http`, as any plugin call
-does.
+the network only through the plugin's granted `ctx.http` and `ctx.binary`, as any
+plugin call does. Both send what the plugin wrote to a host its manifest names
+and its install review showed; `ctx.binary` carries bytes, up to 64 MB each way.
+
+A plugin with the `storage` permission can also keep small values of its own
+between runs. They are in `plugin-store/` in the same state folder: one folder
+for each plugin and one file for each project, readable only by the account
+that runs the desk, in plain text and up to 4 MB. No call gives them to
+another plugin, an agent or the window, nothing sends them anywhere, and
+uninstalling the plugin removes them. They are files, so an open project that
+contains the state folder, such as the home folder, contains them too. A file
+that cannot be read is copied aside beside it before a new one is started.
 
 ## Insight observations
 
@@ -188,7 +198,9 @@ of the same plugin; that install's review names them before you agree to it.
 The host uses a secret only to sign a request the plugin asked for, to a host
 in the plugin's network grant (and in the secret's pinned hosts, when it has
 them), over `https:` unless it is to this machine's loopback address; that
-request goes where the plugin sends it and nowhere else. A Google
+request goes where the plugin sends it and nowhere else. The value goes in the
+`Authorization` header, or in the one header or query parameter the plugin's
+manifest names for it, which the install sentence says. A Google
 service account key adds one request of the host's own: the host exchanges a
 signed assertion for an access token at the key's token endpoint (by default
 `oauth2.googleapis.com`), sending the account's email, the scopes the plugin

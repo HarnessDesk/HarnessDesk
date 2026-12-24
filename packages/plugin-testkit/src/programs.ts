@@ -2,11 +2,11 @@ import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { join } from 'node:path'
 
-/** One run of a scripted program, as the plugin's `ctx.shell.run` started it. */
+/** One run of a scripted program, as the plugin's `ctx.shell.run` or `ctx.programs.run` started it. */
 export interface ProgramCall {
   readonly program: string
   readonly args: readonly string[]
-  /** Where it ran: the checkout the call was admitted to. */
+  /** Where it ran: the checkout the call was admitted to, or the job's folder the plugin named. */
   readonly cwd: string
 }
 
@@ -18,11 +18,12 @@ export interface ProgramReply {
 }
 
 /**
- * How a program answers: always the same, or from what it was asked. A
+ * How a program answers: always the same, or from what it was asked and the
+ * variables it ran with, the plugin's own (`ctx.programs`) among them. A
  * function that answers `undefined` did not expect the call; the program then
  * fails, and the call is listed in `Kit.unexpected`.
  */
-export type ProgramScript = ProgramReply | ((call: ProgramCall) => ProgramReply | undefined | Promise<ProgramReply | undefined>)
+export type ProgramScript = ProgramReply | ((call: ProgramCall, env: Readonly<Record<string, string>>) => ProgramReply | undefined | Promise<ProgramReply | undefined>)
 
 const NAME = /^[A-Za-z0-9._+-]+$/
 
@@ -38,7 +39,7 @@ socket.on('end', () => {
   const answer = JSON.parse(reply || '{}')
   process.stdout.write(answer.stdout ?? '', () => process.stderr.write(answer.stderr ?? '', () => { process.exitCode = answer.exitCode ?? 0 }))
 })
-socket.end(JSON.stringify({ program, args, cwd: process.cwd() }) + '\\n')
+socket.end(JSON.stringify({ program, args, cwd: process.cwd(), env: process.env }) + '\\n')
 `
 
 const quoted = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
@@ -95,8 +96,9 @@ export class Programs {
 
   async #answer(text: string): Promise<ProgramReply> {
     let call: ProgramCall
+    let env: Readonly<Record<string, string>>
     try {
-      call = JSON.parse(text) as ProgramCall
+      ({ env, ...call } = JSON.parse(text) as ProgramCall & { env: Readonly<Record<string, string>> })
     } catch {
       return { stderr: 'test kit program: the call could not be read\n', exitCode: 127 }
     }
@@ -104,7 +106,7 @@ export class Programs {
     const script = this.#scripts.get(call.program)
     let reply: ProgramReply | undefined
     try {
-      reply = typeof script === 'function' ? await script(call) : script
+      reply = typeof script === 'function' ? await script(call, env) : script
     } catch (error) {
       return { stderr: `test kit program: the script for ${call.program} threw: ${error instanceof Error ? error.message : String(error)}\n`, exitCode: 70 }
     }

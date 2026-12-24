@@ -25,6 +25,9 @@ export const APP_SCHEME = 'harnessdesk-app'
 /** The kit's folder on every page's origin, versioned with the plugin API's major. */
 export const APP_KIT_PATH = '/.harnessdesk/kit/1/'
 
+/** Where a page finds its plugin's own artifacts, by the id in `artifact:<id>` (`app.artifact` in the kit). */
+export const APP_ARTIFACT_PATH = '/.harnessdesk/artifact/'
+
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
 /** What a plugin id is: the plugin host's own rule. */
 export const APP_PLUGIN_ID = PLUGIN_ID
@@ -185,8 +188,72 @@ export const readTokens = (raw) => {
   return tokens
 }
 
-export const tokensCss = (tokens) =>
-  `:root {\n${Object.entries(readTokens(tokens)).map(([name, value]) => `  ${name}: ${value};`).join('\n')}\n}\n`
+/** Whether the desk is drawn light or dark; anything else is not said. */
+export const readScheme = (raw) => raw === 'light' || raw === 'dark' ? raw : undefined
+
+/** The desk's look as a style sheet, so a page's first paint already has it, native controls included. */
+export const tokensCss = (tokens, scheme) =>
+  `:root {\n${readScheme(scheme) ? `  color-scheme: ${scheme};\n` : ''}${Object.entries(readTokens(tokens)).map(([name, value]) => `  ${name}: ${value};`).join('\n')}\n}\n`
+
+const ARTIFACT_ID = /^[A-Za-z0-9_-]{6,64}$/
+/** How much of an artifact is read at a time: a long video is never held whole. */
+const ARTIFACT_PIECE = 1024 * 1024
+
+/**
+ * An artifact is a file its plugin made or fetched, so it is data on the
+ * page's origin and never a part of the page: opened on its own it runs
+ * nothing and loads nothing.
+ */
+const ARTIFACT_CSP = "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox"
+
+/** What an artifact is served as: pictures, video and sound as themselves, words as plain text, and anything else as bytes. */
+export const artifactType = (mimeType) => {
+  const type = String(mimeType).split(';', 1)[0].trim().toLowerCase()
+  if (/^(image|video|audio)\/[a-z0-9][a-z0-9.+-]{0,63}$/.test(type) || type === 'application/json') return type
+  return type.startsWith('text/') ? 'text/plain; charset=utf-8' : 'application/octet-stream'
+}
+
+/** The one range a request asks for: null for the whole file, `false` for one the file does not have. */
+export const readRange = (header, size) => {
+  const match = /^bytes=(\d{0,15})-(\d{0,15})$/.exec((header ?? '').trim())
+  if (!match || (match[1] === '' && match[2] === '')) return null
+  if (match[1] === '') {
+    const last = Number(match[2])
+    return last === 0 || size === 0 ? false : { start: Math.max(0, size - last), end: size - 1 }
+  }
+  const start = Number(match[1])
+  const end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1)
+  if (match[2] !== '' && Number(match[2]) < start) return null
+  return start >= size ? false : { start, end }
+}
+
+/** An artifact's bytes from `start` to `end`, read as the page takes them. */
+const artifactBody = (artifact, start, end) => {
+  let at = start
+  return new ReadableStream({
+    pull: async (controller) => {
+      const piece = await artifact.read(at, Math.min(ARTIFACT_PIECE, end + 1 - at))
+      if (piece.length === 0) throw new Error('The artifact ended early.')
+      at += piece.length
+      controller.enqueue(piece)
+      if (at > end) controller.close()
+    },
+  }, { highWaterMark: 0 })
+}
+
+const serveArtifact = async (request, id, artifact) => {
+  const found = ARTIFACT_ID.test(id) ? await artifact?.(`artifact:${id}`) : null
+  if (!found?.ok) return answer(404, found?.reason ?? 'Not found.')
+  const { size } = found
+  const range = readRange(request.headers.get('range'), size)
+  const headers = { ...HEADERS, 'Content-Security-Policy': ARTIFACT_CSP, 'Content-Type': artifactType(found.mimeType), 'Accept-Ranges': 'bytes' }
+  if (range === false) return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } })
+  const { start, end } = range ?? { start: 0, end: size - 1 }
+  headers['Content-Length'] = String(end + 1 - start)
+  if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
+  const body = request.method === 'HEAD' || end < start ? null : artifactBody(found, start, end)
+  return new Response(body, { status: range ? 206 : 200, headers })
+}
 
 /** The faces `kit.css` names. */
 const KIT_FONTS = ['geist-latin.woff2', 'geist-latin-ext.woff2']
@@ -207,16 +274,18 @@ export const kitFontIn = assets => async name => {
  *
  * `page()` is asked every time: the plugin must be on, running and agreed to
  * as it is now, not as it was when the page first loaded. The kit's folder
- * is the desk's and cannot be shadowed by a file of the plugin's.
+ * is the desk's and cannot be shadowed by a file of the plugin's, and
+ * neither can the path its artifacts are on, which `artifact(reference)`
+ * answers under the same checks.
  */
-export const serveAppRequest = async (request, { pluginId, page, kitDirectory, fonts, tokens }) => {
+export const serveAppRequest = async (request, { pluginId, page, artifact, kitDirectory, fonts, tokens, scheme }) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') return answer(405, 'Not allowed.')
   let url
   try { url = new URL(request.url) } catch { return answer(400, 'Not a page address.') }
   if (appPluginOfUrl(request.url) !== pluginId) return answer(404, 'Not found.')
   if (url.pathname.startsWith(APP_KIT_PATH)) {
     const name = url.pathname.slice(APP_KIT_PATH.length)
-    if (name === 'tokens.css') return answer(200, tokensCss(tokens()), TYPES['.css'])
+    if (name === 'tokens.css') return answer(200, tokensCss(tokens(), scheme?.()), TYPES['.css'])
     if (KIT_FONTS.includes(name)) {
       const font = await fonts?.(name)
       return font ? answer(200, await readFile(font), TYPES['.woff2']) : answer(404, 'Not found.')
@@ -224,6 +293,7 @@ export const serveAppRequest = async (request, { pluginId, page, kitDirectory, f
     if (name !== 'kit.css' && name !== 'kit.js') return answer(404, 'Not found.')
     return answer(200, await readFile(join(kitDirectory, name)), TYPES[extname(name)])
   }
+  if (url.pathname.startsWith(APP_ARTIFACT_PATH)) return serveArtifact(request, url.pathname.slice(APP_ARTIFACT_PATH.length), artifact)
   const served = await page(pluginId)
   if (!served?.ok) return answer(403, served?.reason ?? 'This screen is not available.')
   const file = await appFileFor(served.root, url.pathname, served.entry, served.directory ?? served.root)

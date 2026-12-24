@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Interface } from 'node:readline'
 import { after, test } from 'node:test'
 
-import { ArtifactStore, JOB_PROJECT_MOVED, JobBoard, PluginWorkHost } from '@harnessdesk/cordis-host'
+import { ArtifactStore, JOB_PROJECT_MOVED, JobBoard, mergePermissions, PluginWorkHost } from '@harnessdesk/cordis-host'
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 
 import { Hosts } from './hosts.js'
@@ -372,6 +373,34 @@ test('stopping an installed plugin’s job ends the program it asked the host to
   // Not left to its two-minute timeout: the job's Stop reaches the program.
   await until(() => !alive(), 5000)
   assert.equal((await board.settled(id)).state, 'cancelled')
+})
+
+const FETCHER = `
+export const plugin = { name: 'clips', inject: ['http'], apply(ctx) {
+  const kind = (name, get) => ctx.jobs.define(name, { title: name, run: async (input) => { await get(input.url) } })
+  kind('text', (url) => ctx.http.fetch(url, { timeoutMs: 120000 }))
+  kind('bytes', (url) => ctx.binary.fetch(url, { timeoutMs: 120000 }))
+} }`
+
+test('stopping an installed plugin’s job ends the request it is waiting on', { timeout: 30_000 }, async (t) => {
+  const { board, project, work } = await setup(t, undefined, {
+    source: FETCHER, proposedApi: ['jobs', 'binary'], permissions: { network: { hosts: ['127.0.0.1'] } },
+  })
+  // In an object, so that waiting for the request is not also waiting for its end.
+  let arrived: (request: { readonly closed: Promise<void> }) => void = () => undefined
+  // It never answers.
+  const server = createServer((_request, response) => arrived({ closed: new Promise((resolve) => { response.once('close', resolve) }) }))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }))
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`
+  for (const kind of ['text', 'bytes']) {
+    const here = new Promise<{ readonly closed: Promise<void> }>((resolve) => { arrived = resolve })
+    const job = await work.startJob({ id: 'clips', permissions: mergePermissions({}) }, { kind, startedBy: 'person', input: { url }, scope: { workspaceRoot: project } })
+    const { closed } = await here
+    assert.equal(board.stop(job.id), true)
+    await closed
+    assert.equal((await board.settled(job.id)).state, 'cancelled', kind)
+  }
 })
 
 test('an installed plugin’s job that ignores Stop holds its slot until the grace ends, then ends with its process', async (t) => {

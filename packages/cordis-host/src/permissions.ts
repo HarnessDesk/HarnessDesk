@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:path'
+import { readlinkSync, realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep, win32 } from 'node:path'
 
 import type { PluginPermissions, PluginSecretDeclaration } from '@harnessdesk/protocol'
 
@@ -116,36 +116,67 @@ export const hostAllowed = (allowed: readonly string[], host: string): boolean =
  *
  * The JS one is kept as a fallback rather than dropped because `.native` is
  * documented to need `/proc` mounted when Node is linked against musl. Losing
- * it there should cost the ordering of `..`, which no caller here can even
- * produce — every one of them resolves before calling — and not cost the
- * following of links, which is the whole point.
+ * it there should cost the ordering of `..`, and not cost the following of
+ * links, which is the whole point.
  *
- * **Every native failure falls through to the fallback, `ENOENT` included.**
- * This used to return on that code, reading it as "absent for both, so never pay
- * for the second ask" — but `ENOENT` is precisely what musl without `/proc`
- * reports for a path that is plainly there: `uv_fs_realpath` opens the path and
- * reads its name back through `/proc/self/fd`, so the missing thing it names is
- * `/proc`, not the path. Returning on it made the fallback unreachable in the
- * one environment it exists for. `canonical` then saw `null` at every level,
- * climbed to its lexical bailout, and containment was a string comparison
- * again — a symlink out of the workspace reading as inside it, which is #110
- * itself. An absent path is asked about twice now, and the second ask is what it
- * costs: measured here, ~11µs for `.native` to fail and ~15µs more for the JS
- * one to fail behind it, so a write guard on a path four levels below an
- * existing directory goes from 65µs to 128µs. A path that exists is untouched at
- * ~16µs, because the first ask answers it. That is the price of the answer being
- * right on a machine this code cannot detect it is running on.
+ * **It is asked only where `.native` cannot answer at all**, which is what its
+ * failure on the path's own root says: that is always there. The code of the
+ * first failure cannot say it, since `ENOENT` is also what musl without `/proc`
+ * reports for a path that is plainly there. Asked after any failure, as it once
+ * was, the JS one answered for paths that are *not* there: with `b -> ..` and
+ * `d -> b/..` it finds `d/name` beside them, where the disk goes two folders up
+ * and finds nothing, so the path read as inside a root a write then left.
  */
 const resolved = (path: string): string | null => {
   try {
     return realpathSync.native(path)
   } catch {
     try {
+      realpathSync.native(parse(path).root)
+      return null
+    } catch {
+      // Not on this machine: the JS one follows links too.
+    }
+    try {
       return realpathSync(path)
     } catch {
       return null
     }
   }
+}
+
+/** What a link says, or null for anything that is not one. */
+const linkAt = (path: string): string | null => {
+  try {
+    return readlinkSync(path)
+  } catch {
+    return null
+  }
+}
+
+/** As many links as a system follows for one path before it gives up on it. */
+const MOST_LINKS = 40
+
+/**
+ * Where a link in `folder`, a real one, leads when what it names is not there:
+ * a part at a time, as the disk would go, since a `..` after a link inside it
+ * leaves from where that link leads. `left` is counted over the whole path,
+ * so links that lead to each other end.
+ */
+const leadsTo = (folder: string, link: string, left = { links: MOST_LINKS }): string => {
+  let at = isAbsolute(link) ? parse(link).root : folder
+  for (const part of link.slice(isAbsolute(link) ? at.length : 0).split(process.platform === 'win32' ? /[\\/]/ : '/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      at = dirname(at)
+      continue
+    }
+    const next = join(at, part)
+    const real = resolved(next)
+    const further = real === null && left.links-- > 0 ? linkAt(next) : null
+    at = real ?? (further === null ? next : leadsTo(at, further, left))
+  }
+  return at
 }
 
 /**
@@ -165,8 +196,9 @@ const resolved = (path: string): string | null => {
  * - **It answers for a path that does not exist yet**, which is exactly what a
  *   write guard is asked about. The walk stops at the nearest ancestor that
  *   does exist and re-attaches the missing tail: if that ancestor is inside the
- *   root then anything created below it is too, and a component that does not
- *   exist cannot be a symlink.
+ *   root then anything created below it is too. A component that is a link to
+ *   something not there yet does not resolve either, and a write follows it,
+ *   so the walk does too (`leadsTo`).
  *
  * A path that cannot be resolved at all — a parent no one may read, a link that
  * loops — walks up to the filesystem root and falls back to the lexical answer.
@@ -182,6 +214,9 @@ const canonical = (path: string): string => {
   for (;;) {
     const real = resolved(walk)
     if (real !== null) return isWinPath ? win32.join(real, ...missing.reverse()) : join(real, ...missing.reverse())
+    const link = linkAt(walk)
+    const folder = link === null ? null : resolved(dirname(walk))
+    if (link !== null && folder !== null) return join(leadsTo(folder, link), ...missing.reverse())
     const up = isWinPath ? win32.dirname(walk) : dirname(walk)
     // The root resolves on any sane filesystem; this is the belt to that brace.
     if (up === walk) {
@@ -246,10 +281,31 @@ export class PermissionGate {
     this.#assertInsideWorkspace(path)
   }
 
+  /** Any program, or a line for a shell: the whole grant. */
   assertShell(command: string): void {
-    if (!this.permissions.shell) {
-      throw new PermissionDenied('shell', `refused to run: ${command.slice(0, 80)}`)
+    const { shell } = this.permissions
+    if (shell !== true) {
+      throw new PermissionDenied('shell', `refused to run: ${command.slice(0, 80)}${shell ? ` (this plugin may run only ${shell.programs.join(', ')})` : ''}`)
     }
+  }
+
+  /**
+   * One program. A grant that names programs covers exactly those names, and
+   * is `'named'`: whoever runs one looks it up on the host's own PATH.
+   */
+  assertProgram(command: string, args: readonly string[]): 'any' | 'named' {
+    const { shell } = this.permissions
+    if (typeof shell === 'object' && shell.programs.includes(command)) return 'named'
+    this.assertShell(`${command} ${args.join(' ')}`)
+    return 'any'
+  }
+
+  /** The variables a plugin sets for a program: any under the whole grant, and otherwise the ones the grant names. */
+  assertProgramEnvironment(names: readonly string[]): void {
+    const { shell } = this.permissions
+    if (shell === true) return
+    const other = names.find((name) => !(shell && shell.env?.includes(name)))
+    if (other !== undefined) throw new PermissionDenied('shell.env', `this plugin did not say it sets ${other.slice(0, 80)} for the programs it runs`)
   }
 
   assertBrowser(): void {
@@ -279,6 +335,20 @@ export class PermissionGate {
   assertApp(): void {
     if (this.permissions.app !== true) {
       throw new PermissionDenied('app', 'this plugin was not granted a screen of its own')
+    }
+  }
+
+  /** A command the plugin's page asks to run: one the person read by name when they agreed to it. */
+  assertAppCommand(name: string): void {
+    this.assertApp()
+    if (!this.permissions.appCommands?.includes(name)) {
+      throw new PermissionDenied('appCommands', `this plugin’s screen was not granted /${name}`)
+    }
+  }
+
+  assertStorage(): void {
+    if (this.permissions.storage !== true) {
+      throw new PermissionDenied('storage', 'this plugin was not granted a place of its own outside the project')
     }
   }
 

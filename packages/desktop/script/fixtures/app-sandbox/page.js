@@ -111,6 +111,23 @@
   if (query.get('poke')) {
     await app.call('poke')
     await new Promise(resolve => setTimeout(resolve, 300))
+    // An artifact of its plugin's, shown by reference and read in part.
+    const address = app.artifact(await app.call('keep'))
+    const picture = new Image()
+    const shown = loaded(picture)
+    picture.src = address
+    await shown
+    const part = await fetch(address, { headers: { range: 'bytes=1-3' } })
+    results.artifact = { width: picture.naturalWidth, status: part.status, range: part.headers.get('content-range'), text: await part.text() }
+    results.artifactMissing = (await fetch(app.artifact('artifact:nothing1'))).status
+    // It asks to run a command from its button. A press it makes up itself is no press.
+    results.runs = []
+    const button = document.querySelector('button')
+    button.addEventListener('click', event => {
+      app.run('publish', 'launch cut').then(ran => results.runs.push({ trusted: event.isTrusted, ran }), error => results.runs.push({ trusted: event.isTrusted, error: error.message }))
+    })
+    button.click()
+    await new Promise(resolve => setTimeout(resolve, 200))
   }
   app.onDesk(state => { results.desk_online = state.online })
   window.results = results

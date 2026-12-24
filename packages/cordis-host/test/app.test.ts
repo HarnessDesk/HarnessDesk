@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ExtensionKernel, answerAppCall, asAppJson, assertAppEventFits, setAppEngine, type AppEngine } from '../src/index.js'
+import { ExtensionKernel, PermissionGate, answerAppCall, asAppJson, assertAppEventFits, setAppEngine, type AppEngine } from '../src/index.js'
+import { NO_PERMISSIONS } from '@harnessdesk/protocol'
 import { ManifestError, declaredScreen, parseManifest } from '../src/manifest.js'
 
 /**
@@ -42,6 +43,32 @@ test('a screen and its grant are declared together, inside the plugin folder', (
   refused({ permissions: { app: true }, app: { entry: '.index.html' } }, /inside the plugin folder/)
   refused({ permissions: { app: true }, app: { entry: 'node_modules/ui/index.html' } }, /inside node_modules/)
   refused({ permissions: { app: true }, app: { entry: 'app/Node_Modules/index.html' } }, /inside node_modules/)
+})
+
+test('the commands a screen may ask to run are named in the manifest, and a list that does not read refuses it', () => {
+  const declare = (appCommands: unknown, app = true) => ({ id: 'studio', permissions: { ...(app ? { app: true } : {}), appCommands }, ...(app ? { app: { entry: 'app/index.html' } } : {}) })
+  assert.deepEqual(parseManifest(declare(['publish', 'render.cut', 'publish']), context).manifest.permissions?.appCommands, ['publish', 'render.cut'])
+  // A plugin that names none reads as it did before the grant existed, so what a person agreed to is unchanged.
+  for (const none of [undefined, null, []]) assert.equal('appCommands' in (parseManifest(declare(none), context).manifest.permissions ?? {}), false)
+
+  const refused = (raw: Record<string, unknown>, pattern: RegExp): void =>
+    assert.throws(() => parseManifest(raw, context), (error: unknown) => error instanceof ManifestError && pattern.test(error.message))
+  refused(declare('publish'), /must list commands/)
+  refused(declare(true), /must list commands/)
+  refused(declare(['/publish']), /without its slash/)
+  refused(declare(['publish the cut']), /without its slash/)
+  refused(declare(['*']), /without its slash/)
+  refused(declare([7]), /without its slash/)
+  refused(declare(Array.from({ length: 17 }, (_, index) => `step-${index}`)), /at most 16/)
+  refused(declare(['publish'], false), /needs permissions\.app/)
+})
+
+test('the gate lets a screen ask for the commands it was granted, and no other', () => {
+  const gate = (permissions: object) => new PermissionGate({ ...NO_PERMISSIONS, ...permissions }, () => null)
+  assert.doesNotThrow(() => gate({ app: true, appCommands: ['publish'] }).assertAppCommand('publish'))
+  assert.throws(() => gate({ app: true, appCommands: ['publish'] }).assertAppCommand('erase'), /appCommands — this plugin’s screen was not granted \/erase/)
+  assert.throws(() => gate({ app: true }).assertAppCommand('publish'), /not granted \/publish/)
+  assert.throws(() => gate({ appCommands: ['publish'] }).assertAppCommand('publish'), /not granted a screen of its own/)
 })
 
 test('a refused manifest still says which screen it declares, and only a well-formed one under its grant', () => {

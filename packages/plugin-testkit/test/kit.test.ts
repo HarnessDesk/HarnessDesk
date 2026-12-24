@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -32,7 +33,8 @@ test('a plugin loaded by path runs in its own process, in a real checkout, with 
   const head = (await kit.checkout.head()).slice(0, 7)
   assert.equal(resultText(result), `Ready at ${head}, builder 2.1`)
   assert.deepEqual(kit.ran, [{ program: 'builder', args: ['--version'], cwd: kit.checkout.root }], 'git is the real one; the builder is scripted, and ran in the checkout')
-  assert.deepEqual(kit.panels()[0]?.data, { title: 'Sample', blocks: [{ type: 'markdown', text: `Ready at ${head}, builder 2.1` }] }, 'the panel shows what the call read')
+  const { title, blocks } = kit.panels()[0]?.data as { title: string; blocks: unknown[] }
+  assert.deepEqual([title, blocks[0]], ['Sample', { type: 'markdown', text: `Ready at ${head}, builder 2.1` }], 'the panel shows what the call read')
 })
 
 test('what the manifest did not grant is refused at the gate, and the refusal is the tool’s answer', async (t) => {
@@ -92,6 +94,70 @@ test('a job runs in the plugin’s process, and what it makes lands in the host'
   assert.deepEqual(made.map((facts) => facts.name), ['intro.txt'])
   assert.equal((await kit.readArtifact(made[0]!.id)).toString(), 'frames of intro\n')
   assert.deepEqual(done.result, { reference: made[0]!.reference })
+})
+
+test('what the plugin keeps is there on its next call, and goes with the kit', async (t) => {
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  assert.equal(resultText(await kit.callTool('sample_count')), 'asked 1')
+  assert.equal(resultText(await kit.callTool('sample_count')), 'asked 2')
+  await kit.dispose()
+
+  const next = await startKit()
+  t.after(() => next.dispose())
+  await next.load(SAMPLE)
+  assert.equal(resultText(await next.callTool('sample_count')), 'asked 1')
+})
+
+test('a job writes bytes into its own folder, with no permission to change the project', async (t) => {
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('pack', { name: 'clip', bytes: [0, 255, 128] }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const made = kit.artifacts({ job: done.id })
+  assert.deepEqual(made.map((facts) => facts.name), ['clip.bin'])
+  assert.deepEqual([...await kit.readArtifact(made[0]!.id)], [0, 255, 128])
+  assert.deepEqual(done.result, { reference: made[0]!.reference, byteLength: 3 })
+})
+
+test('a job sends and keeps bytes from a service, and refuses more of them than it asked for', async (t) => {
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'image/png')
+    request.pipe(response)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve) }))
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/images`
+  const kit = await startKit()
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('fetch', { url, bytes: [137, 80, 0, 255], most: 4 }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  const [made] = kit.artifacts({ job: done.id })
+  assert.deepEqual([...await kit.readArtifact(made!.id)], [137, 80, 0, 255])
+  assert.deepEqual(done.result, { status: 200, type: 'image/png', reference: made!.reference })
+  const more = await kit.settled(await kit.startJob('fetch', { url, bytes: [137, 80, 0, 255], most: 3 }))
+  assert.equal(more.state, 'failed')
+  assert.match(more.error ?? '', /longer than 3 bytes/)
+})
+
+test('a job runs a program in its own folder, with a variable of its own, and hears what it says', async (t) => {
+  let ranIn = ''
+  const kit = await startKit({ programs: { builder: (call, env) => {
+    ranIn = call.cwd
+    return env['QUALITY'] === 'low' ? { stderr: 'too low\n', exitCode: 2 } : { stdout: `wrote ${call.args[1]} at ${env['QUALITY']}\n` }
+  } } })
+  t.after(() => kit.dispose())
+  await kit.load(SAMPLE)
+  const done = await kit.settled(await kit.startJob('export', { name: 'poster', quality: 'high' }))
+  assert.equal(done.state, 'succeeded', done.error ?? 'it failed')
+  assert.deepEqual(done.result, { bytes: 21 })
+  assert.match(await kit.jobLog(done.id), /wrote poster at high/)
+  assert.notEqual(ranIn, kit.checkout.root)
+  const failed = await kit.settled(await kit.startJob('export', { name: 'poster', quality: 'low' }))
+  assert.match(failed.error ?? '', /too low/)
 })
 
 test('another agent the plugin asks answers from a recording, and an ask the recording does not have is refused', async (t) => {

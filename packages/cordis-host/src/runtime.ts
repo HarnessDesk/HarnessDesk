@@ -152,4 +152,5 @@ export const ALL_PERMISSIONS: PluginPermissions = {
   team: true,
   forge: { publish: true, write: true },
   secrets: [],
+  storage: true,
 }
