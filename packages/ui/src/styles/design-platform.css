@@ -241,9 +241,9 @@ body {
   --hdp-alias-border-inverted2: rgba(9, 12, 17, 0);
   --hdp-alias-border-inverted: rgba(9, 12, 17, 0); /* one ink at an alpha, so a wash and a hairline are the same family */
   --hdp-alias-border-l1: rgba(9, 12, 17, 0.05);
-  --hdp-alias-border-l2-darkmode-thin: rgba(9, 12, 17, 0.12);
-  --hdp-alias-border-l2: rgba(9, 12, 17, 0.12);
-  --hdp-alias-border-l3: rgba(9, 12, 17, 0.14);
+  --hdp-alias-border-l2-darkmode-thin: rgba(9, 12, 17, 0.1); /* desk: 12% → 10%, a rounder shape needs less of an edge */
+  --hdp-alias-border-l2: rgba(9, 12, 17, 0.1); /* desk: 12% → 10%, a rounder shape needs less of an edge */
+  --hdp-alias-border-l3: rgba(9, 12, 17, 0.12); /* desk: 14% → 12%, still a step over l2 */
   --hdp-alias-border-l4: rgba(9, 12, 17, 0.2);
   --hdp-alias-brand-primary-invert: var(--hdp-static-grey-900);
   --hdp-alias-brand-primary-new-colorprimary-new-color: var(--hdp-static-accent-500);
@@ -333,8 +333,8 @@ body[data-hd-dark-theme] {
   --hdp-alias-border-inverted: rgba(255, 255, 255, 0.06); /* one ink at an alpha, so a wash and a hairline are the same family */
   --hdp-alias-border-l1: rgba(255, 255, 255, 0.05);
   --hdp-alias-border-l2-darkmode-thin: rgba(255, 255, 255, 0.06);
-  --hdp-alias-border-l2: rgba(255, 255, 255, 0.16);
-  --hdp-alias-border-l3: rgba(255, 255, 255, 0.2);
+  --hdp-alias-border-l2: rgba(255, 255, 255, 0.13); /* desk: 16% → 13%, a rounder shape needs less of an edge */
+  --hdp-alias-border-l3: rgba(255, 255, 255, 0.16); /* desk: 20% → 16%, still a step over l2 */
   --hdp-alias-border-l4: rgba(255, 255, 255, 0.22);
   --hdp-alias-brand-primary-invert: var(--hdp-static-grey-150);
   --hdp-alias-brand-primary-new-colorprimary-new-color: var(--hdp-static-accent-450);

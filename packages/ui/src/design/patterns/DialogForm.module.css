@@ -122,7 +122,7 @@
   margin-top: var(--hd-space-0-5); /* desk: 1px → 2px, (20 - 16) / 2 for the line's own 4px-grid move to 20 */
   width: var(--hd-space-4);
   height: var(--hd-space-4);
-  border: var(--hd-border-width) solid var(--hd-border-strong);
+  border: var(--hd-border-width) solid var(--hd-border-heavy); /* desk: border-strong → border-heavy, the ring every other radio and checkbox has */
   border-radius: var(--hd-radius-full);
   background: var(--hd-background);
 }
