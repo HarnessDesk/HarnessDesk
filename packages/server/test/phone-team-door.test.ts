@@ -481,6 +481,8 @@ test('keys are remembered across a restart, and a start the restart cut short is
   kept.keys.push({ kind: 'start', device: id!, key: key(3), at: kept.keys[0].at, state: 'starting', flow: FLOW })
   kept.keys.push({ kind: 'start', device: id!, key: key(4), at: kept.keys[0].at, state: 'starting', flow: FLOW })
   kept.keys.push({ kind: 'start', device: id!, key: key(5), at: kept.keys[0].at, state: 'starting', flow: FLOW })
+  // And one admitted the day before, whose place was in that day's count, not today's.
+  kept.keys.push({ kind: 'start', device: id!, key: key(6), at: kept.keys[0].at - 25 * 60 * 60 * 1000, state: 'starting', flow: FLOW })
   kept.started = 5
   await writeFile(file, JSON.stringify(kept))
 
@@ -499,7 +501,13 @@ test('keys are remembered across a restart, and a start the restart cut short is
     assert.equal(cut.state, 'failed')
     assert.equal(cut.code, 'failed')
     assert.match(cut.problem, /restarted/)
+    // Nothing was started, so it costs nothing: its place in the day's count goes back, once, though the ticket of
+    // that claim died with the desk.
+    assert.equal(await second.started(), 4, 'five were counted; the one that made nothing is given back')
     assert.equal((await phone.request('workspace/team/start', go(3))).result.code, 'failed', 'and it never starts under that key')
+    assert.equal((await phone.request('workspace/team/receipt', { key: key(3) })).result.state, 'failed')
+    assert.equal(await second.started(), 4, 'asked again, it is not given back twice')
+    assert.equal(await second.started(), 4, 'the key whose Run was made keeps its place')
     // A Run the desk journaled and is still making has no Team yet: the key waits, and nothing starts in its place.
     second.state.runs.push({ id: 'run-8', goal: '', device: id!, key: key(4), running: true })
     assert.deepEqual((await phone.request('workspace/team/receipt', { key: key(4) })).result, { state: 'starting' })
@@ -513,6 +521,10 @@ test('keys are remembered across a restart, and a start the restart cut short is
     // One the desk gave up on, with no Team, started nothing: the key says so and stops waiting.
     second.state.runs.push({ id: 'run-9', goal: '', device: id!, key: key(5), running: false })
     assert.equal((await phone.request('workspace/team/receipt', { key: key(5) })).result.state, 'failed')
+    assert.equal(await second.started(), 3, 'given up with no Team: that one goes back too, and the two Runs that were made still count')
+    // A start from another day that made nothing fails the same way, and gives nothing back to today.
+    assert.equal((await phone.request('workspace/team/receipt', { key: key(6) })).result.state, 'failed')
+    assert.equal(await second.started(), 3)
     assert.equal(second.state.starts.length, 0, 'nothing was started again after the restart')
     phone.close()
   } finally { await second.done() }

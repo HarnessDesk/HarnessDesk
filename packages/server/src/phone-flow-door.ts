@@ -362,7 +362,9 @@ export class PhoneFlowDoor {
     // Journaled, its Team not yet made, and still running: the desk is finishing that start, so the key is not settled
     // yet. One that stopped with no Team was given up: nothing was started, and the key says so.
     if (made && !made.goal && made.running) return record
-    return this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' })
+    // Nothing was started, so the start costs nothing: its place in the day's count goes back, as for a start that
+    // failed while the desk was up. The ticket of that claim died with the desk; the key's own record says its day.
+    return this.#ports.starts.settle(device, record.key, made?.goal ? { id: made.goal, run: made.id } : { problem: RESTARTED, code: 'failed' }, made?.goal ? undefined : 'claimed')
   }
 
   #answerOf(record: PhoneKeyRecord): { readonly id: string; readonly run?: string } & Partial<PhoneStartRefused> {

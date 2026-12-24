@@ -204,9 +204,11 @@ export class PhoneStarts {
 
   /**
    * What an admitted start came to. A failure gives its count back (`refund`): a start that failed costs nothing. One
-   * that began and then stopped still counts, and so does yesterday's.
+   * that began and then stopped still counts, and so does yesterday's. `refund` is the claim's own ticket, or
+   * `'claimed'` when that ticket is gone (the desk stopped between the claim and its answer): the day is then the one
+   * the key's record was written on, which is the day the count was taken.
    */
-  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket): Promise<PhoneKeyRecord> {
+  settle(device: string, key: string, outcome: { readonly id: string; readonly run: string } | { readonly problem: string; readonly code: PhoneStartRefusal }, refund?: PhoneStartTicket | 'claimed'): Promise<PhoneKeyRecord> {
     return this.#transact((state, now) => {
       const held = state.keys.find(one => sameKey(one, device, key))
       // Settled once: whatever a later caller believes, the first recorded answer is the key's answer.
@@ -215,7 +217,8 @@ export class PhoneStarts {
       const settled: PhoneKeyRecord = 'run' in outcome
         ? { ...base, state: 'started', id: outcome.id, run: outcome.run }
         : { ...base, state: 'failed', problem: outcome.problem.slice(0, 400) || 'The start failed.', code: outcome.code }
-      const refunded = refund !== undefined && !('run' in outcome) && state.day === refund.day && state.started > 0
+      const day = refund === 'claimed' ? (held ? this.#clock.localDay(held.at) : null) : refund?.day
+      const refunded = day !== undefined && day !== null && !('run' in outcome) && state.day === day && state.started > 0
       return {
         next: { ...state, ...(refunded ? { started: state.started - 1 } : {}), keys: [...state.keys.filter(one => !sameKey(one, device, key)), settled] },
         value: settled,
