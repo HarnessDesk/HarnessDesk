@@ -416,15 +416,19 @@ text, seats or commands. It is sent, for the Flows it can start, each one's id,
 name, summary, role names with their ceilings, check names and person steps;
 and for a preview the desk's name, the agent and model each seat would get,
 each check's command as the Flow file has it (a Flow whose command names a
-home folder or holds what reads as a key is not offered to a phone), the Flow's
+home folder or holds what reads as a key, a cookie header or another
+credential is not offered to a phone, and neither is one whose file name is an
+address or key-shaped), the Flow's
 loop limit and the starts left today. The desk keeps the switch, the day's count and, for 48
 hours, each key with the device id that sent it and its outcome (the Team and
-Run ids, or the refusal's sentence) in `phone-starts.json` in its state
-directory; the goal's text is not kept there. A Run started this way records
+Run ids, or the refusal's sentence; for a stop, the Team and the Run it stops) in `phone-starts.json` in its state
+directory; the goal's text is not kept there. A `phone-starts.json` the desk
+cannot read is left as it is and, once the person sets the switch again, kept
+beside the new one as `phone-starts.json.damaged-<time>`. A Run started this way records
 the phone's device id and name. With Read, a phone can read a Team's latest
 Flow run: the Run id, the Flow's name, the name of the phone that started it,
 each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status, commit
-and the last 2,000 characters of its output scrubbed as a thread's text is,
+and the last 2,000 characters of its output, scrubbed whole as a thread's text is before it is cut,
 each reviewing seat's agent, verdict word and commit, the writing checkout's
 current commit and branch name, and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as

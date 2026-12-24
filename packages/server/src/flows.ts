@@ -222,6 +222,14 @@ export const runCheck = async (
   where: Parameters<typeof runCommand>[1],
 ): Promise<{ readonly status: number | null }> => ({ status: (await runCommand(command, where)).exit })
 
+/**
+ * The Run a phone's request started, by the stamp the host wrote on it: the newest one, and only one started at or
+ * after `since`, the moment its key was admitted. A key is forgotten after two days and may then be used again, so an
+ * older Run can carry the same stamp; it is not the answer to a later request. `runs` are oldest first.
+ */
+export const newestPhoneRun = <R extends Pick<FlowExecution, 'startedBy' | 'startedAt'>>(runs: readonly R[], device: string, request: string, since = 0): R | undefined =>
+  runs.findLast(one => one.startedBy?.via === 'phone' && one.startedBy.client === device && one.startedBy.request === request && (one.startedAt ?? 0) >= since)
+
 export class Flows implements TeamFlows {
   readonly #dir: string
   readonly #port: FlowPort
@@ -396,9 +404,20 @@ export class Flows implements TeamFlows {
   phoneDoneRuns(): FlowExecution[] { return this.#executions?.phoneDoneRuns() ?? [] }
 
   /** The Run a paired phone's request started, found by the stamp the host wrote on it (`startedBy`); null when none was made. */
-  startedFromPhone(device: string, request: string): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
-    const run = (this.#executions?.runs() ?? []).find(one => one.startedBy?.via === 'phone' && one.startedBy.client === device && one.startedBy.request === request)
+  startedFromPhone(device: string, request: string, since = 0): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
+    const run = newestPhoneRun(this.#executions?.runs() ?? [], device, request, since)
     return run ? { id: run.id, goal: run.goal, running: run.state === 'running' } : null
+  }
+
+  /** How many Runs phones started at a time `when` accepts: the day's count, read from the Runs themselves. */
+  phoneStartsWhere(when: (ms: number) => boolean): number {
+    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt)).length
+  }
+
+  /** One Run as it stands, for a stop that names it: still going, stopped, or ended some other way (a Run that is gone reads as ended). */
+  runState(id: string): 'running' | 'stopped' | 'ended' {
+    const run = this.#executions?.stored(id)
+    return !run ? 'ended' : run.state === 'running' || run.state === 'stalled' ? 'running' : run.end?.kind === 'stopped' ? 'stopped' : 'ended'
   }
 
   takePhoneDone(id: string, at: number): Promise<boolean> {
@@ -986,6 +1005,11 @@ export class Flows implements TeamFlows {
   /** The v2 catalogue, whole: every layer's entries, shadows included. */
   async catalog(root: string): Promise<readonly import('@harnessdesk/protocol').FlowEntry[]> {
     return this.#catalogue.list(root)
+  }
+
+  /** The v2 catalogue with each entry's own text, from one read. */
+  async catalogWithSource(root: string): Promise<readonly { readonly entry: import('@harnessdesk/protocol').FlowEntry; readonly source: string | null }[]> {
+    return this.#catalogue.listWithSource(root)
   }
 
   /** One catalogue entry's text, by its bare id — never a path. */

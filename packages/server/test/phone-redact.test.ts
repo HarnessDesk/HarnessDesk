@@ -339,3 +339,31 @@ test('the home directory never becomes a project display name', () => {
   assert.equal(folderName(`${homedir()}/`) === null, true)
   assert.equal(folderName('/workspace/alpha'), 'alpha')
 })
+
+test('a cookie header is a secret whole: every pair in it, in a command, in output and in a title', () => {
+  for (const [text, gone] of [
+    ['curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api', ['sid=abc123', 'abc123', 'theme=dark']],
+    ['< Set-Cookie: session=s3cr3t; Path=/; HttpOnly', ['s3cr3t', 'session=']],
+    ['cookie: a=1; b=2\nnext line stays', ['a=1', 'b=2']],
+  ] as const) {
+    const cleaned = scrubText(text)
+    for (const leak of gone) assert.ok(!cleaned.includes(leak), `${leak} in ${cleaned}`)
+    assert.ok(!scrub(text).includes(gone[0]), scrub(text))
+  }
+  // What follows the header's value is kept: the closing quote and the rest of the command, and the next line.
+  assert.match(scrubText('curl -H "Cookie: sid=abc123; theme=dark" https://example.com/api'), /^curl -H "Cookie: …" https:\/\/example\.com/)
+  assert.match(scrubText('cookie: a=1; b=2\nnext line stays'), /next line stays$/)
+})
+
+test('every key shape the desk’s own credential screen knows is taken out of what a phone is sent', () => {
+  for (const [text, secret] of [
+    ['upload --profile ci AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw here', 'eyJhbGciOiJIUzI1NiJ9'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVlLTEyMw here', 'eyJzdWIiOiIxMjM0In0'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['refresh ghr_abcdefghijklmnopqrstuvwxyz0123456789 now', 'ghr_abcdefghijklmnopqrstuvwxyz0123456789'], // hd-secrets-ok: a made-up lookalike the cleaning must take out
+    ['curl -H "x-api-key: k-123456" https://example.com', 'k-123456'],
+  ] as const) {
+    for (const cleaned of [scrubText(text), scrub(text, 400)]) assert.ok(!cleaned.includes(secret), `${text} → ${cleaned}`)
+  }
+  assert.match(scrubText('upload --profile ci AKIAIOSFODNN7EXAMPLE'), /^upload --profile ci …$/) // hd-secrets-ok: a made-up lookalike the cleaning must take out
+})

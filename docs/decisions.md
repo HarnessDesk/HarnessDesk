@@ -10823,22 +10823,56 @@ by passing through that one.
   starts; a Run carries the request it was started by, so a desk that stopped
   between the two can still say which it was. A refusal before admission leaves
   the key free, so a Flow edited since the preview is looked at again under the
-  same draft.
+  same draft. The Run's own stamp is the last word: a key the desk holds no
+  record of, on a Run that carries it, answers with that Run. A key forgotten
+  after its two days may be used again, so the stamp is read newest first and
+  only among Runs started since the key was admitted.
+- **A record that cannot be read closes the door.** `phone-starts.json` holds
+  the person's choice, the day's count and the keys that were used. A file
+  that is there and cannot be read whole says none of the three, so it is not
+  treated as a new desk's missing file: the door reads as off whatever the
+  launch default says, nothing is admitted or written over it, and the person
+  setting the switch is what starts a new record, with the damaged file kept
+  beside it and the day's count taken from the Runs themselves. One key that
+  cannot be read is enough, because a key the desk has lost is a request it
+  could start twice.
+- **A stop is one key, one Run.** The key is written down with the Run's id
+  before anything is stopped, kept for its two days and never dropped early to
+  make room; past 200 a phone is refused another, and a key that cannot be
+  written stops nothing. A stop sent again therefore finds the Run it named
+  and no later one, and a key that stops a Run never starts one.
+- **The Flow that starts is the entry the person looked at.** The catalogue's
+  entry and its text are read together, at the listing, the preview and the
+  start. The start checks the entry's layer and its rules again, not only the
+  text: another entry with the same text under the same id is another Flow.
 - **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
   shares the project's checkout unless a role says `isolate`, and a check with
   no writer before it, or with a `cwd`, runs there. The person may have that
   checkout open with work of their own, and they are not there to see it
   change. The door offers only a Flow whose writers work apart, that begins
-  with one, and whose checks name no folder; the preview refuses any seat the
-  engine would still open there.
+  with one that does write, and whose checks name no folder; the preview
+  refuses any seat the engine would still open there, and a first step seated
+  with an agent that only reviews. The engine holds the same line where a
+  check runs: in a Run a phone started, a check with no writer's checkout and
+  no `base` is refused, and the Run stalls and says why. The door's rule is
+  read from the Flow before it starts; the engine's is read from what the Run
+  actually did, so neither depends on the other being complete.
 - **A result is read from records, and the page says which commit.** A phone
   shows less than a desk, so what it shows must not need checking against a
   transcript. A check counts by its recorded exit status and a review by its
   recorded verdict, each only for the commit the change is on now. An approval
   is the plain word, never whatever word a Flow routes on; and a Run that
   stopped with a round unanswered is not ready, however much was recorded
-  before it stopped. Where the derivation cannot tell, it says not ready and
-  leaves the question to the desk.
+  before it stopped. A person's step that ended the Run without merging it is
+  a decision already made, so the Run is not ready either. Where the
+  derivation cannot tell, it says not ready and leaves the question to the
+  desk.
+- **What a phone is sent is cleaned as a whole.** A check's command is offered
+  only when it reaches the phone exactly as it will run, by the phone's own
+  text cleaning and by the desk's credential screen together. What a check
+  printed is cleaned before it is cut to length, and a kept record that begins
+  inside a line loses that piece. A Flow's id is a file's name, so a Flow
+  whose name would not be sent whole is not listed.
 - **Rejected:** forcing every seat of a phone start into its own checkout,
   whatever the Flow says. A reviewer must read the writer's commit, which the
   engine arranges from the Flow's own roles; a second rule beside it would be a

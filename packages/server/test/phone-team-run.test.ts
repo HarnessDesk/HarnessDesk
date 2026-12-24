@@ -331,3 +331,51 @@ test('a card the person abandoned while the Flow went on leaves nothing undone: 
   assert.equal(stalled.landing, 'not-ready')
   assert.notEqual(stalled.state, 'ready')
 })
+
+test('a change the person dropped is not ready: the person’s own answer ends it, whatever the checks and reviews say', () => {
+  const facts = atReferee([check(A, 0), review(A, 'approve')])
+  const closed = facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const }))
+  // Checked, approved, and then declined at the person's step: the Flow's other terminal answer.
+  const dropped = phoneTeamRun({ ...facts, execution: execution(closed, { state: 'settled', end: { kind: 'complete' } }),
+    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'dropped')] })!
+  assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
+  assert.deepEqual(dropped.steps.at(-1), { n: 4, role: 'referee', kind: 'person', state: 'done', outcome: 'dropped' })
+  assert.deepEqual(phoneTeamRunLight(dropped).state, 'done')
+  // The green evidence is still shown as what it is; it no longer says the change waits for a merge.
+  assert.deepEqual([dropped.checks[0]!.state, dropped.reviews[0]!.approves], ['passed', true])
+  // Merged stays landed, and an open person step still waits.
+  const merged = phoneTeamRun({ ...facts, execution: execution(closed, { state: 'settled', end: { kind: 'complete' } }),
+    cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
+  assert.deepEqual([merged.landing, merged.state], ['landed', 'done'])
+  assert.deepEqual([phoneTeamRun(facts)!.landing, phoneTeamRun(facts)!.state], ['waiting-for-you', 'ready'])
+})
+
+test('what a check printed is cleaned whole and then cut, so a cut never leaves a value without its name', () => {
+  // The kept tail is 2,000 characters. Here the cut falls right after `password=`, so the value would lead the tail.
+  const after = `hunter2-swordfish\n${'ok 1 test\n'.repeat(250)}`
+  const printed = `${'setup line\n'.repeat(40)}password=${after.slice(0, 2000)}`
+  assert.equal(printed.slice(-2000).startsWith('hunter2-swordfish'), true, 'the cut alone would start with the value')
+  const run = phoneTeamRun(atReferee([check(A, 1, { tail: printed }), review(A, 'approve')]))!
+  const tail = run.checks[0]!.tail ?? ''
+  assert.ok(!tail.includes('hunter2-swordfish'), tail.slice(0, 80))
+  assert.ok(tail.length <= 2000 && tail.includes('ok 1 test'))
+})
+
+test('a kept record that begins inside a line loses that piece: a path cut there no longer looks like a path', () => {
+  // A record keeps the last 4,000 characters, so a full one can begin in the middle of a home path.
+  const piece = 'ers/jane/code/app/a.ts:3 failed'
+  const rest = `${'x'.repeat(60)}\n`.repeat(80)
+  const kept = `${piece}\n${rest}`.slice(0, 4000).padEnd(4000, '.')
+  assert.equal(kept.length, 4000)
+  const tail = phoneTeamRun(atReferee([check(A, 1, { tail: kept }), review(A, 'approve')]))!.checks[0]!.tail ?? ''
+  assert.ok(!tail.includes('jane'), tail.slice(0, 60))
+  // A shorter record is whole, and its first line stays.
+  const short = phoneTeamRun(atReferee([check(A, 1, { tail: 'first line\nsecond line' }), review(A, 'approve')]))!.checks[0]!.tail
+  assert.equal(short, 'first line\nsecond line')
+})
+
+test('a Run the Lead started is another door’s, not the desk’s', () => {
+  const lead = phoneTeamRun({ ...atReferee([], A, [], { startedBy: null }), lead: true })!
+  assert.equal(lead.startedBy, 'other')
+  assert.equal(phoneTeamRun(atReferee([], A, [], { startedBy: null }))!.startedBy, 'desk', 'the window’s own start is still the desk’s')
+})

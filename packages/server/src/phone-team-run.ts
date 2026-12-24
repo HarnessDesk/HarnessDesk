@@ -3,6 +3,7 @@ import type {
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
 
+import { TAIL_LIMIT } from './evidence/records.js'
 import { scrub, scrubText } from './phone-redact.js'
 
 /**
@@ -41,6 +42,8 @@ export interface PhoneRunFacts {
    */
   readonly subject: { readonly commit: string | null; readonly branch: string | null; readonly candidates: number }
   readonly seat: (id: string) => PhoneRunSeat | null
+  /** The Lead started this Run. The Run's own record does not say so on the wire, so the host does. */
+  readonly lead?: boolean
   /**
    * What seats of the Team wait on the person for: an approval or a question a phone can answer, and (as `desk`) one
    * it cannot.
@@ -50,6 +53,15 @@ export interface PhoneRunFacts {
 
 const STEPS = 40
 const TAIL = 2000
+/**
+ * A record keeps the end of what a check printed, so a full one may begin in the middle of a line, where a path or a
+ * key that was cut no longer looks like one and would pass the cleaning. That first piece is left out.
+ */
+const wholeLines = (kept: string): string => {
+  if (kept.length < TAIL_LIMIT) return kept
+  const line = kept.indexOf('\n')
+  return line < 0 ? '' : kept.slice(line + 1)
+}
 const COMMAND = 400
 /** The words a recorded verdict approves with. */
 const APPROVES = new Set(['approve', 'approved'])
@@ -129,7 +141,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.
     const current = subject.commit !== null && fact.at === subject.commit && !fact.dirty && fact.counted !== false && !record.restored
     const state: PhoneRunCheck['state'] = under ? 'running' : !current ? 'stale' : fact.exit === 0 && !fact.timedOut ? 'passed' : 'failed'
-    const tail = scrubText(fact.tail.slice(-TAIL), TAIL)
+    // Cleaned whole and then cut: a cut made first can take a secret's name and leave its value.
+    const tail = scrubText(wholeLines(fact.tail), Infinity).slice(-TAIL).trim()
     const outcome = scrub(role.check.exits[String(fact.exit)] ?? role.check.otherwise, 60)
     return [{
       ...base, state, exit: fact.exit, ...(fact.timedOut ? { timedOut: true as const } : {}), ...(outcome ? { outcome } : {}),
@@ -173,7 +186,14 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const answerable = facts.asks.filter(need => need.kind !== 'desk')
   const needs = [...facts.asks, ...desk]
 
-  const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
+  // The person's own answers at a step that ends the Flow (`complete`): merged, or any other, which declines the change.
+  const ended = execution.rounds.flatMap(round => stepKind(policy, round.role) !== 'person' ? [] : round.cards.flatMap(id => {
+    const card = cardOf.get(id)
+    return card?.state === 'done' && card.outcome && (policy.complete?.[round.role] ?? []).includes(card.outcome) ? [card.outcome] : []
+  }))
+  const merged = ended.includes('merged') || execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
+  // Dropped, or ended by the person with any answer that is not a merge: nothing waits to be merged, however green the evidence.
+  const declined = !merged && ended.length > 0
   // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
   // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
   // before. It is read from the cards, which keep their answers: a Run that stops has every round marked closed,
@@ -185,7 +205,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     (round.state !== 'closed' || (round === lastRound && !round.cards.every(answered))))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
-  const ready = subject.commit !== null && !unsettled &&
+  const ready = subject.commit !== null && !unsettled && !declined &&
     checks.every(check => check.state === 'passed') &&
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'
@@ -208,7 +228,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   return {
     run: execution.id, team: execution.goal,
     flow: { name: scrub(policy.name, 80) || 'Flow' },
-    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake ? 'other' : 'desk',
+    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake || facts.lead ? 'other' : 'desk',
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),

@@ -40,6 +40,10 @@ export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
   name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_'),
 )
 
+/** `Cookie:` and `Set-Cookie:`, whose value is a list of pairs that ends with the line or the quote the header sits in. */
+const COOKIE_HEADER = /^(?:set-)?cookie$/i
+const COOKIE_VALUE = /^[^"'\r\n]+/
+
 type Edit = (from: number, to: number, size: number) => void
 
 const withoutSecretValues = (text: string, edit?: Edit): string => {
@@ -48,8 +52,11 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   for (const match of text.matchAll(ASSIGNMENT_KEY)) {
     if (match.index < at) continue
     const prefix = match[0]
-    if (!phoneSecretName(prefix.replace(/["' \t]*[:=][ \t]*$/, ''))) continue
-    const value = ASSIGNMENT_VALUE.exec(text.slice(match.index + prefix.length))?.[0]
+    const name = prefix.replace(/["' \t]*[:=][ \t]*$/, '')
+    // A cookie header is a secret whole: every `name=value` pair in it, to the end of the header's value.
+    const cookie = COOKIE_HEADER.test(name)
+    if (!cookie && !phoneSecretName(name)) continue
+    const value = (cookie ? COOKIE_VALUE : ASSIGNMENT_VALUE).exec(text.slice(match.index + prefix.length))?.[0]
     if (!value) continue
     result += text.slice(at, match.index) + prefix + '…'
     const from = match.index + prefix.length
@@ -59,12 +66,14 @@ const withoutSecretValues = (text: string, edit?: Edit): string => {
   return result + text.slice(at)
 }
 
-const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+/** A cloud access key id and a signed web token: both shorter than a long run, and both a credential by their shape alone. */
+const SHORT_KEY = /\bAKIA[A-Z0-9]{16}\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g
 const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
-const withoutKeyShapes = (text: string): string => text.replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
+const withoutKeyShapes = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
 const withoutIdentities = (text: string): string => withoutKeyShapes(text.replace(EMAIL, '…'))
 
 /** A link keeps where it points and loses what follows: a path and a query can hold a token. */

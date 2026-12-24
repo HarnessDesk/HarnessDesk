@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { checkRetryRefusal } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../src/evidence/check-attempts.js'
-import { CHECK_CWD_OUTSIDE } from '../src/flow-execution.js'
+import { CHECK_CWD_OUTSIDE, CHECK_IN_PROJECT_FROM_PHONE, sourceDigest } from '../src/flow-execution.js'
 import { executionOf } from '../src/flow-recovery.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
@@ -279,6 +279,39 @@ rules:
   assert.equal(board.intents.filter((one) => one.role === 'gate').length, 1, 'one aggregate card')
   const context = JSON.parse(rig.checkContexts[0]!) as { subjects: readonly unknown[] }
   assert.deepEqual(context.subjects, [], 'no subject exists yet to report')
+})
+
+test('a Run started from a phone never runs a check in the project’s own folder: with no work of its own to run on, the check is refused', async (t) => {
+  const byPhone = { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' } as const
+  const seedCheck = `
+version: 2
+name: Gate first
+roles:
+  gate: { kind: check, run: "pnpm verify", exits: { "0": pass }, otherwise: fail, timeout: 30 }
+  person: { kind: person, outcomes: [done] }
+seed: { role: gate, title: Verify }
+rules:
+  - { id: pass, on: gate, when: { every: [pass] }, then: { role: person, title: Ship it } }
+`
+  for (const flow of [seedCheck, seedCheck.replace('timeout: 30 }', 'timeout: 30, cwd: "packages/app" }')]) {
+    const rig = await goalRig(t)
+    const run = await rig.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source: flow, sourcePath: null, compiled: rig.compile(flow, []),
+      authorization: { sourceDigest: sourceDigest(flow), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy: byPhone,
+    })
+    await rig.flows.flush()
+    assert.deepEqual(checks(rig.events), [], 'no command ran')
+    assert.deepEqual(rig.checkCwds, [], 'and none in the project’s folder')
+    const execution = rig.flows.executionsFor(run.goal)[0]!
+    assert.equal(execution.startedBy?.via, 'phone')
+    assert.equal(execution.state, 'stalled')
+    assert.equal(execution.reason, CHECK_IN_PROJECT_FROM_PHONE)
+  }
+  // The same Flow started at the desk runs where it always has.
+  const rig = await goalRig(t)
+  await rig.start(seedCheck, [])
+  await rig.flows.flush()
+  assert.deepEqual(rig.checkCwds, ['/repo'])
 })
 
 test('a check that names an explicit cwd keeps its one aggregate card, whatever the predecessor width', async (t) => {

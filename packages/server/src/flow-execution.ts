@@ -757,6 +757,12 @@ export const RUN_CHECK_PER_CARD = 10
 export const RUN_CHECK_CLEAN = 'This ran in a clean checkout of the commit, without ignored files such as installed dependencies, so a failure here may come from that rather than the change.'
 
 export const CHECK_CWD_OUTSIDE = 'This check points outside the project. Choose a folder inside the project and review it again.'
+/**
+ * Work started away from the desk never runs a command in the project's own folder, which the person may have open
+ * with work of their own in it. A check that has no writer's checkout to run in, and no `base` to open one from,
+ * would run there. The phone's door refuses such a Flow before it starts; this is the same rule where the check runs.
+ */
+export const CHECK_IN_PROJECT_FROM_PHONE = 'This check has no checkout of its own to run in, so it would run in the project’s own folder. Work started from a phone never runs there. Start this Flow at the computer.'
 export const CHECK_UNPLANNED = 'This check’s checkouts were not recorded when its round opened, so it was not run. Start a new run.'
 const LANE_REFUSED = 'This step needs its own checkout and ports, and they could not all be prepared, so its Seat was released.'
 
@@ -4880,7 +4886,9 @@ export class FlowExecutions {
    * checked in something else's place or quietly left out. An explicit `cwd`
    * is one aggregate card, resolved inside the Goal's checkout; one outside
    * it is recorded as refused, so its card exists and says why. With no
-   * writer at all it is one aggregate card in the Goal's checkout.
+   * writer at all it is one aggregate card in the Goal's checkout; for a
+   * Run a phone started that is refused too, since the Goal's checkout is
+   * the project's own folder.
    */
   async #planCheck(run: StoredFlowExecution, round: number, check: FlowCheck, dependsOn: readonly number[]): Promise<CheckPlan | string> {
     const closure = await this.#closure(run, dependsOn)
@@ -4888,9 +4896,12 @@ export class FlowExecutions {
     const board = this.#team.stateFor(run.goal)
     const base = board.cwd ?? board.root
     const at = async (cwd: string): Promise<string | null> => (await this.#port.headOf(cwd, null)).at
+    const fromPhone = run.startedBy?.via === 'phone'
     if (check.cwd) {
       if (isAbsolute(check.cwd)) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_CWD_OUTSIDE }
       if (run.base) return this.#baseCheck(run, base, check.cwd, context)
+      // A folder of the Goal's checkout is a folder of the project itself.
+      if (fromPhone) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_PHONE }
       let cwd: string
       try {
         cwd = await (await ConfinedTree.open(base)).resolveDir(insideRelative(check.cwd))
@@ -4907,6 +4918,8 @@ export class FlowExecutions {
       return { context, targets: closure.subjects.map((one) => ({ cwd: one.checkout.cwd, at: one.at })), refused: null }
     }
     if (run.base) return this.#baseCheck(run, base, null, context)
+    // No writer's checkout and no base to open one from: what is left is the Goal's checkout, the project's own folder.
+    if (fromPhone) return { context, targets: [{ cwd: base, at: null }], refused: CHECK_IN_PROJECT_FROM_PHONE }
     return { context, targets: [{ cwd: base, at: await at(base) }], refused: null }
   }
 

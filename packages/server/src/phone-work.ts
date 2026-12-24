@@ -138,6 +138,8 @@ export interface PhoneWorkPorts {
   readonly teamRun?: (team: string, brief?: boolean) => Promise<PhoneTeamRunSource | null>
   /** The desk's own stop of a Run, as the person's. */
   readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
+  /** One Run by its id, as it stands: still going, stopped, or ended some other way (or gone). */
+  readonly runState?: (run: string) => 'running' | 'stopped' | 'ended'
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
   readonly imageInput?: (id: RuntimeId) => boolean
   readonly agentProblem?: (id: RuntimeId) => string | undefined
@@ -1096,12 +1098,16 @@ export class PhoneWork {
   async teamStop(params: HostParams<'workspace/team/stop'>): Promise<HostResult<'workspace/team/stop'>> {
     const door = this.#door(), device = this.#caller(params), stop = this.#ports.stopTeamRun
     if (!stop) return refuse('Stop this Run on the desk.')
-    return guarded(() => door.stop(device, params.id, params.key, async () => {
-      const { source } = await this.#teamRun(params.id)
-      const execution = source.facts.execution
-      if (execution.state !== 'running' && execution.state !== 'stalled') return 'not-running'
-      await stop(execution.id, `Stopped from ${scrub(device.name, 40) || 'a phone'}`)
-      return 'stopped'
+    const state = this.#ports.runState
+    if (!state) return refuse('Stop this Run on the desk.')
+    return guarded(() => door.stop(device, params.id, params.key, {
+      // The Team's Run as it is now, which is the one the person asked to stop. A key remembers that Run's id.
+      latest: async () => {
+        const execution = (await this.#teamRun(params.id)).source.facts.execution
+        return { run: execution.id, running: execution.state === 'running' || execution.state === 'stalled' }
+      },
+      stateOf: state,
+      stop: run => stop(run, `Stopped from ${scrub(device.name, 40) || 'a phone'}`),
     }))
   }
 
