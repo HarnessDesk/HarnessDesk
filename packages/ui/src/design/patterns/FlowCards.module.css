@@ -13,12 +13,12 @@
   width: 100%;
   padding: var(--hd-space-3);
   border: var(--hd-border-width) solid var(--hd-border-strong);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-plate-radius); /* desk: 10px → 12px, the corner every card has */
   background: var(--hd-background);
   text-align: left;
 }
 .card[data-selected] { border-color: var(--hd-accent); }
-.selection { display: flex; flex-direction: column; gap: var(--hd-space-2); min-width: 0; padding: var(--hd-space-3); border: var(--hd-border-width) solid var(--hd-border-strong); border-radius: var(--hd-radius); background: var(--hd-background); }
+.selection { display: flex; flex-direction: column; gap: var(--hd-space-2); min-width: 0; padding: var(--hd-space-3); border: var(--hd-border-width) solid var(--hd-border-strong); border-radius: var(--hd-plate-radius); background: var(--hd-background); }
 .selectionHead { display: flex; align-items: center; justify-content: space-between; gap: var(--hd-space-3); min-width: 0; }
 .selectionName { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
 .selectionName > :first-child { min-width: 0; }
@@ -35,7 +35,7 @@
 .edge { fill: var(--hd-muted-foreground); }
 .edge path { fill: none; stroke: var(--hd-muted-foreground); stroke-width: 1; }
 .edge[data-kind="loop"] path { stroke-dasharray: 3 2; }
-.node > rect { fill: var(--hd-background); stroke: var(--hd-border-strong); stroke-width: var(--hd-border-width); rx: var(--hd-radius); }
+.node > rect { fill: var(--hd-background); stroke: var(--hd-border-strong); stroke-width: var(--hd-border-width); rx: var(--hd-plate-radius); }
 .nodeLabel {
   display: flex;
   align-items: center;

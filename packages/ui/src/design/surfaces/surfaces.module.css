@@ -18,7 +18,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--hd-border);
-  border-radius: var(--hd-radius);
+  border-radius: var(--hd-plate-radius); /* desk: 10px → 12px, the corner every card has */
   background: var(--hd-background);
 }
 

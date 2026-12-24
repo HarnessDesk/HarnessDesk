@@ -102,8 +102,14 @@ reappears once the next commit actually lands after this release.
 ## 2. Bump the versions
 
 ```
-node script/release.mjs bump <version>
+node script/release.mjs next              # print it, change nothing
+node script/release.mjs bump              # the next beta: 0.8.0-beta.1 -> 0.8.0-beta.2
+node script/release.mjs bump stable       # finish the beta: 0.8.0-beta.2 -> 0.8.0
+node script/release.mjs bump <version>    # or name it: patch, minor, major, 0.9.0-beta.1
 ```
+
+The number is counted from the published `v*` tags. A version that is already
+published, or that installs could not move forward to, is refused.
 
 Run this on `development` before opening the release PR. It bumps exactly two
 `package.json` files — the root and
@@ -389,7 +395,7 @@ apps update from.
 
 ### A beta
 
-A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump 0.8.0-beta.1`)
+A beta is versioned `X.Y.Z-beta.N` (`node script/release.mjs bump`)
 and goes through every step above, with the same gates. Only the last command
 differs: publish it as a prerelease, and leave the latest release where it is.
 

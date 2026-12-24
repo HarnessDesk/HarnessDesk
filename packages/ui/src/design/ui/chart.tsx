@@ -55,8 +55,8 @@ const ChartFrame = ({ className, surface = 'matted', ...props }: React.Component
     className={cn(
       'group/chart',
       surface === 'plain'
-        ? 'flex flex-col gap-(--hd-inset-card) rounded-(--hd-radius) bg-(--hd-card) py-(--hd-inset-row) shadow-(--hd-hairline)'
-        : 'rounded-(--hd-radius-lg) border border-(--hd-border) bg-(--hd-muted) p-(--hd-space-0-5)',
+        ? 'flex flex-col gap-(--hd-inset-card) rounded-(--hd-plate-radius) bg-(--hd-card) py-(--hd-inset-row) shadow-(--hd-hairline)'
+        : 'rounded-(--hd-plate-radius) border border-(--hd-border) bg-(--hd-muted) p-(--hd-space-0-5)',
       className,
     )}
     {...props}

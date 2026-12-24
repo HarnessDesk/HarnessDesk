@@ -12,9 +12,16 @@ move is real work and is not news to a person weighing an upgrade.
 - **Start a saved Flow from your phone.** With the phone app paired, you can start a Flow saved in an open project as a new Team, see what it will do before it starts, follow it, and stop it. It is off until you turn it on in Settings › Mobile › Let paired phones start a saved Flow, and it allows ten starts a day. Only a Flow whose writers work in a checkout of their own can be started this way, so your project's own files are not touched. Sending the same request twice starts one run.
 - **The phone shows whether a Team's work can be trusted.** For each run it lists the checks with the command, its exit status and the commit it ran at, and each review with the commit it read. A check or a review of an older commit is marked as out of date and does not count. The merge is still decided at the computer.
 - **A run started from a phone says so.** The run's details and the runs list name the phone and show the same Run ID the phone shows.
-- **Dialogs match the menus.** They have the same corner and a lighter shadow, and the thin line around a dialog no longer stops at its buttons. The Square and Round choices in Settings › Appearance change them too.
-- **Menus have softer, rounder corners.** The row under the pointer now follows the same curve as the menu around it, and the shadow is lighter. The Square and Round choices in Settings › Appearance change both.
-- **The message box and your messages have softer, rounder corners.** Both now share one corner, and the send button sits in it on the same curve. The Square and Round choices in Settings › Appearance change it too.
+
+## 0.8.0-beta.2 — 2026-12-24
+
+A small beta, mostly about looks. If you are on 0.8.0-beta.1 with Updates to get set to Beta, it arrives by itself; this is the first update sent from one beta to the next.
+
+- **Corners match across the app.** The message box, your messages, menus, dialogs, cards and code blocks are softer and rounder, and what sits inside each one follows the same curve. Menus and dialogs have a lighter shadow. The Square and Round choices in Settings › Appearance change them all.
+- **A growing reply stays in view.** Scrolling down with the trackpad while a reply was being written could stop the conversation from following it. Scrolling up still pauses it, and returning to the end resumes it.
+- **You can see which part of a switcher is chosen.** Its fill was missing in the installed app, which left only an outline. An empty checkbox is easier to see too.
+- **A code block keeps its edge all the way round.** The edge disappeared once the code was coloured.
+- **Go to file counts only files.** Folders took up part of the count. When a search finds only folders, it suggests a more specific one.
 - **The Dashboard shows an account's state in full.** In a narrower window, a state such as "May run out" was cut short. It now stays whole until the window is too small to hold it beside the account's name.
 
 ## 0.8.0-beta.1 — 2026-12-23

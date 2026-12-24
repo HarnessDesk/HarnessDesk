@@ -193,7 +193,7 @@ for (const surface of ['cards', 'sheet'] as const) {
     await expect(page.locator('body')).toHaveAttribute('data-hd-typography', 'system')
     await expect(page.locator('body')).toHaveAttribute('data-hd-corners', 'round')
     await expect(section).toHaveCSS('border-top-width', surface === 'cards' ? '1px' : '0px')
-    await expect(section).toHaveCSS('border-top-left-radius', surface === 'cards' ? '12px' : '0px')
+    await expect(section).toHaveCSS('border-top-left-radius', surface === 'cards' ? '14px' : '0px')
     const divider = await section.evaluate(el => getComputedStyle(el, '::before').borderTopWidth)
     expect(divider).toBe(surface === 'cards' ? '0px' : '1px')
   })

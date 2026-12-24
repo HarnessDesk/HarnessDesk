@@ -266,9 +266,9 @@ body {
   /* --- shape ---------------------------------------------------------------
      Four radii carry the whole interface, and a fifth name says "pill". `sm`
      is a small mark — a chip, a tag, a swatch. `md` is a control: a button,
-     an input, a segmented cell. The base is a container: a card or a
-     panel. `lg` is a surface that floats over others, and `xl` is a menu, the
-     small one you opened over whatever was there. `2xl` is the soft shape of
+     an input, a segmented cell. The base is a row that is picked
+     from a list. `lg` is a container: a card, a panel, a framed table. `xl`
+     floats over the page: a menu or a dialog. `2xl` is the soft shape of
      a person's own words: the composer they are written in and the message
      bubble they become. Its corner is the send button's half plus the
      toolbar's inset, so the button sits in the corner on the same centre.
@@ -280,10 +280,10 @@ body {
      the same thing, and the corners dial moves the rung, not either of them.
 
      The ladder is deliberately the shadcn one, a step at a time: `sm` is its
-     `rounded-md`, `md` its `rounded-lg` minus two, the base is `rounded-lg`
-     rounded up by two, and `lg` is its `rounded-xl` plus two. A component
-     picks its rung by what it *is* — a mark, a control, a container, a
-     floating surface — which is what makes a screen read as one system.
+     `rounded-md`, `md` its `rounded-lg`, the base sits between, and `lg` is
+     its `rounded-xl`. A component
+     picks its rung by what it *is* — a mark, a control, a row, a
+     container, a floating surface — which is what makes a screen read as one system.
      A page that reaches for `rounded-xl` on a button and `rounded-md` on the
      card beside it does not.
 
@@ -297,7 +297,7 @@ body {
   --hd-radius-sm: 6px;
   --hd-radius-md: 8px;
   --hd-radius: 10px;
-  --hd-radius-lg: 14px;
+  --hd-radius-lg: 12px; /* desk: 14px → 12px, one step above a row, so a card and the row inside it read as one family */
   --hd-radius-xl: 16px;
   --hd-radius-2xl: 22px;
   --hd-radius-full: 9999px;
@@ -609,6 +609,9 @@ body {
   --hd-composer-radius: var(--hd-radius-2xl); /* desk: 28px, which nothing read → 22px, the corner the shell now draws */
   /* A message and the box it was written in are one shape, one above the other. */
   --hd-bubble-radius: var(--hd-radius-2xl);
+  /* Every notice has one corner: over the composer, in a page, floating, in the sidebar. A step under the box it
+     often stands on, and the same as a menu or a dialog. */
+  --hd-notice-radius: var(--hd-radius-xl);
   /* A danger notice marks its neutral composer plate with one narrow bar. */
   --hd-notice-bar: 3px;
   /* The box's edge is carried by its ring; the shadow is only a soft lift, the same at rest and in focus. */
@@ -995,7 +998,7 @@ body {
   --hd-diagram-light-line: var(--hdp-static-grey-600);
   --hd-diagram-light-edge: var(--hdp-static-grey-300);
   --hd-code-edge: var(--hd-hairline);
-  --hd-code-radius: var(--hd-radius);
+  --hd-code-radius: var(--hd-plate-radius); /* desk: 10px → 12px, a code block takes the corner every card has */
   --hd-code-inset: var(--hd-space-3);
   --hd-code-text: var(--hd-text-xs);
   --hd-code-line: var(--hd-line-sm);
@@ -1315,14 +1318,17 @@ body {
    * this shape in six places and no two agreed (a filled `bg-layer-1` card at
    * 14px in Settings, the main ground at 10px in the panel). The owner chose
    * the panel's answer for all of them (2026-11-01, board B of the app-frame
-   * canvas): the main ground, the strong hairline, 10px corners. Studio
+   * canvas): the main ground, the strong hairline, one corner (`--hd-plate-radius`,
+   * which every bordered container reads: a board card, a framed table, a
+   * chart, a Flow step). Studio
    * still varies the fill; the Sheet foundation (`tokens.sheet.css`) takes
    * the box away entirely.
    */
   --hd-card-fill: var(--hd-background);
   --hd-card-border: var(--hd-border-strong);
   --hd-card-divider: var(--hd-border);
-  --hd-card-radius: var(--hd-radius);
+  --hd-plate-radius: var(--hd-radius-lg);
+  --hd-card-radius: var(--hd-plate-radius); /* desk: 10px → 12px, every card takes the plate's corner */
   /* The inset tiers: one padding per density, used whole on every slot of a
      surface — header, body, footer, divider gutter all read the same tier,
      the way shadcn's Card keeps one `px-6` for every slot rather than a
@@ -1367,9 +1373,13 @@ body {
   --hd-seg-trim: calc(var(--hd-seg-pad) * 2); /* Both edges let the track meet the row. */
   /* The cell's label is the small rung's, with the small rung's box. */
   --hd-seg-text: var(--hd-btn-text-sm);
-  /* A switcher is a 32px track of 30px cells; the cell's room is 12px a side. */
-  --hd-switcher-pad: 1px; /* desk: 2 → 1, with the cell 24 → 30 the track is 32 */
-  --hd-switcher-item-h: 30px; /* desk: 24 → 30 */
+  /* A switcher is a 32px track of 28px cells; the cell's room is 12px a side. */
+  --hd-switcher-pad: 2px; /* desk: 1px → 2px, the track's corner less this is the cell's, so the two curves share a centre */
+  --hd-switcher-item-h: 28px; /* desk: 30px → 28px, with the inset the track stays 32 */
+  /* Set per theme rather than with `light-dark()`: the build lowers that
+     function to variables only a `color-scheme` rule defines, and the app sets
+     the scheme from script, so the built app's open cell had no fill at all. */
+  --hd-switcher-selected-fill: var(--hd-background);
   --hd-switcher-item-inset: var(--hd-space-3); /* desk: 9 → 12 */
   --hd-tabs-h: 32px; /* desk: 26 → 32, the line tabs match the switcher */
   --hd-tabs-inset: var(--hd-space-3); /* desk: 8 → 12 */
@@ -1399,6 +1409,7 @@ body {
      the surface holds, so a filled footer covered it along the bottom. */
   --hd-surface-fill: var(--hd-popover);
   --hd-surface-radius: var(--hd-radius-xl); /* desk: 14px → 16px, the corner a menu has */
+  --hd-tooltip-radius: var(--hd-radius-md); /* desk: 6px → 8px, a tooltip takes a control's corner */
   --hd-surface-shadow: var(--hd-shadow-lg); /* desk: the inset hairline went → the surface draws its own border */
   --hd-scrim: var(--hdp-alias-bg-mask-1);
   --hd-scrim-strong: color-mix(in srgb, var(--hd-scrim), black 30%);
@@ -1433,6 +1444,7 @@ body {
  * prompted the measurement. That is the point of having had a token layer.
  */
 body[data-hd-dark-theme] {
+  --hd-switcher-selected-fill: color-mix(in srgb, var(--hd-muted) 85%, var(--hd-foreground));
   /* The light theme's two ink tiers are fixed greys (above), so the dark theme
      takes the palette's own theme-aware answer back: it already had three
      distinct tiers on a dark ground (231, 208, 177) and the darker step was
@@ -1616,13 +1628,12 @@ body[data-hd-interface='studio'][data-hd-dark-theme] {
   --hd-ring-muted: color-mix(in srgb, var(--hd-ring) 55%, transparent);
 }
 
-/* The Settings menu keeps the working sidebar's 32px rows, 1px apart, and the
-   control radius. Icon to label is the sidebar's own 8px, so a label starts
-   at 40 in every mode of the left column. */
+/* The Settings menu keeps the working sidebar's 32px rows and their corner,
+   1px apart. Icon to label is the sidebar's own 8px, so a label starts at 40
+   in every mode of the left column. */
 [data-left-settings] {
   --hd-left-row-h: 32px;
   --hd-left-row-gap: 1px;
-  --hd-nav-radius: var(--hd-radius-md);
 }
 
 /*
@@ -1729,7 +1740,7 @@ body {
   --hd-panel-card-gap: var(--hd-space-2);
   --hd-panel-card-pad-y: var(--hd-space-2-5);
   --hd-panel-card-pad-x: var(--hd-space-3);
-  --hd-panel-card-radius: var(--hd-radius);
+  --hd-panel-card-radius: var(--hd-plate-radius); /* desk: 10px → 12px, with every other card */
   /* The card's ground and edge, named so the Sheet foundation can lay the
      panel flat without restyling the component. */
   --hd-panel-card-fill: var(--hd-background);
