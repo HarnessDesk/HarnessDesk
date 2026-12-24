@@ -67,7 +67,11 @@ place's name changes one line rather than three patterns.
 A page names itself in the page role, on its content edge, one bar tall so the
 title centres on the wordmark's line: `PageOptions`' `title`
 (`design/patterns/PageOptions.tsx`), which sets it as `Text role="page"` with
-the page's primary choice and verb at the right. A band of the page's body is
+the page's primary choice and then its act at the right. The act is always last,
+flush with the content's right edge, and filled: New Team, New Agent…, Add skill,
+Add plugin, Add a runtime. An act that is not what the page is for — Refresh, a
+way back, Stop run… — says `quiet` and is drawn as an outline in the same place.
+A band of the page's body is
 named by `SectionHead` (`design/patterns/Settings.tsx`) in the section role,
 and a subject drilled into by `SectionHead level="label"`. The design
 explorer's **Page and subject type** board (`head` in
@@ -308,7 +312,7 @@ Rows:
 | --- | --- | --- |
 | `--hd-row-h` | 30px | a one-line row |
 | `--hd-nav-h` | `calc(--hd-line-sm + --hd-space-1 * 2 + 2px)` | a navigation row — solved, not written (30px) |
-| `--hd-control-h` | 26px | dense toolbar targets and icon buttons |
+| `--hd-control-h` | 26px | the composer's row, and a value that opens a menu |
 | `--hd-field-h` | 30px | inputs and selects: matches `--hd-btn-h` |
 | `--hd-bar-h` | 46px | the window's own bar, and a pane's |
 
@@ -387,8 +391,27 @@ why there are two of them.
 A control is a thing you aim at: 12px inside a 24px target is how Settings ended
 up with thirty actions that read as captions.
 
-`--hd-control-h` (26px, with `-sm` at 24px) answers how tall a square toolbar
-target or icon button stands. Boxed text controls and buttons answer a different
+**Where a button stands says how tall it is.** One height per place, so nothing
+in a row is a few pixels off its neighbour:
+
+| place | height | word | square | its glyph |
+| --- | --- | --- | --- | --- |
+| a page's top, a dialog, a form | 32px | `default` | `icon` | 16px |
+| a tool row, a bar, a pane's tabs | 28px | `sm` | `icon-sm` | 16px |
+| a row, a card, a tab, a notice, a chip | 24px | `xs` | `icon-xs` | 14px |
+
+**The square decides its glyph.** `Button` and a `Popover` trigger draw the size
+in the last column, and a screen passes the icon alone (`<CrossIcon />`, never
+`size={13}`). A glyph that has to differ says so on the icon
+(`className="size-3.5"`). The sidebar's list heading is the one
+place that keeps 16px in the 24px square, because the rows under it do.
+
+**One × and one ⋯.** In a bar both are `ghost` `icon-sm`. In a row, a card, a
+tab, a notice or a chip both are `muted` `icon-xs`: secondary ink, and a fill
+under the pointer. A dialog's × is the bar's one, standing on the dialog's inset.
+
+`--hd-control-h` (26px, with `-sm` at 24px) is the composer's own rung and the
+height of a value that opens a menu. Boxed text controls and buttons answer a different
 question: they need proportion between the box height and the cap height of the
 label inside it (about 0.715em in Geist). Measured across references:
 
@@ -434,6 +457,9 @@ Two rules keep red meaning something:
    else it is soft danger ink on a transparent ground that fills on hover
    (`destructive`), because a column of filled red buttons is a column nobody
    reads.
+
+**A fill reaches the edge of its box.** A filled button and an outlined one of
+the same size are drawn the same height, so they line up side by side.
 
 **A dialog footer has one act, and one look for every other answer.** Every
 footer has exactly one filled act: the confirm, `default`, or `danger` when it

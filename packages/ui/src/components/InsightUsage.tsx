@@ -201,7 +201,7 @@ export const InsightUsage = ({ root, runtime, view, onGoal, report: suppliedRepo
           <TableCell numeric><Text role="muted" numeric>{runs ?? '—'}</Text></TableCell>
           <TableCell numeric><Text role="muted" numeric>{seats.length}</Text></TableCell>
           {rowAmounts && <TableCell numeric>{cost(row.amounts.usd)}</TableCell>}
-          {view === 'goal' && <TableCell align="end">{open && <Button variant="ghost" size="icon-sm" aria-label={`Open ${name}`} onClick={event => { event.stopPropagation(); open() }}><ArrowRightIcon size={14} /></Button>}</TableCell>}
+          {view === 'goal' && <TableCell align="end">{open && <Button variant="muted" size="icon-xs" aria-label={`Open ${name}`} onClick={event => { event.stopPropagation(); open() }}><ArrowRightIcon /></Button>}</TableCell>}
         </TableRow>
       })}</TableBody>
       <TableFooter variant="plain"><TableRow>

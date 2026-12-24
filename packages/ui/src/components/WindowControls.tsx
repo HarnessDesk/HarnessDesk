@@ -39,12 +39,12 @@ export const WindowControls = ({ sidebarRow = false, history = true, menu = fals
   return (
     <span className={styles.group}>
       {!historyOnly && <Button
-        variant="ghost" size="icon-sm" className={`${styles.button} hd-no-drag`}
+        variant="ghost" size="icon-sm" className="hd-no-drag"
         onClick={() => store.toggleSidebar()}
         title={shown ? 'Hide the sidebar' : 'Show the sidebar'}
         aria-label={shown ? 'Hide sidebar' : 'Show sidebar'}
       >
-        <SidebarIcon size={14} />
+        <SidebarIcon />
       </Button>}
       {leaveSettings && <Button variant="ghost" size="sm" className="hd-no-drag"
         onClick={() => void store.leaveSettings()} title="Leave Settings">
@@ -52,24 +52,24 @@ export const WindowControls = ({ sidebarRow = false, history = true, menu = fals
       </Button>}
       {navigation && <span>
         <Button
-          variant="ghost" size="icon-sm" className={`${styles.button} hd-no-drag`}
+          variant="ghost" size="icon-sm" className="hd-no-drag"
           disabled={!snapshot.navCanBack}
           onClick={() => void store.navigateBack()}
           title="Back"
           aria-label="Back"
         >
-          <ArrowLeftIcon size={13} />
+          <ArrowLeftIcon />
         </Button>
       </span>}
       {navigation && <span>
         <Button
-          variant="ghost" size="icon-sm" className={`${styles.button} hd-no-drag`}
+          variant="ghost" size="icon-sm" className="hd-no-drag"
           disabled={!snapshot.navCanForward}
           onClick={() => void store.navigateForward()}
           title="Forward"
           aria-label="Forward"
         >
-          <ArrowRightIcon size={13} />
+          <ArrowRightIcon />
         </Button>
       </span>}
     </span>

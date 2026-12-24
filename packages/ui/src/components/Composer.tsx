@@ -1465,7 +1465,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             <Tooltip>
               <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
                 title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>
-                <AddToTurnIcon size={15} />
+                <AddToTurnIcon />
                 <span data-slot="composer-steer-label">Add to this turn</span>
               </Button>} />
               <TooltipContent>Add to this turn · ⌘↵</TooltipContent>

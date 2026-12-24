@@ -2682,9 +2682,15 @@ Every page choice under it opens an in-page menu unless the choice names its own
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
 Current choices, search and read actions in the first body block. A title
-uses the page role on the content edge, with the primary choice and verb
-on the right. Search and secondary choices follow at the page stack gap;
-long titles and menu choices wrap within the page.
+uses the page role on the content edge, with the primary choice and the
+page's act on the right. Search and secondary choices follow at the page
+stack gap; long titles and menu choices wrap within the page.
+
+The act is the page's one filled button and it stands last, on the content's
+right edge, so it is in the same place on every page: a page is read from
+its name to what can be done with it. A row under a title or beside a field
+is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
+the View beside it.
 
 ### `PageTitle`
 
@@ -3480,7 +3486,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1897 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1888 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3506,7 +3512,7 @@ before anyone edits the source.
 | `conversation-left-open` | 8 | 3 | 0 |
 | `draft` | 7 | 1 | 0 |
 | `conversation-details` | 8 | 3 | 0 |
-| `conversation-details-no-background` | 6 | 3 | 0 |
+| `conversation-details-no-background` | 7 | 3 | 0 |
 | `conversation-changes` | 9 | 3 | 0 |
 | `conversation-browser` | 10 | 3 | 0 |
 | `conversation-git` | 13 | 3 | 0 |
@@ -3520,7 +3526,7 @@ before anyone edits the source.
 | `team-reconnecting` | 15 | 1 | 0 |
 | `plugin-unavailable` | 9 | 3 | 0 |
 | `width-1100` | 9 | 3 | 0 |
-| `width-720` | 22 | 2 | 0 |
+| `width-720` | 23 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
 | `team-run-flow` | 11 | 7 | 0 |
@@ -3575,12 +3581,12 @@ before anyone edits the source.
 | `settings-account` | 3 | 0 | 0 |
 | `settings-project` | 3 | 0 | 0 |
 | `settings-skill` | 3 | 0 | 0 |
-| `left-work` | 9 | 1 | 0 |
-| `navigation` | 9 | 4 | 0 |
+| `left-work` | 10 | 1 | 0 |
+| `navigation` | 10 | 4 | 0 |
 | `left-start` | 8 | 3 | 0 |
 | `left-account` | 8 | 3 | 0 |
 | `left-inbox` | 8 | 3 | 0 |
-| `left-session-menu` | 9 | 1 | 0 |
+| `left-session-menu` | 10 | 1 | 0 |
 | `menu-model` | 8 | 3 | 0 |
 | `menu-permissions` | 8 | 3 | 0 |
 | `menu-icons` | 8 | 3 | 0 |
@@ -3591,4 +3597,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 739 | 162 | 11 |
+| **total** | 744 | 162 | 11 |

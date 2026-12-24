@@ -389,10 +389,11 @@ export const Search = ({
     data-slot="search"
     data-size={size}
     data-icon={icon}
+    {...(collapsed ? { 'data-collapsed': '' } : {})}
     {...(clear && value ? { 'data-clear': '' } : {})}
   >
     {icon === 'filter'
-      ? <FilterIcon size={size === 'compact' ? 12 : 14} />
+      ? <FilterIcon size={collapsed ? 16 : size === 'compact' ? 12 : 14} />
       : icon === 'search'
         ? <SearchIcon size={size === 'compact' ? 12 : 14} />
         : null}
@@ -424,13 +425,13 @@ export const Search = ({
     {clear && value ? (
       <Button
         type="button"
-        variant="ghost"
-        size="icon-sm"
+        variant="muted"
+        size="icon-xs"
         className={styles.searchClear}
         aria-label={clear.label}
         onClick={clear.onClick}
       >
-        <CrossIcon size={12} />
+        <CrossIcon />
       </Button>
     ) : null}
   </span>

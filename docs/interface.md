@@ -3410,8 +3410,8 @@ prompt the Lead was given. A goal any other trigger opened reads the same way
 **Teams**, in the left menu beside Agents, groups the desk's work into three
 columns: **Needs you**, **Working**, and **Ready to wrap**. Each heading carries
 its tone dot and count. Narrow panes stack the columns in that order.
-The bar holds Teams and More; **New Team**, **All projects** and **Search Teams**
-live in the first body row. Search and project scope apply to every column.
+The bar holds Teams and More; **All projects** and then **New Team** stand at the
+right of the page's title, and **Search Teams** under it. Search and project scope apply to every column.
 With no project folder open, New Team waits on one, and the empty page says
 so in its own words and offers **Choose folder…** in New Team's place; the
 Flows page, where **Start from a Flow** leads, offers the same button beside

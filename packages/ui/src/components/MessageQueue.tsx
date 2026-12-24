@@ -278,22 +278,22 @@ export const MessageQueue = () => {
               <span data-slot="sortable-actions" className="flex shrink-0 items-center gap-px">
                 {!message.fixed && <Button
                   type="button"
-                  variant="ghost" size="icon-sm"
+                  variant="muted" size="icon-xs"
                   aria-label="Edit queued message"
                   title={editing ? 'Save or cancel the current edit first' : 'Edit this waiting message in its row'}
                   disabled={Boolean(editing) || saving}
                   onClick={() => setEditing({ id: message.id, text: describeQueued(message.input).text, input: message.input, key, attemptId: ++nextEditAttempt.current })}
                 >
-                  <PencilIcon size={13} />
+                  <PencilIcon />
                 </Button>}
                 <Button
                   type="button"
-                  variant="ghost" size="icon-sm"
+                  variant="muted" size="icon-xs"
                   aria-label="Remove"
                   title="Drop this message"
                   onClick={() => void store.unqueue(message.id, key ?? undefined)}
                 >
-                  <CrossIcon size={13} />
+                  <CrossIcon />
                 </Button>
               </span>
             )}

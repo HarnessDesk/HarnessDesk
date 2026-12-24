@@ -10847,3 +10847,32 @@ looks the same wherever it stands, and the audit refuses the other two looks.
   line, and without it their divider would start in mid-air.
 - **Rejected:** a line over the buttons in every dialog. It divides a short
   question for nothing, and then says nothing when there really is more below.
+
+## A button's place says its height, and its box says its icon — 2026-12-23
+
+Every button in the app was drawn on one sheet and measured. The buttons
+themselves agreed. What did not was the row each stood in: the act at the top of
+a page was 32, 28 or 26 tall depending on the page and stood before the filter on
+some and after it on others; one tool row mixed 28 and 26; and about sixty icon
+buttons passed an icon size of their own, so the same square held 11, 12, 13, 14,
+15 or 16. The small × had twelve looks and the ⋯ fourteen.
+
+- **One height per place.** 32 at the top of a page, in a dialog and in a form;
+  28 in a tool row; 24 in a row, a card, a notice or a chip. The page action's
+  own 26px size is gone: it was made to match tabs that were themselves the odd
+  ones, and the tabs are 28 now.
+- **The same height is the same painted height.** A filled button has a clear
+  border, and its fill stopped inside it: black drew 30 beside an outline's 32.
+  The three filled kinds (`default`, `danger`, `secondary`) now paint to the edge
+  of the box. Hover plates keep the inset; they never stand beside an edge at rest.
+- **The box picks the glyph.** 16 in 32 and 28, 14 in 24, set in `Button`. A
+  screen passes an icon and no number. Rejected: a lint for wrong numbers, which
+  keeps the number in sixty places and argues about each. The sidebar is the one
+  exception: its rows draw 16 in 24, so the tools beside Projects do too, and
+  stand on the rows' own trailing line.
+- **The page's act is last, filled, and flush right.** The eye goes to one place
+  for it on every page. What is not the page's purpose (Refresh, a way back, Stop
+  run…) says `quiet` and stays an outline there. Rejected: filled for every
+  action in that slot, which made Refresh the loudest thing on the Dashboard.
+- **One × and one ⋯ for each kind of place.** A bar's are 28 and ink; a row's are
+  24 and grey, because a list of cards should not be a column of dark dots.

@@ -278,7 +278,7 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
     <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={readNote}
-      action={{ label: refreshing ? 'Refreshing…' : 'Refresh', disabled: refreshing, run: () => void refresh() }} />
+      action={{ label: refreshing ? 'Refreshing…' : 'Refresh', quiet: true, disabled: refreshing, run: () => void refresh() }} />
     <DashboardBar view={view} attention={lowCount} changeView={onView} />
     <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
     <NoticeStripOutlet host={active} area="main" placement="page" />

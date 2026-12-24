@@ -316,6 +316,14 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     // A Row owns its inset even when its container draws the visible card edge.
     while (surface && surface !== root && !chipRemove && !surface.matches('[data-slot="row"]') && !boxSurface(surface)) surface = surface.parentElement
     if (!surface || surface === root) continue
+    // The last control of an inner group is not the end of the line when its
+    // surface puts another one after it: a tab strip's + before the pane's ⋯.
+    const own = button.getBoundingClientRect()
+    if ([...surface.querySelectorAll('button')].some(other => {
+      if (row.contains(other) || hidden(other)) return false
+      const box = other.getBoundingClientRect()
+      return box.left >= own.right && box.top < own.bottom && box.bottom > own.top
+    })) continue
     const surfaceRect = surface.getBoundingClientRect()
     const surfaceStyle = getComputedStyle(surface)
     const rightInset = parseFloat(surfaceStyle.paddingRight) + parseFloat(surfaceStyle.borderRightWidth)
@@ -600,6 +608,18 @@ test('a composer chip aligns its removal target to its own inset', async ({ page
   await page.getByRole('button', { name: 'Remove attachment' }).evaluate(button => {
     button.style.transform = 'translateX(-4px)'
   })
+  expect((await read()).findings['trailing-glyph-off-column']).toHaveLength(1)
+})
+
+test('an inner group ends the line only when no control follows it', async ({ page }) => {
+  await page.setContent(`<main id="root"><section data-surface style="display:flex;align-items:center;width:260px;background:#eee">
+    <div style="display:flex;flex:1"><span style="flex:1">Page</span>
+      <button aria-label="New tab" style="display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;background:transparent"><svg width="16" height="16"></svg></button></div>
+    <button id="more" aria-label="More" style="display:grid;place-items:center;width:28px;height:28px;margin-right:-6px;padding:0;border:0;background:transparent"><svg width="16" height="16"></svg></button>
+  </section></main>`)
+  const read = () => measure(page, '#root', 'fixture', 'inner-group', 'Inner group')
+  expect((await read()).findings['trailing-glyph-off-column']).toEqual([])
+  await page.locator('#more').evaluate(button => button.remove())
   expect((await read()).findings['trailing-glyph-off-column']).toHaveLength(1)
 })
 

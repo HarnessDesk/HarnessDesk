@@ -103,7 +103,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
       })}
       </TabsList></Tabs>
       <span className="flex-1" />
-      <Popover label={<MoreIcon />} title="View: columns and sort" align="right" icons="none">
+      <Popover label={<MoreIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} title="View: columns and sort" align="right" icons="none">
         {close => <Menu close={close}>
           <MenuLabel>Sort</MenuLabel>
           <MenuItem label="Needs you first" current={sort === 'state'} onSelect={() => setSort('state')} />

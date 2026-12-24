@@ -303,7 +303,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
     placeAvatar: <LeadAvatar name={face} size="header" />, place: label, placeTitle: `${label} · ${presence.word}`,
     placeMenu: close => <LeadStatusPanel close={close} controls={controls} result={review} onChanges={openChanges} />,
     state: review && !state.error && !unavailable ? <Chip tone="warning" data-slot="lead-presence">Needs you</Chip> : !presence.quiet && <Text role="muted" data-slot="lead-presence">{presence.word}</Text>,
-    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
+    tools: <>{review && goalActive && stopAction}{(state.thread?.messages.length ?? 0) > 0 && <LeadRecap />}{railHosted && <PageRailToggle page="lead" />}<Button variant="ghost" size="icon-sm" title="Lead settings" aria-label="Lead settings" onClick={controls.openSettings}><SettingsIcon /></Button></>,
     compact: { lead: <WindowControls history={false} />, more: close => <>
       <WindowControls menu close={close} />
       {review && goalActive && <MenuItem icon={<StopIcon />} label="Stop goal" disabled={stopping || decisionPending !== null} onSelect={() => { close(); setConfirmStop(true) }} />}

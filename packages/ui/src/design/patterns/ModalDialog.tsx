@@ -14,7 +14,7 @@ import { dialogStackClass, DialogFormScope } from './DialogForm'
 import styles from './ModalDialog.module.css'
 
 /** The cross stands on the dialog inset, as `DialogContent` draws its own. */
-const CLOSE_EDGE = buttonEdge('icon-sm', 'end', 14)
+const CLOSE_EDGE = buttonEdge('icon-sm', 'end')
 
 export const DIALOG_WIDTH = {
   sm: 'w-[min(460px,100%)] max-w-none sm:max-w-none',
@@ -123,7 +123,7 @@ export const DialogHead = ({
         aria-label="Close"
         disabled={closeDisabled}
       >
-        <CrossIcon size={14} />
+        <CrossIcon />
       </Close>
     </div>
   )

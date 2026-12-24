@@ -992,7 +992,7 @@ const ToolPaneBoard = () => {
         </Case>
         <Case label="Seat browser — slim address bar">
           <ToolPane variant="integrated" className="h-56 w-full" data-catalog-case="seat-browser-slim">
-            <ToolPaneBar variant="address-slim"><Button variant="ghost" size="icon-sm" aria-label="Back"><ArrowLeftIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Forward"><ArrowRightIcon size={14} /></Button><Button variant="ghost" size="icon-sm" aria-label="Reload"><RetryIcon size={14} /></Button><Input variant="chrome" aria-label="Address" value="https://example.com" readOnly /></ToolPaneBar>
+            <ToolPaneBar variant="address-slim"><Button variant="ghost" size="icon-sm" aria-label="Back"><ArrowLeftIcon /></Button><Button variant="ghost" size="icon-sm" aria-label="Forward"><ArrowRightIcon /></Button><Button variant="ghost" size="icon-sm" aria-label="Reload"><RetryIcon /></Button><Input variant="chrome" aria-label="Address" value="https://example.com" readOnly /></ToolPaneBar>
             <ToolPaneBody bleed><ToolPaneMessage>Pages the runtime opens appear here.</ToolPaneMessage></ToolPaneBody>
           </ToolPane>
         </Case>
@@ -1142,10 +1142,10 @@ const SideBySideBoard = () => {
     <>
       <div className={styles.matrix}>
         <Case label="Team bar — Side by side · pressed">
-          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={barSideBySide} onClick={()=>setBarSideBySide(value=>!value)}><SideBySideIcon size={14} /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={barSideBySide} onClick={()=>setBarSideBySide(value=>!value)}><SideBySideIcon /></Button>
         </Case>
         <Case label="Team bar — Side by side · disabled with its reason">
-          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={false} disabled title="Seat an Agent to show conversations side by side"><SideBySideIcon size={14} /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label="Side by side" aria-pressed={false} disabled title="Seat an Agent to show conversations side by side"><SideBySideIcon /></Button>
         </Case>
         <Case className="col-span-full" label="room — Side by side · two members, grid without a composer">{grid(two, setTwo, 'catalog-side-by-side-two', plainStore, undefined, false)}</Case>
         <Case className="col-span-full" label="room — Side by side · two members, waiting for you">{grid(waiting, setWaiting, 'catalog-side-by-side-waiting', waitingStore)}</Case>
@@ -3154,7 +3154,7 @@ export const TopBarBoard = () => {
         {doors.map(({ value, label, Icon }) => <TopBarToolButton key={value} data-work-tool={value} aria-label={label} title={label} aria-pressed={tool === value} onClick={() => setTool(current => current === value ? null : value)}><Icon /></TopBarToolButton>)}
       </>}
       more={close => <MenuItem icon={<ExpandIcon />} label="Fill the window" onSelect={close} />} />
-    <Page width="reading"><PageOptions action={{ label: 'Decide this run', run: () => {} }} choices={[
+    <Page width="reading"><PageOptions action={{ label: 'Decide this run', quiet: true, run: () => {} }} choices={[
       { id: 'page', label: 'Team views', value: tab, mode: 'menu', showCount: true, items: tabs, change: setTab },
       { id: 'filter', label: 'Findings filter', value: filter, mode: 'menu', items: ['All', 'Open', 'Blocking'].map(label => ({ value: label.toLowerCase(), label })), change: setFilter },
     ]} /></Page>
@@ -3759,7 +3759,7 @@ export function LeftColumnWorkBoard() {
   const [focused, setFocused] = useState(false)
   return <LeftColumn head={<LeftColumnNavigation><LeftColumnRow label="New session" icon={<PlusIcon size={16} />} onClick={() => {}} /></LeftColumnNavigation>} body={<LeftColumnBody>
     <LeftColumnProjectsHead value={filter} onChange={setFilter} focused={focused} onFocusChange={setFocused}
-      onBrowseFolders={() => {}} options={<LeftColumnListOptions filtered={false}><Button variant="muted" size="icon-xs" aria-label="List options"><MoreIcon size={16} /></Button></LeftColumnListOptions>} />
+      onBrowseFolders={() => {}} options={<LeftColumnListOptions filtered={false}><Button variant="muted" size="icon-xs" aria-label="List options"><MoreIcon /></Button></LeftColumnListOptions>} />
     <LeftColumnGroup label="Conversations" heading={false}><LeftColumnList before={30} after={30} labels="Release plan|Rename">
       <LeftColumnRow label="Release plan" icon={<FolderIcon size={16} />} project current expanded
         action={{ kind: 'new', label: 'New session in Release plan', onClick: () => {} }} />
@@ -3844,9 +3844,9 @@ export const PageOptionsBoard = () => {
     {[736,320].map(width => <div key={width} style={{width,maxWidth:'100%'}}>
       <Page width="reading"><PageOptions choices={[{id:'scope',label:'Runtime scope',value:scope,items,change:setScope,mode:'menu'},
         {id:'layout',label:'Library layout',value:'list',items:[{value:'list',label:'List · 長いチェックアウトのレビュー'},{value:'matrix',label:'Matrix'}],change:()=>{}}]}
-        search={{label:'Search records',value:query,change:setQuery}} read="Read just now" action={{label:'Refresh',run:()=>{}}} />
+        search={{label:'Search records',value:query,change:setQuery}} read="Read just now" action={{label:'Refresh',quiet:true,run:()=>{}}} />
         <PageOptions choices={[{id:'pending',label:'Pending scope',value:'pending',items,change:()=>{}}]}
-          read="Reading current scope…" action={{label:'Refresh',disabled:true,run:()=>{}}} />
+          read="Reading current scope…" action={{label:'Refresh',quiet:true,disabled:true,run:()=>{}}} />
       </Page>
     </div>)}
   </div>

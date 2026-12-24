@@ -1027,7 +1027,7 @@ const EntryDetail = ({
                       {entry.kind === 'skill' && !copy.readOnly && (
                         <Button
                           variant="reveal"
-                          size="icon-sm"
+                          size="icon-xs"
                           aria-label={`Remove the copy at ${copy.path}`}
                           title="Remove this copy — previewed first, backed up before it goes"
                           onClick={() =>
@@ -1038,13 +1038,13 @@ const EntryDetail = ({
                             })
                           }
                         >
-                          <TrashIcon size={12} />
+                          <TrashIcon />
                         </Button>
                       )}
                       {entry.kind === 'mcp' && (
                         <Button
                           variant="reveal"
-                          size="icon-sm"
+                          size="icon-xs"
                           aria-label={`Remove ${entry.name} from ${copy.path}`}
                           title="Remove this declaration — previewed first, backed up before it goes"
                           onClick={() =>
@@ -1055,7 +1055,7 @@ const EntryDetail = ({
                             })
                           }
                         >
-                          <TrashIcon size={12} />
+                          <TrashIcon />
                         </Button>
                       )}
                     </Toolbar></>} desc={<><Text role="meta">

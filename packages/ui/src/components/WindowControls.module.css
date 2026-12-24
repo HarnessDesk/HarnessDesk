@@ -1,13 +1,5 @@
 .group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-
+  gap: var(--hd-space-1); /* desk: 2px → 4px, the gap between buttons in every bar */
 }

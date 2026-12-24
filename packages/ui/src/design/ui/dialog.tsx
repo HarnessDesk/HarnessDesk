@@ -16,7 +16,7 @@ import { useModalToastLift } from './modal-toast-lift'
  * button rules; this is the general surface. */
 
 /** The way out: a 28px target whose cross stands on the dialog inset. `DialogHead` draws the same one, in a line of its own. */
-const CLOSE_EDGE = buttonEdge('icon-sm', 'end', 14)
+const CLOSE_EDGE = buttonEdge('icon-sm', 'end')
 
 const Dialog = ({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) => (
   <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -161,7 +161,7 @@ const DialogContent = forwardRef<
             className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }), CLOSE_EDGE.className, 'absolute top-(--hd-inset-dialog) right-(--hd-inset-dialog) -mt-(--hd-space-0-5)')}
             style={CLOSE_EDGE.style}
           >
-            <CrossIcon size={14} />
+            <CrossIcon />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}

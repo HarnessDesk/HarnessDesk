@@ -247,14 +247,14 @@ const BoardColumn = ({
           title={addLabel}
           aria-label={addLabel}
           className={cn(
-            'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+            'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
             /* Only the header's actual last item earns the pull onto the
                column's own inset — with `actions` after it, the + is not
                that item, and pulling it too would crowd it into `actions`
                instead of the gap the two currently share. */
-            !actions && buttonEdge('icon-xs', 'end', 14).className,
+            !actions && buttonEdge('icon-xs', 'end').className,
           )}
-          style={!actions ? buttonEdge('icon-xs', 'end', 14).style : undefined}
+          style={!actions ? buttonEdge('icon-xs', 'end').style : undefined}
         >
           <PlusIcon />
         </button>
@@ -632,11 +632,11 @@ const BoardMenuButton = forwardRef<HTMLButtonElement, React.ComponentProps<'butt
            column's header or a card's foot — so it always earns the pull
            that lands its own ⋮ (14px, `[&_svg]:size-3.5`) on the column
            rather than the box's invisible 5px of clearance either side. */
-        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-radius-sm) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
-        buttonEdge('icon-xs', 'end', 14).className,
+        'inline-flex size-(--hd-icon-target) shrink-0 items-center justify-center rounded-(--hd-btn-radius) text-(--hd-muted-foreground) hover:bg-(--hd-hover) hover:text-(--hd-foreground) [&_svg]:size-3.5',
+        buttonEdge('icon-xs', 'end').className,
         className,
       )}
-      style={{ ...buttonEdge('icon-xs', 'end', 14).style, ...style }}
+      style={{ ...buttonEdge('icon-xs', 'end').style, ...style }}
       {...props}
     >
       <MoreIcon />

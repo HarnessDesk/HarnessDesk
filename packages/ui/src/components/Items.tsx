@@ -441,7 +441,7 @@ const UserMessageFooter = ({ text, at }: { text: string; at: number | undefined 
             window.dispatchEvent(new CustomEvent('harnessdesk:compose', { detail: { text, replace: true } }))
           }
         >
-          <PencilIcon size={13} />
+          <PencilIcon />
         </Button>}
       </span>
       {when && <Text as="span" role="meta" numeric>{when}</Text>}
