@@ -310,7 +310,9 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
   assert.equal(snapshot.items[0]!.project, undefined, 'a folder that is no repository names no project, in the list or in the conversation')
   assert.equal(snapshot.deskName, 'Desk')
-  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true })
+  assert.deepEqual(snapshot.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: runtime.info.capabilities.deleteHistory === 'trash', rename: true, archive: true, pin: true, chooseModel: true, chooseAgent: false, choosePermissions: true, attach: runtime.info.capabilities.imageInput, undo: false, decide: true, denyWithReason: true, queue: true, changes: true, searchContent: true,
+    // The door to a saved Flow is there and off: a new desk says so rather than leave the phone to guess.
+    startFlow: false })
   assert.deepEqual(snapshot.models.map(model => model.id), runtime.models.map(model => model.id))
   // The desk starts its default agent in the background; once it answers it is listed with its own models.
   const ready = await host.call('workspace/read', {})

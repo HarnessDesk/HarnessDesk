@@ -45,6 +45,7 @@ import {
 } from '../design'
 import { accountForUsage, accountKey, accountName, accountIdentity, agentKey, prefsForUsage, runtimeLabel, shownAccountLabel, shownDeskName, tintOf, type AccountPrefs } from '../lib/accounts'
 import { workspaceForActions } from '../lib/chats'
+import { linkedTitle } from '../lib/linked-devices'
 import { folderName, projectRootOf } from '../lib/projects'
 import { anyBroken } from '../lib/agents'
 import { FlowIcon } from './Icons'
@@ -625,7 +626,7 @@ export const AccountFooter = ({
           >
           {deskSignedIn ? <Submenu icon={<PersonFace pictureDataUrl={deskAccount.account?.pictureDataUrl} size={16} />} label={yourName} hint={hide || yourName === deskAccount.account?.email ? undefined : deskAccount.account?.email ?? undefined} icons="all">
             <MenuLabel>HarnessDesk account</MenuLabel>
-            <MenuItem icon={<UserIcon size={16} />} label="Linked phones" value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
+            <MenuItem icon={<UserIcon size={16} />} label={linkedTitle(deskAccount.phones)} value={String(deskAccount.phones.length)} onSelect={() => onOpenSettings('profile')} />
             <MenuItem icon={<SettingsIcon size={16} />} label="Account settings" onSelect={() => onOpenSettings('profile')} />
             <MenuSeparator />
             <MenuItem icon={<SignOutIcon size={16} />} label="Sign out…" danger onSelect={() => setDeskSignOut(true)} />

@@ -59,7 +59,7 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -92,6 +92,7 @@ import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
   brandForRuntime,
+  brandKeyField,
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
@@ -271,6 +272,10 @@ import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
+import { PhoneStarts } from './phone-starts.js'
+import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
+import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import { PhoneFlowDoor } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -1213,6 +1218,13 @@ export class Host {
    * tidy): disposal waits for them, so nothing writes into a home after the host has let it go. */
   readonly #leadMemoryWork = new Set<Promise<unknown>>()
   #phoneLink: import('./phone-link.js').PhoneLinkControl | null = null
+  /** What each paired device is, as the saved device list had it when the phone link last was not running; null until first read. */
+  #savedDeviceKinds: DeviceKinds | null = null
+  #savedDeviceKindsRead: Promise<void> | null = null
+  /** The kinds the window was last sent with the account's list, so a pairing or a removal sends the list again once. */
+  #sentDeviceKinds: string | null = null
+  /** Account statuses waiting to go to the window behind one that is still reading the saved device list: they keep their order. */
+  #accountQueue: Promise<void> | null = null
   #phoneWorkspace: PhoneWorkspace | null = null
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
@@ -1226,6 +1238,8 @@ export class Host {
   readonly #mcpStarts: McpStarts
   /** The assistants the person lets use this desk, and the ones asking (`assistants.json`). The client door admits against it. */
   readonly assistants: Assistants
+  /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
+  readonly #phoneStarts: PhoneStarts
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1649,7 +1663,7 @@ export class Host {
       state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
-        this.#push({ method: 'account/changed', params: { status } })
+        this.#sendAccount(status)
         if (this.#phoneLink) this.#push({ method: 'phone/changed', params: this.#phoneLink.state() })
       },
     })
@@ -1681,6 +1695,7 @@ export class Host {
       record: (event, name, may) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', ...(may ? { may } : {}) }),
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -8269,9 +8284,19 @@ export class Host {
       logger: this.#logger,
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,
+      accountForWindow: status => this.accountForWindow(status),
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
       assistants: this.assistants,
+      phoneStarts: {
+        view: () => this.#phoneStarts.view(),
+        // The switch moves what the phone's snapshot says it may do, and no desk event says so: the link builds it again.
+        set: async (revision, patch) => {
+          const view = await this.#phoneStarts.set(revision, patch)
+          this.#phoneLink?.refresh()
+          return view
+        },
+      },
       browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,
@@ -8488,7 +8513,7 @@ export class Host {
       features: this.#features,
       phone: {
         state: () => this.#phoneLink?.state() ?? phoneLinkOff,
-        pairing: () => this.#requirePhoneLink().pairing(),
+        pairing: kind => this.#requirePhoneLink().pairing(kind),
         allow: (id, tiers) => this.#requirePhoneLink().allow(id, tiers),
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
@@ -18353,6 +18378,78 @@ export class Host {
     await this.#goals.wrap(team, preview.stamp, choices).catch(short)
   }
 
+  /**
+   * What the desk recorded of a Team's latest Flow run, for the phone's reading of it: the Run, its board, every fact
+   * as written, and the commit its change is on now. That commit is read from git in the checkout of the latest
+   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. It is no
+   * commit at all until that Seat has committed something (its checkout still stands where it was cut), while tracked
+   * work there is uncommitted, and with several writing checkouts (a comparison).
+   *
+   * `brief` is for the snapshot, which asks this of several Teams at once and again whenever the desk moves: the git
+   * read and the evidence file are then taken from a read made in the last second or two. The page asks fresh.
+   */
+  async #phoneTeamRun(team: string, brief = false): Promise<PhoneTeamRunSource | null> {
+    // The Run first, from memory: a Team with none of the current format costs nothing more.
+    const execution = this.#flows.executionsFor(team).at(-1)
+    if (!execution || execution.document.format !== 'agents') return null
+    let board: ReturnType<Team['stateFor']>
+    try {
+      if (this.#goalStore.standing(team as import('@harnessdesk/protocol').GoalId) === undefined) return null
+      board = this.#team.stateFor(team)
+    } catch { return null }
+    const policy = execution.document.flow
+    const writing = new Set(policy.roles.flatMap(role => role.kind === 'agent' && role.grant !== 'read' ? [role.id] : []))
+    const round = execution.rounds.findLast(one => writing.has(one.role))
+    const writers = (round?.seats ?? []).flatMap(id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? [seat] : [] })
+    const checkouts = [...new Map(writers.map(seat => [seat.checkout.cwd, seat])).values()]
+    let subject: PhoneTeamRunSource['facts']['subject'] = { commit: null, branch: null, candidates: checkouts.length }
+    const writer = checkouts.length === 1 ? checkouts[0]! : null
+    if (writer) {
+      const revision = await this.#phoneBrief(`head:${writer.checkout.cwd}`, brief, () => revisionOf(writer.checkout.cwd).catch(() => null))
+      if (revision) {
+        // The checkout as its Seat found it holds nothing of the Run's yet: a check or a review of that commit is of
+        // the project as it was, not of a change. Tracked work not yet committed is on no commit either.
+        const untouched = writers.every(seat => seat.checkout.head === revision.head)
+        subject = { commit: untouched || (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+      }
+    }
+    const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
+    const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
+      const known = this.#runtimes.get(seat.session.runtime)
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
+      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
+      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+    }
+    const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
+    return {
+      facts: {
+        execution, cards: board.intents, records, subject,
+        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+      },
+      seats: members.map(seat => ({
+        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+      })),
+      writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+    }
+  }
+
+  /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */
+  readonly #phoneBriefs = new Map<string, { readonly at: number; readonly value: Promise<unknown> }>()
+
+  /**
+   * A read for the phone: fresh for a page, and for a snapshot the one made within the last two seconds when there is
+   * one. A fresh read replaces what was kept, so a snapshot built after a page read is never older than the page.
+   */
+  #phoneBrief<T>(key: string, brief: boolean, read: () => Promise<T>): Promise<T> {
+    const now = Date.now(), held = this.#phoneBriefs.get(key)
+    if (brief && held && now - held.at < 2_000) return held.value as Promise<T>
+    const value = read()
+    this.#phoneBriefs.set(key, { at: now, value })
+    if (this.#phoneBriefs.size > 256) for (const [one, entry] of this.#phoneBriefs) if (now - entry.at >= 2_000) this.#phoneBriefs.delete(one)
+    return value
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18379,6 +18476,27 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
+      // The phone's own door to a saved Flow: the catalogue's text, the window's own preview and start, the phone's stamp.
+      flowDoor: new PhoneFlowDoor({
+        starts: this.#phoneStarts,
+        now: () => Date.now(),
+        deskName: () => this.#phoneLink?.state().deskName ?? '',
+        catalog: root => this.#flows.catalog(root),
+        source: (root, id) => this.#flows.catalogSource(root, id),
+        // Attended work with the Flow's own seats: a phone sends no seat choice, and no ceiling a seat cannot hold is waived.
+        preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+        start: (request, startedBy) => startGoal(this.#context, { ...request, attended: true }, startedBy),
+        runOfRequest: (device, key) => this.#flows.startedFromPhone(device, key),
+        // Asked again right before a start begins: a phone removed, or no longer allowed to run things, starts nothing.
+        paired: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
+        brand: runtime => {
+          const known = this.#runtimes.get(runtime)
+          return known ? brandForRuntime(this.#infoOf(known)) : null
+        },
+      }),
+      teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
+      // The person's own stop, as the window's is: the Run records who stopped it and why.
+      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
@@ -18595,16 +18713,61 @@ export class Host {
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
 
+  /** What each paired device is, when it is known without waiting: from the phone link while it runs, else from the saved list once read. */
+  #deviceKinds(): DeviceKinds | null {
+    return this.#phoneLink ? deviceKindsOf(this.#phoneLink.state().devices) : this.#savedDeviceKinds
+  }
+
+  /**
+   * The account's status as the window is sent it. The account's list of what it links here names phones and browsers
+   * alike and says of none which it is; this computer's own device list does, so each linked device is given its kind
+   * here. While the phone link is off the kinds come from the saved list, read once.
+   */
+  async accountForWindow(status: HarnessDeskAccountStatus): Promise<HarnessDeskAccountStatus> {
+    if (status.phones.length === 0) return status
+    if (!this.#phoneLink && !this.#savedDeviceKinds) {
+      await (this.#savedDeviceKindsRead ??= savedDeviceKinds(this.#state.directory).then(kinds => { this.#savedDeviceKinds ??= kinds }))
+    }
+    const kinds = this.#deviceKinds() ?? new Map()
+    this.#sentDeviceKinds = JSON.stringify([...kinds])
+    return withDeviceKinds(status, kinds)
+  }
+
+  /** Sends the account's status to the window, in the order the account said them. */
+  #sendAccount(status: HarnessDeskAccountStatus): void {
+    const kinds = this.#deviceKinds()
+    if (!this.#accountQueue && (kinds || status.phones.length === 0)) {
+      if (kinds && status.phones.length > 0) this.#sentDeviceKinds = JSON.stringify([...kinds])
+      this.#push({ method: 'account/changed', params: { status: withDeviceKinds(status, kinds ?? new Map()) } })
+      return
+    }
+    // The saved device list is still being read, the one time it is: this status, and any said meanwhile, wait for it.
+    const queued: Promise<void> = (this.#accountQueue ?? Promise.resolve())
+      .then(async () => { const seen = await this.accountForWindow(status); if (!this.#disposed) this.#push({ method: 'account/changed', params: { status: seen } }) })
+      .catch(() => {})
+      .then(() => { if (this.#accountQueue === queued) this.#accountQueue = null })
+    this.#accountQueue = queued
+  }
+
+  /** A device paired or removed changes what the account's list should call its entries: the window is sent it again. */
+  #deviceKindsMoved(): void {
+    const kinds = this.#deviceKinds()
+    if (!kinds || this.#sentDeviceKinds === null || JSON.stringify([...kinds]) === this.#sentDeviceKinds) return
+    void this.#harnessDeskAccount.status().then(status => { if (!this.#disposed && status.phones.length > 0) this.#sendAccount(status) }, () => {})
+  }
+
   attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): () => void {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
-    const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
+    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
     return () => {
       unsubscribe()
       detachScreen?.()
       if (this.#phoneLink !== control) return
+      // What the link held is what the saved list holds: kept, so the account's list reads the same with Mobile off.
+      try { this.#savedDeviceKinds = deviceKindsOf(control.state().devices) } catch { /* the link is gone; the saved list is read when next needed */ }
       this.#phoneLink = null
       this.#phoneUnsubscribe = null
       this.#push({ method: 'phone/changed', params: phoneLinkOff })

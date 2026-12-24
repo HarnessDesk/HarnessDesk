@@ -116,6 +116,21 @@
       "title": "Settings \u203a Phone \u2014 this computer's apps, unsupported"
     },
     {
+      "selector": "[data-frame-id=\"settings-phone-starts-off\"] > div",
+      "id": "settings-phone-starts-off",
+      "title": "Settings \u203a Phone \u2014 start work from a phone, off"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-starts-on\"] > div",
+      "id": "settings-phone-starts-on",
+      "title": "Settings \u203a Phone \u2014 start work from a phone, on"
+    },
+    {
+      "selector": "[data-frame-id=\"settings-phone-browser\"] > div",
+      "id": "settings-phone-browser",
+      "title": "Settings \u203a Phone \u2014 a browser link, and a paired browser"
+    },
+    {
       "selector": "[data-frame-id=\"settings-archive\"] > div",
       "id": "settings-archive",
       "title": "Settings \u203a Archive"

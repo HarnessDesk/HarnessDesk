@@ -1015,10 +1015,22 @@ class PreviewStore {
     return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
   }
 
+  /** Whether a paired phone may start a saved Flow, as the fixture desk holds it: off, as a new desk is. */
+  phoneStarts: import('@harnessdesk/protocol').PhoneStartsView = { version: 1, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+
   /** The desk's answer to a phone-link or screen method, from what a frame put there; undefined for any other method. */
   answerPhone(method: string, params?: unknown): unknown {
     if (method === 'phone/state') return this.phone.state
-    if (method === 'phone/pairing') return { id: `preview-${++this.#pairingSerial}`, url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'phone/starts/get') return this.phoneStarts
+    if (method === 'phone/starts/set') {
+      const { mayStart } = params as { mayStart?: boolean }
+      this.phoneStarts = { ...this.phoneStarts, revision: this.phoneStarts.revision + 1, ...(mayStart === undefined ? {} : { mayStart }) }
+      return this.phoneStarts
+    }
+    if (method === 'phone/pairing') {
+      const browser = (params as { kind?: string } | undefined)?.kind === 'browser'
+      return { id: `preview-${++this.#pairingSerial}`, ...(browser ? { kind: 'browser' as const } : {}), url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: browser }
+    }
     if (method === 'screen/state') return this.screenState
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }

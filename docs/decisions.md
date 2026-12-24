@@ -10949,3 +10949,97 @@ the gate every tool passes had no limit to hold it to.
   settings never. An entry's one-line description is left out too: it comes from
   whichever copy the library read first, which can be one in the home folder.
 - **The terminal lists plugins and uses none.** It has no page to be allowed on.
+
+## A phone starts a saved Flow through a door of its own — 2026-12-23
+
+A paired phone could ask this computer for a plan and nothing more. Work that
+needed a Flow waited for the person to be back at the desk. The MCP door
+already starts a saved Flow carefully, and it was the model: off until the
+person turns it on, a count with a refund, attended work, a new Team, and only
+the text a catalogue holds.
+
+The phone gets the same care through its own door (`docs/phone-team.md`), not
+by passing through that one.
+
+- **Its own switch, count and stamp.** Who started a Run is a fact people act
+  on. A phone start recorded as an MCP start would be a false one, and one
+  counter for two doors would let either use up the other's day. The Run says
+  `via: 'phone'`, with the device the link proved.
+- **The phone names a Flow and sends a goal.** It sends no Flow text, seats or
+  commands, and the validators refuse the fields. The host reads the saved
+  text, previews it as the window does, and keeps the token under the device
+  and the request's key.
+- **One request, one Run, decided at admission.** The relay keeps no buffer, so
+  a phone that hears nothing must be able to send again safely. The key is
+  written as starting, and the day's count taken, in one step before anything
+  starts; a Run carries the request it was started by, so a desk that stopped
+  between the two can still say which it was. A refusal before admission leaves
+  the key free, so a Flow edited since the preview is looked at again under the
+  same draft.
+- **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
+  shares the project's checkout unless a role says `isolate`, and a check with
+  no writer before it, or with a `cwd`, runs there. The person may have that
+  checkout open with work of their own, and they are not there to see it
+  change. The door offers only a Flow whose writers work apart, that begins
+  with one, and whose checks name no folder; the preview refuses any seat the
+  engine would still open there.
+- **A result is read from records, and the page says which commit.** A phone
+  shows less than a desk, so what it shows must not need checking against a
+  transcript. A check counts by its recorded exit status and a review by its
+  recorded verdict, each only for the commit the change is on now. An approval
+  is the plain word, never whatever word a Flow routes on; and a Run that
+  stopped with a round unanswered is not ready, however much was recorded
+  before it stopped. Where the derivation cannot tell, it says not ready and
+  leaves the question to the desk.
+- **Rejected:** forcing every seat of a phone start into its own checkout,
+  whatever the Flow says. A reviewer must read the writer's commit, which the
+  engine arranges from the Flow's own roles; a second rule beside it would be a
+  second place to get that wrong.
+- **Rejected:** letting the same key retry after a failed start. The answer a
+  key got would then depend on when it was asked.
+- **Rejected:** a `readOnly` refusal code. The link refuses a phone without the
+  tier before the host sees the call, so the host has nothing to answer.
+- **Not yet:** merging from a phone. The merge stays at the desk.
+
+## A paired device has a kind, and the button decides it — 2026-12-23
+
+Everything that paired was a phone: one table of calls, and the person's
+default grants. A web page that follows a Team's work has to pair too, and it
+must not get a phone's reach. Its page is served by the account's site, so its
+promise is weaker than an app's.
+
+A device now has a kind (`docs/device-kinds.md`). The first two are a phone and
+a browser that only reads.
+
+- **The button decides, not the device.** The kind is kept beside the code's
+  one-time secret and written on the device when it pairs. A device may say
+  what it is, and that can only get it refused: the claim is compared after the
+  secret matches and before the code is spent, so a wrong device costs the
+  right one nothing. A kind taken from the device's own word would be a grant
+  the device gives itself.
+- **A grant is not enough.** A browser holds `read`, and many of a phone's
+  calls are reads: a conversation, the Lead's thread, the dashboard. So each
+  kind has a table of its own, chosen per call, and a ceiling no caller and no
+  restored file passes.
+- **A browser is sent what is named.** Its view of the work is built field by
+  field, never by taking the phone's snapshot and leaving things out. A field
+  added to the snapshot later reaches no browser by being forgotten.
+- **Phones stay in the list an older build reads.** A build from before kinds
+  takes every entry of `devices` for a phone. Other devices are in a second
+  list, which such a build never reads and drops when it rewrites the file. A
+  downgrade forgets browsers. It can never promote one.
+- **A browser lives by its account link.** It has no way in but the relay, and
+  the desk holds it to that: on this network a browser's link pairs nothing
+  and a paired browser does not sign in. So the desk drops it when the account
+  ends its link or this computer signs out, however the desk comes to hear of
+  either. A phone keeps its pairing on this network, as before.
+- **Pairing again cannot change a kind.** A device already paired as one kind
+  that shows a code of another is refused before the code is spent. Otherwise
+  a phone handed a browser's link would lose its grants at one press of Allow,
+  and a browser's key on a phone's code would become a phone.
+- **Rejected:** one live code per kind. Two codes on screen at once is a
+  second thing to explain, and the page already says "replaced".
+- **Rejected:** recording a wrong claim for the person. It is a page or an app
+  opened on the wrong link, the code names its kind, and the code still works.
+- **Rejected:** telling a device of an unknown kind it is not paired. It would
+  delete a key that is still good on the build that made it.

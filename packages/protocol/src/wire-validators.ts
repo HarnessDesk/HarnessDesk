@@ -1,7 +1,7 @@
 import { readFlowHostRole } from './flow-steps.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
-import { validPhonePhotos } from './phone.js'
+import { PHONE_DAILY_STARTS_MAX, PHONE_FLOW_GOAL_CHARS, PHONE_START_KEY, validPhonePhotos } from './phone.js'
 import { PHONE_CARD_BUTTON, PHONE_CARD_MEDIA_PIECE_BYTES, PHONE_CARD_NAME } from './phone-cards.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
@@ -187,6 +187,26 @@ const phoneSearchLimit: Validator<number> = (value, path = '') => {
   if (!Number.isInteger(limit) || limit < 1) throw new ValidationError(path, 'expected a positive integer')
   // The desk caps what a phone may ask for; asking for more is not an error.
   return Math.min(limit, 50)
+}
+
+/** A start's key, as the phone made it: a UUID fits. */
+const phoneStartKey: Validator<string> = (value, path = '') => {
+  const key = isString(value, path)
+  if (!PHONE_START_KEY.test(key)) throw new ValidationError(path, 'expected a key of 8 to 64 letters, digits, dots, colons, dashes or underscores')
+  return key
+}
+
+/** A Flow start's goal: what the Run carries as its sentence, held to the window's own bound. */
+const phoneFlowGoal: Validator<string> = (value, path = '') => {
+  const goal = isString(value, path).trim()
+  if (!goal || goal.length > PHONE_FLOW_GOAL_CHARS) throw new ValidationError(path, `expected non-empty text up to ${PHONE_FLOW_GOAL_CHARS} characters`)
+  return goal
+}
+
+const phoneDailyStarts: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 1 || number > PHONE_DAILY_STARTS_MAX) throw new ValidationError(path, `expected a whole number from 1 to ${PHONE_DAILY_STARTS_MAX}`)
+  return number
 }
 
 /** Phone controls accept only choices that the surface actually exposes. */
@@ -1515,7 +1535,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/setReachable': shape({ reachable: isBoolean }),
 
   'phone/state': parseLeadEmpty,
-  'phone/pairing': parseLeadEmpty,
+  'phone/starts/get': parseLeadEmpty,
+  'phone/starts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(phoneDailyStarts) }),
+  'phone/pairing': shape({ kind: optional(literalUnion('phone', 'browser')) }),
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
@@ -1540,7 +1562,15 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/cards/mute': phoneShape({ plugin: phoneText(128), muted: isBoolean, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),
+  'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: phoneText(128), key: optional(phoneStartKey),
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/flows': phoneShape({ project: phoneText(120) }),
+  'workspace/team/preview': phoneShape({ project: phoneText(120), flow: phoneText(128), revision: phoneText(64), goal: phoneFlowGoal, key: phoneStartKey,
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
+  'workspace/team/changes': phoneShape({ id: phoneText(128) }),
+  'workspace/team/stop': phoneShape({ id: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),

@@ -152,12 +152,23 @@ export interface HostContext {
   readonly state: StateStore
   readonly logger: Logger
   readonly harnessDeskAccount: HarnessDeskAccount
+  /**
+   * The account's status as the window is sent it: each device the account links here with what this computer's own
+   * device list holds it as, a phone or a browser. The account's list does not say, and a device this computer has no
+   * record of gets no kind.
+   */
+  accountForWindow(status: import('@harnessdesk/protocol').HarnessDeskAccountStatus): Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
   readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown'>
   /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
+  /** Whether a paired phone may start a saved Flow, and today's count. The window sets it; the phone's door admits against it. */
+  readonly phoneStarts: {
+    view(): Promise<import('@harnessdesk/protocol').PhoneStartsView>
+    set(revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number }): Promise<import('@harnessdesk/protocol').PhoneStartsView>
+  }
   /** Settings › Browser › Sites: the local default and the standing rules. */
   readonly browserSites: Pick<BrowserAccessGate, 'view' | 'change'>
   readonly loadouts: {
@@ -226,11 +237,11 @@ export interface HostContext {
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'notes'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'notes' | 'refresh'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>

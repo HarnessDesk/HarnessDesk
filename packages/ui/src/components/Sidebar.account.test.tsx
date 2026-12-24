@@ -668,7 +668,7 @@ it('keeps the matching code and browser retry above the seat while sign-in is pe
 
 it('uses the HarnessDesk identity and confirms its own sign-out separately', async () => {
   const { signOutOfHarnessDesk, signOutAgent, onOpenSettings } = mount({ harnessDeskAccount: {
-    status: 'signedIn', desk: { name: 'Demo desk', reachable: true }, phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', lastSeenAt: null }],
+    status: 'signedIn', desk: { name: 'Demo desk', reachable: true }, phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: null }],
     account: { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: 'https://example.com/picture.png', pictureDataUrl: 'data:image/png;base64,AAAA' },
   } })
   expect(row().textContent).toContain('Jane Doe')
@@ -685,6 +685,20 @@ it('uses the HarnessDesk identity and confirms its own sign-out separately', asy
   expect(signOutOfHarnessDesk).toHaveBeenCalledOnce()
   expect(signOutAgent).not.toHaveBeenCalled()
   expect(onOpenSettings).not.toHaveBeenCalled()
+})
+
+it('counts what the account links as devices once a browser is among them, and never calls it a phone', () => {
+  mount({ harnessDeskAccount: {
+    status: 'signedIn', desk: { name: 'Demo desk', reachable: true },
+    phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: null }, { deviceId: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane Doe’s browser', kind: 'browser', lastSeenAt: null }],
+    account: { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null },
+  } })
+  click(row())
+  click(document.querySelector('[role="menu"] [role="menuitem"]')!)
+  const item = [...document.querySelectorAll('[role="menuitem"]')].find(one => one.textContent?.includes('Linked'))!
+  expect(item.textContent).toContain('Linked devices')
+  expect(item.textContent).toContain('2')
+  expect(document.body.textContent).not.toContain('Linked phones')
 })
 
 it('names an account with no name by its address once in the account menu', () => {

@@ -14,7 +14,7 @@ afterEach(() => { act(() => root.unmount()); container.remove() })
 const account: HarnessDeskAccountStatus = {
   status: 'signedIn', account: { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null },
   desk: { name: 'Jane’s MacBook Pro', reachable: true },
-  phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', lastSeenAt: null }],
+  phones: [{ deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: null }],
 }
 const mount = (status = account, sidebarCollapsed = false, phoneLink = false, relay: PhoneRelayState = 'off', mobile = false) => {
   const openDestination = vi.fn()
@@ -62,6 +62,48 @@ it('updates phone reachability through the host', async () => {
   await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
   expect(setHarnessDeskReachable).toHaveBeenCalledWith(false)
 })
+it('calls the list Linked phones while it holds only phones, as it always has, and each row is a phone', () => {
+  mount(account, false, true, 'off', true)
+  expect(document.body.textContent).toContain('Linked phones')
+  expect(document.body.textContent).not.toContain('Linked devices')
+  const rows = [...document.querySelectorAll('[data-slot="row"]')].filter(row => row.textContent?.includes('iPhone'))
+  expect(rows).toHaveLength(1)
+  // No word for its kind beside its name: in a list of phones every row is one.
+  expect(rows[0]!.textContent!.replace('iPhone', '')).not.toMatch(/Phone|Browser|Device/)
+  // Empty, it says what it always said.
+  act(() => root.unmount()); root = createRoot(container)
+  mount({ ...account, phones: [] }, false, true, 'off', true)
+  expect(document.body.textContent).toContain('Linked phones')
+  expect(document.body.textContent).toContain('No phones linked yet.')
+})
+
+it('calls the list Linked devices once it holds a browser, says what each row is, and never calls an unknown device a phone', async () => {
+  const mixed: HarnessDeskAccountStatus = { ...account, phones: [
+    { deviceId: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'iPhone', kind: 'phone', lastSeenAt: null },
+    { deviceId: 'BBBBBBBBBBBBBBBBBBBBBB', name: 'Jane Doe’s browser', kind: 'browser', lastSeenAt: null },
+    // The account links it, and this computer has no record of it: no kind.
+    { deviceId: 'CCCCCCCCCCCCCCCCCCCCCC', name: 'Something linked', lastSeenAt: null },
+  ] }
+  const { unlinkHarnessDeskPhone } = mount(mixed, false, true, 'off', true)
+  expect(document.body.textContent).toContain('Linked devices')
+  expect(document.body.textContent).not.toContain('Linked phones')
+  const row = (name: string) => [...document.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.includes(name))!
+  expect(row('iPhone').textContent!.replace('iPhone', '')).toContain('Phone')
+  expect(row('Jane Doe’s browser').textContent).toContain('Browser')
+  expect(row('Jane Doe’s browser').textContent).not.toContain('Phone')
+  expect(row('Something linked').textContent).toContain('Device')
+  expect(row('Something linked').textContent).not.toMatch(/Phone|Browser/)
+  // Unlink is the same act for each, and the dialog names what loses access.
+  for (const [name, words] of [['Jane Doe’s browser', 'This browser will lose access to this desk.'], ['Something linked', 'This device will lose access to this desk.'], ['iPhone', 'This phone will lose access to this desk.']] as const) {
+    act(() => [...row(name).querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Unlink')!.click())
+    const dialog = document.querySelector('[role="alertdialog"]')!
+    expect(dialog.textContent).toContain(`Unlink ${name}?`)
+    expect(dialog.textContent).toContain(words)
+    await act(async () => [...dialog.querySelectorAll('button')].find(one => one.textContent === 'Keep linked')!.click())
+  }
+  expect(unlinkHarnessDeskPhone).not.toHaveBeenCalled()
+})
+
 it('confirms a phone unlink before removing its access', async () => {
   const { unlinkHarnessDeskPhone } = mount(account, false, true, 'off', true)
   act(() => button('Unlink').click())
