@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { withToolCallSignal } from '@harnessdesk/cordis-host'
 import {
   actionLabel, consentModeAllowed, PHONE_CARD_ASK_MS,
-  type CommandContribution, type ExtensionEvent, type ConsentMode, type ConsentRecordEntry, type HostParams, type HostResult,
+  consentDetails, SCREEN_ARGUMENT_CHARS,
+  type CommandAsk, type CommandContribution, type ExtensionEvent, type ConsentMode, type ConsentRecordEntry, type HostParams, type HostResult,
   type PhoneCardAsk, type PluginAction, type ScopeQuery,
 } from '@harnessdesk/protocol'
 
@@ -15,6 +16,8 @@ export interface CommandTarget {
 
 export interface CommandPress {
   readonly surface: 'desk' | 'phone'
+  /** A plugin's own screen asked: the person is asked whatever the command declares, and the record keeps the argument. */
+  readonly screen?: true
   readonly key: string
   readonly argument: string
   readonly scope: ScopeQuery
@@ -32,6 +35,8 @@ interface Ports {
   readonly handleCurrent?: (scope: ScopeQuery) => () => boolean
   readonly onClosed?: (ask: string) => void
   readonly targetFor: (name: string, scope: ScopeQuery, owner?: string) => CommandTarget | undefined
+  /** Refuses a command its plugin's screen was not granted (`permissions.appCommands`), with the reason. Without it, no screen runs one. */
+  readonly assertScreen?: (target: CommandTarget) => void
   readonly run: (command: CommandContribution, argument: string, scope: ScopeQuery) => Promise<boolean>
   readonly projectOf: (scope: ScopeQuery) => Promise<string | null>
   readonly modeFor: (project: string, plugin: string, action: PluginAction) => Promise<ConsentMode | undefined>
@@ -41,9 +46,9 @@ interface Ports {
 
 interface Held {
   readonly press: CommandPress
-  readonly view: PhoneCardAsk
+  readonly view: CommandAsk
   readonly target: CommandContribution
-  readonly action: string
+  readonly action: string | null
   readonly project: string | null
   readonly signature: string
   readonly release: () => void
@@ -51,7 +56,7 @@ interface Held {
 
 type PressResult =
   | { readonly status: 'ran' | 'missing' }
-  | { readonly status: 'ask'; readonly ask: PhoneCardAsk }
+  | { readonly status: 'ask'; readonly ask: CommandAsk }
   | { readonly status: 'declined'; readonly refusal: string }
 
 const signature = ({ command, plugin, name, action }: CommandTarget): string =>
@@ -67,6 +72,7 @@ export class CommandConsent {
   constructor(private readonly ports: Ports) { this.#now = ports.now ?? Date.now }
 
   async run(params: HostParams<'command/run'>): Promise<HostResult<'command/run'>> {
+    if (params.screen === true) return this.#runForScreen(params)
     const { name, argument, owner, runtime, sessionId } = params
     const scope: ScopeQuery = { ...(runtime ? { runtime } : {}), ...(sessionId ? { sessionId } : {}) }
     const result = await this.press({
@@ -81,6 +87,41 @@ export class CommandConsent {
     return { handled: result.status === 'ran' }
   }
 
+  /**
+   * A command a plugin's own screen asked to run (`app.run`). The page is the
+   * plugin's code, and its press is only the page's word, so the desk's
+   * question is what decides: the command must be the plugin's own and one
+   * the person granted its screen, and it runs on a yes to this call and
+   * never on a standing one. It belongs to no conversation.
+   */
+  async #runForScreen({ name, argument, owner }: HostParams<'command/run'>): Promise<HostResult<'command/run'>> {
+    if (owner === undefined) throw new Error('A screen runs only its own plugin’s commands.')
+    if (argument.length > SCREEN_ARGUMENT_CHARS) throw new Error(`A screen runs a command with at most ${SCREEN_ARGUMENT_CHARS} characters, so the person can read them all.`)
+    const granted = (target: CommandTarget): CommandTarget => {
+      if (!this.ports.assertScreen) throw new Error('No screen may run a command here.')
+      this.ports.assertScreen(target)
+      return target
+    }
+    const found = this.ports.targetFor(name, {}, owner)
+    if (!found) return { handled: false }
+    granted(found)
+    const result = await this.press({
+      surface: 'desk',
+      screen: true,
+      // One question at a time for each screen: asking again takes back the last.
+      key: JSON.stringify(['screen', owner]),
+      argument,
+      scope: {},
+      target: () => {
+        const target = this.ports.targetFor(name, {}, owner)
+        try { return target && granted(target) } catch { return undefined }
+      },
+    })
+    if (result.status === 'ask') return { handled: true, ask: result.ask }
+    if (result.status === 'declined') return { handled: true, refusal: result.refusal }
+    return { handled: false }
+  }
+
   async answer(params: HostParams<'command/answer'>): Promise<HostResult<'command/answer'>> {
     return { handled: await this.answerFrom('desk', params.ask, params.yes) !== 'missing' }
   }
@@ -88,7 +129,7 @@ export class CommandConsent {
   async press(press: CommandPress): Promise<PressResult> {
     const target = press.target()
     if (!target) return { status: 'missing' }
-    if (target.command.action === undefined) return this.#run(press, target)
+    if (target.command.action === undefined && !press.screen) return this.#run(press, target)
     const conversation = this.ports.signalFor?.(press.scope)
     const current = this.ports.handleCurrent?.(press.scope)
     const signal = press.signal && conversation ? AbortSignal.any([press.signal, conversation]) : press.signal ?? conversation
@@ -98,22 +139,25 @@ export class CommandConsent {
 
     const project = await this.ports.projectOf(press.scope)
     const action = target.action
-    const mode = await this.#mode(project, target)
+    const decided = await this.#mode(project, target)
+    // A yes given once and for all was given to an agent's or a person's own press, never to a page's word.
+    const mode = press.screen && decided === 'act' ? 'ask' : decided
     const identity = signature(target)
     if (!this.#matches(press, identity)) return { status: 'missing' }
     const sentence = action ? actionLabel(action.sentence) : `Run /${target.command.name}`
-    const view: PhoneCardAsk = {
+    const view: CommandAsk = {
       ask: randomUUID(),
       sentence: press.display?.(sentence) ?? sentence,
       plugin: target.plugin,
       name: press.display?.(target.name) ?? target.name,
       undoable: action?.undoable === true,
       expiresAt: this.#now() + PHONE_CARD_ASK_MS,
+      ...(target.command.action === undefined ? { unnamed: true as const } : {}),
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     const closed = (): void => { void this.#withdraw(held, 'the call or its conversation ended').catch(() => {}) }
     const held: Held = {
-      press, view, target: target.command, action: target.command.action, project, signature: identity,
+      press, view, target: target.command, action: target.command.action ?? null, project, signature: identity,
       release: () => {
         clearTimeout(timer)
         signal?.removeEventListener('abort', closed)
@@ -242,7 +286,7 @@ export class CommandConsent {
       plugin: held.view.plugin,
       action: held.action,
       sentence: held.view.sentence,
-      details: [],
+      details: held.press.screen ? consentDetails({ command: `/${held.target.name}`, ...(held.press.argument ? { argument: held.press.argument } : {}) }, ['command', 'argument']) : [],
       mode, answer, by,
       deadlineAt: held.view.expiresAt,
       ...(reason ? { reason } : {}),

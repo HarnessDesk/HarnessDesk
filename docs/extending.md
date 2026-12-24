@@ -113,6 +113,7 @@ permissions: {
   forge: false,
   secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }],
   app: false,        // a screen of its own; see below
+  appCommands: [],   // the commands that screen may ask you to run
   storage: false,    // data of its own, outside the project
 }
 ```
@@ -1583,7 +1584,10 @@ Declare the page and ask for the grant in `harnessdesk.plugin.json`:
 const app = await HarnessDesk.connect()            // also tells the desk the page is ready
 const cut = await app.call('render', { file: 'launch.json' })
 app.on('progress', ({ percent }) => bar.value = percent)
-app.onDesk(({ online }) => offline.hidden = online)
+app.onDesk(({ online, scheme }) => {               // 'light' or 'dark'
+  offline.hidden = online
+  logo.src = logos[scheme]
+})
 ```
 
 `connect()` works once per page load. Until the page connects, the desk shows
@@ -1645,9 +1649,63 @@ The bridge adds no authority. A handler acts with the plugin's own grants,
 checked at the point of use, so a page can make its plugin do only what the
 plugin could already do.
 
+**A page shows an artifact by its reference.** What the plugin kept with
+[`ctx.artifacts`](#jobs-and-artifacts) has an address on the page's own origin,
+so a picture or a video does not have to travel through `call` in pieces:
+
+```js
+const { reference } = await app.call('render', { file: 'launch.json' })   // what ctx.artifacts.put answered
+video.src = app.artifact(reference)
+```
+
+A video can be played and sought, because the desk answers a request for part
+of a file. A page is served its own plugin's artifacts and no other's, only
+while the manifest names `"artifacts"` in `proposedApi` beside `"app"`, and
+each piece is checked as it is read. An artifact is shown as data: pictures,
+video and sound as themselves, JSON as JSON, any other text as plain text and
+the rest as bytes. A page or a script a plugin kept as an artifact does not run
+from there.
+
+**A page asks the person to run a command.** A step that needs a person's yes,
+such as publishing, is one of the plugin's own
+[slash commands](#slash-commands), and the manifest names those its page may
+ask for:
+
+```json
+"permissions": { "app": true, "appCommands": ["publish"] }
+```
+
+```js
+publish.onclick = async () => {
+  try {
+    if (await app.run('publish', 'launch cut')) status.textContent = 'Published'
+  } catch (error) { status.textContent = error.message }
+}
+```
+
+- The desk asks, over the page, in its own words: the sentence of the
+  `action` the command declares, whether it can be undone, and the command
+  with its whole argument, which is text of at most 1,000 characters. A
+  command that declares no action is asked about as **Run /name**, with a line
+  saying that the plugin does not say whether it can be undone.
+- `run` resolves to `true` when the command ran and `false` when it did not:
+  the person said no, or the question closed. It rejects, with the reason,
+  when it could not be asked or when the command failed.
+- Call it from a click or a key. The desk asks only within five seconds of a
+  press in the page, once for each press, and one question at a time. It sees
+  the press itself, so a click the page makes up does not count.
+- The answer is for that one time. A step the person set to act without asking
+  still asks when a page starts it, and a step they turned off is refused.
+- The command runs as the person's own, in no conversation, and the desk's
+  record keeps the answer with the command and its argument. Install shows the
+  grant as **Ask you, from its own screen, to run /publish**.
+- `ctx.consent.request` stays refused in a page's `call`, as it is outside any
+  tool call. Use `app.run`.
+
 **The kit** lends the desk's look, versioned with the plugin API's major
 (`/kit/1/`). `kit.css` sets the desk's tokens (`--hd-*`, kept current as the
-person changes theme) and its typeface, and eight controls by class: `hd-button` (with
+person changes theme), its light or dark (`color-scheme`, and `data-hd-scheme`
+on the root for your own rules) and its typeface, and eight controls by class: `hd-button` (with
 `data-variant="primary"` or `"ghost"`), `hd-input`, `hd-select`, `hd-switch`
 (on a checkbox), `hd-chip`, `hd-row`, `hd-tabs` and `hd-progress`. It has no
 dialogs or overlays: asking the person anything consequential is the desk's,

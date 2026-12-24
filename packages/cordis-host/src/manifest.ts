@@ -78,8 +78,29 @@ export const readPermissions = (value: unknown): PluginPermissions => {
     // A malformed `secrets` list declares none (`parseManifest` refuses it outright).
     secrets: readPluginSecretDeclarations(source['secrets']).declarations,
     app: source['app'] === true,
+    ...withAppCommands(source['appCommands']),
     ...(source['storage'] === true ? { storage: true } : {}),
   }
+}
+
+/** A command as a page may name it: what a person types after the slash. */
+const COMMAND = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+const MOST_APP_COMMANDS = 16
+
+/** `permissions.appCommands`: the names, or why they do not read. A list that does not read grants none. */
+const readAppCommands = (value: unknown): { readonly names: readonly string[]; readonly problem?: string } => {
+  if (value === undefined || value === null) return { names: [] }
+  if (!Array.isArray(value)) return { names: [], problem: 'permissions.appCommands must list commands, such as ["publish"]' }
+  const wrong = value.find((name) => typeof name !== 'string' || !COMMAND.test(name))
+  if (wrong !== undefined) return { names: [], problem: `permissions.appCommands names ${JSON.stringify(wrong)}; write a command's name without its slash, such as "publish"` }
+  const names = [...new Set(value as string[])]
+  if (names.length > MOST_APP_COMMANDS) return { names: [], problem: `permissions.appCommands names at most ${MOST_APP_COMMANDS} commands` }
+  return { names }
+}
+
+const withAppCommands = (value: unknown): { readonly appCommands?: readonly string[] } => {
+  const { names } = readAppCommands(value)
+  return names.length > 0 ? { appCommands: names } : {}
 }
 
 /**
@@ -239,6 +260,11 @@ export const parseManifest = (
   if (secrets.problem) throw new ManifestError(context.path, secrets.problem)
   const shell = readShellGrant(isRecord(raw['permissions']) ? raw['permissions']['shell'] : undefined)
   if (shell.problem) throw new ManifestError(context.path, shell.problem)
+  const appCommands = readAppCommands(isRecord(raw['permissions']) ? raw['permissions']['appCommands'] : undefined)
+  if (appCommands.problem) throw new ManifestError(context.path, appCommands.problem)
+  if (appCommands.names.length > 0 && !(isRecord(raw['permissions']) && raw['permissions']['app'] === true)) {
+    throw new ManifestError(context.path, 'permissions.appCommands needs permissions.app: true, the screen that would ask')
+  }
   // Proposed APIs: every name must be one this host offers (`proposals.ts`).
   let proposedApi: readonly string[] | undefined
   if (raw['proposedApi'] !== undefined) {

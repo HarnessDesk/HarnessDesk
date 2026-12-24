@@ -2299,6 +2299,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     runtime: optional(isString),
     sessionId: optional(isString),
     owner: optional(isString),
+    screen: optional(isBoolean),
   }),
   'command/answer': shape({ ask: isString, yes: isBoolean }),
   'context/resolve': shape({

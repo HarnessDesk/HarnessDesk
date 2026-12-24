@@ -628,6 +628,12 @@ export interface PluginPermissions {
    */
   readonly app?: boolean
   /**
+   * Commands of its own its page may ask to run, by name. The desk asks the
+   * person about each, in the desk's own window, and runs it only on a yes.
+   * Absent is none.
+   */
+  readonly appCommands?: readonly string[]
+  /**
    * Keep data of its own on this computer, outside the project: its keyed
    * store for each project (`ctx.store`), and a running job's own folder
    * (`ctx.fs`, with the `files` proposal). Never another plugin's, and never

@@ -3494,12 +3494,65 @@ export class SupervisedExtensionHost {
    * here rather than followed.
    */
   async appPage(pluginId: string): Promise<{ readonly ok: true; readonly root: string; readonly entry: string; readonly directory: string; readonly ticket: AppPageTicket } | { readonly ok: false; readonly reason: string }> {
-    // The plugin as it is now, held through the checks below: one stopped,
-    // changed or installed again while they ran gets no page, and the
-    // ticket binds a page's line to this one (`connectApp`).
+    const found = await this.#shownPlugin(pluginId)
+    if (!found.ok) return found
+    const { member, generation, refused } = found
+    try {
+      const served = await servedAppRoot(member.directory, member.app!.entry)
+      const after = refused()
+      if (after !== null) return { ok: false, reason: after }
+      const ticket: AppPageTicket = Object.freeze({ plugin: pluginId })
+      this.#tickets.set(ticket, { member, generation })
+      return { ok: true, ...served, ticket }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /**
+   * One of a plugin's own artifacts, for its page to show, or why it is not.
+   *
+   * Held to all a page is held to, and to what `ctx.artifacts.open` is: the
+   * plugin named the proposal its artifacts come from, and the artifact is
+   * its own. Another plugin's reads as no such artifact. So a page is shown
+   * nothing its plugin's process could not already read and send to it.
+   * Each piece is read under the same checks: a plugin turned off while its
+   * page plays a video serves no more of it.
+   */
+  async appArtifact(pluginId: string, reference: string): Promise<AppArtifact | { readonly ok: false; readonly reason: string }> {
+    const found = await this.#shownPlugin(pluginId)
+    if (!found.ok) return found
+    const { member, refused } = found
+    const missing = { ok: false, reason: 'It has no such artifact.' } as const
+    const work = this.#pluginWork
+    if (!work || !member.proposedApi?.some((name) => name === ARTIFACTS_PROPOSAL || name === JOBS_PROPOSAL)) return missing
+    const plugin = { id: member.id, permissions: member.permissions ?? NO_PLUGIN_PERMISSIONS }
+    const facts = (await work.listArtifacts(plugin)).find((one) => one.reference === reference)
+    const after = refused()
+    if (after !== null) return { ok: false, reason: after }
+    if (!facts) return missing
+    return {
+      ok: true,
+      mimeType: facts.mimeType,
+      size: facts.size,
+      read: async (offset, length) => {
+        const stale = refused()
+        if (stale !== null) throw new Error(stale)
+        return work.openArtifact(plugin, reference, { offset, length })
+      },
+    }
+  }
+
+  /**
+   * The plugin as it is now, when it may show its screen: installed, on,
+   * running, and agreed to as its manifest reads. `refused` asks again later
+   * and says why it no longer may; one stopped, changed or installed again
+   * since is no longer the plugin found here.
+   */
+  async #shownPlugin(pluginId: string) {
     const member = this.#members.get(pluginId)
     const generation = member?.generation
-    const refused = (): string | null => {
+    const now = (): string | null => {
       if (!member || this.#members.get(pluginId) !== member || member.uninstalling) return 'It has no screen of its own.'
       if (!member.app) return member.screenProblem ?? 'It has no screen of its own.'
       if (!member.enabled) return 'It is turned off.'
@@ -3507,21 +3560,19 @@ export class SupervisedExtensionHost {
       if (!member.proc?.alive) return member.problem ?? 'It is not running.'
       return null
     }
-    const before = refused()
-    if (before !== null || !member?.app) return { ok: false, reason: before ?? 'It has no screen of its own.' }
+    const refused = (): string | null => now()
+      ?? (member!.generation !== generation ? 'Its plugin was stopped or changed while its page opened.' : null)
+    const before = now()
+    if (before !== null || !member || generation === undefined) return { ok: false, reason: before ?? 'It has no screen of its own.' } as const
     try {
       const { bytes } = await readInstalledManifest(member.directory)
-      if (!(await this.#consent.matches(member.id, bytes))) return { ok: false, reason: MANIFEST_CHANGED }
-      const served = await servedAppRoot(member.directory, member.app.entry)
-      const after = refused()
-      if (after !== null) return { ok: false, reason: after }
-      if (member.generation !== generation) return { ok: false, reason: 'Its plugin was stopped or changed while its page opened.' }
-      const ticket: AppPageTicket = Object.freeze({ plugin: pluginId })
-      this.#tickets.set(ticket, { member, generation: member.generation })
-      return { ok: true, ...served, ticket }
+      if (!(await this.#consent.matches(member.id, bytes))) return { ok: false, reason: MANIFEST_CHANGED } as const
     } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) } as const
     }
+    const after = refused()
+    if (after !== null) return { ok: false, reason: after } as const
+    return { ok: true, member, generation, refused } as const
   }
 
   /**
@@ -4655,6 +4706,15 @@ export class SupervisedExtensionHost {
  */
 export interface AppPageTicket {
   readonly plugin: string
+}
+
+/** One of a plugin's own artifacts, for its page to show: what it is, and its bytes, a piece at a time (`appArtifact`). */
+export interface AppArtifact {
+  readonly ok: true
+  /** As the plugin put it: what may be served as is the desk's to decide. */
+  readonly mimeType: string
+  readonly size: number
+  read(offset: number, length: number): Promise<Uint8Array>
 }
 
 /** One open page's line to its plugin, bound to the plugin as it was when the page opened (`connectApp`). */

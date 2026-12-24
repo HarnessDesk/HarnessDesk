@@ -338,6 +338,14 @@ export class PermissionGate {
     }
   }
 
+  /** A command the plugin's page asks to run: one the person read by name when they agreed to it. */
+  assertAppCommand(name: string): void {
+    this.assertApp()
+    if (!this.permissions.appCommands?.includes(name)) {
+      throw new PermissionDenied('appCommands', `this plugin’s screen was not granted /${name}`)
+    }
+  }
+
   assertStorage(): void {
     if (this.permissions.storage !== true) {
       throw new PermissionDenied('storage', 'this plugin was not granted a place of its own outside the project')

@@ -101,6 +101,7 @@ const EVERY_GRANT: Record<keyof PluginPermissions, PluginPermissions> = {
   forge: grant({ forge: true }),
   secrets: grant({ secrets: [{ name: 'deploy-token', label: 'Deploy token', kind: 'bearer' }] }),
   app: grant({ app: true }),
+  appCommands: grant({ appCommands: ['publish'] }),
   storage: grant({ storage: true }),
 }
 
@@ -110,6 +111,12 @@ test('a screen of its own is one sentence, with the hint the install dialog draw
   assert.equal(permissionHint('Run programs on this machine'), undefined)
   // Absent is not granted: a permission set from before the grant existed describes no screen.
   assert.ok(!describePermissions({ ...NO_PERMISSIONS, app: undefined }).includes(APP_SCREEN_LINE))
+})
+
+test('commands its screen may ask to run are named, and described only when there are some', () => {
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: ['publish'] })), [APP_SCREEN_LINE, 'Ask you, from its own screen, to run /publish'])
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: ['publish', 'render'] })), [APP_SCREEN_LINE, 'Ask you, from its own screen, to run /publish and /render'])
+  assert.deepEqual(describePermissions(grant({ app: true, appCommands: [] })), [APP_SCREEN_LINE])
 })
 
 test('no grant the manifest type allows goes undescribed', () => {

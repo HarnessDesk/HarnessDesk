@@ -87,6 +87,11 @@ export interface PluginManifestPermissions {
   readonly secrets?: readonly (string | PluginManifestSecret)[]
   /** Show its own screen: the grant `app` needs, agreed to at install. */
   readonly app?: boolean
+  /**
+   * Commands the plugin's page may ask the person to run (`app.run` in the
+   * page's kit), by the names it registers them under. Needs `app`.
+   */
+  readonly appCommands?: readonly string[]
   /** Keep data of its own outside the project: `ctx.store`, and a job's own folder with the `files` proposal. */
   readonly storage?: boolean
 }

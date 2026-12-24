@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.9.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.10.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.9.0'
+export type PluginApiVersion = '1.10.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -899,6 +899,7 @@ export interface PluginManifest {
     }
     readonly android?: boolean
     readonly app?: boolean
+    readonly appCommands?: readonly string[]
     readonly browser?: boolean
     readonly computer?: boolean
     readonly editor?: boolean
@@ -957,6 +958,7 @@ export interface PluginManifestPermissions {
   }
   readonly android?: boolean
   readonly app?: boolean
+  readonly appCommands?: readonly string[]
   readonly browser?: boolean
   readonly computer?: boolean
   readonly editor?: boolean

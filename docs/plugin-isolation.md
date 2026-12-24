@@ -605,6 +605,25 @@ from everything but its own plugin process.
   plugin at once, and a call keeps its place until its handler has ended,
   not only until it is answered, so reloading the page frees none. Past
   that, a call is answered "busy".
+- **Its plugin's artifacts, to show.** An artifact its own plugin kept has an
+  address on the page's origin. The desk looks it up under the plugin whose
+  session asked, so another plugin's reads as missing; it needs `artifacts`
+  in `proposedApi` as `ctx.artifacts` does; and the plugin's grant and state
+  are checked again for each piece, so one turned off part way serves no
+  more. It is served as data: its content policy admits no script and
+  sandboxes it, and anything but a picture, video, sound or JSON is plain
+  text or bytes.
+- **A question to the person.** A page may ask for one of its plugin's own
+  commands to be run, if the manifest names it in `appCommands`. The page
+  gives the name and the argument, and nothing else in the question is its
+  own: the desk draws it over the page, with the sentence the manifest
+  declares, the command and the whole argument. The host checks the grant
+  when it is asked and again when it is answered, and never takes a standing
+  "act without asking" for a page. The desk asks only just after a person
+  pressed something in the page, which it reads from the input the page was
+  given and not from the page; each press asks once, so a page cannot ask
+  over and over. The answer that runs it does nothing for the first moment
+  the question is up, so a press meant for the page is not taken for a yes.
 
 **What the page cannot do:**
 - **Reach the network.** Every request that is not to its own origin is
@@ -635,7 +654,8 @@ from everything but its own plugin process.
   the desk's own record, never a name the plugin gives itself. The page
   cannot set a badge, a count or a colour on its row, and it
   cannot draw or imitate a consent ask: while the desk asks, the page is
-  dimmed and takes no input.
+  dimmed and takes no input. It hears only whether its command ran, or why
+  it did not.
 
 **The bridge adds no authority.** A method a page calls runs in its plugin's
 process, with that plugin's grants, checked at the point of use like every
@@ -686,6 +706,8 @@ says it opens in the HarnessDesk app.
 | Slash commands | — | plugin process | pipe | lease (actor *person*) |
 | Panels and UI blocks | `ui.contribute` | renderer, as data | pipe | — |
 | The plugin's own page | `app` | a sealed web view on the plugin's own origin ([below](#a-plugins-own-screen)) | the page's port, bound to its plugin by the desk | — |
+| A page's artifacts (proposed) | `app`, and `app` and `artifacts` in `proposedApi` | host, which serves them on the page's own origin | the session the page runs in, bound to its plugin by the desk | — |
+| A command a page asks for (proposed) | `appCommands`, naming it, with `app`, and `app` in `proposedApi`; then the person's yes, each time | plugin process, as the person's command | the page's port, bound to its plugin by the desk | none |
 | `ctx.app` (proposed) | `app`, and `app` in `proposedApi` | plugin process, answering its own page | pipe | none: its capability calls run in the open workspace, for no conversation |
 | `ctx.workspace` | — | host, as data | pipe | lease's checkout, else the open workspace |
 | `ctx.fs` | `workspace.read` / `write` | host | pipe | lease's checkout, else the open workspace |

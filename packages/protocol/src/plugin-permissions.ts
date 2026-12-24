@@ -79,6 +79,7 @@ export const describePermissions = (permissions: PluginPermissions): string[] =>
   if (permissions.ui.contribute) out.push('Add panels to the interface')
   if (permissions.ui.phone === true) out.push(PHONE_CARDS_LINE)
   if (permissions.app === true) out.push(APP_SCREEN_LINE)
+  if (permissions.appCommands?.length) out.push(`Ask you, from its own screen, to run ${listed(permissions.appCommands.map((name) => `/${name}`))}`)
   // A secret is used by the host on the plugin's behalf; the value reaching
   // the plugin itself is a grant of its own, so it is a line of its own.
   for (const secret of permissions.secrets) {

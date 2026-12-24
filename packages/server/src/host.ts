@@ -5,7 +5,7 @@ import { ConsultAuthorityStore } from './consult-authority-store.js'
 import { LeadLifetime } from './lead/lifetime.js'
 import type { ComputerControl } from './computer-control.js'
 import type { ComputerApp, ComputerTier } from '@harnessdesk/protocol'
-import { toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
+import { PermissionGate, toolWorkspaceFor, withToolCallSignal, type ComputerInvocation } from '@harnessdesk/cordis-host'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
@@ -3169,6 +3169,11 @@ export class Host {
         if (!command || !plugin?.enabled || plugin.state.type !== 'active') return undefined
         const action = plugin.actions?.find(action => action.id === command.action)
         return { command, plugin: plugin.identity.id, name: plugin.identity.name, ...(action ? { action } : {}) }
+      },
+      assertScreen: ({ command }) => {
+        const plugin = this.#extensions?.plugins().find(plugin => plugin.instanceId === command.owner)
+        if (!plugin?.app) throw new Error('This plugin has no screen of its own.')
+        new PermissionGate(plugin.permissions, () => null).assertAppCommand(command.name)
       },
       run: (command, argument, scope) => this.#extensions?.runCommand(command.name, argument, scope, String(command.owner), command) ?? Promise.resolve(false),
       projectOf: async scope => {

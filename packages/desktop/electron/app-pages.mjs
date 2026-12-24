@@ -9,6 +9,7 @@ import {
   appWebPreferences,
   guardAppGuest,
   hardenAppSession,
+  readScheme,
   readTokens,
   serveAppRequest,
 } from './app-sandbox.mjs'
@@ -19,6 +20,10 @@ const CLOSE_WAIT_MS = 1500
 const GATE_IDLE_MS = 30_000
 /** How many pages that are gone the desk can still say the end of. */
 const ENDED_KEPT = 32
+/** How long after a press in a page the page may ask to run a command. */
+const PRESS_MS = 5000
+/** The most of a command's own failure a page is told. */
+const FAILURE_CHARS = 2000
 
 /**
  * Each plugin's gate (`app-line.mjs`): one process per plugin with a page
@@ -104,13 +109,18 @@ export const createGates = ({ utilityProcess, linePath, idleMs = GATE_IDLE_MS, l
  * before they load anything. Its port is read by a process of its own for
  * each plugin (`app-line.mjs`), never by this one.
  *
- * `extensions()` is the plugin host (`appPage`, `connectApp`); it is null
+ * A page may ask the person to run one of its plugin's commands. The window
+ * that draws the page puts the question, over it, and says how it ended;
+ * the page's word is never the person's. That someone pressed something in
+ * the page is read here, from the input the page was given, not from it.
+ *
+ * `extensions()` is the plugin host (`appPage`, `appArtifact`, `connectApp`); it is null
  * while the host is starting or stopped, and a page then gets nothing.
  */
 export const createAppPages = ({
   app, session, ipcMain, MessageChannelMain, utilityProcess, kitDirectory, fonts, preload, extensions, logger,
   linePath = fileURLToPath(new URL('./app-line.mjs', import.meta.url)),
-  closeWaitMs = CLOSE_WAIT_MS, gateIdleMs = GATE_IDLE_MS,
+  closeWaitMs = CLOSE_WAIT_MS, gateIdleMs = GATE_IDLE_MS, now = Date.now,
 }) => {
   const pluginOfSession = new WeakMap()
   /** Each plugin's session, once asked for: `{ ses, ready, sealed }`, `sealed` once every wall stood. */
@@ -158,9 +168,29 @@ export const createAppPages = ({
       tell(entry.guest, entry.end)
       closeGuest(entry.guest)
     },
+    ask: ({ guestId, ...question }) => tell(guests.get(guestId)?.guest, { guestId, ...question, state: 'run' }),
+    withdraw: ({ guestId, ...question }) => tell(guests.get(guestId)?.guest, { guestId, ...question, state: 'run-withdrawn' }),
+    pressed: guestId => takePress(guests.get(guestId)),
     makeChannel: () => new MessageChannelMain(),
     logger,
   })
+
+  /**
+   * What a person did in a page: each press starts one, and letting go of the
+   * mouse is still the same one. A key held down is one press.
+   */
+  const notePress = (entry, input) => {
+    if (input?.isAutoRepeat) return
+    if (input?.type === 'mouseUp' && entry.press) entry.press.at = now()
+    else if (['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'gestureTap', 'touchEnd'].includes(input?.type)) entry.press = { at: now(), used: false }
+  }
+  /** Whether a page was just pressed; each press answers yes once. */
+  const takePress = (entry) => {
+    const press = entry?.press
+    if (!press || press.used || now() - press.at > PRESS_MS) return false
+    press.used = true
+    return true
+  }
 
   /**
    * Ends a page: closed as if it had called `window.close()`, which its
@@ -187,9 +217,11 @@ export const createAppPages = ({
     entry.ready = hardenAppSession(ses, pluginId, request => serveAppRequest(request, {
       pluginId,
       page: id => extensions()?.appPage?.(id) ?? { ok: false, reason: 'HarnessDesk is starting.' },
+      artifact: reference => extensions()?.appArtifact?.(pluginId, reference),
       kitDirectory,
       fonts,
       tokens: () => bridge.desk().tokens,
+      scheme: () => bridge.desk().scheme,
     })).then(
       () => { entry.sealed = true; return true },
       (error) => {
@@ -235,7 +267,9 @@ export const createAppPages = ({
   const adopt = (guest) => {
     const pluginId = pluginOfSession.get(guest.session)
     if (pluginId === undefined) return false
-    guests.set(guest.id, { pluginId, guest, window: guest.hostWebContents })
+    const page = { pluginId, guest, window: guest.hostWebContents, press: null }
+    guests.set(guest.id, page)
+    guest.on('input-event', (_event, input) => notePress(page, input))
     guard(guest, pluginId)
     const id = guest.id
     guest.on('render-process-gone', () => {
@@ -249,6 +283,7 @@ export const createAppPages = ({
     guest.on('did-start-navigation', (details) => {
       if (details?.isMainFrame === false || details?.isSameDocument) return
       bridge.close(id)
+      page.press = null
       // Loading again after its renderer went: that end is no longer its state.
       const entry = guests.get(id)
       if (entry?.end?.state === 'page-gone') delete entry.end
@@ -306,7 +341,16 @@ export const createAppPages = ({
     const next = {}
     if (state && typeof state.online === 'boolean') next.online = state.online
     if (state && state.tokens) next.tokens = readTokens(state.tokens)
+    if (readScheme(state?.scheme)) next.scheme = state.scheme
     if (Object.keys(next).length > 0) bridge.setDesk(next)
+  })
+
+  // How a page's question ended, from the window that draws that page and no other.
+  ipcMain.on('harnessdesk:app-ran', (event, answered) => {
+    const { guestId, id, outcome } = answered ?? {}
+    if (guests.has(event.sender.id) || event.sender.getType() !== 'window' || guests.get(guestId)?.guest.hostWebContents !== event.sender) return
+    if (typeof outcome === 'boolean') bridge.ran(guestId, id, outcome)
+    else bridge.ran(guestId, id, { error: typeof outcome?.error === 'string' ? outcome.error.slice(0, FAILURE_CHARS) : 'It could not be asked.' })
   })
 
   /** Whether a guest is an app page: its zoom keys are the desk's Text size, not a browser tab's. */

@@ -14,6 +14,7 @@ import {
 } from '../state/app-pages'
 import { useSnapshot, useStore } from '../state/context'
 import { sidebarPlacement } from '../state/workbench'
+import { useAppCommandQuestion } from './AppCommandQuestion'
 import { InstallPlugin } from './InstallPlugin'
 import { UninstallPlugin } from './UninstallPlugin'
 import { PluginIcon, RefreshIcon, RetryIcon, SettingsIcon, SidebarIcon, TranscriptIcon, TrashIcon } from './Icons'
@@ -76,12 +77,14 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
   // its guest, so the window also asks what the shell last knew of it.
   const attached = useRef<number | null>(null)
   const heard = useRef(0)
+  const { hear, question } = useAppCommandQuestion(plugin.instanceId, scope.active && state.kind === 'running' && guest === 'ready')
   const take = useCallback((event: AppPageEvent): void => {
     if (event.pluginId !== id) return
     if (event.guestId !== undefined && event.guestId !== attached.current) return
+    if (event.state === 'run' || event.state === 'run-withdrawn') { hear(event); return }
     heard.current += 1
     setGuest(event.state === 'ready' ? 'ready' : event.state === 'closed' ? { closed: event.cause } : 'gone')
-  }, [id])
+  }, [hear, id])
   const ask = useCallback((): void => {
     const guestId = attached.current
     if (guestId === null) return
@@ -197,13 +200,14 @@ const AppScreen = ({ plugin, activity }: { readonly plugin: PluginInstance; read
     : waited === 'shown' && waiting ? <Stated icon={<Spinner aria-hidden />} title={`Starting ${name}…`} />
     : null
   const address = appPageAddress(id)
-  const asked = activity.asks > 0
+  const asked = question !== null || activity.asks > 0
 
   return <AppStage notice={shell && !online && <Banner tone="warning" title="You're offline.">
       {`${name} keeps what it has on this Mac; anything it needs the network for waits until you're back.`}
     </Banner>}>
     {shell && running && sealed === 'yes' && <AppGuest key={load} ref={guestRef} src={address.src} partition={address.partition} title={name} under={cover !== null ? 'cover' : asked ? 'ask' : 'none'} />}
     {cover && <AppCover>{cover}</AppCover>}
+    {question}
     {log && <AppLog plugin={plugin} onClose={() => setLog(false)} />}
     {review && <InstallPlugin source={review} onClose={() => setReview(null)} />}
     {uninstall && <UninstallPlugin pluginId={id} name={name}
@@ -275,7 +279,11 @@ const useAppDesk = (online: boolean, shell: boolean): void => {
     let frame = 0
     const send = () => {
       frame = 0
-      setAppDesk({ online: navigator.onLine, tokens: deskTokens(getComputedStyle(document.body)) })
+      setAppDesk({
+        online: navigator.onLine,
+        tokens: deskTokens(getComputedStyle(document.body)),
+        scheme: document.body.hasAttribute('data-hd-dark-theme') ? 'dark' : 'light',
+      })
     }
     const soon = () => { if (!frame) frame = window.requestAnimationFrame(send) }
     send()

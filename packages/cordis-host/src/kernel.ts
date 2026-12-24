@@ -242,6 +242,7 @@ export const mergePermissions = (
   // A built-in written for the first shape lists names: each is a bearer token.
   secrets: (requested?.secrets ?? []).map((one) => typeof one === 'string' ? { name: one, label: one, kind: 'bearer' as const } : one),
   app: requested?.app ?? false,
+  ...(requested?.appCommands?.length ? { appCommands: requested.appCommands } : {}),
   ...(requested?.storage === true ? { storage: true } : {}),
 })
 

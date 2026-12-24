@@ -3731,10 +3731,12 @@ export interface HostMethods {
       readonly sessionId?: SessionId
       /** The plugin whose command it is, by instance id: a panel's button runs its own plugin's command and no other. */
       readonly owner?: string
+      /** `owner`'s own screen asked (`app.run`): the command must be one it was granted, and the person is always asked. */
+      readonly screen?: boolean
     }
     result: {
       readonly handled: boolean
-      readonly ask?: import('./phone-cards.js').PhoneCardAsk
+      readonly ask?: import('./phone-cards.js').CommandAsk
       readonly refusal?: string
     }
   }

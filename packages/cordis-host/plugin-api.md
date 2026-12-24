@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.9.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.10.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -682,6 +682,7 @@ readonly PluginManifest.permissions.agents?: {…}
 readonly PluginManifest.permissions.agents.invoke: boolean
 readonly PluginManifest.permissions.android?: boolean
 readonly PluginManifest.permissions.app?: boolean
+readonly PluginManifest.permissions.appCommands?: readonly string[]
 readonly PluginManifest.permissions.browser?: boolean
 readonly PluginManifest.permissions.computer?: boolean
 readonly PluginManifest.permissions.editor?: boolean
@@ -728,6 +729,7 @@ readonly PluginManifestPermissions.agents?: {…}
 readonly PluginManifestPermissions.agents.invoke?: boolean
 readonly PluginManifestPermissions.android?: boolean
 readonly PluginManifestPermissions.app?: boolean
+readonly PluginManifestPermissions.appCommands?: readonly string[]
 readonly PluginManifestPermissions.browser?: boolean
 readonly PluginManifestPermissions.computer?: boolean
 readonly PluginManifestPermissions.editor?: boolean
