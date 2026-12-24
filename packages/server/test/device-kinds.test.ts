@@ -575,7 +575,8 @@ test('an assistant is told of no Team the person wrapped, and of nothing when th
 
 test('a home folder still on the list of projects is never named to an assistant, whose work is not done there', async t => {
   // A home folder of the test's own, whose name stands for a person's sign-in name.
-  const at = tempDir('hd-assistant-home-'), home = join(at, 'jane-doe'), before = process.env['HOME']
+  // By its real path: what a phone calls `notes` below depends on it, and a temporary folder is often a link.
+  const at = await realpath(tempDir('hd-assistant-home-')), home = join(at, 'jane-doe'), before = process.env['HOME']
   const app = join(home, 'acme-app'), notes = join(home, 'notes')
   for (const folder of [app, notes]) await mkdir(folder, { recursive: true })
   process.env['HOME'] = home

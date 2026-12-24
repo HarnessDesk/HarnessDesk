@@ -10,7 +10,7 @@ import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
 
 type After = { after: (fn: () => unknown) => void }
-type Scope = { root: string | null; branch: string | null; admitted?: readonly string[] }
+type Scope = { root: string | null; branch: string | null; real?: string; admitted?: readonly string[] }
 
 /** One run of the desk over `state`, recording every project plugins are pointed at. */
 const run = async (state: string) => {
@@ -46,7 +46,7 @@ test('a restarted desk points plugins at the project it was left on, before anyt
   const second = await run(state)
   try {
     await settled(second.scopes, 5_000)
-    assert.deepEqual(second.scopes, [{ root: project, branch: null, admitted: [project, project] }])
+    assert.deepEqual(second.scopes, [{ root: project, branch: null, real: project, admitted: [project, project] }])
   } finally { await second.stop() }
 })
 
