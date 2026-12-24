@@ -10793,9 +10793,12 @@ before.
   applied to words the person had not read.
 - **Allowed is asked again where it matters.** Opening an agent takes seconds, and
   the person may take a permission away or close the project meanwhile. So a start
-  checks both again right before the agent is opened, the Team is made or the
-  message is sent, gives its count back when the answer is no, and never opens the
-  project again. What has already been sent is stopped by the person, not by this.
+  checks both again right before the agent is opened, the Team is kept or the
+  message is sent, and a plugin's tool right before it runs, after any check of
+  another plugin. When the answer is no, the start's count is given back, a
+  conversation opened for a message that was never sent is removed, and the
+  project is not opened again. What has already been sent is stopped by the
+  person, not by this.
 - **A tick is one permission.** Read is needed for the rest, so taking it away
   takes all of it. Allowing Start work later does not bring Read back: a page that
   was open before Read was taken away would have done that unseen.
@@ -10876,5 +10879,7 @@ the gate every tool passes had no limit to hold it to.
 - **The library is names.** Skills and tool servers belong to the agents and live
   all over the person's home folder, and a server's settings are where its keys
   are. An assistant reads what is there and which agents have it; the words of a
-  skill only in an open project, and a server's settings never.
+  skill only when the library lists that skill in an open project, and a server's
+  settings never. An entry's one-line description is left out too: it comes from
+  whichever copy the library read first, which can be one in the home folder.
 - **The terminal lists plugins and uses none.** It has no page to be allowed on.

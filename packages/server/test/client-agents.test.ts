@@ -167,6 +167,10 @@ test('a permission the person saved outlasts a model that cannot take it, whethe
   agent.reading = async () => {}
   assert.match((await set({ model: 'stubborn' })).error?.message ?? '', /also let the agent do more/)
   assert.deepEqual(await kept(), { model: 'bare', approvals: 'all' })
+  // On a model that stands on its own choice and says it cannot take the saved one, that choice is not a way to write over it.
+  await saved({ model: 'lapsing', approvals: 'all' })
+  assert.match((await set({ approvals: 'some' })).error?.message ?? '', /let the agent do more/)
+  assert.deepEqual(await kept(), { model: 'lapsing', approvals: 'all' })
 })
 
 test('Change settings taken away while the agent is being asked: nothing is saved', async t => {

@@ -2333,8 +2333,8 @@ export class Host {
       release: (goal, seat) => this.#goals.release(goal, seat as SeatId),
       canDispatch: (goal) => this.#goals.canDispatch(goal),
       createGoal: async (input) => {
-        const { at, expectedFolder, ...goal } = input
-        return (await this.#goals.create(goal, { at, expectedFolder })).goal
+        const { at, expectedFolder, stillAllowed, ...goal } = input
+        return (await this.#goals.create(goal, { at, expectedFolder, stillAllowed })).goal
       },
       // A front-door run's empty Goal, reserved in the Goal queue against the revision its preview saw.
       reserveGoal: async (input) => { await this.#goals.reserveEmptyFlowGoal(input) },
@@ -6284,7 +6284,11 @@ export class Host {
       ...this.#sessionIndex.listBriefs(),
     ].filter(one => String(one.sessionId) === session).map(one => String(one.runtime)))],
     isTeamSeat: seat => this.clientScopeViews().some(view => view.members.some(one => String(one.id) === seat)),
-    taskFolders: run => this.#sessionIndex.listBriefs().filter(one => one.run === run).flatMap(one => [one.cwd, one.project]),
+    taskFolders: run => this.#sessionIndex.listBriefs().filter(one => one.run === run).flatMap(one => {
+      // A task that tests a commit works in a checkout the desk made for it. Any other checkout is a folder the person opens and closes.
+      const source = this.#sessionIndex.testCheckout(one.runtime, one.sessionId)?.source
+      return source === undefined ? [one.cwd] : [one.cwd, source]
+    }),
     show: page => { this.assistants.show(page) },
     answersIn: () => this.assistants.answersIn,
   }
@@ -7162,15 +7166,22 @@ export class Host {
       if (signal.aborted) end()
       else signal.addEventListener('abort', end, { once: true })
     })
+    let withdrawn: unknown
     const answer = new GatedRegistry(this.#requireExtensions(), () => null, {
       // `off` is how the registry is told the reason is to be read out rather than put as the person's own no.
       consent: () => ({ decide: async () => ({ answer: 'no', mode: 'off', reason: ASKS_IN_A_TASK }) }),
       signalFor: () => signal,
       live: () => true,
+      // Asked last, right before the tool runs: a plugin's check on the call can take as long as it likes.
+      current: () => {
+        try { stillAllowed?.(); return true } catch (error) { withdrawn = error; return false }
+      },
       workspace: admit,
       refusal: this.hookApproval.refusal,
     }).invokeTool(tool, args, admitted ? { workspaceRoot: admitted.root } : {})
-    return { result: await Promise.race([answer, ended]), project: admitted?.root ?? null }
+    const result = await Promise.race([answer, ended])
+    if (!result.ok && withdrawn !== undefined) throw withdrawn
+    return { result, project: admitted?.root ?? null }
   }
 
   readonly #contextSuggestion = new AsyncLocalStorage<{
@@ -8902,7 +8913,7 @@ export class Host {
         readFolder: readWorkspaceFolder,
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
-        admitTeamProject: (folder, expected) => this.#admitTeamProject(folder, expected),
+        admitTeamProject: (...given) => this.#admitTeamProject(...given),
         open: (path, expected) => this.#openWorkspace(path, expected),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),

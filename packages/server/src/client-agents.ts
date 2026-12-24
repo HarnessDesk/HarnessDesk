@@ -122,15 +122,17 @@ const takes = (options: readonly ConfigOption[], id: string, value: OptionValue)
 
 /**
  * Whether what the agent may do grew on any one control, whatever the others
- * stand on. `asked` is the control being set, whose own value was judged by
- * `refuseAssistantOption`. A control that could not hold the person's saved
- * choice before is compared with that choice. A permission that moved to a
- * value nobody ranks is not known to be as careful, so it counts.
+ * stand on. A control that could not hold the person's saved choice before is
+ * compared with that choice, which a model that has it goes back to. `asked` is
+ * the control being set, whose own value `refuseAssistantOption` judged against
+ * what it stood on, so only that choice is left to compare. A permission that
+ * moved to a value nobody ranks is not known to be as careful, so it counts.
  */
 const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[], asked: string, stored: Readonly<Record<string, OptionValue>>): boolean => after.some(option => {
-  if (option.id === asked) return false
   const saved = stored[option.id]
-  const was = saved !== undefined && !takes(before, option.id, saved) ? saved : findOption(before, option.id)?.currentValue
+  const waiting = saved !== undefined && !takes(before, option.id, saved)
+  if (option.id === asked && !waiting) return false
+  const was = waiting ? saved : findOption(before, option.id)?.currentValue
   if (option.currentValue === was) return false
   if (option.type === 'boolean') return option.category === '_permissions' && option.currentValue
   if (option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined)) return true

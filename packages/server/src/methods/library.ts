@@ -1,27 +1,22 @@
-import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { applyLibrary, planLibrary, readDefinition } from '@harnessdesk/agent-inventory'
-import { runtimeId } from '@harnessdesk/protocol'
+import { runtimeId, type HostParams } from '@harnessdesk/protocol'
 
-import { projectHolding } from '../assistant-door.js'
-import { screenDefinition, screenLibrary } from '../assistant-screen.js'
+import { openSkill, screenDefinition, screenLibrary } from '../assistant-screen.js'
 import { assertAbsoluteCwd } from '../workspace.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
 
 /**
- * Whether an assistant may read this definition: a skill's own file, where it
- * really is, in an open project. A server's entry is an agent's settings, with
- * whatever key it was given.
+ * Whether an assistant may read this definition: a skill the library lists
+ * under this name and place, in an open project. The place alone is not
+ * enough, since an agent's settings, with whatever key they hold, are kept
+ * beside its skills.
  */
-const openToAssistant = (projects: readonly string[], { kind, path }: { readonly kind: string; readonly path: string }): boolean => {
-  if (kind !== 'skill') return false
-  try {
-    const real = realpathSync(path)
-    // A skill is a folder with this file in it, or the file itself; the file can be a link out of the folder.
-    const file = statSync(real).isDirectory() ? realpathSync(join(real, 'SKILL.md')) : real
-    return projectHolding(real, projects) !== null && projectHolding(file, projects) !== null
-  } catch { return false }
+const openToAssistant = async (ctx: HostContext, projects: readonly string[], { kind, name, path, cwd }: HostParams<'library/definition'>): Promise<boolean> => {
+  if (kind !== 'skill' || !openSkill(path, projects)) return false
+  const { entries } = await ctx.libraryUpdates().read(await ctx.runtimes.inventory(), cwd === undefined ? {} : { cwd })
+  return entries.some(entry => entry.kind === 'skill' && entry.name === name && entry.copies.some(copy => copy.path === path))
 }
 
 /**
@@ -50,7 +45,7 @@ export const libraryMethods = {
   'library/definition': async (ctx, params) => {
     assertAbsoluteCwd(params)
     const profiles = (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? [])
-    if (ctx.assistant && !openToAssistant(ctx.assistant.projects(), params)) return null
+    if (ctx.assistant && !await openToAssistant(ctx, ctx.assistant.projects(), params)) return null
     // Synchronous and small: one file and a bounded directory listing.
     // It is not worth a worker, and the sheet that asked for it wants it
     // in the same frame it opened in.

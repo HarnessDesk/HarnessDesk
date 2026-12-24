@@ -348,6 +348,8 @@ interface ToolApproval {
   readonly consent: () => Pick<ConsentGate, 'decide'>
   readonly signalFor: (scope: ScopeQuery, delegated?: true) => AbortSignal | undefined
   readonly live: (scope: ScopeQuery) => boolean
+  /** Whether a caller that is in no conversation may still use the tool. */
+  readonly current?: () => boolean
   readonly workspace?: (scope: ScopeQuery) => Promise<WorkspaceAdmission | undefined>
   readonly refusal?: (id: ContributionId, scope: ScopeQuery) => Promise<string | null> | undefined
 }
@@ -454,6 +456,7 @@ export class GatedRegistry implements CapabilityRegistry {
     const watched = [...(registration && !hostOwned ? [registration] : []), ...askers.map(ask => ask.hook)]
     const current = (): boolean => targetCurrent()
       && (!scope.runtime || !scope.sessionId || !this.approval || this.approval.live(scope))
+      && this.approval?.current?.() !== false
       && watched.every(entry => active(entry.owner) &&
         this.inner.list(entry.kind, scope).some(candidate => sameRegistration(entry, candidate)))
     const withdrawn = new AbortController()

@@ -371,8 +371,8 @@ export interface FlowExecutionPort {
   openSeat(input: GoalSeatRequest & { readonly role: string; readonly base?: string; readonly reading?: true; readonly unattended?: true }): Promise<SeatRecord>
   release(goal: string, seat: string): Promise<void>
   canDispatch(goal: string): { ok: true } | { ok: false; reason: string }
-  /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. */
-  createGoal(input: GoalCreateInput & { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding }): Promise<{ readonly id: string }>
+  /** `at`, host-only: the commit every Seat of the new Goal works at, each in a checkout of its own cut from it. `stillAllowed` is asked right before the Goal is kept. */
+  createGoal(input: GoalCreateInput & { readonly at?: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly stillAllowed?: () => void }): Promise<{ readonly id: string }>
   /**
    * Reserves an existing empty Goal for this run, in the Goal queue, against
    * the revision its preview saw: open, same project, no card, no Seat, ready
@@ -3390,23 +3390,23 @@ export class FlowExecutions {
       }
       goal = { id: request.goal.id }
     } else {
-      try { request.stillAllowed?.() }
-      catch (error) {
-        // Nothing outside the desk happened: the run stands as stopped, with the reason.
-        await this.#abortBaseStart(id, error)
-        await this.#put(this.#operation({ ...this.#get(id), state: 'stopped', reason: error instanceof Error ? error.message : String(error) }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
-        throw error
-      }
+      let withdrawn = false
+      const stillAllowed = request.stillAllowed && ((): void => {
+        try { request.stillAllowed!() } catch (error) { withdrawn = true; throw error }
+      })
       try {
         goal = await this.#port.createGoal({
           root: request.root, ...(request.cwd ? { cwd: request.cwd } : {}), sentence: request.sentence.trim() || policy.name,
           origin: { kind: 'flow', run: id },
           ...(request.expectedFolder ? { expectedFolder: request.expectedFolder } : {}),
+          ...(stillAllowed ? { stillAllowed } : {}),
           // Every Seat of a review of a branch, a pull request or a diff works at the commit its preview resolved.
           ...(base || request.lead?.base || request.target?.head ? { at: base?.at ?? request.lead?.base ?? request.target!.head! } : {}),
         })
       } catch (error) {
         await this.#abortBaseStart(id, error)
+        // Taken back before its Goal was kept: nothing outside the desk happened, and the run stands as stopped, with the reason.
+        if (withdrawn) await this.#put(this.#operation({ ...this.#get(id), state: 'stopped', reason: error instanceof Error ? error.message : String(error) }, 'start', { kind: 'round', state: 'finished', card: null, seat: null }))
         throw error
       }
     }

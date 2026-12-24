@@ -182,7 +182,7 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
   'run stop': { description: 'Stops a task or a Flow run, with the supplied reason. A Flow opens no further card.' },
   'card abandon': { description: 'Abandons a card with the supplied reason. This can open the next role once the round finishes. To stop the whole run, call run_stop.' },
   'waiting': {
-    description: 'Lists the current person cards, questions, tool approvals and evidence waits. Answer questions and tool approvals in the app.',
+    description: 'Lists what waits for the person in Teams: cards, questions, tool approvals and evidence. They answer questions and tool approvals in the app. A task that needs the person says so in run_wait.',
     returns: 'A `waiting` array with stable item ids, a Team id when known, a kind, a summary, and the applicable card, run or seat.',
   },
   'run wait': {

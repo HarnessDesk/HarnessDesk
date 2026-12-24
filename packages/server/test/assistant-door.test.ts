@@ -160,8 +160,9 @@ test('the folder a person adds is the one the assistant asked about, not another
   assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [project])
 })
 
-test('taking Start work away stops a task at every point before it is sent, and gives the start back', async t => {
+test('taking Start work away stops a task at every point before it is sent, gives the start back and leaves no conversation', async t => {
   const { host, agent, project } = await rig(t)
+  const conversations = async () => (await host.call('session/list', { runtime: agent.info.id })).data
   await host.call('workspace/open', { path: project })
   const started = async () => (await host.call('app/mcpStarts/get', {})).started
   let asked = 0
@@ -176,11 +177,19 @@ test('taking Start work away stops a task at every point before it is sent, and 
     if ('run' in answer) break
     assert.equal(answer.error.wireCode, 'assistantNotAllowed', `${refused}: ${answer.error.message}`)
     for (const { session } of agent.opened.slice(before)) assert.deepEqual(session.sent, [], 'nothing reached the agent')
+    assert.deepEqual((await conversations()).map(one => one.id), [], `no conversation is left after ${refused}`)
     assert.equal(await started(), 0, `given back after ${refused}`)
     assert.deepEqual((await host.call('brief/list', {})).filter(one => one.state === 'running'), [])
   }
-  // Before the agent is opened, once it has, and as the brief is sent.
-  assert.ok(refused >= 3, `asked only ${refused} times`)
+  // As it is admitted, right before the agent opens, once it has, and twice as the brief is sent.
+  assert.equal(refused, 5, `asked ${refused} times`)
+  assert.equal(await started(), 1)
+  // A further turn that is refused leaves the task there was, under the name it had.
+  const [task] = await host.call('brief/list', {}), named = (await conversations())[0]!.title
+  agent.opened.at(-1)!.session.answer('Done.')
+  asked = 0
+  await assert.rejects(host.clientBriefStart({ brief: 'More', continue: task!.id, title: 'Another name' }, after(1)), { wireCode: 'assistantNotAllowed' })
+  assert.deepEqual((await conversations()).map(one => one.title), [named])
   assert.equal(await started(), 1)
 })
 
@@ -200,7 +209,7 @@ test('closing the project while its task is opening stops the task', async t => 
 const FLOW = 'version: 2\nname: Demo\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship it }\n'
 
 test('taking Start work away, or closing the project, stops a Flow before its Team is made', async t => {
-  const { host, project } = await rig(t)
+  const { host, project, outside } = await rig(t)
   await mkdir(join(project, '.harnessdesk', 'flows'), { recursive: true })
   await writeFile(join(project, '.harnessdesk', 'flows', 'demo.yml'), FLOW)
   gitIn(project)('init', '-q', '-b', 'main'); gitIn(project)('add', '.'); gitIn(project)('commit', '-qm', 'Demo')
@@ -226,15 +235,20 @@ test('taking Start work away, or closing the project, stops a Flow before its Te
     assert.equal(answer.error.wireCode, 'assistantNotAllowed', answer.error.message)
     await nothing(`taken away after ${refused}`)
   }
-  assert.ok(refused >= 2, `asked only ${refused} times`)
+  // As it is admitted, and in the queue that keeps the Team, right before it is kept.
+  assert.equal(refused, 2, `asked ${refused} times`)
   assert.equal((await host.call('goal/list', {})).length, 1)
+  // What the person has in front stays there.
+  await host.call('workspace/open', { path: outside })
+  assert.ok('run' in await start(() => {}))
+  assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [outside, project])
   // Closed at the last moment, it is not started, and starting it does not open it again.
   let asked = 0
   let closing: Promise<unknown> | undefined
   const closed = await start(() => { if (++asked === 1) closing = host.call('workspace/forget', { path: project }) })
   await closing
   assert.equal('error' in closed && closed.error.wireCode, 'folderNotOpen', JSON.stringify(closed))
-  assert.deepEqual(await host.call('workspace/recent', {}), [])
+  assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [outside])
 })
 
 test('a task’s changes are shown for the folder that is open, not for the rest of its repository', async t => {
@@ -248,17 +262,39 @@ test('a task’s changes are shown for the folder that is open, not for the rest
   const run = ok(await one.call('brief/start', { brief: 'Change', cwd: inside, mode: 'read' })).run
   await writeFile(join(inside, 'own.txt'), 'two\n'); await writeFile(join(project, 'private.txt'), 'the rest, changed\n')
   await writeFile(join(inside, 'config.yaml'), 'colour: blue\n\n\n\n\n\n\n\npassword: swordfish\n')
-  git('mv', 'moving.txt', 'inside/moved.txt')
+  git('mv', 'moving.txt', 'inside/moved.txt'); await writeFile(join(inside, 'moved.txt'), 'moved words\nand more of them\nand one more\n')
   agent.opened.at(-1)!.session.answer('Done.')
   const shown = ok(await one.call('brief/changes', { run }))
   const said = JSON.stringify(shown)
   assert.match(said, /own\.txt/); assert.doesNotMatch(said, /private\.txt|the rest|moving|moved words|swordfish/)
   assert.equal(shown.truncated, true)
-  // The command line is the person's own.
-  assert.match(JSON.stringify(ok(await line.call('brief/changes', { run }))), /private\.txt/)
+  // The command line is the person's own, and leaves out no more than it did before there were assistants.
+  const own = JSON.stringify(ok(await line.call('brief/changes', { run })))
+  for (const each of [/private\.txt/, /moved\.txt/, /\+password: /]) assert.match(own, each)
   // The whole repository opened, all of it is a project's.
   await host.call('workspace/open', { path: project })
   assert.match(JSON.stringify(ok(await one.call('brief/changes', { run }))), /private\.txt/)
+})
+
+test('a task’s changes close with the worktree it works in, though the project beside it stays open', async t => {
+  const { host, agent, assistant, project } = await rig(t)
+  const git = gitIn(project), beside = `${project}-beside`
+  await writeFile(join(project, 'own.txt'), 'one\n')
+  git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First'); git('worktree', 'add', '-q', '-b', 'beside', beside)
+  await host.call('workspace/open', { path: project }); await host.call('workspace/open', { path: beside })
+  const one = await assistant({ start: true })
+  const run = ok(await one.call('brief/start', { brief: 'Change', cwd: beside, mode: 'read' })).run
+  await writeFile(join(beside, 'own.txt'), 'two\n')
+  agent.opened.at(-1)!.session.answer('Done.')
+  assert.match(JSON.stringify(ok(await one.call('brief/changes', { run }))), /own\.txt/)
+  await host.call('workspace/forget', { path: beside })
+  for (const [method, params] of [['brief/changes', { run }], ['brief/start', { brief: 'More', continue: run }]] as const) assert.equal(code(await one.call(method, params)), 'folderNotOpen', method)
+  // A test of a commit works in a copy the desk made of the project, so the project is what counts.
+  const test = ok(await one.call('brief/start', { brief: 'Test', cwd: project, mode: 'read', commit: git('rev-parse', 'HEAD').trim() })).run
+  agent.opened.at(-1)!.session.answer('Fine.')
+  ok(await one.call('brief/changes', { run: test }))
+  await host.call('workspace/forget', { path: project })
+  assert.equal(code(await one.call('brief/changes', { run: test })), 'folderNotOpen')
 })
 
 test('the library is names, except for what is in an open project, and no key in either', async t => {
@@ -270,6 +306,7 @@ test('the library is names, except for what is in an open project, and no key in
   }
   const own = await skill(project, 'tidy', 'Fold everything.\nDB_PASSWORD=swordfish\nThen stop.')
   const other = await skill(outside, 'elsewhere', 'The person’s own words.')
+  await writeFile(join(project, 'README.md'), 'Not a skill.\n')
   await symlink(other, join(project, '.agents', 'skills', 'led-out'))
   await writeFile(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { notes: { command: 'notes', env: { NOTES_KEY: 'swordfish' } } } }))
   await host.call('workspace/open', { path: project })
@@ -279,8 +316,11 @@ test('the library is names, except for what is in an open project, and no key in
   assert.deepEqual(library.entries.map((each: any) => each.name), whole.entries.map((each: any) => each.name))
   for (const each of library.entries) {
     for (const copy of each.copies) assert.ok(copy.path.startsWith(project), copy.path)
-    if (each.kind === 'mcp') assert.equal(each.description, undefined)
+    // The library reads these from whichever copy it comes to first, in an open project or not.
+    assert.deepEqual([each.title, each.description], [null, null], each.name)
   }
+  assert.ok(whole.entries.some((each: any) => each.description === 'tidy it'), 'the command line has them')
+  for (const gap of library.gaps) assert.equal(gap.reason, 'HarnessDesk could not read all of it.')
   assert.doesNotMatch(JSON.stringify(library), /swordfish/)
   const definition = (path: string, kind = 'skill', name = 'tidy') => one.call('library/definition', { kind, name, path, cwd: project })
   const read = ok(await definition(own))
@@ -289,6 +329,10 @@ test('the library is names, except for what is in an open project, and no key in
   assert.equal(ok(await definition(join(project, '.agents', 'skills', 'led-out'), 'skill', 'led-out')), null)
   assert.equal(ok(await definition(join(project, '.mcp.json'), 'mcp', 'notes')), null)
   assert.equal(ok(await definition(other, 'skill', 'elsewhere')), null)
+  // Calling something a skill does not make it one, nor does naming one skill and pointing at another file.
+  for (const [path, name] of [[join(project, '.mcp.json'), 'notes'], [join(project, 'README.md'), 'tidy'], [join(project, 'README.md'), 'README'], [own, 'notes']] as const) {
+    assert.equal(ok(await definition(path, 'skill', name)), null, `${name} at ${path}`)
+  }
 })
 
 test('the person’s own chats are not an assistant’s to read, nor what is said in them', async t => {

@@ -144,6 +144,25 @@ test('what reads like a credential is one, in each way a file writes it, and wha
   ] as const) assert.equal(holdsSecret(text, settings), false, text)
 })
 
+test('one line that names a credential many times is read in one pass', () => {
+  const line = `# ${'token: a '.repeat(120_000)}`
+  const began = performance.now()
+  assert.equal(holdsSecret(line, true), true, 'the last one ends the line')
+  assert.equal(holdsSecret(`${line}{`, true), false)
+  // Read again for each match, a line of this length takes most of a minute.
+  assert.ok(performance.now() - began < 5000, `${performance.now() - began} ms`)
+})
+
+test('a line a search found cannot send the desk to a file outside the project', async t => {
+  const { assistant, use, first, stranger } = await rig(t)
+  await writeFile(join(stranger.path, 'signing.txt'), '-----BEGIN PRIVATE KEY-----\nMIIEexample\n') // hd-secrets-ok: made up
+  // Read as ripgrep prints a match, what these lines say is a path: one out of the project, and one that is not there.
+  const lines = ['signing.txt', 'missing.txt'].map(name => `/../../stranger/${name}:1:colour`)
+  await writeFile(join(first.path, 'notes.txt'), `${lines.join('\n')}\ncolour ${':1:'.repeat(2000)}\n`)
+  const found = ok(await use(await assistant({ start: true }), 'search', 'search_text', { pattern: 'colour' })).text
+  for (const line of lines) assert.ok(found.includes(line), `${line}\n${found.slice(0, 400)}`)
+})
+
 test('each way of writing a credential is left out of a file, a search and a change', async t => {
   const { assistant, use, first } = await rig(t)
   const key = '-----BEGIN PRIVATE KEY-----\nMIIEfirstline\nMIIEsecondline\n-----END PRIVATE KEY-----' // hd-secrets-ok: made up
@@ -214,6 +233,22 @@ test('a tool that would ask the person, publish, or start an agent is refused be
   for (const tool of ['git_push', 'pr_create', 'pr_merge', 'pr_review']) no(await use(worker, 'git', tool), /Start a task and ask its agent/)
   const board = kernel.list('tool').find(one => one.owner === kernel.plugins().find(two => two.identity.id === 'team')!.instanceId)!
   no(await use(worker, 'team', board.name), /Start a task and ask its agent/)
+  assert.deepEqual(ran, [])
+})
+
+test('a tool held by another plugin’s check does not run once Start work is taken away', async t => {
+  const { host, assistant, use, ran, kernel } = await rig(t)
+  let reached!: () => void, release!: () => void
+  const checking = new Promise<void>(resolve => { reached = resolve }), gate = new Promise<void>(resolve => { release = resolve })
+  await kernel.load(installed('slow', {}, ctx => {
+    ctx.hooks.register({ event: 'preToolUse', match: ['greet'], handle: async () => { reached(); await gate; return { decision: 'allow' } } })
+  }, ['hooks']))
+  const worker = await assistant({ start: true })
+  const answer = use(worker, 'greeter', 'greet', { who: 'Jane' })
+  await checking
+  await host.call('assistants/update', { id: (await host.call('assistants/state', {})).assistants[0]!.id, permission: 'start', allowed: false })
+  release()
+  no(await answer, /changed what this assistant may do/, 'assistantNotAllowed')
   assert.deepEqual(ran, [])
 })
 

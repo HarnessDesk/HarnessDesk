@@ -26,8 +26,8 @@ const flowRig = await import(new URL('../../../server/dist/test/fixtures/flow-ho
 
 const REAL_HOST_TEST_MS = 4 * LOADED_MACHINE_MS
 const CLIENT = 'example-client@1.0.0'
-/** A Flow saved in the project, so the catalogue holds it: one person step. */
-const SAVED = 'version: 2\nname: MCP proof\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship it }\n'
+/** A Flow saved in the project, so the catalogue holds it: one person step, named by its one input. */
+const SAVED = 'version: 2\nname: MCP proof\ninputs: { brief: { label: What to ship, default: Ship it } }\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: "{{brief}}" }\n'
 
 /** A desk with its client door, in a private directory, and a project holding one saved Flow. */
 const personDesk = async (t: TestContext) => {
@@ -143,8 +143,12 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     await h.host.call('app/mcpStarts/set', { revision: before.revision, dailyStarts: 1 })
     const [assistant] = (await h.host.call('assistants/state', {})).assistants
     await h.host.call('assistants/update', { id: assistant!.id, permission: 'start', allowed: true })
-    const started = await server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent' })
+    // An input that begins like a file's name on the command line is the words it says, never what is in that file.
+    const file = join(r.directory, 'brief.md')
+    await writeFile(file, 'Read from the file')
+    const started = await server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent', input: [`brief=@${file}`] })
     assert.equal(started.isError, undefined, text(started))
+    assert.equal((await h.host.call('goal/read', { goal: started.structuredContent.team }) as GoalView).board.intents[0]!.title, `@${file}`)
     assert.deepEqual(Object.keys(started.structuredContent).sort(), ['run', 'team'])
     const shown = await server.tool('run_show', { run: started.structuredContent.run })
     assert.equal(shown.isError, undefined, text(shown))

@@ -9,11 +9,10 @@ import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
 import { standsWide } from '../client-agents.js'
-import { isWithinPath } from '../path-confinement.js'
+import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
 import { assertAbsoluteCwd } from '../workspace.js'
-import { shellCheckoutIdentity } from '../worktree.js'
 import { phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
@@ -46,8 +45,9 @@ function lookup(ctx: HostContext, run: string, continuing = false) {
 /**
  * `assistant` is work an assistant hands out, away from the person: never full
  * access, and as careful as a conversation a phone starts, whatever the person
- * saved for their own. Its check is made before the conversation opens, once it
- * has, and as the brief is sent: an agent can take a minute to get that far.
+ * saved for their own. Its check is made right before the conversation opens,
+ * once it has, and as the brief is sent: an agent can take a minute to get that
+ * far. A conversation opened for a brief that is then not sent is removed.
  */
 async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> {
   assertAbsoluteCwd(params)
@@ -103,11 +103,10 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     const options = { ...defaults, ...(seat?.effort ? { effort: seat.effort } : {}),
       ...(seat?.thinking !== undefined ? { thinking: seat.thinking } : {}),
       ...Object.fromEntries(settings.map(setting => [setting.option, setting.value])) }
-    assistant?.stillAllowed()
     const session = await createConversation(ctx, {
       runtime, ...(folder ? { expectedFolder: folder } : {}), ...(params.commit ? { mode: 'test', commit: params.commit } : {}),
       options: { cwd, model, options, ...(mode === 'read' ? { requestedCeiling: 'read', workspaceRoots: [] } : {}) },
-    }, undefined, undefined, async live => {
+    }, assistant?.stillAllowed, undefined, async live => {
       if (seat) await ctx.seats.applyPicks(live, seat)
       if (model && runningOf(live.options(), live.settings()).model !== model)
         refused('The agent could not open the selected model.')
@@ -123,16 +122,28 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   }
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
-  if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title })
+  const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
+  if (!assistant) await name()
   const check = async (live: AgentSession) => {
     const record = ctx.sessions.record(at)
     if (record.running.size || record.approvals.size || record.queue.messages.length) refused('Wait for this conversation to become idle.')
     verify(live)
   }
+  let sent = false
   const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] },
-    assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed }) : check)
+    assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check)
+    .catch(async (error: unknown) => {
+      if (assistant && !previous && !sent) {
+        const test = ctx.sessionWorktrees.test(runtime, receipt.sessionId)
+        await sessionMethods['session/remove'](ctx, { ...at, removed: true }).catch(() => {})
+        if (test) await ctx.sessionWorktrees.abandonTest(test).catch(() => {})
+      }
+      throw error
+    })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)
+  // The work is under way, so a name that does not stick is no reason to say it is not.
+  if (assistant) await name().catch(() => {})
   return receipt
 }
 
@@ -196,26 +207,17 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
   })
 }
 
-/**
- * Whether a file of a checkout is in a project an assistant may read. Git
- * answers for the whole of a repository, and the person may have opened one
- * folder of it. In a checkout of the task's own, a file stands for the same
- * one in the project the task was started in.
- */
-async function openTo(projects: readonly string[], repository: string, project: string): Promise<(path: string) => boolean> {
-  const here = projects.some(one => isWithinPath(one, repository) || isWithinPath(repository, one))
-  const top = here ? repository : (await shellCheckoutIdentity(project).catch(() => null))?.checkoutRoot
-  return path => top !== undefined && projectHolding(resolve(top, path), projects) !== null
-}
-
 async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): Promise<ClientRunChanges> {
   const { run, runtime, sessionId } = lookup(ctx, params.run)
   const session = ctx.registry.get(runtime, sessionId)?.session ?? await ctx.transcripts.recover(runtime, sessionId)
   const checkout = session && await sessionCheckout(ctx, { runtime, sessionId }, session)
   if (!session || !checkout) return refused('HarnessDesk has no change to show for this task. Its folder may not be in Git.')
-  const open = ctx.assistant ? await openTo(ctx.assistant.projects(), checkout.repository, ctx.briefs.listBriefs().find(one => one.run === run)?.project ?? session.cwd) : () => true
+  const projects = ctx.assistant?.projects()
+  // Git answers for the whole of a repository, and the person may have opened one folder of it.
+  const open = (path: string) => !projects || projectHolding(resolve(checkout.repository, path), projects) !== null
   const files = checkout.files.filter(file => open(file.path) && open(movedFrom(file.diff) ?? file.path))
-  const shown = checkoutChanges(files, session.cwd, holdsSecret, CHANGES_BYTES, path => text => holdsSecret(text, settingsFile(path)))
+  const shown = projects ? checkoutChanges(files, session.cwd, holdsSecret, CHANGES_BYTES, path => text => holdsSecret(text, settingsFile(path)))
+    : checkoutChanges(files, session.cwd, leadContainsSecret, CHANGES_BYTES)
   const sign = { context: ' ', add: '+', remove: '-' } as const
   return {
     run,

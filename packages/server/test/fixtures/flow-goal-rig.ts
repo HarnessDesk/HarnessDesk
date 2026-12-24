@@ -368,6 +368,7 @@ export const goalRig = async (
     canReadProvider: (runtime) => rig.readableProviders.has(runtime),
     canDispatch: () => rig.dispatch,
     createGoal: async (input) => {
+      input.stillAllowed?.()
       const room = await team.createRoom('/repo', input.sentence)
       if (input.origin?.kind === 'flow') rig.goals.set(room.id, input.origin.run)
       rig.events.push(`goal:${input.sentence}`)

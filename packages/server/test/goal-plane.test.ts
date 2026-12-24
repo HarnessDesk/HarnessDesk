@@ -18,6 +18,22 @@ import { tempDir } from './scratch.js'
 
 const exec = promisify(execFile)
 
+test('a Goal is not kept once whoever asked may no longer make it, however long it waited its turn', async () => {
+  const { store, plane } = await rig()
+  let allowed = true, release!: () => void, reached!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve }), held = new Promise<void>(resolve => { reached = resolve })
+  const save = store.save.bind(store)
+  store.save = async (...given) => { store.save = save; reached(); await gate; return await save(...given) }
+  const first = plane.create({ root: '/work/repo', sentence: 'First' })
+  await held
+  const second = plane.create({ root: '/work/repo', sentence: 'Second' }, { stillAllowed: () => { if (!allowed) throw new Error('Taken away.') } })
+  allowed = false
+  release()
+  await first
+  await assert.rejects(second, /Taken away/)
+  assert.deepEqual(store.list().map(one => one.goal.sentence).filter(said => said === 'First' || said === 'Second'), ['First'])
+})
+
 /** A real `MemoryPlane`, optionally wrapping `capture` with a caller-controlled delay — this file's own stand-in for the old bare `citationCheck` injection point. */
 const rig = async (
   root = '/work/repo',

@@ -1,10 +1,12 @@
+import { realpathSync, statSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 
 import type { Library, LibraryDefinition } from '@harnessdesk/protocol'
 
 import { projectHolding } from './assistant-door.js'
 import { leadContainsSecret } from './lead/secrets.js'
+import { isWithinPath } from './path-confinement.js'
 import { holdsCredentials, withoutSecretHunks } from './phone-thread.js'
 
 /**
@@ -29,9 +31,24 @@ const STANDS_FOR_ONE = /^(?:|…+|\.{3,}|\*+|•+|x{3,}|\[redacted\]|<[^>]*>|\$\
 /** What a settings file writes where there is no value, or where one of another shape begins. */
 const NO_VALUE = /^(?:null|~|true|false|["'[{|>#].*)$/i
 
-/** Whether a settings file's bare word is all there is of the value, or stands at its key and not in a comment's prose. */
-const isValue = (text: string, from: number, to: number): boolean =>
-  /^[ \t]*(?:#.*)?$/.test(text.slice(to).split('\n', 1)[0]!.replace(/\r$/, '')) || !/^\s*(?:#|;|\/\/)/.test(text.slice(text.lastIndexOf('\n', from) + 1, to))
+/** Whether a place in a text is in a line that is a comment. Asked in order, and each line is read once: one line can hold a file's worth of matches. */
+const commentLines = (text: string): ((at: number) => boolean) => {
+  let end = -1, comment = false
+  return at => {
+    if (at >= end) {
+      const start = text.lastIndexOf('\n', at) + 1, next = text.indexOf('\n', at)
+      end = next < 0 ? text.length : next
+      comment = /^\s*(?:#|;|\/\/)/.test(text.slice(start, end))
+    }
+    return comment
+  }
+}
+/** Whether nothing but a comment follows on the line. */
+const endsLine = (text: string, at: number): boolean => {
+  const rest = /[ \t]*(?:#|\r?$)/my
+  rest.lastIndex = at
+  return rest.test(text)
+}
 
 /** A file whose bare words are values: there `password: swordfish` is a password, and in a program it is a name. */
 export const settingsFile = (path: string): boolean => /\.(?:ya?ml|toml|ini|cfg|conf|properties|tfvars)$/i.test(path)
@@ -44,6 +61,7 @@ export const settingsFile = (path: string): boolean => /\.(?:ya?ml|toml|ini|cfg|
 export function holdsSecret(text: string, settings = false): boolean {
   if (PRIVATE_KEY.test(text) || leadContainsSecret(text)) return true
   for (const [, password] of text.matchAll(PASSWORD_IN_ADDRESS)) if (!STANDS_FOR_ONE.test(password!)) return true
+  const inComment = commentLines(text)
   for (const { index, 0: { length }, ...found } of text.matchAll(NAMED)) {
     const [gap, sign, bare] = [found[1], found[2], found[5]], quoted = found[3] ?? found[4]
     if (quoted !== undefined) {
@@ -51,7 +69,9 @@ export function holdsSecret(text: string, settings = false): boolean {
       if (!STANDS_FOR_ONE.test(quoted) && (settings || !/\s/.test(quoted.trim()))) return true
     } else if (bare !== undefined && !STANDS_FOR_ONE.test(bare)) {
       // `NAME=value` is how a value is set in a shell. `name = value` is a program's, where a bare word is another name.
-      if ((sign === '=' && !gap) || (settings && !NO_VALUE.test(bare) && isValue(text, index, index + length))) return true
+      if (sign === '=' && !gap) return true
+      // In a settings file it is the value, unless the line is a comment and goes on: then it is prose.
+      if (settings && !NO_VALUE.test(bare) && (!inComment(index) || endsLine(text, index + length))) return true
       if (bare.length >= 6 && /[\d#%&*+/=@^~-]/.test(bare) && !/[()[\]{}<>]/.test(bare)) return true
     }
   }
@@ -79,22 +99,34 @@ const byLine = (text: string, keeps: (line: string) => boolean = line => !holdsS
 
 /** Longer than this, a file is not searched for a key, and what was found in it is left out. */
 const SEARCHED_FILE = 4 * 1024 * 1024
-/** Whether a file has a private key in it. One line of a key says nothing about itself. */
-const keyFile = async (path: string): Promise<boolean> => {
-  const info = await stat(path).catch(() => null)
+/** Whether a file in this folder has a private key in it. One line of a key says nothing about itself. */
+const keyFile = async (root: string, path: string): Promise<boolean> => {
+  // A path read out of a match can be what the matched line says, so where it leads is looked at before the file is.
+  const real = await realpath(resolve(root, path)).catch(() => null)
+  if (real === null || !isWithinPath(root, real)) return false
+  const info = await stat(real).catch(() => null)
   if (!info?.isFile()) return false
-  return info.size > SEARCHED_FILE || PRIVATE_KEY.test(await readFile(path, 'latin1').catch(() => ''))
+  return info.size > SEARCHED_FILE || PRIVATE_KEY.test(await readFile(real, 'latin1').catch(() => ''))
 }
 
-/** Every way to read `path:line:text`, as ripgrep prints a match: a file's own name can have `:12:` in it. */
-const readings = (line: string): { readonly path: string; readonly text: string }[] =>
-  [...line.matchAll(/:\d+:/g)].map(({ index, 0: at }) => ({ path: line.slice(0, index), text: line.slice(index + at.length) }))
+/** More `:12:` than this in one line are the text's, not a file name's. */
+const READINGS = 4
+/** The ways to read `path:line:text`, as ripgrep prints a match: a file's own name can have `:12:` in it. */
+const readings = (line: string): { readonly path: string; readonly text: string }[] => {
+  const ways: { path: string; text: string }[] = []
+  for (const { index, 0: at } of line.matchAll(/:\d+:/g)) {
+    ways.push({ path: line.slice(0, index), text: line.slice(index + at.length) })
+    if (ways.length === READINGS) break
+  }
+  return ways
+}
 
 /** The matches of a search, without the ones a credential is in or beside. A line that is not a match is judged whole. */
 async function matchesKept(text: string, root: string): Promise<string> {
   const paths = [...new Set(text.split('\n').flatMap(line => readings(line).map(one => one.path)))]
+  const real = await realpath(root).catch(() => root)
   const keys = new Set<string>()
-  for (const path of paths) if (await keyFile(resolve(root, path))) keys.add(path)
+  for (const path of paths) if (await keyFile(real, path)) keys.add(path)
   return byLine(text, line => {
     const ways = readings(line)
     return ways.length === 0 ? !holdsSecret(line)
@@ -141,24 +173,37 @@ export async function screenBuiltInAnswer(tool: string, args: Readonly<Record<st
   }
 }
 
+/** Whether a file or folder really is in an open project, wherever a link of its name leads. */
+const openPath = (path: string, projects: readonly string[]): boolean => {
+  try { return projectHolding(realpathSync(path), projects) !== null } catch { return false }
+}
+
+/** Whether this is a skill in an open project: a folder with its text in it, or the text itself. Either can be a link that leads elsewhere. */
+export const openSkill = (path: string, projects: readonly string[]): boolean => {
+  try {
+    const text = realpathSync(statSync(path).isDirectory() ? join(path, 'SKILL.md') : path)
+    return /\.md$/i.test(text) && openPath(path, projects) && projectHolding(text, projects) !== null
+  } catch { return false }
+}
+
 /**
  * The library as an assistant has it: which skills and tools servers each
- * agent has, by name. A server's entry says what it runs or where it is, and
- * that can carry a key, so its name is all there is of it. A copy outside the
- * open projects is the person's own setup, and is not listed.
+ * agent has, by name. The rest of an entry is read from whichever copy the
+ * library came to first, and can say what a server runs, where it is, or what
+ * a skill outside the open projects is for. So a name, who has it and the
+ * copies in the open projects are all there is of it; `library/definition`
+ * gives such a copy's text.
  */
 export function screenLibrary(library: Library, projects: readonly string[]): Library {
-  const open = (path: string) => projectHolding(path, projects) !== null
-  const words = (text: string | null | undefined) => text && !holdsSecret(text) ? text : null
   return {
     ...library,
-    locations: library.locations.filter(one => open(one.path)),
-    entries: library.entries.map(({ title, description, update: _update, ...entry }) => ({
-      ...entry,
-      ...(entry.kind === 'skill' ? { title: words(title), description: words(description) } : {}),
-      copies: entry.copies.filter(one => open(one.path)),
+    locations: library.locations.filter(one => openPath(one.path, projects)),
+    entries: library.entries.map(({ update: _update, ...entry }) => ({
+      ...entry, title: null, description: null, catalogTokens: null,
+      copies: entry.copies.filter(one => entry.kind === 'skill' && !one.hollow ? openSkill(one.path, projects) : openPath(one.path, projects)),
       reach: entry.reach.map(({ runtime, state, basis }) => ({ runtime, state, basis })),
     })),
+    gaps: library.gaps.map(gap => ({ ...gap, reason: 'HarnessDesk could not read all of it.' })),
   }
 }
 
