@@ -10823,3 +10823,9 @@ and Usage are where the desk reports cost.
   ledger or a Lead request with an uncertain outcome still holds or stops the
   goal. A start that may already have created a run blocks the next start
   until the desk can reconcile it. Sending another could create duplicate work.
+- **A failure sentence says what happened and what to do.** It no longer says
+  what the try cost, which the 2026-12-10 entry on failed requests had it do.
+  The ledger counts each try as before.
+- **A limit set while workers run is checked at once.** The desk reads their
+  cost when the person saves the limit, so a cost it cannot read stops the
+  goal then, not at the next reading.

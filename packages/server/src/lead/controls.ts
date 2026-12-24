@@ -738,6 +738,8 @@ export class LeadControls {
   setSpendLimit(value: LeadSpendLimitSet): Promise<LeadWindowProjection> { return this.#queue(async () => {
     const input = parseLeadSpendLimitSet(value)
     await this.options.journal.setSpendLimit(input.usdMicros, input.expectedRevision, this.options.now(), this.options.stopEffects)
+    // Without a limit an unreadable cost held nothing. A limit set while workers run has to know it now, not at the next reading.
+    if (input.usdMicros !== null) try { await this.options.meterSpend?.() } catch { /* The next round and the Lead's own requests still check the ledger. */ }
     return this.#projection()
   }) }
   /** A schedule slot redeems only a previously person-approved contract, and gets

@@ -110,8 +110,8 @@ it.each([null, 'resume', 'decide-plan'] as const)('shows Resume only for wayOut=
   if (wayOut === 'decide-plan') { expect(button('Review plan')).toBeUndefined(); await focusDecision('plan'); expect(document.activeElement?.closest('[data-lead-decision]')?.getAttribute('data-lead-decision')).toBe('plan') }
 })
 it.each([
-  ['lead-request-unsent', "This computer did not send Dex's last request, so nothing was spent. Sending a message tries again.", false],
-  ['lead-request-unsent-again', "This computer again did not send Dex's request, so nothing was spent. This computer's log names the check that stopped it.", true],
+  ['lead-request-unsent', "This computer did not send Dex's last request. Sending a message tries again.", false],
+  ['lead-request-unsent-again', "This computer again did not send Dex's request. This computer's log names the check that stopped it.", true],
   ['lead-request-held', "This computer held back Dex's last request because part of the conversation looked like a password, key or token", false],
   ['lead-request-held-again', "This computer held back Dex's request again because part of the conversation still looks like a password, key or token. This computer's log names the request.", true],
   ['lead-request-withheld', "Dex's instructions, memory or rules look like they hold a password, key or token", false],
@@ -130,7 +130,7 @@ it.each([
 it.each([
   ['lead-request-key-missing', 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.'],
   ['lead-request-key-unreadable', "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead."],
-  ['lead-request-key-refused', 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.'],
+  ['lead-request-key-refused', 'The model service refused the saved model key. Enter a working key in Settings › Lead.'],
 ] as const)('says %s, offers Lead settings as the fix, and never Resume', async (waitReason, words) => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: null, waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
   expect(box.textContent).toContain(words)
@@ -141,14 +141,14 @@ it.each([
   expect([...document.querySelectorAll('[data-slot="row"]')].some(row => row.textContent?.startsWith('Key'))).toBe(true)
 })
 it.each([
-  ['lead-request-rejected', "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words."],
-  ['lead-request-too-long', "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request."],
-  ['lead-request-provider-error', "The model service had an error. What this try cost is unknown, so the desk records the full estimate. Try again."],
+  ['lead-request-rejected', "The model service refused Dex's request. Try again, or send it in other words."],
+  ['lead-request-too-long', "The conversation is too long for the model. Summarise it from Dex's menu, or start a new request."],
+  ['lead-request-provider-error', "The model service had an error. Try again."],
   ['lead-request-key-locked', "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again."],
   ['lead-request-unreachable', "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again."],
-  ['lead-request-timed-out', "The model service took too long to answer. What this try cost is unknown, so the desk records the full estimate. Try again."],
-  ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.'],
-  ['lead-request-uncertain', "The request was interrupted before an answer came back. What it cost is unknown, so the desk records the full estimate. Try again."],
+  ['lead-request-timed-out', "The model service took too long to answer. Try again."],
+  ['lead-request-rate-limited', 'The model service is limiting requests, and Dex stopped retrying. Try again in a few minutes.'],
+  ['lead-request-uncertain', "The request was interrupted before an answer came back. Try again."],
 ] as const)('says %s in its own sentence beside Resume', async (waitReason, words) => {
   const base = leadProjection(), { box } = await mount({ ...base, wayOut: 'resume', waitReason, failure: leadRequestFailure(waitReason, 'Dex')!, thread: { ...base.thread, state: 'waiting-for-user' } })
   expect(box.textContent).toContain(words)
@@ -159,7 +159,7 @@ it.each([
 it('says how long the model service asked to wait, in the host\'s own sentence', async () => {
   const base = leadProjection(), failure = leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: Date.parse('2026-10-18T12:10:00Z'), waitMs: 600_000 })!
   const { box } = await mount({ ...base, wayOut: 'resume', waitReason: 'lead-request-rate-limited', failure, thread: { ...base.thread, state: 'waiting-for-user' } })
-  expect(box.textContent).toContain('The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.')
+  expect(box.textContent).toContain('The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped. Try again after that.')
   expect(box.textContent).not.toContain('Try again in a few minutes')
 })
 it('gives the workers\' cost as what it waits on only when the goal has a spending limit', async () => {

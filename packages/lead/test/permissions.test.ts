@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LEAD_LIMITS, parseClientMessage, parseLeadAcceptanceContract, parseLeadBudgetState, parseLeadPermissionPolicy, type LeadPermissionPolicy } from '@harnessdesk/protocol'
+import { LEAD_LIMITS, parseClientMessage, parseLeadAcceptanceContract, parseLeadBudgetState, parseLeadPermissionPolicy, type LeadCaps, type LeadPermissionPolicy } from '@harnessdesk/protocol'
 import * as lead from '../src/index.js'
 
 const contract = parseLeadAcceptanceContract({
@@ -27,6 +27,16 @@ const context = () => ({
     workerUsdMicros: 20, reservedUsdMicros: 0, roundsAdmitted: 1, spend: 'known', stop: null }),
   budgetWorkHeld: false, now: 100, policyInterpretation: 'idle',
 })
+/** The hold as the ledger derives it from a worker reading of this quality, the way the host hands it over. */
+const held = (quality: 'known' | 'unknown' | 'partial' | 'stale', caps: LeadCaps = contract.caps): boolean => {
+  const event = { version: 1, now: 100 } as const
+  let ledger = lead.reduceLeadBudget(null, { ...event, type: 'initialize', logicalGoalId: 'logical-1', caps, freshnessMs: 50 })
+  ledger = lead.reduceLeadBudget(ledger, { ...event, type: 'bind', goalId: 'team-1', executionId: 'run-1' })
+  ledger = lead.reduceLeadBudget(ledger, { ...event, type: 'observe', at: 100, revision: 1, source: 'worker-samples', sourceIds: ['sample-1'],
+    goalId: 'team-1', executionIds: ['run-1'], quality: quality === 'stale' ? 'known' : quality, usdMicros: quality === 'known' || quality === 'stale' ? 20 : null })
+  return lead.leadBudgetWorkHeld(ledger, quality === 'stale' ? 151 : 100)
+}
+const uncapped: LeadCaps = { ...contract.caps, usdMicros: LEAD_LIMITS.maxUsdMicros }
 const request = () => ({ method: 'flow/execution/stop', params: { run: 'run-1', reason: 'Stop work' },
   project: contract.project, runId: 'run-1', start: null })
 
@@ -44,7 +54,7 @@ test('ordinary chats use project policy and known headroom without a reviewed co
       assert.equal(decide(r, { ...c, desk: policy('plan') }).effect, 'deny')
       assert.equal(decide(r, { ...c, desk: policy('default') }).effect, 'ask')
       assert.equal(decide(r, { ...c, policyInterpretation: 'interpreting' }).effect, 'deny')
-      assert.equal(decide(r, { ...c, budgetWorkHeld: true, budget: { ...c.budget, spend: 'unknown' } }).effect, 'deny')
+      assert.equal(decide(r, { ...c, budgetWorkHeld: held('unknown'), budget: { ...c.budget, spend: 'unknown' } }).effect, 'deny')
       assert.equal(decide(r, { ...c, budget: { ...c.budget, leadUsdMicros: 500 } }).effect, 'deny')
     }
   }
@@ -130,9 +140,9 @@ test('every immutable floor survives project allow, manage mode and an approved 
     { label: 'stale policy consent', floor: 'consent', context: { approved: { ...context().approved, consent: { ...context().approved.consent, policyRevision: 0 } } } },
     { label: 'caps', floor: 'budget', context: { budget: { ...context().budget, leadUsdMicros: 500, stop: { reason: 'budget', revision: 1 } } } },
     { label: 'rounds', floor: 'budget', context: { budget: { ...context().budget, roundsAdmitted: 3 } } },
-    { label: 'unknown spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'unknown' } } },
-    { label: 'stale spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'stale' } } },
-    { label: 'partial spend', floor: 'budget', context: { budgetWorkHeld: true, budget: { ...context().budget, spend: 'partial' } } },
+    { label: 'unknown spend', floor: 'budget', context: { budgetWorkHeld: held('unknown'), budget: { ...context().budget, spend: 'unknown' } } },
+    { label: 'stale spend', floor: 'budget', context: { budgetWorkHeld: held('stale'), budget: { ...context().budget, spend: 'stale' } } },
+    { label: 'partial spend', floor: 'budget', context: { budgetWorkHeld: held('partial'), budget: { ...context().budget, spend: 'partial' } } },
     { label: 'missing budget', floor: 'budget', context: { budget: null } },
     { label: 'policy interpretation', floor: 'policy-interpretation', context: { policyInterpretation: 'interpreting' } },
   ]
@@ -362,7 +372,7 @@ test('approved stop and abandon remain available under every degraded admission 
     { now: 200 }, { now: NaN },
     { budget: null },
     { budget: { ...context().budget, stop: { reason: 'budget', revision: 1 } } },
-    ...['unknown', 'stale', 'partial'].map(spend => ({ budgetWorkHeld: true, budget: { ...context().budget, spend } })),
+    ...(['unknown', 'stale', 'partial'] as const).map(spend => ({ budgetWorkHeld: held(spend), budget: { ...context().budget, spend } })),
     { budget: { ...context().budget, roundsAdmitted: 3 } },
     { budget: { ...context().budget, leadUsdMicros: 480 } },
     { budget: { ...context().budget, reservedUsdMicros: 470 } },
@@ -529,11 +539,15 @@ test('the Lead sets and cancels a reminder with no selected project', () => {
 })
 
 
-test('chat start trusts the ledger hold verdict and refuses when it is missing', () => {
+test('chat start follows the ledger: a cost it cannot read holds it only under a limit, and a missing verdict refuses', () => {
   const base = context()
-  const c = { ...base, approved: null, budget: { ...base.budget, spend: 'unknown', caps: { ...base.budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros } } }
+  const c = { ...base, approved: null, budget: { ...base.budget, spend: 'unknown', caps: uncapped } }
   const r = { method: 'lead/chat/start', params: { text: 'Do work' }, project: contract.project, runId: null, start: null }
-  assert.equal(decide(r, { ...c, budgetWorkHeld: false }).effect, 'allow')
+  for (const quality of ['unknown', 'partial', 'stale'] as const) {
+    assert.equal(decide(r, { ...c, budgetWorkHeld: held(quality, uncapped) }).effect, 'allow', quality)
+    assert.equal(decide(r, { ...c, budget: { ...base.budget, spend: quality }, budgetWorkHeld: held(quality) }).floor, 'budget', quality)
+  }
+  assert.equal(decide(r, { ...base, approved: null, budgetWorkHeld: held('known') }).effect, 'allow')
   assert.equal(decide(r, { ...c, budgetWorkHeld: undefined }).floor, 'budget')
   assert.equal(decide(r, { ...c, budgetWorkHeld: true }).floor, 'budget')
 })

@@ -833,13 +833,13 @@ test('a rate limit given up on carries the wait the model service asked for to t
   await s.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
   const wait = await s.controls.readThread()
   assert.deepEqual(wait.failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit', retryAt: 600_100,
-    detail: 'The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.' })
+    detail: 'The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped. Try again after that.' })
   assert.equal(wait.wayOut, 'resume')
   // Without a stated wait the sentence still says what happened and what to do.
   const plain = await rig({ configured: true })
   await plain.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
   assert.deepEqual((await plain.controls.readThread()).failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit',
-    detail: 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.' })
+    detail: 'The model service is limiting requests, and Dex stopped retrying. Try again in a few minutes.' })
 })
 
 test('a goal that stalled with nothing started projects its own wait reason and offers Resume', async () => {

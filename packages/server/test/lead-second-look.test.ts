@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LEAD_LIMITS } from '@harnessdesk/protocol'
-import { initialLeadState, type LeadState } from '@harnessdesk/lead'
+import { LEAD_LIMITS, type LeadCaps } from '@harnessdesk/protocol'
+import { initialLeadState, leadBudgetWorkHeld, reduceLeadBudget, type LeadState } from '@harnessdesk/lead'
 import { decideLeadSecondLook, leadDoneStopId, leadSecondLookAuthorized, leadSecondLookKey, type LeadSecondLookInput } from '../src/lead/second-look.js'
 import { sourceDigest, type FlowLeadGuard, type StoredFlowExecution } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
@@ -15,6 +15,17 @@ const input = (over: Partial<LeadSecondLookInput> = {}): LeadSecondLookInput => 
   observedBlocker: { kind: 'pull-request', repository: 'acme/acme-web', number: 231, state: 'merged', observedAt: 3_000, changedAt: 2_000 },
   ...over,
 })
+
+type Reading = 'known' | 'unknown' | 'stale' | 'partial' | 'ambiguous'
+/** The hold as the ledger derives it from a worker reading of this quality, the way the host hands it over. */
+const held = (spend: Reading, caps: LeadCaps): boolean => {
+  const event = { version: 1, now: 2_000 } as const, known = spend === 'known' || spend === 'stale'
+  let ledger = reduceLeadBudget(null, { ...event, type: 'initialize', logicalGoalId: 'goal-1', caps, freshnessMs: 1_000 })
+  ledger = reduceLeadBudget(ledger, { ...event, type: 'bind', goalId: 'team-1', executionId: 'run-1' })
+  ledger = reduceLeadBudget(ledger, { ...event, type: 'observe', at: 2_000, revision: 1, source: 'worker-samples', sourceIds: ['sample-1'],
+    goalId: 'team-1', executionIds: ['run-1'], quality: known ? 'known' : spend, usdMicros: known ? 300_000 : null })
+  return leadBudgetWorkHeld(ledger, spend === 'stale' ? 3_001 : 3_000)
+}
 
 test('a named merged blocker permits a new round on the same approved run', () => {
   const decision = decideLeadSecondLook(input())!
@@ -53,9 +64,15 @@ test('restart requires approved scope and known dollar and round allowance, incl
   const base = input(), budget = base.budget
   assert.equal(decideLeadSecondLook(input({ approved: false })), null)
   for (const over of [{ roundsAdmitted: 3 }, { workerUsdMicros: 2_900_000 }, { reservedUsdMicros: 2_600_000 },
-    { spend: 'unknown' as const }, { spend: 'stale' as const }, { spend: 'partial' as const }, { spend: 'ambiguous' as const },
     { stop: { reason: 'budget' as const, revision: 1 } }])
-    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, ...over }, budgetWorkHeld: 'spend' in over })), null)
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, ...over } })), null)
+  const caps = { ...budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros }
+  assert.equal(held('known', budget.caps), false)
+  for (const spend of ['unknown', 'stale', 'partial', 'ambiguous'] as const) {
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, spend }, budgetWorkHeld: held(spend, budget.caps) })), null, spend)
+    // Without a spending limit the ledger holds nothing for a cost it cannot read.
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, caps, spend }, budgetWorkHeld: held(spend, caps) }))?.action, 'restart', spend)
+  }
 })
 
 const done = (): LeadSecondLookInput => {
@@ -92,7 +109,7 @@ test('incomplete or temporally impossible edit and check records do not infer mi
 test('no second look can steer past an existing budget latch or an unknown allowance', () => {
   const base = done()
   assert.equal(decideLeadSecondLook({ ...base, budget: { ...base.budget, stop: { reason: 'rounds', revision: 1 } } }), null)
-  assert.equal(decideLeadSecondLook({ ...base, budgetWorkHeld: true, budget: { ...base.budget, spend: 'unknown' } }), null)
+  assert.equal(decideLeadSecondLook({ ...base, budgetWorkHeld: held('unknown', base.budget.caps), budget: { ...base.budget, spend: 'unknown' } }), null)
 })
 
 test('said and check names are bounded plain text, never executable instructions', () => {

@@ -15,7 +15,7 @@ export const LEAD_KEY_WAITS = ['lead-request-key-missing', 'lead-request-key-unr
 export const leadWaitNeedsKey = (reason: string | null | undefined): boolean =>
   (LEAD_KEY_WAITS as readonly (string | null | undefined)[]).includes(reason)
 
-/** The desk refused the request before it was sent, so nothing was spent and no reply is owed. A surface says the
+/** The desk refused the request before it was sent, so no reply is owed. A surface says the
  * request was not sent, and why, rather than that the Lead is waiting on the person. */
 export const LEAD_UNSENT_WAITS = ['lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again'] as const
 export const leadWaitUnsent = (reason: string | null | undefined): boolean =>
@@ -25,33 +25,33 @@ export const leadWaitNeedsChange = (reason: string | null | undefined): boolean 
   (LEAD_SETUP_WAITS as readonly (string | null | undefined)[]).includes(reason)
 
 /** A Lead request that did not complete, as each surface names it. `{label}` is the Lead's name. These are the request
- * waits a person reads as a failure of the request, not as the Lead waiting on them; a cancelled request is neither. */
+ * waits a person reads as a failure of the request, not as the Lead waiting on them; a cancelled request is neither.
+ * A sentence says what happened and what to do, never what the try cost: Usage says that. */
 export const LEAD_REQUEST_FAILURE_TEXT = {
-  'lead-request-refused': '{label} could not send its request, so nothing was spent. Sending a message tries again.',
-  'lead-request-rate-limited': 'The model service is limiting requests, and {label} stopped retrying, so nothing was spent. Try again in a few minutes.',
+  'lead-request-refused': '{label} could not send its request. Sending a message tries again.',
+  'lead-request-rate-limited': 'The model service is limiting requests, and {label} stopped retrying. Try again in a few minutes.',
   'lead-request-failed': 'The request was interrupted. Sending a message also continues.',
   'lead-request-max-tokens': 'The request reached its response limit.',
   'lead-request-invalid-response': 'The provider returned an unreadable response.',
-  // Handed to the model service with no answer the desk could settle: the cost is unknown, so the whole amount held
-  // for the request is counted, and the sentence says so, never leaving a try that cost the goal something unsaid.
-  'lead-request-uncertain': "The request was interrupted before an answer came back. What it cost is unknown, so the desk records the full estimate. Try again.",
-  'lead-request-unsent': "This computer did not send {label}'s last request, so nothing was spent. Sending a message tries again.",
-  'lead-request-unsent-again': "This computer again did not send {label}'s request, so nothing was spent. This computer's log names the check that stopped it. Sending a message tries again.",
-  'lead-request-held': "This computer held back {label}'s last request because part of the conversation looked like a password, key or token, so nothing was spent. Sending a message tries again.",
+  // Handed to the model service with no answer the desk could settle: the ledger counts the whole amount held for it.
+  'lead-request-uncertain': "The request was interrupted before an answer came back. Try again.",
+  'lead-request-unsent': "This computer did not send {label}'s last request. Sending a message tries again.",
+  'lead-request-unsent-again': "This computer again did not send {label}'s request. This computer's log names the check that stopped it. Sending a message tries again.",
+  'lead-request-held': "This computer held back {label}'s last request because part of the conversation looked like a password, key or token. Sending a message tries again.",
   'lead-request-held-again': "This computer held back {label}'s request again because part of the conversation still looks like a password, key or token. This computer's log names the request.",
-  'lead-request-withheld': "{label}'s instructions, memory or rules look like they hold a password, key or token, so this computer did not send its request and nothing was spent. Remove it from {label}'s memory or rules, then send a message.",
+  'lead-request-withheld': "{label}'s instructions, memory or rules look like they hold a password, key or token, so this computer did not send its request. Remove it from {label}'s memory or rules, then send a message.",
   // One cause, one sentence, and what to do. The words name no provider: a surface that shows one takes it from data.
   'lead-request-key-missing': '{label} has no model key, so nothing was sent. Add a model key in Settings › Lead.',
   'lead-request-key-unreadable': "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead.",
   // The keystore would not hand the key over just now (locked, or asleep): the key itself may be fine, so this one may be tried again.
   'lead-request-key-locked': "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.",
-  'lead-request-key-refused': 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.',
-  'lead-request-rejected': "The model service refused {label}'s request, so nothing was spent. Try again, or send it in other words.",
-  'lead-request-too-long': "The conversation is too long for the model, so nothing was spent. Summarise it from {label}'s menu, or start a new request.",
-  // A server error can follow a request the model service ran, so its cost is never called nothing.
-  'lead-request-provider-error': "The model service had an error. What this try cost is unknown, so the desk records the full estimate. Try again.",
+  'lead-request-key-refused': 'The model service refused the saved model key. Enter a working key in Settings › Lead.',
+  'lead-request-rejected': "The model service refused {label}'s request. Try again, or send it in other words.",
+  'lead-request-too-long': "The conversation is too long for the model. Summarise it from {label}'s menu, or start a new request.",
+  // A server error can follow a request the model service ran, so the ledger never counts it as free.
+  'lead-request-provider-error': "The model service had an error. Try again.",
   'lead-request-unreachable': "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.",
-  'lead-request-timed-out': "The model service took too long to answer. What this try cost is unknown, so the desk records the full estimate. Try again.",
+  'lead-request-timed-out': "The model service took too long to answer. Try again.",
 } as const
 export type LeadRequestFailureReason = keyof typeof LEAD_REQUEST_FAILURE_TEXT
 /**
@@ -115,7 +115,7 @@ export const leadWaitWords = (ms: number): string => {
   return minutes < 90 ? count(minutes, 'minute') : count(Math.ceil(minutes / 60), 'hour')
 }
 /** The rate-limit sentence when the model service said how long to wait. */
-export const LEAD_RATE_LIMIT_WAIT_TEXT = 'The model service is limiting requests and asked for a wait of about {wait}, so {label} stopped and nothing was spent. Try again after that.'
+export const LEAD_RATE_LIMIT_WAIT_TEXT = 'The model service is limiting requests and asked for a wait of about {wait}, so {label} stopped. Try again after that.'
 export const leadRequestFailure = (reason: string | null | undefined, label: string, rateLimit?: LeadRateLimitFacts | null): LeadRequestFailure | null => {
   if (!reason || !Object.hasOwn(LEAD_REQUEST_FAILURE_TEXT, reason)) return null
   const waited = reason === 'lead-request-rate-limited' && rateLimit ? rateLimit : null

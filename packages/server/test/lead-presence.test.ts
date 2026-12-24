@@ -1639,3 +1639,20 @@ test('spend alone shows neither an away digest nor a morning brief, but an expli
   assert.equal(recap.kind, 'recap')
   assert.equal(recap.spentUsdMicros, 250_000)
 })
+
+test('a recap the person asks for opens over a morning brief they have not dismissed, and the brief comes back after it', async t => {
+  const r = await rig(t)
+  await r.store.updateBrief({ enabled: true, at: '07:30' })
+  await r.store.read(desktop, { active: true })
+  r.setNow(new Date(2026, 10, 10, 8, 0).getTime())
+  const at = r.now() - 60 * MIN
+  r.setItems([work('work-1', 'done', at, { closedAt: at, outcome: 'done' })])
+  await r.store.tick()
+  const brief = (await r.store.read(desktop)).digest!
+  assert.equal(brief.kind, 'brief')
+  r.tick(MIN)
+  const recap = (await r.store.read(desktop, { recap: true })).digest!
+  assert.equal(recap.kind, 'recap')
+  await r.store.dismiss(desktop, recap.id)
+  assert.equal((await r.store.read(desktop)).digest?.id, brief.id)
+})

@@ -546,7 +546,9 @@ export class LeadPresenceStore {
     const covered = (digest: LeadDigest) => (this.#stored.seen ?? []).some(span => digest.from >= span.from && digest.to <= span.at)
     const held = mark?.pending
     const pending = held && (held.kind === 'recap' || held.items.length || held.more) && !covered(held) ? held : null
-    return parseLeadPresenceView({ version: 1, digest: showBrief ?? pending, asks: this.#askStates(), brief: this.#stored.brief })
+    // A recap the person just asked for comes before a brief they have not dismissed; the brief returns once it is dismissed.
+    const asked = pending?.kind === 'recap' && showBrief && pending.to >= showBrief.to
+    return parseLeadPresenceView({ version: 1, digest: asked ? pending : showBrief ?? pending, asks: this.#askStates(), brief: this.#stored.brief })
   }
 
   /**

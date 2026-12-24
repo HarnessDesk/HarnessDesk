@@ -674,6 +674,27 @@ test('uncapped: a Lead request whose cost never came back neither stops the work
   assert.notEqual(s.rig.flows.executionOf(run.id)!.state, 'stopped')
 })
 
+for (const readable of [true, false]) test(`a limit set while a worker runs is checked at once: its cost ${readable ? 'reads, and it goes on' : 'cannot be read, and the goal stops'}`, async t => {
+  const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
+  const run = await s.start()
+  await s.observe(0)
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: readable, samples: [] }) })
+  await s.budgets.meter(s.journal)
+  assert.equal(s.journal.state.budget!.stop, null, 'without a limit neither reading stops the goal')
+  const { LeadControls } = await import('../src/lead/controls.js')
+  const controls = new LeadControls({ journal: s.journal, project: s.project, model: 'fixture', now: () => 100, nextId: () => 'unused', push() {},
+    meterSpend: () => s.budgets.meter(s.journal), decidePerson: async () => {}, decideResult: async () => {},
+    service: { async status() { return { configured: true, protection: 'encrypted' as const } }, async setKey() {}, async deleteKey() {}, async assertPublic() {},
+      async send() { return { status: 'completed' } } } })
+  t.after(async () => { controls.close() })
+  // No turn starts or ends in between: only the saved limit asks for the reading.
+  await controls.setSpendLimit({ usdMicros: 5_000_000, expectedRevision: s.journal.state.seq })
+  await s.budgets.idle()
+  assert.equal(s.journal.state.budget!.caps.usdMicros, 5_000_000)
+  assert.equal(leadBudgetProjection(s.journal.state.budget!, 100).stop?.reason, readable ? undefined : 'unknown-spend')
+  assert.equal(s.rig.flows.executionOf(run.id)!.state === 'stopped', !readable)
+})
+
 test('a withdrawn project still stops an uncapped goal on recovery', async t => {
   const s = await leadRig(t, undefined, { caps: { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 10 } })
   await s.start()

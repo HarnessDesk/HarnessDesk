@@ -603,24 +603,25 @@ test('an older host window projection without stage fields remains readable', ()
 test('every request failure sentence names the Lead the person chose, never "the Lead"', () => {
   for (const [reason, text] of Object.entries(protocol.LEAD_REQUEST_FAILURE_TEXT)) {
     assert.doesNotMatch(text, /\bthe Lead\b/i, reason)
+    assert.doesNotMatch(text, /spent|cost|estimate/i, `${reason} says nothing about money`)
     assert.doesNotMatch(protocol.leadRequestFailure(reason, 'Lex')!.detail, /\bthe Lead\b|\{label\}/i, reason)
   }
-  assert.equal(protocol.leadRequestFailure('lead-request-refused', 'Lex')!.detail, 'Lex could not send its request, so nothing was spent. Sending a message tries again.')
-  assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Lex')!.detail, 'The model service is limiting requests, and Lex stopped retrying, so nothing was spent. Try again in a few minutes.')
+  assert.equal(protocol.leadRequestFailure('lead-request-refused', 'Lex')!.detail, 'Lex could not send its request. Sending a message tries again.')
+  assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Lex')!.detail, 'The model service is limiting requests, and Lex stopped retrying. Try again in a few minutes.')
 })
 
 test('each cause of a failed Lead request is one sentence that says what to do, and names no provider', () => {
   const said = (reason: string) => protocol.leadRequestFailure(reason, 'Dex')!
   assert.equal(said('lead-request-key-missing').detail, 'Dex has no model key, so nothing was sent. Add a model key in Settings › Lead.')
   assert.equal(said('lead-request-key-unreadable').detail, "This computer can't read the saved model key, so nothing was sent. Enter it again in Settings › Lead.")
-  assert.equal(said('lead-request-key-refused').detail, 'The model service refused the saved model key, so nothing was spent. Enter a working key in Settings › Lead.')
-  assert.equal(said('lead-request-rejected').detail, "The model service refused Dex's request, so nothing was spent. Try again, or send it in other words.")
-  assert.equal(said('lead-request-too-long').detail, "The conversation is too long for the model, so nothing was spent. Summarise it from Dex's menu, or start a new request.")
-  assert.equal(said('lead-request-provider-error').detail, "The model service had an error. What this try cost is unknown, so the desk records the full estimate. Try again.")
+  assert.equal(said('lead-request-key-refused').detail, 'The model service refused the saved model key. Enter a working key in Settings › Lead.')
+  assert.equal(said('lead-request-rejected').detail, "The model service refused Dex's request. Try again, or send it in other words.")
+  assert.equal(said('lead-request-too-long').detail, "The conversation is too long for the model. Summarise it from Dex's menu, or start a new request.")
+  assert.equal(said('lead-request-provider-error').detail, "The model service had an error. Try again.")
   assert.equal(said('lead-request-key-locked').detail, "The computer's keychain did not release the model key, so nothing was sent. Unlock the computer and try again.")
   assert.equal(said('lead-request-unreachable').detail, "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.")
-  assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer. What this try cost is unknown, so the desk records the full estimate. Try again.")
-  assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back. What it cost is unknown, so the desk records the full estimate. Try again.")
+  assert.equal(said('lead-request-timed-out').detail, "The model service took too long to answer. Try again.")
+  assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back. Try again.")
   // Rule 8: a sentence about the model service never carries a runtime's or a provider's brand.
   for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.doesNotMatch(said(reason).detail, /anthropic|claude|openai|codex|cursor/i, reason)
   // A key the person must enter first is the fix a surface offers in place of Resume; no other failure names one.
@@ -637,7 +638,7 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
 
 test('a rate limit given up on says how long the model service asked to wait, when it said', () => {
   const waited = protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', { retryAt: 1_000_000, waitMs: 120_000 })!
-  assert.equal(waited.detail, 'The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped and nothing was spent. Try again after that.')
+  assert.equal(waited.detail, 'The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped. Try again after that.')
   assert.equal(waited.retryAt, 1_000_000)
   assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', null)!.retryAt, undefined)
   // The wait belongs to the rate limit alone.
