@@ -1139,10 +1139,10 @@ harnessdesk card answer TEAM 4 merged
 
 ## Using it from an agent (MCP)
 
-`harnessdesk mcp` serves these commands to an agent as an MCP server, over standard input and output. Add it to an MCP client once:
+`harnessdesk mcp` serves these commands to an agent as an MCP server, over standard input and output. Add it to an MCP client once, for every project:
 
 ```sh
-claude mcp add harnessdesk -- harnessdesk mcp
+claude mcp add --scope user harnessdesk -- harnessdesk mcp
 ```
 
 Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call. `connect` opens HarnessDesk when it is not running; every other tool says that no desk is running and points to it. Only the command line inside the app can open it, and only on macOS.

@@ -160,7 +160,7 @@ test('the MCP section lists a tool for each command it is given and says why a c
   const text = render({ ...table, mcp })
   assert.match(text, /## Using it from an agent \(MCP\)\n/)
   assert.ok(text.indexOf('## A first session') < text.indexOf('## Using it from an agent (MCP)'))
-  assert.match(text, /claude mcp add harnessdesk -- harnessdesk mcp/)
+  assert.match(text, /claude mcp add --scope user harnessdesk -- harnessdesk mcp/, 'for every project: without a scope it is added to one folder')
   assert.match(text, /\| `ping` \| \[`ping`\]\(#harnessdesk-ping\) \| Read \|/)
   assert.match(text, /\| `pour_out` \| \[`pour out`\]\(#harnessdesk-pour-out\) \| Start work \|/)
   assert.match(text, /`connect` opens HarnessDesk/)
