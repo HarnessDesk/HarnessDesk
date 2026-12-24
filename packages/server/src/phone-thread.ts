@@ -1190,7 +1190,7 @@ const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean):
  * no line of one that holds credentials, or of a hunk with a secret in it, is sent: unlike a turn's change, this one
  * has files no agent ever reported.
  */
-export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean): PhoneSessionChanges => {
+export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean, budget = THREAD_BYTES): PhoneSessionChanges => {
   let truncated = false
   // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
   const byPath = new Map<string, string>()
@@ -1204,7 +1204,7 @@ export const checkoutChanges = (files: readonly { readonly path: string; readonl
     if (kept.length < diff.length) truncated = true
     return update(path, kept)
   }), cwd, () => { truncated = true }).map((file, index) => ({ ...file, ...counts[index]! }))
-  const fitted = fitChanges({ type: 'changes', id: '', files: all }, THREAD_BYTES)
+  const fitted = fitChanges({ type: 'changes', id: '', files: all }, budget)
   const shown = fitted?.type === 'changes' ? fitted.files : []
   const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)
   return { files: shown, ...(truncated || shown.length < all.length || lines(shown) < lines(all) ? { truncated: true } : {}) }

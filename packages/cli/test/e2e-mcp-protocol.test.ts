@@ -85,7 +85,7 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
 
   await t.test('tools/list is the generated table, nothing more', async () => {
     const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean } }[]
-    assert.equal(listed.length, 19)
+    assert.equal(listed.length, 26)
     assert.deepEqual(listed.map(tool => tool.name), toolsOf(COMMANDS).map(tool => tool.name))
     assert.ok(listed.every(tool => tool.inputSchema.additionalProperties === false))
     assert.ok(!listed.some(tool => Object.hasOwn(MCP_EXCLUDED, tool.name)))

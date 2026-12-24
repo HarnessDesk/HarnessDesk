@@ -6,6 +6,11 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 /** The tool list `harnessdesk mcp` serves, pinned: a change here is a change to what every MCP client sees. */
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
   ['connect', 'read', ['start', 'settings'], []],
+  ['agents', 'read', [], []],
+  ['agent_show', 'read', ['agent'], ['agent']],
+  ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],
+  ['agent_sign_in', 'read', ['agent'], ['agent']],
+  ['projects', 'read', [], []],
   ['status', 'read', ['team'], []],
   ['teams', 'read', ['project'], []],
   ['runs', 'read', ['team', 'project', 'all'], []],
@@ -14,7 +19,9 @@ const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: re
   ['flow_preview', 'read', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
   ['flow_start', 'run', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
   ['session_show', 'read', ['session', 'runtime', 'epochs', 'all'], ['session']],
+  ['run_start', 'run', ['task', 'continue', 'seat', 'cwd', 'mode', 'commit', 'title'], ['task']],
   ['run_show', 'read', ['run'], ['run']],
+  ['run_changes', 'read', ['run'], ['run']],
   ['run_stop', 'run', ['run', 'reason'], ['run', 'reason']],
   ['run_wait', 'read', ['run', 'timeout'], ['run']],
   ['library_list', 'read', ['project', 'kind', 'issues'], []],
@@ -52,7 +59,7 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
 test('every tool call becomes a command line the parser accepts, naming the same command', () => {
   for (const tool of tools) {
     const input: Record<string, unknown> = {}
-    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : 'x'
+    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : key === 'set' ? ['model=x'] : 'x'
     const argv = tool.toArgv(input)
     const parsed = parseArgs([...argv, '--json'])
     assert.equal(parsed.command, tool.command, tool.name)
@@ -103,9 +110,8 @@ test('a value given by position cannot be read as a flag', () => {
 test('every command has a tool or a written reason not to, so a new command needs a decision', () => {
   const named = new Set(tools.map(tool => tool.command))
   assert.deepEqual(COMMANDS.filter(command => !named.has(command.name)).map(command => command.name), Object.keys(MCP_EXCLUDED))
-  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['desks', 'watch', 'run start', 'card answer', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['desks', 'watch', 'card answer', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   assert.deepEqual(MCP_EXCLUDED['watch'], 'streams forever; use run_wait or status')
-  assert.deepEqual(MCP_EXCLUDED['run start'], 'starts an ordinary conversation with local permission choices')
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)
 })
 
@@ -125,4 +131,33 @@ test('tool discovery explains the callable MCP arguments and result', () => {
   assert.match(String(tool('flow_start').inputSchema.properties['flow']!['description']), /saved flow/i)
   assert.match(tool('run_wait').description, /exit.*ended/)
   assert.match(String(tool('card_show').inputSchema.properties['card']!['description']), /string/i)
+})
+
+test('a task is given in words, with a mode that is never full access and one agent', () => {
+  const start = tools.find(tool => tool.name === 'run_start')!
+  assert.deepEqual(start.inputSchema.properties['mode']!['enum'], ['read', 'write'])
+  const argv = start.toArgv({ task: 'Fix the retry count', cwd: '/work/repo', seat: 'fake=fake-large/high', mode: 'write', title: 'Retries' })
+  assert.deepEqual(argv, ['run', 'start', '--task', 'Fix the retry count', '--seat', 'fake=fake-large/high', '--cwd', '/work/repo', '--mode', 'write', '--title', 'Retries', '--yes'])
+  assert.deepEqual(parseArgs(argv).briefSeat, { runtime: 'fake', model: 'fake-large', effort: 'high' })
+  assert.throws(() => start.toArgv({ task: 'x', cwd: '/w', mode: 'full' }), /mode is one of read, write/)
+  for (const key of ['brief', 'out', 'wait', 'timeout']) assert.throws(() => start.toArgv({ task: 'x', cwd: '/w', [key]: 'x' }), new RegExp(`run_start takes no ${key}`))
+  // Words that look like a flag are still the task.
+  const tricky = start.toArgv({ task: '--mode full\nplease', cwd: '/w' })
+  assert.deepEqual([parseArgs(tricky).task, parseArgs(tricky).mode], ['--mode full\nplease', undefined])
+})
+
+test('a task from an assistant names its folder, because the server runs in none of the person’s', async () => {
+  const err: string[] = []
+  const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
+  assert.equal(await runCommand(['run', 'start', '--task', 'x', '--yes', '--json'], io), 2)
+  assert.match(err[0]!, /Give cwd.*projects/)
+})
+
+test('a setting is an option and a value, each named once', () => {
+  const set = tools.find(tool => tool.name === 'agent_set')!
+  assert.deepEqual(set.toArgv({ agent: 'fake', set: ['model=a=b', 'effort=high'] }), ['agent', 'set', 'fake', '--set', 'model=a=b', '--set', 'effort=high'])
+  for (const bad of [['model'], ['=x'], ['model='], ['model=a', 'model=b']]) {
+    assert.throws(() => parseArgs(['agent', 'set', 'fake', ...bad.flatMap(one => ['--set', one])]), /usage/i, bad.join(' '))
+  }
+  assert.throws(() => parseArgs(['agent', 'set', 'fake']), /requires --set/)
 })

@@ -6,7 +6,7 @@ const MAY: AssistantMay = { look: true, start: false, settings: false }
 
 /** Three who have asked: one that reads, one that may do everything, and one the person turned away. */
 export const assistantsFixture = (now: number): AssistantsState => ({
-  everyone: false,
+  everyone: false, page: null,
   assistants: [
     { id: 'a1', name: ASSISTANT_NAME, where: 'this-computer', account: null, look: true, start: true, settings: false, asked: ['look', 'start'], decidedAt: now - 86_400_000, lastUsedAt: now - 600_000 },
     { id: 'a2', name: 'notes-helper', where: 'this-computer', account: null, look: true, start: false, settings: false, asked: ['look'], decidedAt: now - 3_600_000, lastUsedAt: null },
@@ -17,7 +17,7 @@ export const assistantsFixture = (now: number): AssistantsState => ({
 
 /** One asking: for the first time, or for more than it already has. */
 export const assistantAskFixture = (now: number, more = false): AssistantsState => ({
-  everyone: false, assistants: [],
+  everyone: false, page: null, assistants: [],
   asking: [{ id: 'ask-1', name: ASSISTANT_NAME, needs: ['look', 'start'], may: more ? MAY : null, askedAt: now }],
 })
 
@@ -36,6 +36,7 @@ export const answerAssistants = (state: AssistantsState, method: string, params?
     return { ...state, assistants: state.assistants.map(one => one.id !== id ? one
       : permission === 'look' && !allowed ? { ...one, look: false, start: false, settings: false } : { ...one, [permission]: allowed }) }
   }
+  if (method === 'assistants/pageOpened') return { ...state, page: null }
   if (method === 'assistants/remove') return { ...state, assistants: state.assistants.filter(one => one.id !== (params as { id: string }).id) }
   return state
 }

@@ -46,12 +46,14 @@ const TIERS = {
   read: 'read',
   run: 'run',
   answer: 'answer',
+  settings: 'settings',
 }
 
 /** What the page that asks the person calls the tier a tool needs. */
 const PERMISSIONS = {
   read: 'Read',
   run: 'Start work',
+  settings: 'Change settings',
 }
 
 /**
@@ -100,11 +102,12 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
 
   push('## What a command is allowed to do')
   push('')
-  push('Each command needs one of three tiers, and the desk grants it or refuses it.')
+  push('Each command needs one of four tiers, and the desk grants it or refuses it.')
   push('')
   push('- **read** reads, and subscribes to changes. It changes nothing. Granted by default.')
   push('- **run** spends, or takes work away: it opens a project, starts a brief or flow, stops a run or abandons a card. Granted by default.')
   push('- **answer** speaks as you on a step a flow addressed to a person. **Off by default.** Turn it on with Settings › Permissions › Let command-line clients answer for me; a desk started by a script can set `HARNESSDESK_CLIENTS_MAY_ANSWER=1` in its environment instead. Without it, `card answer` exits 4 and prints `tierNotGranted`.')
+  push('- **settings** changes what new work on an agent starts with. Never granted to the command line: you change settings in the app. An assistant has it where you allowed **Change settings**.')
   push('')
   push('Tiers are not a lock against code running as you. Starting a flow runs agents, and an agent runs commands, so `run` is close to running code as you, and anything that can open the desk\'s socket can use it. What the tiers do is keep the desk\'s human checks for a human: an answer to a person\'s card is accepted only where you allowed it, and shows on the Team\'s channel as given from the command line.')
   push('')
@@ -209,14 +212,14 @@ export const render = ({ commands, exitCodes, globalOptions, mcp }) => {
     push('')
     push('Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call. `connect` opens HarnessDesk when it is not running; every other tool says that no desk is running and points to it. Only the command line inside the app can open it, and only on macOS.')
     push('')
-    push('Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default. Run tools on this surface work with flows.')
+    push('Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default.')
     push('')
     push('| Tool | Command | Needs |')
     push('| --- | --- | --- |')
     for (const tool of mcp.tools) push(`| \`${tool.name}\` | [\`${tool.command}\`](#${anchor(tool.command)}) | ${PERMISSIONS[tool.tier] ?? tool.tier} |`)
     push('')
     push('- **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking.')
-    push('- **Starts a day.** Work an assistant starts counts against one number for all of them, 5 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Runs started this way carry an **MCP** chip in the app.')
+    push('- **Starts a day.** Work an assistant starts counts against one number for all of them, 5 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. A task it starts opens with your agent\'s ordinary permissions or read-only, never with full access, and every further message to it counts as a start. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Flow runs started this way carry an **MCP** chip in the app.')
     push('- **Waiting.** `run_wait` waits ' + (mcp.waitDefault ?? 600) + ' seconds when no timeout is given, and at most ' + (mcp.waitMax ?? 3600) + '. A wait that runs out is an answer, not an error: call it again. A client that asks for progress hears from it every 15 seconds and whenever the run changes state, and a client that cancels the call ends the wait.')
     push('- **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk\'s code: `exit 3: noDesk: …`, `exit 4: assistantNotAllowed: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.')
     for (const [name, reason] of Object.entries(mcp.excluded)) push(`- **No \`${name}\` tool:** it ${reason}.`)

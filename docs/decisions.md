@@ -10777,3 +10777,33 @@ before.
   applied to words the person had not read.
 - **The desk's own agents never bring the page up.** A seat has its board tools;
   its connection leaves the ask out.
+
+## An assistant sets how an agent works, not what it may do — 2026-12-23
+
+An allowed assistant reads the agents, changes what new work on one starts with,
+starts an ordinary task and reads its changes. Each of those could carry more
+access in with it, so the line is drawn once and used by all of them.
+
+- **Three kinds of setting are an assistant's:** the model, how hard it thinks
+  and its speed. A permission can only be moved toward asking more, by the same
+  rule a phone is held to (`phonePermissionValues`). Any other kind is the
+  person's, including one nobody has placed yet: a setting HarnessDesk cannot
+  name says nothing about what it widens. A choice marked with a risk, or one the
+  app would confirm first, is refused with the reason.
+- **What was agreed is what is read back.** Each value is put to the agent, and
+  its answer is what is saved. If a permitted change moves another control onto a
+  wider choice, as a model tied to its own approval mode can, the whole change is
+  refused. One call's changes are made together or not at all.
+- **A task starts as a phone's does.** `run_start` never takes full access, leaves
+  out a saved choice that never asks, and checks the conversation it opened. A
+  follow-up to a conversation the person has since given more access is refused:
+  that access was given to the person's own work.
+- **Each start and each further turn counts** against Starts a day, since both
+  spend.
+- **Signing in is a page, not a method.** The assistant asks for the app's own
+  sign-in page and learns only that it was asked for. No account name or address
+  is in what it reads.
+- **The terminal reads all of this and changes none of it.** A command line has no
+  page to be allowed on, so `agent set` is refused there.
+- **The Lead has none of these methods.** It has its own tools for work, and it
+  proposes a setting rather than making one.

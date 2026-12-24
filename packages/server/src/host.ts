@@ -408,6 +408,7 @@ import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './worksp
 import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
+import { startAssistantBrief } from './methods/briefs.js'
 import { seatAgent } from './methods/agents.js'
 import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
@@ -6297,10 +6298,8 @@ export class Host {
    * saved where the catalogue finds it, so every grant such a run holds is one
    * the person saved. Seat overrides carry no ceiling, so they cannot raise one.
    */
-  async clientStart(params: HostParams<'flow/start-goal'>, client: string): Promise<FlowExecution> {
-    const admission = await this.#mcpStarts.admit()
-    if (!admission.ok) throw Object.assign(new Error(admission.detail), { wireCode: admission.code })
-    try {
+  clientStart(params: HostParams<'flow/start-goal'>, client: string): Promise<FlowExecution> {
+    return this.#countedStart(async () => {
       if (params.attended === false) {
         throw Object.assign(new Error('An assistant starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
       }
@@ -6312,8 +6311,21 @@ export class Host {
       if (!await this.#savedFlowSource(params.root, params.source)) {
         throw Object.assign(new Error('Start a Flow saved in this project; an assistant cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
       }
-      return await this.clientFlowStart(params, client, 'mcp')
-    } catch (error) {
+      return this.clientFlowStart(params, client, 'mcp')
+    })
+  }
+
+  /** A task from an assistant, or a further turn of one: each is agent work, so each counts against today's number. */
+  clientBriefStart(params: HostParams<'brief/start'>): Promise<HostResult<'brief/start'>> {
+    return this.#countedStart(() => startAssistantBrief(this.#context, params))
+  }
+
+  /** Holds one of today's starts while the work opens, and gives it back when it does not. */
+  async #countedStart<T>(start: () => Promise<T>): Promise<T> {
+    const admission = await this.#mcpStarts.admit()
+    if (!admission.ok) throw Object.assign(new Error(admission.detail), { wireCode: admission.code })
+    try { return await start() }
+    catch (error) {
       await this.#mcpStarts.refund(admission.ticket)
       throw error
     }

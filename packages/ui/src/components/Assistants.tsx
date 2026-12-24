@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { ASSISTANT_PERMISSIONS, type Assistant, type AssistantAsk as Ask, type AssistantMay, type AssistantPermission, type McpStartsView } from '@harnessdesk/protocol'
+import { ASSISTANT_PERMISSIONS, type Assistant, type AssistantAsk as Ask, type AssistantMay, type AssistantPage as AskedPage, type AssistantPermission, type McpStartsView } from '@harnessdesk/protocol'
 
 import { Banner, Button, Checkbox, Chip, CodeText, ConfirmDialog, Dialog, Fieldset, FormStack, InlineParts, NativeSelect, Row, Rows, Section, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
@@ -85,6 +85,20 @@ export const AssistantAsk = () => {
   if (!ask || phones.pending.length > 0) return null
   // A new question is a new page: what was ticked for the one before does not carry into it.
   return <AssistantPage key={ask.id} ask={ask} />
+}
+
+/** Opens a page of the app's own that an assistant asked for, once. What the person does there never reaches the assistant. */
+export const useAssistantPage = (open: (page: AskedPage) => void) => {
+  const store = useStore()
+  const page = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state.page)
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    if (!page || opened.current === page.id) return
+    opened.current = page.id
+    open(page)
+    // Unsaid, the desk forgets the page by itself; this window has already opened it.
+    void store.assistants.pageOpened(page.id).catch(() => {})
+  }, [open, page, store])
 }
 
 const AssistantChange = ({ assistant, onClose }: { readonly assistant: Assistant; readonly onClose: () => void }) => {

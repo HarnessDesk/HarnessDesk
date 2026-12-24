@@ -28,6 +28,7 @@ export const MCP_PROGRESS_EVERY_MS = 15_000
 export const MCP_INSTRUCTIONS = [
   'HarnessDesk runs coding agents on this computer, for the person using it.',
   'Call connect first. It opens HarnessDesk when it is not running, and the first time it asks the person to allow this assistant.',
+  'agents and agent_show say what is there; run_start gives one agent a task, run_wait follows it, run_show and run_changes read what it did.',
   'What the person has not allowed is refused, and only they can change that, in HarnessDesk. Their agents\' questions and approvals are theirs to answer there too.',
 ].join(' ')
 /** What a peer that does not say who it is is called. */

@@ -1,6 +1,6 @@
-import { LEAD_STEP_THINKING, leadStepWords, type ClientMethodName, type CLI_ONLY_METHODS } from '@harnessdesk/protocol'
+import { LEAD_STEP_THINKING, leadStepWords, type ClientMethodName, type CLI_ONLY_METHODS, type NOT_FOR_LEAD_METHODS } from '@harnessdesk/protocol'
 
-type LeadMethod = Exclude<ClientMethodName, keyof typeof CLI_ONLY_METHODS>
+type LeadMethod = Exclude<ClientMethodName, keyof typeof CLI_ONLY_METHODS | keyof typeof NOT_FOR_LEAD_METHODS>
 
 /** One human vocabulary for permission cards and host-observed activity. Unknown calls stay Thinking. */
 const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: string; readonly activity?: string }>> = {

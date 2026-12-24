@@ -38,11 +38,23 @@ export const PRIVATE_CLIENT_METHODS = {
   'consent/policy/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
-export const CLI_ONLY_METHODS = {
+/** What the command line and an allowed assistant reach and the Lead does not: it starts, reads and stops its work
+ * through its own tools, and it never changes what the person set. */
+export const NOT_FOR_LEAD_METHODS = {
   'brief/start': 'run',
   'brief/read': 'read',
   'brief/list': 'read',
   'brief/stop': 'run',
+  'brief/changes': 'read',
+  'client/agents': 'read',
+  'client/agent': 'read',
+  'client/agent/set': 'settings',
+  // Opens HarnessDesk's own sign-in page for the person. Nothing about the sign-in passes through here.
+  'client/agent/signIn': 'read',
+  'client/projects': 'read',
+} as const satisfies Partial<Record<HostMethodName, ClientTier>>
+
+export const CLI_ONLY_METHODS = {
   'flow/person-card': 'read',
   // `harnessdesk plugin dev`'s reload of a plugin the person installed from a folder. A person's command, so no MCP
   // client or Lead reaches it, and the host answers it only while Reload from the command line is on.
@@ -55,6 +67,7 @@ export const CLI_ONLY_METHODS = {
 export const CLIENT_METHODS = {
   ...PRIVATE_CLIENT_METHODS,
   ...CLI_ONLY_METHODS,
+  ...NOT_FOR_LEAD_METHODS,
   'client/hello': 'read',
   'client/subscribe': 'read',
   'session/loadout': 'read',

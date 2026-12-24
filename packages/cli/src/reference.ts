@@ -70,6 +70,10 @@ export const TEAM_ARGUMENT: ArgumentDoc = {
   name: 'team',
   description: 'A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.',
 }
+export const AGENT_ARGUMENT: ArgumentDoc = {
+  name: 'agent',
+  description: 'The agent’s id, as `harnessdesk agents` lists it.',
+}
 export const RUN_ARGUMENT: ArgumentDoc = {
   name: 'run',
   description: 'The id from `run start` or `harnessdesk runs`.',

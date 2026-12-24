@@ -61,7 +61,6 @@ export class ToolInputError extends Error {}
 export const MCP_EXCLUDED: Readonly<Record<string, string>> = {
   desks: 'greets every desk running here, and each would ask the person; an assistant uses the one its server was given',
   watch: 'streams forever; use run_wait or status',
-  'run start': 'starts an ordinary conversation with local permission choices',
   'card answer': 'speaks as the person, which an assistant never does; the person answers at the desk',
   record: 'reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal',
   'plugin new': 'writes a folder on the person\'s machine; plugin work is done at the command line',
@@ -76,28 +75,49 @@ export const MCP_RUN_WAIT_MAX = 3600
 
 /** Flags no tool offers. */
 const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats'])
-const LISTS = new Set(['input', 'seat'])
+const LISTS = new Set(['input', 'seat', 'set'])
 const FILES = new Set(['briefFile', 'contextFile'])
+/**
+ * What one tool leaves out of its command or insists on. A task's words come in
+ * the call, never from a file on the person's machine, and its end is waited for
+ * by run_wait. Full access is not among its modes, and the desk refuses it too.
+ */
+const SHAPES: Readonly<Record<string, { readonly drop: ReadonlySet<string>; readonly required: readonly string[]; readonly schemas: Readonly<Record<string, Record<string, unknown>>> }>> = {
+  'run start': {
+    drop: new Set(['brief', 'out', 'wait', 'timeout']),
+    required: ['task'],
+    schemas: {
+      task: { type: 'string', minLength: 1, maxLength: 100_000, description: 'What the agent should do, in full. It sees nothing of this conversation.' },
+      cwd: { type: 'string', minLength: 1, maxLength: 4096, description: 'The folder to work in, as a full path: one projects lists, or another. Needed for a new task; leave it out with continue.' },
+      mode: { type: 'string', enum: ['read', 'write'], description: 'write (the default) edits files in the folder and asks the person for anything past that. read changes nothing.' },
+      seat: { type: 'string', minLength: 1, maxLength: 512, description: 'Which agent, and optionally its model and effort for this task only: AGENT, AGENT=MODEL or AGENT=MODEL/EFFORT, with ids from agents and agent_show. Left out, the agent and model the person has chosen.' },
+      continue: { type: 'string', minLength: 1, maxLength: 4096, description: 'The run id of a finished task to send this to as its next message. It keeps its agent, folder and mode.' },
+      commit: { type: 'string', minLength: 1, maxLength: 4096, description: 'With mode read, work on a separate checkout of this commit, branch or tag.' },
+      title: { type: 'string', minLength: 1, maxLength: 4096, description: 'What to call the task. Left out, the first line of task.' },
+    },
+  },
+}
 
 interface Slot { readonly key: string; readonly spelling?: string; readonly switch: boolean; readonly required: boolean; readonly value?: string }
 
 /** Reads a usage line: its positional `<tokens>` in order, and each flag with whether it takes a value and whether it is required. */
 function slotsOf(command: CommandLike): Slot[] {
   const rest = command.usage.slice(command.name.length)
-  const tokens = rest.match(/\[|\]|\||<[a-z]+>|--[a-z-]+|[^\s[\]|]+/g) ?? []
+  const tokens = rest.match(/[[\]()|]|<[a-z]+>|--[a-z-]+|[^\s[\]()|]+/g) ?? []
   const slots: Slot[] = []
   let depth = 0
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
-    if (token === '[') { depth++; continue }
-    if (token === ']') { depth--; continue }
+    // Neither an optional flag nor one of several alternatives is required by itself.
+    if (token === '[' || token === '(') { depth++; continue }
+    if (token === ']' || token === ')') { depth--; continue }
     const positional = /^<([a-z]+)>$/.exec(token)
     if (positional) { slots.push({ key: positional[1]!, switch: false, required: depth === 0 }); continue }
     if (!token.startsWith('--')) continue
     const key = FLAG_KEYS[token]
     if (!key) throw new Error(`${command.name}: usage names ${token}, which the parser does not know`)
     const next = tokens[i + 1]
-    const value = next && !/^(\[|\]|\||<.*>|--.*)$/.test(next) ? next : undefined
+    const value = next && !/^([[\]()|]|<.*>|--.*)$/.test(next) ? next : undefined
     if (value !== undefined) i++
     slots.push({ key, spelling: token, switch: value === undefined, required: depth === 0, value })
   }
@@ -109,22 +129,40 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
     description: 'Starts an attended run of a saved flow from the project, user or built-in catalogue. The tool call confirms the start, which can spend agent usage. The run can pause for a person.',
     returns: 'The new `run` and `team` ids.',
   },
-  'run stop': { description: 'Stops a flow run with the supplied reason and interrupts its seats without opening the next card.' },
+  agents: { returns: '`agents`: each with `id`, `name`, `state` (ready, idle until first used, starting, or unavailable with a `problem`), `signedIn` (yes, no, notNeeded or unknown), `plan`, `usage` and `model`, the model new work starts on.' },
+  'agent set': {
+    description: 'Changes what new work on an agent starts with: its model, how hard it thinks, its speed. Read agent_show first for the option ids and values. What an agent may do without asking can only be made more careful here; the person changes the rest in HarnessDesk. Every change in one call is made, or none is. To choose a model for one task only, give seat to run_start instead.',
+    returns: 'The agent and its `options` after the change.',
+  },
+  'agent sign-in': {
+    description: 'Opens HarnessDesk\'s own sign-in page for an agent, for the person to finish there. Never ask the person for a password, code or key.',
+    returns: '`opened`. It means the page was asked for, not that anybody signed in: ask the person to say when they have, then read agents.',
+  },
+  projects: { description: 'Lists the projects open on this desk, the most recently used first. Use open to add a folder.' },
+  'run start': {
+    description: 'Gives one agent a task, or with continue sends the next message to a task that has finished. The tool call confirms the start, which spends agent usage and counts as one of today\'s starts. It returns at once: follow it with run_wait, then read run_changes.',
+    returns: '`run` (the id the other run tools take), `runtime`, `sessionId` and `mode`.',
+  },
+  'run changes': { description: 'Shows what changed in a task\'s folder since the task began, committed or not, as a diff. A long one is cut, and a file that may hold a secret is named without its text. A Flow\'s changes are in its Team, in HarnessDesk.' },
+  'run stop': { description: 'Stops a task or a Flow run, with the supplied reason. A Flow opens no further card.' },
   'card abandon': { description: 'Abandons a card with the supplied reason. This can open the next role once the round finishes. To stop the whole run, call run_stop.' },
   'waiting': {
     description: 'Lists the current person cards, questions, tool approvals and evidence waits. Answer questions and tool approvals in the app.',
     returns: 'A `waiting` array with stable item ids, a Team id when known, a kind, a summary, and the applicable card, run or seat.',
   },
   'run wait': {
-    description: 'Waits for a flow to finish or need a person, up to the requested timeout.',
-    returns: '`run`, `state`, `reason`, `exit` and `ended`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
+    description: 'Waits for a task or a Flow run to finish or need the person, up to the requested timeout. When it needs the person, they answer in HarnessDesk; then call this again.',
+    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged`; a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
   },
   connect: {
     description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
     returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left).',
   },
-  runs: { description: 'Lists flow runs, newest first. Set all to include ended runs.' },
-  'run show': { description: 'Reads a flow run and its recorded state, rounds and ending.' },
+  runs: { description: 'Lists tasks (their `kind` is `brief`) and Flow runs, newest first. Set all to include ended ones. With a team, only its Flow runs.' },
+  'run show': {
+    description: 'Reads a task or a Flow run as it stands now, without waiting.',
+    returns: 'For a task: `outcome` (null while it runs), `lastMessage`, `filesChanged`, `servers` and `usage`. For a Flow: its `state`, `rounds`, `reason` and `document`.',
+  },
   'library show': { returns: 'The library entry, usage and definition as JSON. With text set to true, returns the readable definition as plain text.' },
 }
 
@@ -132,12 +170,14 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
 const PERMISSION: Readonly<Record<string, string>> = { read: 'Read', run: 'Start work', settings: 'Change settings' }
 
 function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
+  const own = SHAPES[command.name]?.schemas[slot.key]
+  if (own) return own
   const described = slot.spelling
     ? command.options.find(option => option.flag === slot.spelling)?.description
     : command.arguments.find(argument => argument.name === slot.key)?.description
   const words = slot.key === 'card' ? 'The whole-number card id, written as a string of digits (for example, "42"). Keep its Team id for follow-up calls.'
     : command.name === 'flow start' && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue.'
-    : command.name === 'run stop' && slot.key === 'run' ? 'The flow run id returned by runs or flow_start.'
+    : command.name === 'run stop' && slot.key === 'run' ? 'The run id from run_start, flow_start or runs.'
     : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow or a task.'
     : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, or turn a plugin on or off.'
     : described
@@ -178,7 +218,8 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
 }
 
 function toolOf(command: CommandLike): McpTool {
-  const slots = slotsOf(command).filter(slot => !DROPPED.has(slot.key))
+  const shape = SHAPES[command.name]
+  const slots = slotsOf(command).filter(slot => !DROPPED.has(slot.key) && !shape?.drop.has(slot.key))
   const positional = slots.filter(slot => !slot.spelling)
   const flags = slots.filter(slot => slot.spelling)
   for (const one of positional) {
@@ -186,14 +227,14 @@ function toolOf(command: CommandLike): McpTool {
   }
   const properties: Record<string, Record<string, unknown>> = {}
   for (const slot of slots) properties[slot.key] = propertyOf(command, slot)
-  const required = slots.filter(slot => slot.required).map(slot => slot.key)
+  const required = slots.filter(slot => slot.required || shape?.required.includes(slot.key)).map(slot => slot.key)
   const confirms = command.flags.includes('yes')
   const description = [
     MCP_COPY[command.name]?.description ?? command.description,
     `Returns: ${MCP_COPY[command.name]?.returns ?? command.json}`,
     `Needs: ${PERMISSION[command.tier] ?? command.tier}, which the person allows in HarnessDesk.`,
   ].join('\n\n')
-  const name = command.name.replace(/ /g, '_')
+  const name = command.name.replace(/[ -]/g, '_')
   return {
     name,
     title: command.name,
@@ -219,12 +260,15 @@ function toolOf(command: CommandLike): McpTool {
           if (value) argv.push(slot.spelling!)
           continue
         }
-        if (LISTS.has(slot.key)) {
+        if (properties[slot.key]!['type'] === 'array') {
           if (!Array.isArray(value) || value.length > 32) throw new ToolInputError(`${slot.key} is a list of at most 32 strings`)
           for (const one of value) argv.push(slot.spelling!, textOf(slot.key, { type: 'string' }, one))
           continue
         }
-        argv.push(slot.spelling!, textOf(slot.key, properties[slot.key]!, value))
+        const text = textOf(slot.key, properties[slot.key]!, value)
+        // Text that starts like a flag is still this flag's value.
+        if (text.startsWith('--')) argv.push(`${slot.spelling!}=${text}`)
+        else argv.push(slot.spelling!, text)
       }
       if (confirms) argv.push('--yes')
       return argv

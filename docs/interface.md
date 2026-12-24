@@ -2510,6 +2510,13 @@ switch that allows one. `HARNESSDESK_ASSISTANTS=1` allows every assistant on a
 scripted desk, and the section says so. A run started this way carries an **MCP**
 chip before its title in a Team's Runs, whose hover title names the client.
 
+With **Change settings**, an assistant's change to an agent shows at once where
+the person would make it: the composer of a new session and Settings › Runtimes
+read the same saved values (`runtime/defaultsChanged`). When an assistant asks
+for an agent's sign-in, the app comes forward with **Sign in** open on that
+agent, once (`useAssistantPage`); if no window was open, it opens there within
+ten minutes. A task it starts is an ordinary conversation in the sidebar.
+
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
 clients. The per-desk preference `clientsMayAnswer` grants the `answer` tier

@@ -3,7 +3,7 @@ import { open, readFile, rename, rm } from 'node:fs/promises'
 
 import {
   ASSISTANT_PERMISSIONS, assistantName,
-  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPermission, type AssistantsState,
+  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPermission, type AssistantsState,
 } from '@harnessdesk/protocol'
 
 /**
@@ -64,6 +64,8 @@ export class Assistants {
   /** By name: one page for a name, however many calls it makes. */
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
+  /** The page an assistant asked the window to open. The newest one only, and only until a window has opened it. */
+  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout> } | null = null
   #loaded: Promise<void> | null = null
   /** Every change goes through one chain, so two answers never start from the same record. */
   #chain: Promise<unknown> = Promise.resolve()
@@ -153,9 +155,31 @@ export class Assistants {
     })
   }
 
+  /** Asks the window for one of its own pages. With no window open the app opens one, which finds it here. */
+  show(page: Omit<AssistantPage, 'id'>): void {
+    if (this.#page) clearTimeout(this.#page.expiry)
+    const asked: AssistantPage = { ...page, id: randomUUID() }
+    const expiry = setTimeout(() => { void this.shown(asked.id) }, ASSISTANT_ASK_MS)
+    expiry.unref()
+    this.#page = { asked, expiry }
+    this.#changed()
+  }
+
+  /** A window has opened the page, so the next one to connect does not open it again. */
+  async shown(id: string): Promise<AssistantsState> {
+    if (this.#page?.asked.id === id) {
+      clearTimeout(this.#page.expiry)
+      this.#page = null
+      this.#changed()
+    }
+    return this.state()
+  }
+
   /** The desk is closing: the pages go with it, and a call still waiting is told to come back. Resolves once what was answered is saved. */
   async dispose(): Promise<void> {
     for (const name of [...this.#waiting.keys()]) this.#close(name, false)
+    if (this.#page) clearTimeout(this.#page.expiry)
+    this.#page = null
     this.#listeners.clear()
     await this.#chain
   }
@@ -227,7 +251,7 @@ export class Assistants {
   }
 
   #view(): AssistantsState {
-    return { assistants: this.#assistants, asking: [...this.#waiting.values()].map(one => one.ask), everyone: this.#everyone() }
+    return { assistants: this.#assistants, asking: [...this.#waiting.values()].map(one => one.ask), page: this.#page?.asked ?? null, everyone: this.#everyone() }
   }
 
   #changed(): void {

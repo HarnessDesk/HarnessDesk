@@ -1,0 +1,198 @@
+import { basename } from 'node:path'
+
+import {
+  findOption, phonePermissionValues, recommendedOptionValues, refuseOptionValue,
+  type AccountStatus, type AgentRuntime, type ClientAgent, type ClientAgentDetail, type ClientAgentOption, type ClientAgentSignedIn,
+  type ClientProject, type ConfigOption, type OptionValue, type RuntimeId,
+} from '@harnessdesk/protocol'
+
+import { readRuntimeAccount } from './account-reads.js'
+import type { HostContext } from './methods/context.js'
+import { runtimeMethods } from './methods/runtimes.js'
+import { deskPhoneProjectRoots } from './phone-work.js'
+
+/**
+ * The desk's agents and projects as another program sees them through the
+ * client door, and the one change it may make: what new work on an agent
+ * starts with.
+ *
+ * An assistant sets a model, an effort or a speed. It never sets what an agent
+ * may do without asking, except to ask more: the same rule a phone is held to
+ * (`phonePermissionValues`). A setting HarnessDesk cannot place is the
+ * person's too, because nothing says it widens nothing.
+ */
+
+/** One slow agent must not hold up the list: what it has not said by then is unknown. */
+const READ_MS = 5_000
+/** The kinds of setting that say how well, how fast or how long an agent works, never what it may do. */
+const SETTABLE: ReadonlySet<string> = new Set(['model', 'thought_level', '_speed'])
+
+const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'refused' }) }
+
+const within = <T>(read: () => T | Promise<T>, otherwise: T, ms = READ_MS): Promise<T> => new Promise(resolve => {
+  const timer = setTimeout(() => resolve(otherwise), ms)
+  void Promise.resolve().then(read).then(resolve, () => resolve(otherwise)).finally(() => clearTimeout(timer))
+})
+
+export const signedInOf = (status: AccountStatus | null): ClientAgentSignedIn => {
+  if (!status) return 'unknown'
+  if (status.accounts.length > 0) return 'yes'
+  if (status.refusal) return 'no'
+  if (status.unchecked) return 'unknown'
+  return status.signInMethods.length > 0 ? 'no' : 'notNeeded'
+}
+
+/** The saved choices new work on this agent starts with. Anything else in the file is not one. */
+const savedDefaults = (ctx: HostContext, runtime: RuntimeId): Readonly<Record<string, OptionValue>> => {
+  const all = ctx.state.state.preferences['draftValues']
+  const mine = all && typeof all === 'object' && !Array.isArray(all) && Object.hasOwn(all, runtime) ? (all as Record<string, unknown>)[runtime] : null
+  if (!mine || typeof mine !== 'object' || Array.isArray(mine)) return {}
+  return Object.fromEntries(Object.entries(mine).filter((entry): entry is [string, OptionValue] => typeof entry[1] === 'string' || typeof entry[1] === 'boolean'))
+}
+
+async function agentOf(ctx: HostContext, runtime: AgentRuntime): Promise<ClientAgent> {
+  const info = ctx.runtimes.infoOf(runtime)
+  const health = runtime.health()
+  const available = health.state !== 'unavailable'
+  const [account, limits, models] = await Promise.all([
+    available && info.capabilities.account ? within<AccountStatus | null>(() => readRuntimeAccount(runtime, true), null) : null,
+    available && ctx.runtimes.metered().some(one => one.info.id === info.id) ? within(() => ctx.usage().limitsFor(runtime), null) : null,
+    available ? within(() => runtime.listModels(), []) : [],
+  ])
+  const saved = savedDefaults(ctx, info.id)['model']
+  return {
+    id: info.id,
+    name: info.presentation.name,
+    state: health.state,
+    ...(health.state === 'unavailable' ? { problem: [health.message, health.remediation].filter(Boolean).join(' ') } : {}),
+    signedIn: signedInOf(account),
+    plan: limits?.planLabel ?? limits?.planType ?? null,
+    usage: (limits?.windows ?? []).map(({ label, usedPercent, resetsAt }) => ({ label, usedPercent, resetsAt })),
+    model: typeof saved === 'string' ? saved : models.find(model => model.isDefault)?.id ?? null,
+  }
+}
+
+export const clientAgents = (ctx: HostContext): Promise<readonly ClientAgent[]> =>
+  Promise.all(ctx.runtimes.all().map(runtime => agentOf(ctx, runtime)))
+
+/** Why an assistant cannot set this, or null when it can. */
+export function refuseAssistantOption(options: readonly ConfigOption[], option: ConfigOption, value: OptionValue): string | null {
+  const why = refuseOptionValue(option, value)
+  if (why !== null || value === option.currentValue) return why
+  if (option.category === '_permissions') {
+    return typeof value === 'string' && phonePermissionValues(options, option)?.includes(value) ? null
+      : 'This decides what the agent may do without asking. An assistant can only make it more careful; the person changes the rest in HarnessDesk.'
+  }
+  if (!SETTABLE.has(option.category ?? '')) return 'HarnessDesk leaves this setting to the person.'
+  if (option.type === 'select' && option.choices.find(choice => choice.value === value)?.risk) return 'This lets the agent do more, so the person chooses it in HarnessDesk.'
+  if (option.confirm && value !== false) return 'HarnessDesk asks the person before this changes. They can change it there.'
+  return null
+}
+
+const optionOf = (options: readonly ConfigOption[], option: ConfigOption): ClientAgentOption => {
+  const shown = {
+    id: option.id, label: option.label, value: option.currentValue, type: option.type,
+    ...(option.description ? { description: option.description } : {}), ...(option.category ? { category: option.category } : {}),
+  }
+  if (option.type === 'boolean') {
+    const why = refuseAssistantOption(options, option, !option.currentValue)
+    return { ...shown, ...(why ? { refused: why } : {}) }
+  }
+  const choices = option.choices.map(choice => {
+    const why = refuseAssistantOption(options, option, choice.value)
+    return { value: choice.value, label: choice.label, ...(choice.description ? { description: choice.description } : {}), ...(why ? { refused: why } : {}) }
+  })
+  // With nothing else to pick, the reason is the setting's and is said once.
+  const others = choices.filter(choice => choice.value !== option.currentValue)
+  const why = others.length > 0 && others.every(choice => choice.refused === others[0]!.refused) ? others[0]!.refused : undefined
+  return { ...shown, ...(why ? { refused: why, choices: choices.map(({ refused: _, ...choice }) => choice) } : { choices }) }
+}
+
+/** Whether any control stands on a choice that lets the agent do more than it ordinarily may. */
+export const standsWide = (options: readonly ConfigOption[]): boolean => options.some(option => option.type === 'boolean'
+  ? option.category === '_permissions' && option.currentValue
+  : option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined))
+
+const modelFirst = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Record<string, OptionValue> => {
+  const model = (id: string) => findOption(options, id)?.category === 'model'
+  const entries = Object.entries(values)
+  return Object.fromEntries([...entries.filter(([id]) => model(id)), ...entries.filter(([id]) => !model(id))])
+}
+
+/** The values the agent's own answer agrees with. One that declares nothing has refused nothing. */
+const agreed = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Record<string, OptionValue> =>
+  options.length === 0 ? { ...values } : Object.fromEntries(Object.entries(values).filter(([id, value]) => {
+    const option = findOption(options, id)
+    return option?.currentValue === value && !option.disabled && (option.type === 'boolean' || option.choices.some(choice => choice.value === value && !choice.disabled))
+  }))
+
+const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
+  const cwd = deskPhoneProjectRoots(ctx.state)[0]
+  return async (values: Readonly<Record<string, OptionValue>>): Promise<readonly ConfigOption[]> => runtimeMethods['runtime/sessionDefaults'](ctx, {
+    runtime, ...(cwd ? { cwd } : {}), ...(Object.keys(values).length > 0 ? { values } : {}),
+  })
+}
+
+/** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
+async function starting(ctx: HostContext, runtime: AgentRuntime) {
+  await ctx.runtimes.ensureStarted(runtime)
+  const read = defaultsReader(ctx, runtime.info.id)
+  const declared = await read({})
+  const saved = modelFirst(savedDefaults(ctx, runtime.info.id), declared)
+  if (Object.keys(saved).length === 0) return { read, values: saved, options: declared }
+  // A saved choice the agent no longer takes must not hide the rest.
+  const options = await read(saved).catch(() => declared)
+  return { read, values: agreed(saved, options), options }
+}
+
+export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
+  const runtime = ctx.runtimes.resolve(params)
+  if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
+  const { options } = await starting(ctx, runtime)
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+}
+
+/**
+ * Changes what new work on an agent starts with, all of it or none. Each value
+ * is put to the agent before it is kept, so what is saved is what the agent
+ * answered it would use.
+ */
+export async function setClientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
+  const runtime = ctx.runtimes.resolve(params)
+  const id = runtime.info.id
+  const name = ctx.runtimes.infoOf(runtime).presentation.name
+  const { read, ...now } = await starting(ctx, runtime)
+  let { values, options } = now
+  for (const [optionId, asked] of Object.entries(modelFirst(params.set, options))) {
+    const option = findOption(options, optionId)
+    if (!option) return refused(`${name} has no setting called ${optionId}.`)
+    // A program that writes a command line can only spell a switch.
+    const value = option.type === 'boolean' && (asked === 'true' || asked === 'false') ? asked === 'true' : asked
+    const why = refuseAssistantOption(options, option, value)
+    if (why !== null) return refused(`${option.label}: ${why}`)
+    const wide = standsWide(options)
+    let wanted = modelFirst({ ...values, [optionId]: value }, options)
+    let next = await read(wanted)
+    // What the agent recommends for this model stands in where nothing is saved, as it does in the app.
+    const profiled = next.some(one => one.category === '_profile' && Boolean(wanted[one.id]) && !one.disabled)
+    const recommended = Object.fromEntries(Object.entries(recommendedOptionValues(next)).filter(([one]) =>
+      !Object.hasOwn(wanted, one) && !(profiled && findOption(next, one)?.category === 'model')))
+    if (Object.keys(recommended).length > 0) next = await read(modelFirst({ ...recommended, ...wanted }, next))
+    if (next.length > 0 && findOption(next, optionId)?.currentValue !== value) return refused(`${name} did not take that value for ${option.label}.`)
+    if (!wide && standsWide(next)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
+    wanted = agreed(wanted, next)
+    values = wanted
+    options = next
+  }
+  const all = ctx.state.state.preferences['draftValues']
+  await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
+  ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+}
+
+export function clientProjects(ctx: HostContext): readonly ClientProject[] {
+  const offered = new Set(deskPhoneProjectRoots(ctx.state))
+  return ctx.state.state.workspaces.filter(workspace => offered.has(workspace.path))
+    .map(({ path, name, lastOpenedAt }) => ({ path, name: name || basename(path), lastOpenedAt }))
+    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
+}

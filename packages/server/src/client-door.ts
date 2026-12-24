@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
 import { join } from 'node:path'
 import {
-  ASSISTANT_PERMISSIONS, ASSISTANT_TIERS, CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
+  ASSISTANT_PERMISSIONS, ASSISTANT_TIERS, CLIENT_METHODS, PRIVATE_CLIENT_METHODS, CLI_ONLY_METHODS, NOT_FOR_LEAD_METHODS, CLIENT_PROTOCOL, clientTierFor, parseClientEnvelope, parseClientMessage,
   wireCodeOf, wireDataOf, wireError,
   type ClientTier, type ClientTopic, type ClientMethodName, type FlowExecutionSummary, type GoalView, type HostParams,
   type HostToClient, type WireNotification,
@@ -367,13 +367,16 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         if (refused) {
           const message = refused === 'tierNotGranted' && tier === 'answer'
             ? 'Enable Let command-line clients answer for me in Settings › Permissions.'
+            : refused === 'tierNotGranted' && tier === 'settings'
+            ? 'The command line does not change settings. Change them in HarnessDesk.'
             : `Client request refused: ${refused}.`
           refuse(id, method, refused, message); return
         }
         if (Object.hasOwn(CLI_ONLY_METHODS, method) && (surface === 'mcp' || policy)) {
-          refuse(id, method, 'notOnClientSurface', method.startsWith('brief/')
-            ? 'Single-agent briefs are available from the command line only.'
-            : 'This method is available from the command line only.'); return
+          refuse(id, method, 'notOnClientSurface', 'This method is available from the command line only.'); return
+        }
+        if (Object.hasOwn(NOT_FOR_LEAD_METHODS, method) && policy) {
+          refuse(id, method, 'notOnClientSurface', 'This method is not one of this connection\'s own.'); return
         }
         let parsed
         try { parsed = parseClientMessage(value) }
@@ -423,6 +426,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ...(assistant !== null ? { assistant: await options.host.assistantHello(assistant) } : {}),
               methods: Object.keys(CLIENT_METHODS).filter(method =>
                 (policy || !Object.hasOwn(PRIVATE_CLIENT_METHODS, method)) &&
+                (!policy || !Object.hasOwn(NOT_FOR_LEAD_METHODS, method)) &&
                 (!(policy || surface === 'mcp') || !Object.hasOwn(CLI_ONLY_METHODS, method))), runtimes } })
             audit({ kind: 'client/connected', client: identity, statedPid, method, tier: 'read', outcome: 'ok' })
           } catch (error) {
@@ -517,6 +521,8 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ? await filterAllowed(await options.host.call('flow/executions', parsed.params as HostParams<'flow/executions'>), runRequest)
               : parsed.method === 'flow/start-goal' && surface === 'mcp'
               ? await options.host.clientStart(parsed.params as HostParams<'flow/start-goal'>, identity)
+              : parsed.method === 'brief/start' && surface === 'mcp'
+              ? await options.host.clientBriefStart(parsed.params as HostParams<'brief/start'>)
               // Any other start through this door says it came from the command line; the Lead's door stamps nothing.
               : parsed.method === 'flow/start-goal' && !policy
               ? await options.host.clientFlowStart(parsed.params as HostParams<'flow/start-goal'>, identity, 'cli')

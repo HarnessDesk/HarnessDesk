@@ -2,9 +2,9 @@ import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/pro
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
-import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
+import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
   command: string
@@ -24,6 +24,8 @@ interface Arguments {
   title?: string
   briefFile?: string
   brief?: string
+  task?: string
+  set?: string[]
   briefSeat?: FlowSeat
   cwd?: string
   mode?: BriefMode
@@ -93,6 +95,51 @@ export const COMMANDS = [
     options: [],
     json: 'A single object, `{ "desks": [...] }`, with one entry for each running desk: `protocolVersion`, `hostVersion`, `desk` (`home`, `pid` and `startedAt`), `tiers`, `methods` and `runtimes`.',
     exits: { 0: 'Done. With no desk running it says so and still exits 0.' },
+  },
+  {
+    name: 'agents', tier: 'read', methods: ['client/agents'], flags: [], execute: agents,
+    usage: 'agents',
+    description: 'Lists the agents on this desk and whether each is installed and signed in. It also gives an agent\'s plan, how much of it is used, and the model new work starts on. It starts no agent, so one that has not run yet reads idle.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "agents": [...] }`. Each has `id`, `name`, `state` (`ready`, `idle`, `starting` or `unavailable`), `signedIn` (`yes`, `no`, `notNeeded` or `unknown`), `plan`, `usage` (`label`, `usedPercent` and `resetsAt` of each limit) and `model`. One that cannot be used also has `problem`. The account itself is never named.',
+    exits: { 0: 'Done.' },
+  },
+  {
+    name: 'agent show', tier: 'read', methods: ['client/agent'], flags: ['target'], execute: showAgent,
+    usage: 'agent show <agent>',
+    description: 'Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.',
+    arguments: [AGENT_ARGUMENT],
+    options: [],
+    json: 'The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.',
+    exits: { 0: 'Done.', 4: 'There is no such agent on this desk.' },
+  },
+  {
+    name: 'agent set', tier: 'settings', methods: ['client/agent/set'], flags: ['target', 'set'], execute: setAgent,
+    usage: 'agent set <agent> --set OPTION=VALUE',
+    description: 'Changes what new work on an agent starts with: its model, how hard it thinks, its speed. For an assistant you allowed to change settings; from a terminal it is always refused, because you change settings in the app. What an agent may do without asking can only be made more careful here. Every change in one call is made, or none is.',
+    arguments: [AGENT_ARGUMENT],
+    options: [{ flag: '--set', value: 'OPTION=VALUE', description: 'An option’s `id` and the value it should have, as `agent show` lists them. Repeat it for more.' }],
+    json: 'What `agent show` prints, after the change.',
+    exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such agent or option, a value it does not offer, or one that is yours to choose.' },
+  },
+  {
+    name: 'agent sign-in', tier: 'read', methods: ['client/agent/signIn'], flags: ['target'], execute: signInAgent,
+    usage: 'agent sign-in <agent>',
+    description: 'Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command.',
+    arguments: [AGENT_ARGUMENT],
+    options: [],
+    json: '`{ "opened": true }`. It says the page was asked for, not that anybody signed in: read `agents` for that.',
+    exits: { 0: 'The app is opening the page.', 4: 'There is no such agent on this desk.' },
+  },
+  {
+    name: 'projects', tier: 'read', methods: ['client/projects'], flags: [], execute: projects,
+    usage: 'projects',
+    description: 'Lists the projects open on this desk, the most recently used first. Use `open` to add a folder.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "projects": [...] }`. Each has `path`, `name` and `lastOpenedAt`.',
+    exits: { 0: 'Done.' },
   },
   {
     name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal', 'goal/list'], flags: ['team'], execute: status,
@@ -218,12 +265,13 @@ export const COMMANDS = [
   },
   {
     name: 'run start', tier: 'run', methods: ['brief/start', 'brief/read'], execute: startBrief,
-    flags: ['brief', 'seat', 'cwd', 'mode', 'commit', 'title', 'out', 'wait', 'timeout', 'yes', 'continue'],
-    usage: 'run start --brief FILE [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]',
+    flags: ['brief', 'task', 'seat', 'cwd', 'mode', 'commit', 'title', 'out', 'wait', 'timeout', 'yes', 'continue'],
+    usage: 'run start (--brief FILE | --task TEXT) [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]',
     description: 'Starts one agent on a brief in an ordinary conversation. The desk can run it with the window closed. On a terminal you confirm before work starts. Save the run id for `run show`, `run wait` or another turn.',
     arguments: [],
     options: [
       { flag: '--brief', value: 'FILE', description: 'Read the message from this local text file.' },
+      { flag: '--task', value: 'TEXT', description: 'Give the message itself, for one short enough to type. Use this or `--brief`.' },
       { flag: '--continue', value: 'RUN', description: 'Send another turn to an idle conversation started here. It keeps its seat, folder, permission mode and commit. Each turn gets its own run id.' },
       { flag: '--seat', value: 'RUNTIME[=MODEL][/EFFORT][+thinking]', description: 'One seat in the same format as a seat in `flow start`, without the role. Defaults to your selected agent and model.' },
       { flag: '--cwd', value: 'DIR', description: 'Open this folder on the desk. Defaults to the current directory.' },
@@ -246,6 +294,15 @@ export const COMMANDS = [
     options: [{ flag: '--seats', description: 'Include Seat ids, the latest reported loadout and allowlist attachment readback in text output.' }],
     json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.",
     exits: { 0: 'Done.' },
+  },
+  {
+    name: 'run changes', tier: 'read', methods: ['brief/changes'], flags: ['target'], execute: runChanges,
+    usage: 'run changes <run>',
+    description: 'Shows what changed in a brief\'s folder since its conversation began, as a diff. Committed and uncommitted changes are both in it. A long one is cut, and a file that may hold a secret is named without its text.',
+    arguments: [{ name: 'run', description: 'The id from `run start`. A flow’s changes are in its Team.' }],
+    options: [],
+    json: 'A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) and `truncated` when some of it is left out.',
+    exits: { 0: 'Done.', 4: 'There is no such brief, or its folder is not in Git.' },
   },
   {
     name: 'run stop', tier: 'run', methods: ['flow/execution/stop', 'brief/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
@@ -471,9 +528,24 @@ function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeH
 /** Commands whose one positional value is optional: the folder, which is the current one when left out. */
 const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
+/** Flags that may be given more than once. */
+const repeated = new Set(['input', 'seat', 'set'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings' }
+
+/** `--set model=x --set effort=high` as the settings it names. */
+function settingsOf(pairs: readonly string[]): Record<string, string> {
+  const set: Record<string, string> = {}
+  for (const pair of pairs) {
+    const at = pair.indexOf('=')
+    if (at < 1 || at === pair.length - 1) usage('--set needs OPTION=VALUE')
+    const id = pair.slice(0, at)
+    if (Object.hasOwn(set, id)) usage(`--set names ${id} twice`)
+    set[id] = pair.slice(at + 1)
+  }
+  return set
+}
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
@@ -490,7 +562,7 @@ export function parseArgs(argv: readonly string[]): Arguments {
         const name = `${result['command']} ${arg}`
         if (!names.includes(name)) unknown(name)
         result['command'] = name
-      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      } else if (['open', 'agent show', 'agent set', 'agent sign-in', 'flow preview', 'flow start', 'session show', 'run show', 'run changes', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'].includes(String(result['command'])) && !result['target']) result['target'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -501,14 +573,14 @@ export function parseArgs(argv: readonly string[]): Arguments {
     const flag = equal < 0 ? arg : arg.slice(0, equal)
     const key = Object.hasOwn(FLAG_KEYS, flag) ? FLAG_KEYS[flag] : undefined
     if (!key) usage(`Unknown flag ${flag}${suggestion(flag, Object.keys(FLAG_KEYS))}`)
-    if (key !== 'input' && key !== 'seat' && Object.hasOwn(result, key)) usage(`Repeated flag ${arg}`)
+    if (!repeated.has(key) && Object.hasOwn(result, key)) usage(`Repeated flag ${arg}`)
     if (switches.has(key)) {
       if (equal >= 0) usage(`${flag} takes no value`)
       result[key] = true
     } else {
       const value = equal < 0 ? argv[++i] : arg.slice(equal + 1)
       if (!value || (equal < 0 && value.startsWith('--'))) usage(`A value is required for ${flag}`)
-      if (key === 'input' || key === 'seat') ((result[key] ??= []) as string[]).push(value)
+      if (repeated.has(key)) ((result[key] ??= []) as string[]).push(value)
       else result[key] = value
     }
   }
@@ -531,8 +603,12 @@ export function parseArgs(argv: readonly string[]): Arguments {
   if (result['until'] && !result['run']) usage('--until settled requires --run')
   if (result['timeout'] !== undefined && (typeof result['timeout'] !== 'string' || !result['timeout'].trim() || !Number.isFinite(Number(result['timeout'])) || Number(result['timeout']) < 0 || Number(result['timeout']) * 1000 > 2_147_483_647)) usage('--timeout needs finite non-negative seconds within the timer range')
   const args = result as unknown as Arguments
+  if (command.name === 'agent set') {
+    if (!args.set) usage('agent set requires --set OPTION=VALUE')
+    settingsOf(args.set)
+  }
   if (command.name === 'run start') {
-    if (!args.brief) usage('run start requires --brief FILE')
+    if (!args.brief === !args.task) usage('run start requires one of --brief FILE and --task TEXT')
     if (args.mode && !['read', 'write', 'full'].includes(args.mode)) usage('--mode must be read, write or full')
     if (args.commit && args.mode !== 'read') usage('--commit requires --mode read')
     if (args.continue && (args.cwd || args.seat || args.commit)) usage('--continue keeps the original folder, seat and commit')
@@ -711,6 +787,69 @@ async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
   } finally { client.close() }
 }
 
+const SIGNED_IN: Readonly<Record<ClientAgent['signedIn'], string>> = { yes: 'signed in', no: 'signed out', notNeeded: 'no sign-in needed', unknown: 'sign-in unknown' }
+const agentLine = (io: CommandIo, agent: ClientAgent) => {
+  line(io, [agent.name, agent.id, agent.state, SIGNED_IN[agent.signedIn], agent.plan, agent.model, ...agent.usage.map(one => `${one.label} ${Math.round(one.usedPercent)}%`)])
+  if (agent.problem) line(io, ['', agent.problem])
+}
+
+async function agents(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/agents', {})
+    output(io, args, { agents: found }, () => {
+      if (!found.length) line(io, ['No agents.'])
+      for (const agent of found) agentLine(io, agent)
+    })
+    return 0
+  } finally { client.close() }
+}
+
+function printAgent(args: Arguments, io: CommandIo, agent: ClientAgentDetail): void {
+  output(io, args, agent, () => {
+    agentLine(io, agent)
+    for (const option of agent.options) {
+      line(io, [option.id, option.label, String(option.value)])
+      for (const choice of option.choices ?? []) line(io, ['', choice.value, choice.label])
+    }
+  })
+}
+
+const agentId = (args: Arguments) => args.target as HostParams<'client/agent'>['runtime']
+
+async function showAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printAgent(args, io, await client.call('client/agent', { runtime: agentId(args) })); return 0 }
+  finally { client.close() }
+}
+
+async function setAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printAgent(args, io, await client.call('client/agent/set', { runtime: agentId(args), set: settingsOf(args.set!) })); return 0 }
+  finally { client.close() }
+}
+
+async function signInAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const result = await client.call('client/agent/signIn', { runtime: agentId(args) })
+    output(io, args, result, () => line(io, ['HarnessDesk is opening its sign-in page. Sign in there.']))
+    return 0
+  } finally { client.close() }
+}
+
+async function projects(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/projects', {})
+    output(io, args, { projects: found }, () => {
+      if (!found.length) line(io, ['No projects are open.'])
+      for (const project of found) line(io, [project.name, project.path])
+    })
+    return 0
+  } finally { client.close() }
+}
+
 async function desks(args: Arguments, io: CommandIo): Promise<number> {
   const found: HostResult<'client/hello'>[] = []
   for (const pointer of await findDesks()) {
@@ -801,7 +940,7 @@ async function runs(args: Arguments, io: CommandIo): Promise<number> {
     const team = args.team ? await teamIdOf(client, args.team) : undefined
     const [flows, briefs, roster] = await Promise.all([
       client.call('flow/executions', { team, project, active: !args.all }),
-      !team && io.surface !== 'mcp' ? client.call('brief/list', { project, active: !args.all }) : [],
+      !team ? client.call('brief/list', { project, active: !args.all }) : [],
       args.json ? [] : client.call('goal/list', {}),
     ])
     const found = [...flows, ...briefs].sort((a, b) => b.startedAt - a.startedAt)
@@ -1484,9 +1623,11 @@ async function readBrief(args: Arguments, io: CommandIo, run: string, wait: bool
 }
 
 async function startBrief(args: Arguments, io: CommandIo): Promise<number> {
+  // An assistant's server runs wherever its app started it, which is nowhere the person chose.
+  if (io.surface === 'mcp' && !args.continue && !args.cwd) usage('Give cwd: the folder to work in. The projects tool lists the ones open here')
   const mode = args.mode ?? (args.continue ? 'existing' : 'write')
   if (!await confirmAction(args, io, `Start this turn with ${mode === 'full' ? 'full access without approvals' : mode + ' permissions'}? [y/N] `)) return 4
-  const brief = await readTextFile(args.brief!)
+  const brief = args.task ?? await readTextFile(args.brief!)
   if (!brief.trim()) usage('The brief is empty')
   const cwd = args.continue ? undefined : await canonicalProject(args.cwd ?? '.')
   const client = await open(args, io)
@@ -1495,6 +1636,22 @@ async function startBrief(args: Arguments, io: CommandIo): Promise<number> {
       title: args.title, commit: args.commit, continue: args.continue })
     if (args.wait) return await readBrief(args, io, result.run, true, client)
     await printBrief(args, io, result)
+    return 0
+  } finally { client.close() }
+}
+
+async function runChanges(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const changes = await client.call('brief/changes', { run: args.target! })
+    output(io, args, changes, () => {
+      if (!changes.files.length) line(io, ['No changes.'])
+      for (const file of changes.files) {
+        line(io, [file.path, `+${file.added}`, `-${file.removed}`])
+        if (file.diff) io.out(terminalText(file.diff, true) + '\n')
+      }
+      if (changes.truncated) line(io, ['Some of it is left out.'])
+    })
     return 0
   } finally { client.close() }
 }

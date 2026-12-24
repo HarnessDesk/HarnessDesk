@@ -2056,6 +2056,16 @@ export class AppStore {
         if (this.#snapshot.leadAvailable) this.lead.changed(notification)
         if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
         this.assistants.changed(notification)
+        if (notification.method === 'runtime/defaultsChanged') {
+          const { runtime, values } = notification.params
+          // A read already on its way was asked about the values these replace.
+          this.#nextDraftRevision(runtime)
+          this.#draftsByRuntime = { ...this.#draftsByRuntime, [runtime]: values }
+          if (this.#snapshot.activeRuntime === runtime) {
+            this.#patch({ draftValues: values })
+            void this.loadDraftOptions()
+          } else void this.newSessionDefaultsFor(runtime).catch(() => {})
+        }
         this.seatCarryOn.changed(notification)
         if (notification.method === 'provenance/changed') {
           const { project, revision, health } = notification.params

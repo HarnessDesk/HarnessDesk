@@ -17,6 +17,7 @@ import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
 import type { AssistantHelloAsk, AssistantMay, AssistantPermission, AssistantsState } from './assistants.js'
+import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } from './client-agents.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
@@ -1080,6 +1081,8 @@ export interface HostMethods {
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
   'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** What changed in the brief's folder since it began, cut to a size a program can read. */
+  'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1282,6 +1285,14 @@ export interface HostMethods {
       readonly assistant?: { readonly may: AssistantMay; readonly starts: { readonly remaining: number; readonly daily: number } }
     }
   }
+  /** The agents on this desk as another program may see them: never an account's address. */
+  'client/agents': { params: Record<string, never>; result: readonly ClientAgent[] }
+  /** One agent, with the options new work starts with and which of them an assistant may change. */
+  'client/agent': { params: { readonly runtime: RuntimeId }; result: ClientAgentDetail }
+  /** What new work starts with. Refused whole when any part of it is the person's to choose. */
+  'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
+  'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
+  'client/projects': { params: Record<string, never>; result: readonly ClientProject[] }
   'client/subscribe': {
     params: { readonly topics: readonly ClientTopic[]; readonly scope?: { readonly team?: GoalId; readonly run?: string; readonly project?: string } }
     result: { readonly baseline: number }
@@ -3866,6 +3877,8 @@ export interface HostMethods {
   'assistants/update': { params: { readonly id: string; readonly permission: AssistantPermission; readonly allowed: boolean }; result: AssistantsState }
   /** Window only. Forgets one: its connections end, and its next call asks as new. */
   'assistants/remove': { params: { readonly id: string }; result: AssistantsState }
+  /** The window has opened the page an assistant asked for, so it is not opened again. */
+  'assistants/pageOpened': { params: { readonly id: string }; result: AssistantsState }
   /** Window only. How many starts assistants may make a day, and today's count; never on the client surface. */
   'app/mcpStarts/get': { params: Record<string, never>; result: McpStartsView }
   /** Window only. Sets the daily number; a stale revision is refused. */
@@ -4034,6 +4047,8 @@ export type WireNotification =
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
   /** An assistant asked, was answered, changed or left. For the window only. */
   | { readonly method: 'assistants/changed'; readonly params: AssistantsState }
+  /** What new work on an agent starts with changed away from the window. */
+  | { readonly method: 'runtime/defaultsChanged'; readonly params: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, OptionValue>> } }
   /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
   | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
   | { readonly method: 'lead/changed'; readonly params: LeadChanged }

@@ -967,3 +967,30 @@ it('keeps the model an agent answers for a project, and has it before the next a
   expect(reloaded.getSnapshot().lastModels).toEqual(kept)
   expect(reloaded.getSnapshot().draftOptions).toBeNull()
 })
+
+it('takes defaults another program saved on the desk, over a read that was already on its way', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  Object.assign(store.getSnapshot(), { activeRuntime: runtime })
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  let first = true
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { values?: Record<string, unknown> }) => {
+    if (method !== 'runtime/sessionDefaults') return {}
+    if (first) { first = false; await held }
+    return [{ ...declared[0]!, currentValue: params.values?.['model'] ?? 'old' }]
+  }) as never)
+  const older = store.loadDraftOptions()
+  const { handlers } = store.transport as unknown as { handlers: { onNotification(value: unknown): void } }
+  handlers.onNotification({ method: 'runtime/defaultsChanged', params: { runtime, values: { model: 'current' } } })
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'current' })
+  await vi.waitFor(() => expect(store.getSnapshot().draftOptions?.[0]?.currentValue).toBe('current'))
+  release()
+  await older
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'current' })
+  expect(store.getSnapshot().draftOptions?.[0]?.currentValue).toBe('current')
+  expect(request.mock.calls.filter(([method]) => method === 'app/state/set'), 'the desk already saved it').toEqual([])
+  // One that is not open keeps its own values, and the open one's stay.
+  const other = runtimeId('other-agent')
+  handlers.onNotification({ method: 'runtime/defaultsChanged', params: { runtime: other, values: { model: 'old' } } })
+  expect(store.getSnapshot().draftValues).toEqual({ model: 'current' })
+})

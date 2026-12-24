@@ -81,7 +81,7 @@ it('disconnect clears health and rejects stale response application; reconnect r
     if (method === 'host/hello') return {}
     if (method === 'app/state/get') return { chatsFolder: '/work/chats', chatsFolderRootsSnapshot: { epoch: 'reconnected-host', revision: 1, roots: ['/work/chats/one'] } }
     if (method === 'provenance/status') return [health({ revision: 1 })]
-    if (method === 'assistants/state') return { assistants: [], asking: [], everyone: false }
+    if (method === 'assistants/state') return { assistants: [], asking: [], page: null, everyone: false }
     if (method === 'carryOn/list') return { incidents: [] }
     if (method === 'consent/pending/read') return []
     throw new Error(`Unexpected reconnect request: ${method}`)

@@ -9,7 +9,7 @@ import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { SettingsTestPage as Settings } from '../test-support/settings-page'
-import { ASSISTANT_NEVER, ASSISTANT_WHERE, AssistantAsk } from './Assistants'
+import { ASSISTANT_NEVER, ASSISTANT_WHERE, AssistantAsk, useAssistantPage } from './Assistants'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const clean: (() => void)[] = []
@@ -103,7 +103,7 @@ it('asked for more, keeps what it has and lets Allow be pressed only once someth
 
 it('asks one at a time, after a phone, and never carries a tick from one question to the next', async () => {
   const one = assistantAskFixture(NOW).asking[0]!
-  const { store, assistants } = desk({ everyone: false, assistants: [], asking: [one, { ...one, id: 'ask-2', name: 'notes-helper' }] })
+  const { store, assistants } = desk({ everyone: false, page: null, assistants: [], asking: [one, { ...one, id: 'ask-2', name: 'notes-helper' }] })
   const phone = { ...store.phone.state, pending: [{ id: 'p1', name: 'Jane Doe’s phone', deviceId: 'd2e4f6a8b0c1', requestedAt: 1 }] }
   store.phone.changed({ method: 'phone/changed', params: phone })
   await mount(<AssistantAsk />, store as never)
@@ -112,7 +112,7 @@ it('asks one at a time, after a phone, and never carries a tick from one questio
   expect(page()!.textContent).toContain('example-client')
   await act(async () => { tick(page()!, 'Start work').click() })
   // The first is gone (it gave up, or another window answered): the next page is its own question.
-  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { everyone: false, assistants: [], asking: [{ ...one, id: 'ask-2', name: 'notes-helper' }] } }) })
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { everyone: false, page: null, assistants: [], asking: [{ ...one, id: 'ask-2', name: 'notes-helper' }] } }) })
   expect(page()!.textContent).toContain('notes-helper')
   expect(ticks(page()!)).toEqual([true, false, false])
 })
@@ -217,7 +217,28 @@ it('an answer the desk has already moved past is not put back over its newer sta
   const assistants = createAssistantsState({ request: (() => new Promise(resolve => { settle = resolve as never })) as never })
   const reading = assistants.refresh()
   assistants.changed({ method: 'assistants/changed', params: assistantAskFixture(NOW) })
-  settle({ everyone: false, assistants: [], asking: [] })
+  settle({ everyone: false, page: null, assistants: [], asking: [] })
   await reading
   expect(assistants.state.asking).toHaveLength(1)
+})
+
+it('opens a page an assistant asked for once, and tells the desk it did', async () => {
+  const { store, assistants, calls } = desk(assistantsFixture(NOW))
+  const opened: string[] = []
+  const open = (page: { readonly runtime: string }) => { opened.push(page.runtime) }
+  const Page = () => { useAssistantPage(open); return null }
+  await mount(<Page />, store as never)
+  expect(opened).toEqual([])
+  const asked = (id: string, runtime: string) => act(async () => {
+    assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id, page: 'signIn', runtime: runtime as never } } })
+  })
+  await asked('p1', 'one')
+  expect(opened).toEqual(['one'])
+  expect(calls).toContainEqual(['assistants/pageOpened', { id: 'p1' }])
+  expect(assistants.state.page).toBeNull()
+  // The same page, said again by a change that was already on its way.
+  await asked('p1', 'one')
+  expect(opened).toEqual(['one'])
+  await asked('p2', 'two')
+  expect(opened).toEqual(['one', 'two'])
 })

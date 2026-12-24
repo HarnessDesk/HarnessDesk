@@ -3,7 +3,7 @@ import type { AssistantMay, AssistantPermission, AssistantsState, HostMethodName
 interface AssistantsTransport {
   request<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>>
 }
-const none: AssistantsState = { assistants: [], asking: [], everyone: false }
+const none: AssistantsState = { assistants: [], asking: [], page: null, everyone: false }
 
 /**
  * The assistants the person has answered, and the ones waiting for an answer,
@@ -41,5 +41,7 @@ export const createAssistantsState = (transport: AssistantsTransport) => {
       }
     },
     remove: (id: string) => settle(transport.request('assistants/remove', { id })),
+    /** The page an assistant asked for is open, so it is not opened again. */
+    pageOpened: (id: string) => settle(transport.request('assistants/pageOpened', { id })),
   }
 }

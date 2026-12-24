@@ -587,11 +587,25 @@ const assistantAnswer: Validator<HostParams<'assistants/answer'>> = (value, path
     ? { ...assistantAllow(value, path), allow: true }
     : { id: assistantDeny(value, path).id, allow: false }
 
+const clientRuntime: Validator<RuntimeId> = (value, path = '') => runtimeId(atMost(200, isFilled)(value, path))
+/** Named settings and their new values: at least one, and never more than an agent could declare. */
+const clientSettings: Validator<Readonly<Record<string, string | boolean>>> = (value, path = '') => {
+  const set = recordOf(optionValueValidator)(value, path)
+  const count = Object.keys(set).length
+  if (count < 1 || count > 32) throw new ValidationError(path, 'expected between 1 and 32 settings')
+  return set
+}
+
 const goalValidators = {
   'client/hello': goalShape({
     client: goalShape({ name: atMost(64, isFilled), version: atMost(64, isFilled) }), protocol: isNumber, pid: optional(isNumber),
     surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
   }),
+  'client/agents': goalShape({}),
+  'client/agent': goalShape({ runtime: clientRuntime }),
+  'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
+  'client/agent/signIn': goalShape({ runtime: clientRuntime }),
+  'client/projects': goalShape({}),
   'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),
@@ -1774,6 +1788,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
   'brief/stop': goalShape({ run: isFilled }),
+  'brief/changes': goalShape({ run: isFilled }),
   'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
@@ -2393,6 +2408,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'assistants/answer': assistantAnswer,
   'assistants/update': goalShape({ id: assistantId, permission: assistantPermission, allowed: isBoolean }),
   'assistants/remove': goalShape({ id: assistantId }),
+  'assistants/pageOpened': goalShape({ id: assistantId }),
   'app/signIns/list': goalShape({}),
   'app/signIns/add': goalShape({ site: signInAddress, username: atMost(320, isFilled), password: signInPassword, seed: optional(atMost(1024, isFilled)) }),
   'app/signIns/replace': goalShape({ id: atMost(128, isFilled), password: signInPassword }),

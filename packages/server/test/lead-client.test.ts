@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { NOT_FOR_LEAD_METHODS } from '@harnessdesk/protocol'
 import test, { type TestContext } from 'node:test'
 import { EventEmitter } from 'node:events'
 import { Server } from 'node:http'
@@ -119,6 +120,16 @@ test('Lead cannot reach person actions or run a counted check even with all pers
     const result = await peer.call(method, params)
     assert.equal(result.ok, false, method)
     assert.equal(result.error.code, 'notOnClientSurface', method)
+  }
+})
+
+test('Lead is offered none of the methods kept for the command line and assistants, and is refused each', async t => {
+  const { peer } = await rig(t)
+  const { methods } = (await peer.hello()).result
+  for (const method of Object.keys(NOT_FOR_LEAD_METHODS)) {
+    assert.equal(methods.includes(method), false, method)
+    const { error } = await peer.call(method, {})
+    assert.ok(['notOnClientSurface', 'tierNotGranted'].includes(error?.code), `${method}: ${error?.code}`)
   }
 })
 

@@ -41,7 +41,7 @@ const allow = async (assistants: Assistants, name: string, may: { start?: boolea
 
 test('nothing is allowed until the person says so, and the call that asked goes on with the answer', async t => {
   const { assistants, path, events, make } = rig(t)
-  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], everyone: false })
+  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], page: null, everyone: false })
   assert.deepEqual(assistants.may('example-client'), { look: false, start: false, settings: false })
   await assert.rejects(assistants.admit('example-client'), code('assistantNotAllowed'), 'a hello that does not ask brings up nothing')
   assert.equal((await assistants.state()).asking.length, 0)
@@ -144,7 +144,7 @@ test('a page nobody answers goes after ten minutes, and asks again as new', asyn
   t.mock.timers.tick(1_000)
   await admitted
   t.mock.timers.tick(ASSISTANT_ASK_MS)
-  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], everyone: false }, 'nothing was decided')
+  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], page: null, everyone: false }, 'nothing was decided')
 })
 
 test('Settings changes one permission at a time: anything needs Read, and without Read nothing is left', async t => {
@@ -216,7 +216,7 @@ test('the list is bounded: a refusal is forgotten before an assistant that is al
 test('a scripted desk lets every assistant in without a page, and says so', async t => {
   const { assistants } = rig(t, true)
   assert.deepEqual(await assistants.admit('anything', asks(['settings'], 1)), { look: true, start: true, settings: true })
-  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], everyone: true })
+  assert.deepEqual(await assistants.state(), { assistants: [], asking: [], page: null, everyone: true })
 })
 
 test('a desk that closes lets go of the calls still waiting', async t => {

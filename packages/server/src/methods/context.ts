@@ -155,7 +155,7 @@ export interface HostContext {
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
-  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove'>
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown'>
   /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
   /** Settings › Browser › Sites: the local default and the standing rules. */

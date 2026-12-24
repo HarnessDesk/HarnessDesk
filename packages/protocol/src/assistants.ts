@@ -1,4 +1,5 @@
 import type { ClientTier } from './client-surface.js'
+import type { RuntimeId } from './ids.js'
 
 /**
  * An assistant on this computer that the person lets use the desk.
@@ -43,10 +44,23 @@ export interface AssistantAsk {
   readonly askedAt: number
 }
 
+/**
+ * A page of its own the window opens because an assistant asked for it. The
+ * person does the rest there: a password, a code or a key is typed into
+ * HarnessDesk or the agent's own page, never through the assistant.
+ */
+export interface AssistantPage {
+  readonly id: string
+  readonly page: 'signIn'
+  readonly runtime: RuntimeId
+}
+
 export interface AssistantsState {
   readonly assistants: readonly Assistant[]
   /** The oldest first; the page shows one at a time. */
   readonly asking: readonly AssistantAsk[]
+  /** The page to open next, until a window says it has. */
+  readonly page: AssistantPage | null
   /** A scripted desk lets every assistant do everything, through `HARNESSDESK_ASSISTANTS=1` in its environment. */
   readonly everyone: boolean
 }

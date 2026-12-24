@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CLIENT_METHODS, clientTierFor, parseClientMessage, ValidationError } from '../src/index.js'
+import { CLIENT_METHODS, clientTierFor, isLeadTier, NOT_FOR_LEAD_METHODS, parseClientMessage, ValidationError } from '../src/index.js'
 
 const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
 
@@ -75,4 +75,19 @@ test('Seat attachment readback is available at the client read tier', () => {
 
 test('Team read marks stay off the client door until a client command sets one', () => {
   assert.equal(clientTierFor('goal/seen'), null)
+})
+
+test('an agent’s settings are named values, and changing them is not a read or a start', () => {
+  assert.equal(clientTierFor('client/agent/set'), 'settings')
+  assert.equal(isLeadTier(clientTierFor('client/agent/set')), false)
+  for (const method of ['client/agents', 'client/agent', 'client/agent/signIn', 'client/projects', 'brief/changes']) assert.equal(clientTierFor(method), 'read', method)
+  for (const method of Object.keys(NOT_FOR_LEAD_METHODS)) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
+  assert.doesNotThrow(() => request('client/agent/set', { runtime: 'fake', set: { model: 'large', fast: true } }))
+  for (const params of [{ runtime: 'fake', set: {} }, { runtime: 'fake', set: { model: 3 } }, { runtime: '', set: { model: 'a' } }, { set: { model: 'a' } },
+    { runtime: 'fake', set: Object.fromEntries(Array.from({ length: 33 }, (_, at) => [`o${at}`, true])) }]) {
+    assert.throws(() => request('client/agent/set', params), ValidationError, JSON.stringify(params).slice(0, 80))
+  }
+  assert.throws(() => request('client/agent', {}), ValidationError)
+  assert.throws(() => request('brief/changes', { run: '' }), ValidationError)
+  assert.equal(clientTierFor('assistants/pageOpened'), null, 'the window’s own')
 })
