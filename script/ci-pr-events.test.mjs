@@ -7,8 +7,8 @@ const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta
 const job = name => workflow.match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [\\w-]+:|$(?![\\s\\S]))`, 'm'))?.[1] ?? ''
 const event = (over = {}) => ({ workflow: 'CI', event_name: 'pull_request', ref: 'refs/pull/42/merge', head_ref: 'feature/topic', sha: 'merge-sha', run_id: 10,
   event: { action: 'synchronize', pull_request: { number: 42, head: { sha: 'head-sha' }, labels: [] } }, ...over })
-const evaluate = (expression, github) => runInNewContext(expression.replaceAll('labels.*.name', 'labels.map(label => label.name)'), {
-  github, contains: (list, value) => list?.includes(value), startsWith: (value, prefix) => value?.startsWith(prefix), always: () => true,
+const evaluate = (expression, github, needs = { changes: { outputs: {} }, 'mac-vm': { outputs: {} } }) => runInNewContext(expression.replaceAll('labels.*.name', 'labels.map(label => label.name)').replaceAll('needs.mac-vm.', "needs['mac-vm']."), {
+  github, needs, cancelled: () => false, contains: (list, value) => list?.includes(value), startsWith: (value, prefix) => value?.startsWith(prefix), always: () => true,
 })
 const group = github => workflow.match(/^  group: (.+)$/m)?.[1].replace(/\$\{\{(.*?)\}\}/g, (_, expression) => evaluate(expression, github))
 const condition = name => job(name).match(/^    if: (.+)$/m)?.[1]?.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
@@ -53,6 +53,17 @@ test('unrelated labels neither cancel useful runs nor execute their checks', () 
     assert.match(render(ignored), /^Label ignored:/, 'no-op check names cannot shadow authority')
   }
   assert.match(job('ci-tier'), /'Label ignored' \|\| 'CI tier'/)
+})
+
+test('GitHub Macs are asked only for what the Mac VM left unproven', () => {
+  const asked = (name, side, verdict, native = 'true') => evaluate(condition(name), event(), {
+    changes: { outputs: { native } }, 'mac-vm': { outputs: { [side]: verdict } },
+  })
+  for (const [name, side] of [['ios-native-tests', 'swift'], ['ui-system-native', 'app']]) {
+    for (const verdict of ['pass', 'fail']) assert.equal(asked(name, side, verdict), false, `${name} after ${verdict}`)
+    for (const verdict of ['unproven', '', undefined]) assert.equal(asked(name, side, verdict), true, `${name} after ${verdict}`)
+  }
+  assert.equal(asked('ui-system-native', 'app', 'unproven', 'false'), false, 'the change does not reach the app')
 })
 
 test('development push ranges and nightly/main groups remain independent', () => {
