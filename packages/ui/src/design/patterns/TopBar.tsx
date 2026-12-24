@@ -19,6 +19,8 @@ export interface TopBarAction {
   readonly label: string
   readonly icon?: ReactNode
   readonly disabled?: string | false
+  /** Not the thing the view is for (a stop, a decision on one run): drawn as an outline where the view draws its act. */
+  readonly quiet?: boolean
   readonly run: () => void
 }
 export interface TopBarTab {

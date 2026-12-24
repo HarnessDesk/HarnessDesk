@@ -423,7 +423,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
             onClick={() => go(hunk - 1)}
             aria-label="Previous hunk"
           >
-            <ChevronIcon size={11} style={{ transform: 'rotate(-90deg)' }} />
+            <ChevronIcon style={{ transform: 'rotate(-90deg)' }} />
           </Button>
           <Button
             variant="ghost"
@@ -432,7 +432,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
             onClick={() => go(hunk + 1)}
             aria-label="Next hunk"
           >
-            <ChevronIcon size={11} style={{ transform: 'rotate(90deg)' }} />
+            <ChevronIcon style={{ transform: 'rotate(90deg)' }} />
           </Button>
         </div>
       )}

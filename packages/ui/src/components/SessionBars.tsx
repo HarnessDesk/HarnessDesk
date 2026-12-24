@@ -71,12 +71,12 @@ export const GoalBar = () => {
           : <><Text role="meta" numeric className={styles.goalBudget}>{budget}</Text>{state}</>}
         <InlineParts className={styles.goalClear}><Button
           type="button"
-          variant="ghost" size="icon-xs" edge="end" edgeGlyph={11}
+          variant="muted" size="icon-xs" edge="end"
           aria-label="Clear goal"
           title="Clear this goal"
           onClick={() => void store.setGoal(null)}
         >
-          <CrossIcon size={11} />
+          <CrossIcon />
         </Button></InlineParts>
       </InlineParts>
     </Alert>

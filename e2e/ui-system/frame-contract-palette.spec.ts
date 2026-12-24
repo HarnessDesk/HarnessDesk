@@ -53,6 +53,9 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
           metaInk: getComputedStyle(meta).color,
           rowLeft: element.querySelector<HTMLElement>('[data-palette-result]')!.getBoundingClientRect().left,
           rowRight: element.querySelector<HTMLElement>('[data-palette-result]')!.getBoundingClientRect().right,
+          // The scroller cuts what stands outside it, so a row's plate is only whole when it fits inside.
+          listLeft: element.querySelector<HTMLElement>('[data-palette-result]')!.closest<HTMLElement>('[role="listbox"]')!.getBoundingClientRect().left,
+          listRight: element.querySelector<HTMLElement>('[data-palette-result]')!.closest<HTMLElement>('[role="listbox"]')!.getBoundingClientRect().right,
           metaRight: meta.getBoundingClientRect().right,
         }
       })
@@ -80,11 +83,14 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     const { bounds, edges } = await measure()
     expect(bounds.x + bounds.width / 2).toBeCloseTo(width / 2, 1)
     expect(bounds.y).toBeCloseTo(await resolvedPx(page, '--hd-space-6'), 1)
-    expect(edges.padding).toBe(await resolvedPx(page, '--hd-space-6'))
+    expect(edges.padding).toBe(await resolvedPx(page, '--hd-inset-dialog'))
     expect(edges.fieldText).toBeCloseTo(edges.groupText, 1)
     expect(edges.fieldText).toBeCloseTo(edges.rowIcon, 1)
     expect(edges.rowIcon - edges.rowLeft).toBeGreaterThanOrEqual(8)
     expect(edges.rowRight - edges.metaRight).toBeGreaterThanOrEqual(8)
+    expect(edges.rowLeft).toBeGreaterThanOrEqual(edges.listLeft)
+    expect(edges.rowRight).toBeLessThanOrEqual(edges.listRight)
+    expect(edges.rowLeft - bounds.x).toBeCloseTo(bounds.x + bounds.width - edges.rowRight, 1)
     expect(edges.queryBorder).toBe('0px')
     expect(edges.titleInk).not.toBe(edges.metaInk)
     expect(edges.rowRight - edges.metaRight).toBeGreaterThanOrEqual(8)

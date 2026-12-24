@@ -1053,7 +1053,7 @@ const IntentCard = ({
   const menuVerbs = verbs.filter(one => !listColumns || record || one !== primary)
   const actions = restricted ? null : (
         menuVerbs.length > 0 || checkItems.length > 0 || onAssign ? (
-          <Popover label={<MoreIcon size={14} />} title={`What to do with #${intent.id}`} align="right" icons="none">
+          <Popover label={<MoreIcon />} triggerVariant={{ variant: 'muted', size: 'icon-xs' }} title={`What to do with #${intent.id}`} align="right" icons="none">
             {(close) => (
               <Menu close={close}>
                 {/* A wrapped Team refuses every row for one reason, said once above them. */}

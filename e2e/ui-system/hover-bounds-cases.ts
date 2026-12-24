@@ -237,7 +237,7 @@ export async function auditHover(page: Page) {
       const primitiveRadius = node.matches('[data-menu-row]') ? '--hd-menu-row-radius'
         : node.matches('[data-slot="sidebar-menu-button"]') ? '--hd-nav-radius'
           : node.matches('[data-slot="tabs-trigger"]') ? '--hd-radius-sm'
-            : node.matches('[data-slot="popover-trigger"]') ? '--hd-radius-sm'
+            : node.matches('[data-slot="popover-trigger"]') ? (node.closest('[data-left-row]') ? '--hd-radius-md' : '--hd-radius-sm')
               : undefined
       const lightRow = node.classList.contains('in-data-[register=light]:rounded-(--hd-radius-sm)') && node.closest('[data-register="light"]')
       const holdsCard = node.matches('[data-variant="choice"]:has(> [data-slot="card"])')

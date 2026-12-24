@@ -315,11 +315,15 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
           const css = getComputedStyle(element)
           const probe = document.createElement('div'); probe.style.padding = 'var(--hd-inset-dialog)'; element.append(probe)
           const tier = parseFloat(getComputedStyle(probe).paddingLeft); probe.remove()
-          return { tier, scrolling: element.scrollHeight > element.clientHeight, sides: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(parseFloat) }
+          return { tier, slot: element.getAttribute('data-slot'), scrolling: element.scrollHeight > element.clientHeight, sides: [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(parseFloat) }
         })
-        expect(reading.sides, `${query}: ${selector}`).toEqual(Array(4).fill(reading.tier))
+        // The sheet's four edges are the tier. Where two parts meet, the gap
+        // is split between them: 12 + 4 under the name, 4 + 16 over the buttons.
+        const { tier } = reading
+        const sides = { 'dialog-head': [tier, tier, 12, tier], 'modal-dialog-body': [4, tier, 4, tier], 'dialog-footer': [16, tier, tier, tier] }[reading.slot!] ?? Array(4).fill(tier)
+        expect(reading.sides, `${query}: ${selector}`).toEqual(sides)
         const visibleContent = (await page.evaluate(readInsets, [{ selector, tier: 'dialog' }]))[0]!.boxes.at(-1)!
-        expect(visibleContent.insets?.every((value, side) => reading.scrolling && (side === 0 || side === 2) || value >= reading.tier - 2), `${query}: ${selector} content ${visibleContent.insets}`).toBe(true)
+        expect(visibleContent.insets?.every((value, side) => reading.scrolling && (side === 0 || side === 2) || value >= sides[side]! - 2), `${query}: ${selector} content ${visibleContent.insets}`).toBe(true)
       }
 
 

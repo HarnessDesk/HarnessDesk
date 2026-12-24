@@ -299,7 +299,7 @@ const isLink = (path: string): boolean => {
 
 export const prepareConfig = (selection: Parameterised | null, chatId?: string): string => {
   const dir = configDir(chatId)
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
   const chats = join(dir, 'chats')
   const store = join(cursorHome(), 'chats')
   try {
@@ -650,8 +650,11 @@ const readIndex = (): StoredSession[] => {
 
 const writeIndex = (sessions: readonly StoredSession[]): void => {
   try {
-    mkdirSync(stateDir(), { recursive: true })
-    writeFileSync(join(stateDir(), 'sessions.json'), JSON.stringify({ sessions }, null, 2))
+    // Previews are the person's own words, so the folder is theirs alone.
+    mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
+    chmodSync(stateDir(), 0o700)
+    writeFileSync(join(stateDir(), 'sessions.json'), JSON.stringify({ sessions }, null, 2), { mode: 0o600 })
+    chmodSync(join(stateDir(), 'sessions.json'), 0o600)
   } catch {
     // The index is a convenience; losing a write must not break a turn.
   }
@@ -2256,10 +2259,11 @@ export class CursorAcpBridge {
     const extension =
       mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : mimeType === 'image/gif' ? 'gif' : 'png'
     const dir = join(tmpdir(), 'harnessdesk-cursor-acp', session.chatId)
-    mkdirSync(dir, { recursive: true })
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    chmodSync(dir, 0o700)
     session.imageCount += 1
     const path = join(dir, `image-${session.imageCount}.${extension}`)
-    writeFileSync(path, Buffer.from(data, 'base64'))
+    writeFileSync(path, Buffer.from(data, 'base64'), { mode: 0o600 })
     return path
   }
 

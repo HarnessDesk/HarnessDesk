@@ -1,19 +1,65 @@
+/* One sheet. The head, the body and the footer share one ground and one inset,
+   and only space separates them: 16px from the name to the body, the inset
+   from the body to the buttons. Both gaps are split across the seam, so a line
+   has room on each side of it when one is drawn. */
 .header {
+  position: relative;
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: flex-start; /* desk: center → flex-start, the way out stays on the name's line in every head */
   gap: var(--hd-space-2);
-  padding: var(--hd-inset-dialog);
+  padding: var(--hd-inset-dialog) var(--hd-inset-dialog) var(--hd-space-3); /* desk: 24px → 20 20 12, no band and no rule under the name */
+}
+
+.header:last-child { padding-bottom: var(--hd-inset-dialog); }
+
+/* A sheet of panes hangs them from a rule: a head over anything that is
+   neither the body nor the buttons keeps its line and an even inset. */
+.header:has(+ :not(.body, .footer)) {
+  padding-bottom: var(--hd-inset-dialog);
   border-bottom: var(--hd-border-width) solid var(--hd-border);
+}
+
+/* A line stands only where the body is cut: under the name once it has
+   scrolled, over the buttons while there is more below. A body that fits has
+   no timeline, so neither line is ever drawn. */
+:where(div):has(> .body) { timeline-scope: --dialog-body; }
+
+.header::after,
+.footer::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: var(--hd-border-width);
+  background: var(--hd-border);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.header::after {
+  bottom: 0;
+  animation: dialog-cut linear both;
+  animation-timeline: --dialog-body;
+  /* From the first pixel, not from none: with less motion asked for the line
+     has no duration, and one that began at rest would already be drawn. */
+  animation-range: var(--hd-border-width) var(--hd-space-2);
+}
+
+.footer::before {
+  top: 0;
+  animation: dialog-cut linear both reverse;
+  animation-timeline: --dialog-body;
+  animation-range: calc(100% - var(--hd-space-2)) 100%;
+}
+
+@keyframes dialog-cut {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .title {
   flex: 1;
   min-width: 0;
-}
-
-.header[data-lines] {
-  align-items: flex-start;
 }
 
 .heading {
@@ -54,10 +100,15 @@
   min-height: 0;
   padding: var(--hd-inset-dialog);
   overflow-y: auto;
+  scroll-timeline: --dialog-body block;
   font-size: var(--hd-text);
   line-height: var(--hd-line);
   color: var(--hd-secondary-foreground);
 }
+
+/* The head and the footer hold the rest of each gap. */
+.header + .body { padding-top: var(--hd-space-1); }
+.body:has(+ .footer) { padding-bottom: var(--hd-space-1); }
 
 .body[data-layout='form'] > p {
   margin: 0;
@@ -67,8 +118,8 @@
   margin-bottom: var(--hd-space-3);
 }
 
-/* One band at the dialog inset; a link or fact sits at the left and actions
-   share the right-hand slot, with the proceeding action rightmost. */
+/* The sheet's last line; a link or fact sits at the left and actions share
+   the right-hand slot, with the proceeding action rightmost. */
 .footer {
   position: relative;
   flex: none;
@@ -76,19 +127,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--hd-space-2);
-  min-height: calc(var(--hd-inset-dialog) + var(--hd-inset-dialog) + var(--hd-btn-h) + var(--hd-border-width));
-  padding: var(--hd-inset-dialog);
-  border-top: var(--hd-border-width) solid var(--hd-border);
-  background: var(--hd-muted);
-}
-
-.footer:has(.footerNavigation)::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 100%;
-  height: var(--hd-space-3);
-  background: linear-gradient(transparent, var(--hd-surface-fill));
-  pointer-events: none;
+  min-height: calc(var(--hd-space-4) + var(--hd-btn-h) + var(--hd-inset-dialog)); /* desk: two insets and a rule → 16 over the buttons and the inset under them, the footer is the sheet itself */
+  padding: var(--hd-space-4) var(--hd-inset-dialog) var(--hd-inset-dialog); /* desk: 24px band → 16 20 20 on the sheet's own ground */
 }
 
 .footer:has(.footerNavigation),
@@ -96,6 +136,8 @@
 .footer:has(.footerNavigation) .footerActions {
   align-items: baseline;
 }
+
+.header + .footer { padding-top: var(--hd-space-2); }
 
 .footerLeading {
   display: flex;

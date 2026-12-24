@@ -15,12 +15,12 @@ export const LibrarySkillsControls = ({ chip, counts, onChip, view, onView, filt
       <Search label={search.label} placeholder={search.label} value={search.value} onChange={search.change} />
       <ToolbarGap />
       <Popover title="Runtime" label={<>{runtime.items.find(item => item.value === runtime.value)?.label ?? (runtime.value ? 'Selected runtime' : 'All runtimes')}<CaretIcon /></>}
-        triggerVariant={{ variant: 'outline', size: 'sm' }}>{close => <Menu close={close}>
+        triggerVariant={{ variant: 'outline', size: 'default' }}>{close => <Menu close={close}>
         {runtime.items.map(item => <MenuItem key={item.value} label={item.label} selected={runtime.value === item.value}
           onSelect={() => { runtime.change(item.value); close() }} />)}
       </Menu>}</Popover>
-      <Popover title="Filter skills" label={<><FilterIcon size={13} />Filter{selected > 0 && <Text role="meta" numeric>{selected}</Text>}</>} narrowed={selected > 0}
-        triggerVariant={{ variant: 'ghost', size: 'sm' }}>{close => <Menu close={close}>
+      <Popover title="Filter skills" label={<><FilterIcon size={14} />Filter{selected > 0 && <Text role="meta" numeric>{selected}</Text>}</>} narrowed={selected > 0}
+        triggerVariant={{ variant: 'ghost', size: 'default' }}>{close => <Menu close={close}>
         {filters.items.filter(item => item.value !== 'problems').map(item => <MenuItem key={item.value} label={item.label} value={item.count}
           selected={filters.value === item.value} disabled={item.disabled} title={item.title} onSelect={() => { filters.change(item.value); close() }} />)}
         <MenuSeparator /><MenuLabel>Loaded by</MenuLabel>
@@ -30,7 +30,7 @@ export const LibrarySkillsControls = ({ chip, counts, onChip, view, onView, filt
         <MenuSeparator /><MenuLabel>Declared by</MenuLabel>
         {agent.items.map(item => <MenuItem key={item.value} label={item.label} selected={agent.value === item.value} onSelect={() => { agent.change(item.value); close() }} />)}
       </Menu>}</Popover>
-      <Popover title="View" label={<>View<CaretIcon /></>} triggerVariant={{ variant: 'ghost', size: 'sm' }}>{close => <Menu close={close}>
+      <Popover title="View" label={<>View<CaretIcon /></>} triggerVariant={{ variant: 'ghost', size: 'default' }}>{close => <Menu close={close}>
         {([{ value: 'cards', label: 'Cards' }, { value: 'list', label: 'List' }, { value: 'matrix', label: 'Runtime comparison', title: 'Compare every runtime’s measured reach.' }] as const).map(item =>
           <MenuItem key={item.value} label={item.label} selected={view === item.value} onSelect={() => { onView(item.value); close() }} />)}
       </Menu>}</Popover>

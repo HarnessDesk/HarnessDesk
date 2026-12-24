@@ -24,7 +24,7 @@ export const TaskMark = ({ task }: { task: BackgroundTask }) => {
 /** The one Stop a task row draws, in every list of tasks: a quiet square on the row's trailing edge. */
 export const StopTask = ({ name, title = 'Stop this task', onStop }: { name: string; title?: string; onStop: () => void }) => (
   <Button variant="quiet" size="icon-xs" aria-label={`Stop ${name}`} title={title} onClick={onStop}>
-    <StopIcon size={11} />
+    <StopIcon />
   </Button>
 )
 

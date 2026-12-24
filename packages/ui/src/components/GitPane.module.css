@@ -442,12 +442,3 @@
   min-width: 0;
 }
 
-.troubleClose {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--hd-target-min); /* desk: canonical One UI System scale */
- /* desk: canonical One UI System scale */
-
-}

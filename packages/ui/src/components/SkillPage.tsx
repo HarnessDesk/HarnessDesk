@@ -194,18 +194,18 @@ export const SkillPage = ({ entry, columns, hosts, cwd, usage, home, onBack, onC
         }} />)}
     </>} />
     <PageOptions title={entry.name}><Toolbar>
-      <Button variant="outline" size="sm" onClick={() => {
+      <Button variant="outline" onClick={() => {
         store.returnToWork()
         void handOverToComposer({ text: `/${entry.name} ` }).then(received => {
           if (!received) store.notice('warning', 'The message box did not take it — click into the conversation and try again.')
         })
       }}><SlashIcon size={13} />Use in composer</Button>
-      {writable.length === 1 && <Button variant="ghost" size="sm" onClick={() => remove(writable[0]!.path)}>Remove…</Button>}
-      {writable.length > 1 && <Popover label="Remove…" triggerVariant={{ variant: 'ghost', size: 'sm' }}>{close => <Menu close={close}>
+      {writable.length === 1 && <Button variant="ghost" onClick={() => remove(writable[0]!.path)}>Remove…</Button>}
+      {writable.length > 1 && <Popover label="Remove…" triggerVariant={{ variant: 'ghost', size: 'default' }}>{close => <Menu close={close}>
         {writable.map(copy => <MenuItem key={copy.path} danger label="Remove this copy" hint={copy.path}
           onSelect={() => { remove(copy.path); close() }} />)}
       </Menu>}</Popover>}
-      <Button variant="ghost" size="sm" onClick={onBack}>Back to Customize</Button>
+      <Button variant="ghost" onClick={onBack}>Back to Customize</Button>
       <Chip tone={update?.status === 'behind' ? 'info' : 'neutral'}>{update?.status === 'behind' ? 'Update available' : 'Skill'}</Chip>
     </Toolbar></PageOptions>
     {installedFor.length > 0 && <Text as="p" role="prose">On disk for {installedFor.join(', ')}.</Text>}

@@ -508,8 +508,8 @@ const WorktreeRow = ({
         truncateDesc
         reading={dirty > 0 ? `${dirty} uncommitted` : undefined}
         control={(!gone || canManage) && (
-          <Popover label={<MoreIcon size={16} />} title="Worktree actions" aria-label={`Actions for ${name}`}
-            disabled={anyBusy} focusableWhenDisabled triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} icons="all">
+          <Popover label={<MoreIcon />} title="Worktree actions" aria-label={`Actions for ${name}`}
+            disabled={anyBusy} focusableWhenDisabled triggerVariant={{ variant: 'muted', size: 'icon-xs' }} icons="all">
             {close => <Menu close={close}>
               {!gone && <>
                 <MenuItem icon={<FolderOpenIcon size={14} />} label="Open" disabled={entry.isCurrent}

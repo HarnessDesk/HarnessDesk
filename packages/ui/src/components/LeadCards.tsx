@@ -214,7 +214,7 @@ const LeadAllowanceWarning = ({ card, currentCaps, onRaise }: {
         if (!valid || !onRaise || busy.current) return
         busy.current = true; setPending(true); setError(false)
         try { await onRaise(card.logicalGoalId, { usdMicros, rounds: count }); setOpen(false) } catch { setError(true) } finally { busy.current = false; setPending(false) }
-      }}>Apply</Button><Button variant="quiet" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button></>}>
+      }}>Apply</Button><Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button></>}>
         <FormStack><Rows>
           <Row title="Dollar cap" control={<Input aria-label="New dollar cap" type="number" min={caps.usdMicros / 1000000} max={LEAD_LIMITS.maxUsdMicros / 1000000} step="0.01" value={dollars} disabled={pending} onChange={event => setDollars(event.target.value)} />} />
           <Row title="Rounds" control={<Input aria-label="New rounds" type="number" min={caps.rounds} max={LEAD_LIMITS.rounds} step={1} value={rounds} disabled={pending} onChange={event => setRounds(event.target.value)} />} />

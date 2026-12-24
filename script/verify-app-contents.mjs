@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readSync, readdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 
 /**
  * What a signature cannot prove: that the bundle holds the app.
@@ -67,10 +67,65 @@ export function verifyAppArchive(archive) {
   }
 }
 
-/** The release check: the interface is there, nothing extra is, and the bundle is the version being published. */
+/** Whether someone other than the owner is refused what the owner may read or run. */
+const closedToOthers = (mode, directory) =>
+  (mode & 0o044) !== 0o044 || ((directory || (mode & 0o100) !== 0) && (mode & 0o011) !== 0o011)
+
+const refuseClosed = (closed) => {
+  if (closed.length === 0) return
+  const shown = closed.length > 6 ? [...closed.slice(0, 6), `${closed.length - 6} more`] : closed
+  throw new Error(`only its owner can read or run ${closed.length} of the app's files and folders: ${shown.join(', ')}. After an update the app belongs to root, and nobody else could load them.`)
+}
+
+/**
+ * Everyone can read the app, and run what its owner can.
+ *
+ * An update leaves the app to root, so a file only its owner can read is lost
+ * to the person using it. Both 0.8.0 betas carried ten (#2893);
+ * `packages/desktop/script/after-pack.mjs` opens them before signing.
+ */
+export function verifyAppReadable(app) {
+  const top = realpathSync(app)
+  const closed = []
+  const walk = (path) => {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) return
+    if (closedToOthers(stat.mode, stat.isDirectory())) closed.push(relative(top, path) || '.')
+    if (stat.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name))
+  }
+  walk(top)
+  refuseClosed(closed)
+}
+
+// ZIPINFO and ZIPINFOOPT add options of the person's own, which change the columns.
+const listZip = (zip) => execFileSync('zipinfo', ['-s', '-h', '-t', zip], {
+  encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ZIPINFO: '', ZIPINFOOPT: '' },
+})
+const ZIP_ENTRY = /^([-dl])([-rwxsStT]{9})\s+\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+ (.+)$/
+
+/** The same promise for the ZIP, which is what an update installs: read from the permissions it records. */
+export function verifyZipReadable(zip, { list = listZip } = {}) {
+  const closed = []
+  let entries = 0
+  const listing = list(zip)
+  for (const line of listing.split('\n')) {
+    const [, kind, text, name] = ZIP_ENTRY.exec(line) ?? []
+    if (!kind) continue
+    entries += 1
+    if (kind === 'l') continue
+    const mode = [...text].reduce((bits, letter) => bits * 2 + (/[-ST]/.test(letter) ? 0 : 1), 0)
+    if (closedToOthers(mode, kind === 'd')) closed.push(name)
+  }
+  const said = Number(/number of entries: (\d+)/.exec(listing)?.[1] ?? 0)
+  if (entries === 0 || entries !== said) throw new Error(`its files could not be listed: ${entries} of ${said} were read.`)
+  refuseClosed(closed)
+}
+
+/** The release check: the interface is there, nothing extra is, everyone can read it, and the bundle is the version being published. */
 export function verifyAppContents(app, expected, options = {}) {
   verifyAppInterface(app, options)
   verifyAppArchive(join(app, 'Contents/Resources/app.asar'))
+  verifyAppReadable(app)
   verifyAppVersion(app, expected, options)
 }
 

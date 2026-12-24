@@ -141,7 +141,7 @@ export const LeadAway = ({ active, state, label }: { readonly active: boolean; r
   // row edge, and the dismiss and every row's trailing mark end on one right edge (ToolSection's contract).
   // Over a short window the card scrolls inside the composer's notices; its title and Dismiss stay in view.
   return <div data-slot="lead-away"><ToolSection label={leadDigestTitle(digest)} pinHead
-    action={<Button variant="ghost" size="icon-sm" edge="end" edgeGlyph={13} aria-label="Dismiss" onClick={dismiss}><CrossIcon size={13} /></Button>}>
+    action={<Button variant="muted" size="icon-xs" edge="end" aria-label="Dismiss" onClick={dismiss}><CrossIcon /></Button>}>
     {digest.summary && <ToolProse>{sanitizeText(digest.summary)}</ToolProse>}
     {leadDigestSections(digest).map(section => <ToolGroup key={section.kind} label={section.label} data-digest-group={section.kind}>
       <ListRows surface="panel">{section.items.map(item => {

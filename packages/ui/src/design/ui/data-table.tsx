@@ -194,7 +194,7 @@ const DataTablePagination = ({
       aria-label="Previous page"
       disabled={page <= 1}
       onClick={onPrevious}
-      className="rounded-(--hd-radius-sm) disabled:opacity-40 [&_svg]:size-3"
+      className="disabled:opacity-40"
     >
       <ChevronIcon aria-hidden className="rotate-180" />
     </Button>
@@ -202,12 +202,11 @@ const DataTablePagination = ({
       variant="ghost"
       size="icon-xs"
       edge="end"
-      edgeGlyph={12}
       type="button"
       aria-label="Next page"
       disabled={page >= pages}
       onClick={onNext}
-      className="rounded-(--hd-radius-sm) disabled:opacity-40 [&_svg]:size-3"
+      className="disabled:opacity-40"
     >
       <ChevronIcon aria-hidden />
     </Button>

@@ -392,7 +392,7 @@ test.describe('preview coverage', () => {
     await expect(notice.locator('[data-lead-trigger-words]')).toHaveText('\u201cCan the Lead look at the failing checkout test?\u201d')
   })
 
-  test('preview shows the three board-tool permission card states and keeps grants quiet', async ({ page }) => {
+  test('preview shows the three board-tool permission card states and fills only Allow once', async ({ page }) => {
     await page.goto('/preview.html?board-tool-approvals')
     const session = page.locator('[data-frame-id="board-tool-approval-always"] [data-slot="approval-card"]')
     const permanent = page.locator('[data-frame-id="board-tool-approval-permanent"] [data-slot="approval-card"]')
@@ -404,15 +404,15 @@ test.describe('preview coverage', () => {
     await expect(session).not.toContainText('list_intents')
     // Gemini's own order decides the numbers; the card draws the refusal first and the plain yes last.
     await expect(session.locator('button')).toHaveText(['Reject4', 'Allow all server tools for this session1', 'Allow for this session2', 'Allow once3'])
-    await expect(session.getByRole('button', { name: 'Allow all server tools for this session' })).toHaveAttribute('data-variant', 'quiet')
-    await expect(session.getByRole('button', { name: 'Allow for this session' })).toHaveAttribute('data-variant', 'quiet')
+    await expect(session.getByRole('button', { name: 'Allow all server tools for this session' })).toHaveAttribute('data-variant', 'secondary')
+    await expect(session.getByRole('button', { name: 'Allow for this session' })).toHaveAttribute('data-variant', 'secondary')
     await expect(session.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
     await expect(session.getByRole('button', { name: 'Allow for this session' })).toHaveAttribute('title', 'Allows this tool for the rest of this session.')
     // Every grant on offer ends with the session, so the card says how to turn on a lasting one.
     await expect(session).toContainText(guidance)
 
     await expect(permanent.locator('button')).toHaveText(['Reject5', 'Allow all server tools for this session1', 'Allow for this session2', 'Allow tool for all future sessions3', 'Allow once4'])
-    await expect(permanent.getByRole('button', { name: 'Allow tool for all future sessions' })).toHaveAttribute('data-variant', 'quiet')
+    await expect(permanent.getByRole('button', { name: 'Allow tool for all future sessions' })).toHaveAttribute('data-variant', 'secondary')
     await expect(permanent.getByRole('button', { name: 'Allow once' })).toHaveAttribute('data-variant', 'default')
     await expect(permanent).not.toContainText('To always allow')
 

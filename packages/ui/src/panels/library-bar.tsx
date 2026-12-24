@@ -26,11 +26,11 @@ export const LibraryBar = ({ kind, change, loaded, loading, author, importing, g
       <MenuItem icon={<ClockIcon size={16} />} label="Changes made here…" onSelect={() => { store.openDestination({ kind: 'library', section: 'changes' }); close() }} />
     </>} />
     <PageOptions title="Customize">
-      {kind === 'skill' ? <Popover icons="all" title="Add skill" label={<>Add skill<CaretIcon /></>} disabled={!loaded} reason={!loaded ? 'Skills have not been read.' : undefined} triggerVariant={{ variant: 'outline', size: 'sm' }}>{close => <Menu close={close}>
+      {kind === 'skill' ? <Popover icons="all" title="Add skill" label={<>Add skill<CaretIcon /></>} disabled={!loaded} reason={!loaded ? 'Skills have not been read.' : undefined} triggerVariant={{ variant: 'default', size: 'default' }}>{close => <Menu close={close}>
         <MenuItem icon={<PencilIcon size={16} />} label="Write a skill" onSelect={() => { author(); close() }} />
         <MenuItem icon={<ImportIcon size={16} />} label="From GitHub…" onSelect={() => { github(); close() }} />
         <MenuItem icon={<ImportIcon size={16} />} label="Copy from another runtime…" onSelect={() => { importing(); close() }} />
-      </Menu>}</Popover> : <Button variant="outline" size="sm" disabled={!loaded} onClick={importing}>Import server</Button>}
+      </Menu>}</Popover> : <Button disabled={!loaded} onClick={importing}>Import server</Button>}
     </PageOptions>
     <CustomizeNavigation section={kind} onLibrarySection={change} />
     {kind === 'mcp' && <PageOptions choices={choices} search={search} />}
