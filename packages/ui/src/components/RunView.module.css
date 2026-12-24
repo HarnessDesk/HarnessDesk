@@ -4,6 +4,10 @@
   max-width: var(--hd-column);
   margin-inline: auto;
 }
+/* Under the Flow the record is the page's next section, so it starts where one does. */
+[data-slot='run-flow-section'] + .reading {
+  margin-top: var(--hd-space-8);
+}
 .need {
   margin-block: var(--hd-space-4);
 }

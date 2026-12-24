@@ -60,7 +60,7 @@ for (const theme of ['light', 'dark'] as const) {
   await expectTitleRoom(title)
   await shot('wide')
   await selectTeamPage(frame,'room')
-  await frame.locator('[data-slot="workbench-main"]').getByRole('button',{name:/^(Chat|Split)$/}).click()
+  await frame.locator('[data-slot="workbench-main"]').getByRole('button',{name:/^(Together|Split)$/}).click()
   await page.getByRole('menuitemradio',{name:'Split',exact:true}).click()
   await expect(team.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
   await expect(header.locator('[data-team-page="side-by-side"]')).toHaveCount(0)

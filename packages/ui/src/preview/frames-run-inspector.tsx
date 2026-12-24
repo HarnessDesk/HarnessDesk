@@ -29,7 +29,7 @@ export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
     operations: source.execution.operations.map(one => one.kind === 'check' && one.card === 2 ? { ...one, state: 'started' as const } : one),
   } : newCheckScene ? { ...source.execution,
     operations: [...source.execution.operations, { key: 'check:5:1', kind: 'check' as const, card: 5, seat: null, state: 'started' as const }],
-    rounds: [...source.execution.rounds, { n: 5, role: 'verify', cards: [5], seats: [], evidence: [], state: 'running' as const, cause: 'review-loop' }],
+    rounds: [...source.execution.rounds, { n: 5, role: 'verify', cards: [5], seats: [], evidence: [], state: 'running' as const, cause: 'after:4:written' }],
   } : source.execution
   const cards = newCheckScene ? [...source.cards, { ...source.cards[1]!, id: 5, title: 'Verify the repair', state: 'open' as const, outcome: null }] : source.cards
   // A card opened before its Goal's findings have been read, or when reading them failed: none is not said of either.

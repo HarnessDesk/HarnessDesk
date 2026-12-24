@@ -244,4 +244,34 @@ test.describe('a docked approval keeps its answers still', () => {
     await team.locator('[data-slot="team-overview"]').getByRole('button', { name: 'Open Chat', exact: true }).click()
     await pressLeavesAnswersInPlace(page, team.locator('[data-slot="approval-card"]'))
   })
+
+  /* The number has a place of its own at the button's end, so the words stand in the middle whether it shows or not. */
+  test('and their words stay in the middle of them', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/preview.html?board-tool-approvals')
+    const card = page.locator('[data-frame-id="board-tool-approval-always"] [data-slot="approval-card"]')
+    await card.evaluate(node => { (node as HTMLElement).style.width = '720px' })
+    const read = () => card.locator('[data-slot="approval-choices"] button').evaluateAll(buttons => buttons.map(button => {
+      const words = document.createRange()
+      const key = button.querySelector('kbd')
+      const text = [...button.childNodes].filter(node => node !== key && node.textContent?.trim())
+      words.setStartBefore(text[0]!); words.setEndAfter(text.at(-1)!)
+      const w = words.getBoundingClientRect(), b = button.getBoundingClientRect(), k = key?.getBoundingClientRect()
+      return { name: text.map(node => node.textContent).join(''), off: Math.abs((w.left + w.right) / 2 - (b.left + b.right) / 2),
+        left: b.left, width: b.width, clear: k ? k.left >= w.right && k.right <= b.right : true, shown: key ? getComputedStyle(key).visibility === 'visible' : null }
+    }))
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    const rest = await read()
+    expect(rest.filter(one => one.shown === false).length).toBeGreaterThan(1)
+    await card.evaluate(node => (node as HTMLElement).focus())
+    await expect(card.locator('[data-slot="approval-choices"] kbd').first()).toBeVisible()
+    const focused = await read()
+    expect(focused.filter(one => one.shown === true)).toHaveLength(rest.filter(one => one.shown === false).length)
+    for (const [index, one] of focused.entries()) {
+      expect(one.off, `${one.name}: off the middle with its number`).toBeLessThan(1)
+      expect(rest[index]!.off, `${one.name}: off the middle at rest`).toBeLessThan(1)
+      expect(one.clear, `${one.name}: the number stands clear of the words`).toBe(true)
+      expect([one.left, one.width]).toEqual([rest[index]!.left, rest[index]!.width])
+    }
+  })
 })

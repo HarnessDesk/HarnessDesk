@@ -110,13 +110,16 @@ interface Shape {
   readonly reached: ReadonlySet<string>
   /** The longest road from the seed, without the person who closes it. */
   readonly main: readonly string[]
+  /** That person, when they were taken off the end of the road; null when they stay on it. */
+  readonly closing: string | null
 }
 
 const labelWidth = (link: Link): number => (link.words.length === 0
   ? 0
   : Math.ceil(link.words.join(' / ').length * LABEL_CHAR) + LABEL_PAD + (link.kind === 'loop' ? LABEL_RETRY : 0))
 
-const analyse = (model: FlowModel): Shape => {
+/** Which rule goes on, which goes back, and the road between them: the order every drawing of a Flow shares. */
+export const analyseFlow = (model: FlowModel): Shape => {
   const ids = model.steps.map((step) => step.id)
   const known = new Set(ids)
   const merged = new Map<string, Link>()
@@ -218,7 +221,7 @@ const analyse = (model: FlowModel): Shape => {
   ) {
     main.pop()
   }
-  return { links, out, into, order, reached, main }
+  return { links, out, into, order, reached, main, closing: closing !== undefined && main[main.length - 1] !== closing ? closing : null }
 }
 
 const centreOf = (box: FlowBox): FlowPoint => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 })
@@ -321,7 +324,7 @@ const arrange = (model: FlowModel, shape: Shape): Map<string, FlowBox> => {
  * A step id is free text, so one called `constructor` is looked for as the
  * file's own entry and never found on `Object.prototype`.
  */
-const placed = (model: FlowModel): Map<string, FlowBox> => {
+export const placedFlow = (model: FlowModel): Map<string, FlowBox> => {
   const byFile = (id: string): GraphPoint | undefined => (Object.hasOwn(model.positions, id) ? model.positions[id] : undefined)
   const raw = model.steps.map((step, index) => byFile(step.id) ?? defaultGraphPosition(index))
   const left = Math.min(...raw.map((one) => one.x))
@@ -627,8 +630,8 @@ const build = (model: FlowModel, shape: Shape, boxes: ReadonlyMap<string, FlowBo
 
 export const flowLayout = (model: FlowModel): FlowLayout => {
   if (model.steps.length === 0) return { width: 2 * FLOW_MARGIN, height: 2 * FLOW_MARGIN, nodes: [], edges: [] }
-  const shape = analyse(model)
-  const boxes = Object.keys(model.positions).length > 0 ? placed(model) : arrange(model, shape)
+  const shape = analyseFlow(model)
+  const boxes = Object.keys(model.positions).length > 0 ? placedFlow(model) : arrange(model, shape)
   let drawn = build(model, shape, boxes)
   // Lines and words that went past the top or the left of the canvas pull the
   // whole drawing over, rather than being cut off by it.

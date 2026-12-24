@@ -4,6 +4,7 @@ import { Button } from '../ui/button'
 import { Dot, Text } from './Settings'
 import { BoardCard } from './BoardCard'
 import { SegmentMeter, type SegmentStepState } from '../ui/chart'
+import { StateMark } from '../ui/state-mark'
 import { IssueMark, issueSummary } from './Menu'
 import { PageOptions } from './PageOptions'
 import { wholeTokens } from '../../lib/whole-tokens'
@@ -27,11 +28,11 @@ export const TeamsBoardToolbar = ({create,disabled,chooseFolder,project,projects
 /** Fixed attention columns retain their order and stack together in a narrow pane. */
 export const TeamsBoard = ({children}: {readonly children:ReactNode}) => <div data-slot="teams-board" className={styles.board}>{children}</div>
 
-/** A column says the state once, beside its tone and count. */
-export const TeamsBoardColumn = ({label,tone,count,children}: {
- readonly label:string; readonly tone:'warning'|'brand'|'success'; readonly count:number; readonly children:ReactNode
+/** A column says the state once, with its count; with no Team in it, that is all it draws. */
+export const TeamsBoardColumn = ({label,count,children}: {
+ readonly label:string; readonly count:number; readonly children:ReactNode
 }) => <BoardColumn data-slot="teams-board-column" aria-label={label} className={styles.column} headingAs="h2" width="fluid"
- title={label} count={count} tint={tone === 'warning' ? 'amber' : tone === 'success' ? 'green' : 'blue'}>{children}</BoardColumn>
+ title={label} count={count}>{children}</BoardColumn>
 
 /** One Team's work, observed Run path and faces, with a single keyboard opening. */
 export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unread=false,path,faces,project,age,open}: {
@@ -44,17 +45,18 @@ export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unr
  const stepCaption = active.map(step => `${step.label} · ${step.state === 'current' ? 'working' : step.state}`).join(' / ')
  const shortIssue = issue && issue !== summary ? issueSummary(issue) : undefined
  return <BoardCard data-team-row={id} label={`Open ${title}`} title={<span className={styles.title}>{wholeTokens(title)}</span>} onOpen={open} aria-describedby={[stepCaption && currentStep, description, facts].filter(Boolean).join(' ')}
-  titleProps={{'data-slot':'team-title',title:brief}} titleAside={unread && <Dot tone="info" aria-label="Unread changes"/>}
-  detail={issue ? <span className={styles.cards}>
-    <span className={styles.status}><Text role="muted" tone={attention?'warning':undefined}>{summary}</Text><IssueMark message={issue}/></span>
-    {shortIssue && <span>{shortIssue}</span>}
+  titleProps={{'data-slot':'team-title',title:brief}} titleAside={unread && <Dot state="new" aria-label="Unread changes"/>}
+  detail={attention || issue ? <span className={styles.detail}>
+    {/* The kind of ask, then what it asks. The mark stands only where the line leaves some of the reason out, and holds all of it. */}
+    <span className={styles.status}>{attention ? <StateMark state="needs" whole>{summary}</StateMark> : summary}{issue && issue !== summary && shortIssue !== issue.trim() && <IssueMark message={issue}/>}</span>
+    {shortIssue && <span className={styles.reason}>{shortIssue}</span>}
   </span> : summary}
-  detailProps={{id:description,'data-slot':'team-detail',title:issue??summary}} detailLines={issue?undefined:2} attention={attention&&!issue}
-  middle={path.length>0 && <div className={styles.cards} data-slot="team-path">
-   {stepCaption && <Text id={currentStep} role="meta">{stepCaption}</Text>}
-   <SegmentMeter className={styles.path} steps={path.map(step=>({...step,key:step.id}))}
-   label={path.map(step=>`${step.label}: ${step.state==='future'?'not reached':step.state}`).join(', ')}/></div>}
-  footer={<>{faces}<Text id={facts} role="meta" className={styles.facts}><span className={styles.project} title={project}>{project}</span><span>·</span><span data-slot="team-age">{age}</span></Text></>}/>
+  detailProps={{id:description,'data-slot':'team-detail',title:issue??summary}} detailLines={attention || issue?undefined:1}
+  footer={<><span className={styles.progress}>{faces}{path.length>0 && <span className={styles.path} data-slot="team-path">
+   <SegmentMeter steps={path.map(step=>({...step,key:step.id}))}
+   label={path.map(step=>`${step.label}: ${step.state==='future'?'not reached':step.state}`).join(', ')}/></span>}</span>
+   {stepCaption && <span id={currentStep} className="sr-only">{stepCaption}</span>}
+   <Text id={facts} role="meta" className={styles.facts}><span className={styles.project} title={project}>{project}</span><span>·</span><span data-slot="team-age">{age}</span></Text></>}/>
 }
 
 /** Wrapped receipts cost no card height until their group is opened. */

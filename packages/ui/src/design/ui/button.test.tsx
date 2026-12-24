@@ -361,6 +361,9 @@ it('keeps a figure button text on its column edge with an inset hover plate', ()
   const inline = renderToStaticMarkup(<Button size="content" edgePlate="inline" variant="ghost">10</Button>)
   expect(inline).toContain('-mx-(--hd-space-1) px-(--hd-space-1)')
   expect(inline).not.toContain('w-full')
+  // The plate is a space wider than its label at each end: a label capped at the container's own width would lose those two spaces.
+  const line = renderToStaticMarkup(<Button size="inline" edgePlate="line" variant="ghost">Alpha</Button>)
+  expect(line).toContain('max-w-[calc(100%+2*var(--hd-space-1))]')
 })
 
 it('allows a labelled Back button to align its text while preserving its target', () => {

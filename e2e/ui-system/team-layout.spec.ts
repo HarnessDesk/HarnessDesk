@@ -16,11 +16,10 @@ for (const scale of [1, 1.25]) {
       const edges = [
         main.locator('[data-pane-head] h1'),
         main.locator('[data-slot="flow-graph"]'),
-        main.locator('[data-slot="team-overview"] section[aria-label="Run"]'),
+        main.getByRole('heading', { name: 'Flow', exact: true }),
         main.getByRole('heading', { name: 'Recent activity', exact: true }),
       ]
-      // This Run's status line has nothing to say, so its section is there with no height.
-      for (const edge of edges) await expect(edge).toBeAttached()
+      for (const edge of edges) await expect(edge).toBeVisible()
       await expect(rail).toBeVisible()
 
       const mainBox = (await main.boundingBox())!
@@ -33,7 +32,7 @@ for (const scale of [1, 1.25]) {
         // The buttons down the page end on one edge with the Flow above them.
         const ends = await Promise.all([
           main.locator('[data-slot="flow-graph"]'),
-          main.getByRole('button', { name: 'Wrap', exact: true }),
+          main.getByRole('button', { name: 'Stop run…', exact: true }),
           main.getByRole('button', { name: 'Full record', exact: true }),
         ].map(async edge => { const box = (await edge.boundingBox())!; return box.x + box.width }))
         expect.soft(Math.max(...ends) - Math.min(...ends), `${state}, right edges`).toBeLessThan(1)

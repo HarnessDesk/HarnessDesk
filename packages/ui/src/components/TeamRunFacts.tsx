@@ -17,6 +17,10 @@ const isFolderPath = (at: string): boolean => /^(\/|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
 /** The last part of a folder path, whichever separator it uses. */
 const lastPart = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 
+/** What became of the review, said whole: the row's glyph is no name for "Not posted". */
+const reviewWords = (label: string): string => label === 'This desk only' ? 'Review kept on this desk'
+  : label === 'Not confirmed' ? 'Posting not confirmed' : `Review ${label.charAt(0).toLowerCase()}${label.slice(1)}`
+
 /* A folder is named by its last part, with the whole path as the row's title.
    A Run target is not a path: it is said whole and wraps, so the commit and the
    whole branch stay readable. */
@@ -51,7 +55,7 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
      round limit is in Progress, so a budget row would only say it again. */
   return <>
     <SummaryList surface="panel" keys="icon" aria-label="Team Run facts">
-      <SummaryItem label="Flow" icon={<FlowIcon />} action={<>{chooser ?? (number > 0 && <Text role="meta">Run {number}</Text>)}{flowFile}</>}><InlineName>{facts.flow}</InlineName></SummaryItem>
+      <SummaryItem label="Flow" icon={<FlowIcon />} action={chooser ?? (number > 0 ? <Text role="meta">Run {number}</Text> : undefined)}><InlineName>{facts.flow}</InlineName></SummaryItem>
       {recordedResult && <SummaryItem label={execution.state === 'settled' || execution.state === 'stopped' ? 'Result' : 'State'} icon={<CheckAllIcon />}>{recordedResult}</SummaryItem>}
       {!recordedResult && <SummaryItem label="Progress" icon={<RefreshIcon />}>{progress}</SummaryItem>}
       {trigger && <SummaryItem label="Trigger" icon={<ZapIcon />}>{trigger}</SummaryItem>}
@@ -61,13 +65,14 @@ export const TeamRunFacts = ({ input, number, chooser, at, flowFile, pullRequest
         {`#${request.number}`}
       </SummaryItem>}
       {model.header.answer && !request && <SummaryItem label="Answer at" icon={<CommitIcon />} title={sanitizeText(model.header.answer.revision)}>{sanitizeText(shortRevision(model.header.answer.revision))}</SummaryItem>}
-      {model.header.publication?.label && <SummaryItem label="Publication" icon={<CommentIcon />}>{model.header.publication.label}</SummaryItem>}
+      {model.header.publication?.label && <SummaryItem label="Publication" icon={<CommentIcon />}>{reviewWords(model.header.publication.label)}</SummaryItem>}
       {execution.continues && <SummaryItem label="Continues" icon={<RouteIcon />} action={<RunComparison key={execution.id} execution={execution} />}>{continuesNumber ? `Run ${continuesNumber}` : 'an earlier Run'}</SummaryItem>}
     </SummaryList>
     <ToolFold label="Record details">
       {/* A brief is a paragraph, not a value squeezed into a key column. */}
       {execution.brief && <ToolGroup label="Brief"><ToolProse>{sanitizeText(execution.brief)}</ToolProse></ToolGroup>}
       <SummaryList surface="panel" aria-label="Run record details">
+        {flowFile && <SummaryItem label="Flow">{flowFile}</SummaryItem>}
         {recordedResult && <SummaryItem label="Progress">{progress}</SummaryItem>}
         {elapsed && <SummaryItem label="Elapsed" title={execution.startedAt != null ? `Started ${fullWhen(execution.startedAt)}` : undefined}>{elapsed}</SummaryItem>}
         {facts.origin !== 'Not recorded' && <SummaryItem label="Started by" action={originAction} note={originNote}>{facts.origin}</SummaryItem>}

@@ -348,13 +348,12 @@ const SegmentMeter = ({
   label: string
 }) => {
   if (steps) return <div data-slot="segment-meter" data-variant="steps" role="img" aria-label={label}
-    className={cn('flex h-1.5 w-full gap-1',className)} {...props}>
+    className={cn('flex h-1 w-full gap-1',className)} {...props}>
     {steps.map(step=><span key={step.key} data-step-state={step.state} title={`${step.label}: ${step.state==='future'?'not reached':step.state}`}
-      className={cn('min-w-0 flex-1 rounded-(--hd-radius-xs) border',step.state==='done'
-        ? 'border-(--hd-muted-foreground) bg-(--hd-muted-foreground)'
-        : step.state==='current' ? 'border-(--hd-accent) bg-(--hd-accent)'
-        : step.state==='future' ? 'border-dashed border-(--hd-border-strong)'
-        : 'border-(--hd-warning-ink) bg-(--hd-warning-ink)')}/>)}
+      /* Behind is grey, now is ink, ahead is a line on the page; orange is the one that waits on a person. */
+      className={cn('min-w-0 flex-1 rounded-full',step.state==='done' ? 'bg-(--hd-muted-foreground)'
+        : step.state==='current' ? 'bg-(--hd-foreground)'
+        : step.state==='future' ? 'bg-(--hd-border-strong)' : 'bg-(--hd-warning)')}/>)}
   </div>
   if (parts) {
     const total = parts.reduce((sum, part) => sum + Math.max(0, part.value), 0)

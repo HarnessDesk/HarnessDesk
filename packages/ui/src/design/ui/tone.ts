@@ -16,12 +16,12 @@ import { createContext } from 'react'
  *
  *   TONE   judges.     Did it work? Is it urgent? Six values, and every one
  *                      of them is a claim about the thing's condition.
- *   TINT   identifies. Which agent, which column, which account. Eight hues
+ *   TINT   identifies. Which agent, which kind, which account. Eight hues
  *                      that mean nothing except "not that other one".
  *
  * A component takes one or the other, never both. `Delta` and `Stat` judge;
- * `IconTile` and `BoardColumn` identify. Where a component genuinely needs
- * both — a board column keyed by hue, holding cards keyed by priority — the
+ * `IconTile` and a card's tag identify. Where a component genuinely needs
+ * both — a board card tagged by hue and keyed by priority — the
  * two live on different elements and are named differently in the props.
  *
  * Both resolve to `--hd-` tokens and nothing else, so a foundation swap or a

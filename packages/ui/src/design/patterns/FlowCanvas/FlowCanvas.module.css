@@ -110,9 +110,6 @@
 .canvas :global(.react-flow__node):focus-visible .card { box-shadow: var(--hd-focus-ring); }
 .canvas :global(.react-flow__node):focus-visible [data-slot="flow-step"] > [data-slot="card"]:not([data-behind]) { box-shadow: var(--hd-focus-ring); }
 
-.travelled { stroke: var(--hd-accent); stroke-width: var(--hd-space-0-5); }
-.future { opacity: 0.3; stroke-dasharray: 5 5; }
-
 .canvas[data-inert] :global(.react-flow__pane),
 .canvas[data-position-only] :global(.react-flow__pane) { touch-action: pan-y; }
 

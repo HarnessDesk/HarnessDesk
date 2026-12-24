@@ -103,12 +103,12 @@ const AvatarStack = ({
     <div
       data-slot="avatar-stack"
       /* Cards supply their own surface; a plain row falls back to the page. */
-      className={cn('inline-flex shrink-0 items-center', compact ? 'gap-2' : size === 'sm' ? '-space-x-1' : '-space-x-1.5', className)}
+      className={cn('inline-flex shrink-0 items-center', marksOnly ? 'gap-1' : compact ? 'gap-2' : size === 'sm' ? '-space-x-1' : '-space-x-1.5', className)}
       role="group"
       aria-label={`${members.length} ${members.length === 1 ? 'member' : 'members'}`}
       {...props}
     >
-      <span className={cn('inline-flex', !overlap ? 'gap-(--hd-space-2)' : compact ? '-space-x-2' : size === 'sm' ? '-space-x-1' : '-space-x-1.5')}>
+      <span className={cn('inline-flex', marksOnly ? 'gap-(--hd-space-1)' : !overlap ? 'gap-(--hd-space-2)' : compact ? '-space-x-2' : size === 'sm' ? '-space-x-1' : '-space-x-1.5')}>
       {shown.map((member) => marksOnly ? (
         <span key={member.id} title={member.name} role={member.name ? 'img' : undefined} aria-label={member.name}
           className="inline-flex items-center justify-center">

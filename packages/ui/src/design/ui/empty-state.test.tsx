@@ -41,6 +41,15 @@ it('keeps the centred panel as the default, so existing callers do not move', ()
   expect(panel.querySelector('[data-testid="icon"]')).not.toBeNull()
 })
 
+it('stands the marks of who is here above the title, bare and out of the reading order', () => {
+  const panel = draw(<EmptyState marks={<><svg /><svg /></>} title="Talk to the whole Team" description="Everyone here reads what you send." />)
+  const marks = panel.querySelector('[data-slot="empty-state-marks"]')
+  expect(marks?.querySelectorAll('svg')).toHaveLength(2)
+  expect(marks?.getAttribute('aria-hidden')).toBe('true')
+  expect(marks?.className).not.toContain('rounded')
+  expect(marks!.compareDocumentPosition(panel.querySelector('h3')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 it('centres a page empty state in the height its filled Page leaves', () => {
   const panel = draw(<EmptyState fill icon={<svg data-testid="icon" />} title="No active Teams" description="Create a Team." />)
   expect(panel.className).toContain('flex-1')

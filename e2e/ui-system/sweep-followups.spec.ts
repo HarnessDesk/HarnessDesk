@@ -10,51 +10,24 @@ const frame = async (page: Page, name: string) => {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Fold keeps headers and cards aligned when a foundation moves the target in ${theme}`, async ({ page }) => {
+  test(`Board columns keep names and cards level when a foundation moves the target in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 800 })
     await page.emulateMedia({ colorScheme: theme })
-    await page.route('**/src/preview/main.tsx*', async route => {
-      const response = await route.fetch(), source = await response.text()
-      const reactUrl = /from "([^"\n]*\/react\.js[^"\n]*)"/.exec(source)?.[1]
-      if (!reactUrl) throw new Error('preview React import was not found')
-      await route.fulfill({ response, body: `${source}
-        import foldReact from ${JSON.stringify(reactUrl)};
-        import { Board as FoldBoard, BoardColumn as FoldColumn, BoardCard as FoldCard } from '/src/design/index.ts';
-        const foldHost = document.createElement('section'); foldHost.setAttribute('data-fold-foundation', ''); document.body.append(foldHost);
-        const fh = foldReact.createElement;
-        function FoldFoundation() {
-          const [collapsed, setCollapsed] = foldReact.useState(true), [needsCollapsed, setNeedsCollapsed] = foldReact.useState(false);
-          return fh(FoldBoard, null,
-            fh(FoldColumn, { title: 'Ready', count: 1, 'data-column': 'ready', collapsed, onCollapsedChange: setCollapsed }, fh(FoldCard, { title: 'Ready work' })),
-            fh(FoldColumn, { title: 'Needs you', count: 1, 'data-column': 'needs', collapsed: needsCollapsed, onCollapsedChange: setNeedsCollapsed }, fh(FoldCard, { title: 'Waiting work' })));
-        }
-        createRoot(foldHost).render(fh(FoldFoundation));
-      ` })
-    })
     await page.goto(`/preview.html?board-list&theme=${theme}`)
-    const production = page.locator('[data-frame-id="board-list-page"] [data-slot="board"]')
-    await expect(production.locator('[data-slot="board-column"][data-collapsed]')).toHaveCount(2)
-    expect(await production.locator('[data-slot="board-column"][data-collapsed]').evaluateAll(columns =>
+    const board = page.locator('[data-frame-id="board-list-page"] [data-slot="board"]')
+    expect(await board.locator('[data-slot="board-column"][data-bare]').evaluateAll(columns =>
       columns.map(column => column.getAttribute('data-column')))).toEqual(['working', 'review'])
-    await expect(production.getByRole('button', { name: /0 — Open column/ })).toHaveCount(2)
-    const fixture = page.locator('[data-fold-foundation]')
-    const ready = fixture.locator('[data-column="ready"]')
-    await ready.getByRole('button', { name: 'Ready 1 — Open column', exact: true }).click()
     for (const target of [24, 28, 32]) {
       await page.evaluate(target => document.body.style.setProperty('--hd-icon-target', `${target}px`), target)
-      const geometry = await fixture.locator('[data-slot="board"]').evaluate(board => {
-        const ready = board.querySelector('[data-column="ready"]')!
-        const other = board.querySelector('[data-column="needs"]')!
-        return {
-          readyHeader: ready.querySelector('header')!.getBoundingClientRect().height,
-          otherHeader: other.querySelector('header')!.getBoundingClientRect().height,
-          readyCard: ready.querySelector('[data-slot="board-card"]')!.getBoundingClientRect().top,
-          otherCard: other.querySelector('[data-slot="board-card"]')!.getBoundingClientRect().top,
-        }
-      })
-      if (target === 32) await frame(page, `fold-${theme}`)
-      expect.soft(geometry.readyHeader).toBe(geometry.otherHeader)
-      expect.soft(geometry.readyCard).toBe(geometry.otherCard)
+      const tops = await board.evaluate(node => ({
+        names: [...node.querySelectorAll('[data-slot="board-column"] h3')].map(name => name.getBoundingClientRect().top),
+        cards: [...node.querySelectorAll('[data-slot="board-column"]:not([data-bare])')].map(column => column.querySelector('[data-slot="board-card"]')!.getBoundingClientRect().top),
+      }))
+      if (target === 32) await frame(page, `board-${theme}`)
+      expect.soft(tops.names).toHaveLength(5)
+      expect.soft(new Set(tops.names).size).toBe(1)
+      expect.soft(tops.cards).toHaveLength(3)
+      expect.soft(new Set(tops.cards).size).toBe(1)
     }
   })
 

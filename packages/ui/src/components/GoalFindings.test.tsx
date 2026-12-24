@@ -120,26 +120,23 @@ it('the open filter shows a plain open row and a repaired-unconfirmed claim, eac
   }
   const { store } = rig(state)
   await render(store)
-  expect(container.textContent).toContain('finding-open-1')
-  expect(container.textContent).toContain('finding-claim-1')
-  expect(container.textContent).toContain('Open')
+  expect(container.textContent).toContain('Title of finding-open-1')
+  expect(container.textContent).toContain('Title of finding-claim-1')
   expect(container.textContent).toContain('Repair claimed · awaiting review')
   // Never "Verified": a claimed repair is not confirmed.
   expect(container.textContent).not.toContain('Verified')
   // No confirmed/withdrawn row was in this filter’s answer, so none is drawn.
   expect(container.textContent).not.toContain('finding-withdrawn')
-  expect([...container.querySelectorAll('[aria-label="Findings summary"] [data-slot="summary-item"]')].map(one => [one.querySelector('dt')?.textContent, one.querySelector('[data-slot="summary-value"]')?.textContent])).toEqual([['Open', '2'], ['Blocking', '1'], ['All', '3']])
+  expect(container.querySelector('[aria-label="Findings summary"]')?.textContent).toContain('2 open · 1 blocking · 3 in all')
 
-  // A plain "Open" finding is the normal, default state — never the amber a
-  // person must act on now. A claimed repair genuinely is one.
-  const chips = [...container.querySelectorAll('[data-slot="chip"]')]
-  const openChip = chips.find((one) => one.textContent === 'Open')
-  const claimChip = chips.find((one) => one.textContent === 'Repair claimed · awaiting review')
-  expect(openChip?.getAttribute('data-tone')).toBe('neutral')
-  expect(claimChip?.getAttribute('data-tone')).toBe('warning')
+  // One state a row, in its own words: what holds the work up asks for a person,
+  // and so does a repair nobody has confirmed.
+  expect([...container.querySelectorAll('[data-slot="state-mark"]')].map(one => [one.textContent, one.getAttribute('data-state')])).toEqual([
+    ['Blocking', 'needs'], ['Repair claimed · awaiting review', 'needs'],
+  ])
 })
 
-it('a carried finding names the issue first, then its id and blocking reading', async () => {
+it('a carried finding names the issue, where it was raised and its blocking reading, and keeps its id on hover', async () => {
   const state: FindingsListState = {
     filter: 'all',
     rows: [row('finding-carried', { origin: { goal: 'source-goal', run: 'run-0', round: 5, card: 1, seat: 'seat-writer', at: A } })],
@@ -148,11 +145,11 @@ it('a carried finding names the issue first, then its id and blocking reading', 
   }
   const { store } = rig(state)
   await render(store)
-  expect(container.textContent).toContain('finding-carried')
-  expect(container.querySelector('.select-all')?.textContent).toBe('finding-carried')
   const renderedRow = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('finding-carried'))!
   expect(renderedRow.querySelector('[data-slot="row-title"]')?.textContent).toBe('Title of finding-carried')
-  expect([...renderedRow.querySelectorAll('[data-slot="meta-list"] > *')].map(one => one.textContent)).toEqual(['#finding-carried', 'Blocking', 'Raised in round 5 · of another Team'])
+  expect(renderedRow.querySelector('[data-slot="row-title"] [title]')?.getAttribute('title')).toBe('#finding-carried')
+  expect(renderedRow.querySelector('[data-slot="row-desc"]')?.textContent).toBe('Raised in round 5 of another Team')
+  expect(renderedRow.querySelector('[data-slot="state-mark"]')?.textContent).toBe('Blocking')
 })
 
 it('a carried finding not yet admitted on its target agrees with the header: Advisory, never Blocking, when the header counts it out', async () => {
@@ -168,9 +165,9 @@ it('a carried finding not yet admitted on its target agrees with the header: Adv
   const { store } = rig(state)
   await render(store)
   const summary = container.querySelector('[aria-label="Findings summary"]')!
-  expect([...summary.querySelectorAll('[data-slot="summary-item"]')].map(one => [one.querySelector('dt')?.textContent, one.querySelector('[data-slot="summary-value"]')?.textContent])).toEqual([['Open', '1'], ['Blocking', '0'], ['All', '1']])
+  expect(summary.textContent).toContain('1 open · 0 blocking')
   expect(container.textContent).toContain('Advisory')
-  expect(container.textContent).not.toContain('· Blocking')
+  expect([...container.querySelectorAll('[data-slot="state-mark"]')].map(one => one.textContent)).toEqual(['Advisory'])
 })
 
 it('pressing a View filter asks the store for that filter, and Load more asks with the cursor', async () => {
@@ -386,7 +383,7 @@ it('the run reserved on the Goal wins over any other cached run, as the room hea
   expect(container.textContent).not.toContain('The old round.')
 })
 
-it('keeps a long lifecycle chip off the row\'s fixed icon mark, on the label\'s own line instead', async () => {
+it('says a long lifecycle whole at the row\'s end, never in the fixed icon mark', async () => {
   const state: FindingsListState = {
     filter: 'all',
     rows: [row('finding-claim-1', { lifecycle: { state: 'repaired', confirmed: false, repairs: [A] } })],
@@ -397,13 +394,9 @@ it('keeps a long lifecycle chip off the row\'s fixed icon mark, on the label\'s 
   await render(store)
   const rows = [...container.getElementsByClassName(stylesSettings.row!)]
   const target = rows.find((one) => one.textContent?.includes('finding-claim-1'))!
-  // The chip renders somewhere on the row...
-  const chip = target.querySelector('[data-slot="chip-words"]')
-  expect(chip?.textContent).toBe('Repair claimed · awaiting review')
-  // ...but never inside the row's fixed 34×34 icon tile, which a multi-word
-  // state sentence overflows and overlaps the finding's own name with.
-  const mark = target.getElementsByClassName(stylesSettings.rowMark!)[0] ?? null
-  expect(mark === null || mark.querySelector('[data-slot="chip-words"]') === null).toBe(true)
+  expect(target.querySelector('[data-slot="row-ctl"] [data-slot="state-mark"]')?.textContent).toBe('Repair claimed · awaiting review')
+  // A multi-word state overflows the row's fixed 34×34 icon tile and runs over the finding's own name.
+  expect(target.getElementsByClassName(stylesSettings.rowMark!)[0]?.querySelector('[data-slot="state-mark"]') ?? null).toBeNull()
 })
 
 it('opening a row reads its history explicitly, and closing returns focus to the row', async () => {
@@ -683,12 +676,12 @@ it('labels an open finding on an unselected attempt as Not published', async () 
     loading: false, loadingMore: false, error: null, stale: false,
   }
   await render(rig(state).store)
-  expect(container.textContent).toContain('Not published')
-  expect(container.textContent).toContain('Open')
+  const mark = container.querySelector('[data-slot="state-mark"]')
+  expect([mark?.textContent, mark?.getAttribute('data-state')]).toEqual(['Not published', 'quiet'])
   expect(container.textContent).not.toContain('Advisory')
 })
 
-it('keeps a finding title separate from its literal id and lifecycle controls', async () => {
+it('gives a finding\'s row to its title, with the literal id on hover', async () => {
   const state: FindingsListState = {
     filter: 'all', rows: [row('finding-claim-1', { title: 'Race between two writers on the same lane' })],
     next: null, totals: { all: 1, open: 1, blocking: 1 }, problem: null,
@@ -696,18 +689,19 @@ it('keeps a finding title separate from its literal id and lifecycle controls', 
   }
   const { store } = rig(state)
   await render(store)
-  const button = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('finding-claim-1'))!
+  const button = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('Race between two writers'))!
   expect(button.querySelector(`.${stylesSettings.rowTitle}`)?.textContent).toBe('Race between two writers on the same lane')
-  expect(button.querySelector('[data-slot="row-desc"]')?.textContent).toContain('finding-claim-1')
+  expect(button.querySelector('[title="#finding-claim-1"]')).not.toBeNull()
+  expect(button.querySelector('[data-slot="row-desc"]')).toBeNull()
 })
 
 it('identifies restored findings in the muted list metadata', async () => {
   const { store } = rig({ filter: 'all', rows: [row('restored', { restored: true }), row('live')], next: null,
     totals: { all: 2, open: 2, blocking: 2 }, problem: null, loading: false, loadingMore: false, error: null, stale: false })
   await render(store)
-  const rows = [...container.querySelectorAll('[data-slot="row-desc"]')]
-  expect(rows.find(one => one.textContent?.includes('#restored'))?.textContent).toContain('from a backup')
-  expect(rows.find(one => one.textContent?.includes('#live'))?.textContent).not.toContain('from a backup')
+  const rowOf = (id: string) => container.querySelector(`[title="#${id}"]`)!.closest('button')!
+  expect(rowOf('restored').querySelector('[data-slot="row-desc"]')?.textContent).toBe('From a backup')
+  expect(rowOf('live').textContent).not.toContain('From a backup')
 })
 
 it('a wrapped Team reads the same frozen findings as its Receipt without a live ledger', async () => {

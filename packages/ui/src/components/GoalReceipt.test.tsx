@@ -43,7 +43,7 @@ it('keeps the recorded comparison disposition distinct from ordinary and histori
     { id: 2, title: 'Same title', resolution: 'dropped', reason: 'Not kept after comparing the attempts.' },
   ] }
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
-  expect([...container.querySelectorAll('[data-slot="chip"]')].map(chip => chip.textContent)).toEqual(['Not kept', 'Dropped'])
+  expect([...container.querySelectorAll('[data-slot="state-mark"]')].map(mark => [mark.textContent, mark.getAttribute('data-state')])).toEqual([['Not kept', 'quiet'], ['Dropped', 'quiet']])
 })
 
 it('a trigger Goal’s receipt keeps its origin and exact stop reason; an ordinary receipt names neither', () => {
@@ -85,17 +85,16 @@ it('a populated receipt shows a repair claim honestly and a person override with
   const opened: string[] = []
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" onOpenFinding={(id) => opened.push(id)} />))
   expect(container.textContent).toContain('Repair claimed · awaiting review')
-  const row = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('finding-0001'))!
+  const row = [...container.querySelectorAll('button')].find(one => one.textContent?.includes('Off-by-one'))!
   expect(row.querySelector('[data-slot="row-title"]')?.textContent).toBe('Off-by-one')
-  expect([...row.querySelectorAll('[data-slot="meta-list"] > *')].map(one => one.textContent)).toEqual(['#finding-0001', 'Blocking'])
+  expect(row.querySelector('[title="#finding-0001"]')).not.toBeNull()
   expect(container.textContent).not.toContain('Repair accepted')
   expect(container.textContent).toContain('shipping with a tracked follow-up')
-  const button = [...container.querySelectorAll('button')].find((one) => one.textContent?.includes('finding-0001'))!
-  act(() => button.click())
+  act(() => row.click())
   expect(opened).toEqual(['finding-0001'])
 })
 
-it('keeps a long lifecycle chip off the finding row\'s fixed icon mark, on the label\'s own line instead', () => {
+it('says a long lifecycle whole at the finding row\'s end, never in the fixed icon mark', () => {
   const finding = {
     id: 'finding-0001', origin: { goal: 'g1', run: 'run-1', round: 2, card: 1, seat: 'seat-1', at: 'a'.repeat(40) },
     ownerGoal: 'g1', title: 'Off-by-one', body: '', category: 'ordinary', blocking: true, related: null, anchor: null,
@@ -105,13 +104,10 @@ it('keeps a long lifecycle chip off the finding row\'s fixed icon mark, on the l
   const receipt = { ...baseReceipt, findings: { version: 1, evidence: ['ev-1'], findings: [finding], overrides: [] } } as unknown as Receipt
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
   const rows = [...container.getElementsByClassName(stylesSettings.row!)]
-  const target = rows.find((one) => one.textContent?.includes('finding-0001'))!
-  const chip = target.querySelector('[data-slot="chip-words"]')
-  expect(chip?.textContent).toBe('Repair claimed · awaiting review')
+  const target = rows.find((one) => one.textContent?.includes('Off-by-one'))!
+  expect(target.querySelector('[data-slot="row-ctl"] [data-slot="state-mark"]')?.textContent).toBe('Repair claimed · awaiting review')
   expect(target.classList.contains(stylesSettings.rowRecord!)).toBe(true)
-  expect(target.querySelector('.select-all')?.textContent).toBe('finding-0001')
-  const mark = target.getElementsByClassName(stylesSettings.rowMark!)[0] ?? null
-  expect(mark === null || mark.querySelector('[data-slot="chip-words"]') === null).toBe(true)
+  expect(target.getElementsByClassName(stylesSettings.rowMark!)[0]?.querySelector('[data-slot="state-mark"]') ?? null).toBeNull()
 })
 
 /*
@@ -247,8 +243,10 @@ it('renders labelled card groups, titled work and speaker-led prose with old-car
   } as unknown as Receipt
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
   expect(container.textContent).not.toContain('As recorded when wrapped')
-  const summary = [...container.querySelectorAll('[data-slot="rows"]')].find(one => one.textContent === 'Finished.')
-  expect(summary).toBeTruthy()
+  // What finished is the page's own first words, not a card with a heading over it.
+  const summary = container.querySelector('[data-receipt-summary]')!
+  expect(summary.textContent).toBe('Finished.')
+  expect(summary.closest('[data-slot="rows"]')).toBeNull()
   expect(container.textContent).toContain('Bound the retry')
   expect(container.textContent).toContain('Dropped')
   expect(container.textContent).toContain('Out of scope')
@@ -282,13 +280,16 @@ it('Cost retains the total footer and Sources retains observation age', () => {
   expect(record.textContent).toContain('Estimated known subtotal')
 })
 
-it('puts a speaker’s tinted face inline with its name instead of in a separate answer column', () => {
+it('puts a speaker’s own mark on its name’s line and what it said under the mark', () => {
   const receipt = { ...baseReceipt, members: [{ seat: 'seat-1', agent: 'Alpha', seatLabel: 'Alpha' }],
     answers: [{ seat: 'seat-1', session: { runtime: 'fake', sessionId: 'one' }, turn: null, text: 'Checked the budget.', partial: false, stopReason: null }] } as Receipt
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
   const answer = [...container.querySelectorAll('[data-slot="row"]')].find(one => one.textContent?.includes('Checked the budget.'))!
   expect(answer.querySelector('[data-slot="row-mark"]')).toBeNull()
-  expect(answer.querySelector('[data-slot="row-title"] [data-slot="member-name"] [data-slot="icon-tile"]')).toBeTruthy()
+  const name = answer.querySelector('[data-slot="row-title"] [data-slot="member-name"]')!
+  expect(name.querySelector('[data-slot="member-mark"]')?.getAttribute('aria-hidden')).toBe('true')
+  expect(name.querySelector('[data-slot="icon-tile"]')).toBeNull()
+  expect(name.lastElementChild?.getAttribute('data-slot')).toBe('member-description')
   expect(answer.querySelector('[data-slot="member-description"]')?.textContent).toBe('Checked the budget.')
 })
 

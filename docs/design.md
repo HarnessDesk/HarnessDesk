@@ -237,9 +237,9 @@ Both keep the 40px full or 32px bare row floor and the 12px inline inset.
 A responsive framed table uses `Table inset="row"`
 to keep the same inline cell inset as the list replacing it. The table retains
 its existing head and data-cell pitch; this contract only sets the content edge. Borders stay outside
-those content insets. A board column's state dot hangs before its card-text
-edge; the heading and empty line derive that edge from the card tier and
-border. `ToolPaneHeader contentInset="board"` derives the same text column
+those content insets. A board column has no mark before its name: the name
+stands on the line its cards' own words start on, derived from the row tier and
+the card's border. `ToolPaneHeader contentInset="board"` derives the same text column
 through the dense body and column, and the card tier, rather than fixing their old numbers.
 `ToolPaneHeader contentInset="reading-table"` aligns its title with the first
 cell’s text inside a framed table in a reading `PaneColumn`: reading gutter
@@ -977,7 +977,7 @@ Three shapes, and each one means something wherever it appears:
 
 | Shape | What it is | Examples |
 | --- | --- | --- |
-| Face | Someone: an agent at work, a runtime or a person | A sender in the chat, a member in a Team's popover, a board card's holder, a runtime, session or member card, your seat, a name inside a sentence |
+| Face | Someone: an agent at work, a runtime or a person | A sender in the chat, a member in a Team's popover, a runtime, session or member card, your seat, a name inside a sentence |
 | Ring | An account | The seat's account mark, the seat menu's account marks, an account card |
 | Square | A thing or a category | A plugin, a skill, a file, a section |
 
@@ -991,10 +991,13 @@ ignores the setting. The ring and the square do not move with Faces. An
 account is a hollow ring (`AccountMark`, or `IconTile shape="round"` with a
 `tint`): its colour on the edge, the agent's mark inside and no plate, so the
 seat's account beside your filled face never reads as a second face. A thing
-stays square whichever is chosen. An unassigned job uses `IconTile shape="face" empty`:
-an empty face outline means nobody is assigned, and follows the Faces setting.
-A finished job with no recoverable completer shows only a quiet dash; no empty
-face claims that nobody did the work.
+stays square whichever is chosen.
+
+A mark before a name in a list of Team work (a Team's seats, a board card's
+holder, a step's agents) is not a face: it says which agent, once, at 16px with
+no tile behind it, so the Faces setting does not reach it. A job nobody holds
+says **Unassigned**, with no mark and no empty outline, and a finished job with
+no recoverable completer shows only a quiet dash.
 
 A tinted face is filled with its tint's ink and uses the accent foreground for
 its mark or initials. A tinted ring is hollow, its edge in the tint and its
@@ -2271,59 +2274,65 @@ narrow navigation and both themes.
 
 `FlowGraph` draws a Flow read-only, and is the one picture that says what the
 product does: agents handing work on, a check that cannot be talked round, a
-person at the gate, a loop that has to end. A step is a raised `Card` with an
-`IconTile` for its kind (violet for an Agent, sky for a check, amber for a
-person: the tints the rail already uses), its name in a word, and one earned
-line — what an Agent may do (once a Run has seated it, the level its seats ran
-at, which is below the Flow's grant when the Agent's own ceiling is, and whether
-the runtime held it or only asked), the command a check runs, the words a
-person may answer. An Agent is a square tile: the Flow defines it, a Run seats
-it, and only then does it become a face. A step that opens several seats is a
-fan of up to three cards, so a count reads without a number. A rule is a line
-with an arrowhead and, only when something guards it, the outcome word above it
-in a neutral `Chip` with a ground of its own; a loop is a curve under the line
-whose word carries the retry mark. Cards sit on a faint dot grid with hairline
-borders and one soft shadow (`Card variant="raised"`). Colour is for what a step
-is, never decoration, and every value is a token.
+person at the gate, a loop that has to end. A step is a small flat card with its
+kind's mark, its name in a word, and one line. In a plan the line says what the
+step may do or runs; a person's step says **Planned decision**. In a Run it says
+where the step stands.
 
-Where things go is `lib/flow-layout.ts`, a pure function of the document:
-steps run left to right in the order their rules reach them, a loop falls under
-the line, a person who closes the Flow hangs under what handed it over, and a
-Flow's own `layout.positions` win when it carries them, with the edges derived
-again from the cards' boxes. A rule to a step the file does not define is
-skipped in the drawing and still named in the list. The component only draws
-what the layout says, so a screenshot, the list and a test read one answer.
+The drawing never shrinks. `lib/flow-drawing.ts`, a pure function of the
+document and the width there is, lays the steps left to right at reading size in
+the order their rules reach them, and a road that runs out of width starts a new
+line. So a card's place says only its order: next on the line, or first on the
+line below. A branch stands under the step it leaves. A way back runs under the
+cards, never through them or around the outside, and a Flow's own
+`layout.positions` win while its cards still stand apart at this width. A rule's
+outcome word is drawn only where a step has a choice or the line goes back: with
+one way on it would say what the line already does, and the Rules list still
+says it. A rule to a step the file does not define is skipped in the drawing and
+still named in the list.
 
 On the Flow tab the drawing has the whole pane: the inspector explains a row of
 the timeline and steps aside, and returns with the timeline.
 
-A Run lays its recorded state over this same drawing. `FlowStepSurface` keeps
-done badges at the upper right and durations and repeat counts at the lower
-left. Current work has a breathing ring and a Working chip; its doing line
-sits beneath the card, with room reserved inside the canvas. A waiting person
-has the warning ring and Needs you. A step's mark in `FlowGraph` is the face
-of the Seat that holds it; a step that opens several Seats at once draws as a
-fanned stack of cards, under the step kind's own mark labelled with the
-count ("2 seats"), and the step
-list's `FlowStepRow` sets each Seat's face side by side. Unreached steps and routes
-are dashed and quiet; travelled routes have the accent and a soft glow, and
-a loop records how often its rule fired. `FlowBaton` glides along the incoming
-curve, keeping its phase on snapshot updates and waiting for the faded end
-before changing curves. Reduced motion stops the baton and ring. A blueprint
-has neither. The step list carries the same state and shares selection with
-all the timeline rows of a step, including earlier rounds.
+A Run lays its recorded state over this same drawing, in the one line under the
+name, with the same marks every other list of Team work uses (`StateMark`,
+below): **Working · 2m**, **Working · 1 of 3** while several Seats answer,
+**Needs you**, **Published · 11m**, **Not started**. A step that ran again adds
+**×2**. The step at work has a deep blue frame with a soft band outside it, and a
+step waiting on the person the same in orange, so the place where the Run stands
+is found before a word is read; no other step has a frame. Before the name stand
+the marks of the agents that hold the step, up to three, and a step that opens
+several draws the edges of the cards behind it. A step nobody has started is
+only a name. A line the Run took is solid and a line it has not taken is dashed;
+a loop says how often it went round once that is more than one. `FlowBaton`, a
+short light, runs along the line into the step at work, keeps its phase across
+snapshots and stops for reduced motion.
 
-The drawing is for the eye. It is `aria-hidden`, and the list of steps and
-rules under it, built from `Rows`, carries the same facts. The drawing hides
-below `38rem` of its own container's width — the pane's, not the window's — and
-the list is then the view. Its curves and arrowheads are data geometry, as a
-chart's are: attributes on SVG marks that read `--hd-*` tokens, recorded in the
-design audit's list of such modules rather than excused. Everything else in it
-is composed from the system, so a palette, density or faces change reaches it
-and no screen draws its appearance. The `flow-graph` catalogue board mounts the
-production pattern for a straight Flow, a loop, a fan-out, a person step, a
-Flow with its own positions, a long Flow, one in the older format and one with
-no steps, in both faces.
+The drawing carries its own words: each step is one button or group named by its
+name, state and time, and each pressable line by both steps and its outcome.
+Under it `FlowStepRow`s and rules list the same facts and share its selection.
+Where the page beside the drawing already lists them, `listPlacement="summary"`
+keeps that list for a screen reader only. Curves and arrowheads are data
+geometry, as a chart's are, recorded by module in the design audit; everything
+else is composed from the system. The `flow-graph` catalogue board mounts the
+production pattern for a straight Flow, a loop, a fan-out, a person step, a Flow
+with its own positions, a long Flow, one in the older format and one with no
+steps; `preview.html?flow-graph=complex` draws the large ones.
+
+A Flow whose steps hold controls (New Team's own Agent pickers) stays on the
+canvas, whose cards take the height their controls need.
+
+### The state of Team work
+
+`StateMark` is the one look for how a piece of Team work stands, in the Flow
+drawing, the step list, the Seats beside the page, the Tasks board, the Teams
+page, Run history and the Receipt: a turning ring and **Working**, an orange dot
+and **Needs you**, a small check and **Done**, a red dot and **Failed**, and
+plain words for everything that asks for nothing (**Idle**, **Not started**,
+**Stopped**). Only the two that ask for something take the page's ink. A state
+is never a filled chip there: on a page with twelve of them, twelve plates
+outweigh the names they stand beside. The word picks the mark, so a screen
+passes the word and no colour.
 
 ### The wrapped Team
 
@@ -2367,11 +2376,13 @@ Seat, project and age facts without changing the frame.
 
 ### Board columns
 
-The Team Board keeps occupied state columns at their full width. Empty states
-start as narrow named rails with zero counts; their existing keyboard controls
-open and fold them in place without changing column order. The Board tab counts
-all cards, including completed work. An all-empty board has one quiet empty
-state. Below 600px of content width it switches to its compact list.
+The Team Board stands on the page's own ground. Columns that hold cards share
+its width evenly, from 220px each up to 640px, and scroll sideways only when
+220px each no longer fits. A column with nothing in it is its name and a zero in
+its place in the order: no plate, no rail to open, no words saying it is empty.
+The Tasks tab counts all cards, including completed work. An all-empty board has
+one quiet empty state. Below 600px of content width it switches to its compact
+list.
 
 Scrolling `Board` primitives keep the shared scrollbar thumb visible at rest
 through `data-scroll-affordance`; its fill, inset and hover treatment use the

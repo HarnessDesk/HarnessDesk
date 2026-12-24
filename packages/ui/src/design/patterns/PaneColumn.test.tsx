@@ -57,6 +57,14 @@ it('takes the reading column flat, without the scrollbar compensation, and its o
   expect(column.style.padding).toBe('var(--hd-space-2) var(--hd-space-6)')
 })
 
+it('gives the scrollbar strip back at the end where its scroll box keeps one', () => {
+  act(() => root.render(<PaneColumn inset="reading" besideScrollbar>table</PaneColumn>))
+  const column = container.firstElementChild as HTMLElement
+  expect(column.style.paddingInlineEnd).toBe('calc(var(--hd-space-6) - var(--hd-scrollbar-width, 8px))')
+  act(() => root.render(<PaneColumn inset="reading">stream</PaneColumn>))
+  expect((container.firstElementChild as HTMLElement).style.paddingInlineEnd).not.toContain('scrollbar')
+})
+
 it('gives a prose page the reading inset above and below its content', () => {
   act(() => root.render(<PaneColumn inset="reading" page>receipt</PaneColumn>))
   expect((container.firstElementChild as HTMLElement).style.padding).toBe('var(--page-top, var(--hd-space-6)) var(--hd-space-6) var(--hd-space-6)')

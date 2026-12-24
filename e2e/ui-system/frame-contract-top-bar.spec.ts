@@ -128,9 +128,7 @@ for (const theme of WALL_THEMES) {
     await expect(findings).toContainText('3')
     const summary = page.locator('[aria-label="Findings summary"]')
     await expect(summary).toBeVisible()
-    expect(await summary.locator('[data-slot="summary-item"]').evaluateAll(nodes => nodes.map(node => [
-      node.querySelector('dt')?.textContent, node.querySelector('[data-slot="summary-value"]')?.textContent,
-    ]))).toEqual([['Open', '3'], ['Blocking', '3'], ['All', '3']])
+    await expect(summary).toContainText('3 open · 3 blocking')
     await expect(page.locator('[data-slot="workbench-main"]')).not.toContainText('No findings recorded')
     const action = page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: 'Decide this run', exact: true })
     const refusal = await action.getAttribute('title')

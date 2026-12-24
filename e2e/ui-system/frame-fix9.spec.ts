@@ -29,7 +29,7 @@ test('FIX9 kept history remains readable after reopening', async ({ page }) => {
     await selectFrameTab(page, 'findings')
     const pane = page.getByRole('region', { name: 'Findings', exact: true })
     await expect(pane.getByRole('button', { name: /Advisory finding/ })).toHaveCount(4)
-    await expect(pane.locator('[aria-label="Findings summary"]')).toContainText('Open4Blocking0All5')
+    await expect(pane.locator('[aria-label="Findings summary"]')).toContainText('4 open · 0 blocking · 5 in all')
     await expect(pane.locator('[aria-label="This round"]')).toHaveCount(0)
     await expect(pane.getByText('Waiting for a person', { exact: true })).toHaveCount(0)
     await expect(pane).toContainText('The run was stopped before this was posted')

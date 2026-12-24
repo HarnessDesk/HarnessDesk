@@ -132,7 +132,7 @@ it('B6 keeps the no-decision verb in the shell and removes body filter tabs on t
   notify(store, { method: 'goal/changed', params: { view: goalView() } })
   notify(store, { method: 'flow/execution-changed', params: { execution: { id: 'run-1', goal: 'g1', findings: {} } as never } })
   act(() => root.render(<FindingsFrame store={store} />))
-  await buttonSaying('finding-1')
+  await buttonSaying('A real problem')
   expect(container.querySelector('[data-slot="view-bar"]')).toBeNull()
   const decide = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button[aria-label="Decide this run"]')
   expect(decide).not.toBeNull()
@@ -257,7 +257,7 @@ it('an already open detail rereads accepted comparison evidence without losing t
   notify(store, { method: 'goal/changed', params: { view: goalView() } })
   push([])
   act(() => root.render(<FindingsFrame store={store} />))
-  const opener = await buttonSaying('finding-1')
+  const opener = await buttonSaying('A real problem')
   act(() => opener.click())
   typeInto(await reasonBox(), 'Keep this draft while the judge finishes')
   expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Blocking')
@@ -305,7 +305,7 @@ it('a reason typed on the real store path reaches finding/decide, and a live pus
   act(() => {
     root.render(<FindingsFrame store={store} />)
   })
-  const opener = await buttonSaying('finding-1')
+  const opener = await buttonSaying('A real problem')
   act(() => opener.click())
 
   const why = await reasonBox()
@@ -317,7 +317,7 @@ it('a reason typed on the real store path reaches finding/decide, and a live pus
   // say), coalesced into one real reload through the real store. It has landed
   // once the finding it brought is on the list behind the dialog.
   notify(store, { method: 'finding/changed', params: { goal: 'g1', revision: 2 } })
-  await eventually(() => expect(container.textContent).toContain('finding-2'))
+  await eventually(() => expect(container.textContent).toContain('A second problem'))
 
   const stillOpen = document.querySelector<HTMLElement>('[role="dialog"]')
   expect(stillOpen).not.toBeNull()
@@ -380,7 +380,7 @@ it('a page-two finding keeps its origin run when finding/changed reloads page on
   })
   const more = await buttonSaying('Load more')
   act(() => more.click())
-  const opener = await buttonSaying(secondRow.id)
+  const opener = await buttonSaying(secondRow.title)
   act(() => opener.click())
 
   const why = await reasonBox()
@@ -418,7 +418,7 @@ it('shows play reports, evidence, confidence, tested commit and tester trust on 
   notify(store, { method: 'goal/changed', params: { view: goalView() } })
   notify(store, { method: 'flow/execution-changed', params: { execution: { id: 'run-1', goal: 'g1', findings: {} } as never } })
   act(() => root.render(<FindingsFrame store={store} />))
-  await buttonSaying('finding-1')
+  await buttonSaying('A real problem')
   expect(container.textContent).toContain('Stuck in lobby')
   expect(container.textContent).toMatch(/unsure/i)
   expect(container.textContent).toContain(A.slice(0, 8))

@@ -28,7 +28,7 @@ for (const theme of ['light','dark'] as const) {
   await expect(page.locator('[aria-label="Working"] [data-team-row="team-2"]')).toHaveCount(1)
   await expect(wrapping.locator('[data-slot="team-detail"]')).toHaveText('Wrapping')
   const summary=await quiet.textContent() ?? ''
-  expect(summary.match(/round 2/gi)).toHaveLength(1)
+  expect(summary.match(/round 1/gi)).toHaveLength(1)
   expect(summary.match(/reviewer/gi)).toHaveLength(1)
  })
 }

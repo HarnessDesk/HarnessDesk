@@ -376,8 +376,10 @@ type ButtonProps = Omit<ButtonPrimitive.Props, 'className'> & {
   stretched?: boolean
   /** Whether this button paints its own hover fill. Set false when an interactive parent owns the hover surface. */
   hoverFill?: boolean
-  /** Extend the hover fill past a figure's text edge. Inline keeps the button's natural box. */
-  edgePlate?: boolean | 'inline'
+  /** Extend the hover fill past a figure's text edge. Inline keeps the button's natural box; `line` also lets
+      the fill hang over and under, so a button among words costs its line no height, and lets a long label
+      run as wide as the words around it before it shortens. */
+  edgePlate?: boolean | 'inline' | 'line'
   /**
    * A colour that is itself the choice — an accent to pick. The button is
    * filled with it and keeps it under the pointer; the ring that marks the one
@@ -427,7 +429,8 @@ const Button = ({
       cursor === 'default' && 'cursor-default',
       !hoverFill && 'hover:bg-transparent',
       edgePlate === true && 'h-full w-full -mx-(--hd-space-2) px-(--hd-space-2) items-start justify-start text-left whitespace-normal',
-      edgePlate === 'inline' && '-mx-(--hd-space-1) px-(--hd-space-1)',
+      (edgePlate === 'inline' || edgePlate === 'line') && '-mx-(--hd-space-1) px-(--hd-space-1)',
+      edgePlate === 'line' && '-my-(--hd-space-1) max-w-[calc(100%+2*var(--hd-space-1))]',
       quietHover && 'not-data-[trouble]:hover:text-(--hd-secondary-foreground)',
       'data-[swatch]:not-data-[swatch=accent]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-border-strong)]',
       'data-[swatch=accent]:data-[on]:shadow-[0_0_0_2px_var(--hd-card),0_0_0_4px_var(--hd-accent)]',

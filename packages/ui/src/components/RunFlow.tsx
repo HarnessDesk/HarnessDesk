@@ -90,7 +90,7 @@ export const RunFlow = ({ inline = false, execution, root, seats, cards = [], at
           <Text role="meta">{execution.revision ? `revision ${execution.revision} · ` : ''}frozen when this Run started</Text>
         </span>
       </div>
-      <FlowGraph title="The path this Run took" listPlacement={inline ? "inline" : "responsive"} model={model} overlay={overlay} now={now} selectedStep={selectedStep} onSelectStep={onSelectStep} faces={faces} faceTints={faceTints} doing={stableDoing} />
+      <FlowGraph title="The path this Run took" listPlacement="summary" model={model} overlay={overlay} now={now} selectedStep={selectedStep} onSelectStep={onSelectStep} faces={faces} faceTints={faceTints} doing={stableDoing} />
     </div>
   )
 }
