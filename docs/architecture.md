@@ -1294,13 +1294,39 @@ relay's own token (`relayToken`) goes to it. Each socket owns its phones,
 heartbeat and send pacing, so a late close of an old one touches nothing in
 use. The link heartbeats, reconnects with full jitter, renews a refused token once, and
 stops for a replaced desk or a second refusal until the person turns Reachable
-off and on. A socket that never says `ready` is dropped and tried again, and an
+off and on. The wait before a new try is a random part of a ceiling that
+doubles from one second. For a relay that is away (no answer, a 5xx, a socket that
+had lasted and dropped, a room that never says `ready`) the ceiling stops at
+15 seconds, so the computer is back within seconds of the relay returning.
+The ceiling goes on to five minutes where coming back sooner would change
+nothing or would cost others: the desk was heard and turned away (a 4xx, a
+close for what it sent, the retry after a refused token), the account could
+not give it credentials, or its socket was let in and dropped before it had
+lasted half a minute. One account failure is not the account's: a request
+that never reached it because this computer had no network (no name, no
+route, no connection) is tried again within the same 15 seconds, since nobody
+was asked. And one that was sent, or may have been, and got no answer in time
+climbs to 20 seconds and no further: the account may be busy, but nobody said
+no, and an answer that refuses keeps the long ceiling. That long ceiling climbs only with the tries that were
+held off this way; the tries that failed while the relay was away do not count
+towards it, so the first drop after an outage, however long, waits about a
+second. A wait the answer itself asks for (`Retry-After`) is
+obeyed, and an account that says it has had too many tries is left for its
+minute. A socket that never says `ready` is dropped and tried again, and an
 account that names no relay token leaves the link off (`RelayUnavailableError`).
 `phone/state` reports the link's state and each phone's route
 (nearby or through the account), and `phone/pairing` adds an account invite
 when it can make one and the link is still trying. A phone removed on the desk is
 refused at once; its account link is removed when the account can be reached
-(`relay-unlinks.json`, saved before the phone is removed).
+(`relay-unlinks.json`, saved before the phone is removed). A session the phone
+has open is told so first, in the desk's sealed `error` message with `reason:
+'removed'`, and then closed with 4423, on either route: through the relay a
+close code alone is not the desk's word (`removed` in
+`packages/phone-link/src/endpoint.ts`). The account's unlink is sent after
+that: the removal waits, for at most two seconds, until the phone's socket is
+known to have ended (the socket's own end nearby, the relay's `gone` through
+the relay), because the unlink makes the relay end that socket itself, with a
+close of its own and no words.
 
 A fourth tier, `screen`, lets a phone use one of this computer's app windows
 ([phone screen](phone-screen.md)). It is never a default: the person grants it
@@ -1475,11 +1501,17 @@ what the desk keeps.
 A paired phone can also start a Flow saved in an open project as a Team run
 (`workspace/team/flows`, `workspace/team/preview`, `workspace/team/start` with a
 key, `workspace/team/receipt`), read the Run from what the host recorded
-(`workspace/team/run/read`, `workspace/team/changes`) and stop it
-(`workspace/team/stop`). It is a door of its own, off until the person turns it
+(`workspace/team/run/read`, `workspace/team/changes`) and stop the Run it
+names (`workspace/team/stop`). It is a door of its own, off until the person turns it
 on in Settings › Mobile, with its own count and the phone's own stamp on the
 Run; `docs/phone-team.md` has its rules. `workspace/team/start` with
 `flow: 'plan'` and no key is the plan path it always was.
+Six more actions on what a phone is already shown (words added to a running
+turn, a waiting reply sent now, a session's background tasks, marking unread,
+a review's findings, a check run again, words for the Lead's worker) each go
+through the desk's own call behind the phone's lookup, with Read for a read and
+Run for anything that makes an agent or a process act; `docs/phone-actions.md`
+has their rules.
 `workspace/team/wrap` needs Run, as stopping does, and wraps only a Team the Lead started
 whose result the person accepted, once every card on it is finished or
 dropped; the desk writes the receipt from the board, and wrapping keeps every

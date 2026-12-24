@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { ASSISTANT_PLACES, type FlowExecution, type PhoneTier } from '@harnessdesk/protocol'
+import { ASSISTANT_PLACES, type FlowExecution, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult, type AssistantDesk } from '../src/assistant-device.js'
 import { AssistantStarts } from '../src/assistant-starts.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
 import { McpStarts } from '../src/mcp-starts.js'
+import { PhoneFlowDoor } from '../src/phone-flow-door.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -188,6 +189,49 @@ test('an assistant’s starts come out of the one number of every assistant, and
   assert.equal((JSON.parse(await readFile(join(dir, 'assistant-starts.json'), 'utf8')) as { started: number }).started, 0)
 })
 
+test('a start the desk’s restart cut short gives its place back once, and a damaged file of requests is moved aside', async () => {
+  const dir = tempDir('hd-assistant-starts-'), file = join(dir, 'assistant-starts.json')
+  const count = new McpStarts(join(dir, 'client-starts.json')), open = () => new AssistantStarts(file, count, () => true)
+  const left = async () => (await count.view()).remaining, before = await left()
+  for (const key of ['key-00001', 'key-00002']) assert.equal((await open().claim('device-1', key, 'flow')).state, 'claimed')
+  assert.equal(await left(), before - 2)
+  // The desk that held the ticket is gone. Two answers at once settle it, and one of them gives the place back.
+  const after = open(), failed = { problem: 'Nothing was started.', code: 'failed' } as const
+  const both = await Promise.all([after.settle('device-1', 'key-00001', failed, 'claimed'), after.settle('device-1', 'key-00001', failed, 'claimed')])
+  assert.deepEqual(both.map(one => one?.kind === 'start' && one.state), ['failed', 'failed'])
+  await after.settle('device-1', 'key-00001', failed, 'claimed')
+  assert.equal(await left(), before - 1)
+  // One that made its Run keeps its place.
+  await after.settle('device-1', 'key-00002', { id: 'goal-2', run: 'run-2' }, 'claimed')
+  assert.equal(await left(), before - 1)
+  // There is no switch here for the person to set again, so a file that cannot be read does not stop every start after it.
+  await writeFile(file, '{ "version": 1, "keys": [')
+  const again = open()
+  assert.equal(await again.record('device-1', 'key-00002'), null)
+  assert.equal((await again.claim('device-1', 'key-00003', 'flow')).state, 'claimed')
+  assert.equal((await open().record('device-1', 'key-00003'))?.kind, 'start')
+  const kept = (await readdir(dir)).filter(name => name.startsWith('assistant-starts.json.damaged-'))
+  assert.equal(kept.length, 1)
+  assert.equal(await readFile(join(dir, kept[0]!), 'utf8'), '{ "version": 1, "keys": [')
+})
+
+test('an assistant’s request answers with the Run it made, however long ago, when the desk has no record of it', async () => {
+  const dir = tempDir('hd-assistant-lost-'), now = Date.now(), unused = async (): Promise<never> => { throw new Error('not part of this test') }
+  const made = [{ id: 'run-1', goal: 'goal-1', running: false, at: now - 30 * 24 * 60 * 60 * 1000 }]
+  const door = (via: 'phone' | 'assistant') => new PhoneFlowDoor({
+    via, starts: new AssistantStarts(join(dir, `${via}.json`), new McpStarts(join(dir, 'client-starts.json')), () => true), now: () => now, deskName: () => 'Studio',
+    catalog: async () => [], preview: unused, start: unused, paired: () => true,
+    runOfRequest: (_device, key, since) => key === 'key-00001' ? made.findLast(run => run.at >= since) ?? null : null,
+  })
+  const device = { id: 'device-1', name: 'Example Assistant' }, asked = { flow: 'f', goal: 'Fix it', key: 'key-00001' }
+  assert.deepEqual(await door('assistant').start(device, '/work/acme-app', 'acme-app', asked), { id: 'goal-1', run: 'run-1' })
+  assert.deepEqual(await door('assistant').receipt(device, 'key-00001'), { state: 'started', id: 'goal-1', run: 'run-1' })
+  assert.equal((await door('assistant').preview(device, '/work/acme-app', 'acme-app', { ...asked, revision: 'abcdef' }) as { code?: string }).code, 'keyUsed')
+  assert.deepEqual(await door('assistant').receipt(device, 'key-00002'), { state: 'unknown' })
+  // A phone's key is forgotten after its two days, and may be used again.
+  assert.equal((await door('phone').start(device, '/work/acme-app', 'acme-app', asked)).code, 'previewGone')
+})
+
 const exec = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
   (await exec('git', ['-C', cwd, '-c', 'user.email=dev@example.com', '-c', 'user.name=Jane Doe', ...args])).stdout.trim()
@@ -219,15 +263,15 @@ const desk = async (t: TestContext) => {
   await git(work, 'add', '.')
   await git(work, 'commit', '-q', '-m', 'first')
   await host.call('workspace/open', { path: work })
-  let tiers: readonly PhoneTier[] = ['read', 'run'], paired = 1
+  let tiers: readonly PhoneTier[] = ['read', 'run'], paired = 1, kind: PhoneDeviceKind = 'assistant'
   host.attachPhoneLink({
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [
-      { id: ASSISTANT.phone, kind: 'assistant', name: 'Example Assistant', tiers, createdAt: paired, lastSeenAt: null, route: 'account' },
+      { id: ASSISTANT.phone, kind, name: 'Example Assistant', tiers, createdAt: paired, lastSeenAt: null, route: 'account' },
       { id: PHONE.phone, name: 'Jane’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: 'nearby' },
     ] }),
     onChange: () => () => {}, refresh: () => {},
   } as unknown as PhoneLinkControl)
-  return { host, work, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next }, pairAgain: () => { paired++ } }
+  return { host, work, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next }, pairAgain: () => { paired++ }, setKind: (next: PhoneDeviceKind) => { kind = next } }
 }
 type Listed = { readonly flows: readonly { readonly id: string; readonly name: string; readonly revision: string }[] }
 /** The Flow of that name, as an assistant is listed it. */
@@ -275,7 +319,7 @@ test('an assistant starts a saved Flow by its own permission and the assistants�
 })
 
 test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {
-  const { host, work, project, setTiers, pairAgain } = await desk(t)
+  const { host, work, project, setTiers, pairAgain, setKind } = await desk(t)
   const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })
   const { id: flow, revision } = flowNamed(flows)
   const before = (await host.call('app/mcpStarts/get', {})).remaining
@@ -299,11 +343,13 @@ test('taking Start work or Read away, or closing the project, stops an assistant
     ['Start work', () => setTiers(['read'])], ['Read', () => setTiers(['run'])], ['everything', () => setTiers([])],
     // Removed and let in again while its start was under way, with the same permissions: that is another pairing.
     ['the pairing', pairAgain],
+    // Held as another kind by then, with the same permissions on its row: only an assistant starts through this door.
+    ['the kind', () => setKind('phone')],
     ['the project', () => host.call('workspace/forget', { path: work })],
   ] as const) {
     const { started, receipt } = await start(then)
     assert.deepEqual([started.id, started.code], ['', 'failed'], `${why}: ${JSON.stringify(started)}`)
-    setTiers(['read', 'run'])
+    setTiers(['read', 'run']); setKind('assistant')
     assert.equal((await receipt()).state, 'failed', why)
     assert.deepEqual(await host.call('goal/list', {}), [], why)
     assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before, `${why}: the start is given back`)

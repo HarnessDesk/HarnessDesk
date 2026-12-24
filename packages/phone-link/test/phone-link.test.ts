@@ -704,6 +704,34 @@ describe('the LAN link', () => {
     back.close()
   })
 
+  test('a removed phone is told once, and only the phone that was removed; one still signing in is closed as before', async () => {
+    await start()
+    const first = await pair()
+    await allowNext()
+    await first.next(m => m.t === 'enroll.ok')
+    const other = await pair('Second phone')
+    await allowNext()
+    await other.next(m => m.t === 'enroll.ok')
+    // The same phone on a second connection, and one that has only said hello: neither is forgotten.
+    const second = await PhoneSim.create(first.key)
+    await second.open(service.port, service.deskPub)
+    await second.auth()
+    await second.next(m => m.t === 'auth.ok')
+    assert.ok(await service.revoke(first.id))
+    for (const one of [first, second]) {
+      assert.equal((await one.closedWith()).code, 4423)
+      assert.equal(one.inbox.filter(m => m.t === 'error').length, 1)
+      assert.equal((await one.next(m => m.t === 'error')).reason, 'removed')
+    }
+    // The other phone hears nothing of it and goes on working.
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(other.closed, null)
+    assert.equal(other.inbox.some(m => m.t === 'error'), false)
+    // Removing it again has nobody left to tell.
+    assert.equal(await service.revoke(first.id), false)
+    other.close()
+  })
+
   test('removing a phone ends its live session at once and it is told so when it returns', async () => {
     await start()
     const phone = await pair()
@@ -711,6 +739,9 @@ describe('the LAN link', () => {
     await phone.next(m => m.t === 'enroll.ok')
     assert.ok(await service.revoke(phone.id))
     assert.equal((await phone.closedWith()).code, 4423)
+    // It was told in the desk's own sealed words before the socket closed: a close code alone could be anybody's.
+    assert.deepEqual(await phone.next(m => m.t === 'error'), { t: 'error', code: 4423, message: 'this phone was removed', reason: 'removed' })
+    assert.deepEqual(service.refusals(), [], 'the desk removing a phone is not a sign-in it refused')
     const back = await PhoneSim.create(phone.key)
     await back.open(service.port, service.deskPub)
     await back.auth()

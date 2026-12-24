@@ -22,6 +22,7 @@ question included) and `more` past the list, so a count matches what is listed.
 | `lead/context/use` | `read` | `{}` | `LeadContextUse`: `{version: 1, windowTokens, usedTokens, percent, lastSummaryAt, lastSummaryAge?, compacting, full?}` (`lastSummaryAge` is how long ago in the desk's words, "2h ago"), the figure the Lead reads about itself |
 | `lead/repeat/control` | `run` | `taskId`, `action` | updated `LeadSchedule` |
 | `lead/budget/raise` | `answer` | `logicalGoalId`, `caps`, `expectedRevision` | `LeadWindowProjection` |
+| `lead/steer` | `run` | `text`, `key` | `LeadWindowProjection` |
 | `lead/spendLimit/set` | `answer` | `usdMicros`, `expectedRevision` | `LeadWindowProjection` |
 
 The phone never gets `lead/settings/update`, which also carries permissions and the provider key; the spending limit is the one setting it can change.

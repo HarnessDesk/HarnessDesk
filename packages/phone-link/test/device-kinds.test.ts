@@ -427,6 +427,29 @@ describe('a browser or an assistant on the link', () => {
     assert.deepEqual(service.refusals(), [])
   })
 
+  test('a removed browser is told so and is sent nothing after, as a phone is', async () => {
+    await start()
+    const { sim } = await enroll('browser', 'browser')
+    await allowNext()
+    await sim.next(m => m.t === 'enroll.ok')
+    service.publish('work', { rows: [1] })
+    assert.deepEqual((await sim.next(m => m.t === 'evt')).data, { rows: [1] })
+    // The removal is written down first, and until it is the device is still paired: what is published in that moment
+    // may still go. From the words that it was removed on, nothing of the work follows.
+    const removed = service.revoke(sim.id)
+    service.publish('work', { rows: [1, 2] })
+    assert.ok(await removed)
+    service.publish('work', { rows: [1, 2, 3] })
+    assert.equal((await sim.closedWith()).code, 4423)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const heard = sim.inbox.map(m => m.t === 'evt' ? JSON.stringify(m.data.rows) : m.t)
+    assert.deepEqual(heard.filter(one => one === 'error'), ['error'], 'told once')
+    assert.deepEqual(heard.slice(heard.indexOf('error') + 1), [], 'nothing after the words')
+    assert.ok(!heard.includes('[1,2,3]'), 'and nothing published after the removal')
+    assert.deepEqual(sim.inbox.find(m => m.t === 'error'), { t: 'error', code: 4423, message: 'this device was removed', reason: 'removed' })
+    assert.deepEqual(service.devices(), [])
+  })
+
   test('a phone beside it hears and asks as it always did', async () => {
     await start()
     const { sim } = await enroll('phone')

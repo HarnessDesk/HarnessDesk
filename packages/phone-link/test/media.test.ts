@@ -117,3 +117,20 @@ test('no media before the phone has signed in', async t => {
   assert.equal(endpoint.sendMedia(unit(1)), false)
   assert.deepEqual(frames, [])
 })
+
+test('a phone that was removed is sent nothing more: what was waiting to go is dropped, and the words that it was removed come first', async t => {
+  const s = await signedIn(t)
+  const ping = await s.session.sealJson({ t: 'ping' })
+  // Three frames are waiting their turn, and a request's answer with them, when the phone is removed.
+  for (const n of [1, 2, 3]) assert.equal(s.endpoint.sendMedia(unit(n)), true)
+  const asked = s.endpoint.receive(ping)
+  const removed = s.endpoint.removed()
+  // Nothing is taken for it from that moment either.
+  assert.equal(s.endpoint.sendMedia(unit(4)), false)
+  await Promise.all([asked, removed])
+  await s.endpoint.idle()
+  assert.equal(s.frames.length, 1, 'only the words went out')
+  assert.deepEqual(await s.session.openJson(s.frames[0]!), { t: 'error', code: 4423, message: 'this phone was removed', reason: 'removed' })
+  assert.equal(s.closes.length, 1)
+})
+

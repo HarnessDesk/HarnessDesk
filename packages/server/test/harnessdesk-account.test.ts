@@ -37,7 +37,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
   /** Every timer the account sets, with when it is due on the test's clock, until it runs or is cleared. */
   const scheduled: { fn: () => Promise<void>; at: number; ms: number }[] = []
   let now = 1_000_000
-  const faults = new Map<string, number | 'offline'>()
+  const faults = new Map<string, number | 'offline' | Error>()
   const faultHeaders = new Map<string, Record<string, string>>()
   const oneFault = new Set<string>()
   let pollDeskId: string | undefined
@@ -59,6 +59,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     const fault = faults.get(url.pathname)
     if (oneFault.delete(url.pathname)) faults.delete(url.pathname)
     if (fault === 'offline') throw new Error('offline')
+    if (fault instanceof Error) throw fault
     if (fault) return Response.json({ error: { code: 'fake_failure' } }, { status: fault, headers: faultHeaders.get(url.pathname) })
     if (url.pathname === '/v1/desk/challenge') return Response.json({ challenge: 'A'.repeat(43), expiresAt: 99999 })
     if (url.pathname === '/v1/desk-link/start') {
@@ -127,7 +128,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     now = end
   }
   if (options.watchPhones !== false) service.watchPhones(true)
-  return { service, faultOnce: (path: string, status: number) => { faults.set('/v1' + path, status); oneFault.add('/v1' + path) }, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline', headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, reuseRecord: (id: string | undefined) => { pollDeskId = id }, unrevoke: () => { cloudRevoked = false }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, holdOpens: (list: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }>) => { heldOpens = list }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
+  return { service, faultOnce: (path: string, status: number) => { faults.set('/v1' + path, status); oneFault.add('/v1' + path) }, setProfileOwner: (id: string) => { profileOwner = id }, setRemoteNickname: (value: string | null) => { nickname = value }, clearFault: (path: string) => { faults.delete('/v1' + path); faultHeaders.delete('/v1' + path) }, loseDeleteReply: (failure: 'offline' | 500) => { lostDeleteReply = failure }, fault: (path: string, status: number | 'offline' | Error, headers?: Record<string, string>) => { faults.set('/v1' + path, status); if (headers) faultHeaders.set('/v1' + path, headers); else faultHeaders.delete('/v1' + path) }, wrongDesk: () => { pollDeskId = 'B'.repeat(21) + 'A' }, reuseRecord: (id: string | undefined) => { pollDeskId = id }, unrevoke: () => { cloudRevoked = false }, setPictureUrl: (url: string | undefined) => { options.pictureUrl = url }, setNow: (value: number) => { now = value }, advance, scheduled, state, request, cipher, opened, changes, calls, dir, timers, holdRequest: (path: string) => { waitPath = path; requestWait = new Promise<void>(r => { releasePath = r }); return () => releasePath!() }, noBrowser: (value: boolean) => { noBrowser = value }, holdOpens: (list: Array<{ url: string, resolve: () => void, reject: (error: Error) => void }>) => { heldOpens = list }, approve: () => { approved = true }, deny: () => { denied = true }, refuse: () => { refuse = true }, holdPoll: () => { pollWait = new Promise<void>(r => { deferPoll = r }); return () => deferPoll!() } }
 }
 
 test('browser sign-in shows matching code, proves key, polls, and persists only encrypted secrets', async () => {
@@ -965,6 +966,37 @@ test('a renewal the account cannot answer now leaves the desk signed in, and the
   assert.equal(r.changes.length, heard, 'nothing was said to the phone link, so the relay is not stopped')
   r.clearFault('/desk/session')
   assert.equal((await r.service.relayAccess(true)).token, 'fake-relay-session')
+  r.service.close()
+})
+test('a renewal that never reached the account says so, and one that may have reached it does not', async () => {
+  const r = await rig(); await r.service.setReachable(true)
+  await r.service.signIn(); r.approve(); await r.timers.shift()!()
+  await r.service.relayAccess()
+  const coded = (code: string) => Object.assign(new Error(code), { code })
+  const failed = (cause: unknown) => new TypeError('fetch failed', { cause })
+  const neverReached = async (): Promise<unknown> => r.service.relayAccess(true).then(() => 'answered', (error: { neverReached?: unknown }) => error.neverReached)
+  // No name, no route, nobody listening, no connection in time: nothing of the request left for the account service.
+  for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT']) {
+    r.fault('/desk/session', failed(coded(code)))
+    assert.equal(await neverReached(), true, code)
+  }
+  // Both address families tried, and neither had a way out.
+  r.fault('/desk/session', failed(new AggregateError([coded('ENETUNREACH'), coded('EHOSTUNREACH')])))
+  assert.equal(await neverReached(), true, 'every address failed before a connection')
+  // It may have been sent: a connection that was made and lost, the client's own time limit, a failure that says nothing.
+  for (const [what, fault] of [
+    ['reset', failed(coded('ECONNRESET'))], ['socket closed', failed(coded('UND_ERR_SOCKET'))], ['no headers in time', failed(coded('UND_ERR_HEADERS_TIMEOUT'))],
+    ['the 10 s limit', new DOMException('The operation was aborted due to timeout', 'TimeoutError')], ['no cause', new Error('offline')],
+    ['one address connected and was lost', failed(new AggregateError([coded('ENETUNREACH'), coded('ECONNRESET')]))],
+  ] as const) {
+    r.fault('/desk/session', fault)
+    // Said as false, not left unsaid: the link reads that as asked and unanswered, and waits a minute at most.
+    assert.equal(await neverReached(), false, what)
+  }
+  // And anything it answered was heard: it says neither, and the link keeps its long wait.
+  r.fault('/desk/session', 503, { 'retry-after': '30' })
+  assert.equal(await neverReached(), undefined)
+  assert.equal((await r.service.status()).status, 'signedIn')
   r.service.close()
 })
 test('a push that renews the session through a paused database is not sent, and the desk stays signed in', async () => {

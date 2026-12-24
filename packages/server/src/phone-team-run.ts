@@ -41,6 +41,8 @@ export interface PhoneRunFacts {
    */
   readonly subject: { readonly commit: string | null; readonly branch: string | null; readonly candidates: number }
   readonly seat: (id: string) => PhoneRunSeat | null
+  /** The Lead started this Run. The Run's own record does not say so on the wire, so the host does. */
+  readonly lead?: boolean
   /**
    * What seats of the Team wait on the person for: an approval or a question a phone can answer, and (as `desk`) one
    * it cannot.
@@ -49,7 +51,6 @@ export interface PhoneRunFacts {
 }
 
 const STEPS = 40
-const TAIL = 2000
 const COMMAND = 400
 /** The words a recorded verdict approves with. */
 const APPROVES = new Set(['approve', 'approved'])
@@ -78,6 +79,30 @@ const approves = (policy: FlowPolicy, roleId: string | null, verdict: string): b
   }
   return handOver.size === 0 || handOver.has(verdict)
 }
+
+/**
+ * Whether one of a person's step's answers lands the change: `merged`, or a word the Flow lists as an ending for that
+ * step (`complete`) and routes nowhere. The engine reads its rules before `complete`, so a word a rule takes up is not
+ * an ending whatever the list says.
+ */
+const landsChange = (policy: FlowPolicy, roleId: string): boolean => {
+  const role = policy.roles.find(one => one.id === roleId)
+  if (role?.kind !== 'person') return false
+  const routed = (word: string): boolean => policy.rules.some(rule => rule.on === roleId &&
+    (!(rule.when?.every?.length || rule.when?.any?.length) || !!rule.when.every?.includes(word) || !!rule.when.any?.includes(word)))
+  return role.outcomes.some(word => word === 'merged' || ((policy.complete?.[roleId] ?? []).includes(word) && !routed(word)))
+}
+
+/**
+ * The words by which an agent says its work was finished or approved, as the agents this desk ships with say it, and
+ * the words by which they say no. A Run that settled on an agent's last word waits to be merged only when that word
+ * says finished or approved, or is a word of the Flow's own that the Flow lists as an ending of that step
+ * (`complete`). A word that refuses never does, listed or not; nor does a word the reading cannot judge.
+ */
+const FINISHED: ReadonlySet<string> = new Set(['approve', 'approved', 'agreed', 'committed', 'done', 'gathered', 'merged', 'met', 'picked', 'published'])
+const REFUSING: ReadonlySet<string> = new Set(['refused', 'request-changes', 'disagree', 'neither', 'not-met'])
+const endsWell = (policy: FlowPolicy, roleId: string, word: string): boolean =>
+  FINISHED.has(word) || (!REFUSING.has(word) && (policy.complete?.[roleId] ?? []).includes(word))
 
 const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
   const kind = policy.roles.find(one => one.id === roleId)?.kind
@@ -129,11 +154,11 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     // About the subject only when it ran at that commit, on a clean checkout the desk proved stayed there.
     const current = subject.commit !== null && fact.at === subject.commit && !fact.dirty && fact.counted !== false && !record.restored
     const state: PhoneRunCheck['state'] = under ? 'running' : !current ? 'stale' : fact.exit === 0 && !fact.timedOut ? 'passed' : 'failed'
-    const tail = scrubText(fact.tail.slice(-TAIL), TAIL)
+    // What it printed stays on the desk. A phone is told whether it passed, at which commit, and the command it ran.
     const outcome = scrub(role.check.exits[String(fact.exit)] ?? role.check.otherwise, 60)
     return [{
       ...base, state, exit: fact.exit, ...(fact.timedOut ? { timedOut: true as const } : {}), ...(outcome ? { outcome } : {}),
-      commit: fact.at, at: record.observedAt, ...(tail ? { tail } : {}),
+      commit: fact.at, at: record.observedAt,
     }]
   })
 
@@ -173,6 +198,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const answerable = facts.asks.filter(need => need.kind !== 'desk')
   const needs = [...facts.asks, ...desk]
 
+  // A merge the person recorded, at whichever of their steps: the change has landed.
   const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
   // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
   // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
@@ -185,7 +211,32 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     (round.state !== 'closed' || (round === lastRound && !round.cards.every(answered))))
   const working = running && unsettled
   const counted = reviews.filter(review => !review.stale)
-  const ready = subject.commit !== null && !unsettled &&
+  // The three facts are about one commit. Whether that commit waits for its person is the Flow's to say, so ready is
+  // not what is left when nothing speaks against it. It is said in two cases, and in no other.
+  //
+  //  1. The Run is running and the Flow has opened a step of the person's that is still open: a card of it is neither
+  //     done nor abandoned, and none is answered. And one of that step's answers lands the change (`landsChange`): a
+  //     step whose only answer sends the work on is something the Run needs, not a change waiting to be merged.
+  //  2. The engine settled the Run after a round that was an agent's, a check's or a plugin's, and every card of it
+  //     was answered. The engine read every rule there and fired none, so nothing is owed. Where that round was an
+  //     agent's, its last word must say the work was finished or approved, or be an ending the Flow lists that does
+  //     not refuse (`endsWell`), however the engine named the ending.
+  //
+  // A Run that was stopped or stalled did not end by itself and waits for nobody: it says stopped or stalled, whatever
+  // its checks and reviews say. So does one whose person abandoned their card, or answered it in the round that ended
+  // the Run with anything but a merge, and one a plugin's step ended. An answer of theirs in an earlier round, which
+  // the Flow went on from, declines nothing.
+  const lastKind = lastRound ? stepKind(policy, lastRound.role) : null
+  const lastCards = lastRound?.cards ?? []
+  const open = (id: number): boolean => { const card = cardOf.get(id); return card !== undefined && card.state !== 'done' && card.state !== 'abandoned' }
+  // However the engine settled it. With no rule and no list of endings for its last step, the engine ends a Run as
+  // complete whatever the word was; and a word a person gave at the desk for an agent's card records no review.
+  const refused = lastKind === 'agent' && !lastCards.every(id => endsWell(policy, lastRound!.role, cardOf.get(id)?.outcome ?? ''))
+  const handed = (running && lastKind === 'person' && lastCards.some(open) && !lastCards.some(answered) && landsChange(policy, lastRound!.role)) ||
+    (execution.state === 'settled' && lastKind !== null && lastKind !== 'person' && lastCards.length > 0 && lastCards.every(answered) && !refused)
+  // A round before the last that is not closed is work under way, whoever's step it is but the person's.
+  const earlier = execution.rounds.some(round => round !== lastRound && round.state !== 'closed' && stepKind(policy, round.role) !== 'person')
+  const ready = subject.commit !== null && handed && !earlier && !unsettled &&
     checks.every(check => check.state === 'passed') &&
     counted.some(review => review.independent && review.approves) && counted.every(review => review.approves)
   const landing: PhoneTeamRun['landing'] = merged ? 'landed' : ready ? 'waiting-for-you' : 'not-ready'
@@ -208,7 +259,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   return {
     run: execution.id, team: execution.goal,
     flow: { name: scrub(policy.name, 80) || 'Flow' },
-    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake ? 'other' : 'desk',
+    startedBy: by?.via === 'phone' ? 'phone' : by || execution.intake || facts.lead ? 'other' : 'desk',
     ...(startedByName ? { startedByName } : {}),
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),

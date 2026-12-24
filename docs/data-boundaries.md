@@ -425,14 +425,28 @@ has an opaque runtime id, the adapter's own scrubbed name and that agent's
 model list; none carries a path or account. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
+agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+(`docs/phone-actions.md`). With Run it sends words to add to a running turn or
+to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
+`phone-acts.json` in its state directory, each such key with the device id
+that sent it, what it was for and its short answer, and never the words. With
+Read it is sent a session's background tasks (each one's id, label, kind,
+state, command line, times and a one-line summary, never its output) and a
+review's findings (each one's title, text of at most 1,200 characters,
+category, state, round, and a repository-relative file and line). With Run it
+is sent, before a check is run again, that check's exact command and the commit
+it would run at; a command that names a home folder or holds what reads as a
+key is not sent and not run from a phone. The Lead's timetable reaches a phone
+with each project's name in place of its folder's path.
+A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
 with **Show link** and reaching this computer through the account's relay only.
 It is granted reading and nothing else, and is sent less than a phone: the
 desk's name and, for each row of the work, its id, whether it is a session or
 a Team, its title, project name, archived mark, phase, one status line, when
 it last changed, and a Team's run id, state and count of things waiting. It
-can also read one Team's run and that Team's change as a phone reads them, and
-remove itself. It is sent no usage, no Lead board, memory or autonomy, no
+can also read one Team's run, cut by name too (without the name of whoever
+started it and without the ids a phone's answers take), and that Team's change
+as a phone reads it, and remove itself. It is sent no usage, no Lead board, memory or autonomy, no
 models or agents, no seat, cost or plugin job, and no notification. The desk
 tells a device its kind and grants as it pairs or signs in. A pairing code
 says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
@@ -443,19 +457,23 @@ text, seats or commands. It is sent, for the Flows it can start, each one's id,
 name, summary, role names with their ceilings, check names and person steps;
 and for a preview the desk's name, the agent and model each seat would get,
 each check's command as the Flow file has it (a Flow whose command names a
-home folder or holds what reads as a key is not offered to a phone), the Flow's
+home folder or holds what reads as a key, a cookie header or another
+credential is not offered to a phone, and neither is one whose file name is an
+address or key-shaped), the Flow's
 loop limit and the starts left today. The desk keeps the switch, the day's count and, for 48
 hours, each key with the device id that sent it and its outcome (the Team and
-Run ids, or the refusal's sentence) in `phone-starts.json` in its state
-directory; the goal's text is not kept there. A Run started this way records
+Run ids, or the refusal's sentence; for a stop, the Team and the Run it stops) in `phone-starts.json` in its state
+directory; the goal's text is not kept there. A `phone-starts.json` the desk
+cannot read is left as it is and, once the person sets the switch again, kept
+beside the new one as `phone-starts.json.damaged-<hash>`. A Run started this way records
 the phone's device id and name. With Read, a phone can read a Team's latest
 Flow run: the Run id, the Flow's name, the name of the phone that started it,
-each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status, commit
-and the last 2,000 characters of its output scrubbed as a thread's text is,
+each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status and commit
+(nothing a check printed: that stays in the desk's evidence),
 each reviewing seat's agent, verdict word and commit, the writing checkout's
 current commit and branch name, and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as
-it reads a session's, and with Run stop the Run. No path, account or token is
+it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
 in any of it. The notification for a Team that needs its person is the
 Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required

@@ -212,6 +212,14 @@ export class FlowCatalog {
     return (await this.#entries(await this.project(root))).map((one) => one.entry)
   }
 
+  /**
+   * The catalogue with each entry's own text, from one read: what a caller uses when the entry it judges must be the
+   * entry whose text it then runs. `source` is null where the entry has no text that can run.
+   */
+  async listWithSource(root: string): Promise<readonly { readonly entry: FlowEntry; readonly source: string | null }[]> {
+    return (await this.#entries(await this.project(root))).map(({ entry, source }) => ({ entry, source: entry.problem ? null : source }))
+  }
+
   /** Internal trusted resolution for updates; renderer input selects only an id and optional known layer. */
   async locate(project: ConfinedTree, id: string, origin?: FlowOrigin, purpose: 'run' | 'copy' = 'run'): Promise<{ readonly entry: FlowEntry; readonly source: string }> {
     const found = (await this.#entries(project)).find((one) => one.entry.id === id && (origin === undefined || one.entry.origin === origin))

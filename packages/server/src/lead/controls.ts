@@ -44,6 +44,38 @@ const leadEffectsObservation = ({ started, sent, stopped }: { readonly started: 
 }
 export const LEAD_OUTPUT_TOKENS = 4096
 
+/**
+ * Words for the worker that may have been taken: the request left, and what came back does not say it was refused.
+ * Not one of the Lead's refusals, each of which says nothing was done: it carries no code, and a caller that sends
+ * once per key (a phone) keeps the key taken for it. Its message is fixed, so nothing a person wrote leaves with it.
+ */
+export class LeadSteerUnsure extends Error {
+  constructor() { super('The worker may already have these words.') }
+}
+
+/**
+ * Hands words to the first seat that takes them. A seat known not to have taken them is passed over: one that could
+ * not be reached at all (`reach` threw, so nothing was sent), or one whose error `sentNothing` reads as a refusal.
+ * Any other failure may have delivered the words. The walk stops there, so they are never handed to a second seat on
+ * a guess, and it is passed on as `LeadSteerUnsure`. False when every seat is known to have taken nothing.
+ */
+export const steerFirstSeat = async <Seat>(seats: readonly Seat[], port: {
+  readonly reach: (seat: Seat) => Promise<void>
+  readonly send: (seat: Seat) => Promise<void>
+  readonly sentNothing: (error: unknown) => boolean
+}): Promise<boolean> => {
+  for (const seat of seats) {
+    try { await port.reach(seat) } catch { continue }
+    try {
+      await port.send(seat)
+      return true
+    } catch (error) {
+      if (!port.sentNothing(error)) throw new LeadSteerUnsure()
+    }
+  }
+  return false
+}
+
 export const leadRefusal = (wireCode: LeadControlRefusal): Error & { wireCode: LeadControlRefusal } => Object.assign(new Error(wireCode), { wireCode })
 interface LeadControlsOptions {
   readonly journal: LeadJournal
@@ -186,6 +218,8 @@ export class LeadControls {
   }
   #queue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.#tail.then(operation).catch(error => {
+      // Not a refusal, and its words are fixed: it leaves as it is, so nobody reads it as "nothing was done".
+      if (error instanceof LeadSteerUnsure) throw error
       // Provider, cipher and validation errors may contain user input. Only closed codes leave this owner.
       const code = (error as { wireCode?: unknown })?.wireCode
       if (typeof code === 'string' && (LEAD_CONTROL_REFUSALS as readonly string[]).includes(code)) throw leadRefusal(code as LeadControlRefusal)
@@ -906,13 +940,17 @@ export class LeadControls {
     const input = parseLeadSteerInput(value), { journal } = this.options
     if (leadContainsSecret(input)) throw leadRefusal('lead-secret-refused')
     if (journal.state.phase !== 'running' || !this.options.steerWorker) throw leadRefusal('lead-steer-unavailable')
-    const taken = await this.options.steerWorker(input.text).catch(() => false)
+    // Unsure is passed on as it is. Any other failure happened before a seat was asked: nothing was sent.
+    const taken = await this.options.steerWorker(input.text).catch((error: unknown) => { if (error instanceof LeadSteerUnsure) throw error; return false })
     if (!taken) throw leadRefusal('lead-steer-unavailable')
-    const goal = journal.state.budget?.logicalGoalId ?? null
-    if (this.#steers.goal !== goal) this.#steers = { goal, list: [] }
-    this.#steers.list.push({ id: this.options.nextId(), text: input.text, at: this.options.now(), state: 'acknowledged', after: journal.state.seq })
-    void this.#notify(true)
-    return this.#projection()
+    // The words have gone. Whatever fails from here on must not read as a refusal, which would say they had not.
+    try {
+      const goal = journal.state.budget?.logicalGoalId ?? null
+      if (this.#steers.goal !== goal) this.#steers = { goal, list: [] }
+      this.#steers.list.push({ id: this.options.nextId(), text: input.text, at: this.options.now(), state: 'acknowledged', after: journal.state.seq })
+      void this.#notify(true)
+      return this.#projection()
+    } catch { throw new LeadSteerUnsure() }
   }) }
   resume(input: { readonly expectedRevision: number }): Promise<LeadWindowProjection> { return this.#queue(async () => {
     const status = await this.options.service.status('anthropic')

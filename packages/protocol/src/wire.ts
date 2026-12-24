@@ -1122,7 +1122,10 @@ export interface HostMethods {
   'phone/state': { params: Record<string, never>; result: PhoneLinkState }
   /** Whether a paired phone may start a saved Flow here, and today's count. Window only: no phone method reaches it. */
   'phone/starts/get': { params: Record<string, never>; result: import('./phone.js').PhoneStartsView }
-  /** The switch in Settings › Mobile, and the number of starts a day. Refused when `revision` is not the current one. */
+  /**
+   * The switch in Settings › Mobile, and the number of starts a day. Refused with `phoneStartsStale` when `revision`
+   * is not the current one: the one refusal a window answers by reading the settings again.
+   */
   'phone/starts/set': {
     params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
     result: import('./phone.js').PhoneStartsView
@@ -1212,12 +1215,17 @@ export interface HostMethods {
   /**
    * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
    * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
    */
   'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
   /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
   'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
-  /** Stops the Team's running Run for the paired phone the link names. The same `key` again answers the same. Run tier. */
-  'workspace/team/stop': { params: { readonly id: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
+  /**
+   * Stops one Run of the Team, the one `run` names, for the paired phone the link names: never the Run the Team has
+   * gone on to since. `not-running` when that Run has already ended. The same `key` again answers the same. Refused
+   * when `run` is not a Run of that Team. Run tier.
+   */
+  'workspace/team/stop': { params: { readonly id: string; readonly run: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }
@@ -1240,7 +1248,20 @@ export interface HostMethods {
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
    * arrives with the next thread read.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  /**
+   * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
+   * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.
+   * `tasks` lists a session's background tasks by name, and `task/stop` stops the one that was listed.
+   */
+  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
+  'workspace/session/unread': { params: { readonly id: string }; result: null }
+  'workspace/session/tasks': { params: { readonly id: string }; result: import('./phone.js').PhoneTasksResult }
+  'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
+  /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
+  'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
+  'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
   /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
   'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
@@ -1308,7 +1329,8 @@ export interface HostMethods {
   'lead/stop': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   'lead/resume': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   /** Say something to the goal's running worker mid-turn, without restarting it. */
-  'lead/steer': { params: { readonly text: string }; result: LeadWindowProjection }
+  /** `key` and the caller are a phone's: the link fills the caller in, and one key sends the words once. The window sends neither. */
+  'lead/steer': { params: { readonly text: string; readonly key?: string } & PhoneCaller; result: LeadWindowProjection }
   /** The Lead's own timetable: goals it opens when idle, and the hours it opens none. */
   'lead/repeat/control': { params: LeadRepeatControl; result: LeadSchedule }
   'lead/budget/raise': { params: LeadBudgetRaise; result: LeadWindowProjection }

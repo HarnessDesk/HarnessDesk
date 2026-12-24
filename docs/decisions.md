@@ -10953,6 +10953,38 @@ the gate every tool passes had no limit to hold it to.
   whichever copy the library read first, which can be one in the home folder.
 - **The terminal lists plugins and uses none.** It has no page to be allowed on.
 
+## A phone acts on what it is shown, through the desk's own calls — 2026-12-23
+
+A paired phone could read the work and answer it, and for six ordinary things
+it still sent the person back to the desk: adding a word to a running turn,
+sending a waiting reply now, stopping a forgotten task, marking a session
+unread, reading a review's findings, running a failed check again, and telling
+the Lead's worker something. The owner opened the six (`docs/phone-actions.md`).
+
+- **No new way to do any of them.** Each is the call the window already uses,
+  reached behind the phone's own lookup of the session or Team, with its
+  answer cut for a phone. A second implementation would be a second thing to
+  keep right.
+- **A phone's version is never the stronger one.** The window's "send now"
+  stops a turn for an agent that cannot take words; a phone's leaves the reply
+  waiting. Added words join the turn in flight or go nowhere, so a phone never
+  starts a turn by adding to one.
+- **Once means once, across a restart.** The relay keeps no buffer, so a phone
+  that hears nothing asks again. A key the phone made is written down before
+  the action and its answer after. A key left without an answer says "look
+  before sending again": saying "failed" would have the words sent twice.
+- **A stop names the task that was listed.** An agent can use an id again. The
+  list hands out a token made from what identifies each task, and a stop whose
+  token no longer fits is refused.
+- **A check runs again only after its command was shown.** The look is the
+  desk's own retry preview, and its token stays at the desk under the phone's
+  key. A phone names a check and never sends a command.
+- **Rejected:** a switch of its own for these, as the door to a saved Flow
+  has. That door starts new work; these act on work the person already has in
+  front of them, at the tier its nearest neighbour already needs.
+- **Rejected:** findings a phone can decide. Reading is what is wanted before
+  a merge; deciding changes what a round may close on, and stays at the desk.
+
 ## A phone starts a saved Flow through a door of its own — 2026-12-23
 
 A paired phone could ask this computer for a plan and nothing more. Work that
@@ -10978,22 +11010,118 @@ by passing through that one.
   starts; a Run carries the request it was started by, so a desk that stopped
   between the two can still say which it was. A refusal before admission leaves
   the key free, so a Flow edited since the preview is looked at again under the
-  same draft.
+  same draft. The Run's own stamp is the last word: a key the desk holds no
+  record of, on a Run that carries it, answers with that Run. A key forgotten
+  after its two days may be used again, so the stamp is read newest first and
+  only among Runs started since the key was admitted.
+- **A record that cannot be read closes the door.** `phone-starts.json` holds
+  the person's choice, the day's count and the keys that were used. A file
+  that is there and cannot be read whole says none of the three, so it is not
+  treated as a new desk's missing file: the door reads as off whatever the
+  launch default says, nothing is admitted or written over it, and the person
+  setting the switch is what starts a new record, with the damaged bytes
+  copied beside it and the day's count taken from the Runs themselves. The
+  new record replaces the file in one step and the record counts as good only
+  once that succeeded: a moment with no file would read, after a restart, as
+  a desk that never kept one. One key that cannot be read is enough, and so
+  is a saved choice that is neither yes nor no, because a key the desk has
+  lost is a request it could start twice and a choice it cannot read is not a
+  choice never made.
+- **A stop names its Run.** The call carries the id of the Run the person was
+  looking at, and the door stops that Run and no other. A stop that said only
+  the Team had to be tied to a Run by what the desk remembered of its key, and
+  each way that memory could be lost (the key forgotten, the record damaged
+  and set again, a second key for the same Run) was a way for an old stop to
+  reach a later Run. Named, it cannot: with nothing remembered at all, the
+  same call still reaches only that Run, and finds it ended. The key is
+  still written down with its Run before anything is stopped, kept for its
+  two days and never dropped early to make room; past 200 a phone is refused
+  another, a key that cannot be written stops nothing, and a key the desk
+  still has that stops a Run never starts one. The Run is looked at again
+  once the key is written: one that ended by itself is not told to stop. And
+  a key is answered only after the stop has returned: a Run that reads
+  stopped is asked again, by a new key as by one sent again, so what an
+  earlier stop still owed is closed and not reported as done.
+- **Rejected:** a second place to keep stop keys, so that a record damaged
+  and set again would still know them. Since a stop names its Run, a lost key
+  can do nothing to another Run; what it loses is only that the key reads as
+  new. A second store would be a second record to damage.
+- **Rejected:** writing the stopping request on the Run, to answer for a key
+  the desk had lost. It was built and taken out: it kept one request for each
+  Run, so a second key for the same Run was lost again.
+- **A key lives its two days, no less and no more.** Past them it is not
+  found, whether or not the file was written since. Inside them it is never
+  dropped to make room: a start that failed keeps its key and gives its place
+  in the day back, so the day's count does not bound them, and a phone that
+  holds 400 is refused a new one, as stops are.
+- **The Flow that starts is the entry the person looked at.** The catalogue's
+  entry and its text are read together, at the listing, the preview and the
+  start. The start checks the entry's layer and its rules again, not only the
+  text: another entry with the same text under the same id is another Flow.
 - **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
   shares the project's checkout unless a role says `isolate`, and a check with
   no writer before it, or with a `cwd`, runs there. The person may have that
   checkout open with work of their own, and they are not there to see it
-  change. The door offers only a Flow whose writers work apart, that begins
-  with one, and whose checks name no folder; the preview refuses any seat the
-  engine would still open there.
+  change. The door offers only a Flow whose writers work apart, whose checks
+  each follow a writer on every route that reaches them, and whose checks name
+  no folder; the preview refuses any seat the engine would still open there,
+  and reads the writers again from the seating with the engine's own test, so
+  a step that may write and is seated to review counts as none. A Flow that
+  begins by reading is still offered while its checks come after a writer:
+  the rule is about where a check runs, not about what comes first. The engine holds the same line where a
+  check runs: in a Run a phone started, a check with no writer's checkout and
+  no `base` is refused, and the Run stalls and says why. The door's rule is
+  read from the Flow before it starts; the engine's is read from what the Run
+  actually did, so neither depends on the other being complete.
 - **A result is read from records, and the page says which commit.** A phone
   shows less than a desk, so what it shows must not need checking against a
   transcript. A check counts by its recorded exit status and a review by its
   recorded verdict, each only for the commit the change is on now. An approval
   is the plain word, never whatever word a Flow routes on; and a Run that
   stopped with a round unanswered is not ready, however much was recorded
-  before it stopped. Where the derivation cannot tell, it says not ready and
-  leaves the question to the desk.
+  before it stopped. A person's step that ended the Run without merging it is
+  a decision already made, so the Run is not ready either. And the three
+  facts are not enough while the Flow still has work of its own to do. Ready
+  was first written as what is left when nothing speaks against it, and each
+  case found was taken away: a person's answer the Flow did not list as an
+  ending, a round opened with no card yet, an answer that sent the change
+  back. It is now said in two cases and in no other: the Run is running and
+  the person's step is really open, with an answer that lands the change, or
+  the engine settled the Run after an answered round that was not theirs,
+  on a last word of an agent's that says the work was finished, or that the
+  Flow lists as an ending and that does not refuse.
+  Only the step that ended the Run can decline it: an earlier answer the
+  Flow went on from declines nothing. A Run that was stopped or stalled is
+  never ready: it did not end by itself, and what it still owed cannot be
+  told from outside. A table in the tests gives the word for every state,
+  kind of last round, card and next step.
+- **Rejected:** reading the Flow's rules to say whether a Run that was cut
+  short had only the person's step left. It was built and taken out. The
+  reading had to follow the engine's routing in a second place, and each
+  round found an ending it did not know: a card abandoned behind a rule with
+  no condition, a consent answered no, a job that failed. Saying stopped for
+  a stopped Run is true, and costs the person one look at the desk.
+- **Rejected:** requiring a verdict from every role the Flow declares
+  independent. A Flow with a second reader on one branch only would never
+  read ready on the other.
+- **What a check printed stays on the desk.** A phone reads whether a check
+  passed, its exit status, its commit and its command; the output is in the
+  desk's own evidence and on the Run's page in the window. Output is the one
+  text here that neither the person nor the Flow's author wrote, and each way
+  of cleaning it for a phone left a way through: a value cut from its name,
+  a secret over two lines, a shape no pattern knew. A check's command is
+  still offered only when it reaches the phone exactly as it will run, by the
+  phone's own text cleaning and by the desk's credential screen together. A
+  Flow's id is a file's name, so a Flow whose name would not be sent whole is
+  not listed.
+- **A secret's value is read whole or to the end of its line.** The cleaning
+  named the shapes of a value and hid what matched; a quoted cookie, a scheme
+  word before a credential and a quote that never closed each got past a
+  shape. It is turned round: two shapes are read whole (a string in quotes
+  that closes, a plain run), each only where it ends its line or stops at a
+  separator, and everything else takes the rest of its line. A line loses its
+  end more often than before, on a phone and in a search hit, and that is the
+  price.
 - **Rejected:** forcing every seat of a phone start into its own checkout,
   whatever the Flow says. A reviewer must read the writer's commit, which the
   engine arranges from the Flow's own roles; a second rule beside it would be a
@@ -11003,6 +11131,114 @@ by passing through that one.
 - **Rejected:** a `readOnly` refusal code. The link refuses a phone without the
   tier before the host sees the call, so the host has nothing to answer.
 - **Not yet:** merging from a phone. The merge stays at the desk.
+
+## A removed phone is told in the desk's own words — 2026-12-23
+
+Removing a phone at the desk closed its open session with code 4423 and said
+nothing else. Nearby that is enough: the socket is the desk's own, so the code
+is the desk's word, and the phone says "This phone was removed". Through the
+relay it is not. A relay closes a phone's socket with codes of its own, and a
+phone that took 4423 from that route as the desk's word would be taking the
+relay's. So it could only say that it was no longer linked, and it went on
+trying a computer that would never answer it again.
+
+- **The desk says it before it closes.** A session that is signed in gets the
+  sealed `error` message with `reason: 'removed'`, the same message a removed
+  phone already gets when it signs in again, and then the close with 4423. The
+  message is end to end, so no route can say it for the desk.
+- **Nothing else is sent from that moment.** What was waiting its turn to go
+  to that phone is dropped, and nothing more is taken for it, so the words
+  are the next thing it reads: a removed phone is not served for the second
+  the close may take.
+- **The close never waits on the words for long.** They go behind the one
+  frame that may already be on its way for at most a second, and are not
+  weighed against the send budget. A phone that cannot take them is still
+  closed as removed.
+- **The account's unlink comes after, and waits for the socket to end.** The
+  unlink makes the relay end the phone's socket itself, with its own close and
+  no words. Sent as soon as the desk's words were written, it could overtake
+  them: a test with an account that unlinks at once showed the phone hearing
+  the relay's close first. So `revoke` returns only when the phone's socket is
+  known to have ended, by the socket's own end nearby and by the relay's
+  `gone` through the relay, which the relay already sends for a socket the
+  desk closed. It waits two seconds at most; a relay that never says it, or a
+  phone that never answers the close, does not hold the removal.
+- **Rejected:** a fixed pause before the unlink. It guesses how long a line
+  takes, and is too long on a good one and too short on a bad one.
+- **It is not a refusal.** The desk's own removal is not recorded in the list
+  of sign-ins it refused; that list is for phones that came and were turned
+  away.
+- **Rejected:** a new message for it. The phone already reads this one, and a
+  second way to say the same thing is a second thing to keep in step with the
+  app.
+
+## The desk comes back within seconds of its relay, and still backs off when turned away — 2026-12-23
+
+After each failed try the desk waited a random part of a ceiling that doubled
+to five minutes, whatever the failure was. Measured after a one-minute relay
+outage: 8 of 20 desks took more than 30 seconds to return, the longest 102. A
+person who walks back to a phone finds the computer missing for no reason they
+can see.
+
+- **Two waits, by what the failure says.** A relay that is away (no answer, a
+  timeout, a 5xx, a socket that had lasted and dropped, a room that never says
+  `ready`) is tried again within 15 seconds at most. A desk that was heard and
+  turned away (a 4xx at the door, a close for what the desk itself sent, the
+  one retry after a refused token) keeps the five-minute ceiling: coming back
+  sooner changes nothing, and it would only send the same thing again.
+- **A socket that did not last keeps climbing.** Let in and dropped again
+  within half a minute is a desk on a bad line. Each round has the relay tell
+  every waiting phone that the computer is here and then away, so at a short
+  ceiling the computer would flicker for everyone watching.
+- **The long wait counts only what was held off.** One count of failures for
+  both waits meant an outage raised the long ceiling too: after a minute away,
+  the first drop of a link that had just returned waited up to five minutes
+  (measured: 68 of 80 returns over 30 seconds). A try that failed because the
+  relay was away says nothing about a relay that turns the desk away. So the
+  long ceiling doubles with held-off tries alone, from one second; a desk on
+  a bad line still climbs it, and one drop after an outage does not start at
+  the top. The short wait and what the desk shows as unreachable still count
+  every failed try.
+- **A wait that is asked for is obeyed.** The relay itself never sends
+  `Retry-After`; the network in front of it can. It is obeyed up to five
+  minutes, over a random wait that would have been shorter. The account
+  service counts tries by the minute, so told it has had too many, the desk
+  waits that minute out.
+- **Fifteen seconds was agreed with the relay's side.** A try is two requests,
+  each desk has a room of its own, and the relay has no rate limit and no
+  database: N desks returning inside 15 seconds is ordinary traffic for it.
+- **The account's trouble is not the relay's.** When the account cannot give
+  the desk its credentials, the long wait stays. A short one would have every
+  desk asking the account every few seconds while it is down.
+- **A computer that is offline is not an account that is down.** The desk's
+  account token lasts an hour, so an outage of the computer's own network can
+  end with the token run out, and the first thing the desk then needs is the
+  account. Its request cannot leave the computer, and that counted as the
+  account's trouble: measured after a ten-minute outage, 36 of 40 desks took
+  over 30 seconds to return. A request that failed before it could reach any
+  server (no name, no route, nobody listening, no connection in time) asked
+  nobody, so it is tried again within the 15 seconds of a relay that is away
+  and does not raise the long wait. A request that may have been sent and got
+  no answer (a reset, the request's own ten-second limit) waits at most 20
+  seconds: the account may be busy or waking, so it is not asked every few
+  seconds, but nobody said no, and five minutes away after one slow answer
+  is five minutes nobody asked for. It was a minute at first; measured with
+  the internet out behind a working router for ten minutes, 13 of 40 desks
+  then took over 30 seconds to return, and that case is an ordinary one.
+  Twenty seconds asks a silent account more often for each desk (about 1.7
+  times, by a simulation of the waits), and most of those requests never
+  leave a computer whose internet is what is out. Those tries are counted by themselves
+  and start over when the account answers: counted with the tries that were
+  turned away, ten silent minutes left the first dropped socket after the
+  return waiting up to five minutes (measured: 35 of 40 over 30 seconds).
+  Anything the account answered keeps the long wait, or the time the answer
+  asked for when that is longer.
+- **Still random.** The wait is a random part of the ceiling, so the desks of
+  one relay spread over those 15 seconds when it returns.
+- **Rejected:** one shorter ceiling for everything. It fixes the return and
+  makes a refused desk a nuisance.
+- **Rejected:** starting the wait over as soon as the relay answers anything.
+  A relay that answers no is not back.
 
 ## A paired device has a kind, and the button decides it — 2026-12-23
 

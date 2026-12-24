@@ -93,6 +93,15 @@ cost. The event ring holds one payload per event, the phone's, so a browser's
 event is cut from it for each connection as it is sent and again on resume,
 and a repeat that changes nothing for that browser is not sent.
 
+A Team's run page (`workspace/team/run/read`) is cut the same way
+(`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
+without the name of whoever started the Run (`startedByName`) and without
+each need's `session` and `request`, the ids the answer calls take and a
+browser can never make. A field added to the phone's page later reaches no
+browser unless it is named there. The one answer a browser gets whole is the
+Team's change (`workspace/team/changes`): that is the content the person
+asked to read, and it carries nothing about anything else.
+
 ## An assistant
 
 An assistant connected through the account is not end-to-end encrypted to a
@@ -172,6 +181,9 @@ and this table differ:
   and the name it paired with.
 
 ## What the desk says to a device
+
+A phone the person removed is told "this phone was removed", and a browser or
+an assistant "this device was removed".
 
 `enroll.ok` and `auth.ok` say the `kind` and the `tiers` the desk holds the
 device as. A page that is not told it is a browser with exactly `read` shows

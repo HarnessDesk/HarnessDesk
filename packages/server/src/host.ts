@@ -11,7 +11,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
+import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -52,7 +52,7 @@ import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead
 import { createLeadDigestObserver } from './lead/digest-observer.js'
 import { teamLeadStage } from './work-stage.js'
 import { loadLeadProjectPolicy } from './lead/project-policy.js'
-import { LeadControls, leadRefusal } from './lead/controls.js'
+import { LeadControls, leadRefusal, steerFirstSeat } from './lead/controls.js'
 import type { LeadContextStore } from './lead/context-store.js'
 import { LeadMemoryStore } from './lead/memory.js'
 import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './lead/memory-search.js'
@@ -272,7 +272,8 @@ import { AuditLog, type ClientAuditEntry } from './audit.js'
 import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
-import { PhoneStarts } from './phone-starts.js'
+import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
+import { PhoneActs, steerRejection } from './phone-acts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
@@ -1244,6 +1245,8 @@ export class Host {
   readonly #phoneStarts: PhoneStarts
   /** The starts of assistants connected through the account: their own permission, the assistants' one count. */
   readonly #assistantStarts: AssistantStarts
+  /** The keys of a paired phone's once-only actions, kept across a restart (docs/phone-actions.md). */
+  readonly #phoneActs: PhoneActs
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1699,7 +1702,8 @@ export class Host {
       record: (event, name, may, where) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', where, ...(may ? { may } : {}) }),
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
-    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
+    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'))
     this.#assistantStarts = new AssistantStarts(join(this.#state.directory, 'assistant-starts.json'), this.#mcpStarts, device => this.#deviceMayRun(device))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
@@ -5930,13 +5934,17 @@ export class Host {
       steerWorker: async text => {
         const board = journal.state.runs.at(-1)?.teamId
         if (!board) return false
-        for (const seat of this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed)) {
-          try {
-            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
-            return true
-          } catch { /* Not in a turn, or gone: try the next seat. */ }
-        }
-        return false
+        const address = (seat: { readonly session: { readonly runtime: string; readonly sessionId: string } }) => ({ runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId) })
+        return steerFirstSeat(this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed), {
+          // Refused or failed here, the words never left the desk: the seat is gone, wrapped, or cannot be opened.
+          reach: async seat => { this.#assertDispatchable(address(seat)); await this.#live(address(seat)) },
+          send: async seat => {
+            await this.call('turn/steer', { ...address(seat), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
+          },
+          // Not in a turn, or the agent's own refusal: the next seat is tried. A timeout, a dropped link or an agent
+          // that exited does not say whether the words went, and no other seat is handed them.
+          sentNothing: error => steerRejection(error) !== null,
+        })
       },
       performAction: input => personActions.perform(input),
       revokeApproval: input => personActions.revoke(input),
@@ -6614,7 +6622,8 @@ export class Host {
     // The person writing there starts the job-notice wake cap again; a relayed steer is not their words.
     if ((method === 'turn/send' || method === 'turn/queue' || (method === 'turn/steer' && (params as { readonly relayed?: unknown }).relayed !== true)) &&
         typeof address?.runtime === 'string' && typeof address.sessionId === 'string') this.#jobNotices.personSent(address.runtime, address.sessionId)
-    if (method === 'workspace/session/send') {
+    // A phone's reply, and the words it adds to a running turn, are the person's own as much as the window's are.
+    if (method === 'workspace/session/send' || method === 'workspace/session/steer') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
       if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
@@ -18432,6 +18441,9 @@ export class Host {
     return {
       facts: {
         execution, cards: board.intents, records, subject,
+        // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
+        // started is somebody else's, never "started at this computer".
+        lead: this.#flows.isLeadManaged(execution.id),
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
       seats: members.map(seat => ({
@@ -18473,18 +18485,25 @@ export class Host {
   }
 
   /**
-   * Asked until the moment an account assistant's Flow becomes a Team, as one on this computer is (`clientStart`): it
-   * may still start work under the pairing it asked with, and the project it named is still open.
+   * Asked until the moment a paired device's Flow becomes a Team, one check for every kind that may start one. The
+   * device is still of the kind this door is for, still paired under the pairing it asked with, and still may run
+   * things. For a phone the person's one switch is still on; an assistant's own permission is on its row, and the
+   * project it named is still open, as for one on this computer (`clientStart`). Preparing a start can take a while,
+   * and the person may change any of these meanwhile.
    */
-  #heldAccountStart(device: string, pairing: number | null, root: string): () => void {
+  #heldStart(via: 'phone' | 'assistant', device: string, pairing: number | null, root: string): () => void {
+    const still = () => {
+      const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if ((row?.kind ?? 'phone') !== via || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
+        throw Object.assign(new Error(`This ${via} is no longer allowed to start work on this computer.`), via === 'assistant' ? { wireCode: 'assistantNotAllowed' } : {})
+      }
+      if (via === 'phone' && !this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
+    }
+    if (via === 'phone') return still
     return () => {
       // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
       const open = this.#state.state.workspaces.find(one => one.path === root)
-      holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, () => {
-        if (!this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
-          throw Object.assign(new Error('This assistant is no longer allowed to start work on this computer.'), { wireCode: 'assistantNotAllowed' })
-        }
-      })()
+      holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, still)()
     }
   }
 
@@ -18497,13 +18516,11 @@ export class Host {
       via, starts,
       now: () => Date.now(),
       deskName: () => this.#phoneLink?.state().deskName ?? '',
-      catalog: root => this.#flows.catalog(root),
-      source: (root, id) => this.#flows.catalogSource(root, id),
+      catalog: root => this.#flows.catalogWithSource(root),
       // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
       preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
-      start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy,
-        via === 'assistant' ? this.#heldAccountStart(startedBy.client, pairing, request.root) : undefined),
-      runOfRequest: (device, key) => this.#flows.startedFromDevice(via, device, key),
+      start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy, this.#heldStart(via, startedBy.client, pairing, request.root)),
+      runOfRequest: (device, key, since) => this.#flows.startedFromDevice(via, device, key, since),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),
       pairing: device => this.#pairingOf(device),
@@ -18513,7 +18530,6 @@ export class Host {
       },
     })
   }
-
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
@@ -18555,6 +18571,26 @@ export class Host {
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
+      acts: this.#phoneActs,
+      steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
+      steerTurn: async ({ runtime, sessionId, text }) => {
+        // Refused here, the words never left the desk.
+        try {
+          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
+          this.#assertDispatchable({ runtime, sessionId })
+        } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
+        this.#noteReach({ runtime, sessionId })
+        // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
+        try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
+          // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
+          const known = steerRejection(error)
+          if (known) return known
+          throw error
+        }
+        return 'added'
+      },
+      runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
@@ -18735,6 +18771,31 @@ export class Host {
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
+          return
+        }
+        if (params.action === 'now') {
+          // One waiting reply, now. Idle, it goes first. Mid-turn it joins the turn where the agent takes words. A
+          // phone's "now" never stops a turn to make room, which is what the window's does for an agent that cannot.
+          if (params.reply === undefined) return
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone or already going: nothing to send, and no error.
+          if (!reply || reply.state === 'sending') return
+          const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
+          const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
+          // Every refusal comes before the queue is touched: a reply that is refused keeps its place and its time.
+          if (record.running.size > 0 || this.#sendingNow.has(recordKey(record))) {
+            // A reply held for a conversation the Lead manages waits for its own admission, and is never pushed into
+            // the turn that is running. That is the reason, whatever the agent can take.
+            if (this.registry.queuedAdmission(record, reply.id)) {
+              const lead = !!this.#leadOwnsWorker?.(params.runtime, params.sessionId, false)
+              throw Object.assign(new Error(lead ? 'The Lead is managing this conversation. This reply goes when the turn ends.' : 'This reply waits for the turn to end before it is sent.'), lead ? { wireCode: 'leadHolds' } : {})
+            }
+            if (!steer) refused()
+          }
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
           return
         }
         effectStarted?.()

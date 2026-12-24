@@ -2097,6 +2097,44 @@ test('a steer reaches the running worker without a restart, and one no worker ta
   await assert.rejects(s.controls.steer({ text: 'And add a test.' }), code('lead-steer-unavailable'))
   assert.equal((await s.controls.readThread()).steers.length, 1)
   s.controls.close()
+  // A worker that may have taken the words is not "no worker took them": the steer fails without that refusal's
+  // name, or any refusal's, and nothing is listed as said. A failure known to have sent nothing is refused as before.
+  const { LeadSteerUnsure } = await import(new URL('../src/lead/controls.js', import.meta.url).href)
+  let fails: Error = new LeadSteerUnsure()
+  const u = await rig({ controls: { steerWorker: async () => { throw fails } } })
+  await u.journal.offerCard(plan); await u.journal.decideCard(planClick, 1000000)
+  await assert.rejects(u.controls.steer({ text: 'Keep the public API unchanged.' }), (error: any) => error instanceof LeadSteerUnsure && error.wireCode === undefined)
+  assert.equal(((await u.controls.readThread()).steers ?? []).length, 0)
+  fails = new Error('the board could not be read')
+  await assert.rejects(u.controls.steer({ text: 'Keep the public API unchanged.' }), code('lead-steer-unavailable'))
+  u.controls.close()
+})
+
+test('words for the worker go to the first seat that takes them, and never to a second seat on a guess', async () => {
+  const { LeadSteerUnsure, steerFirstSeat } = await import(new URL('../src/lead/controls.js', import.meta.url).href)
+  const refusal = Object.assign(new Error('no running turn'), { known: true })
+  const walk = async (seats: Record<string, 'takes' | 'gone' | 'refuses' | 'unsure'>) => {
+    const asked: string[] = []
+    const outcome = await steerFirstSeat(Object.keys(seats), {
+      reach: async (seat: string) => { if (seats[seat] === 'gone') throw new Error('Open this conversation again before sending a message.') },
+      send: async (seat: string) => { asked.push(seat); if (seats[seat] === 'refuses') throw refusal; if (seats[seat] === 'unsure') throw new Error('request timed out') },
+      sentNothing: (error: unknown) => (error as { known?: boolean }).known === true,
+    }).then((taken: boolean) => taken, (error: unknown) => error)
+    return { asked, outcome }
+  }
+  // Unsure on the first seat: the walk stops there. The second seat is never asked, and the answer is not "nobody took them".
+  const unsure = await walk({ first: 'unsure', second: 'takes' })
+  assert.deepEqual(unsure.asked, ['first'])
+  assert.ok(unsure.outcome instanceof LeadSteerUnsure)
+  // Refused by the first seat, in a way known to have sent nothing: the second takes them.
+  assert.deepEqual(await walk({ first: 'refuses', second: 'takes' }), { asked: ['first', 'second'], outcome: true })
+  // A seat that cannot be reached at all was never sent anything.
+  assert.deepEqual(await walk({ first: 'gone', second: 'takes' }), { asked: ['second'], outcome: true })
+  // Nobody took them, and that is known.
+  assert.deepEqual(await walk({ first: 'refuses', second: 'gone', third: 'refuses' }), { asked: ['first', 'third'], outcome: false })
+  assert.deepEqual(await walk({}), { asked: [], outcome: false })
+  // Taken by the first: nobody else is asked.
+  assert.deepEqual(await walk({ first: 'takes', second: 'takes' }), { asked: ['first'], outcome: true })
 })
 
 test('follow preferences persist without credentials or permission widening and reject combined authority writes', async () => {

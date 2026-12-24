@@ -17,21 +17,36 @@ import { basename, isAbsolute, relative, resolve, win32 } from 'node:path'
 const TITLE_LIMIT = 120
 const TEXT_LIMIT = 4000
 
-const EMAIL = /[^\s@<>()"']+@[^\s@<>()"']+\.[^\s@<>()"']+/g
+/** One character of an address, on either side of its `@`. */
+const ADDRESS_CHAR = /[^\s@<>()"']/
 const URL_WITH_REST = /\bhttps?:\/\/[^\s<>"'`)\]/?#]+[/?#][^\s<>"'`)\]]*/g
 // Require nonempty segments, and exclude regex syntax. URLs and regex literals are protected tokens below. A path
 // begins a token: a slash glued to a word, a glob's `*`, a closing bracket (`${root}/src`) or a `.` or `..` that
 // opens its own token continues a relative path, and rewriting it would show code that is not what the agent wrote.
 // A full stop glued to a path (`file.txt./home/…`) does not make it relative.
 const PATH = /(?<![\w:/*)\]}])(?<!(?:^|[\s"'`(\[{<>=,;|&/])\.{1,2})(?:[A-Za-z]:\\[^\s"'`)<>{}\[\]\\/]+(?:\\[^\s"'`)<>{}\[\]\\/]+)+|~\/[^\s"'`)<>{}\[\]\\/]+(?:\/[^\s"'`)<>{}\[\]\\/]+)*|\/(?:[^\s"'`)<>{}\[\]\\/]+\/)+[^\s"'`)<>{}\[\]\\/]+)/g
-const URL_TOKEN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"'`)\]]+/gi
 const REGEX = /(?<![\w/])\/(?:\\.|[^\\/\r\n])+\/[dgimsuvy]*(?=[\s,);.\]}]|$)/g
 const REGEX_LITERAL = new RegExp(`^(?:${REGEX.source})$`, 'i')
 const ABSOLUTE_PATH = new RegExp(`^(?:${PATH.source})$`, 'i')
-const TEXT_TOKEN = new RegExp(`${URL_TOKEN.source}|${REGEX.source}|${PATH.source}`, 'gi')
-const CREDENTIALLED_URL = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi
-const ASSIGNMENT_KEY = /\b([a-z][a-z0-9_-]*(?:[ \t]+key)?["']?[ \t]*(?:=|:(?!\/\/))[ \t]*)/gi
-const ASSIGNMENT_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:bearer|basic)[ \t]+[^\s,;"'<>)}\]]+|[^\s,;"'<>)}\]]+)/i
+/** What stands between a name and its value: quotes, escapes, white space real or written out, and the separator. */
+const AFTER_NAME = new RegExp(String.raw`(?:\\+[tnr]|[\\"' \t])*[:=][ \t]*$`)
+/** A value read whole: a string in quotes that closes, or a plain run with no quote in it. */
+const QUOTED_VALUE = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/
+const PLAIN_VALUE = /^[^\s,;"'<>)}\]]+/
+/**
+ * What may follow a value for it to have been read whole: the end of its line, or the punctuation that separates one
+ * value from the next. Never a space: `Bearer abc`, `my secret phrase` and `"a" "b"` all go on after one, and what
+ * goes on is hidden with it.
+ */
+const AFTER_QUOTED = /^(?:$|[\r\n,;)}\]>])/
+/** A plain run may also stop at the quote that closes a string the whole assignment sits in, itself at such a boundary. */
+const AFTER_PLAIN = /^(?:$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
+const REST_OF_LINE = /^[^\r\n]*/
+/**
+ * The mark this cleaning leaves, where a whole value stood: at the end of its line or before a separator. Cleaning a
+ * cleaned line again then changes nothing, and a mark with more words after it is treated as any other value is.
+ */
+const ALREADY_HIDDEN = /^…(?=$|[\r\n,;)}\]>]|["'](?:$|[\r\n,;)}\]>]))/
 
 const SECRET_NAME = /(?:^|[_-])(?:password|passwd|pass|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credentials?)(?:[_-]|$)/i
 
@@ -40,32 +55,250 @@ export const phoneSecretName = (name: string): boolean => SECRET_NAME.test(
   name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-zA-Z0-9]+/g, '_'),
 )
 
+/** `Cookie:` and `Set-Cookie:`, whose value is a list of pairs in whatever quoting its printer used. */
+const COOKIE_HEADER = /^(?:set-)?cookie$/i
+
+/**
+ * How much of what follows a secret's name is its value. The rule is turned towards hiding: two shapes are read whole,
+ * and anything else takes the rest of its line. Losing the end of a line is nothing; sending the part of a value that
+ * a pattern did not foresee is the fault this exists to prevent.
+ *
+ *  - A cookie, by any spelling of its header or key: the rest of the line. Its value is a list, quoted or not.
+ *  - A string in quotes that closes, at the end of its line or before a separator: that string.
+ *  - After `=`, a plain run with no quote or space in it, at the end of its line or before a separator: that run.
+ *  - After `:`, a value is a header's or a mapping's and runs to the end of its line: `Token abc`, `Digest a="b"`.
+ *  - Everything else (a quote that never closes, a run that goes on into a quote, a value with more words after it,
+ *    as `Bearer abc` has): the rest of the line.
+ */
+const secretValueLength = (prefix: string, rest: string, cookie: boolean): number => {
+  const line = REST_OF_LINE.exec(rest)![0].length
+  if (cookie) return line
+  if (ALREADY_HIDDEN.test(rest)) return 1
+  const whole = (match: RegExpExecArray | null, after: RegExp): number | null => match && after.test(rest.slice(match[0].length, match[0].length + 2)) ? match[0].length : null
+  const quoted = QUOTED_VALUE.exec(rest)
+  if (quoted) {
+    // A string in quotes may run over several lines. It is hidden to its closing quote, and, where something other
+    // than a separator follows that, on to the end of the line it closes on.
+    const closed = quoted[0].length
+    return whole(quoted, AFTER_QUOTED) ?? closed + REST_OF_LINE.exec(rest.slice(closed))![0].length
+  }
+  if (/:[ \t]*$/.test(prefix)) return line
+  return whole(PLAIN_VALUE.exec(rest), AFTER_PLAIN) ?? line
+}
+
 type Edit = (from: number, to: number, size: number) => void
+
+/** What a pass over a text counts: the characters it looked at. A test holds each pass to a few looks a character. */
+type Work = { steps: number }
+
+const isLetter = (code: number): boolean => (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+const isDigit = (code: number): boolean => code >= 48 && code <= 57
+/** A character of a word, as `\b` counts one. */
+const isWord = (code: number): boolean => isLetter(code) || isDigit(code) || code === 95
+const isNameChar = (code: number): boolean => isWord(code) || code === 45
+const isSchemeChar = (code: number): boolean => isLetter(code) || isDigit(code) || code === 43 || code === 45 || code === 46
+const isBlank = (code: number): boolean => code === 32 || code === 9
+const isSpace = (text: string, at: number): boolean => {
+  const code = text.charCodeAt(at)
+  return code <= 32 ? code === 32 || (code >= 9 && code <= 13) : code >= 128 && /\s/.test(text[at]!)
+}
+/** A word begins here with a letter: where a name or a scheme may start. */
+const startsWord = (text: string, at: number): boolean => isLetter(text.charCodeAt(at)) && (at === 0 || !isWord(text.charCodeAt(at - 1)))
+
+/**
+ * The names a text assigns to: a word, then `=` or `:`, with what may stand between them (` key`, a closing quote at
+ * any depth of escaping, white space as it is or written out). The quote may be escaped once or more, as in JSON
+ * printed inside a string by a log or a test reporter, and the white space may be written out (`\t`, `\n`, `\r`) at
+ * the same depth. `prefix` runs from the name through the sign and the blanks after it.
+ *
+ * This was one pattern (the shape is in the test, which holds this reading to it). A pattern begins again at every
+ * word of a run such as `a-a-a-…` or `\n\n\n…` and reads to the run's end each time, so its work grew with the square
+ * of the run. Read by hand it is one pass: every word of one run of name characters is followed by the same thing, so
+ * only the first is tried, and a stretch of written-out white space that was read once is not read again for the
+ * names that begin inside it.
+ */
+export const assignmentKeys = function* (text: string, work?: Work): Generator<{ index: number; prefix: string }> {
+  const size = text.length
+  const code = (at: number): number => { if (work) work.steps += 1; return text.charCodeAt(at) }
+  // The last stretch of white space, as it is or written out (`\t`, `\\n`), that was read to its end.
+  let spaceFrom = -1, spaceTo = -1
+  const afterSpace = (from: number): number => {
+    // A name that begins inside the stretch begins at a written-out letter, so what follows it is the stretch's rest.
+    if (from >= spaceFrom && from <= spaceTo) return spaceTo
+    let at = from
+    for (;;) {
+      if (at < size && isBlank(code(at))) { at += 1; continue }
+      let slashes = at
+      while (slashes < size && code(slashes) === 92) slashes += 1
+      const letter = slashes > at && slashes < size ? text.charCodeAt(slashes) | 32 : 0
+      if (letter !== 116 && letter !== 110 && letter !== 114) break
+      at = slashes + 1
+    }
+    spaceFrom = from; spaceTo = at
+    return at
+  }
+  /** Where the prefix of a name that ends at `end` ends, or -1 when no `=` or `:` follows it. */
+  const signAfter = (end: number): number => {
+    let at = end
+    // ` key`, as in `api key`.
+    let blanks = at
+    while (blanks < size && isBlank(code(blanks))) blanks += 1
+    if (blanks > at && (text.charCodeAt(blanks) | 32) === 107 && (text.charCodeAt(blanks + 1) | 32) === 101 && (text.charCodeAt(blanks + 2) | 32) === 121) at = blanks + 3
+    // The name's closing quote, escaped as deep as it is.
+    let slashes = at
+    while (slashes < size && code(slashes) === 92) slashes += 1
+    if (slashes < size && (text.charCodeAt(slashes) === 34 || text.charCodeAt(slashes) === 39)) at = slashes + 1
+    at = afterSpace(at)
+    const sign = at < size ? text.charCodeAt(at) : 0
+    // `=`, or a `:` that is not a link's (`://`).
+    if (sign !== 61 && !(sign === 58 && !(text.charCodeAt(at + 1) === 47 && text.charCodeAt(at + 2) === 47))) return -1
+    at += 1
+    while (at < size && isBlank(code(at))) at += 1
+    return at
+  }
+  for (let at = 0; at < size;) {
+    code(at)
+    if (!startsWord(text, at)) { at += 1; continue }
+    let end = at + 1
+    while (end < size && isNameChar(code(end))) end += 1
+    const to = signAfter(end)
+    // No sign after this run of name characters: none of its later words has one either.
+    if (to < 0) { at = end; continue }
+    yield { index: at, prefix: text.slice(at, to) }
+    at = to
+  }
+}
+
+/**
+ * The next scheme of a link at or after `from`: a word that begins with a letter, runs on in letters, digits, `+`,
+ * `.` and `-`, and ends at `://`. Found from each `://` backwards, so a long run with no `://` after it costs one
+ * search and not one for every word in it. `start` is the scheme's first character, `rest` what follows `://`.
+ */
+const nextScheme = (text: string, from: number, work?: Work): { readonly start: number; readonly rest: number } | null => {
+  for (let after = from;;) {
+    const colon = text.indexOf('://', after)
+    if (colon < 0) return null
+    let run = colon
+    while (run > after && isSchemeChar(text.charCodeAt(run - 1))) { run -= 1; if (work) work.steps += 1 }
+    // The first word of the run that begins with a letter: every later one would end at the same `://`.
+    for (let start = run; start < colon; start += 1) {
+      if (work) work.steps += 1
+      if (startsWord(text, start)) return { start, rest: colon + 3 }
+    }
+    after = colon + 3
+  }
+}
+
+const LINK_END = new Set(['<', '>', '"', "'", '`', ')', ']'])
+/** The next link at or after `from`: a scheme, `://`, and what follows up to white space or a closing mark. */
+const nextLink = (text: string, from: number, work?: Work): { readonly index: number; readonly token: string } | null => {
+  for (let after = from;;) {
+    const scheme = nextScheme(text, after, work)
+    if (!scheme) return null
+    let end = scheme.rest
+    while (end < text.length && !isSpace(text, end) && !LINK_END.has(text[end]!)) { end += 1; if (work) work.steps += 1 }
+    if (end > scheme.rest) return { index: scheme.start, token: text.slice(scheme.start, end) }
+    // Nothing after `://`: no word of that scheme makes a link.
+    after = scheme.rest
+  }
+}
+
+const OTHER_TOKEN = new RegExp(`${REGEX.source}|${PATH.source}`, 'gi')
+/**
+ * The links, regular expressions and paths of a text, in the order they stand: at each place the first of the three
+ * that fits, a link before the others. Links are read by `nextLink`; the other two are still one pattern, which
+ * begins only at a `/`, a `~` or a drive letter and does not read a long run twice.
+ */
+export const textTokens = function* (text: string, work?: Work): Generator<{ index: number; token: string }> {
+  const others = new RegExp(OTHER_TOKEN)
+  let link = nextLink(text, 0, work)
+  let other = others.exec(text)
+  while (link || other) {
+    const next = link && (!other || link.index <= other.index) ? link : { index: other!.index, token: other![0] }
+    yield next
+    const at = next.index + next.token.length
+    if (link && link.index < at) link = nextLink(text, at, work)
+    if (other && other.index < at) { others.lastIndex = at; other = others.exec(text) }
+  }
+}
+
+/**
+ * Takes the credentials out of links: `scheme://user:secret@host` keeps its scheme and reads `scheme://…@host`.
+ * `edit` hears each change, as the places of other spans are kept in step by it.
+ */
+export const withoutUrlCredentials = (text: string, edit?: Edit, work?: Work): string => {
+  let out = '', taken = 0
+  for (let after = 0;;) {
+    const scheme = nextScheme(text, after, work)
+    if (!scheme) break
+    // Who signs in: everything up to an `@`, with no white space and no `/` in it.
+    let end = scheme.rest
+    while (end < text.length && text[end] !== '/' && text[end] !== '@' && !isSpace(text, end)) { end += 1; if (work) work.steps += 1 }
+    if (end === scheme.rest || text[end] !== '@') { after = scheme.rest; continue }
+    out += `${text.slice(taken, scheme.rest)}…@`
+    edit?.(scheme.start, end + 1, scheme.rest - scheme.start + 2)
+    taken = after = end + 1
+  }
+  return taken ? out + text.slice(taken) : text
+}
 
 const withoutSecretValues = (text: string, edit?: Edit): string => {
   let at = 0, result = ''
   // Scan keys alone so an ordinary assignment cannot consume a later, nested secret.
-  for (const match of text.matchAll(ASSIGNMENT_KEY)) {
+  for (const match of assignmentKeys(text)) {
     if (match.index < at) continue
-    const prefix = match[0]
-    if (!phoneSecretName(prefix.replace(/["' \t]*[:=][ \t]*$/, ''))) continue
-    const value = ASSIGNMENT_VALUE.exec(text.slice(match.index + prefix.length))?.[0]
-    if (!value) continue
-    result += text.slice(at, match.index) + prefix + '…'
+    const prefix = match.prefix
+    const name = prefix.replace(AFTER_NAME, '')
+    // A written-out line break or tab right before the name (`\nCookie:`, `\tpassword=`) reads as its first letter.
+    // The name is tried without that letter too.
+    const names = text[match.index - 1] === '\\' && /^[nrt]./i.test(name) ? [name, name.slice(1)] : [name]
+    // A cookie header is a secret whole: every `name=value` pair in it, to the end of the header's value.
+    const cookie = names.some(one => COOKIE_HEADER.test(one))
+    if (!cookie && !names.some(phoneSecretName)) continue
     const from = match.index + prefix.length
-    at = from + value.length
+    const length = secretValueLength(prefix, text.slice(from), cookie)
+    if (length === 0) continue
+    result += text.slice(at, match.index) + prefix + '…'
+    at = from + length
     edit?.(from, at, 1)
   }
   return result + text.slice(at)
 }
 
-const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{12,}/g
+/** A cloud access key id and a signed web token: both shorter than a long run, and both a credential by their shape alone. */
+const SHORT_KEY = /\bAKIA[A-Z0-9]{16}\b|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}/g
 const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
-const withoutKeyShapes = (text: string): string => text.replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
-const withoutIdentities = (text: string): string => withoutKeyShapes(text.replace(EMAIL, '…'))
+const withoutKeyShapes = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
+/**
+ * Takes addresses out: a run of address characters, an `@`, and a run that has a dot with a character on each side.
+ * It is read from each `@` outwards, so a character is looked at a few times at most however long the run it stands
+ * in. Written as one pattern, every character of a long run with no `@` in it was a place to start from and read to
+ * the end of the run, and a large paste took seconds. `work` counts the characters looked at, for a test.
+ */
+export const withoutAddresses = (text: string, work?: { steps: number }): string => {
+  let sign = text.indexOf('@')
+  if (sign < 0) return text
+  const part = (at: number): boolean => { if (work) work.steps += 1; return ADDRESS_CHAR.test(text[at]!) }
+  let out = '', taken = 0
+  for (; sign >= 0; sign = text.indexOf('@', sign + 1)) {
+    if (sign < taken) continue
+    let start = sign
+    while (start > taken && part(start - 1)) start -= 1
+    // After the sign: a run with a dot that is neither its first character nor its last. The dot is noted on the way
+    // through the run, so nothing is searched for outside it.
+    let end = sign + 1, dot = -1
+    for (; end < text.length && part(end); end += 1) if (text[end - 1] === '.' && end - 1 > sign + 1) dot = end - 1
+    if (start === sign || dot < 0) continue
+    out += `${text.slice(taken, start)}…`
+    taken = end
+  }
+  return out + text.slice(taken)
+}
+const withoutIdentities = (text: string): string => withoutKeyShapes(withoutAddresses(text))
 
 /** A link keeps where it points and loses what follows: a path and a query can hold a token. */
 const withoutLinkRests = (text: string): string => text.replace(URL_WITH_REST, link => {
@@ -156,11 +389,8 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
   const localPaths = markdown ? localDestinations(text, markdown) : []
   const routes = projection ? routeSpans(text, markdown, localPaths) : []
   const localRedacted = localPaths.length ? trackRoutes(routes, edit => withoutLocalPaths(text, localPaths, edit)) : { text, spans: routes }
-  const credentialled = localRedacted.spans.length ? trackRoutes(localRedacted.spans, edit => localRedacted.text.replace(CREDENTIALLED_URL, (match: string, scheme: string, at: number) => {
-    const replacement = `${scheme}…@`
-    edit(at, at + match.length, replacement.length)
-    return replacement
-  })) : { text: localRedacted.text.replace(CREDENTIALLED_URL, '$1…@'), spans: localRedacted.spans }
+  const credentialled = localRedacted.spans.length ? trackRoutes(localRedacted.spans, edit => withoutUrlCredentials(localRedacted.text, edit))
+    : { text: withoutUrlCredentials(localRedacted.text), spans: localRedacted.spans }
   const cleaned = credentialled.spans.length
     ? trackRoutes(credentialled.spans, edit => withoutSecretValues(credentialled.text, edit))
     : { text: withoutSecretValues(credentialled.text), spans: credentialled.spans }
@@ -168,9 +398,9 @@ const redact = (text: string, cwd?: string, projection?: RouteProjection): strin
   const kept = projection ? cleaned.spans.filter(projection.keep) : []
   let spanIndex = 0
   let at = 0, result = ''
-  for (const match of safe.matchAll(TEXT_TOKEN)) {
+  for (const match of textTokens(safe)) {
     result += withoutIdentities(safe.slice(at, match.index))
-    const token = match[0]
+    const token = match.token
     const end = match.index + token.length
     while (kept[spanIndex] && kept[spanIndex]!.to <= match.index) spanIndex++
     const span = kept[spanIndex]
@@ -498,7 +728,7 @@ const COMMAND_LIMIT = 600
  */
 export const commandForApproval = (command: string, cwd: string | null | undefined, home: string | null | undefined, hasSecret: (text: string) => boolean): CommandView => {
   const script = unwrapPhoneCommand(command)
-  if (script === null || hasSecret(command) || hasSecret(script) || withoutSecretValues(script) !== script || script.replace(CREDENTIALLED_URL, '$1…@') !== script) return { text: '', whole: false }
+  if (script === null || hasSecret(command) || hasSecret(script) || withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
   const swap = (folder: string | null | undefined, to: string): void => {
     if (!folder || folder === '/' || folder.length < 2) return

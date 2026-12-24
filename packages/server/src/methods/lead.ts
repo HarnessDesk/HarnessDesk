@@ -30,7 +30,10 @@ export const leadMethods = {
   'lead/settings/update': (ctx, params) => ctx.leadSettingsUpdate(params),
   'lead/stop': (ctx, params) => ctx.leadStop(params),
   'lead/resume': (ctx, params) => ctx.leadResume(params),
-  'lead/steer': (ctx, params) => ctx.leadSteer(params),
+  // A phone's words for the worker carry its key and the caller the link filled in: sent once per key (`PhoneWork.leadSteer`).
+  'lead/steer': (ctx, params) => params.phone !== undefined || params.key !== undefined
+    ? ctx.phoneWork.leadSteer(params, words => ctx.leadSteer(words), () => ctx.leadThreadRead())
+    : ctx.leadSteer({ text: params.text }),
   'lead/repeat/control': (ctx, params) => ctx.leadRepeatControl(params),
   'lead/budget/raise': (ctx, params) => ctx.leadBudgetRaise(params),
   'lead/spendLimit/set': (ctx, params) => ctx.leadSpendLimitSet(params),

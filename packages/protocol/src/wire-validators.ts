@@ -1570,7 +1570,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
-  'workspace/team/stop': phoneShape({ id: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
@@ -1580,11 +1580,20 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard'), reply: optional(phoneText(120)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    // Now is about one waiting reply, named.
+    if (params.action === 'now' && params.reply === undefined) throw new ValidationError(`${path}.reply`, 'now names the reply to send')
     return params
   },
+  'workspace/session/steer': phoneShape({ id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/unread': phoneShape({ id: phoneText(300) }),
+  'workspace/session/tasks': phoneShape({ id: phoneText(300) }),
+  'workspace/session/task/stop': phoneShape({ id: phoneText(300), task: phoneText(300), token: phoneText(64) }),
+  'workspace/team/findings': phoneShape({ id: phoneText(128) }),
+  'workspace/team/check/preview': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/check/retry': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/changes': phoneShape({ id: phoneText(300) }),
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
@@ -1641,7 +1650,16 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/settings/update': parseLeadSettingsUpdate,
   'lead/stop': parseLeadResume,
   'lead/resume': parseLeadResume,
-  'lead/steer': parseLeadSteerInput,
+  'lead/steer': (value, path = '') => {
+    // The window sends its words. A phone's call also carries its key, and the caller the link filled in.
+    const { key, device, phone, ...words } = isObject(value, path) as Record<string, unknown>
+    return {
+      ...parseLeadSteerInput(words, path),
+      ...(key === undefined ? {} : { key: phoneStartKey(key, `${path}.key`) }),
+      ...(device === undefined ? {} : { device: parseLeadDeviceRef(device, `${path}.device`) }),
+      ...(phone === undefined ? {} : { phone: phoneText(256)(phone, `${path}.phone`) }),
+    }
+  },
   'lead/wakes/read': parseLeadEmpty,
   'lead/repeat/control': parseLeadRepeatControl,
   'lead/budget/raise': parseLeadBudgetRaise,
