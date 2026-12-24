@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 
 /**
@@ -67,6 +67,15 @@ export function verifyAppArchive(archive) {
   }
 }
 
+/** Whether someone other than the owner is refused what the owner may read or run. */
+const closedToOthers = (mode) => (mode & 0o044) !== 0o044 || ((mode & 0o100) !== 0 && (mode & 0o011) !== 0o011)
+
+const refuseClosed = (closed) => {
+  if (closed.length === 0) return
+  const shown = closed.length > 6 ? [...closed.slice(0, 6), `${closed.length - 6} more`] : closed
+  throw new Error(`only its owner can read or run ${closed.length} of the app's files and folders: ${shown.join(', ')}. After an update the app belongs to root, and nobody else could load them.`)
+}
+
 /**
  * Everyone can read the app, and run what its owner can.
  *
@@ -75,18 +84,35 @@ export function verifyAppArchive(archive) {
  * `packages/desktop/script/after-pack.mjs` opens them before signing.
  */
 export function verifyAppReadable(app) {
+  const top = realpathSync(app)
   const closed = []
   const walk = (path) => {
     const stat = lstatSync(path)
     if (stat.isSymbolicLink()) return
-    if ((stat.mode & 0o004) === 0 || ((stat.mode & 0o100) !== 0 && (stat.mode & 0o001) === 0)) closed.push(relative(app, path) || '.')
+    if (closedToOthers(stat.mode)) closed.push(relative(top, path) || '.')
     if (stat.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name))
   }
-  walk(app)
-  if (closed.length > 0) {
-    const shown = closed.length > 6 ? [...closed.slice(0, 6), `${closed.length - 6} more`] : closed
-    throw new Error(`only its owner can read or run ${closed.length} of the app's files and folders: ${shown.join(', ')}. After an update the app belongs to root, and nobody else could load them.`)
+  walk(top)
+  refuseClosed(closed)
+}
+
+const listZip = (zip) => execFileSync('zipinfo', ['-s', zip], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+const ZIP_ENTRY = /^([-dl])([-rwxsStT]{9})\s+\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+ (.+)$/
+
+/** The same promise for the ZIP, which is what an update installs: read from the permissions it records. */
+export function verifyZipReadable(zip, { list = listZip } = {}) {
+  const closed = []
+  let entries = 0
+  for (const line of list(zip).split('\n')) {
+    const [, kind, text, name] = ZIP_ENTRY.exec(line) ?? []
+    if (!kind) continue
+    entries += 1
+    if (kind === 'l') continue
+    const mode = [...text].reduce((bits, letter) => bits * 2 + (/[-ST]/.test(letter) ? 0 : 1), 0)
+    if (closedToOthers(mode)) closed.push(name)
   }
+  if (entries === 0) throw new Error('its files could not be listed.')
+  refuseClosed(closed)
 }
 
 /** The release check: the interface is there, nothing extra is, everyone can read it, and the bundle is the version being published. */

@@ -295,7 +295,8 @@ electron-builder packed the folder rather than the app, which is how the first
 0.8.0-beta.1 build grew by 250 MB. Compare the download sizes with the last
 release's too. Every file in the app must be readable by everyone, because an
 update leaves the app to root; `packages/desktop/script/after-pack.mjs` sees to
-that before signing, and the packaged smoke checks it as well.
+that before signing, and the packaged smoke checks it as well. The ZIPs are
+checked the same way, because the ZIP is what an update installs.
 
 `verify-artifacts` proves the artifacts are signed and notarized, not that the
 app runs: 0.7.1 passed every one of those checks. `smoke-artifacts` is the

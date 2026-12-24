@@ -60,7 +60,7 @@ import { fileURLToPath } from 'node:url'
 import { withIosReleaseMount } from './ios-release-mount.mjs'
 import { nextVersion } from './next-version.mjs'
 import { smokeArtifacts, smokeVerdict } from './smoke-artifacts.mjs'
-import { verifyAppContents } from './verify-app-contents.mjs'
+import { verifyAppContents, verifyZipReadable } from './verify-app-contents.mjs'
 import { verifyIosArtifact } from './verify-ios-artifact.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -198,6 +198,13 @@ const verifyArtifacts = dirArg => {
 
   const shasum = runCaptured('shasum', ['-a', '256', '-c', 'SHA256SUMS.txt'], { cwd: dir })
   if (shasum.status !== 0) fail(`\nSHA256SUMS.txt does not match what is on disk in ${dir} — stop here.`)
+
+  // An update installs the ZIP, not the DMG.
+  for (const zip of readdirSync(dir).filter(f => f.endsWith('.zip')).sort()) {
+    try { verifyZipReadable(join(dir, zip)) }
+    catch (error) { fail(`\n${zip}: ${error instanceof Error ? error.message : String(error)} Do not publish it.`) }
+    console.log(`${zip}: everyone can read what it installs`)
+  }
 
   for (const dmg of dmgs) {
     console.log(`\n=== ${dmg}`)

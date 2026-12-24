@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { APP_INTERFACE, verifyAgentSdk, verifyAppArchive, verifyAppContents, verifyAppInterface, verifyAppReadable, verifyAppVersion } from './verify-app-contents.mjs'
+import { APP_INTERFACE, verifyAgentSdk, verifyAppArchive, verifyAppContents, verifyAppInterface, verifyAppReadable, verifyAppVersion, verifyZipReadable } from './verify-app-contents.mjs'
 
 /** An archive's head, which is all the check reads: its file tree, in asar's own framing. */
 const writeArchive = (path, files) => {
@@ -87,12 +87,26 @@ test('a file or folder that only its owner can read fails, naming it', { skip: p
   chmodSync(join(module, 'package.json'), 0o600)
   assert.throws(() => verifyAppReadable(app), /run 1 of the app's files.*node_modules\/one\/package\.json/)
   assert.throws(() => verifyAppContents(app, '1.2.3', { readVersion: () => '1.2.3' }), /only its owner can read or run/)
+  symlinkSync(app, join(app, '../Linked.app'))
+  assert.throws(() => verifyAppReadable(join(app, '../Linked.app')), /node_modules\/one\/package\.json/)
+  chmodSync(join(module, 'package.json'), 0o604)
+  assert.throws(() => verifyAppReadable(app), /node_modules\/one\/package\.json/)
   chmodSync(join(module, 'package.json'), 0o644)
   chmodSync(join(module, 'run'), 0o744)
   assert.throws(() => verifyAppReadable(app), /node_modules\/one\/run/)
   chmodSync(join(module, 'run'), 0o755)
   chmodSync(module, 0o700)
   assert.throws(() => verifyAppReadable(app), /node_modules\/one\b/)
+})
+
+test('an update ZIP that records a closed file is refused, and so is one that lists nothing', () => {
+  const zip = (...modes) => ({ list: () => ['Archive:  app.zip', 'Zip file size: 9 bytes, number of entries: 1',
+    ...modes.map((mode, index) => `${mode}  2.1 unx      982 bX defN 26-Dec-13 23:03 HarnessDesk.app/My Helper (GPU).app/${index}`), '1 file, 982 bytes'].join('\n') })
+  verifyZipReadable('app.zip', zip('drwxr-xr-x', '-rw-r--r--', '-rwxr-xr-x', '-rwsr-xr-x', 'lrwx------'))
+  for (const mode of ['-rw-------', '-rw----r--', '-rwxr--r--', '-rwSr-----', 'drwx------']) {
+    assert.throws(() => verifyZipReadable('app.zip', zip('-rw-r--r--', mode)), /run 1 of the app's files.*My Helper \(GPU\)\.app\/1\b/, mode)
+  }
+  assert.throws(() => verifyZipReadable('app.zip', zip()), /could not be listed/)
 })
 
 /** An app whose "binaries" are files that hold the architecture lipo would list. */
