@@ -2538,12 +2538,17 @@ came through the account, and when it was last used.
 **Change** opens the ticks it was asked with, where Read can be taken away too, and that
 takes the rest with it. **Remove** disconnects it now; one on this computer asks
 again next time, one from the account needs a new pairing code, and work it
-started goes on. **Connect an assistant** is for one used on the web or in an app
-of its own. **Connect** makes a one-time code, which the dialog shows on one line
+started goes on.
+
+**Connect an assistant** is for one used on the web or in an app of its own. The
+row is there only while this computer is signed in to an account service that
+says it makes such codes; otherwise nothing on the page names it, greyed or not.
+**Connect** makes a one-time code, which the dialog shows on one line
 with **Copy code**, how long it is good for, and what to do with it. The dialog
 gives way to the page above when the code is used, and offers **New code** when
-it expires or is replaced. While this computer can't be reached through the
-account, the row says what is missing and its button opens Settings › Mobile.
+it expires or is replaced. While Mobile or Reachable from your phone is
+off, the row says so and its button opens Settings › Mobile.
+
 Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
 20 unless changed) is one number for all assistants together, counted from local
 midnight, and its row says how many are used; a start that fails is not counted.

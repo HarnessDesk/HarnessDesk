@@ -1,4 +1,4 @@
-import type { AssistantMay, AssistantPermission, AssistantsState } from '@harnessdesk/protocol'
+import type { AssistantMay, AssistantPermission, AssistantsState, HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 
 /** Placeholder-named, as any program may call itself: a name is only what it says. */
 export const ASSISTANT_NAME = 'example-client'
@@ -27,6 +27,12 @@ export const assistantAccountAskFixture = (now: number): AssistantsState => ({
   everyone: false, page: null, assistants: [],
   asking: [{ id: 'ask-2', name: 'Example Assistant', where: 'account', needs: ['look'], may: null, askedAt: now }],
 })
+
+/** Signed in to an account service that makes codes for assistants: only then is there a row to connect one. */
+export const accountWithAssistants: HarnessDeskAccountStatus = {
+  status: 'signedIn', account: { id: 'account-jane', nickname: null, name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null },
+  desk: { name: 'Studio', reachable: true }, phones: [], assistants: true,
+}
 
 /** An allowed assistant that asked for a folder nobody has added yet. */
 export const assistantProjectFixture = (now: number): AssistantsState => ({

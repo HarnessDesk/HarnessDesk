@@ -16,7 +16,7 @@ import { comparisonVerdictStore } from './comparison-verdict-fixture'
 import { signInSeed } from './signin-fixture'
 import { App } from '../app/App'
 import { FRAME_WALL_DESTINATIONS, type FrameWallDestination } from './frame-wall-kinds'
-import { assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from './assistants-fixture'
+import { accountWithAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from './assistants-fixture'
 import { frameDestinationStore, setFrameConnection } from './frame-destination-store'
 import { framePageIds, framePageRoute } from './frame-page-route'
 import { shortcutFor } from '../lib/shortcuts'
@@ -330,7 +330,8 @@ export const FrameWall = () => {
     }
     const assistantScene = query.get('frame-assistants')
     if (assistantScene) next.assistants.changed({ method: 'assistants/changed', params: assistantScene === 'list' || assistantScene === 'connect' ? assistantsFixture(Date.now()) : assistantScene === 'account' ? assistantAccountAskFixture(Date.now()) : assistantScene === 'project' ? assistantProjectFixture(Date.now()) : assistantAskFixture(Date.now(), assistantScene === 'more') })
-    // A code for one elsewhere needs the account's connection, which this desk then has.
+    // A code for one elsewhere needs an account that makes one, and its connection, which this desk then has.
+    if (assistantScene === 'connect') Object.assign(next.getSnapshot(), { harnessDeskAccount: accountWithAssistants })
     if (assistantScene === 'connect') next.phone.changed({ method: 'phone/changed', params: { ...next.phone.state, enabled: true, relay: 'connected' } })
     if (destination === 'library') installSkillPageFixture(next, query.get('frame-skill-state'))
     if (destination === 'library' && (query.get('frame-kind') === 'changes' || query.has('frame-write-toast'))) installLibraryChangesFixture(next, query.get('frame-changes-empty') === '1')

@@ -7,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { fullWhen, shortWhen } from '../lib/when'
 import { useDestinationActive } from '../panels/destination-page'
 import { useStore } from '../state/context'
-import { ConnectAssistantRow } from './ConnectAssistant'
+import { ConnectAssistantRow, useAssistantsElsewhere } from './ConnectAssistant'
 
 const DAILY_LABEL = 'Starts a day'
 /** The daily numbers offered. The desk accepts any from 1 to 50; a number set elsewhere is shown too. */
@@ -173,9 +173,11 @@ export const AssistantsSection = () => {
   const state = useSyncExternalStore(store.assistants.subscribe, () => store.assistants.state)
   const [changing, setChanging] = useState<string | null>(null), [removing, setRemoving] = useState<Assistant | null>(null)
   const { busy, error, run } = useAction()
+  // One the person connected before stays theirs to change, also when the account offers no new ones.
+  const elsewhere = useAssistantsElsewhere() || state.assistants.some(one => one.where === 'account')
   const now = Date.now()
   const open = state.assistants.find(one => one.id === changing)
-  return <Section title="Assistants" description="They use HarnessDesk for you, from this computer or through your account. Each asks you the first time.">
+  return <Section title="Assistants" description={`They use HarnessDesk for you, from this computer${elsewhere ? ' or through your account' : ''}. Each asks you the first time.`}>
     {state.everyone && <Banner>Every assistant on this computer is allowed: HARNESSDESK_ASSISTANTS is set in the desk’s environment.</Banner>}
     {error && <Banner role="alert" tone="warning">{error}</Banner>}
     <Rows>

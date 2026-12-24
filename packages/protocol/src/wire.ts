@@ -993,6 +993,8 @@ export interface HarnessDeskAccountStatus {
   /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
+  /** On `signedIn` only: the account service this desk talks to makes pairing codes for assistants. Absent, it did not say so, and nothing here offers one. */
+  readonly assistants?: true
   readonly error?: string
   /**
    * On `signedOut` only: this desk still holds a sign-in it cannot use right now, in storage it could not open or with

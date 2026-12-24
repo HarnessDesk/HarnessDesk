@@ -9,14 +9,20 @@ import { expiresIn, SYSTEM_CLOCK, type PairingClock } from './PhoneSettings'
 const CONNECT = 'Connect an assistant'
 export const CONNECT_DESC = 'For one you use on the web or in an app of its own. It connects through your HarnessDesk account.'
 /** An assistant elsewhere has no way in but the account's relay, which Settings › Mobile turns on. Each says what is missing. */
-export const CONNECT_NEEDS_MOBILE = 'To connect one through your account, turn on Mobile, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
-export const CONNECT_NEEDS_ACCOUNT = 'To connect one through your account, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
+export const CONNECT_NEEDS_MOBILE = 'To connect one through your account, turn on Mobile and Reachable from your phone.'
+export const CONNECT_NEEDS_REACHABLE = 'To connect one through your account, turn on Reachable from your phone.'
 export const CONNECT_STOPPED = 'An assistant reaches this computer through your HarnessDesk account, and that connection is stopped on this computer.'
 
 /** Why no code can be made now, or null when one can: the three states the desk itself makes one in. */
 const notReady = ({ enabled, relay }: PhoneLinkState): string | null =>
   relay === 'connecting' || relay === 'connected' || relay === 'unreachable' ? null
-    : !enabled ? CONNECT_NEEDS_MOBILE : relay === 'off' ? CONNECT_NEEDS_ACCOUNT : CONNECT_STOPPED
+    : !enabled ? CONNECT_NEEDS_MOBILE : relay === 'off' ? CONNECT_NEEDS_REACHABLE : CONNECT_STOPPED
+
+/** Whether the account service makes a code for an assistant, which it says itself. Until it does, nothing here names one. */
+export const useAssistantsElsewhere = (): boolean => {
+  const store = useStore()
+  return useSyncExternalStore(store.subscribe, () => store.getSnapshot().harnessDeskAccount?.assistants === true)
+}
 
 /**
  * Settings › Permissions › Assistants › Connect an assistant. The code says what may use it: a phone or a browser that
@@ -30,10 +36,11 @@ export const ConnectAssistantRow = ({ busy, error, run, clock = SYSTEM_CLOCK }: 
   readonly run: (action: () => Promise<unknown>) => Promise<boolean>
   readonly clock?: PairingClock
 }) => {
-  const store = useStore()
+  const store = useStore(), offered = useAssistantsElsewhere()
   const link = useSyncExternalStore(store.phone.subscribe, () => store.phone.state)
   const [pairing, setPairing] = useState<PhonePairing | null>(null)
   const missing = notReady(link)
+  if (!offered) return null
   const make = () => void run(async () => setPairing(await store.phone.pairing('assistant')))
   const open = pairing !== null && missing === null && !link.usedCodes.includes(pairing.id)
   return <>

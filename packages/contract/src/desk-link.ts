@@ -52,6 +52,8 @@ export const DeskAccountResponse = z.object({
   account: AccountProfile,
   desk: z.object({ deskId: DeskId, name: Name }),
   phones: z.array(LinkedPhone),
+  /** This service makes pairing codes for assistants. Absent from one that does not, or that is older than the question. */
+  assistants: z.boolean().optional(),
 })
 export const RenameDeskRequest = z.object({ name: Name })
 export const RenameDeskResponse = z.object({ deskId: DeskId, name: Name })

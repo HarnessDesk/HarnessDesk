@@ -274,7 +274,7 @@ export class HarnessDeskAccount {
         // A desk signed in before its record was kept outside the keystore keeps it now, while its key still opens.
         if (this.#identity) await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub))
         const cached = this.#secrets.cached
-        if (cached) this.#emit({ status: 'signedIn', account: this.#withPicture(cached.account), desk: this.#desk(), phones: cached.phones })
+        if (cached) this.#emit(this.#signedIn(cached))
         if (!remote) return
         const generation = this.#generation
         try { await this.#refresh(generation) }
@@ -547,6 +547,10 @@ export class HarnessDeskAccount {
       ...(response.relayToken ? { relayToken: response.relayToken } : {}) }
     return session
   }
+  /** The status this desk shows for what the account answered, now or when it was last read. */
+  #signedIn({ account, phones, assistants }: NonNullable<Secrets['cached']>): HarnessDeskAccountStatus {
+    return { status: 'signedIn', account: this.#withPicture(account), desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
+  }
   async #refresh(generation: number) {
     try {
       const session = await this.#session(generation)
@@ -569,7 +573,7 @@ export class HarnessDeskAccount {
       await this.#persist()
       if (!this.#current(generation)) return
       await this.#recordDeskId(response.desk.deskId)
-      this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
+      this.#emit(this.#signedIn(response))
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
       // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
       // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").

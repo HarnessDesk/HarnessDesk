@@ -3,14 +3,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ASSISTANT_NEVER, ASSISTANT_PLACES, type AssistantPage, type AssistantsState, type HostMethodName, type McpStartsView, type PhoneLinkState } from '@harnessdesk/protocol'
 
-import { answerAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
+import { accountWithAssistants, answerAssistants, assistantAccountAskFixture, assistantAskFixture, assistantProjectFixture, assistantsFixture } from '../preview/assistants-fixture'
 import { previewStore } from '../preview/harness'
 import { createAssistantsState } from '../state/assistants'
 import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { SettingsTestPage as Settings } from '../test-support/settings-page'
 import { AssistantAsk, AssistantProject, useAssistantPage } from './Assistants'
-import { CONNECT_DESC, CONNECT_NEEDS_ACCOUNT, CONNECT_NEEDS_MOBILE, CONNECT_STOPPED } from './ConnectAssistant'
+import { CONNECT_DESC, CONNECT_NEEDS_MOBILE, CONNECT_NEEDS_REACHABLE, CONNECT_STOPPED } from './ConnectAssistant'
 import { PhoneAsk } from './PhoneSettings'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -346,6 +346,47 @@ const code = () => dialog()!.querySelector<HTMLInputElement>('input[readonly]')?
 const link = (store: AppStore, over: Partial<PhoneLinkState>) =>
   store.phone.changed({ method: 'phone/changed', params: { ...store.phone.state, enabled: true, relay: 'connected', ...over } })
 
+/** What the account service answered: that it makes codes for assistants, or nothing about it. */
+const offered = (store: AppStore, says = true) => {
+  const { assistants, ...silent } = accountWithAssistants
+  ;(store as unknown as ReturnType<typeof previewStore>).patch({ harnessDeskAccount: says ? { ...silent, assistants: assistants! } : silent })
+}
+
+it('offers to connect one through the account only while the account service says it can', async () => {
+  const { store, assistants } = desk({ ...assistantsFixture(Date.now()), assistants: [] })
+  link(store, {})
+  const box = await settings(store)
+  const section = () => box.querySelector('[data-search-section="assistants"]') ?? box
+  const words = () => section().textContent!
+  // Signed out, then signed in to a service that says nothing of it: no row, no greyed one, and no word about it.
+  for (const says of [null, false] as const) {
+    if (says !== null) await act(async () => { offered(store, says) })
+    expect(row(box, 'Connect an assistant')).toBeUndefined()
+    expect(button(box, 'Connect')).toBeUndefined()
+    expect(words()).toContain('They use HarnessDesk for you, from this computer. Each asks you the first time.')
+    expect(words()).not.toMatch(/through your (HarnessDesk )?account|not available/)
+  }
+  await act(async () => { offered(store) })
+  expect(row(box, 'Connect an assistant').textContent).toContain(CONNECT_DESC)
+  expect(words()).toContain('from this computer or through your account')
+  // Gone again with what said it. One connected before is still listed, and still the person's to change and remove.
+  await act(async () => { offered(store, false); assistants.changed({ method: 'assistants/changed', params: assistantsFixture(Date.now()) }) })
+  expect(row(box, 'Connect an assistant')).toBeUndefined()
+  expect(words()).toContain('from this computer or through your account')
+  expect(button(box, 'Remove Example Assistant')).toBeDefined()
+})
+
+it('takes the code away when the account service no longer offers it', async () => {
+  const { store } = desk(assistantsFixture(Date.now()))
+  vi.spyOn(store.phone, 'pairing').mockResolvedValue({ id: 'code-1', kind: 'assistant', url: 'harnessdesk://pair?c=code-1', expiresAt: Date.now() + 600_000, addresses: [], away: true })
+  link(store, {}); offered(store)
+  const box = await settings(store)
+  await press(box, 'Connect')
+  expect(code()).toBe('harnessdesk://pair?c=code-1')
+  await act(async () => { offered(store, false) })
+  expect(dialog()).toBeNull()
+})
+
 it('asks about one that connects through the account in the words agreed for it, and offers it less', async () => {
   const { store, calls } = desk(assistantAccountAskFixture(NOW))
   await mount(<><AssistantAsk /><PhoneAsk /></>, store as never)
@@ -385,9 +426,10 @@ it('says what is missing before an assistant can connect through the account, an
   const { store } = desk(assistantsFixture(Date.now()))
   const open = vi.fn()
   Object.assign(store, { openDestination: open })
+  offered(store)
   const box = await settings(store)
   const connect = () => row(box, 'Connect an assistant')
-  for (const [over, why] of [[{ enabled: false, relay: 'off' }, CONNECT_NEEDS_MOBILE], [{ relay: 'off' }, CONNECT_NEEDS_ACCOUNT], [{ relay: 'replaced' }, CONNECT_STOPPED]] as const) {
+  for (const [over, why] of [[{ enabled: false, relay: 'off' }, CONNECT_NEEDS_MOBILE], [{ relay: 'off' }, CONNECT_NEEDS_REACHABLE], [{ relay: 'replaced' }, CONNECT_STOPPED]] as const) {
     await act(async () => { link(store, over) })
     expect(connect().textContent).toContain(why)
     expect(button(connect(), 'Connect')).toBeUndefined()
@@ -409,7 +451,7 @@ it('shows a code for an assistant until one uses it, and offers another once it 
     if (refuse) throw new Error('Connecting an assistant through your account is not available yet.')
     return { id: `code-${made.length}`, kind: 'assistant', url: `harnessdesk://pair?c=code-${made.length}`, expiresAt: Date.now() + 600_000, addresses: [], away: true }
   })
-  link(store, {})
+  link(store, {}); offered(store)
   const box = await settings(store)
   await press(box, 'Connect')
   expect(made).toEqual(['assistant'])
@@ -439,7 +481,7 @@ it('shows a code for an assistant until one uses it, and offers another once it 
 it('drops the code when its ten minutes are up', async () => {
   const { store } = desk(assistantsFixture(Date.now()))
   vi.spyOn(store.phone, 'pairing').mockResolvedValue({ id: 'code-1', kind: 'assistant', url: 'harnessdesk://pair?c=code-1', expiresAt: Date.now() + 600_000, addresses: [], away: true })
-  link(store, {})
+  link(store, {}); offered(store)
   const box = await settings(store)
   vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] })
   clean.push(() => { vi.useRealTimers() })

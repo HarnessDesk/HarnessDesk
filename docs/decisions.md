@@ -11078,4 +11078,10 @@ keeps one for it and can read what passes.
   would prove the same thing.
 - **Rejected:** a switch for all of them. Each is allowed, changed and removed by
   itself, and none is there until the person makes a code.
+- **The row waits for the account to say it can.** `GET /v1/desk/account` says
+  `assistants: true` where the service makes these codes, and Settings shows
+  **Connect an assistant** only then. A build that carries the row can ship before
+  the service does, and a desk signed in to a service that has it shows it with
+  no switch. Rejected: a greyed row, or one that says "not available yet". It
+  would tell everyone about something nobody can use.
 - **Not yet:** allowing an assistant from the phone, and stopping a Run from one.

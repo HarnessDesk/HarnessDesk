@@ -27,7 +27,7 @@ async function until(condition: () => Promise<boolean> | boolean) {
 }
 const account = { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null }
 const deviceId = 'A'.repeat(22)
-async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?: string; plain?: boolean; pictureUrl?: string; readPicture?: (url: string) => Promise<string | undefined>; relayToken?: string | null; watchPhones?: boolean } = {}) {
+async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?: string; plain?: boolean; pictureUrl?: string; readPicture?: (url: string) => Promise<string | undefined>; relayToken?: string | null; watchPhones?: boolean; assistants?: boolean } = {}) {
   await mkdir('scratch/desktop-sign-in', { recursive: true })
   const dir = await mkdtemp('scratch/desktop-sign-in/account-test-')
   directories.push(dir)
@@ -82,7 +82,7 @@ async function rig(options: { deskName?: string; approved?: boolean; verifyUrl?:
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fake-desk-session')
     if (refuse) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
     if (url.pathname === '/v1/account/profile') { nickname = body.nickname ?? null; return Response.json({ ...account, id: profileOwner, nickname }) }
-    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }] })
+    if (url.pathname === '/v1/desk/account') return Response.json({ account: { ...account, ...(nickname ? { id: 'account-jane', nickname } : {}), pictureUrl: options.pictureUrl ?? null }, desk: { deskId: recordId(), name }, phones: revoked ? [] : [{ deviceId, name: 'Phone', lastSeenAt: null }], ...(options.assistants === undefined ? {} : { assistants: options.assistants }) })
     if (url.pathname === '/v1/invites') {
       // The account takes an invite with nothing in it, as a phone's has always been asked, or one that says it is a
       // browser's and no more. Anything else it refuses, as the service does a body it does not know.
@@ -216,6 +216,30 @@ test('turning Mobile on reads the account once, within a second, and sets nothin
     r.service.watchPhones(false); r.service.watchPhones(true)
     await r.advance(1000); assert.equal(reads(), 3, 'each time Mobile is turned on, one read')
     assert.equal(r.scheduled.length, 0)
+  } finally { r.service.close() }
+})
+test('says that the account service makes codes for assistants only while the service itself says so', async () => {
+  const options: { assistants?: boolean } = {}
+  const r = await rig(options)
+  const again = () => new HarnessDeskAccount({ state: r.state, cipher: r.cipher, cloudUrl: 'https://cloud.example.com', now: () => 1_000_000, fetch: r.request, changed: () => {} })
+  try {
+    await r.service.signIn(); r.approve(); await r.advance(3000)
+    const signedIn = await r.service.status()
+    assert.deepEqual([signedIn.status, 'assistants' in signedIn], ['signedIn', false], 'a service that does not say it is not one that does')
+    options.assistants = false
+    assert.equal('assistants' in await r.service.refreshPhones(), false)
+    options.assistants = true
+    assert.equal((await r.service.refreshPhones()).assistants, true)
+    // Started again while the account cannot be reached: what it last said stands, as the account's name does.
+    r.fault('/desk/account', 'offline')
+    const offline = again(), kept = await offline.status()
+    assert.deepEqual([kept.status, kept.assistants], ['signedIn', true]); offline.close()
+    r.clearFault('/desk/account')
+    delete options.assistants
+    assert.equal('assistants' in await r.service.refreshPhones(), false, 'and it is gone at the first read that leaves it out')
+    options.assistants = true
+    await r.service.refreshPhones()
+    assert.equal('assistants' in await r.service.signOut(), false)
   } finally { r.service.close() }
 })
 test('an idle signed-in desk with Mobile on asks the account nothing for an hour after its first read', async () => {

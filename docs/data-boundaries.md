@@ -1247,7 +1247,10 @@ ids, times, counts and yes or no. The whole list is in
 and that list differ. An assistant hears no event and gets no notification.
 
 With **Start work** it can start a saved Flow in a project open here, and the
-goal it sends for that passes the same way. Its code names no computer.
+goal it sends for that passes the same way. Its code names no computer, and
+Settings offers one only while the account service says, in its answer to
+`GET /v1/desk/account`, that it makes them. Until it does, nothing connects this
+way.
 
 **Retention:** the service keeps that the connection exists: which assistant, the
 ids of its device and of this computer, its device key sealed with the

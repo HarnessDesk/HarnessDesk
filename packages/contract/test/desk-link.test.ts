@@ -17,6 +17,8 @@ test('desk account schemas validate identity and phone data without inventing mi
   const response = { account: { name: 'Jane Doe', email: 'jane@example.com', pictureUrl: null }, desk: { deskId, name: 'Studio Mac' }, phones: [{ deviceId: deskId, name: 'Phone', lastSeenAt: null }] }
   assert.equal(schemas['DeskAccountResponse']!.safeParse(response).success, true)
   assert.equal(schemas['DeskAccountResponse']!.safeParse({ ...response, account: { name: null, email: null, pictureUrl: 'javascript:alert(1)' } }).success, false)
+  // Whether the service makes codes for assistants: an older one does not say, and a later one may say no.
+  for (const said of [{}, { assistants: true }, { assistants: false }]) assert.deepEqual(contract.DeskAccountResponse.parse({ ...response, ...said }), { ...response, ...said })
   assert.equal(schemas['RenameDeskRequest']!.safeParse({ name: ' ' }).success, false)
   assert.equal(schemas['RevokeDeskRequest']!.safeParse({ deskId: 'bad' }).success, false)
 })

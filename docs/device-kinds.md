@@ -17,7 +17,8 @@ get it refused, and nothing else.**
 
 - There is one button per kind: in Settings › Mobile **Show code** for a phone
   and **Show link** for a browser, and in Settings › Permissions **Connect an
-  assistant**. The desk keeps the kind beside the code's one-time secret
+  assistant**, which is there only while the account service says it makes a
+  code for one. The desk keeps the kind beside the code's one-time secret
   (`DeviceRegistry.issueOffer`).
 - A device that pairs with a secret becomes the kind kept with it. A device
   that claims nothing gets the code's kind.
