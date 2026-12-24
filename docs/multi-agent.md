@@ -359,7 +359,7 @@ itself (`lib/stranded.ts`).
 
 Nothing is dragged, and no column takes a title: there is no column to put a
 card in, only the one its facts put it in, and work goes on through *New job*.
-An empty column says *Nothing here*. In List, *Put back in play* is visible on
+An empty column is its name and a zero. In List, *Put back in play* is visible on
 finished, set-aside and hand-stopped jobs; dependency-blocked jobs keep it in
 ⋮. A person step shows *Answer…* or *Pick an attempt…*, opening its question
 before recording anything. A finished outcome sits beside its state when there

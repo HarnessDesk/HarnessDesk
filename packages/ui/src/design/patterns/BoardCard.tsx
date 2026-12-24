@@ -24,7 +24,7 @@ export interface BoardCardMark {
 export const BoardCard = ({label,title,titleAside,titleProps,detail,detailProps,detailLines,marks,finding,attention=false,onOpen,middle,footer,...props}: {
  readonly label:string; readonly title:ReactNode; readonly titleAside?:ReactNode; readonly titleProps?:ContentProps
  readonly detail?:ReactNode; readonly detailProps?:ContentProps; readonly attention?:boolean; readonly onOpen:()=>void
- readonly detailLines?:2; readonly marks?:{ readonly label:string; readonly items:readonly BoardCardMark[] }
+ readonly detailLines?:1|2; readonly marks?:{ readonly label:string; readonly items:readonly BoardCardMark[] }
  readonly finding?:{ readonly text:ReactNode; readonly tone:'warn'|'quiet'; readonly id?:string }
  readonly middle?:ReactNode; readonly footer?:ReactNode; readonly 'aria-describedby'?:string
  readonly onContextMenu?: ComponentPropsWithoutRef<'button'>['onContextMenu']

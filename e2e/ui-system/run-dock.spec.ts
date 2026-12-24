@@ -2,7 +2,6 @@ import { closeRunInspector, selectRunView } from './run-frame-actions'
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
 import { COLLECT, textReasons } from '../../script/shots/audit.mjs'
-import { minimapOverlaps, zoomOf } from './canvas-minimap'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { closeTeamDetails, selectTeamDestination, selectTeamPage, teamDetails, teamSeats } from './team-frame-actions'
 
@@ -13,8 +12,8 @@ for (const theme of ['light', 'dark'] as const) {
     const frame = page.locator('#run-dock-frame')
     await selectTeamPage(frame, 'run')
     await selectRunView(frame, 'Flow')
-    const canvas = frame.locator('[data-slot="workbench-main"] [data-slot="flow-canvas"]')
-    await expect(canvas.locator('.react-flow__node')).toHaveCount(4)
+    const drawing = frame.locator('[data-slot="workbench-main"] [data-slot="flow-drawing"]')
+    await expect(drawing.locator('[data-flow-node]')).toHaveCount(4)
     const capture = async () => {
       if (!process.env.FLOW_DOCK_FRAMES_DIR) return
       expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
@@ -23,10 +22,9 @@ for (const theme of ['light', 'dark'] as const) {
     if (process.env.FLOW_DOCK_FRAME_PHASE === 'before') await capture()
     for (const width of [1440, 1280]) {
       await page.setViewportSize({ width, height: 900 })
-      await expect.poll(() => canvas.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(200)
-      await expect.poll(() => canvas.evaluate(el => {
+      await expect.poll(() => drawing.evaluate(el => {
         const clip = el.getBoundingClientRect()
-        return [...el.querySelectorAll('.react-flow__node')].every(node => {
+        return [...el.querySelectorAll('[data-slot="flow-step-surface"]')].every(node => {
           const box = node.getBoundingClientRect()
           return box.top >= clip.top && box.bottom <= clip.bottom + 0.5 && box.left >= clip.left && box.right <= clip.right + 0.5
         })
@@ -45,31 +43,29 @@ for (const theme of ['light', 'dark'] as const) {
       await selectTeamDestination(frame, 'run')
       await selectRunView(frame, 'Flow')
       const main = frame.locator('[data-slot="workbench-main"]')
-      const canvas = main.locator('[data-slot="flow-canvas"]')
+      const drawing = main.locator('[data-slot="flow-drawing"]')
       const list = main.locator('[data-slot="flow-list"]')
-      await expect(canvas.locator('.react-flow__node')).toHaveCount(4)
-      await expect.poll(() => zoomOf(canvas)).toBeLessThan(0.6)
+      await expect(drawing.locator('[data-flow-node]')).toHaveCount(4)
       if (process.env.FLOW_DOCK_FRAMES_DIR) {
         await page.evaluate(async () => { await document.fonts.ready })
         expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
         await frame.screenshot({ path: path.join(process.env.FLOW_DOCK_FRAMES_DIR, `round5-run-dock-${width}-${theme}-${process.env.FLOW_DOCK_FRAME_PHASE ?? 'after'}.png`) })
       }
-      await expect.soft(list, `accessible Flow descriptions at ${width}px`).toHaveAttribute('data-placement', 'dock')
+      await expect.soft(list, `accessible Flow descriptions at ${width}px`).toHaveAttribute('data-placement', 'summary')
       await selectRunView(frame, 'Timeline')
       const record = main.locator('[data-slot="run-steps"]')
       await expect(record.locator('[data-step-row][data-row]')).toHaveCount(4)
       expect.soft((await record.locator('[data-step-row]').first().boundingBox())!.width, `record row at ${width}px`).toBeGreaterThan(200)
-      const drawn = (await canvas.boundingBox())!.height
-      expect.soft(drawn, `canvas at ${width}px`).toBeGreaterThan(300)
+      // Four cards do not fit one line here: they fold onto more, each at reading size.
+      expect.soft(await drawing.evaluate(el => new Set([...el.querySelectorAll<HTMLElement>('[data-flow-node]')].map(node => node.style.top)).size), `lines at ${width}px`).toBeGreaterThan(1)
       await expect(main.locator('[data-slot="run-flow"]'), `Flow remains beside full history at ${width}px`).toBeVisible()
-      expect.soft(await canvas.evaluate(el => {
+      expect.soft(await drawing.evaluate(el => {
         const clip = el.getBoundingClientRect()
-        return [...el.querySelectorAll('.react-flow__node')].every(node => {
+        return [...el.querySelectorAll('[data-slot="flow-step-surface"]')].every(node => {
           const box = node.getBoundingClientRect()
-          return box.top >= clip.top && box.bottom <= clip.bottom + 0.5 && box.left >= clip.left && box.right <= clip.right + 0.5
+          return box.width >= 150 && box.top >= clip.top && box.bottom <= clip.bottom + 0.5 && box.left >= clip.left && box.right <= clip.right + 0.5
         })
       }), `steps at ${width}px`).toBe(true)
-      expect.soft(await minimapOverlaps(canvas), `minimap at ${width}px`).toEqual([])
 
 
     })
@@ -90,11 +86,11 @@ for (const theme of ['light', 'dark'] as const) {
       await selectRunView(frame, 'Flow')
       await closeTeamDetails(frame)
       const main = frame.locator('[data-slot="workbench-main"]')
-      const canvas = main.locator('[data-slot="flow-canvas"]')
+      const drawing = main.locator('[data-slot="flow-drawing"]')
       const scroll = main.locator('[data-slot="run-scroll"]')
       const rules = main.locator('[data-slot="flow-list"] section[aria-label="Rules"]')
       await expect(rules).toHaveCount(1)
-      await expect(canvas.locator('.react-flow__node')).toHaveCount(4)
+      await expect(drawing.locator('[data-flow-node]')).toHaveCount(4)
       await selectRunView(frame, 'Timeline')
       const list = main.locator('[data-slot="run-steps"]')
       await expect(frame.locator('[data-slot="dock-panel"][data-edge="left"]'), `dock at ${width}px`).toHaveCount(0)

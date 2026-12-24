@@ -35,6 +35,8 @@ for (const theme of ['light','dark'] as const) {
     await expect(seats).toContainText('Stopped')
     await capture(page,`team-stopped-seats-${theme}`)
     const actions=seats.getByRole('button',{name:/^Actions for/}).first()
+    // A row at rest shows its state; its menu button comes with the pointer or the keyboard.
+    await seats.locator('[data-slot="list-row"]').first().hover()
     await actions.click()
     await expect(page.getByRole('menuitem',{name:/^Message(?:\s|$)/})).toHaveAttribute('aria-disabled','true')
   })

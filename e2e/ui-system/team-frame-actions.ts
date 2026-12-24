@@ -85,7 +85,11 @@ export const teamSeats = async (frame: Locator): Promise<Locator> => {
 
 export const seatActions = async (frame: Locator, name: string): Promise<Locator> => {
   const seats = await teamSeats(frame)
-  await seats.getByRole('button', { name: `Actions for ${name}`, exact: true }).click()
+  const actions = frame.page().getByRole('button', { name: `Actions for ${name}`, exact: true })
+  // A row at rest shows its state; its menu button comes with the pointer or the keyboard.
+  const row = seats.locator('[data-slot="list-row"]').filter({ has: actions })
+  await row.hover()
+  await row.getByRole('button', { name: `Actions for ${name}`, exact: true }).click()
   return frame.page().getByRole('menu').filter({ has: frame.page().getByRole('menuitem', { name: /^Open conversation(?:\s|$)/ }) })
 }
 

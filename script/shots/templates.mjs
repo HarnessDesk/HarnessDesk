@@ -213,8 +213,8 @@ try {
       }
       const chatView = async name => {
         await tab('Chat')
-        await page.locator('[data-slot="workbench-main"]:visible').getByRole('button', { name: /^(Chat|Split)$/ }).click()
-        await page.getByRole('menuitemradio', { name: name === 'Side by side' ? 'Split' : 'Chat', exact: true }).click()
+        await page.locator('[data-slot="workbench-main"]:visible').getByRole('button', { name: /^(Together|Split)$/ }).click()
+        await page.getByRole('menuitemradio', { name: name === 'Side by side' ? 'Split' : 'Together', exact: true }).click()
       }
       const completedSeats = async expected => {
         const toggle = page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Toggle rail', exact: true })
@@ -546,8 +546,6 @@ try {
       await runView('Timeline')
       await photograph('14-finished-run')
       await tab('Board')
-      const readyRail = page.getByRole('button', { name: /^Ready \d+ — Open column$/ })
-      if (await readyRail.isVisible()) await readyRail.click()
       await expect(boardColumn('Needs you').getByRole('heading', { level: 4 })).toHaveCount(0)
       await expect(boardColumn('In review').getByRole('heading', { level: 4 })).toHaveCount(0)
       await expect(boardColumn('Ready').getByRole('heading', { level: 4 })).toHaveCount(template === 'comparison' ? 6 : 3)

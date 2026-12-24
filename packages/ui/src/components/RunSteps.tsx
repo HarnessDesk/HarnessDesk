@@ -5,10 +5,14 @@ import { flowOverlay, stepForRow } from '../lib/flow-overlay'
 import { runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { groupRunSteps } from '../lib/run-step-groups'
 import { wordOf } from '../lib/agents'
+import { sanitizeText } from '../lib/sanitize'
 import { reviewRound, roundWords } from '../lib/team-run-facts'
 
 export interface RunStepsProps {
+  /** Only the latest steps, one line each. */
   recent?: number
+  /** What each working Seat is doing now, by Seat. */
+  doing?: ReadonlyMap<string, string | null>
   timeline?: boolean
   seatNames?: ReadonlyMap<string, { name: string }>
   input: RunTimelineInput
@@ -23,7 +27,7 @@ export interface RunStepsProps {
   renderRound?: (round: number) => ReactNode
 }
 
-export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, attemptsRead, onSelect, onSelectStep, renderRound, timeline = false, seatNames, recent }: RunStepsProps) => {
+export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, attemptsRead, onSelect, onSelectStep, renderRound, timeline = false, seatNames, recent, doing }: RunStepsProps) => {
   const { execution } = input
   const model = flowModel(execution.document.flow), rows = runTimeline(input).rows
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
@@ -96,13 +100,22 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     const [a, b] = [from, to].map(n => reviewRound(execution, null, n)?.now ?? n)
     return a === b ? `Round ${a}` : `Rounds ${a}–${b}`
   }
+  // What a recent step did, in the most particular words there are: the Seat's
+  // own line while it works, how many of several have answered, what it wrote
+  // when it finished, else the card it was given.
+  const did = (one: typeof normalized[number]): string | undefined => {
+    const live = one.run.state === 'working' ? one.round.seats.map(seat => doing?.get(seat)).find(Boolean) : null
+    if (live) return sanitizeText(live)
+    const round = rows.find(row => row.kind === 'round' && row.round === one.round.n)
+    if (round?.asked != null && round.asked > 1 && round.answered != null) return `${round.answered} of ${round.asked} complete`
+    const record = primary(one)
+    const line = record?.summary?.trim().split('\n')[0] || (record?.kind === 'check' ? null : input.cards.find(card => card.id === record?.card)?.title)
+    return line ? sanitizeText(line) : undefined
+  }
   const renderOne = (one: typeof normalized[number]) => renderRound ? renderRound(one.round.n) : <FlowStepRow timeline={timeline} activity={Boolean(recent)} seatNames={seatNames} rowId={primary(one)?.id} rowKind={primary(one)?.kind}
     step={model.steps.find(step => step.id === one.step)
       ?? { id: one.step, kind: 'agent', name: wordOf(one.step), line: '', count: 1, agents: [] }}
-    run={runOf(one)} faces={faces} faceTints={faceTints} now={now} subtitle={recent ? (() => {
-      const record = rows.find(row => row.kind === 'round' && row.round === one.round.n)
-      return `${roundWords(execution, one.round.n)}${record?.asked != null && record.asked > 1 && record.answered != null ? ` · ${record.answered} of ${record.asked} complete` : ''}`
-    })() : `${roundWords(execution, one.round.n)}${timeline && roundFacts(one.round.n) ? ` · ${roundFacts(one.round.n)}` : ''}`}
+    run={runOf(one)} faces={faces} faceTints={faceTints} now={now} round={roundWords(execution, one.round.n)} subtitle={recent ? did(one) : `${roundWords(execution, one.round.n)}${timeline && roundFacts(one.round.n) ? ` · ${roundFacts(one.round.n)}` : ''}`}
     selected={step === one.step} onSelect={() => onSelect(select(one))} />
   if (recent) return <ListRows>{normalized.slice(-recent).map(one => <Fragment key={one.round.n}>{renderOne(one)}</Fragment>)}</ListRows>
   const taken = groupRunSteps(recent ? normalized.slice(-recent) : normalized).map(group => {

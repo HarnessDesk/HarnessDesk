@@ -1727,7 +1727,7 @@ test('a single-area export is exempt only when its module, its name and its area
   assert.equal(isSingleAreaPrimitiveExempt(terminal, 'terminalAppearance', 'usage'), false)
   const flow = path.join(repoRoot, 'packages/ui/src/design/ui/flow-step.tsx')
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowStepSurface', 'room'), false)
-  assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowDoingLine', 'room'), false)
+  assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowControlCard', 'room'), false)
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowStepSurface', 'settings'), false)
   assert.equal(isSingleAreaPrimitiveExempt(flow, 'FlowFaces', 'room'), false)
   // These are shared through FlowCanvas now, so keeping an exemption would be stale.

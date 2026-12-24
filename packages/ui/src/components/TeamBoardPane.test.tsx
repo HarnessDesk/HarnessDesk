@@ -564,10 +564,9 @@ it('the claiming harness is pressable straight through to its conversation', asy
     one.textContent?.includes('API migration'),
   )
   if (!holder) throw new Error('no holder control')
-  const face = holder.querySelector('[data-slot="icon-tile"][data-shape="face"]')
-  expect(face, 'the holder must remain a declared identity for the Faces setting').not.toBeNull()
-  expect(face!.getAttribute('data-variant')).toBe('bare')
-  expect(face!.querySelector('svg')).not.toBeNull()
+  // The agent's own mark stands bare before its name, and the name is what says who it is.
+  expect(holder.querySelector('[data-slot="icon-tile"]')).toBeNull()
+  expect(holder.querySelector('svg')?.closest('[aria-hidden="true"]')).not.toBeNull()
   act(() => holder.click())
   expect(store.openSession).toHaveBeenCalledWith('c1', { runtime: 'codex' })
 })
@@ -658,13 +657,12 @@ it('draws the conversation’s title beside the holder without a tooltip of its 
   const holder = [...container.querySelectorAll('button')].find((one) => one.textContent?.includes('Gemini'))
   if (!holder) throw new Error('no holder control')
   // The control: the title is drawn, beside the name.
-  expect([...holder.querySelectorAll('span')].some((one) => one.textContent === 'API migration')).toBe(true)
+  expect([...holder.querySelectorAll('span')].some((one) => one.textContent === '· API migration')).toBe(true)
   const tooltips = [holder, ...holder.querySelectorAll('*')].filter((one) => one.hasAttribute('title'))
   expect(tooltips.map((one) => one.getAttribute('title'))).toEqual([])
-  // Who holds the card is its key fact: named in a row's name role, the
-  // title beside it in meta.
-  expect(holder.querySelector('[data-slot="text"][data-role="row"]')?.textContent).toBe('Gemini')
-  expect(holder.querySelector('[data-slot="text"][data-role="meta"]')?.textContent).toBe('API migration')
+  // Who holds the card is named first, and the conversation beside it is quieter.
+  expect(holder.querySelector('[data-slot="text"][data-role="navigation"]')?.textContent).toBe('Gemini')
+  expect(holder.querySelector('[data-slot="text"][data-role="muted"]')?.textContent).toBe('· API migration')
 })
 
 it('separates work waiting on its dependencies from work somebody stopped', async () => {
@@ -693,7 +691,9 @@ it('separates work waiting on its dependencies from work somebody stopped', asyn
   await render(store)
 
   expect(column('To do').textContent).toContain('Review the rounding change')
-  expect(column('To do').querySelector('h4')?.textContent).toBe('#1 Review the rounding change')
+  expect(column('To do').querySelector('h4')?.textContent).toBe('Review the rounding change')
+  // The number is there to be quoted, at the end of the title's line.
+  expect(card('Review the rounding change').textContent).toContain('Review the rounding change#1')
   expect(column('To do').textContent).toContain('Waiting for #2 Migrate the pricing table')
   expect(column('Needs you').textContent).toContain('Migrate the pricing table')
   expect(column('Needs you').textContent).not.toContain('Review the rounding change')
@@ -984,7 +984,8 @@ it.each(['competitor', 'writer'])('shows the recorded race lanes for %s cards an
   await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
   for (const [id, label] of [[4, 'Attempt A'], [2, 'Attempt B']] as const) {
     const card = container.querySelector(`[data-slot="board-card"][data-task-target="${id}"]`)
-    expect(card?.querySelector('h4')?.textContent).toBe(`#${id} ${label}`)
+    expect(card?.querySelector('h4')?.textContent).toBe(label)
+    expect(card?.textContent).toContain(`${label}#${id}`)
     expect(card?.querySelector('[data-slot="board-card-note"]')?.textContent).toBe(title)
   }
 
@@ -1089,13 +1090,13 @@ it('a card of a run stopped for its person needs you, and is working again once 
 
   await render(withRun('stalled'))
   expect(column('Needs you').textContent).toContain('Fix the retry')
-  expect(card('Fix the retry').textContent).toContain('run stopped')
+  expect(card('Fix the retry').textContent).toContain('Run stopped')
   expect(column('Working').textContent).toContain('Working0')
   expect(column('Needs you').textContent).toContain('Needs you1')
 
   await render(withRun('running'))
   expect(column('Working').textContent).toContain('Fix the retry')
-  expect(card('Fix the retry').textContent).not.toContain('run stopped')
+  expect(card('Fix the retry').textContent).not.toContain('Run stopped')
   expect(column('Working').textContent).toContain('Working1')
   expect(column('Needs you').textContent).toContain('Needs you0')
 })
@@ -1494,7 +1495,7 @@ it('a stale check is offered again and an approved command starts without anothe
   expect(question()).toBeNull()
 })
 
-it('the board is derived: no card or column takes a drop, and an empty rail can open without offering a title', async () => {
+it('the board is derived: no card or column takes a drop, and an empty lane is its name alone', async () => {
   const { store } = rig([intent({ state: 'open' })])
   await render(store)
   expect(container.querySelector('[data-slot="board"]')?.hasAttribute('data-derived')).toBe(true)
@@ -1504,10 +1505,9 @@ it('the board is derived: no card or column takes a drop, and an empty rail can 
   await act(async () => {})
   expect(store.teamIntent).not.toHaveBeenCalled()
   expect(container.querySelector('[data-slot="board-add"]')).toBeNull()
-  expect(column('Working').hasAttribute('data-collapsed')).toBe(true)
-  act(() => column('Working').querySelector<HTMLButtonElement>('button')!.click())
-  expect(column('Working').hasAttribute('data-collapsed')).toBe(false)
-  expect(column('Working').querySelector('[data-slot="board-empty"]')?.textContent).toBe('Nothing here')
+  expect(column('Working').textContent).toBe('Working0')
+  expect(column('Working').hasAttribute('data-bare')).toBe(true)
+  expect(column('Working').querySelector('button')).toBeNull()
 })
 
 it('finished work is Ready only on a fact, and says which fact when it needs you', async () => {
@@ -1536,8 +1536,8 @@ it('finished work is Ready only on a fact, and says which fact when it needs you
   )
   await render(store)
   expect(column('Ready').textContent).toContain('Checked and fresh')
-  expect(card('Nothing checked').textContent).toContain('nothing checked')
-  expect(card('Checked, then a commit landed').textContent).toContain('verify out of date')
+  expect(card('Nothing checked').querySelector('[data-slot="state-mark"][data-state="needs"]')?.textContent).toBe('Nothing checked')
+  expect(card('Checked, then a commit landed').textContent).toContain('Verify out of date')
   expect(column('In review').textContent).toContain('Being checked now')
   expect(card('CI was cancelled').textContent).toContain('CI cancelled')
   expect(card('Merged, from a backup').textContent).toContain('PR #12 unknown')
@@ -1560,7 +1560,7 @@ it('a message between agents is never evidence: the channel and a finish note sa
   )
   await render(store)
   expect(column('Needs you').textContent).toContain('Said to pass')
-  expect(card('Said to pass').textContent).toContain('nothing checked')
+  expect(card('Said to pass').textContent).toContain('Nothing checked')
   expect(column('Ready').textContent).not.toContain('Said to pass')
 })
 
@@ -1571,7 +1571,7 @@ it('work whose holder is waiting on an answer needs you, and says so', async () 
   Object.assign(snapshot, { approvals: [{ key: sessionKey('codex', 'c1'), approval: {} }] })
   await render(store)
   expect(column('Needs you').textContent).toContain('Migrate auth callers')
-  expect(card('Migrate auth callers').textContent).toContain('waiting on you')
+  expect(card('Migrate auth callers').textContent).toContain('Waiting on you')
 })
 
 it("a card an earlier run left open is not the person's step because a new run reuses its role's name", async () => {
@@ -1812,16 +1812,16 @@ it('an attempt question already open stops recording an answer when the Team wra
   expect(store.decideFlowReview).not.toHaveBeenCalled()
 })
 
-it('folds four empty states around three completed cards without hiding their work', async () => {
+it('names four empty states beside three completed cards without a box under any of them', async () => {
   const intents = [1, 2, 3].map(id => intent({ id, state: 'done', title: `Completed job ${id}` }))
   const evidence: BoardEvidence = { room: ROOM, stamp: 1, checks: [], refused: [], unreadable: null,
     cards: [1, 2, 3].map(id => cardEvidence(id, [checkView({ card: id })])) }
   const { store } = rig(intents, {}, evidence)
   await render(store)
-  expect(container.querySelectorAll('[data-slot="board-column"][data-collapsed]')).toHaveLength(4)
-  expect(column('Ready').hasAttribute('data-collapsed')).toBe(false)
+  const bare = [...container.querySelectorAll('[data-slot="board-column"][data-bare]')]
+  expect(bare.map(lane => lane.textContent)).toEqual(['Needs you0', 'Working0', 'In review0', 'To do0'])
+  expect(column('Ready').hasAttribute('data-bare')).toBe(false)
   expect(column('Ready').querySelectorAll('[data-slot="board-card"]')).toHaveLength(3)
-  expect(container.querySelectorAll('button[aria-label$="0 — Open column"]')).toHaveLength(4)
 })
 
 it('keeps an empty Board quiet with one add-work control in its toolbar',async()=>{
@@ -2096,10 +2096,10 @@ for (const view of ['Board', 'List'] as const) it(`uses a bare actual runtime ma
   await render(store)
   if (view === 'List') await chooseBoardView('List')
   const holder = [...container.querySelectorAll('button')].find(one => (one.title || one.getAttribute('aria-description') || '').startsWith('Open '))!
-  const face = holder.querySelector('[data-slot="icon-tile"][data-shape="face"]')!
-  expect(face).not.toBeNull()
-  expect(face.getAttribute('data-variant')).toBe('bare')
-  expect(face.querySelector('svg.brand-codex')?.getAttribute('width')).toBe('16')
+  const mark = holder.querySelector('svg.brand-codex')
+  expect(mark?.getAttribute('width')).toBe('16')
+  // A tile, where there is one, is only the box the mark is centred in.
+  expect(mark?.closest('[data-slot="icon-tile"]')?.getAttribute('data-variant') ?? 'bare').toBe('bare')
 })
 
 for (const savedNames of [true, false]) it(`uses stable Seat ordinals and custom names in task rows with saved names ${savedNames}`, async () => {

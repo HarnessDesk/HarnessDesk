@@ -2,10 +2,11 @@ import { useState } from 'react'
 
 import type { GoalCitation, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
 
-import { Chip, CodeText, Dialog, MetaList, Note, Row, RowButton, Rows, SectionHead, SummaryItem, SummaryList, Text } from '../design'
+import { Dialog, Note, Row, RowButton, Rows, SectionHead, StateMark, SummaryItem, SummaryList, Text } from '../design'
 import { SeatFace, type SeatFaceIdentity } from './AgentCards'
 import { shortSha } from '../lib/evidence'
-import { blockingWords, lifecycleTone, lifecycleWords } from '../lib/findings'
+import { findingState } from '../lib/findings'
+import { stepName } from '../lib/flow-model'
 import { intakeStopWords } from '../lib/intake'
 import { InsightCost } from './InsightCost'
 import { MemoryCitation } from './MemoryCitation'
@@ -45,19 +46,18 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
     {receipt.intake?.stop && (
       <Note tone="warn">{`${intakeStopWords(receipt.intake.stop.reason)} ${receipt.intake.stop.detail}`}</Note>
     )}
-    <SectionHead name="What finished" />
-    <Rows><Row title={<Text role="prose">{receipt.summary}</Text>} /></Rows>
+    <Text as="div" role="prose" data-receipt-summary="" className="whitespace-pre-line">{receipt.summary}</Text>
     {receipt.findings && receipt.findings.findings.length > 0 ? (
       <>
         <SectionHead name="Findings" />
         <Rows>
           {receipt.findings.findings.map((finding) => {
-            const chip = <Chip tone={lifecycleTone(finding)}>{lifecycleWords(finding)}</Chip>
-            const title = finding.title || 'Untitled finding'
-            const desc = <MetaList ink="muted"><CodeText size="inherit">#<span className="select-all">{finding.id}</span></CodeText><span>{blockingWords(finding)}</span></MetaList>
+            const { state, word } = findingState(finding)
+            const title = <span title={`#${finding.id}`}>{finding.title || 'Untitled finding'}</span>
+            const mark = <StateMark state={state}>{word}</StateMark>
             return onOpenFinding
-              ? <RowButton layout="record" key={finding.id} title={title} desc={desc} control={chip} onClick={() => onOpenFinding(finding.id)} />
-              : <Row layout="record" key={finding.id} title={title} desc={desc} control={chip} />
+              ? <RowButton kind="record" layout="record" key={finding.id} title={title} control={mark} onClick={() => onOpenFinding(finding.id)} />
+              : <Row kind="record" layout="record" key={finding.id} title={title} control={mark} />
           })}
         </Rows>
         {receipt.findings.overrides.length > 0 ? (
@@ -81,12 +81,14 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
       {receipt.cards.map((card) => {
         const member = receipt.members?.find((one) => one.seat === card.seat)
         return <Row
+          kind="record"
+          layout="record"
           key={card.id}
-          title={<span className="inline-flex flex-wrap items-baseline gap-2"><Text role="meta">#{card.id}</Text><Text role="prose">{card.title?.trim() || 'Card title not recorded'}</Text></span>}
+          title={<span className="inline-flex flex-wrap items-baseline gap-2"><Text role="meta" numeric>#{card.id}</Text><span>{card.title?.trim() || 'Card title not recorded'}</span></span>}
           {...(card.reason ? { desc: card.reason } : {})}
-          control={<span className="inline-flex flex-wrap items-center justify-end gap-2">
+          control={<span className="inline-flex flex-wrap items-center justify-end gap-x-(--hd-space-6)">
             {member && <SeatFace name={member.agent ?? member.seatLabel} {...faces?.get(member.seat)} />}
-            <Chip tone={card.resolution === 'finished' ? 'success' : 'neutral'}>{card.resolution === 'finished' ? 'Finished' : card.notKept ? 'Not kept' : 'Dropped'}</Chip>
+            <StateMark state={card.resolution === 'finished' ? 'done' : 'quiet'}>{card.resolution === 'finished' ? 'Done' : card.notKept ? 'Not kept' : 'Dropped'}</StateMark>
           </span>}
         />
       })}
@@ -100,8 +102,8 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding }: GoalRece
             return <Row
               key={`${answer.seat}:${index}`}
               title={<SeatFace name={member?.agent ?? member?.seatLabel ?? answer.seat} {...faces?.get(answer.seat)} meta={<>
-                {member?.role && <Text role="muted"> {member.role}</Text>}
-                {member?.agent && member.seatLabel && member.seatLabel !== member.agent && <Text role="muted"> · {member.seatLabel}</Text>}
+                {member?.role && <Text role="muted">{stepName(member.role)}</Text>}
+                {member?.agent && member.seatLabel && member.seatLabel !== member.agent && <Text role="muted">{member.role ? '· ' : ''}{member.seatLabel}</Text>}
               </>} description={<>
                 <Text role="prose" className="block whitespace-pre-wrap">{answer.text || 'No answer was recorded.'}</Text>
                 {(answer.partial || answer.stopReason) && <Text role="muted" className="block" tone={answer.partial ? 'warning' : undefined}>

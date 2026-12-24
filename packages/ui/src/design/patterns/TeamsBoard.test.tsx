@@ -8,7 +8,7 @@ it('names columns and cards, preserves the full ask and opens a card once', asyn
  const host=document.createElement('div');document.body.append(host)
  const root=createRoot(host),open=vi.fn()
  try {
-  await act(async()=>root.render(<TeamsBoard><TeamsBoardColumn label="Needs you" tone="warning" count={1}>
+  await act(async()=>root.render(<TeamsBoard><TeamsBoardColumn label="Needs you" count={1}>
    <TeamsBoardCard id="one" title="Fix checkout." brief="Fix checkout. Keep retries bounded." summary="Choose the deployment target before this Run continues." attention unread
     path={[{id:'write',label:'Write',state:'done'},{id:'review',label:'Review',state:'current'},{id:'wrap',label:'Wrap',state:'future'}]}
     project="storefront" age="2h" open={open}/>
@@ -27,6 +27,18 @@ it('names columns and cards, preserves the full ask and opens a card once', asyn
   expect(host.querySelectorAll('[data-step-state]')).toHaveLength(3)
   await act(async()=>button.click())
   expect(open).toHaveBeenCalledOnce()
+ } finally {await act(async()=>root.unmount());host.remove()}
+})
+
+it('says a reason the card can hold once, with no mark for the rest of it', async () => {
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ try {
+  await act(async()=>root.render(<TeamsBoardCard id="asks" title="Fix checkout" brief="" summary="Approval requested" issue="Allow the package registry?" attention path={[]} project="storefront" age="2h" open={()=>{}}/>))
+  const detail=host.querySelector('[data-slot="team-detail"]')!
+  expect(detail.querySelector('[data-slot="state-mark"][data-state="needs"]')?.textContent).toBe('Approval requested')
+  expect(detail.textContent).toBe('Approval requestedAllow the package registry?')
+  expect(detail.querySelector('[data-slot="issue-mark"]')).toBeNull()
  } finally {await act(async()=>root.unmount());host.remove()}
 })
 

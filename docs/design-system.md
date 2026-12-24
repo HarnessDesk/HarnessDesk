@@ -1243,6 +1243,10 @@ With `description`, the small face stays beside the name while the prose
 sits directly under the name, in that same text column. `meta` is the
 role or other recorded fact beside the name.
 
+`plain` is the name in a record or a list: the bare 16px mark every Team
+row wears, with no plate behind it, and what the member said under the mark
+rather than under the name, so a page of answers keeps one left edge.
+
 ### `AgentCatalogue`
 
 `packages/ui/src/design/patterns/AgentCatalogue.tsx`
@@ -2091,6 +2095,12 @@ A policy thumbnail reads the full canvas's topology in a fixed viewport, with en
 
 Flow destinations and New Team pickers share one content-sized, responsive card grid.
 
+### `FlowDrawing`
+
+`packages/ui/src/design/patterns/FlowDrawing.tsx`
+
+A Flow at reading size: DOM cards over one drawing of lines, folded to the width it has. It never scales, pans or scrolls the page.
+
 ### `FlowExample`
 
 `packages/ui/src/design/patterns/FlowExample.tsx`
@@ -2101,7 +2111,7 @@ Explicit local illustration. It never receives a host, admission token or record
 
 `packages/ui/src/design/patterns/FlowGraph.tsx`
 
-The frozen Flow on the shared read-only canvas, with recorded state and an accessible Steps seam for the Team dock.
+A Flow: its steps and rules at reading size, with a Run's recorded state on them, and the same in words.
 
 ### `FlowRoleConfiguration`
 
@@ -2145,11 +2155,11 @@ Read an agent-authored line as safe words, the same way the Flow drawing does.
 
 A recorded step or Seat state, toned once for the Flow list and main Run Timeline: a word, coloured only when the state is data. Unknown outcomes stay neutral, in fact ink.
 
-### `FlowStepRow`
+### `stepEnding`
 
 `packages/ui/src/design/patterns/FlowStepRow.tsx`
 
-A step in the Flow list or Timeline: kind and unframed Seat marks, a recorded state, and trailing time and run count. The caller owns its earned second line and selection.
+How a finished step ended, in the same word the list says, and whether that word is bad news.
 
 ### `MergeDialog`
 
@@ -3304,7 +3314,7 @@ Fixed attention columns retain their order and stack together in a narrow pane.
 
 `packages/ui/src/design/patterns/TeamsBoard.tsx`
 
-A column says the state once, beside its tone and count.
+A column says the state once, with its count; with no Team in it, that is all it draws.
 
 ### `TeamsBoardCard`
 
@@ -3486,7 +3496,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1888 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1882 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
@@ -3529,11 +3539,11 @@ before anyone edits the source.
 | `width-720` | 23 | 2 | 0 |
 | `team-overview` | 15 | 1 | 0 |
 | `team-run` | 16 | 1 | 0 |
-| `team-run-flow` | 11 | 7 | 0 |
+| `team-run-flow` | 14 | 7 | 0 |
 | `team-run-not-reached` | 20 | 1 | 0 |
-| `team-run-repeated` | 28 | 1 | 0 |
-| `team-run-equivalent` | 20 | 1 | 0 |
-| `team-board` | 10 | 1 | 0 |
+| `team-run-repeated` | 31 | 1 | 0 |
+| `team-run-equivalent` | 23 | 1 | 0 |
+| `team-board` | 12 | 1 | 0 |
 | `team-board-list` | 11 | 1 | 0 |
 | `team-chat` | 12 | 1 | 0 |
 | `team-chat-side` | 14 | 1 | 1 |
@@ -3597,4 +3607,4 @@ before anyone edits the source.
 | `menu-suggestions` | 8 | 3 | 0 |
 | `menu-inbox` | 8 | 3 | 0 |
 | `menu-palette` | 8 | 3 | 0 |
-| **total** | 744 | 162 | 11 |
+| **total** | 755 | 162 | 11 |

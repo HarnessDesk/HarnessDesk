@@ -38,18 +38,23 @@ import { TabsList, TabsTrigger } from './tabs'
  * the native window corner clear.
  * `contentInset="reading-table"` aligns it with the first cell text inside
  * a framed table in a reading PaneColumn (reading gutter plus table edge).
+ *
+ * `ground="page"` is a pane that is one tab of a page: it stands on the page's
+ * own ground, so moving between the tabs never changes the paper.
  */
 
 const ToolPane = ({
   className,
   variant = 'default',
+  ground = 'pane',
   ...props
-}: React.ComponentProps<'section'> & { variant?: 'default' | 'integrated' }) => (
+}: React.ComponentProps<'section'> & { variant?: 'default' | 'integrated'; ground?: 'pane' | 'page' }) => (
   <section
     data-slot="tool-pane"
     data-variant={variant}
     className={cn(
-      'flex min-h-0 flex-col overflow-hidden bg-(--hd-card)',
+      'flex min-h-0 flex-col overflow-hidden',
+      ground === 'page' ? 'bg-(--hd-background)' : 'bg-(--hd-card)',
       variant === 'default' && 'rounded-(--hd-plate-radius) border border-(--hd-border)',
       variant === 'integrated' && 'size-full rounded-none border-0',
       className,

@@ -18,7 +18,7 @@ for (const theme of WALL_THEMES) {
       await openFrame(page, 'frame-wall=team', theme)
       await selectFrameTab(page, tab)
       const main = page.locator('[data-slot="workbench-main"]')
-      const icon = main.locator('[data-slot="page-options"]:visible').getByRole('button', { name: /^(View|Chat|Split)$/ })
+      const icon = main.locator('[data-slot="page-options"]:visible').getByRole('button', { name: /^(View|Together|Split)$/ })
       const work = tab === 'overview' || tab === 'run'
       await expect(icon).toHaveCount(work ? 0 : 1)
       if (work) {
@@ -32,7 +32,7 @@ for (const theme of WALL_THEMES) {
         const [title, tabs, control] = [
           (await header.getByRole('heading', { level: 1 }).boundingBox())!,
           (await header.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!,
-          (await header.getByRole('button', { name: /^(View|Chat|Split)$/ }).boundingBox())!,
+          (await header.getByRole('button', { name: /^(View|Together|Split)$/ }).boundingBox())!,
         ]
         expect(control.y).toBeGreaterThanOrEqual(title.y + title.height)
         expect(control.y + control.height / 2).toBeCloseTo(tabs.y + tabs.height / 2, 0)
@@ -94,7 +94,7 @@ for (const theme of WALL_THEMES) {
       await expect(main.getByRole('button', { name: /^(View|Flow|Timeline)$/ })).toHaveCount(0)
       await selectRunView(page.locator('[data-frame-id="frame-wall"]'), 'Flow')
       await expect(main.locator('[data-slot="run-flow"]')).toBeVisible()
-      await expect(main.locator('[data-slot="flow-canvas"] .react-flow__node')).toHaveCount(4)
+      await expect(main.locator('[data-slot="flow-drawing"] [data-flow-node]')).toHaveCount(4)
       await expect.poll(async () => (await verb.boundingBox())!.x).toBe(before.x)
       await expectTitleRoom(bar.locator('[data-topbar-title]'))
       await expect(page.locator('[data-slot="work-tools"]:visible')).toHaveCount(0)
@@ -134,7 +134,7 @@ for (const theme of WALL_THEMES) {
     await openFrame(page, 'run-dock', theme, 720)
     await selectFrameTab(page, 'run')
     await selectRunView(page.locator('#run-dock-frame'), 'Flow')
-    await expect(main.locator('[data-slot="flow-canvas"] .react-flow__node')).toHaveCount(4)
+    await expect(main.locator('[data-slot="flow-drawing"] [data-flow-node]')).toHaveCount(4)
     await expect(main.locator('[data-slot="flow-list"] section[aria-label="Rules"]')).toHaveCount(1)
     await selectRunView(page.locator('#run-dock-frame'), 'Timeline')
     await expect(main.locator('[data-slot="run-steps"]')).toBeVisible()
@@ -171,8 +171,8 @@ for (const theme of WALL_THEMES) {
     expect(headings[0]).toContain('Run')
     expect(headings[1]).toContain('Seats')
     await selectFrameTab(page, 'room')
-    await page.getByRole('button', { name: /^(Chat|Split)$/ }).click()
-    await expect(page.getByRole('menuitemradio', { name: 'Chat', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /^(Together|Split)$/ }).click()
+    await expect(page.getByRole('menuitemradio', { name: 'Together', exact: true })).toBeVisible()
     await expect(page.getByRole('menuitemradio', { name: 'Split', exact: true })).toBeVisible()
   })
   test(`B4 Chat has one composer edge and no view toolbar in ${theme}`, async ({ page }) => {
@@ -212,7 +212,7 @@ for (const theme of WALL_THEMES) {
     await input.fill('Check the retry budget')
     await page.getByRole('button', { name: 'Send to', exact: true }).click()
     await page.getByRole('switch', { name: 'Board-only', exact: true }).click()
-    await page.getByRole('button', { name: /^(Chat|Split)$/ }).click()
+    await page.getByRole('button', { name: /^(Together|Split)$/ }).click()
     await page.getByRole('menuitemradio', { name: 'Split', exact: true }).click()
     const shared = page.locator('[data-shared-composer]:visible')
     await expect(shared.getByText('Board-only', { exact: true })).toBeVisible()

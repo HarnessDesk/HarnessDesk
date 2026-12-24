@@ -163,7 +163,7 @@ const Section = (props: SectionProps) => {
             ? <Text as="h2" role="section" data-section-name="" className="m-0 min-w-0 flex-[1_1_20ch] truncate">{title}</Text>
             : <GroupLabel as="h2" data-section-name="" className="min-w-0 flex-[1_1_20ch] truncate">{title}</GroupLabel>}
           {action != null && (
-            <div data-slot="section-action" className={cn('flex max-w-full flex-none flex-wrap items-center gap-(--hd-space-2)', actionAlign === 'end' && 'ms-auto')}>
+            <div data-slot="section-action" className={cn('flex max-w-full flex-none flex-wrap items-center gap-(--hd-space-2)', level === 'heading' && 'min-h-(--hd-section-title-line)', actionAlign === 'end' && 'ms-auto')}>
               {action}
             </div>
           )}
@@ -297,10 +297,11 @@ const SectionFooter = ({ className, variant = 'actions', ruled = true, ...props 
  * thing being reached for second. `<ToolbarGap />` is the only spacer; a
  * toolbar with two spacers has a middle section nobody planned.
  */
-const Toolbar = ({ className, ...props }: React.ComponentProps<'div'>) => (
+/** `facts` is the line a page opens with: words at each end, as tall as the control that stands in its place elsewhere. */
+const Toolbar = ({ className, facts = false, ...props }: React.ComponentProps<'div'> & { facts?: boolean }) => (
   <div
     data-slot="toolbar"
-    className={cn('flex flex-wrap items-center gap-2', className)}
+    className={cn('flex flex-wrap items-center', facts ? 'min-h-(--hd-btn-h-sm) justify-between gap-x-(--hd-space-4)' : 'gap-2', className)}
     {...props}
   />
 )

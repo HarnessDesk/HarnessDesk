@@ -39,7 +39,8 @@ export const emptyFindingsState = (filter: FindingFilter = 'all'): FindingsListS
 
 export type LifecycleTone = 'neutral' | 'warning' | 'success' | 'danger'
 
-export { lifecycleWords } from '@harnessdesk/client/views'
+import { lifecycleWords } from '@harnessdesk/client/views'
+export { lifecycleWords }
 
 /** `stateTone`-shaped: reuse the existing open/known tones, but a finding's own words for what is finding-specific. */
 export const lifecycleTone = (view: FindingView): LifecycleTone => {
@@ -65,6 +66,15 @@ export const lifecycleTone = (view: FindingView): LifecycleTone => {
  */
 export const blockingWords = (view: FindingView): 'Blocking' | 'Advisory' | 'Not published' =>
   view.inactiveReason ? 'Not published' : ((view.activeBlocking ?? view.blocking) ? 'Blocking' : 'Advisory')
+
+/** One finding's state in a list: whether it holds the work up while it is open, and how it ended once it is not. */
+export const findingState = (view: FindingView): { readonly state: 'needs' | 'done' | 'failed' | 'quiet'; readonly word: string } => {
+  if (view.problem === null && view.lifecycle.state === 'open') {
+    const word = blockingWords(view)
+    return { state: word === 'Blocking' ? 'needs' : 'quiet', word }
+  }
+  return { state: ({ danger: 'failed', warning: 'needs', success: 'done', neutral: 'quiet' } as const)[lifecycleTone(view)], word: lifecycleWords(view) }
+}
 
 /** Where one posting actually landed, in the reader's own words — never a raw wire kind. */
 export const postWords = (post: FindingPost): string => (post.kind === 'review-comment' ? 'Review thread' : 'PR comment')

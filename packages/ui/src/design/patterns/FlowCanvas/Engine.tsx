@@ -9,7 +9,7 @@ import '@xyflow/react/dist/base.css'
 import { CanvasSelectIcon, CanvasHandIcon, CanvasFitIcon, ZoomInIcon, ZoomOutIcon, RetryIcon } from '../../../components/Icons'
 import { Button } from '../../ui/button'
 import { Text } from '../Settings'
-import { FlowBaton, FlowRouteLabel } from '../../ui/flow-step'
+import { FlowRouteLabel } from '../../ui/flow-step'
 import { StepCard } from './StepCard'
 import { FLOW_CANVAS_CARD_WIDTH } from './geometry'
 import type { FlowCanvasStep, FlowCanvasNodeProps, FlowCanvasProps, FlowCanvasEdgeChange, FlowCanvasEdge } from './types'
@@ -24,8 +24,6 @@ const MIN_ZOOM = 0.05
 const LANE_PITCH = GRID * 2
 const LABEL_GAP = GRID / 4
 const LABEL_MAX_WIDTH = 240
-/** What a step says under its card: its gap, one line of text, and air under it. */
-const LINE_BELOW = GRID * 2
 type LabelPlace = 'above' | 'below' | 'on'
 const LABEL_OFFSET: Record<LabelPlace, { readonly share: string; readonly gap: number }> = {
   above: { share: '-100%', gap: -LABEL_GAP }, below: { share: '0', gap: LABEL_GAP }, on: { share: '-50%', gap: 0 },
@@ -41,7 +39,6 @@ const MINIMAP_TOOL_RESERVED_HEIGHT = 56
 const MINIMAP_TOOL_RESERVED_WIDTH = 210
 const MINIMAP_SEARCH_STEP = 24
 const MINIMAP_SIZES = [{ width: 200, height: 150 }, { width: 160, height: 120 }, { width: 120, height: 90 }, { width: 100, height: 75 }, { width: 80, height: 60 }, { width: 64, height: 48 }, { width: 48, height: 36 }] as const
-const BatonContext = createContext<(path: string) => void>(() => {})
 const RenderContext = createContext<(props: FlowCanvasNodeProps) => React.ReactNode>(props => <StepCard {...props} />)
 type EngineNode = Node<{ presentation: FlowCanvasNodeProps['node']; readOnly: boolean }, 'step'>
 type EngineEdge = Edge<{ presentation: FlowCanvasEdge; railY?: number; labelX?: number; labelPlace?: LabelPlace }, 'rule'>
@@ -78,16 +75,14 @@ const Rule = (props: EdgeProps<EngineEdge>) => {
     ? getSmoothStepPath({ ...props, borderRadius: CORNER, offset: GRID })
     : railPath(props.sourceX, props.sourceY, props.targetX, props.targetY, rail)
   const edge = props.data?.presentation
-  const reportBaton = useContext(BatonContext)
-  useLayoutEffect(() => { if (edge?.current) reportBaton(path) }, [edge?.current, path, reportBaton])
   const x = props.data?.labelX ?? centeredX
   return <>
-    <g data-slot="flow-edge" data-edge={props.id} data-kind={edge?.loop ? 'loop' : 'forward'} data-state={edge?.state} data-flow-source={props.source} data-flow-target={props.target} data-flow-rail-y={rail ?? ''}>
-      <BaseEdge path={path} markerEnd={props.markerEnd} className={`${styles.edge} ${edge?.state === 'travelled' ? styles.travelled : edge?.state === 'future' ? styles.future : ''}`} style={props.style} />
+    <g data-slot="flow-edge" data-edge={props.id} data-kind={edge?.loop ? 'loop' : 'forward'} data-flow-source={props.source} data-flow-target={props.target} data-flow-rail-y={rail ?? ''}>
+      <BaseEdge path={path} markerEnd={props.markerEnd} className={styles.edge} style={props.style} />
     </g>
     {props.label && <EdgeLabelRenderer><div data-slot="flow-word" data-retry={edge?.loop || undefined} data-flow-edge-id={props.id} className={`${styles.word} nodrag nopan`} style={{
       transform: `translate(-50%, ${LABEL_OFFSET[props.data?.labelPlace ?? 'above'].share}) translate(${x}px, ${y + LABEL_OFFSET[props.data?.labelPlace ?? 'above'].gap}px)`,
-    }}><FlowRouteLabel travelled={edge?.state === 'travelled'} icon={edge?.loop ? <RetryIcon size={11} /> : undefined} label={String(props.label)} /></div></EdgeLabelRenderer>}
+    }}><FlowRouteLabel icon={edge?.loop ? <RetryIcon size={11} /> : undefined} label={String(props.label)} /></div></EdgeLabelRenderer>}
   </>
 }
 const nodeTypes = { step: Step }
@@ -101,7 +96,6 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
   const [measurements, setMeasurements] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map())
   const [tool, setTool] = useState<'select' | 'hand'>('select')
   const [announcement, setAnnouncement] = useState('')
-  const [batonPath, setBatonPath] = useState('')
   const flow = useReactFlow<EngineNode, EngineEdge>()
   const initialized = useNodesInitialized()
   const width = useStore(store => store.width), height = useStore(store => store.height)
@@ -169,7 +163,6 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     for (const box of boxes) {
       addGroupBases(box.top - GRID)
       addGroupBases(box.bottom + GRID)
-      if (box.node.lineBelow) addGroupBases(box.bottom + LINE_BELOW)
     }
     // Prefer grid clearance. Tightly packed lanes can still fit in a band
     // missed by these margins; try boundary clearance before accepting crossings.
@@ -275,9 +268,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     const preferredY = (route: typeof routeEdges[number]) => {
       const { sourceBox, targetBox } = route
       if (!sourceBox || !targetBox) return bottom + GRID
-      // Under the line a working step shows, never through it: the rail's word needs that room too.
-      const under = Math.max(GRID, ...[sourceBox, targetBox].map(box => box.node.lineBelow ? LINE_BELOW : 0))
-      if (Math.abs(sourceBox.centerY - targetBox.centerY) < GRID) return Math.max(sourceBox.bottom, targetBox.bottom) + under
+      if (Math.abs(sourceBox.centerY - targetBox.centerY) < GRID) return Math.max(sourceBox.bottom, targetBox.bottom) + GRID
       return (sourceBox.centerY + targetBox.centerY) / 2
     }
     const reservations: Array<{ y: number; left: number; right: number }> = []
@@ -356,7 +347,6 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       }
       return false
     }
-    const cardRoom = boxes.map(box => box.node.lineBelow ? { ...box, bottom: box.bottom + LINE_BELOW } : box)
     const placedLabels: Array<{ left: number; right: number; top: number; bottom: number }> = []
     for (const route of routeEdges) {
       if (!route.edge.label || !route.sourceBox || !route.targetBox) continue
@@ -376,7 +366,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       const fits = (x: number, place: LabelPlace) => {
         if (x < left || x > right) return false
         const label = labelBox(x, place)
-        return ![...cardRoom, ...placedLabels].some(box => label.left < box.right && label.right > box.left && label.top < box.bottom && label.bottom > box.top)
+        return ![...boxes, ...placedLabels].some(box => label.left < box.right && label.right > box.left && label.top < box.bottom && label.bottom > box.top)
           && routeEdges.every(other => place === 'on' && other === route || (segmentsByRoute.get(other) ?? []).every(segment =>
             !labelHitsSegment(label.left, label.right, label.top, label.bottom, segment)))
       }
@@ -393,7 +383,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
       const { edge, source, target } = route
       return {
         ...edge, type: 'rule', data: { presentation: edge, labelX: route.labelX, labelPlace: route.labelPlace, railY: route.railY }, deletable: !readOnly && !positionOnly,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: edge.state === 'travelled' ? 'var(--hd-accent)' : 'var(--hd-muted-foreground)' },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: 'var(--hd-muted-foreground)' },
         style: edge.kind === 'attachment' ? { strokeDasharray: '6 4' } : undefined,
         ariaLabel: `${source?.data.name ?? edge.source} to ${target?.data.name ?? edge.target}${edge.label ? `: ${edge.label}` : ''}`,
       }
@@ -406,7 +396,6 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
     const drawn = flow.getNodes(), bounds = flow.getNodesBounds(drawn)
     const byId = new Map(drawn.map(node => [node.id, node]))
     let left = bounds.x, top = bounds.y, right = bounds.x + bounds.width, bottom = bounds.y + bounds.height
-    for (const node of drawn) if (node.data.presentation.lineBelow) bottom = Math.max(bottom, node.position.y + (node.measured?.height ?? 0) + LINE_BELOW)
     for (const edge of engineEdges) {
       const rail = edge.data?.railY, source = byId.get(edge.source), target = byId.get(edge.target)
       if (!source || !target) continue
@@ -589,7 +578,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
   const render = (props: FlowCanvasNodeProps) => NodeComponent
     ? <NodeComponent {...props as FlowCanvasNodeProps<Data>} /> : <StepCard {...props} />
   return <div ref={canvasRef} className={`${styles.canvas} ${className ?? ''}`} data-slot="flow-canvas" data-attribution-below={attributionBelow || undefined} data-readonly={readOnly} data-inert={inert || undefined} data-position-only={positionOnly || undefined} data-tool={readOnly ? 'hand' : tool} tabIndex={focusable ? 0 : -1} role="region" aria-label={label} onKeyDownCapture={keyboard}>
-    <BatonContext.Provider value={setBatonPath}><RenderContext.Provider value={render}>
+    <RenderContext.Provider value={render}>
       <ReactFlow<EngineNode, EngineEdge> id={instanceId} nodes={engineNodes} edges={engineEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={changeNodes} onEdgesChange={changeEdges} onConnect={connection => { if (!readOnly && !positionOnly) onConnect?.({ source: connection.source, target: connection.target }) }}
         onSelectionChange={inert ? undefined : selectionChanged}
@@ -598,7 +587,6 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
         minZoom={minimumZoom} maxZoom={2} defaultViewport={{ x: 0, y: 0, zoom: 1 }} zoomOnDoubleClick={false}
         zoomOnScroll={!readOnly && !positionOnly} preventScrolling={!readOnly && !positionOnly}
         zoomOnPinch={!inert && !positionOnly} ariaLabelConfig={ariaLabelConfig}>
-        {edges.some(edge => edge.current) && batonPath && <EdgeLabelRenderer><FlowBaton path={batonPath} /></EdgeLabelRenderer>}
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="var(--hd-border-strong)" />
         {title && <Panel ref={titleRef} position="top-left" className={styles.title} data-with-controls={showControls && !inert || undefined}><Text role="meta">{title}</Text></Panel>}
         {showControls && !inert && <Panel position={toolbarOnTop ? "top-right" : "bottom-left"} className={styles.tools}>
@@ -613,7 +601,7 @@ const Canvas = <Data extends FlowCanvasStep>({ nodes, edges, readOnly: configure
         </Panel>}
         {showControls && !inert && minimapLayout && <MiniMap position={minimapLayout.position} style={{ width: minimapLayout.width, height: minimapLayout.height, left: minimapLayout.left - MINIMAP_INSET, top: minimapLayout.top - MINIMAP_INSET, right: 'auto', bottom: 'auto' }} nodeColor="var(--hd-muted)" nodeStrokeColor="var(--hd-border)" maskColor="var(--hd-muted)" maskStrokeColor="var(--hd-border)" nodeBorderRadius={4} />}
       </ReactFlow>
-    </RenderContext.Provider></BatonContext.Provider>
+    </RenderContext.Provider>
     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
   </div>
 }

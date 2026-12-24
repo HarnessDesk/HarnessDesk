@@ -79,8 +79,8 @@ describe('the renderer draws icons only through Icons.tsx and BrandIcons.tsx', (
   // terms the design audit records them under. AppearancePreview draws the
   // three theme miniatures — a picture of a window in each face, which no
   // token-driven render can produce inside a window wearing the other face —
-  // and is an illustration on the same terms. FlowGraph draws a Flow's rules
-  // as curves with arrowheads computed from the document, the same drawing
+  // and is an illustration on the same terms. FlowDrawing draws a Flow's rules
+  // as lines with arrowheads computed from the document, the same drawing
   // ShapeGraph is excluded for. FlowCards draws its mini graphs from those same
   // policies; its nodes and edges are data geometry, not a glyph. QrCode draws
   // the modules of a code from the text it carries, the same kind of drawing.
@@ -91,7 +91,7 @@ describe('the renderer draws icons only through Icons.tsx and BrandIcons.tsx', (
       !/\/(Brand)?Icons\.tsx$/.test(path) &&
       !/\/GitGraph\.tsx$/.test(path) &&
       !/\/ShapeGraph\.tsx$/.test(path) &&
-      !/\/design\/patterns\/FlowGraph\.tsx$/.test(path) &&
+      !/\/design\/patterns\/FlowDrawing\.tsx$/.test(path) &&
       !/\/design\/patterns\/FlowCards\.tsx$/.test(path) &&
       !/\/design\/patterns\/QrCode\.tsx$/.test(path) &&
       !/\/AppearancePreview\.tsx$/.test(path) &&

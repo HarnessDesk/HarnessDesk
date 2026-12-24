@@ -211,15 +211,16 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Run commands shorten home paths across Flow, Steps, Timeline and inspector in ${theme}`, async ({ page }) => {
+  test(`Run commands shorten home paths across Steps, Timeline and inspector in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?run-view&theme=${theme}`)
     const flow = page.locator('#run-view-live-polish-flow')
     const raw = 'PATH=/usr/bin:/home/dev/bin node /home/dev/tools/land.mjs --check'
     const shown = 'PATH=/usr/bin:~/bin node ~/tools/land.mjs --check'
-    for (const selector of ['[data-slot="run-flow"] [data-step="verify"]', '[data-slot="run-flow"] [data-step-row="verify"]']) {
-      await expect(flow.locator(selector)).toContainText(shown)
-      await expect(flow.locator(selector).locator('[title]').filter({ hasText: shown })).toHaveAttribute('title', raw)
-    }
+    // In the drawing a step says where it stands; the row under it says what it runs.
+    await expect(flow.locator('[data-slot="run-flow"] [data-step="verify"]')).not.toContainText('land.mjs')
+    const row = flow.locator('[data-slot="run-flow"] [data-step-row="verify"]')
+    await expect(row).toContainText(shown)
+    await expect(row.locator('[title]').filter({ hasText: shown })).toHaveAttribute('title', raw)
     await selectRunView(flow, 'Timeline')
     const check = flow.locator('[data-row="check-2-2"]')
     await expect(check).toContainText('Verify')
@@ -231,16 +232,16 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`seat ceiling words appear in the Team rail and Flow step in ${theme}`, async ({ page }) => {
+  test(`seat ceiling words appear in the Team rail and the step's row in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?run-view&theme=${theme}`)
     const flow = page.locator('#run-view-live-polish-flow')
-    await expect(flow.locator('[data-slot="run-flow"] [data-step-row="writer"]')).toContainText('Edit · asked, not enforced')
-    const ceiling = flow.locator('[data-step="writer"] [data-slot="flow-step-content"] [data-role="meta"]')
-    expect(await ceiling.evaluate(el => ({ clipped: el.scrollWidth > el.clientWidth + 1,
-      outside: el.getBoundingClientRect().bottom > el.closest('[data-slot="flow-step"]')!.getBoundingClientRect().bottom })))
-      .toEqual({ clipped: false, outside: false })
-    await expect(flow.locator('[data-step="reviewer"]')).toContainText('Read only')
-    await expect(flow.locator('[data-step="reviewer"] [title]').filter({ hasText: 'Read only' }))
+    const writer = flow.locator('[data-slot="run-flow"] [data-step-row="writer"]')
+    await expect(writer).toContainText('Edit · asked, not enforced')
+    const ceiling = writer.getByText('Edit · asked, not enforced', { exact: false }).last()
+    expect(await ceiling.evaluate(el => el.scrollWidth > el.clientWidth + 1)).toBe(false)
+    const reviewer = flow.locator('[data-slot="run-flow"] [data-step-row="reviewer"]')
+    await expect(reviewer).toContainText('Read only')
+    await expect(reviewer.locator('[title]').filter({ hasText: 'Read only' }).last())
       .toHaveAttribute('title', 'Changes nothing: it reads, searches and reports.')
     const team = page.locator('#run-view-live-polish-team')
     const members = await teamSeats(team)

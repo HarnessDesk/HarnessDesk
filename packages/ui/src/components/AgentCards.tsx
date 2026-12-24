@@ -55,12 +55,11 @@ export interface SeatFaceIdentity {
   readonly tint: Tint
 }
 
-/** The same Seat face in a rail and inline with its recorded name. */
+/** A Seat's face in a rail, or the plain mark beside its recorded name. */
 export const SeatFace = ({ brand = null, tint = 'blue', name, meta, description }: Partial<SeatFaceIdentity> & { readonly name?: string; readonly meta?: ReactNode; readonly description?: ReactNode }) => {
-  const mark = brand ? <BrandMark brand={brand} size={13} /> : <AgentIcon />
   return name === undefined
-    ? <IconTile shape="face" size="sm" tint={tint}>{mark}</IconTile>
-    : <MemberName name={name} mark={mark} tint={tint} meta={meta} description={description} />
+    ? <IconTile shape="face" size="sm" tint={tint}>{brand ? <BrandMark brand={brand} size={13} /> : <AgentIcon />}</IconTile>
+    : <MemberName plain name={name} mark={brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />} meta={meta} description={description} />
 }
 
 /**
