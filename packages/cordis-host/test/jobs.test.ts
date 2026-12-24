@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -625,6 +626,16 @@ test('a plugin puts files from its job’s folder or, with workspace.read, from 
   await assert.rejects(work.putArtifact(blind, { name: 'late.txt', bytes: Buffer.from('late'), job: job.id }), /has ended/)
 })
 
+test('a pipe is no file to put, and is refused without waiting for something to write to it', { skip: process.platform === 'win32', timeout: 10_000 }, async (t) => {
+  const { work, project } = await workHost(t)
+  const pipe = join(project, 'pipe')
+  execFileSync('mkfifo', [pipe])
+  // Were it waited for, this would let the open go and the file end.
+  later(t)(async () => { execFileSync(process.execPath, ['-e', 'const fs = require("fs"); try { fs.closeSync(fs.openSync(process.argv[1], fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)) } catch {}', pipe]) })
+  const put = work.putArtifact(reader, { name: 'x', path: pipe }, project, project)
+  await assert.rejects(Promise.race([put, new Promise((_resolve, reject) => setTimeout(reject, 3000, new Error('still waiting')).unref())]), /is not a file/)
+})
+
 test('a file swapped for a link while it is being put is not what gets kept', async (t) => {
   const state = await temporary(t, 'hd-work-')
   const project = await temporary(t, 'hd-project-')
@@ -902,6 +913,45 @@ test('ctx.jobs: a job’s Stop ends what its program started, not only the progr
   await until(() => !alive(), 5000)
   assert.equal(answer!.exitCode, -1)
   assert.match(answer!.stderr, /was stopped with its job/)
+})
+
+test('ctx.jobs: a program a job started and did not wait for ends with the job, and none is started after it', { skip: process.platform === 'win32' }, async (t) => {
+  const { board, store, project } = await workHost(t)
+  const kernel = new ExtensionKernel({ proposedApiAllowed: () => true })
+  later(t)(() => kernel.dispose())
+  kernel.setPluginWork(new PluginWorkHost({ board, store, describeKind: () => ({ title: 'Build' }) }))
+  board.setRunner((run) => kernel.runJob({ plugin: run.job.plugin, kind: run.job.kind, jobId: run.job.id, input: run.input, scope: run.scope, workDir: run.workDir, startedBy: run.job.startedBy }, run.signal))
+  const pidFile = join(project, 'left.pid')
+  const mark = join(project, 'after.txt')
+  const answers: { exitCode: number; stderr: string }[] = []
+  let context: HarnessContext | undefined
+  await kernel.load({
+    manifest: { id: 'acme.build', name: 'Build', proposedApi: ['jobs'], permissions: { shell: true } },
+    plugin: {
+      name: 'acme-build',
+      inject: ['shell'],
+      apply(ctx: HarnessContext) {
+        context = ctx
+        ctx.jobs.define('build', {
+          title: 'Build',
+          run: async () => {
+            void ctx.shell.run('/bin/sh', ['-c', `sleep 60 & echo $! > '${pidFile}'; wait`], { timeoutMs: 120_000 })
+              .then((left) => { answers.push(left); return ctx.shell.run('/usr/bin/touch', [mark]) })
+              .then((after) => { answers.push(after) })
+            await until(() => Number(readFileSyncOr(pidFile)) > 0, 5000)
+          },
+        })
+      },
+    },
+  })
+  const job = await context!.jobs.start('build')
+  assert.equal((await board.settled(job.id)).state, 'succeeded')
+  const pid = Number(readFileSyncOr(pidFile))
+  const alive = (): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
+  await until(() => !alive() && answers.length === 2, 5000)
+  assert.deepEqual(answers.map((one) => one.exitCode), [-1, -1])
+  for (const one of answers) assert.match(one.stderr, /was stopped with its job/)
+  assert.equal(existsSync(mark), false)
 })
 
 test('ctx.jobs: a job that waited its turn runs in the project it was started in, or fails rather than run in another', async (t) => {

@@ -571,7 +571,11 @@ const requestKey = (request: BrowserAccessRequest): string =>
  * and the page can go to another site meanwhile — the person using the pane,
  * a redirect, a timer — so `read` is asked again after every round of
  * questions, and whatever it names that was not admitted yet is asked about
- * before the call goes on. A page that keeps moving is refused, not chased.
+ * before the call goes on. Once every one is admitted and there was more than
+ * one, each is put to the gate again: the first may have been refused while the
+ * next was asked about. That covers only what the page had then: a frame that
+ * was gone for that round and is back is put to it once more. A page that keeps
+ * moving is refused, not chased.
  * What is left is the moment between the last read and the act
  * (docs/browser-control.md, "What this does not cover").
  */
@@ -580,14 +584,18 @@ export const admitBrowserRequests = async (
   admit: (request: BrowserAccessRequest) => Promise<void>,
 ): Promise<void> => {
   const admitted = new Set<string>()
-  for (let round = 0; ; round++) {
-    const fresh = (await read()).filter((request) => !admitted.has(requestKey(request)))
-    if (!fresh.length) return
-    if (round === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
-    for (const request of fresh) {
+  /** What the round before this one put to the gate again. */
+  let confirmed: ReadonlySet<string> = new Set()
+  for (let rounds = 0, confirmations = 0; ;) {
+    const requests = await read()
+    const fresh = requests.filter((request) => !admitted.has(requestKey(request)))
+    if (!fresh.length && (admitted.size < 2 || requests.every((request) => confirmed.has(requestKey(request))))) return
+    if ((fresh.length ? rounds++ : confirmations++) === ADMIT_ROUNDS) throw new Error(PAGE_KEPT_MOVING)
+    for (const request of fresh.length ? fresh : requests) {
       await admit(request)
       admitted.add(requestKey(request))
     }
+    confirmed = new Set(fresh.length ? [] : requests.map(requestKey))
   }
 }
 

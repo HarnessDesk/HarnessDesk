@@ -184,7 +184,15 @@ import type {
 //    `program/output`, which carries it: one piece at a time, each answered
 //    before the next, all of them before the call's own answer. Served only to
 //    a process whose plugin has the `programs` proposal.
-export const EXTENSION_PROTOCOL_VERSION = 39
+// 40 adds, from the child, `plugins/call` — `{ lease?, plugin, tool, args }`, a
+//    tool of another plugin, answered with that tool's result — and
+//    `plugins/status` — `{ plugin }`, answered `{ installed, on }`. The parent
+//    takes the caller from the pipe and the conversation from the lease, and
+//    checks both manifests, the source agreed to and the gate itself. From the
+//    parent, `tool/invoke` names the plugin a call is made for, `calledBy`;
+//    `InspectedPlugin` carries the manifest's `calls` and `offers`. Also from
+//    the parent, `command/run` names the folder the command keeps, `folder`.
+export const EXTENSION_PROTOCOL_VERSION = 40
 
 const MAX_HOOK_FAILURE_LENGTH = 2_000
 
@@ -219,6 +227,9 @@ export interface InspectedPlugin {
   readonly proposedApi?: readonly string[]
   /** The secrets its manifest declares: name, label and kind, never a value. */
   readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
+  /** Tools of other plugins its manifest asks to use, and its own that others may use. For the parent, never passed on. */
+  readonly calls?: readonly string[]
+  readonly offers?: readonly string[]
 }
 
 /** Resource accounting the child reports about itself. */
@@ -362,7 +373,7 @@ export interface PluginHostMethods {
     result: null
   }
   'command/run': {
-    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; readonly browser?: { readonly invocation: string; readonly profile: string } }
+    params: { readonly computerInvocations?: Readonly<Record<string,string>>; readonly iosInvocations?: Readonly<Record<string, IosInvocationAuthority>>; readonly capabilityLease?: string; readonly name: string; readonly argument: string; readonly registrationId: ContributionId; readonly scope: ScopeQuery; /** The folder the command runs in for as long as it runs, by its real path; null when none is open. */ readonly folder: string | null; readonly browser?: { readonly invocation: string; readonly profile: string } }
     result: { readonly handled: boolean }
   }
   'tool/invoke': {
@@ -375,6 +386,8 @@ export interface PluginHostMethods {
       readonly browser?: { readonly invocation: string; readonly profile: string }
       /** The parent's yes or dry run for a tool that waits for a person. Absent, such a tool is refused. */
       readonly consent?: ConsentWire
+      /** The id of the plugin this call is made for, when another plugin made it. */
+      readonly calledBy?: string
     }
     result: ToolResult
   }
@@ -410,8 +423,8 @@ export interface PluginHostMethods {
   /** What a program started by a `programs` call wrote, while it runs. `output` is the name the call gave. */
   'program/output': { params: { readonly output: string; readonly stream: 'stdout' | 'stderr'; readonly text: string }; result: null }
   'workspace/set': {
-    /** `admitted`: the open folder's checkouts as real paths (`WorkspaceState.admitted` in the kernel). */
-    params: { readonly root: string | null; readonly branch: string | null; readonly admitted?: readonly string[] }
+    /** `real`: the open folder's real path. `admitted`: its checkouts as real paths. Both as in the kernel's `WorkspaceState`. */
+    params: { readonly root: string | null; readonly branch: string | null; readonly real?: string; readonly admitted?: readonly string[] }
     result: null
   }
   /**
@@ -583,12 +596,13 @@ export interface ChildToHostMethods {
   'browser/missing': { params: { readonly invocation: string; readonly paths: readonly string[] }; result: readonly string[] }
   /**
    * Before an agent's call acts on a site: the parent asks the person, for
-   * the conversation its own lease names, and answers null or refuses.
+   * the conversation its own lease names, and answers null or refuses. A
+   * download is not among the kinds: the parent asks when one starts.
    */
   'browser/access': {
     params: {
       readonly invocation: string
-      readonly kind: 'site' | 'download' | 'upload' | 'devtools' | 'browser'
+      readonly kind: 'site' | 'upload' | 'devtools' | 'browser'
       readonly url: string
       /** For `browser`: the protocol method the call sends, named on the person's card. */
       readonly method?: string
@@ -630,6 +644,10 @@ export interface ChildToHostMethods {
   'editor/close': { params: { readonly path: string }; result: null }
   /** An event for the plugin's open pages; `delivered` is how many it reached. */
   'app/post': { params: { readonly name: string; readonly data: unknown }; result: { readonly delivered: number } }
+  /** A tool of another plugin (`ctx.plugins.call`), in the tool call the lease names. Waits as long as that tool does. */
+  'plugins/call': { params: { readonly lease?: string; readonly plugin: string; readonly tool: string; readonly args: unknown }; result: ToolResult }
+  /** Whether a plugin this one names in `permissions.calls` is installed and on. */
+  'plugins/status': { params: { readonly plugin: string }; result: { readonly installed: boolean; readonly on: boolean } }
   /** A note for the person's phone, under the plugin's name (`ctx.notify`); `folded` when the hour's three are spent. */
   'notify/send': { params: { readonly title: string; readonly card?: string }; result: { readonly status: 'sent' | 'folded' } }
   /**

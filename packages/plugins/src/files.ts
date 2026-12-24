@@ -28,6 +28,8 @@ export const filesPlugin: HarnessPlugin = {
     name: 'Workspace files',
     description: 'Read and list files inside the open workspace.',
     permissions: { workspace: { read: true, write: false } },
+    // Another plugin may use both, once the person has agreed to it at that plugin's install.
+    offers: ['read_file', 'list_directory'],
     configSchema: {
       type: 'object',
       properties: {

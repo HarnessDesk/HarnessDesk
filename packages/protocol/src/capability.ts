@@ -640,6 +640,12 @@ export interface PluginPermissions {
    * the checkout, which is `workspace`'s. Absent is false.
    */
   readonly storage?: boolean
+  /**
+   * Tools of other plugins it may use, each as `<plugin>/<tool>`, via
+   * `ctx.plugins.call`. The tool has to be in the other plugin's `offers`,
+   * and it runs with that plugin's grants, never this one's. Absent is none.
+   */
+  readonly calls?: readonly string[]
 }
 
 export const NO_PERMISSIONS: PluginPermissions = {
@@ -676,6 +682,8 @@ export interface PluginInstance {
   readonly config?: Readonly<Record<string, unknown>>
   /** The actions its manifest declares, as the host read them (`plugin-actions.ts`). */
   readonly actions?: readonly import('./plugin-actions.js').PluginAction[]
+  /** The tools its manifest lets other plugins use (`plugin-calls.ts`). Absent is none. */
+  readonly offers?: readonly string[]
   /**
    * The screen its manifest declares, for the sidebar's Apps group. Present
    * whether or not the screen was agreed to, so a refused plugin's row can

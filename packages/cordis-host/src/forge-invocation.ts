@@ -2,11 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { currentActor } from './provenance.js'
 import type { ScopeQuery } from '@harnessdesk/protocol'
 
-const storage = new AsyncLocalStorage<{ owner: string; scope: ScopeQuery; controller: AbortController; actor: 'agent' | 'human' | 'context' }>()
-/** Host entry points own the lifetime and scope, including callbacks retained by a plugin. */
-export async function inForgeInvocation<T>(owner: string, scope: ScopeQuery, run: () => T | Promise<T>): Promise<T> {
+const storage = new AsyncLocalStorage<{ owner: string; scope: ScopeQuery; controller: AbortController; actor: 'agent' | 'human' | 'context'; folder?: string | null }>()
+/** Host entry points own the lifetime and scope, including callbacks retained by a plugin. `folder`: for a command, the folder it keeps. */
+export async function inForgeInvocation<T>(owner: string, scope: ScopeQuery, run: () => T | Promise<T>, folder?: string | null): Promise<T> {
   const controller = new AbortController()
-  try { return await storage.run({ owner, scope: Object.freeze({ ...scope }), controller, actor: currentActor() === 'human' ? 'human' : currentActor() === 'agent' ? 'agent' : 'context' }, run) }
+  try { return await storage.run({ owner, scope: Object.freeze({ ...scope }), controller, ...(folder === undefined ? {} : { folder }), actor: currentActor() === 'human' ? 'human' : currentActor() === 'agent' ? 'agent' : 'context' }, run) }
   finally { controller.abort() }
 }
 export function invocationScope(owner: string, claimed?: ScopeQuery): { scope: ScopeQuery; signal: AbortSignal; actor: 'agent' | 'human' | 'context' } {
@@ -26,4 +26,10 @@ export function invocationScope(owner: string, claimed?: ScopeQuery): { scope: S
 export function liveInvocationScope(owner: string): ScopeQuery | undefined {
   const current = storage.getStore()
   return current && current.owner === owner && !current.controller.signal.aborted ? current.scope : undefined
+}
+
+/** The folder the command this owner's code runs in keeps (null for none); undefined outside a live command. */
+export function liveCommandFolder(owner: string): string | null | undefined {
+  const current = storage.getStore()
+  return current && current.owner === owner && !current.controller.signal.aborted ? current.folder : undefined
 }

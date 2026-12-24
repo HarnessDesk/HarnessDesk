@@ -1,0 +1,10 @@
+{
+  "id": "release",
+  "name": "Release",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "permissions": {
+    "calls": ["word-count/count_words", "word-count/misbehave", "word-count/publish", "word-count/publish_midway", "word-count/call_third", "word-count/private_count", "word-count/not_registered"]
+  },
+  "proposedApi": ["plugins"]
+}

@@ -388,6 +388,11 @@ export const createDefaultHost = (
     signalFor: (scope, delegated) => host.hookApproval.signalFor(scope, delegated),
     live: scope => host.hookApproval.live(scope),
   })
+  // A plugin's call to another plugin's tool takes the same way in as an agent's, and is on record.
+  extensions.setPluginCallGate({
+    invoke: (id, args, scope) => gated.invokePluginTool(id, args, scope),
+    record: call => host.recordPluginCall(call),
+  })
 
   // Whether a newer build of an agent is published: one registry read a day
   // per package, cached here, and off entirely with HARNESSDESK_NO_UPDATE_CHECK.

@@ -28,7 +28,8 @@ export class TrackedHost extends SupervisedExtensionHost {
     readonly label: string,
     options: SupervisedExtensionHostOptions = {},
   ) {
-    super(new ExtensionKernel(), options)
+    // Built-ins answer to the same setting as installed plugins, as in the desk.
+    super(new ExtensionKernel(options.proposedApiAllowed ? { proposedApiAllowed: options.proposedApiAllowed } : {}), options)
   }
 
   override async dispose(): Promise<void> {

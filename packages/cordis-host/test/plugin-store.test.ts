@@ -36,6 +36,31 @@ test('a value outlives the store that kept it, and each plugin and project has i
   assert.equal(await again.get('two', '/work/b', 'cursor'), undefined)
 })
 
+test('whether anything is kept is answered for every project at once, and is an error when it cannot be read', async (t) => {
+  const directory = await folder(t)
+  const store = new PluginStore({ directory })
+  assert.equal(await store.holds('one'), false)
+  await store.set('one', '/work/a', 'cursor', '1')
+  await store.set('one', '/work/b', 'cursor', '1')
+  await store.delete('one', '/work/a', 'cursor')
+  assert.equal(await store.holds('one'), true, 'another project still has something')
+  assert.equal(await store.holds('two'), false)
+  await store.delete('one', '/work/b', 'cursor')
+  assert.equal(await store.holds('one'), false, 'records with nothing in them are nothing kept')
+
+  await store.set('one', '/work/a', 'cursor', '1')
+  const [record] = await files(directory)
+  await writeFile(record!, JSON.stringify({ version: 99 }))
+  await assert.rejects(new PluginStore({ directory }).holds('one'), /newer HarnessDesk/)
+  // The copy kept of a damaged record goes with an uninstall too, so it counts.
+  await writeFile(record!, 'not a record')
+  const again = new PluginStore({ directory })
+  assert.equal(await again.get('one', '/work/a', 'cursor'), undefined)
+  await again.set('one', '/work/a', 'cursor', '1')
+  await again.delete('one', '/work/a', 'cursor')
+  assert.equal(await again.holds('one'), true)
+})
+
 test('two ids that differ only in case are two plugins, on a disk that would read them as one', async (t) => {
   const store = new PluginStore({ directory: await folder(t) })
   await store.set('notes', '/work', 'key', '1')

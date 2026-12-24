@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.10.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.11.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.10.0'
+export type PluginApiVersion = '1.11.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -893,6 +893,7 @@ export interface PluginManifest {
   }
   readonly id: string
   readonly name: string
+  readonly offers?: readonly string[]
   readonly permissions?: {
     readonly agents?: {
       readonly invoke: boolean
@@ -901,6 +902,7 @@ export interface PluginManifest {
     readonly app?: boolean
     readonly appCommands?: readonly string[]
     readonly browser?: boolean
+    readonly calls?: readonly string[]
     readonly computer?: boolean
     readonly editor?: boolean
     readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
@@ -942,6 +944,7 @@ export interface PluginManifestFile {
   readonly id: string
   readonly main?: string
   readonly name?: string
+  readonly offers?: readonly string[]
   readonly permissions?: PluginManifestPermissions
   readonly proposedApi?: readonly string[]
   readonly requires?: {
@@ -960,6 +963,7 @@ export interface PluginManifestPermissions {
   readonly app?: boolean
   readonly appCommands?: readonly string[]
   readonly browser?: boolean
+  readonly calls?: readonly string[]
   readonly computer?: boolean
   readonly editor?: boolean
   readonly forge?: boolean | { readonly publish?: boolean; readonly write?: boolean }
@@ -1353,6 +1357,7 @@ export interface ProposedApis {
   readonly flows: FlowsApi
   readonly jobs: JobsApi
   readonly notify: NotifyApi
+  readonly plugins: PluginsApi
   readonly programs: ProgramsApi
   readonly runRecord: RunRecordApi
   readonly secrets: SecretsApi
@@ -1393,6 +1398,12 @@ export interface JobsApi {
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export type NotifyApi = (note: PluginNote) => Promise<PluginNoteResult>
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface PluginCallStatus {
+  readonly installed: boolean
+  readonly on: boolean
+}
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface PluginJob {
@@ -1461,6 +1472,13 @@ export type PluginSecretOwner = "lead" | "person"
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export type PluginSecretValue = { readonly issuerId: string; readonly keyId: string; readonly kind: "asc-jwt"; readonly privateKey: string } | { readonly kind: "basic"; readonly password: string; readonly username: string } | { readonly kind: "bearer"; readonly token: string } | { readonly kind: "google-service-account"; readonly serviceAccount: string }
+
+/** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
+export interface PluginsApi {
+  call: (plugin: string, tool: string, args?: unknown) => Promise<ToolResult>
+  caller: () => null | { readonly plugin: string }
+  status: (plugin: string) => Promise<PluginCallStatus>
+}
 
 /** Proposed: a plugin gets it only by naming it in its manifest's `proposedApi`, and any release may change it. */
 export interface ProgramRunOptions {

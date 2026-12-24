@@ -9,8 +9,9 @@ export const inShellWorkspace = <T>(root: string | undefined, body: () => T): T 
 export const currentShellWorkspace = (): string | undefined => workspace.getStore()
 
 /**
- * The signal of the job a call runs in, when it runs in one: a job's Stop
- * ends the programs it started, rather than leaving them to their timeout.
+ * The signal of the job a call runs in, when it runs in one: a job's Stop, or
+ * its own end, ends the programs it started rather than leaving them to their
+ * timeout.
  */
 const job = new AsyncLocalStorage<AbortSignal | undefined>()
 

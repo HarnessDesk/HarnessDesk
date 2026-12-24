@@ -58,7 +58,7 @@ import type {
   ScopeQuery,
 } from './capability.js'
 import type { EditorDocument, EditorEvent } from './editor.js'
-import type { PluginIndexState, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
+import type { PluginIndexState, PluginReplaces, PluginUninstalled, PluginUpdateReview, PluginUpdatesResult } from './plugin-updates.js'
 import type { BoardEvidence, CeilingLevel, ProjectChecks, SeatId, SeatRecord, SessionPointer, Sha } from './evidence.js'
 import type { GoalMemoryIndex, MemoryFile, MemoryResolution, MemorySnapshot } from './memory.js'
 import type { FlowDryRun, FlowFile, FlowPermission, FlowRun, FlowSeat } from './flow.js'
@@ -3610,6 +3610,8 @@ export interface HostMethods {
       readonly alreadyInstalled: boolean
       /** The sha256 of the manifest shown; the install that follows passes it back. */
       readonly manifestDigest: string
+      /** This review, by an id of its own; the install that answers it passes it back. */
+      readonly review?: string
       /**
        * Why it will not be installed, in a sentence: a program or a system
        * this computer lacks, or — with `projectPlugin` — another plugin, or a
@@ -3620,6 +3622,8 @@ export interface HostMethods {
       readonly packageDigest?: string
       /** When a plugin with this id is installed: only what this package changes in its grants. */
       readonly update?: PluginUpdateReview
+      /** When a plugin with this id is installed and came from another place: it takes over what that one kept. */
+      readonly replaces?: PluginReplaces
       /** The proposed APIs its manifest names; it starts only where they are allowed. */
       readonly proposedApi?: readonly string[]
       /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
@@ -3640,6 +3644,14 @@ export interface HostMethods {
       readonly packageDigest?: string
       /** The commit `plugin/inspect` reported in its git source. */
       readonly gitCommit?: string
+      /**
+       * The review the person answered. The install is refused when what that
+       * one showed has changed: the place the package comes from, the
+       * installed copy, or the plugins it calls or that call it. Without it
+       * no new call between plugins is agreed to, and a copy from another
+       * place is not replaced.
+       */
+      readonly review?: string
     }
     result: { readonly pluginId: string }
   }
@@ -3655,8 +3667,13 @@ export interface HostMethods {
    * project as it then stands.
    */
   'plugin/project/pin': { params: { readonly pluginId: string }; result: ProjectPlugins }
-  /** Removes an installed plugin, and its stored secrets unless `keepSecrets`. */
-  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean }; result: null }
+  /**
+   * Removes an installed plugin, the data it saved, and its stored secrets unless `keepSecrets`. `expectNoData`: the
+   * person was asked without a word about saved data, so it is refused, with the plugin left as it was, when there is some.
+   */
+  'plugin/uninstall': { params: { readonly pluginId: string; readonly keepSecrets?: boolean; readonly expectNoData?: boolean }; result: PluginUninstalled }
+  /** Whether uninstalling a plugin deletes data it saved with the desk, in any project; null when it cannot be told. */
+  'plugin/data/read': { params: { readonly pluginId: string }; result: { readonly kept: boolean | null } }
   /** What an installed plugin's process wrote to stderr lately, and how it ended: its app page's Show its log. */
   /** What this desk offers plugins: the plugin API version, the services of `ctx`, and the proposals with whether each runs here. */
   'plugin/api': { params: Record<string, never>; result: PluginApiOffer }

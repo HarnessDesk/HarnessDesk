@@ -559,10 +559,13 @@ const runProgram = async (
     ? namedProgram(command, env, [root, runtime.workspace.root, cwd].filter((folder) => typeof folder === 'string'))
     : { at: command }
   if ('why' in program) return without('', '', `${named} could not be run${program.why}`)
-  const live = own?.output && new LiveOutput(own.output)
-  // A program a job started ends with the job's Stop, as well as with its process.
+  // A program a job started ends with the job, its Stop included, as well as with its process.
   const jobSignal = currentJobSignal()
   const signal = host.signal && jobSignal ? AbortSignal.any([host.signal, jobSignal]) : host.signal ?? jobSignal
+  const stopped = (): string => jobSignal?.aborted ? `${named} was stopped with its job` : `${named} stopped after ${timeoutMs / 1000} s`
+  // Over already: a program started to be ended may have done its work first.
+  if (signal?.aborted) return without('', '', stopped())
+  const live = own?.output && new LiveOutput(own.output)
   /* Its own process group, so a stop or a timeout ends what it started too.
      `spawn` rather than `execFile`, which takes no process group and whose
      deadline and signal end the direct child alone. */
@@ -579,8 +582,6 @@ const runProgram = async (
   }
   const deadline = setTimeout(end, timeoutMs)
   signal?.addEventListener('abort', end, { once: true })
-  if (signal?.aborted) end()
-  const stopped = (): string => jobSignal?.aborted ? `${named} was stopped with its job` : `${named} stopped after ${timeoutMs / 1000} s`
   const ran = await collect(child, () => { end() }, live).finally(() => {
     clearTimeout(deadline)
     signal?.removeEventListener('abort', end)

@@ -56,6 +56,13 @@ export interface PluginManifestFile {
    * the manifest.
    */
   readonly requires?: { readonly os?: readonly string[]; readonly programs?: readonly string[] }
+  /**
+   * The plugin's own tools that other plugins may use through
+   * `ctx.plugins.call`, by the names it registers them under. A tool that is
+   * not listed is refused to them. A list that does not read refuses the
+   * manifest.
+   */
+  readonly offers?: readonly string[]
 }
 
 /** The `permissions` block of `harnessdesk.plugin.json`. */
@@ -94,6 +101,12 @@ export interface PluginManifestPermissions {
   readonly appCommands?: readonly string[]
   /** Keep data of its own outside the project: `ctx.store`, and a job's own folder with the `files` proposal. */
   readonly storage?: boolean
+  /**
+   * Tools of other plugins it may use, each as `<plugin>/<tool>`. The other
+   * plugin has to list the tool in its `offers`. Needs `"plugins"` in
+   * `proposedApi`; the install sentence names each one and what it can reach.
+   */
+  readonly calls?: readonly string[]
 }
 
 /** One secret in `permissions.secrets`. The value is never in the manifest: the person enters it in the plugin's settings. */

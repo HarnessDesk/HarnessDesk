@@ -1,0 +1,10 @@
+{
+  "id": "release",
+  "name": "Release",
+  "description": "A plugin that uses another's tools, for the test kit's own tests.",
+  "version": "1.0.0",
+  "engines": { "harnessdesk": "^1.11" },
+  "main": "./index.js",
+  "permissions": { "calls": ["word-count/count_words", "word-count/publish_count"] },
+  "proposedApi": ["plugins"]
+}

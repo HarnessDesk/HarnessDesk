@@ -39,6 +39,8 @@ import { ContributionStore } from './store.js'
 export interface CapabilityLease {
   readonly root?: string
   readonly enterCheckout: boolean
+  /** Set for a command and a job it started: the folder that was open when the command started (null for none), which every call keeps. */
+  readonly folder?: string | null
   /** The own folder of the job the call belongs to, when it belongs to one (`files.ts`). */
   readonly jobFolder?: string
   /** Whether that job is still running; a call can outlast it. */
@@ -275,7 +277,13 @@ export class PluginCapabilityHost {
 
   /** The folder this plugin's file reads are held to under a lease, as `fs` serves them here. */
   readsUnder(lease: CapabilityLease | undefined): string | undefined {
-    return this.#runtime.withContextWorkspace(lease?.root, () => this.#runtime.workspace.root ?? undefined, lease?.enterCheckout ?? false)
+    return this.#in(lease, () => this.#runtime.workspace.root ?? undefined)
+  }
+
+  #in<T>(lease: CapabilityLease | undefined, run: () => T): T {
+    return lease?.folder !== undefined
+      ? this.#runtime.withFolder(lease.folder, run)
+      : this.#runtime.withContextWorkspace(lease?.root, run, lease?.enterCheckout ?? false)
   }
 
   /** `job` is the signal of the job the call belongs to, when it belongs to one: its Stop ends the call's program. */
@@ -298,7 +306,7 @@ export class PluginCapabilityHost {
     }
     const root = lease?.root
     const folder = lease?.jobFolder === undefined ? undefined : { path: lease.jobFolder, owner: this.#owner, running: lease.jobRunning ?? (() => true) }
-    return this.#runtime.withContextWorkspace(root, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request, output)))), lease?.enterCheckout ?? false)
+    return this.#in(lease, () => inShellWorkspace(root, () => inJobSignal(job, () => inJobFolder(folder, () => this.#run(request, output)))))
   }
 
   async #run(request: CapabilityRequest, output: ProgramOutput | undefined): Promise<unknown> {

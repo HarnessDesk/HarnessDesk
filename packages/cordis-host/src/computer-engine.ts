@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { ComputerAction, ComputerApp, ComputerCapability, ComputerFrame, ComputerPermissions, ComputerSettings, ComputerState, ComputerTier } from '@harnessdesk/protocol'
 import { currentComputerInputSignal, currentComputerInvocation } from './computer-invocation.js'
+import { pluginCallNow, type PluginCallNow } from './calling-plugin.js'
 import { ComputerHelper, type ComputerHelperTransport } from './computer-helper.js'
 import { COMPUTER_APPROVAL_MS } from './computer-deadlines.js'
 
@@ -59,6 +60,9 @@ export interface ComputerEngineDependencies {
 }
 const defaultSettings = (): ComputerSettings => ({ enabled: false, alwaysAllow: [], alwaysDeny: [] })
 const stopped = () => new Error('Stopped by the person.')
+const COMPUTER_DENIED = 'Computer use for this app was denied for this conversation.'
+/** Before an app's id in a conversation's answers: a no said to a call one plugin made to another. No bundle id starts so. */
+const PLUGIN_CALLS_DENIED = 'plugin calls\n'
 function appFrom(value: unknown): ComputerApp {
   const app = value as ComputerApp | undefined
   if (!app || typeof app.name !== 'string' || typeof app.bundleId !== 'string' || !app.bundleId || !(app.pid === null || Number.isInteger(app.pid) && Number(app.pid) > 0) || typeof app.frontmost !== 'boolean') throw new Error('The computer helper returned an invalid app identity.')
@@ -74,6 +78,8 @@ export class ComputerEngine implements ComputerCapability {
   #turns = new Map<string,AbortController>()
   #calls = new Map<AbortSignal,string>()
   #grants = new Map<string, Map<string, Promise<boolean>>>()
+  /** What was allowed for one call a plugin made to another: never the conversation's, and gone with the call. */
+  #callGrants = new WeakMap<PluginCallNow, Map<string, Promise<boolean>>>()
   #stopped = new Set<string>()
   #disposed = false
   constructor(private readonly dependencies: ComputerEngineDependencies = {}) { this.#helper = dependencies.helper ?? new ComputerHelper() }
@@ -165,7 +171,7 @@ export class ComputerEngine implements ComputerCapability {
   }
   async #authorize(name: string, action?: ComputerAction | {kind:'open'}): Promise<ComputerAuthorization> {
     if (typeof name !== 'string' || !name.trim() || Buffer.byteLength(name,'utf8') > 512) throw new Error('An app name or bundle id must contain 1 to 512 UTF-8 bytes.')
-    const owner = this.#caller()
+    const owner = this.#caller(), behind = pluginCallNow()
     const app = appFrom((await this.#request({ operation: 'resolve', app: name }, owner.signal)).app)
     const id = app.bundleId.toLowerCase()
     const policy = loadPolicy().find(entry => entry.prefix ? id.startsWith(entry.bundleId.toLowerCase()) : id === entry.bundleId.toLowerCase())
@@ -186,9 +192,10 @@ export class ComputerEngine implements ComputerCapability {
     }
 
     // Saved rules are read for every call. Only an answer to an approval card
-    // belongs to the conversation.
-    if (!this.#settings().alwaysAllow.some(value => value.toLowerCase() === id)) {
-      await this.#approveApp(owner, app, tier, id)
+    // belongs to the conversation. A call one plugin made to another is asked
+    // about whatever was allowed before: no earlier answer was given for it.
+    if (behind || !this.#settings().alwaysAllow.some(value => value.toLowerCase() === id)) {
+      await this.#approveApp(owner, app, tier, id, behind)
     }
     if (owner.signal.aborted) throw stopped()
     currentComputerInvocation()
@@ -198,9 +205,20 @@ export class ComputerEngine implements ComputerCapability {
     if (owner.signal.aborted) throw stopped()
     return {app,...(await this.#claim(owner))}
   }
-  async #approveApp(owner: { conversationId: string; signal: AbortSignal }, app: ComputerApp, tier: ComputerTier, id: string): Promise<void> {
+  async #approveApp(owner: { conversationId: string; signal: AbortSignal }, app: ComputerApp, tier: ComputerTier, id: string, behind: PluginCallNow | null): Promise<void> {
     if (!this.#grants.has(owner.conversationId)) this.#grants.set(owner.conversationId, new Map())
-    const grants = this.#grants.get(owner.conversationId)!
+    const conversation = this.#grants.get(owner.conversationId)!
+    let grants = conversation
+    // A no holds for these calls too, whoever it was said to; a yes never does.
+    const denied = PLUGIN_CALLS_DENIED + id
+    if (behind) {
+      grants = this.#callGrants.get(behind) ?? new Map()
+      this.#callGrants.set(behind, grants)
+      for (const earlier of [conversation.get(denied), conversation.get(id)]) {
+        if (await earlier?.catch(() => true) === false) throw new Error(COMPUTER_DENIED)
+      }
+      if (owner.signal.aborted) throw stopped()
+    }
     let decision = grants.get(id)
     if (decision === undefined) {
       // Store the pending decision before yielding: parallel tool calls must
@@ -224,7 +242,10 @@ export class ComputerEngine implements ComputerCapability {
       throw error
     }
     if (owner.signal.aborted) throw stopped()
-    if (!granted) throw new Error('Computer use for this app was denied for this conversation.')
+    if (!granted) {
+      if (behind) conversation.set(denied, Promise.resolve(false))
+      throw new Error(COMPUTER_DENIED)
+    }
   }
   /**
    * The person's answer, or 'unanswered' once the approval bound passes. The

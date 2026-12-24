@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { pluginIdOfOwner } from '@harnessdesk/protocol'
@@ -172,6 +172,26 @@ export class PluginStore {
     })
   }
 
+  /**
+   * Whether `clear` would delete anything, in any project. Throws when a
+   * record cannot be read, which is not the same as there being nothing.
+   */
+  async holds(plugin: string): Promise<boolean> {
+    return this.#serially(plugin, async () => {
+      const folder = this.#folder(plugin)
+      const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+      for (const name of names) {
+        if (name.endsWith('.tmp')) continue
+        // What is not a record is the copy kept of a damaged one.
+        if (!name.endsWith('.json') || readRecord(await readFile(join(folder, name), 'utf8'), plugin).size > 0) return true
+      }
+      return false
+    })
+  }
+
   /** A plugin's folder is named by its id's hash: two ids a disk would read as one never share it. */
   #folder(plugin: string): string {
     return join(this.#options.directory, createHash('sha256').update(plugin).digest('hex').slice(0, 32))
@@ -277,6 +297,10 @@ let kept: PluginStore | null = null
 export const setPluginStore = (next: PluginStore | null): void => {
   kept = next
 }
+
+/** Whether a plugin has anything kept, in any project. Null when it cannot be told. */
+export const pluginStoreHolds = async (plugin: string): Promise<boolean | null> =>
+  kept ? kept.holds(plugin).catch(() => null) : false
 
 /** Forgets what an uninstalled plugin kept. Nothing to do on a host that keeps no store. */
 export const clearPluginStore = async (plugin: string): Promise<void> => {

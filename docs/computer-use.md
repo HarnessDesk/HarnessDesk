@@ -78,6 +78,12 @@ and always-deny lists use exact bundle ids. A deny wins. Editing settings
 releases current control, and removing an always-allow rule applies in existing
 conversations. An explicit approval for a conversation lasts until it closes.
 
+A tool that runs for [another plugin](extending.md#using-another-plugins-tools)
+is asked about by both plugins' names, as **Allow once** or **Deny**. Neither the
+always-allow list nor an approval of the conversation answers it, and its yes is
+for that one call. A Deny still holds: the always-deny list, the conversation's
+own, and one given to an earlier call like it in the conversation.
+
 | Tier | Apps | Allowed |
 | --- | --- | --- |
 | View only | Known web browsers, including preview channels and browsers with built-in agents | Open or activate, screenshots and accessibility reads; use browser tools for web pages |

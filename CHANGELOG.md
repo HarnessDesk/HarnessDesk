@@ -5,6 +5,13 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **A plugin can use another plugin's tools, if you agree.** The install review names each tool, and says what the plugin behind it can reach or why the tool cannot be used yet. Whenever such a tool needs your say, for a step, a site, an app or a push, HarnessDesk asks every time, names both plugins, and takes your yes for that one call. The other plugin's access is never handed over, only its answer.
+- **Removing or replacing a plugin says what happens to its saved data.** Uninstalling tells you first that any data the plugin saved will be removed. If the question mentioned no saved data and the plugin saves some before you answer, nothing is removed until you confirm again. If you install a plugin from another place over one you have, the review says where each came from, or that HarnessDesk has no record of it, and that the new one takes over the saved data and secrets.
+- **A plugin's background job ends what it still has under way.** When it finishes or is stopped, the requests and programs it is still running end with it.
+- **A command you allow from a plugin's own screen runs in the folder that was open when it asked.** Opening another project before you answer takes the question back.
+
 ## 0.8.0-beta.3 — 2026-12-24
 
 This beta lets plugins do more, and repairs something every 0.8.0 beta carried: after HarnessDesk updated itself, a few of its files could no longer be read. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

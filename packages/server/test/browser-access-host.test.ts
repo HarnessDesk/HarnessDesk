@@ -1,4 +1,4 @@
-import { ExtensionKernel, setBrowserAccess, setBrowserEngine } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, setBrowserAccess, setBrowserEngine, withCallingPlugin } from '@harnessdesk/cordis-host'
 import { browserPlugin } from '@harnessdesk/plugins'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -410,4 +410,49 @@ test('saved sign-ins ask on the current document, mask later tools and refuse de
   url = 'https://example.com/'
   await harness.host.call('app/signIns/add', { site: 'example.com', username, password })
   assert.match(JSON.stringify(await use()), /Sign-in is refused/)
+})
+
+/** One plugin's call to another's tool, as the desk runs one. */
+const forPlugin = <T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  withCallingPlugin({ id: 'release', name: 'Release' }, run, { called: { id: 'word-count', name: 'Word count' }, ...(signal ? { signal } : {}) })
+
+test('a site a plugin reaches through another one is asked about by both names, for that call alone', async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const access = harness.host.browserAccess
+  const url = 'https://example.com/login'
+  // The agent has the site for the turn.
+  const own = access.admit({ kind: 'site', url }, identity)
+  const first = await browserAsk(harness, params, 'site')
+  await harness.host.call('approval/respond', { ...params, approvalId: first.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  await own
+
+  const work = forPlugin(() => access.admit({ kind: 'site', url }, identity))
+  const card = await browserAsk(harness, params, 'site')
+  assert.ok(card.type === 'permission')
+  assert.match(card.summary, /^Allow .+ to use example\.com\?$/)
+  assert.equal(card.reason, 'Asked by Release, through Word count. It will be able to open, read and act in pages on this site.')
+  assert.deepEqual(card.options.map((option) => option.label), ['Allow once', "Don't allow"])
+  await harness.host.call('approval/respond', { ...params, approvalId: card.id, decision: { type: 'option', optionId: BROWSER_ALLOW_TURN } })
+  await work
+
+  const stop = new AbortController()
+  const stopped = forPlugin(() => access.admit({ kind: 'site', url }, identity), stop.signal).then(() => 'allowed', (error: Error) => error.message)
+  await browserAsk(harness, params, 'site')
+  stop.abort()
+  assert.equal(await stopped, 'The call ended before the person answered about example.com.')
+  await until(() => pending(harness, params).length === 0, 5_000, 'the card to be withdrawn')
+  // The agent still has what it was given, and is asked nothing.
+  await access.admit({ kind: 'site', url }, identity)
+  assert.equal(pending(harness, params).length, 0)
+})
+
+test('a plugin that hands the browser over through another one is named with it, and the pane says so', async (t) => {
+  const { harness, params, identity } = await desk(t)
+  const returned = forPlugin(() => harness.host.browserAccess.handoff('Sign in to example.com', identity))
+  const ask = await browserAsk(harness, params, 'handoff')
+  const words = 'Asked by Release, through Word count. Sign in to example.com'
+  assert.ok(ask.type === 'permission' && ask.browser?.kind === 'handoff')
+  assert.deepEqual([ask.reason, ask.browser.reason], [words, words])
+  await harness.host.call('approval/respond', { ...params, approvalId: ask.id, decision: { type: 'option', optionId: BROWSER_RETURNED } })
+  assert.equal(await returned, 'The person returned control.')
 })

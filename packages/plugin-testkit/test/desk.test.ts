@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 import { resultText, startKit, type KitOptions } from '../src/index.js'
 
@@ -84,6 +86,12 @@ test('a job’s Stop reaches a service that has not answered', async (t) => {
   const id = await kit.startJob('draw', { prompt: 'a lighthouse' })
   while (kit.requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(kit.requests[0]?.stopped, false)
+  // A service may take long, and memory is cleared meanwhile.
+  setFlagsFromString('--expose-gc')
+  for (let i = 0; i < 3; i++) {
+    runInNewContext('gc')()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   assert.equal(kit.stopJob(id), true)
   assert.equal((await kit.settled(id)).state, 'cancelled')
   assert.equal(kit.requests[0]?.stopped, true)
@@ -192,10 +200,12 @@ test('a page that is closed takes its question with it, and one whose plugin was
   const kit = await started(t, { consent: async () => { asked(); await answered; return 'yes' as const } })
   await kit.load(SAMPLE)
   const page = await kit.page('sample')
-  void page.press(() => page.app.run('publish', 'the cut'))
+  const run = page.press(() => page.app.run('publish', 'the cut'))
   await question
   page.close()
   assert.equal(page.closed, 'closed')
+  await assert.rejects(run, /This screen was closed before its answer came/)
+  await assert.rejects(page.app.call('status'), /This screen is closed/)
   answer()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal((kit.panels()[0]?.data as { blocks: { text?: string }[] }).blocks[0]?.text, 'Not read yet', 'the yes that came too late ran nothing')

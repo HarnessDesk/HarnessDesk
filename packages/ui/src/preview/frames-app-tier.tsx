@@ -145,6 +145,19 @@ const updateStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app(
     : undefined,
 }
 
+/** A package that has the installed plugin's id and comes from somewhere else: both places first, then what it changes. */
+const elsewhereStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('word-count', 'Word count', { app: undefined })] })
+;(elsewhereStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
+  request: async (method: string) => method === 'plugin/inspect'
+    ? {
+        id: 'word-count', name: 'Word count', version: '0.3.2', permissions: ['Read files in the open project'],
+        alreadyInstalled: true, manifestDigest: 'e'.repeat(64), source: { kind: 'git', url: 'https://example.com/widgets/word-count.git', ref: 'v0.3.2', commit: 'a'.repeat(40) },
+        replaces: { source: { kind: 'npm', specifier: '@acme/word-count@0.3.1', version: '0.3.1' } },
+        update: { from: { version: '0.3.1' }, changes: [] },
+      }
+    : undefined,
+}
+
 /** A plugin that uses proposed APIs, in a released build with them off, whose id kept a secret from an earlier install. */
 const proposalsStore = previewStore({ ...store.getSnapshot(), theme, plugins: [], proposedApi: { packaged: true, saved: false, allowed: false } })
 ;(proposalsStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
@@ -157,9 +170,10 @@ const proposalsStore = previewStore({ ...store.getSnapshot(), theme, plugins: []
     : undefined,
 }
 
-/** Uninstall asked first: the stored secrets it deletes, and the choice to keep them. */
+/** Uninstall asked first: the saved data and stored secrets it deletes, and the choice to keep the secrets. */
 const uninstallStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('release-checks', 'Release checks', { app: undefined })] })
 Object.assign(uninstallStore, {
+  pluginDataKept: async () => true,
   listPluginSecrets: async (pluginId: string) => ({
     pluginId, protection: 'macOS Keychain', available: true,
     items: [
@@ -177,6 +191,7 @@ export const AppTierFrames = () => {
   const scene = params.get('scene')
   const [install, setInstall] = useState(true)
   const [update, setUpdate] = useState(true)
+  const [elsewhere, setElsewhere] = useState(true)
   const [proposals, setProposals] = useState(true)
   const [uninstall, setUninstall] = useState(true)
   const show = (name: string) => !scene || scene === name
@@ -191,12 +206,17 @@ export const AppTierFrames = () => {
         <Mount with={updateStore}><Themed />{update && <InstallPlugin source="@acme/word-count@0.4.0" purpose="update" onClose={() => setUpdate(false)} />}</Mount>
       </div>
     </Frame>}
+    {show('elsewhere') && <Frame id="app-elsewhere" title="A package from another place over the installed one — both places, and what passes on">
+      <div className="relative h-[480px]" style={{ transform: 'translateZ(0)' }}>
+        <Mount with={elsewhereStore}><Themed />{elsewhere && <InstallPlugin source="https://example.com/widgets/word-count.git#v0.3.2" onClose={() => setElsewhere(false)} />}</Mount>
+      </div>
+    </Frame>}
     {show('proposals') && <Frame id="app-proposals" title="An install that uses proposed APIs — named, with the switch it waits for">
       <div className="relative h-[700px]" style={{ transform: 'translateZ(0)' }}>
         <Mount with={proposalsStore}><Themed />{proposals && <InstallPlugin source="index:release-checks@1.0.0" purpose="index" onClose={() => setProposals(false)} />}</Mount>
       </div>
     </Frame>}
-    {show('uninstall') && <Frame id="app-uninstall" title="Uninstall, asked first — the stored secrets it deletes, and keeping them">
+    {show('uninstall') && <Frame id="app-uninstall" title="Uninstall, asked first — the saved data and secrets it deletes, and keeping the secrets">
       <div className="relative h-[480px]" style={{ transform: 'translateZ(0)' }}>
         <Mount with={uninstallStore}><Themed />{uninstall && <UninstallPlugin pluginId="release-checks" name="Release checks" onCancel={() => setUninstall(false)} onConfirmed={() => setUninstall(false)} />}</Mount>
       </div>

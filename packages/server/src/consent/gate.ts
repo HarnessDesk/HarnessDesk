@@ -1,6 +1,7 @@
 import type { ConsentAnswer, ConsentPort, ConsentQuestion, ConsentSpend } from '@harnessdesk/cordis-host'
 import {
   actionLabel,
+  askedByLine,
   consentModeAllowed,
   type ApprovalOption,
   type ConsentAnsweredBy,
@@ -105,7 +106,10 @@ export class ConsentGate implements ConsentPort {
     const project = await this.#options.projectOf(question.scope).catch(() => null)
     const action = question.action
     const policyMode = await this.#mode(question, project)
-    const mode = (question.hookAsk || question.accessReasons?.length) && policyMode !== 'off' ? 'ask' : policyMode
+    // A plugin's call is asked about every time. "Act" was said of the plugin whose step it is, not of the one that calls it;
+    // Off and a dry run hold for both.
+    const mode = (question.hookAsk || question.accessReasons?.length) && policyMode !== 'off' ? 'ask'
+      : question.callingPlugin && policyMode === 'act' ? 'ask' : policyMode
     const entry = (answer: ConsentRecordEntry['answer'], by: ConsentAnsweredBy, extra: Partial<ConsentRecordEntry> = {}): ConsentRecordEntry => ({
       ...(requester.kind === 'flow' ? { flow: requester.flow } : {}),
       ...(requester.kind === 'flow' && by === 'person' && requester.device ? { device: requester.device } : {}),
@@ -113,6 +117,7 @@ export class ConsentGate implements ConsentPort {
       project,
       plugin: question.plugin,
       ...(question.toolPlugin ? { toolPlugin: question.toolPlugin } : {}),
+      ...(question.callingPlugin ? { callingPlugin: question.callingPlugin.id } : {}),
       action: action?.id ?? question.named ?? null,
       sentence: question.sentence,
       details: question.details,
@@ -201,7 +206,7 @@ export class ConsentGate implements ConsentPort {
       return this.#no(entry('withdrawn', 'host', { reason: 'the call was gone before it was asked' }), WITHDRAWN(question.sentence))
     }
     const action = question.action
-    const standing = action !== null && action.fromNowOn && project !== null && policyMode === 'ask'
+    const standing = action !== null && action.fromNowOn && project !== null && policyMode === 'ask' && !question.callingPlugin
     const standingHint = question.hookAsk || question.accessReasons?.length
       ? 'Sets this action to Act in this project. Other approval requirements still apply.'
       : FROM_NOW_ON_HINT
@@ -228,6 +233,8 @@ export class ConsentGate implements ConsentPort {
     const held: HeldQuestion = {
       summary: question.sentence,
       reason: [
+        // A hook's question carries the hook's plugin; the tool is still the one the caller went through.
+        ...(question.callingPlugin ? [askedByLine(question.callingPlugin, { id: question.toolPlugin ?? question.plugin, name: question.toolPluginName ?? question.pluginName })] : []),
         `${question.pluginName} waits for your say before this step.`,
         ...(question.accessReasons ?? []),
         ...(policyMode === 'observe' ? ['The project setting allows a dry run only.'] : []),

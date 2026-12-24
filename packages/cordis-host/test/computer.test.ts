@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ComputerEngine } from '../src/computer-engine.js'
+import { withCallingPlugin } from '../src/calling-plugin.js'
 import { withComputerInvocation } from '../src/computer-invocation.js'
 import type { ComputerSettings } from '@harnessdesk/protocol'
 
@@ -449,4 +450,52 @@ test('host and native consume the exact same canonical app policy resource',asyn
   const source=new URL('../../native/mac-control/Sources/MacControlCore/Resources/app-policy.json',import.meta.url)
   const bundled=new URL('../src/computer-policy.json',import.meta.url)
   assert.deepEqual(JSON.parse(readFileSync(bundled,'utf8')),JSON.parse(readFileSync(source,'utf8')))
+})
+
+/** One plugin's call to another's tool, inside a conversation. */
+const forPlugin = <T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  withCallingPlugin({ id: 'release', name: 'Release' }, run, { called: { id: 'word-count', name: 'Word count' }, ...(signal ? { signal } : {}) })
+
+test('a call one plugin makes to another is asked about whatever was allowed before, and its yes is for that call alone', async () => {
+  const f = fixture({ enabled: true, alwaysAllow: [app.bundleId], alwaysDeny: [] })
+  // Always allowed: an agent is not asked.
+  await f.run(() => f.engine.read('TextEdit'))
+  assert.equal(f.approvals.length, 0)
+  await f.run(() => forPlugin(async () => {
+    await f.engine.read('TextEdit')
+    await f.engine.read('TextEdit')
+    assert.equal(f.approvals.length, 1, 'once for the one call')
+  }))
+  await f.run(() => forPlugin(() => f.engine.read('TextEdit')))
+  assert.equal(f.approvals.length, 2, 'and again for the next one')
+
+  // What the conversation was allowed on a card is not the plugin's either, nor the other way round.
+  const g = fixture()
+  await g.run(() => g.engine.read('TextEdit'))
+  await g.run(() => forPlugin(() => g.engine.read('TextEdit')))
+  assert.equal(g.approvals.length, 2)
+  const h = fixture()
+  await h.run(() => forPlugin(() => h.engine.read('TextEdit')))
+  await h.run(() => h.engine.read('TextEdit'))
+  assert.equal(h.approvals.length, 2)
+})
+
+test('a no about an app holds for calls plugins make later, and a no to one of those leaves the agent to be asked', async () => {
+  const f = fixture()
+  f.deny()
+  await assert.rejects(f.run(() => forPlugin(() => f.engine.read('TextEdit'))), /denied for this conversation/)
+  await assert.rejects(f.run(() => forPlugin(() => f.engine.read('TextEdit'))), /denied for this conversation/)
+  assert.equal(f.approvals.length, 1, 'the second call did not ask again')
+  await assert.rejects(f.run(() => f.engine.read('TextEdit')), /denied for this conversation/)
+  assert.equal(f.approvals.length, 2, 'the agent was asked about itself')
+  // The agent's no is a plugin's too.
+  const g = fixture()
+  g.deny()
+  await assert.rejects(g.run(() => g.engine.read('TextEdit')), /denied for this conversation/)
+  await assert.rejects(g.run(() => forPlugin(() => g.engine.read('TextEdit'))), /denied for this conversation/)
+  assert.equal(g.approvals.length, 1)
+  // And the person's list of apps nothing may use needs no question.
+  const never = fixture({ enabled: true, alwaysAllow: [], alwaysDeny: [app.bundleId] })
+  await assert.rejects(never.run(() => forPlugin(() => never.engine.read('TextEdit'))), /denied/)
+  assert.equal(never.approvals.length, 0)
 })

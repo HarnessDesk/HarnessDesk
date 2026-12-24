@@ -2260,10 +2260,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     projectPlugin: optional(atMost(64, isFilled)),
     packageDigest: optional(packageDigestField),
     gitCommit: optional(pluginGitCommitField),
+    review: optional(atMost(64, isFilled)),
   }),
   'plugin/project/read': isObject,
   'plugin/project/pin': shape({ pluginId: atMost(64, isFilled) }),
-  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean) }),
+  'plugin/uninstall': shape({ pluginId: isString, keepSecrets: optional(isBoolean), expectNoData: optional(isBoolean) }),
+  'plugin/data/read': goalShape({ pluginId: atMost(64, isFilled) }),
   // Answered on the client surface too, so nothing beyond the id is taken.
   'plugin/api': goalShape({}),
   'plugin/describe': goalShape({ pluginId: atMost(64, isFilled) }),

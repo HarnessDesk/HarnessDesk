@@ -83,7 +83,8 @@ const rig = async (t: TestContext, label: string): Promise<Rig> => {
   const host = hosts.make(label, { invokeTimeoutMs: 30_000, env: { HARNESSDESK_PLUGINS: store } })
   t.after(async () => { await host.dispose(); await rm(dir, { recursive: true, force: true }) })
   await host.loadInstalledPlugins()
-  await host.installPlugin(source, (await host.inspectPlugin(source)).manifestDigest)
+  const shown = await host.inspectPlugin(source)
+  await host.installPlugin(source, shown.manifestDigest, { review: shown.review })
   const events: ExtensionEvent[] = []
   const stop = host.subscribe((event) => { events.push(event) })
   t.after(stop)
@@ -279,7 +280,8 @@ test('a save read before the plugin was installed again from another folder does
   for (let i = 0; i < 1500; i++) await writeFile(join(other, 'pages', `${i}.txt`), String(i))
   await writeFile(join(source, 'index.js'), pluginCode('second'))
 
-  const installing = host.installPlugin(other, (await host.inspectPlugin(other)).manifestDigest)
+  const shown = await host.inspectPlugin(other)
+  const installing = host.installPlugin(other, shown.manifestDigest, { review: shown.review })
   const staging = join(store, '.staging')
   await until(async () => (await readdir(staging).catch(() => [] as string[])).some((name) => name.startsWith('reloadable.install-')), 10_000)
   const result = await reload()

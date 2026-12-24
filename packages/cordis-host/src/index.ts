@@ -10,7 +10,7 @@ export type { PreparedSignIn } from './browser-sign-in.js'
 export type { PictureEngine, Comparison } from './pictures.js'
 export type { ServerEngine, ServerRequest } from './servers.js'
 export { ArtifactStore, artifactKindOf, artifactMimeType, readRetention, type ArtifactPutRequest } from './artifact-store.js'
-export { PluginStore, PLUGIN_STORE_LIMITS, STORE_PROPOSAL, clearPluginStore, setPluginStore, type PluginStoreOptions, type StoreApi } from './plugin-store.js'
+export { PluginStore, PLUGIN_STORE_LIMITS, STORE_PROPOSAL, clearPluginStore, pluginStoreHolds, setPluginStore, type PluginStoreOptions, type StoreApi } from './plugin-store.js'
 export { FILES_PROPOSAL, type FilesApi } from './files.js'
 export { BINARY_BYTES_LIMIT, BINARY_PROPOSAL, type BinaryApi, type BinaryRequestInit, type BinaryResponse } from './binary.js'
 export type { ProgramOutput, ProgramStream } from './program-output.js'
@@ -27,7 +27,11 @@ export {
   artifactForAgent,
   jobForAgent,
   JOB_PROJECT_MOVED,
+  JOB_PROJECT_OPENED,
   pluginIdOf,
+  assertCommandFolder,
+  commandJobScope,
+  keepsFolder,
   sameJobProject,
   type ArtifactPut,
   type ArtifactPutSpec,
@@ -95,8 +99,10 @@ export {
   type InstalledPlugin,
 } from './installer.js'
 export {
+  copyOnDisk,
   previousCopy,
   readInstallRecord,
+  recordedSource,
   readInstalledForReview,
   recordedIndex,
   rollback,
@@ -107,7 +113,10 @@ export { GitSourceError, fetchGitSource, listRemoteTags, parseTags } from './git
 export { packageDigest } from './package-digest.js'
 export { checkInstalled, checkUpdates, grantChanges, updateReview, type InstalledForCheck, type UpdateSources } from './plugin-updates.js'
 export { PluginIndexError, checkIndexUrl, fetchPluginIndex, parsePluginIndex } from './plugin-index.js'
-export { ConsentRecord, consentPath, manifestDigest, type ConsentCheck, type ConsentEntry } from './plugin-consent.js'
+export {
+  agreedCopy, ConsentRecord, consentPath, coversCopy, manifestDigest, rolledBack,
+  type AgreedCall, type ConsentBinding, type ConsentCheck, type ConsentEntry, type PluginCopy,
+} from './plugin-consent.js'
 export { parseVersion, satisfiesRange, versionRangeProblem } from './version-range.js'
 export { checkConfig, type ConfigCheck } from './config-schema.js'
 export {
@@ -145,6 +154,12 @@ export type {
   ToolSpec,
   UiSpec,
 } from './services.js'
+export { callingPlugin, pluginCallNow, resumePluginCall, withCallingPlugin, type PluginCaller, type PluginCallNow } from './calling-plugin.js'
+export {
+  assertNamesPlugin, boundPluginAnswer, CALLER_GONE_REFUSAL, CALLS_AT_ONCE_REFUSAL, CALLS_IN_ALL_REFUSAL, cleanPluginCall, namesPluginCall, NO_PLUGIN_CALLS_REFUSAL, notNamedRefusal,
+  OUTSIDE_TOOL_CALL_REFUSAL, PLUGINS_PROPOSAL, pluginSourceKey, THIRD_PLUGIN_REFUSAL,
+  type PluginCallEngine, type PluginCallRequest, type PluginCallStatus, type PluginsApi, type RawPluginCall,
+} from './plugin-calls.js'
 export { cleanNote, type NotifyApi, type PluginNote, type PluginNoteResult, type PluginNotes } from './notify.js'
 export { PANEL_BLOCKS, type PanelBlock, type PanelBlocks, type PanelButton, type PanelChart, type PanelListItem, type PanelMedia, type PanelProgress, type PanelTable, type PanelTableColumn } from './blocks.js'
 export {
@@ -209,6 +224,7 @@ export { setHttpTransport, type HttpTransport } from './http-transport.js'
 export { AgentsService, setAgentsEngine, type AgentsEngine, type AgentsScope, type AskAnswer, type AskInput } from './agents.js'
 export {
   answerConsentRequest,
+  askedByPlugin,
   cleanConsentRequest,
   cleanConsentSpend,
   CONSENT_MISSING,
@@ -220,6 +236,7 @@ export {
   consentPort,
   consentRequestDigest,
   decideConsent,
+  runningToolCall,
   setConsentEngine,
   setConsentPort,
   spendConsentToken,
