@@ -70,6 +70,8 @@ const desk = async () => {
     findings: [finding('f-1')] as FindingView[], sealed: false, sealFails: false, ledgerProblem: null as string | null, listed: [] as string[],
     command: 'pnpm test', looks: [] as [string, number][], lookFails: null as Error | null, retries: [] as [string, number, string][], retryFails: null as Error | null,
     worker: true, leadSteers: [] as string[],
+    /** The worker took the words and the Lead could not say so: what its steer throws after they went. */
+    leadUnsure: null as Error | null,
   }
   let attached: PhoneLinkControl | null = null
   const acts = new PhoneActs(join(dir, 'phone-acts.json'), () => state.now)
@@ -148,6 +150,7 @@ const desk = async () => {
     leadSteer: async ({ text }: { text: string }) => {
       if (!state.worker) throw Object.assign(new Error('No worker is running on a goal.'), { wireCode: 'lead-steer-unavailable' })
       state.leadSteers.push(text)
+      if (state.leadUnsure) throw state.leadUnsure
       return { phase: 'running', steers: state.leadSteers.map(one => ({ text: one })) }
     },
     leadThreadRead: async () => ({ phase: 'running', steers: state.leadSteers.map(one => ({ text: one })), readAgain: true }),
@@ -541,6 +544,25 @@ test('words for the Lead’s worker are sent once per key, and the Lead’s own 
     assert.equal((await phone.request('lead/steer', { text: 'No key' })).ok, false)
     assert.deepEqual((await d.host.call('lead/steer', { text: 'From the window' }) as { steers: unknown[] }).steers.length, 3)
     assert.equal(d.state.leadSteers.length, 3)
+    // The worker may have taken the words, and the Lead cannot say: an error that is not one of its own refusals. The
+    // key stays taken, the phone is told to look first, and the same key never sends the words a second time.
+    for (const unsure of [new Error('The worker may already have these words.'), Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })]) {
+      const before: number = d.state.leadSteers.length, n: number = 10 + before
+      d.state.leadUnsure = unsure
+      const first = await steer(n, 'Keep the public API as it is')
+      assert.deepEqual([first.ok, first.error.code, first.error.message], [false, 'keyUsed', NOT_SETTLED])
+      d.state.leadUnsure = null
+      const again = await steer(n, 'Keep the public API as it is')
+      assert.deepEqual([again.ok, again.error.code, again.error.message], [false, 'keyUsed', NOT_SETTLED], 'still not settled, with the worker well again')
+      assert.equal(d.state.leadSteers.length, before + 1, 'sent once')
+      // And after a restart: the record on disk still holds the key as begun, and a desk that reads it does nothing.
+      const path = join(d.dir, 'phone-acts.json')
+      const held = JSON.parse(await readFile(path, 'utf8')).acts.find((act: { key: string }) => act.key === key(n))
+      assert.deepEqual([held.kind, held.target, held.state], ['lead-steer', 'lead', 'pending'])
+      let ran = 0
+      assert.deepEqual(await new PhoneActs(path, () => d.state.now).once(held.device, key(n), 'lead-steer', 'lead', async () => { ran++; return { state: 'sent' } }), { problem: NOT_SETTLED, code: 'keyUsed' })
+      assert.equal(ran, 0)
+    }
   } finally { await d.done() }
 })
 

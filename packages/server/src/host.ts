@@ -52,7 +52,7 @@ import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead
 import { createLeadDigestObserver } from './lead/digest-observer.js'
 import { teamLeadStage } from './work-stage.js'
 import { loadLeadProjectPolicy } from './lead/project-policy.js'
-import { LeadControls, leadRefusal } from './lead/controls.js'
+import { LeadControls, leadRefusal, steerFirstSeat } from './lead/controls.js'
 import type { LeadContextStore } from './lead/context-store.js'
 import { LeadMemoryStore } from './lead/memory.js'
 import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './lead/memory-search.js'
@@ -5899,13 +5899,17 @@ export class Host {
       steerWorker: async text => {
         const board = journal.state.runs.at(-1)?.teamId
         if (!board) return false
-        for (const seat of this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed)) {
-          try {
-            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
-            return true
-          } catch { /* Not in a turn, or gone: try the next seat. */ }
-        }
-        return false
+        const address = (seat: { readonly session: { readonly runtime: string; readonly sessionId: string } }) => ({ runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId) })
+        return steerFirstSeat(this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed), {
+          // Refused or failed here, the words never left the desk: the seat is gone, wrapped, or cannot be opened.
+          reach: async seat => { this.#assertDispatchable(address(seat)); await this.#live(address(seat)) },
+          send: async seat => {
+            await this.call('turn/steer', { ...address(seat), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
+          },
+          // Not in a turn, or the agent's own refusal: the next seat is tried. A timeout, a dropped link or an agent
+          // that exited does not say whether the words went, and no other seat is handed them.
+          sentNothing: error => steerRejection(error) !== null,
+        })
       },
       performAction: input => personActions.perform(input),
       revokeApproval: input => personActions.revoke(input),

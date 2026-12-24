@@ -73,7 +73,14 @@ may do, each to something it is already shown. The code is
   be shown whole on a phone is not run from one. The phone names a Team and a
   check, and never sends a command.
 - **Words for the Lead's worker** go where the window's go. The Lead's own
-  refusal (`lead-steer-unavailable`) reaches the phone with its code.
+  refusal (`lead-steer-unavailable`) reaches the phone with its code: it
+  says nothing was sent, and the key is free. The words are handed to the
+  first seat that takes them. A seat known not to have taken them (it had no
+  turn, it refused, or it could not be reached) is passed over. A failure
+  that does not say whether they went (a timeout, a dropped link, an agent
+  that exited) stops there: no second seat is handed them, the key stays
+  taken, and the phone is told to look before sending again, now and after a
+  restart. So is any failure after the words have gone.
 
 ## What a phone is told beside these
 

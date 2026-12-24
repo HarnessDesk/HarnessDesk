@@ -1362,8 +1362,16 @@ export class PhoneWork {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts || params.key === undefined) return refuse('Send a key with words for the Lead’s worker.')
     let window: HostResult<'lead/steer'> | null = null
-    // The Lead's own refusal keeps its code: nothing was sent, and the key is free.
-    const answer = await acts.once<{ readonly state: 'sent' }>(device.id, params.key, 'lead-steer', 'lead', async () => { window = await steer({ text: params.text }); return { state: 'sent' } })
+    // The Lead's own refusal keeps its code: nothing was sent, and the key is free. Every refusal of the Lead's has a
+    // code. A failure without one does not say the words stayed here (a worker that may have taken them, a fault
+    // after they went), so the key stays taken and the phone is told to look before sending again.
+    const answer = await acts.once<{ readonly state: 'sent' }>(device.id, params.key, 'lead-steer', 'lead', async () => {
+      try { window = await steer({ text: params.text }) } catch (error) {
+        if (typeof (error as { readonly wireCode?: unknown } | null)?.wireCode !== 'string') throw new PhoneActUnsettled()
+        throw error
+      }
+      return { state: 'sent' }
+    })
     if ('code' in answer) throw Object.assign(new PhoneWorkRefusal(answer.problem), { wireCode: answer.code })
     return window ?? read()
   }
