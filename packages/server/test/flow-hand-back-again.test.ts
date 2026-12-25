@@ -30,7 +30,10 @@ const started = async (t: TestContext, options: object = {}) => {
   const { runtime, sessionId } = rig.sessionOf('seat-1')
   const ended = async () => { await rig.flows.reArm(runtime, sessionId) }
   /** The agent's program went away; `cutOff` when a turn was running in it. */
-  const stopped = async (cutOff = true) => { await rig.flows.agentStopped(runtime, sessionId, cutOff) }
+  const stopped = async (cutOff = true) => {
+    rig.busySeats.delete('seat-1')
+    await rig.flows.agentStopped(runtime, sessionId, cutOff)
+  }
   return { rig, run, orders, read, ended, stopped }
 }
 
@@ -42,6 +45,11 @@ const until = async (what: string, reached: () => boolean): Promise<void> => {
   }
 }
 const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/** Every order from here on begins a turn as it is taken, as an agent's does. */
+const takesOrders = (rig: Awaited<ReturnType<typeof goalRig>>): void => {
+  let turn = 100
+  rig.onOrder = (seat) => { rig.lastTurns.set(String(seat.id), `turn-${++turn}`); rig.busySeats.add(String(seat.id)) }
+}
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code })
 
 test('a conversation that will not open after its turn is tried again, and its card goes back once it opens (#2919)', async (t) => {
@@ -141,8 +149,10 @@ test('a desk that starts sends one order for one ended turn, and the turn that b
   await rig.flows.flush()
   assert.equal(orders(), 2, 'and not a second time by the start')
   rig.lastTurns.set('seat-1', 'turn-2')
+  rig.busySeats.add('seat-1')
   await quiet(400)
   assert.equal(orders(), 2, 'the order began, so nothing is owed')
+  rig.busySeats.delete('seat-1')
   await ended()
   assert.equal(orders(), 3, 'its own end hands the card back')
   assert.equal(read().state, 'running')
@@ -337,12 +347,13 @@ test('an agent’s own handoff never changes the word it answered in the reason 
 
 test('an agent that stops in the middle of a turn has the card handed back once it can be reached (#2935)', async (t) => {
   const { rig, orders, read, stopped } = await started(t)
+  takesOrders(rig)
   let left = 2
   rig.onReseat = () => { if (left > 0) { left -= 1; throw refusal('notRunning', 'the agent is not running') } }
   await stopped()
   assert.equal(read().state, 'running')
   await until('the card sent again', () => orders() === 2)
-  await quiet(80)
+  await quiet(150)
   assert.equal(orders(), 2, 'sent once')
   assert.equal(read().state, 'running')
 })
@@ -350,11 +361,13 @@ test('an agent that stops in the middle of a turn has the card handed back once 
 test('an agent that stops and does not come back stops the Run, which says what happened and what to do (#2935)', async (t) => {
   {
     const { rig, orders, read, stopped } = await started(t)
-    rig.onReseat = () => { throw refusal('notInstalled', 'The agent is not installed on this machine.') }
+    let asked = 0
+    rig.onReseat = () => { asked += 1; throw refusal('notInstalled', 'The agent is not installed on this machine.') }
     await stopped()
     await until('the Run stopped', () => read().state !== 'running')
     assert.equal(read().state, 'stalled')
-    assert.equal(read().reason, 'The agent stopped while it was working on card #1, and could not be started again: The agent is not installed on this machine. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
+    assert.equal(read().reason, 'The agent stopped while it was working on card #1, and did not come back: The agent is not installed on this machine. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
+    assert.equal(asked, 4, 'asked once, and once after each wait')
     assert.equal(orders(), 1)
   }
   {
@@ -366,31 +379,217 @@ test('an agent that stops and does not come back stops the Run, which says what 
   }
 })
 
-test('an agent that keeps stopping is not handed the card for ever (#2935)', async (t) => {
-  const { orders, read, stopped } = await started(t)
-  for (const sent of [2, 3, 4]) { await stopped(); assert.equal(orders(), sent) }
-  await stopped()
-  assert.equal(orders(), 4)
-  assert.equal(read().state, 'stalled')
-  assert.equal(read().reason, 'The agent stopped again while it was working on card #1. The Team had already handed the card back 3 times in an hour, so it stopped there. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
+test('an agent that keeps stopping is not handed the card for ever, and the Run counts only what happened (#2935)', async (t) => {
+  {
+    const { rig, orders, read, stopped } = await started(t)
+    takesOrders(rig)
+    for (const sent of [2, 3, 4]) { await stopped(); assert.equal(orders(), sent) }
+    await stopped()
+    assert.equal(orders(), 4)
+    assert.equal(read().state, 'stalled')
+    assert.equal(read().reason, 'The agent stopped while it was working on card #1. The Team had already handed the card back 3 times in the last hour, so it stopped there. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
+  }
+  {
+    // A Flow that hands nothing back: its first crash is no "again", and nothing was handed back "0 times".
+    const rig = await goalRig(t, { executionOptions: WAITS })
+    const run = await rig.start(WRITE.replace('name: Write', 'name: Write\nrearm: 0'), AGENTS)
+    await rig.flows.flush()
+    const { runtime, sessionId } = rig.sessionOf('seat-1')
+    await rig.flows.agentStopped(runtime, sessionId, true)
+    const read = rig.executions.runs().find((one) => one.id === run.id)!
+    assert.equal(read.state, 'stalled')
+    assert.equal(read.reason, 'The agent stopped while it was working on card #1. This Flow does not hand a card back, so it stopped there. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
+  }
 })
 
-test('an order an agent took and never began goes out again when the agent stops, and a resting agent is owed nothing (#2935)', async (t) => {
+test('an order an agent took and never began goes out again when the agent stops, and a finished card is owed nothing (#2935)', async (t) => {
   {
     const { rig, orders, ended, stopped } = await started(t)
     rig.lastTurns.set('seat-1', 'turn-1')
     await ended()
     assert.equal(orders(), 2)
+    takesOrders(rig)
     await stopped(false)
     assert.equal(orders(), 3, 'the order that went with the agent is sent again')
+    await quiet(150)
+    assert.equal(orders(), 3)
   }
   {
-    const { rig, orders, ended, stopped } = await started(t)
+    const { rig, run, orders, stopped } = await started(t)
+    await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+    await rig.flows.flush()
+    await stopped(false)
+    await quiet(150)
+    assert.equal(orders(), 1, 'nothing was cut off')
+    assert.ok(run.id)
+  }
+})
+
+test('an agent that stops before it begins, and again leaves its card unbegun, stops the Run (#2935)', async (t) => {
+  for (const restarted of [true, false]) {
+    const { rig, orders, read, ended, stopped } = await started(t)
+    if (restarted) await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    if (restarted) { await rig.flows.resume(); await rig.flows.flush() } else await ended()
+    assert.equal(orders(), 2)
+    await stopped(false)
+    assert.equal(orders(), 3, 'handed back for the order that was lost')
+    assert.equal(read().state, 'running')
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, 'Card #1 was handed back to its Seat after its agent stopped, and the Seat took it but did not begin. Open its conversation to see why.')
+    assert.equal(orders(), 3)
+  }
+})
+
+test('a Run never reads as running over an open card nobody will move, whatever left it so (#2935)', async (t) => {
+  const GONE = 'The Seat for card #1 is closed, so its card was not handed back. This run cannot continue; start a new one to pick up the work.'
+  const letGo = (rig: Awaited<ReturnType<typeof goalRig>>): void => {
+    rig.seats.set('seat-1', { ...rig.seats.get('seat-1')!, closed: { at: Date.now(), why: 'released' } })
+  }
+  for (const when of ['before the first look', 'while it is tried again', 'while its order is out', 'as its turn ends'] as const) {
+    const { rig, read, ended, stopped } = await started(t)
+    if (when === 'before the first look') {
+      const looking = stopped()
+      letGo(rig)
+      await looking
+    } else if (when === 'while it is tried again') {
+      rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+      await stopped()
+      letGo(rig)
+    } else if (when === 'while its order is out') {
+      rig.lastTurns.set('seat-1', 'turn-1')
+      await stopped()
+      letGo(rig)
+    } else {
+      letGo(rig)
+      await ended()
+    }
+    await until(`the Run stopped: ${when}`, () => read().state !== 'running')
+    assert.equal(read().state, 'stalled', when)
+    assert.equal(read().reason, GONE, when)
+  }
+  {
+    // The Seat is there and idle, its last turn is over, and no end was ever reported.
+    const { rig, orders, read, ended, stopped } = await started(t)
     rig.lastTurns.set('seat-1', 'turn-1')
     await ended()
     rig.lastTurns.set('seat-1', 'turn-2')
+    takesOrders(rig)
     await stopped(false)
-    assert.equal(orders(), 2, 'nothing was cut off')
+    assert.equal(orders(), 2, 'not at once: its end may still be on its way')
+    await until('the card handed back', () => orders() === 3)
+    assert.equal(read().state, 'running')
+  }
+})
+
+test('a card lost with the agent while it was being sent is handed back, and one whose turn began is never sent twice (#2935)', async (t) => {
+  const goesAway = (rig: Awaited<ReturnType<typeof goalRig>>, code: string, began: boolean): void => {
+    rig.onOrder = () => {
+      takesOrders(rig)
+      if (began) rig.lastTurns.set('seat-1', 'turn-begun')
+      throw refusal(code, 'the agent exited')
+    }
+  }
+  for (const code of ['notRunning', 'crashed']) {
+    const { rig, orders, read, ended, stopped } = await started(t)
+    rig.lastTurns.set('seat-1', 'turn-1')
+    goesAway(rig, code, false)
+    await ended()
+    assert.equal(orders(), 2)
+    assert.equal(read().state, 'running', 'no refusal')
+    // The host reports the same end a moment later.
+    await stopped(false)
+    await until('the card sent again', () => orders() === 3)
+    await quiet(150)
+    assert.equal(orders(), 3, 'once')
+    assert.equal(read().state, 'running')
+  }
+  {
+    // The first order of all, before the Seat had any turn.
+    const rig = await goalRig(t, { executionOptions: WAITS })
+    goesAway(rig, 'crashed', false)
+    const run = await rig.start(WRITE, AGENTS)
+    await rig.flows.flush()
+    const orders = () => rig.events.filter((one) => one === 'order:seat-1').length
+    await until('the card sent again', () => orders() === 2)
+    await quiet(150)
+    assert.equal(orders(), 2)
+    assert.equal(rig.executions.runs().find((one) => one.id === run.id)!.state, 'running')
+  }
+  {
+    // Its turn began before the program went: the end the host reports is the one hand-back.
+    const { rig, orders, read, ended, stopped } = await started(t)
+    rig.lastTurns.set('seat-1', 'turn-1')
+    goesAway(rig, 'crashed', true)
+    await Promise.all([ended(), stopped(true)])
+    await until('the card handed back for the turn that was cut off', () => orders() === 3)
+    await quiet(150)
+    assert.equal(orders(), 3, 'one hand-back for one cut-off turn')
+    assert.equal(read().state, 'running')
+  }
+  {
+    // It began, and it goes on: the send that failed asks for nothing.
+    const { rig, orders, ended } = await started(t)
+    rig.lastTurns.set('seat-1', 'turn-1')
+    rig.onOrder = () => { rig.lastTurns.set('seat-1', 'turn-begun'); rig.busySeats.add('seat-1'); throw refusal('crashed', 'the agent exited') }
+    await ended()
+    await quiet(200)
+    assert.equal(orders(), 2, 'never sent twice')
+  }
+  {
+    // Any other refusal is the agent's answer, and stops the Run at once.
+    const { rig, orders, read, ended } = await started(t)
+    rig.lastTurns.set('seat-1', 'turn-1')
+    rig.onOrder = () => { throw new Error('the message is too long') }
+    await ended()
+    assert.equal(orders(), 2)
+    assert.equal(read().state, 'stalled')
+    assert.equal(read().reason, 'Card #1 could not be handed to its Seat again: the message is too long')
+  }
+})
+
+test('an agent that goes away before it begins, and stays away, is not said to have been at work (#2935)', async (t) => {
+  const away = 'did not come back: the agent is not running. Any earlier work is kept. Check the agent in Settings › Runtimes, then choose Run again.'
+  {
+    const { rig, read, stopped } = await started(t)
+    rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+    await stopped(false)
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, `The agent stopped before it had begun card #1, and ${away}`)
+  }
+  {
+    const { rig, read, ended, stopped } = await started(t)
+    rig.lastTurns.set('seat-1', 'turn-1')
+    await ended()
+    rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+    await stopped(false)
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, `The agent stopped before it had begun card #1 again, and ${away}`)
+  }
+})
+
+test('a pause while a conversation is opened again holds its card, and the release hands it back once (#2935)', async (t) => {
+  for (const why of ['stopped', 'ended'] as const) {
+    const rig = await goalRig(t, { executionOptions: WAITS })
+    const run = await rig.startTriggered(WRITE, AGENTS)
+    await rig.flows.resumeTriggered(run.id)
+    await rig.flows.flush()
+    const orders = () => rig.events.filter((one) => one === 'order:seat-1').length
+    const { runtime, sessionId } = rig.sessionOf('seat-1')
+    const sent = orders()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    rig.onReseat = () => { rig.triggerGate = () => ({ reason: 'Every trigger is paused.', transient: true }) }
+    if (why === 'stopped') await rig.flows.agentStopped(runtime, sessionId, true)
+    else await rig.flows.reArm(runtime, sessionId)
+    await quiet(150)
+    assert.equal(orders(), sent, `${why}: nothing goes out under a pause`)
+    assert.equal(rig.executions.runs().find((one) => one.id === run.id)!.state, 'running')
+    rig.onReseat = null
+    rig.triggerGate = null
+    takesOrders(rig)
+    await rig.flows.resumeTriggered(run.id)
+    await quiet(150)
+    assert.equal(orders(), sent + 1, `${why}: once`)
   }
 })
 

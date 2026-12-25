@@ -77,7 +77,7 @@ import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
-import { isRuntimeDown } from './reopen-again.js'
+import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -2406,7 +2406,15 @@ export class Host {
       seatsOn: (goal) => this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored),
       digestOf: async (goal, agent) => (await this.#agents.read(agent, this.#goalStore.read(goal).goal.root).catch(() => null))?.digest ?? null,
       goalSentence: (goal) => { try { return this.#goalStore.read(goal).goal.sentence } catch { return null } },
-      order: (seat, text) => this.#orderSeat(seat.session.runtime, seat.session.sessionId, text),
+      order: async (seat, text) => {
+        try {
+          await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
+        } catch (error) {
+          // An agent names its own exit in its own way; whether its program is up is the same question for all of them.
+          const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health().state
+          throw isRuntimeDown(error) || (health !== 'unavailable' && health !== 'starting') ? error : new AgentDownError(describeError(error))
+        }
+      },
       busy: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         return record ? this.#queueBusy(record) : false
@@ -13663,7 +13671,7 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       // Not a restart this can heal: the agent is not running at all, and
       // saying why beats offering to reopen something into nothing.
-      throw new Error(
+      throw new AgentDownError(
         `${name} is not running${health.state === 'unavailable' && health.message ? `: ${health.message}` : '.'}`,
       )
     }
@@ -18010,7 +18018,7 @@ export class Host {
       this.#directRuntimeStarts.delete(id)
       if (direct) this.#coldRuntimes.delete(id)
       if (health.state === 'ready') direct?.resolve()
-      else direct?.reject(new Error(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
+      else direct?.reject(new AgentDownError(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
       const owner = this.#runtimeSources.get(id)
       if (health.state === 'ready' && direct && owner) {
         const readyAt = performance.now()

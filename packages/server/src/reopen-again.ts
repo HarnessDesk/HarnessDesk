@@ -1,9 +1,15 @@
 import { isSessionBusy, isSessionGone, SessionContinuationAvailableError } from '@harnessdesk/protocol'
 
-/** Whether an agent refused because its program is not up: one that is missing, or was found and would not run, too. */
+/** An agent whose program is not up, or went away while it was asked. */
+export class AgentDownError extends Error {
+  readonly code = 'notRunning'
+  constructor(message: string) { super(message); this.name = 'AgentDownError' }
+}
+
+/** Whether an agent refused because its program is not up: one that is missing, was found and would not run, or ended while it was asked, too. */
 export const isRuntimeDown = (error: unknown): boolean => {
   if (typeof error !== 'object' || error === null || !('code' in error)) return false
-  return error.code === 'notRunning' || error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'spawnFailed'
+  return error.code === 'notRunning' || error.code === 'crashed' || error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'spawnFailed'
 }
 
 /** The wait before each new try at opening a Seat's conversation once its turn has ended (#2919). */
