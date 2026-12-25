@@ -123,7 +123,10 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
   const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
+  // A new task is named before its work begins: Codex 0.173 did not keep a name given to a conversation already at work, and
+  // the list showed the whole brief instead (2026-12-24). For an assistant a name that does not stick refuses nothing.
   if (!assistant) await name()
+  else if (!previous) await name().catch(() => {})
   const check = async (live: AgentSession) => {
     const record = ctx.sessions.record(at)
     if (record.running.size || record.approvals.size || record.queue.messages.length) refused('Wait for this conversation to become idle.')
@@ -147,8 +150,8 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)
-  // The work is under way, so a name that does not stick is no reason to say it is not.
-  if (assistant) await name().catch(() => {})
+  // One that goes on is renamed only once its turn is under way, so a refused one keeps the name it had.
+  if (assistant && previous) await name().catch(() => {})
   return receipt
 }
 

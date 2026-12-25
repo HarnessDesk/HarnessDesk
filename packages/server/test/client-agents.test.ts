@@ -279,6 +279,25 @@ test('a task from an assistant starts carefully, counts against the day, and is 
   assert.equal(await used(), 2)
 })
 
+// Codex did not keep a name given once its first turn was running, so the list showed the whole brief (2026-12-24).
+test('a task from an assistant has its name before its work begins, and one with no name of its own takes its first line', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const peer = await assistant({ start: true })
+  const create = agent.createSession.bind(agent), named: (string | null)[] = []
+  agent.createSession = async options => {
+    const session = await create(options), send = session.send.bind(session)
+    session.send = async (...given: Parameters<typeof send>) => {
+      named.push((await host.call('session/list', { runtime: agent.info.id })).data.find(one => one.id === session.id)?.title ?? null)
+      return await send(...given)
+    }
+    return session
+  }
+  ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read', title: 'What price.js exports' }))
+  ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read' }))
+  assert.deepEqual(named, ['What price.js exports', 'Read price.js'])
+})
+
 test('a task in a folder outside Git says its changes cannot be shown', async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })
