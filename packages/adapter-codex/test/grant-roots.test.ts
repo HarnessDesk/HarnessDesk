@@ -219,6 +219,24 @@ test('a message whose turn was lost does not leave its name on a conversation th
   assert.equal(title(), 'Describe the tests')
 })
 
+test('a message stopped before its turn is asked for names nothing, and the one that opens the conversation does', async (t) => {
+  const { runtime, events, work } = await rig(t)
+  await runtime.start()
+  const titles = () => events.flatMap((event) => event.type === 'session/title' ? [event.title] : [])
+  const asked = (text: string) => [deskContextContent(wrapContext('Git', 'on branch main')), ...typed(text)]
+  const session = await runtime.createSession({ cwd: work })
+  const starts = turnStarts(session, t)
+  const stop = new AbortController()
+  const sending = session.send(asked('Describe the layout'), { signal: stop.signal })
+  stop.abort(new Error('stopped by the person'))
+  await assert.rejects(sending, /stopped by the person/)
+  assert.equal(starts.length, 0, 'no turn was asked for')
+  await session.send(asked('Describe the tests'))
+  await until(() => completed(events) === 1, 'the turn that opens it')
+  assert.ok(!titles().includes('Describe the layout'), 'the stopped message never named it')
+  assert.equal(titles().at(-1), 'Describe the tests')
+})
+
 test('a name given while a turn was being lost is the last word', async (t) => {
   const { runtime, events, work } = await rig(t)
   await runtime.start()
