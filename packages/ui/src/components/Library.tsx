@@ -22,7 +22,7 @@ import { isPathInside } from '../lib/paths'
 import { useLibraryView, useSnapshot, useStore } from '../state/context'
 import { leaveSkillDetail } from '../state/destinations'
 import { type LibraryViewFilter, emptyLibraryView, type LibraryViewState } from '../state/library-views'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import {
   AlertIcon,
   CrossIcon,

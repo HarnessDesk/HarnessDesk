@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSnapshot, useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { teamSeats, hasConversation } from '../lib/team-seats'
 import { namedGoalRun } from '../lib/goal-run'
 import { teamsInput } from '../lib/teams-snapshot'

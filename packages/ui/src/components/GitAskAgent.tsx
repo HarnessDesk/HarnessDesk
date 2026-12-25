@@ -15,7 +15,7 @@ import {
   Text,
   Textarea,
 } from '../design'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentIcon, CheckIcon } from './Icons'
 import { troubleHeadline, troublePrompt, type GitTrouble } from '../lib/git-trouble'
 import { folderName } from '../lib/projects'

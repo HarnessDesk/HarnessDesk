@@ -85,7 +85,7 @@ import {
   UnpinIcon,
 } from './Icons'
 import { SessionHoverCard } from './AgentCards'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { useTeamActions } from './TeamActions'

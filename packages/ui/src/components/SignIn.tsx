@@ -23,7 +23,7 @@ import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
 import { SignInMode } from './SignInMode'
 import { AccountNameDialog } from './AccountNameDialog'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { Prose } from './Prose'
 import { HealthWords, Remedy } from './RuntimeSetup'
 import {

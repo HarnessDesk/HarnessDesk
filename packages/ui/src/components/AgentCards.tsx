@@ -46,7 +46,8 @@ import {
   PaneColumn,
   type PaneColumnInset,
 } from '../design'
-import { BrandMark, RuntimeMark } from './BrandIcons'
+import { BrandMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import type { brandForRuntime } from '../lib/brands'
 import { AgentIcon } from './Icons'
 

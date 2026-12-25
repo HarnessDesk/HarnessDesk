@@ -2,7 +2,9 @@ import { ceilingOfPermission, narrower, type Flow, type FlowEvidenceGuard, type 
 
 import { commandShown } from './projects'
 import { ceilingMeaning, ceilingWords, seatCeilingWords } from './agents'
-import { readGraphPositions, type GraphPoint } from './shapes'
+import { readGraphPositions } from './shapes'
+import { stepName, type FlowModel, type FlowStep } from './flow-view'
+export { stepName, type FlowModel, type FlowStep, type FlowRuleView, type StepKind } from './flow-view'
 
 /**
  * A Flow, read for drawing: the words on a step's card, the word above a
@@ -15,51 +17,6 @@ import { readGraphPositions, type GraphPoint } from './shapes'
  */
 export type DrawnFlow = FlowPolicy | Flow
 
-export type StepKind = 'agent' | 'check' | 'person' | 'job' | 'consent'
-
-export interface FlowStep {
-  readonly id: string
-  readonly kind: StepKind
-  /** The id as a word: `test_review` is "Test review". */
-  readonly name: string
-  /** The one earned line: what an Agent may do, the command a check runs, the words a person may answer. */
-  readonly line: string
-  /** The full command or ceiling meaning, kept on hover. */
-  readonly title?: string
-  /**
-   * What the step is, on hover of its name, where the name alone does not say:
-   * a person's step is named for its role ("Referee"), which read as jargon
-   * until it said that the person decides there (blind test round 24).
-   */
-  readonly about?: string
-  /** How many seats the step opens at once; more than one is drawn as a fanned stack. */
-  readonly count: number
-  /** The Agents the step names, for the list; a check or a person names none. */
-  readonly agents: readonly string[]
-}
-
-export interface FlowRuleView {
-  readonly id: string
-  readonly on: string
-  readonly to: string
-  /** The outcome that takes the rule, or what the desk saw if none does; null when nothing guards it. */
-  readonly word: string | null
-  /** The whole guard, as a sentence. */
-  readonly when: string
-}
-
-export interface FlowModel {
-  readonly name: string
-  readonly steps: readonly FlowStep[]
-  readonly rules: readonly FlowRuleView[]
-  /** The step the Flow starts at. */
-  readonly seed: string
-  /** `layout.positions` of the current format, read defensively; empty when the file carries none. */
-  readonly positions: Readonly<Record<string, GraphPoint>>
-  /** Whether something in `layout.positions` was dropped for being unreadable. */
-  readonly invalidPositions: boolean
-}
-
 export interface FlowModelOptions {
   readonly home?: string | null
   /**
@@ -69,11 +26,6 @@ export interface FlowModelOptions {
    * grant.
    */
   readonly ceilings?: ReadonlyMap<string, SeatCeiling>
-}
-
-export const stepName = (id: string): string => {
-  const words = id.replace(/[_\-\s]+/g, ' ').trim()
-  return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
 }
 
 /**

@@ -3,12 +3,10 @@ import { useContext, useMemo, type ReactNode } from 'react'
 import {
   FLOW_FAN_INSET, FLOW_FAN_RISE, FLOW_CARD_W, FLOW_CARD_H, FLOW_GAP, FLOW_ROW_GAP, FLOW_MARGIN, analyseFlow, flowLayout,
 } from '../../lib/flow-layout'
-import { stepName, type FlowModel, type FlowStep } from '../../lib/flow-model'
-import { ROLE_KIND_WORDS } from '../../lib/shapes'
+import { ROLE_KIND_WORDS, stepName, type FlowModel, type FlowStep, type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-view'
 import { Card } from '../ui/card'
 import { FlowControlCard, FlowStepSurface } from '../ui/flow-step'
 import { StateMark, type WorkState } from '../ui/state-mark'
-import { type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-overlay'
 import { sanitizeText } from '../../lib/sanitize-text'
 
 import { formatDuration } from '../../lib/duration'

@@ -84,7 +84,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from './Icons'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import {
   Banner,
   BannerAction,

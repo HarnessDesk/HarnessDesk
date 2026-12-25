@@ -11,8 +11,8 @@ import type { FindingRunView } from '@harnessdesk/protocol'
 import { AppStore } from '../state/store'
 
 const drawn=vi.hoisted(()=>({marks:0,context:null as import('react').Context<boolean>|null}))
-vi.mock('./BrandIcons',async original=>{
- const actual=await original<typeof import('./BrandIcons')>()
+vi.mock('./RuntimeBrandIcons',async original=>{
+ const actual=await original<typeof import('./RuntimeBrandIcons')>()
  const React=await import('react')
  drawn.context??=React.createContext(false)
  return {...actual,RuntimeMark:(props:Parameters<typeof actual.RuntimeMark>[0])=>{if(React.useContext(drawn.context!))drawn.marks+=1;return actual.RuntimeMark(props)}}

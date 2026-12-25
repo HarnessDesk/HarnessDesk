@@ -11580,3 +11580,14 @@ Run's graph shrank to fit its pane, so a long Flow was read at 60%.
   with no tile behind it; faces keep their tile where the face is the subject.
 - **The Receipt opens on its own words.** What finished is the page's first
   paragraph, not a card with a heading over it.
+
+## One design system for the desktop and the web — 2026-12-24
+
+A separate web app can copy the component source through `design/web.ts`.
+It carries the shared design tokens and patterns and leaves the desktop's
+store, transcript parser and editor outside its import graph. The page can
+keep its restrictions on HTML strings and injected styles. The Flow drawing
+takes display data, and the read-only patch takes lines of code as text.
+
+Rejected: copying a build, which ties the page to the desktop's bundle;
+loosening the page headers; and making a second set of components.

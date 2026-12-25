@@ -3,7 +3,7 @@ import type { SeatFix } from '@harnessdesk/protocol'
 import { fixWords, leftWords, markFor, reasonWords } from '../lib/agents'
 import { useSnapshot } from '../state/context'
 import type { SeatRefusal } from '../state/store'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentIcon } from './Icons'
 import { Button, Dialog, Fieldset, Row, Rows } from '../design'
 

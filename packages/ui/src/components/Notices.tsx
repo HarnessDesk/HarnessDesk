@@ -1,7 +1,7 @@
 import { describeHostReport } from '../lib/usage'
 import { effectiveWindowMode } from '../editor'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { Prose } from './Prose'
 
 import type { RuntimeId, Session } from '@harnessdesk/protocol'

@@ -38,7 +38,7 @@ import {
 import { relativeTo, shortPath } from '../lib/paths'
 import { ceilingTitle, flagWords, runtimeHolds } from '../lib/ceilings'
 import { useSnapshot, useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentSeatCosts } from './AgentSeatCosts'
 import { PlusIcon, TrashIcon, FolderIcon, FileIcon, ShieldIcon, ClockIcon } from './Icons'
 import {

@@ -67,7 +67,7 @@ import { useSnapshot, useStore } from '../state/context'
 import { HostTimeProvider, useHostTime } from '../state/host-time-context'
 import type { HostTimeInterval } from '../lib/host-clock'
 import { defaultRuntimeOf, type AppSnapshot, type AppStore } from '../state/store'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import {
   AgentIcon,
   PlusIcon,

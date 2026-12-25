@@ -6,7 +6,7 @@ import { ActionError, Button, ChoiceList, Dialog, FormStack, Note, Row, Rows, Te
 import { agentName, firstReason, inForce, markFor, matchesAgentDefinition, seatTaken } from '../lib/agents'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshot, useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { AgentIcon } from './Icons'
 import { TeamSeatControls } from './FlowStart'
 import styles from './AddMember.module.css'

@@ -65,7 +65,7 @@ import {
   type ReportView,
 } from '../../lib/usage'
 import { readinessOf, type Readiness } from '../../lib/readiness'
-import { RuntimeMark } from '../BrandIcons'
+import { RuntimeMark } from '../RuntimeBrandIcons'
 import { AlertIcon, CaretIcon, CheckIcon, InfoIcon, MoreIcon, RetryIcon, SignInIcon, SignOutIcon, UsageIcon } from '../Icons'
 import {
   Alert,

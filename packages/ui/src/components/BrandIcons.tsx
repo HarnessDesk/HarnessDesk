@@ -84,8 +84,6 @@ import openrouterColour from '@lobehub/icons-static-svg/icons/openrouter-color.s
 import huggingfaceColour from '@lobehub/icons-static-svg/icons/huggingface-color.svg?raw'
 
 import { drawSvg, parseDrawing } from '../lib/bundled-svg'
-import { type Brand, brandForModel, brandForRuntime } from '../lib/brands'
-import { ServerIcon, ModelIcon } from './Icons'
 
 /**
  * The marks of the companies whose agents and models appear in the interface,
@@ -117,7 +115,7 @@ import { ServerIcon, ModelIcon } from './Icons'
  * in its own roster.
  */
 
-const FILES: Record<Brand, string> = {
+const FILES = {
   codex,
   claudecode,
   cursor,
@@ -166,6 +164,8 @@ const FILES: Record<Brand, string> = {
   groq,
   huggingface,
 }
+
+export type Brand = keyof typeof FILES
 
 const COLOUR_FILES: Partial<Record<Brand, string>> = {
   codex: codexColour,
@@ -352,51 +352,6 @@ export const GitHubMark = ({
 )
 GitHubMark.displayName = 'GitHubMark'
 
-/**
- * A runtime's mark, or the generic runtime glyph when it has none — the choice
- * every picker that lists runtimes would otherwise make for itself.
- */
-export const RuntimeMark = ({
-  runtime,
-  size = 14,
-  className,
-}: {
-  readonly runtime: { readonly id: string; readonly presentation: { readonly name: string; readonly brand?: string } }
-  readonly size?: number
-  readonly className?: string
-}) => {
-  const brand = brandForRuntime(runtime)
-  return brand ? (
-    <BrandMark brand={brand} size={size} {...(className ? { className } : {})} />
-  ) : (
-    <ServerIcon size={size} {...(className ? { className } : {})} />
-  )
-}
-
-/** A model's mark by its maker, or the generic model glyph when unplaced. */
-export const ModelMark = ({
-  model,
-  agent,
-  size = 14,
-  className,
-}: {
-  /** The model's id and label, or either; what `brandForModel` reads. */
-  readonly model: string
-  /** The agent offering it, for its own "Auto" choice. */
-  readonly agent: Brand | null
-  readonly size?: number
-  readonly className?: string
-}) => {
-  const brand = brandForModel(model, agent)
-  return brand ? (
-    <BrandMark brand={brand} size={size} {...(className ? { className } : {})} />
-  ) : (
-    <ModelIcon size={size} {...(className ? { className } : {})} />
-  )
-}
-
-
-/** The svg's own viewBox, so the mark is not squashed into a 24-grid. */
 const MARK_BOX = /viewBox="([^"]+)"/.exec(harnessdesk)?.[1] ?? '0 0 24 24'
 
 /**

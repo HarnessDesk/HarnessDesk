@@ -801,7 +801,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'AgentCard': ['AgentCard', 'CardBand', 'CardCrest', 'CardCrestBody', 'CardShell', 'MemberName'],
   'AgentCatalogue': ['AgentCatalogue', 'AgentCatalogueCard', 'AgentCatalogueSources'],
   'ApprovalDialog': ['ApprovalChoiceHint', 'ApprovalCode', 'ApprovalDialog', 'ApprovalFilePath', 'ApprovalMeta', 'ApprovalPermissionList', 'ApprovalQuestionText', 'ApprovalReason'],
-  'Change': ['ChangeStats', 'FileState', 'PatchHeader'],
+  'Change': ['ChangeStats', 'FileState', 'PatchHeader', 'ChangeDiff'],
   'FileChangeChip': ['FileChangeChip'],
   'ChannelMessage': ['ChannelDayDivider', 'ChannelMessage', 'ChannelNotice', 'ChannelSignal'],
   'Checklist': ['Checklist', 'ChecklistItem'],

@@ -55,6 +55,15 @@ ask) wear a Risky chip; a model update is one row with its command in the
 title.
 The popup-wall contract enforces the full rule in docs/design.md.
 
+## Importing the system
+
+The desktop uses `packages/ui/src/design/index.ts`. A separate web app may copy the
+shared component source through `packages/ui/src/design/web.ts` with the shared
+foundation and styles. The renderer cannot import the web entry. Its graph must
+stay free of the renderer store and desktop entry, the protocol and client,
+the editor, Markdown, toasts, and APIs that turn strings into HTML or inject
+style sheets. The Flow canvas loads only when a drawing asks for it.
+
 ## Foundation
 
 ### Cjk faces
@@ -1408,6 +1417,12 @@ Supply aria-describedby for the detail and any facts inside the footer slot.
 
 Opening cards share a responsive grid that becomes one column within a narrow pane.
 
+### `ChangeDiff`
+
+`packages/ui/src/design/patterns/ChangeDiff.tsx`
+
+A read-only view of one file's patch, using the first file when none is selected.
+
 ### `ChannelSignal`
 
 `packages/ui/src/design/patterns/ChannelMessage.tsx`
@@ -2142,12 +2157,6 @@ The recorded action and its target, with decisions offered only on a live questi
 `packages/ui/src/design/patterns/FlowHostFacts.tsx`
 
 The recorded outcome with result data and artifact availability.
-
-### `words`
-
-`packages/ui/src/design/patterns/FlowStepRow.tsx`
-
-Read an agent-authored line as safe words, the same way the Flow drawing does.
 
 ### `RunStateChip`
 

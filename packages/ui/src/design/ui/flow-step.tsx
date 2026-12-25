@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { FlowStepState } from '../../lib/flow-overlay'
+import type { FlowStepState } from '../../lib/flow-view'
 import { Card } from './card'
 import { Text } from '../patterns/Settings'
 import { softTone } from './tone'

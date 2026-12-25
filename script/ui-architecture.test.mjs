@@ -434,3 +434,19 @@ test('the canvas engine owns all React Flow imports, including its base sheet', 
     }
   }
 })
+
+test('the web design entry is reserved for outside consumers', () => {
+  for (const source of [
+    "import { Button } from '../design/web'",
+    "export { Button } from '@/design/web.ts'",
+    "const web = import('../design/patterns/../web.js')",
+    "type Web = typeof import('../design/web')",
+  ]) {
+    assert.ok(scanUiArchitecture([{ path: 'packages/ui/src/components/Example.tsx', source }])
+      .some(({ rule }) => rule === 'web-design-entry-import'), source)
+  }
+  const source = "import { Button } from './web'"
+  assert.equal(scanUiArchitecture([{ path: 'packages/ui/src/design/web.test.tsx', source }]).length, 0)
+  assert.ok(scanUiArchitecture([{ path: 'packages/ui/src/design/other.test.tsx', source }])
+    .some(({ rule }) => rule === 'web-design-entry-import'))
+})

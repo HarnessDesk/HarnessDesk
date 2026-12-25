@@ -9,7 +9,7 @@ import { runtimeHolds } from '../lib/ceilings'
 import { ceilingWords } from '../lib/agents'
 import { useSnapshot, useStore } from '../state/context'
 import type { UnheldCeilings } from '../state/store'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 
 const RuntimeCeilings = ({ runtime }: { readonly runtime: RuntimeInfo }) => {
   const holds = runtimeHolds(runtime)

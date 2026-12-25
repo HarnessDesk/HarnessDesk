@@ -31,7 +31,7 @@ import {
   Textarea,
 } from '../design'
 import { Checkbox, DisclosureChevron, EmptyState, Fieldset } from '../design'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { shortPath } from '../lib/paths'
 import { DiffView } from '../editor'
 import { AlertIcon, CheckIcon, CrossIcon, TodoPendingIcon } from './Icons'

@@ -4,7 +4,7 @@ import { sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type Carr
 import { ActionError, DecisionNotice, type DecisionChoice } from '../design'
 import { CARRY_ON_BILLING_LINE, carryOnCanTake, carryOnCauseText, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
 import { useSnapshot, useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 
 /**
  * The card over a conversation that reached its usage limit and is waiting

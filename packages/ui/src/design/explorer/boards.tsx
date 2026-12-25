@@ -5,7 +5,7 @@ import { approvalId, runtimeId, sessionKey, sessionId, turnId, type AgentItem, t
 import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoPendingIcon, UsageIcon, UserIcon } from '../../components/Icons'
 import { libraryNoticeResults } from '../../preview/notice-fixture'
 import { MessageQueue } from '../../components/MessageQueue'
-import { RuntimeMark } from '../../components/BrandIcons'
+import { RuntimeMark } from '../../components/RuntimeBrandIcons'
 import { DiffView, DiffFilesView } from '../../editor'
 import { TurnFiles } from '../../components/TurnFiles'
 import { Notices } from '../../components/Notices'
@@ -63,6 +63,7 @@ import {
   BubbleContent,
   Button,
   Card,
+  ChangeDiff,
   ChangeStats,
   AgentCard,
   MemberName,
@@ -1126,6 +1127,15 @@ const AlertAndBannerExamples = () => (
           <ChangeStats added={12} removed={3} className="ml-auto" />
         </section>
       </Card>
+      <ChangeDiff files={[{
+        path: 'src/summary.ts', added: 1, removed: 1,
+        hunks: [{ header: '@@ -8,3 +8,3 @@', lines: [
+          { kind: 'context', number: 8, text: 'export const summary = (count: number) => {' },
+          { kind: 'remove', number: 9, text: '  return count + " files"' },
+          { kind: 'add', number: 9, text: '  return count === 1 ? "1 file" : count + " files"' },
+          { kind: 'context', number: 10, text: '}' },
+        ] }],
+      }]} />
       <Banner tone="warning" title="Alpha can continue." actions={<BannerAction onClick={() => {}}>Continue with Alpha</BannerAction>} onDismiss={() => {}} />
       <div style={{ width: 'calc(var(--hd-space-16) * 5)' }}>
         <Banner

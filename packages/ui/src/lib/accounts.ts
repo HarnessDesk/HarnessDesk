@@ -1,3 +1,4 @@
+import { TINTS, type Tint } from './account-tint'
 import { accountDisplayName, type AccountIdentity } from '@harnessdesk/protocol'
 import { tintForRuntimeBrand } from '../design/identity'
 import { brandForRuntime } from './brands'
@@ -15,8 +16,7 @@ import type { Account, AccountStatus, RuntimeId, RuntimeInfo } from '@harnessdes
  * 22px, which is why there is a ring rather than an avatar upload.
  */
 
-export const TINTS = ['blue', 'green', 'amber', 'violet', 'rose'] as const
-export type Tint = (typeof TINTS)[number]
+export { TINTS, type Tint } from './account-tint'
 
 export interface AccountPrefs {
   /** What you call it. Empty or absent falls back to the identity itself. */

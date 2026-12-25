@@ -1,12 +1,9 @@
 import { useContext, type ReactNode } from 'react'
 import { PluginIcon, ShieldIcon, AgentIcon, TerminalIcon, UserIcon } from '../../components/Icons'
 import { formatDuration } from '../../lib/duration'
-import { wordOf } from '../../lib/agents'
-import type { FlowStepRun } from '../../lib/flow-overlay'
-import type { FlowStep, StepKind } from '../../lib/flow-model'
+import { ROLE_KIND_WORDS, outcomeWord, type FlowStepRun, type FlowStep, type StepKind } from '../../lib/flow-view'
 import { sanitizeText } from '../../lib/sanitize-text'
 import { FlowWordsContext } from './flow-words'
-import { ROLE_KIND_WORDS } from '../../lib/shapes'
 import { ListRow } from '../ui/list-row'
 import { TimelineItem } from '../ui/timeline'
 import type { Tint, Tone } from '../ui/tone'
@@ -31,7 +28,7 @@ const toneOf = (label: string): Tone => {
 /** A recorded step or Seat state, toned once for the Flow list and main Run Timeline: a word, coloured only when the state is data. Unknown outcomes stay neutral, in fact ink. */
 export const RunStateChip = ({ state }: { state: string }) => <Chip tone={toneOf(state)} variant="quiet">{sanitizeText(state)}</Chip>
 
-const stateOf = (run: FlowStepRun, step: FlowStep, words: typeof sanitizeText): string => (run.state === 'done' || (run.state === 'stopped' && (step.kind === 'job' || step.kind === 'consent'))) && run.line ? wordOf(words(run.line))
+const stateOf = (run: FlowStepRun, step: FlowStep, words: typeof sanitizeText): string => (run.state === 'done' || (run.state === 'stopped' && (step.kind === 'job' || step.kind === 'consent'))) && run.line ? outcomeWord(words(run.line))
   : ({ future: 'Not reached', done: 'Done', working: 'Working', waiting: 'Waiting for you', blocked: 'Waiting for evidence', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
 
 /** How a finished step ended, in the same word the list says, and whether that word is bad news. */
@@ -92,7 +89,7 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
   }
   if (timeline) {
     const state = !run || run.state === 'future' ? 'pending' : run.state === 'done' ? toneOf(stateOf(run, step, words)) === 'danger' ? 'danger' : toneOf(stateOf(run, step, words)) === 'warning' ? 'warning' : 'done' : run.state === 'working' ? 'active' : run.state === 'waiting' || run.state === 'blocked' ? 'warning' : 'pending'
-    const meta = [run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? wordOf(id)).join(', '),
+    const meta = [run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? outcomeWord(id)).join(', '),
       run?.state !== 'future' ? <span data-slot="run-time">{duration ?? 'Time not recorded'}{duration && (run?.state === 'working' || run?.state === 'waiting') ? ' so far' : ''}{repeated && duration ? ' each' : ''}</span> : null,
       run?.state !== 'future' ? run?.runs == null ? 'Run count unavailable' : `${run.runs} ${run.runs === 1 ? 'run' : 'runs'}` : null].filter(Boolean)
     return <TimelineItem flat state={state} data-row={rowId} data-kind={rowKind} data-round-group={roundGroup} data-step-row={step.id} data-flow-state={run?.state} data-selected={selected || undefined}

@@ -3,7 +3,7 @@ import { isReachProblem, type LibraryDefinition, type LibraryEntry, type Runtime
 import { useStore } from '../state/context'
 import { Badge, Button, CodeText, DialogBody, DialogContent, DialogHead, DialogRoot, EmptyState, FormStack, IconTile, SectionFooter, Separator, Text, ToggleGroup, ToggleGroupItem } from '../design'
 import { AlertIcon, CopyIcon, FileIcon, TrashIcon } from './Icons'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { Markdown } from './Markdown'
 import { shortPath } from '../lib/paths'
 import { REACH_NAME, REACH_SENTENCE } from '../lib/reach-states'

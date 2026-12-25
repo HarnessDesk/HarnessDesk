@@ -1,5 +1,5 @@
 import { analyseFlow, FLOW_CARD_H, FLOW_CARD_W, placedFlow, type FlowBox, type FlowEdgeKind, type FlowPoint } from './flow-layout'
-import type { FlowModel } from './flow-model'
+import type { FlowModel } from './flow-view'
 
 /**
  * A Flow drawn at reading size: every step a small card at 100%, the road

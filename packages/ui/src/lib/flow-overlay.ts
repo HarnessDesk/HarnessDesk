@@ -1,25 +1,9 @@
 import { hostOutcomeWords, pendingFlowCards, type LiveFlowConsent } from '@harnessdesk/client/views'
 import type { FlowExecution, Intent, Session, SessionKey } from '@harnessdesk/protocol'
-import type { FlowModel } from './flow-model'
+import type { FlowModel, FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
+export type { FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
 import { currentRunEnd, runCardTiming, type RunTimelineRow } from './run-timeline'
 
-export type FlowStepState = 'future' | 'done' | 'working' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
-export interface FlowStepRun {
-  readonly state: FlowStepState
-  /** Null when earlier check results are unavailable or damaged. */
-  readonly runs: number | null
-  readonly durationMs: number | null
-  readonly since: number | null
-  readonly line: string | null
-  readonly seats: readonly string[]
-  /** How many of the round's own answers are in, for a step that asked several Seats at once. */
-  readonly answers?: { readonly done: number; readonly total: number }
-}
-export interface FlowRuleRun { readonly count: number; readonly current: boolean }
-export interface FlowOverlay {
-  readonly steps: ReadonlyMap<string, FlowStepRun>
-  readonly rules: ReadonlyMap<string, FlowRuleRun>
-}
 /** The part of flow/check/attempts the drawing reads. Only recorded results can be counted. */
 export interface OverlayCheckHistory {
   readonly attempts: readonly { readonly id: string; readonly at: number }[]
