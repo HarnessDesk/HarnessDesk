@@ -226,6 +226,15 @@ const directoryWith = (
     which,
   })
 
+test('the Claude template identifies its duplicate registry offer', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+
+  const templates = await directoryWith(store).templates(new Set())
+  assert.deepEqual(templates.find((entry) => entry.key === 'claude-code')?.catalogAliases, ['claude-acp'])
+})
+
 test('the catalogue reports availability from this machine, not from hope', async (t) => {
   const dir = await tempDir()
   t.after(() => rm(dir, { recursive: true, force: true }))

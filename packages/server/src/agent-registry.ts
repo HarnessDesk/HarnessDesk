@@ -67,6 +67,7 @@ interface AgentTemplate {
   readonly name: string
   readonly brand?: string
   readonly tagline?: string
+  readonly catalogAliases?: readonly string[]
   readonly perToolMcpApproval?: AcpAgentConfig['perToolMcpApproval']
   readonly delegationTools?: AcpAgentConfig['delegationTools']
   /** See `AcpAgentConfig.cancelLeavesSubagents`. */
@@ -96,6 +97,7 @@ const TEMPLATES: readonly AgentTemplate[] = [
     key: 'claude-code',
     name: 'Claude',
     brand: 'claudecode',
+    catalogAliases: ['claude-acp'],
     tagline: "Anthropic's coding agent, through the bridge that ships with HarnessDesk.",
     // Its bridge replays the whole record in order, so a record that ends on
     // a pending step is a turn that was cut off.
@@ -696,6 +698,7 @@ export class AgentDirectory {
         const grok = unified ? await this.#installedCopy(grokTemplate.key) : null
         const shared = sameUnifiedInstall(candidate, grok)
         const template: AgentTemplate = shared ? grokTemplate : base
+        const catalogAliases = shared ? unifiedCatalogAliases : template.catalogAliases
         const copy = shared ? grok : candidate
         const registered = live.has(template.key) || this.options.store.has(template.key)
         const bridgeMissing = !unified && template.bridge !== undefined && bundledBridgePath(template.bridge) === null
@@ -713,7 +716,7 @@ export class AgentDirectory {
           name: unified ? grokTemplate.name : template.name,
           ...(template.brand ? { brand: unified ? 'cursor' : template.brand } : {}),
           ...(template.tagline ? { tagline: unified ? UNIFIED_TAGLINE : template.tagline } : {}),
-          ...(shared ? { catalogAliases: unifiedCatalogAliases } : {}),
+          ...(catalogAliases ? { catalogAliases } : {}),
           ...(shared ? { alias: 'Cursor' } : {}),
           available: !bridgeMissing && !cliMissing,
           ...(reason ? { reason } : {}),

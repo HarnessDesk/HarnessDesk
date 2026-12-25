@@ -2509,8 +2509,8 @@ export const RuntimesSection = ({
     // so a new quiet state needs a heading of its own decided here.
     // `agentReadiness` never answers `available`.
     { name: 'Needs you', agents: listed.filter(({ state }) => isBlocking(state)) },
-    { name: READINESS_LABEL.unknown, agents: listed.filter(({ state }) => state === 'unknown') },
-    { name: 'Ready', agents: listed.filter(({ state }) => !isBlocking(state) && state !== 'unknown') },
+    { name: READINESS_LABEL.unknown, agents: listed.filter(({ state }) => state === 'unknown' || state === 'starting') },
+    { name: 'Ready', agents: listed.filter(({ state }) => !isBlocking(state) && state !== 'unknown' && state !== 'starting') },
   ].filter((section) => section.agents.length > 0)
 
   if (view.kind === 'add') {
