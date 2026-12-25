@@ -129,7 +129,7 @@ const ProjectPage = ({ page: { id, folder, show } }: { readonly page: FolderPage
   // The desk keeps the question until it is answered, in this window or another.
   const answered = () => store.assistants.pageOpened(id)
   // An assistant that opened HarnessDesk on the folder brings the window to it. One that asked in passing leaves the page alone.
-  const add = () => show ? store.openCheckout(folder.path, folder) : store.reopenWorkspaceInPlace(folder.path, folder)
+  const add = () => show ? store.goToAddedProject(folder) : store.reopenWorkspaceInPlace(folder.path, folder)
   return <ConfirmDialog title="Add this folder as a project?" confirmLabel="Add project" cancelLabel="Don’t add" busy={busy}
     onConfirm={() => void run(async () => { if (await add()) await answered() })} onCancel={() => void run(answered)}>
     <FormStack>

@@ -2605,10 +2605,12 @@ An assistant that opens HarnessDesk can name the folder it works in (`connect`
 with `folder`), and Read is enough for that. A project that is open comes up in
 the window, after the window's own last project when it has only just started
 (`showProject`); a window already in that project, or in one of its worktrees,
-stays as it is. Any other folder is the same question, and here **Add project**
+stays as it is, and so does one whose person goes somewhere else meanwhile. What
+comes up is the project's work, not a page left open over it. Any other folder is the same question, and here **Add project**
 also goes to it, where a folder an assistant asks for in passing is added without
 moving the page. A folder the person has answered about is not asked about again
-this way until HarnessDesk is next opened.
+this way until HarnessDesk is next opened. Removing the assistant that asked, or
+taking Read from it, takes its question down.
 Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or

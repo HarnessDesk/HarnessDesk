@@ -1980,7 +1980,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
     return paths
   } }),
-  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,

@@ -44,6 +44,7 @@ it('goes to the project, off a conversation in another one and off any other pag
   expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'mine'))
   store.openDestination({ kind: 'teams', filter: 'active' })
   await store.showProject(THERE.path)
+  expect(opened()).toEqual([{ path: THERE.path, listed: true }])
   expect(store.getSnapshot().workspace?.path).toBe(THERE.path)
   expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
   expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
@@ -53,10 +54,44 @@ it('leaves the window as it is when it is in that project already, in its own ch
   await store.openSession(sessionId('mine'), { runtime: AGENT })
   const before = opened().length
   await store.showProject(HERE.path)
-  Object.assign(store.getSnapshot(), { workspace: { path: '/worktrees/there/fix', name: 'fix', lastOpenedAt: 3, repo: { root: THERE.path, worktree: true } } })
+  const inside = (worktree: boolean, root = THERE.path) => Object.assign(store.getSnapshot(), { workspace: { path: '/elsewhere/part', name: 'part', lastOpenedAt: 3, repo: { root, worktree } } })
+  inside(true)
+  await store.showProject(THERE.path)
+  // Git names a repository by its real path; the person may have opened it through a link.
+  recent = () => [HERE, { ...THERE, realPath: '/physical/there', folderIdentity: 'one' }]
+  inside(true, '/physical/there')
   await store.showProject(THERE.path)
   expect(opened()).toHaveLength(before)
   expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'mine'))
+  // A folder of the repository opened as a project of its own is another project.
+  inside(false)
+  await store.showProject(THERE.path)
+  expect(opened()).toHaveLength(before + 1)
+  expect(store.getSnapshot().workspace?.path).toBe(THERE.path)
+})
+
+it('shows the project’s work, not the page that was left open over it', async () => {
+  await store.openCheckout(THERE.path)
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  await store.openCheckout(HERE.path)
+  await store.openCheckout(THERE.path)
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('teams')
+  await store.openCheckout(HERE.path)
+  await store.showProject(THERE.path)
+  expect(store.getSnapshot().workspace?.path).toBe(THERE.path)
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+})
+
+it('gives way to where the person has gone meanwhile', async () => {
+  const list = deferred<readonly WorkspaceEntry[]>()
+  recent = () => list.promise
+  const showing = store.showProject(THERE.path)
+  await vi.waitFor(() => expect(vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'workspace/recent').length).toBeGreaterThan(1))
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  list.resolve([HERE, THERE])
+  await showing
+  expect(opened()).toEqual([])
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('teams')
 })
 
 it('never adds back a project the person closed since the assistant named it', async () => {
@@ -97,10 +132,10 @@ it('waits for a window that is still starting, and is not taken back by what tha
 
 it('a folder the person has just added is opened as the one they were shown, and the window goes to it', async () => {
   const folder = { path: '/work/new', identity: 'the one shown' }
-  expect(await store.openCheckout(folder.path, folder)).toBe(true)
+  expect(await store.goToAddedProject(folder)).toBe(true)
   expect(opened()).toEqual([{ path: folder.path, expectedFolder: folder }])
   expect(store.getSnapshot().workspace?.path).toBe(folder.path)
   refuse = 'This folder changed after it was shown.'
-  expect(await store.openCheckout('/work/other', { path: '/work/other', identity: 'gone' })).toBe(false)
+  expect(await store.goToAddedProject({ path: '/work/other', identity: 'gone' })).toBe(false)
   expect(store.getSnapshot().workspace?.path).toBe(folder.path)
 })

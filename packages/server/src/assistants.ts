@@ -80,7 +80,7 @@ export class Assistants {
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
   /** The page an assistant asked the window to open: the newest one, until a window has opened it, or the folder question, until it is answered. */
-  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout> } | null = null
+  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout>; /** Every assistant that asked for it; `null` is the command line. */ readonly by: Set<string | null> } | null = null
   /** The folders the person has answered about, so opening HarnessDesk from one does not ask again. Kept while this desk is open. */
   readonly #answered = new Set<string>()
   #loaded: Promise<void> | null = null
@@ -194,6 +194,7 @@ export class Assistants {
       this.#options.record?.('changed', held.name, may, 'this-computer')
       // A page still up shows what stood before this. Answering it would put that back.
       this.#close(held.name, true)
+      if (!may.look) this.#withdraw(held.name)
     })
   }
 
@@ -204,6 +205,7 @@ export class Assistants {
       await this.#write(this.#assistants.filter(one => one !== held))
       this.#options.record?.('removed', held.name, null, 'this-computer')
       this.#close(held.name, false)
+      this.#withdraw(held.name)
     })
   }
 
@@ -212,9 +214,11 @@ export class Assistants {
    * opens one, which finds it here. A host that never has one can still ask
    * about a folder, in the terminal, but has nowhere to sign in or install.
    * Asking about a folder is a question, and nothing takes its place before
-   * the person has answered it or it has lapsed.
+   * the person has answered it or it has lapsed. `by` is the assistant asking:
+   * once the person has taken Read from it, nothing it asked for is still up.
    */
-  show(page: AssistantPageRequest): void {
+  show(page: AssistantPageRequest, by?: string): void {
+    const who = by === undefined ? null : assistantName(by)
     if (this.#options.noWindow && page.page !== 'addProject') {
       throw refusal('assistantNoWindow', page.page === 'signIn'
         ? 'This HarnessDesk has no window to sign in with. The person signs that agent in on that computer.'
@@ -224,6 +228,7 @@ export class Assistants {
     const open = this.#page?.asked
     if (open?.page === 'addProject') {
       if (page.page === 'addProject' && folderKey(page.folder) === folderKey(open.folder)) {
+        this.#page!.by.add(who)
         // The same question. Opening HarnessDesk on the folder adds only that the window goes there after a yes.
         if (page.show && !open.show) {
           this.#page = { ...this.#page!, asked: { ...open, show: true } }
@@ -231,13 +236,13 @@ export class Assistants {
         }
         return
       }
-      throw refusal('assistantsBusy', this.askingAbout(null)!)
+      throw refusal('assistantsBusy', this.busyAsking)
     }
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
     const expiry = setTimeout(() => { this.#takeDown(asked.id) }, ASSISTANT_ASK_MS)
     expiry.unref()
-    this.#page = { asked, expiry }
+    this.#page = { asked, expiry, by: new Set([who]) }
     this.#changed()
   }
 
@@ -249,15 +254,25 @@ export class Assistants {
     return this.state()
   }
 
-  /** What to say while the person is asked about adding a folder other than this one. Nothing otherwise. */
-  askingAbout(folder: WorkspaceFolderBinding | null): string | null {
+  /**
+   * Where a folder stands with the person: they are being asked whether to add it, or about another one first, or they
+   * have answered about it since this desk opened. A folder that cannot be asked about is `null`.
+   */
+  folderStands(folder: WorkspaceFolderBinding | null): 'asking' | 'busy' | 'answered' | null {
     const open = this.#page?.asked
-    return open?.page !== 'addProject' || (folder && folderKey(folder) === folderKey(open.folder)) ? null
-      : `HarnessDesk is already asking the person about a folder. Ask them to answer ${this.answersIn}, then call again.`
+    if (open?.page === 'addProject') return folder && folderKey(folder) === folderKey(open.folder) ? 'asking' : 'busy'
+    return folder && this.#answered.has(folderKey(folder)) ? 'answered' : null
   }
 
-  /** Whether the person has answered about adding this folder since this desk opened, either way. */
-  answered(folder: WorkspaceFolderBinding): boolean { return this.#answered.has(folderKey(folder)) }
+  /** What an assistant is told once the person is asked about the folder it opened HarnessDesk on. */
+  get askingToAdd(): string {
+    return `HarnessDesk is asking the person whether to add this folder as a project. Ask them to answer ${this.answersIn}${this.#options.noWindow ? '' : '. It goes to the project once they add it.'}`
+  }
+
+  /** What it is told while the person is asked about another folder. */
+  get busyAsking(): string {
+    return `HarnessDesk is already asking the person about a folder. Ask them to answer ${this.answersIn}, then call again.`
+  }
 
   /** The desk is closing: the pages go with it, and a call still waiting is told to come back. Resolves once what was answered is saved. */
   async dispose(): Promise<void> {
@@ -266,6 +281,11 @@ export class Assistants {
     this.#page = null
     this.#listeners.clear()
     await this.#chain
+  }
+
+  /** What an assistant asked for goes with it, unless another one that still may has asked for the same. */
+  #withdraw(name: string): void {
+    if (this.#page?.by.delete(name) && this.#page.by.size === 0) this.#takeDown(this.#page.asked.id)
   }
 
   #takeDown(id: string): void {

@@ -347,19 +347,22 @@ test('a desk that closes lets go of the calls still waiting', async t => {
   await waiting
 })
 
-test('a folder asked about while the app was opened on it is one question with the same folder asked for before, and says so once answered', async t => {
+test('a folder asked about while the app was opened on it is one question with the same folder asked for before', async t => {
   const { assistants } = rig(t)
-  const folder = { path: '/projects/example', identity: 'one' }
+  const folder = { path: '/projects/example', identity: 'one' }, there = { path: '/projects/example', identity: 'another folder there now' }
+  assert.equal(assistants.folderStands(folder), null)
   assistants.show({ page: 'addProject', folder })
   const first = (await assistants.state()).page!
   assistants.show({ page: 'addProject', folder, show: true })
   assert.deepEqual((await assistants.state()).page, { ...first, show: true }, 'the same question, which now also goes there')
   assistants.show({ page: 'addProject', folder })
   assert.deepEqual((await assistants.state()).page, { ...first, show: true })
-  assert.equal(assistants.answered(folder), false)
+  assert.deepEqual([folder, there, null].map(one => assistants.folderStands(one)), ['asking', 'busy', 'busy'])
   await assistants.shown(first.id)
-  assert.equal(assistants.answered(folder), true)
-  assert.equal(assistants.answered({ ...folder, identity: 'another folder there now' }), false)
+  assert.deepEqual([folder, there, null].map(one => assistants.folderStands(one)), ['answered', null, null])
+  // Asked again by the person's own word, it is a question like any other.
+  assistants.show({ page: 'addProject', folder })
+  assert.equal(assistants.folderStands(folder), 'asking')
 })
 
 test('a folder question nobody answered is not an answer', async t => {
@@ -369,7 +372,12 @@ test('a folder question nobody answered is not an answer', async t => {
   assistants.show({ page: 'addProject', folder, show: true })
   t.mock.timers.tick(ASSISTANT_ASK_MS)
   assert.equal((await assistants.state()).page, null)
-  assert.equal(assistants.answered(folder), false)
+  assert.equal(assistants.folderStands(folder), null)
+})
+
+test('only a desk with a window says it goes to the folder once it is added', t => {
+  assert.match(rig(t).assistants.askingToAdd, /answer in HarnessDesk\. It goes to the project once they add it\.$/)
+  assert.match(rig(t, false, true).assistants.askingToAdd, /harnessdesk-host assistants$/)
 })
 
 test('with no window the call is told at once where the person answers, and the next one finds the answer', async t => {

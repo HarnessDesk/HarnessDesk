@@ -272,7 +272,7 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
-import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
+import { holdFlow, holdTask, projectHolding, type AssistantGround, type AssistantRequest } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
@@ -6409,7 +6409,7 @@ export class Host {
       const source = this.#sessionIndex.testCheckout(one.runtime, one.sessionId)?.source
       return source === undefined ? [one.cwd] : [one.cwd, source]
     }),
-    show: page => { this.assistants.show(page) },
+    show: (page, by) => { this.assistants.show(page, by) },
     answersIn: () => this.assistants.answersIn,
   }
 
@@ -6646,9 +6646,9 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, stillAllowed?: () => void): Promise<HostResult<M>> {
-    if (stillAllowed) return this.#call(method, params, {
-      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { stillAllowed, projects: this.assistantGround.projects },
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, assistant?: Pick<AssistantRequest, 'name' | 'stillAllowed'>): Promise<HostResult<M>> {
+    if (assistant) return this.#call(method, params, {
+      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
     if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
@@ -9067,7 +9067,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected) => this.#openWorkspace(path, expected),
+        open: (path, expected, listed) => this.#openWorkspace(path, expected, listed),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -10406,7 +10406,7 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false) {
     if (expected && !expected.identity) {
       const physical = expected.path
       const receipt = await this.#recordedFolder(physical)
@@ -10429,6 +10429,12 @@ export class Host {
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
     const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
+    // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
+    const known = listed ? this.#state.state.workspaces.find(one => one.path === record.path && !one.fromBackup) : record
+    const folder = known && savedWorkspaceBinding(known)
+    if (listed && !(folder && sameWorkspaceFolder({ path: realPath, identity: record.folderIdentity }, folder))) {
+      throw Object.assign(new Error('This project was just closed in HarnessDesk, or its folder is another one now.'), { wireCode: 'folderNotOpen' })
+    }
     await this.#state.touchWorkspace(record)
     // Here, not at one call site: `workspace/pick` opens a workspace too, and
     // only `workspace/open` was clearing this. A folder that resolved to no

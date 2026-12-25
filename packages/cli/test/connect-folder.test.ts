@@ -61,7 +61,7 @@ test('opening HarnessDesk with a folder asks about the assistant first, and only
   const again = await server.tool('connect', { folder: outside })
   assert.equal(again.isError, undefined, text(again))
   assert.equal(again.structuredContent.project, null)
-  assert.match(again.structuredContent.note, /not a project open in HarnessDesk/)
+  assert.match(again.structuredContent.note, /did not go to this folder/)
   assert.equal(await page(), null)
   assert.deepEqual((await host.call('workspace/recent', {})).map(one => one.path), [project])
   // One that is open is shown.

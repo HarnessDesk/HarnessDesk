@@ -485,6 +485,12 @@ interface TerminalOpenOptions {
   readonly background?: boolean
 }
 
+/** What opening a folder may do: only the folder a person was shown, and, with `listed`, only one that is still a project. */
+interface ProjectBinding {
+  readonly expectedFolder?: WorkspaceFolderBinding | undefined
+  readonly listed?: true
+}
+
 interface WorkspaceDraft {
   readonly pane: Pane
   readonly handoff: AppSnapshot['draftHandoff']
@@ -3498,10 +3504,9 @@ export class AppStore {
    * workspace alone changed only the sidebar's selection while a conversation
    * was in front: the conversation keeps its own folder, so nothing on screen
    * moved. With no conversation in front, or when the folder's own saved panes
-   * came back, there is nothing to add. With `expectedFolder`, only the folder
-   * a person was shown is opened, and not another put in its place since.
+   * came back, there is nothing to add.
    */
-  async openCheckout(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
+  async openCheckout(path: string, bound: ProjectBinding = {}): Promise<boolean> {
     // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
     // conversation docked beside a draft that is already the new-session page.
     // A conversation or a room is set aside; a new-session page is left alone.
@@ -3514,7 +3519,7 @@ export class AppStore {
     }
     const before = this.#snapshot.layout
     const wasShown = shown()
-    const opened = await this.openWorkspace(path, expectedFolder ? { expectedFolder } : {})
+    const opened = await this.openWorkspace(path, bound)
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only the view the switch left untouched is set aside: when the
     // destination brought back its own saved panes, those are the new view,
@@ -3525,17 +3530,32 @@ export class AppStore {
 
   /**
    * Goes to a project an assistant opened HarnessDesk on. A window that has only just started first has its own last
-   * project back, so that does not land on top of this one. Nothing moves when the window is in the project already, and
-   * one the person has closed since is not opened again: opening it is what adds it. Nor is one whose folder only they
-   * can open again.
+   * project back, so that does not land on top of this one. Nothing moves when the window is in the project already or
+   * in one of its worktrees, or when the person goes somewhere else meanwhile. One they have closed since is not opened
+   * again: opening it is what adds it. Nor is one whose folder only they can open again.
    */
   async showProject(path: string): Promise<void> {
     await this.#started
+    const navigation = this.#navigationEpoch
     const listed = await this.transport.request('workspace/recent', {}).catch(() => [])
     const project = listed.find(one => one.path === path && !one.requiresOpen)
     const here = this.#snapshot.workspace
-    if (!project || here?.path === path || here?.repo?.root === path) return
-    await this.openCheckout(path, workspaceFolderAt(project))
+    if (!project || navigation !== this.#navigationEpoch || here?.path === path
+      || (here?.repo?.worktree && [path, project.realPath].includes(here.repo.root))) return
+    const expectedFolder = workspaceFolderAt(project)
+    await this.#goToProject(path, { listed: true, ...(expectedFolder ? { expectedFolder } : {}) })
+  }
+
+  /** Adds the folder a person was asked about, and goes there: an assistant opened HarnessDesk on it. */
+  goToAddedProject(folder: WorkspaceFolderBinding): Promise<boolean> {
+    return this.#goToProject(folder.path, { expectedFolder: folder })
+  }
+
+  /** A project's saved panes can come back with another page over them, such as Teams. This is about its work. */
+  async #goToProject(path: string, bound: ProjectBinding): Promise<boolean> {
+    if (!await this.openCheckout(path, bound)) return false
+    if (this.#snapshot.workspace?.path === path && this.#snapshot.workbench.navigation.current.kind !== 'work') this.returnToWork()
+    return true
   }
 
   /**
@@ -3576,7 +3596,7 @@ export class AppStore {
     } else {
       const picker = options?.contextPicker
       const selected = await this.#selectWorkspace(path, picker !== undefined,
-        projectActionFolder(this.#snapshot, path) ?? { path }, picker)
+        { expectedFolder: projectActionFolder(this.#snapshot, path) ?? { path } }, picker)
       if (picker !== undefined) return
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
@@ -8484,7 +8504,7 @@ export class AppStore {
     if (!this.#canUseProjectFolder(root)) return false
     const here = workspaceFolderAt(this.#snapshot.workspace, root)
     if (!here && this.#snapshot.workspace?.path !== root) {
-      if (await this.#selectWorkspace(root, false, expected ?? { path: root }) === null) return false
+      if (await this.#selectWorkspace(root, false, { expectedFolder: expected ?? { path: root } }) === null) return false
     } else if (expected) {
       const navigation = this.#navigationEpoch
       const verified = await this.transport.request('workspace/verifyFolder', { folder: expected }).catch(() => null)
@@ -11877,9 +11897,9 @@ export class AppStore {
    * Switches workspace. The panes belong to a workspace, so the previous
    * layout is put away and this one's comes back.
    */
-  async openWorkspace(path: string, { preserveDraft = false, keepPage, expectedFolder }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<boolean> {
+  async openWorkspace(path: string, { preserveDraft = false, keepPage, ...bound }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination } & ProjectBinding = {}): Promise<boolean> {
     if (keepPage && this.#snapshot.workbench.navigation.current !== keepPage) return false
-    return await this.#selectWorkspace(path, preserveDraft, expectedFolder, undefined, keepPage) !== null
+    return await this.#selectWorkspace(path, preserveDraft, bound, undefined, keepPage) !== null
   }
 
   /**
@@ -11889,7 +11909,7 @@ export class AppStore {
    * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
   async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, expectedFolder) !== null
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder }) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
@@ -11904,12 +11924,12 @@ export class AppStore {
   }
 
   /** The navigation that installed the workspace, for actions continuing in its panes. */
-  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
+  #selectWorkspace(path: string, preserveDraft = false, bound: ProjectBinding = {}, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
     const navigation = ++this.#navigationEpoch
-    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder, contextPicker, keepPage })
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, ...bound, contextPicker, keepPage })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
@@ -11950,13 +11970,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, contextPicker, keepPage }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, contextPicker, keepPage }: ProjectBinding & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null

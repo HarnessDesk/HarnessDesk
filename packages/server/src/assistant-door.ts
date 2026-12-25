@@ -34,13 +34,15 @@ export interface AssistantGround {
   /** Where a task works: its folder, and the project it was started in when that is another. None when there is no such task. */
   readonly taskFolders: (run: string) => readonly string[]
   /** Brings up one of the app's own pages for the person. */
-  readonly show: (page: AssistantPageRequest) => void
+  readonly show: (page: AssistantPageRequest, by?: string) => void
   /** Where the person answers it: in HarnessDesk, or with a command where there is no window. */
   readonly answersIn: () => string
 }
 
 /** What answering an assistant's request may still ask, once the request is past the door. Absent for anyone else's. */
 export interface AssistantRequest {
+  /** The name it goes by here. */
+  readonly name: string
   /**
    * Throws once the assistant has left, or the person has taken back what the
    * request needs. Asked last, right before work starts, a message goes or a

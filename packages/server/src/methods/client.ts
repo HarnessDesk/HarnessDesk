@@ -14,7 +14,7 @@ export const clientMethods = {
   'client/agent': clientAgent,
   'client/agent/set': setClientAgent,
   'client/agent/signIn': (ctx, params) => {
-    ctx.assistants.show({ page: 'signIn', runtime: ctx.runtimes.resolve(params).info.id })
+    ctx.assistants.show({ page: 'signIn', runtime: ctx.runtimes.resolve(params).info.id }, ctx.assistant?.name)
     return { opened: true }
   },
   'client/projects': clientProjects,
@@ -24,7 +24,7 @@ export const clientMethods = {
   'client/plugin/use': useClientPlugin,
   'client/plugin/set': setClientPlugin,
   'client/plugin/install': (ctx, { source }) => {
-    ctx.assistants.show({ page: 'installPlugin', source })
+    ctx.assistants.show({ page: 'installPlugin', source }, ctx.assistant?.name)
     return { opened: true }
   },
 } satisfies MethodsUnder<'client/'>
