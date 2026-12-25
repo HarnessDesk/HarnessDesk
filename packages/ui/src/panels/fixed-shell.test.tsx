@@ -1198,6 +1198,21 @@ it('pages keep the terminal visible when the project is still chosen', async () 
   expect(store.getSnapshot().workbench.bottom).toBe(before.bottom)
 })
 
+it('one summary of the Run stands at a time: with no step chosen, Details leaves it to the rail while the rail is drawn', async () => {
+  const { store } = await mountTeam()
+  await chooseTeamPage('run')
+  await act(async () => store.chooseWorkTool('details', 'run-details'))
+  const facts = (region: string) => container.querySelectorAll(`[data-frame-region="${region}"]:not([inert]) [aria-label="Team Run facts"]`).length
+  const hint = () => container.querySelector('[data-frame-region="right"]')!.textContent!.includes('Choose a step to see its details')
+  expect([facts('rail'), facts('right'), hint()]).toEqual([0, 1, false])
+  await act(async () => store.toggleWorkRail())
+  expect([facts('rail'), facts('right'), hint()]).toEqual([1, 0, true])
+  // With Chat put away the rail is not drawn, though it is still set to be open: the summary is Details' own again.
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Swap pane into main"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close Chat"]')!.click())
+  expect([facts('rail'), facts('right'), hint()]).toEqual([0, 1, false])
+})
+
 it('closes a Run-only inspector when Chat replaces Work instead of leaving an empty tool', async () => {
  const {store}=await mountTeam()
  await chooseTeamPage('run')
