@@ -1,13 +1,10 @@
 import type { AppSnapshot } from '../state/snapshot'
-import { bindingLane, remainingOf } from './usage'
 
 /** Owner pick #1675 D3: a pace forecast earns composer space below 15% remaining. */
 export const COMPOSER_PACE_REMAINING_PERCENT = 15
 
-export const composerPaceVisible = (snapshot: AppSnapshot, runtime: string): boolean => {
+/** `left` is what the limit the forecast names has left, which need not be the one that leads the account's card. */
+export const composerPaceVisible = (snapshot: AppSnapshot, left: number | undefined): boolean => {
   const started = [...snapshot.sessions].some(([key, session]) => !snapshot.previewSessions.has(key) && session.turns.length > 0)
-  const report = snapshot.usage.find(one => one.runtime === runtime)
-  const lane = report && bindingLane(report.lanes)
-  const left = lane ? remainingOf(lane) : null
-  return started && left !== null && left < COMPOSER_PACE_REMAINING_PERCENT
+  return started && left !== undefined && left < COMPOSER_PACE_REMAINING_PERCENT
 }

@@ -947,9 +947,11 @@ failed; the page's read note follows the selected accounts and uses their
 oldest observation.
 
 The quota forecast, "&lt;runtime&gt; will run out before it refills", stays on the
-Dashboard. Above a visible composer it appears only after a desk conversation
-has a turn (a history preview does not count) and the binding plan window has
-less than 15% remaining. The shared Notice primitive supplies a sentence stop
+Dashboard. It is the card's **Short**: every limit of the account counts, and the
+one that runs out first is named, so a healthy session never hides a week that
+is nearly gone. One model's own limit raises none. Above a visible composer it
+appears only after a desk conversation has a turn (a history preview does not
+count) and the limit it names has less than 15% remaining. The shared Notice primitive supplies a sentence stop
 between an inline title and its detail. Every other page carries the same title
 and detail in the account trigger's tooltip. Dismissing or silencing the notice
 also removes that warning from the tooltip for the same occurrence or kind.
