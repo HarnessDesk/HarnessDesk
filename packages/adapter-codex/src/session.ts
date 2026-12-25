@@ -207,6 +207,8 @@ export class CodexSession implements AgentSession {
   #nameable: boolean
   /** What this thread is called, as of the last thing either side said. */
   #name: string | null
+  /** Names asked for here, so an answer to an older one can tell that it is. */
+  #namesAsked = 0
   /**
    * The message this thread opened with, kept because Codex has not written
    * one to its store yet: a thread is absent from `thread/list` until its
@@ -594,6 +596,10 @@ export class CodexSession implements AgentSession {
       this.#pendingSilentOrder = true
       this.#pendingNoticeKind = opts.noticeKind
     }
+    // Asked just before the turn, and not waited for. Codex 0.173 takes the two in order, while a name that reaches it as the
+    // turn begins is refused now and then: the thread's file is still empty (4 of 20, 2026-12-25).
+    // Skipped for a standing order: it is not what opened this conversation for a person, and must not name the row after it.
+    const unname = silent ? null : this.#nameFromOpeningMessage(enriched)
     const revision = this.#turnRevision
     let response: CodexProtocol.v2.TurnStartResponse
     try {
@@ -613,6 +619,8 @@ export class CodexSession implements AgentSession {
       // while it was being refused. Without it, the folders a person was told were set would be gone, and a hold that read them
       // back would read the sandbox they were never applied to.
       this.#pendingOverrides = { ...overrides, ...this.#pendingOverrides }
+      // Nor did this message open the conversation: the one that does will name it.
+      unname?.()
       throw error
     }
     if (this.#turnRevision === revision) this.#currentTurnId = response.turn.id
@@ -626,9 +634,9 @@ export class CodexSession implements AgentSession {
     }
     if (!silent) {
       // What the person sent, not what the adapter put in front of it: a hand-off to Codex was called "Git" (review of #231).
-      // Skipped for a standing order: it is not what opened this conversation for a person, and must not name the row after it.
+      // Skipped for a standing order, like the name above.
       this.#noteOpening(input)
-      void this.#nameFromOpeningMessage(enriched)
+      this.#nameable = false
     }
     return makeTurnId(response.turn.id)
   }
@@ -662,20 +670,19 @@ export class CodexSession implements AgentSession {
    * Never otherwise: a plain first message already reads the same in both
    * windows, and leaving those unnamed keeps whatever Codex Desktop would
    * name them if the thread is opened there. Once only, and never over a
-   * name — a rename in either window is the last word.
+   * name — a rename in either window is the last word. The answer takes the
+   * claim back, for a turn that Codex refused.
    */
-  async #nameFromOpeningMessage(input: readonly UserContent[]): Promise<void> {
-    if (!this.#nameable) return
-    this.#nameable = false
-    if (!input.some(part => part.type === 'text' && part.deskContext && part.deskContext.prefixLength > 0)) return
+  #nameFromOpeningMessage(input: readonly UserContent[]): (() => void) | null {
+    if (!this.#nameable) return null
+    if (!input.some(part => part.type === 'text' && part.deskContext && part.deskContext.prefixLength > 0)) return null
     const name = nameFromMessage(openingOfContent(input))
-    if (!name) return
-    try {
-      await this.setTitle(name)
-    } catch {
-      // A name is a courtesy. A thread that would not take one still runs,
-      // and shows the message it opened with — the state it was already in.
-    }
+    if (!name) return null
+    // A name is a courtesy. A thread that would not take one still runs,
+    // and shows the message it opened with — the state it was already in.
+    void this.setTitle(name).catch(() => {})
+    const asked = this.#namesAsked
+    return () => { if (this.#namesAsked === asked) this.#nameable = true }
   }
 
   async steer(input: readonly UserContent[]): Promise<void> {
@@ -974,11 +981,19 @@ export class CodexSession implements AgentSession {
   }
 
   async setTitle(title: string): Promise<void> {
-    await this.deps.server.request('thread/name/set', { threadId: this.id, name: title })
-    this.#name = title
-    // Named now, so the opening message never names it again — a review's
-    // side thread is named before anyone has written in it.
+    // Named from the moment it is asked for, so the opening message never names it again: Codex can answer after the turn
+    // has begun, and the message's own name would then be the last word. A review's side thread is named before anyone
+    // has written in it.
+    const asked = ++this.#namesAsked, nameable = this.#nameable
     this.#nameable = false
+    try {
+      await this.deps.server.request('thread/name/set', { threadId: this.id, name: title })
+    } catch (error) {
+      // Refused before anything opened the thread: the opening message may still name it.
+      if (asked === this.#namesAsked && this.#opening === null) this.#nameable = nameable
+      throw error
+    }
+    if (asked === this.#namesAsked) this.#name = title
   }
 
   #closing: Promise<void> | null = null

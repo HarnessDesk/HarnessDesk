@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AgentEvent, AgentSession, UserContent } from '@harnessdesk/protocol'
+import { deskContextContent, wrapContext, type AgentEvent, type AgentSession, type UserContent } from '@harnessdesk/protocol'
 
 import { CodexRuntime } from '../src/index.js'
 import { CODEX_CEILINGS, CODEX_GRANT_CONTROLS, stateFromStartResponse, writeRootsReadback, type Catalog } from '../src/mapping/options.js'
@@ -187,6 +187,34 @@ test('folders told while the turn that was to carry the last were being lost are
   await session.send(typed('And once more'))
   await until(() => completed(events) === 1, 'the turn that carries the folders')
   assert.deepEqual(starts.map((start) => start['runtimeWorkspaceRoots']), [[work, extra], [work]], 'the newer list rides on it, never the one it replaced')
+})
+
+test('a message whose turn was lost did not open the conversation, and the one that does names it', async (t) => {
+  const { runtime, events, work } = await rig(t)
+  await runtime.start()
+  const titles = () => events.flatMap((event) => event.type === 'session/title' ? [event.title] : [])
+  const asked = (text: string) => [deskContextContent(wrapContext('Git', 'on branch main')), ...typed(text)]
+
+  const session = await runtime.createSession({ cwd: work })
+  turnStartsLosing(session, t, 1)
+  await assert.rejects(session.send(asked('Describe the layout')), /did not start the turn/)
+  await session.send(asked('Describe the tests'))
+  await until(() => completed(events) === 1, 'the turn that opens it')
+  assert.equal(titles().at(-1), 'Describe the tests')
+  await session.send(asked('And the docs'))
+  await until(() => completed(events) === 2, 'the turn after it')
+  assert.equal(titles().at(-1), 'Describe the tests', 'which names nothing again')
+})
+
+test('a name given while a turn was being lost is the last word', async (t) => {
+  const { runtime, events, work } = await rig(t)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: work })
+  turnStartsLosing(session, t, 1, () => session.setTitle('My name for it'))
+  await assert.rejects(session.send([deskContextContent(wrapContext('Git', 'on branch main')), ...typed('Describe the layout')]), /did not start the turn/)
+  await session.send([deskContextContent(wrapContext('Git', 'on branch main')), ...typed('Describe the tests')])
+  await until(() => completed(events) === 1, 'the turn that opens it')
+  assert.equal(events.flatMap((event) => event.type === 'session/title' ? [event.title] : []).at(-1), 'My name for it')
 })
 
 const started = (over: Partial<Parameters<typeof stateFromStartResponse>[0]> = {}) => stateFromStartResponse({
