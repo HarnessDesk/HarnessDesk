@@ -11664,3 +11664,37 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## An assistant opens HarnessDesk on the project it works in — 2026-12-25
+
+A person working in a folder asked their assistant to open HarnessDesk, and it
+came up on whatever it had last shown. `connect` now takes that folder.
+
+- **A call of its own, not a field in the greeting.** `client/project/show` is
+  asked after the desk has let the assistant in, and only when the desk lists it.
+  Rejected: the folder in `client/hello`, which a desk from before this refuses
+  whole, so a newer assistant would not have connected at all; and which would
+  have put the folder on the page that asks about the assistant itself.
+- **Read is enough.** It adds nothing and starts nothing: the window goes to a
+  project that is open, or the person is asked about one that is not. Asking for
+  Start work to be shown a page would have ticked more than the sentence meant.
+- **The person's no holds.** `connect` begins every conversation, so it asks about
+  a folder once while HarnessDesk is open, whatever the answer. `open` passes on
+  the person's own request and asks each time. A question nobody answered is not
+  an answer.
+- **Everything else is one sentence.** A folder that is missing, is the home
+  folder or was turned down gets the same words, so an assistant learns nothing of
+  the computer by naming folders. Only a folder the person is being asked about is
+  answered differently, as `open` always did.
+- **Add project goes there.** The question from `open` still leaves the page the
+  person is on alone; from `connect` going there is what was asked for.
+- **Going to a project never adds it.** Opening a folder is what adds it, so a
+  project closed while the window was on its way would have come back. The desk
+  refuses that in the step that writes the list (`listed`). A person who goes
+  somewhere else meanwhile stays there.
+- **What an assistant asked for goes with it.** Taking Read from an assistant, or
+  removing it, takes down its question, and a page no window has opened yet,
+  unless another one that still may has asked for the same. What a window has
+  already opened is the person's to close.
+- **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
+  and its folder is shown on it, as when they change project themselves.

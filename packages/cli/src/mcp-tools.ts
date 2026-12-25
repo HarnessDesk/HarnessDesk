@@ -195,8 +195,8 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
     returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged` (only the files the agent reported: one it wrote with a command is missing, so read `run_changes` for what changed); a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8). `next` says what to do when it has not ended.',
   },
   connect: {
-    description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
-    returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left).',
+    description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. With folder, HarnessDesk goes to the project you work in; the person decides whether to add one that is not open. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
+    returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left). With folder, also `project` (its path and name, or null when it is not open) and, when there is more to say, `note`.',
   },
   runs: { description: 'Lists tasks (their `kind` is `brief`) and Flow runs, newest first. Set all to include ended ones. With a team, only its Flow runs.' },
   'run show': {
@@ -219,6 +219,7 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
     : command.name.startsWith('flow ') && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue, as flows lists it.'
     : slot.key === 'input' ? 'The flow\'s own inputs, each as name=value with the value in full. A flow that takes a brief gets it here, as brief=what to do.'
     : command.name === 'run stop' && slot.key === 'run' ? 'The run id from run_start, flow_start or runs.'
+    : command.name === 'connect' && slot.key === 'folder' ? 'The folder you are working in, as a full path. Give it when the person asks you to open HarnessDesk, and the first time you connect in a conversation; leave it out after that, because it moves the window they are looking at.'
     : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow, a task or a plugin\'s tool.'
     : command.name === 'plugin install' && slot.key === 'source' ? 'An npm package, a Git address, or a folder on this computer as a full path.'
     : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, turn a plugin on or off, or bring up the page where the person signs an agent in or installs a plugin.'

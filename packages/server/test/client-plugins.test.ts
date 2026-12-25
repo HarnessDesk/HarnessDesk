@@ -332,7 +332,7 @@ test('an assistant turns a plugin on and off, but not one that checks what agent
   for (const { method, params } of [
     { method: 'client/plugin/set', params: { plugin: 'greeter', enabled: false } }, { method: 'client/plugin/use', params: { plugin: 'greeter', tool: 'greet', arguments: { who: 'Jane' } } },
   ] as const) {
-    await assert.rejects(host.call(method, params as never, undefined, () => { throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) }), /Taken away/)
+    await assert.rejects(host.call(method, params as never, undefined, { name: 'manager', stillAllowed: () => { throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) } }), /Taken away/)
   }
   assert.deepEqual([kernel.plugins().find(one => one.identity.id === 'greeter')?.enabled, ran], [true, []])
   for (const plugin of ['checker', 'guardrails']) {
