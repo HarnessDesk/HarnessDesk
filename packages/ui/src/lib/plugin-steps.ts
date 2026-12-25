@@ -16,11 +16,11 @@ export const STEP_GROUPS: readonly { readonly mode: ConsentMode; readonly title:
 export const loosestMode = (step: PluginReviewStep): ConsentMode =>
   [step.mode, ...step.chosen.map(choice => choice.mode)].reduce((a, b) => CONSENT_MODES.indexOf(b) > CONSENT_MODES.indexOf(a) ? b : a)
 
-/** How the review names each project the person chose something in: by its folder, with as much of its path as tells two of one name apart. */
+/** How the review names each project the person chose something in: by its folder, with as much of its path as tells it from another of that name, the open one included. */
 export type ProjectNames = (project: string) => string
-export const projectNames = (steps: readonly PluginReviewStep[]): ProjectNames => {
+export const projectNames = (steps: readonly PluginReviewStep[], open: string | null): ProjectNames => {
   const plain = (project: string): string => project.replaceAll('\\', '/')
-  const labels = shortestUniquePathLabels(steps.flatMap(step => step.chosen.map(choice => plain(choice.project))))
+  const labels = shortestUniquePathLabels([...(open === null ? [] : [open]), ...steps.flatMap(step => step.chosen.map(choice => choice.project))].map(plain))
   return project => labels.get(plain(project)) ?? project
 }
 

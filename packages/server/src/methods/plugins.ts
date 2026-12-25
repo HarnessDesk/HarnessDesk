@@ -102,17 +102,16 @@ export const pluginMethods = {
     return used.length ? { ...inspected, keptSecrets: used } : inspected
   },
 
-  'plugin/install': async (ctx, params) => {
-    // The yes is to the steps as they were shown: one that starts another way now is shown again first.
-    if (params.review !== undefined) await ctx.consent.checkReview(params.review)
-    return { pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, {
+  'plugin/install': async (ctx, params) => ({
+    pluginId: await ctx.extensions().installPlugin(params.specifier, params.manifestDigest, {
       index: savedIndex(ctx),
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
-      ...(params.review !== undefined ? { review: params.review } : {}),
-    }) }
-  },
+      // The yes is to the steps as they were shown: one that starts another way now is shown again first.
+      ...(params.review !== undefined ? { review: params.review, stillShown: () => ctx.consent.checkReview(params.review!) } : {}),
+    }),
+  }),
 
   // The project is the one open on the desk: the window names no folder, so it cannot point the host at another.
   'plugin/project/read': async (ctx) => (await ctx.extensions().projectPlugins?.()) ?? null,

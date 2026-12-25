@@ -107,6 +107,8 @@ export interface ReviewedPackage {
 }
 
 interface InstalledStep { readonly plugin: PluginInstance; readonly action: PluginAction }
+/** The installed copy's steps, by id. */
+type InstalledSteps = ReadonlyMap<string, InstalledStep>
 
 /** Whether the tools that take a plugin's steps are known: one that is off or failed reports none. */
 const toolsKnown = ({ state }: PluginInstance): boolean => state.type === 'active'
@@ -152,7 +154,7 @@ export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
   readonly #plugins: () => readonly PluginInstance[]
   /** What each review said of the steps, by the id the install gives back. */
-  readonly #reviews = new Map<string, { readonly next: ReviewedPackage; readonly said: string }>()
+  readonly #reviews = new Map<string, { readonly next: ReviewedPackage; readonly installed: InstalledSteps; readonly said: string }>()
 
   constructor(store: ConsentPolicyStore, plugins: () => readonly PluginInstance[]) {
     this.#store = store
@@ -192,27 +194,32 @@ export class ConsentPolicy {
    * still applies, in whichever project that was. `review`: the id the install that follows is held to (`checkReview`).
    */
   async review(next: ReviewedPackage, review?: string): Promise<readonly PluginReviewStep[]> {
-    const steps = await this.#steps(next)
+    const installed = new Map(next.actions.flatMap(({ id }) => { const found = this.#find(next.id, id); return found ? [[id, found] as const] : [] }))
+    const steps = await this.#steps(next, installed)
     if (review !== undefined) {
       for (const old of [...this.#reviews.keys()].slice(0, Math.max(0, this.#reviews.size - REVIEWS_KEPT + 1))) this.#reviews.delete(old)
-      this.#reviews.set(review, { next, said: outcome(steps) })
+      this.#reviews.set(review, { next, installed, said: outcome(steps) })
     }
     return steps
   }
 
-  /** Throws when a step would start another way now than the review said: a choice was made for it since. */
+  /**
+   * Throws when a step would start another way now than the review said: a choice was made for it since. The installed
+   * copy counts as it was then, so one that only stopped or started since changes nothing; the plugin host holds the
+   * install to the copy itself.
+   */
   async checkReview(review: string): Promise<void> {
     const shown = this.#reviews.get(review)
-    if (shown && outcome(await this.#steps(shown.next)) !== shown.said) {
+    if (shown && outcome(await this.#steps(shown.next, shown.installed)) !== shown.said) {
       throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
     }
   }
 
-  async #steps(next: ReviewedPackage): Promise<readonly PluginReviewStep[]> {
+  async #steps(next: ReviewedPackage, copy: InstalledSteps): Promise<readonly PluginReviewStep[]> {
     const { chosen, askUnchosen } = await this.#store.plugin(next.id)
     return next.actions.map((action) => {
       const mode: ConsentMode = askUnchosen ? 'ask' : action.defaultMode
-      const installed = this.#find(next.id, action.id)
+      const installed = copy.get(action.id)
       const choices = [...chosen].flatMap(([project, cells]): PluginReviewStepChoice[] => {
         const cell = Object.hasOwn(cells, action.id) ? cells[action.id] : undefined
         if (cell === undefined) return []

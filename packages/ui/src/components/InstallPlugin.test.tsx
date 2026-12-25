@@ -358,6 +358,10 @@ it('two projects of one folder name are told apart, and the row names every proj
     ] })
     expect(dialog.querySelector('[data-install-area="steps-act"] [data-slot="row"]')!.getAttribute('title')).toBe('/work/client-a/site\n/work/client-b/site')
   })
+  // The open project counts though nothing was chosen in it: "Off in site" would read as this one.
+  await reviewed({ steps: [step(declared('upload', 'Upload for testing', 'act'), [{ project: '/work/client-b/site', mode: 'off' }])] },
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
+    'index', { workspace: { path: '/work/client-a/site', name: 'site' } as never })
 })
 
 it('a list of steps the host cannot read is said, for a first install and for an update', async () => {
@@ -374,8 +378,28 @@ it('a plugin’s name, description, version and grants hide nothing, and only a 
     expect(dialog.textContent).toContain('Ship\\u202eper')
     expect(dialog.textContent).toContain('Ships\\u200b it.')
     expect(dialog.textContent).toContain('Reach a\\u00adb.example.com')
+    expect(dialog.textContent).toContain('Unknown version')
     expect(dialog.textContent).not.toContain('every step waits')
   })
+  // The installed copy's version and the labels of kept secrets are a plugin's words too, and so is its name in a refusal.
+  await reviewed({ refused: 'Ship\u202eper needs pandoc.', version: '1.1.0', alreadyInstalled: true, update: { from: { version: '1.0 every step waits' }, changes: [] } }, dialog => {
+    expect(dialog.textContent).toContain('Unknown version → v1.1.0')
+    expect(dialog.textContent).toContain('Ship\\u202eper needs pandoc.')
+    expect(dialog.textContent).not.toContain('every step waits')
+  }, 'update')
+  await reviewed({ keptSecrets: ['Deploy\u202e token'] }, dialog => expect(dialog.textContent).toContain('Deploy\\u202e token'))
+})
+
+it('an update is read at the commit the check offered, and another try at what its source names then', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const request = vi.fn(async (_method: string, _params?: unknown) => { throw new Error('The commit is gone.') })
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn(), readPluginIndex: vi.fn(async () => {}) } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose="update" gitCommit={'a'.repeat(40)} onClose={vi.fn()} /></StoreProvider>))
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] [data-slot="dialog-footer"] button')!.click())
+    expect(request.mock.calls.map(call => call[1])).toEqual([{ specifier: 'index:shipper@1.0.0', gitCommit: 'a'.repeat(40) }, { specifier: 'index:shipper@1.0.0' }])
+  } finally { await act(async () => root.unmount()); box.remove() }
 })
 
 it('a step’s words cannot hide or pass for a heading of the review', async () => {
@@ -413,9 +437,9 @@ it('a package that is refused once it was read can be read again, and installed 
 it('an install refused at the yes is read again, not sent again: the next yes is to what is shown then', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box), close = vi.fn()
-  let review = 0, installs = 0
+  let review = 0, installs = 0, reading: Promise<void> | undefined
   const request = vi.fn(async (method: string) => {
-    if (method === 'plugin/inspect') { review += 1; return { id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: [], alreadyInstalled: false, manifestDigest: 'd'.repeat(64), review: `review-${review}` } }
+    if (method === 'plugin/inspect') { await reading; review += 1; return { id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: [], alreadyInstalled: false, manifestDigest: 'd'.repeat(64), review: `review-${review}` } }
     installs += 1
     if (installs === 1) throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
     return { pluginId: 'shipper' }
@@ -430,7 +454,13 @@ it('an install refused at the yes is read again, not sent again: the next yes is
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent!.indexOf('How its steps start changed')).toBeLessThan(dialog.textContent!.indexOf('This plugin will be able to'))
     expect(buttons().map(button => button.textContent)).toEqual(['Try again', 'Cancel'])
+    let answer!: () => void
+    reading = new Promise(resolve => { answer = resolve })
     await act(async () => buttons()[0]!.click())
+    // Nothing is being installed meanwhile, and the page does not say so; the reason stays until there is an answer.
+    expect(buttons().map(button => [button.textContent, button.disabled])).toEqual([['Reading…', true], ['Cancel', true]])
+    expect(dialog.textContent).toContain('How its steps start changed')
+    await act(async () => answer())
     expect(readPluginIndex).toHaveBeenCalledWith(true)
     expect(dialog.textContent).not.toContain('How its steps start changed')
     expect(buttons().map(button => button.textContent)).toEqual(['Install and enable', 'Cancel'])

@@ -90,11 +90,12 @@ interface Inspected {
   readonly keptSecrets?: readonly string[]
 }
 
-/** The answer as the dialog says it: nothing in a name or a description stays hidden, and what stands where a version does is one. */
-const read = ({ name, description, version, ...rest }: Inspected): Inspected => ({
+/** The answer as the dialog says it: nothing the package wrote about itself stays hidden. */
+const read = ({ name, description, refused, keptSecrets, ...rest }: Inspected): Inspected => ({
   ...rest, name: visibleLine(name),
   ...(description !== undefined ? { description: visibleText(description) } : {}),
-  ...(version !== undefined && parsePluginVersion(version) ? { version } : {}),
+  ...(refused !== undefined ? { refused: visibleText(refused) } : {}),
+  ...(keptSecrets ? { keptSecrets: keptSecrets.map(visibleLine) } : {}),
 })
 
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
@@ -121,31 +122,34 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   const plugins = useSnapshot().plugins
   const [specifier, setSpecifier] = useState(source ?? suggested ?? '')
   const [inspected, setInspected] = useState<Inspected | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [doing, setDoing] = useState<'reading' | 'installing' | null>(null)
+  const busy = doing !== null
   const [error, setError] = useState<string | null>(null)
 
-  const look = useCallback(async () => {
+  const look = useCallback(async (offered?: string) => {
     const value = specifier.trim()
     if (value.length === 0) return
-    setBusy(true)
-    setError(null)
+    setDoing('reading')
     try {
-      setInspected(read(await store.transport.request('plugin/inspect', {
+      const answer = read(await store.transport.request('plugin/inspect', {
         specifier: value,
         ...(projectPlugin !== undefined ? { projectPlugin } : {}),
-        ...(gitCommit !== undefined ? { gitCommit } : {}),
-      })))
+        ...(offered !== undefined ? { gitCommit: offered } : {}),
+      }))
+      setInspected(answer)
+      setError(null)
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
       setInspected(null)
     } finally {
-      setBusy(false)
+      setDoing(null)
     }
-  }, [gitCommit, projectPlugin, specifier, store])
+  }, [projectPlugin, specifier, store])
 
-  // The host installs from the index as it last read it, so another try reads it first: that is where a refused package is put right.
+  // The host installs from the index as it last read it, so another try reads it first: that is where a refused package
+  // is put right. The commit an update check offered is that check's: another try reads what the source names now.
   const again = useCallback(async () => {
-    setBusy(true)
+    setDoing('reading')
     if (chosen) await store.readPluginIndex(true)
     await look()
   }, [chosen, look, store])
@@ -154,12 +158,12 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   useEffect(() => {
     if (!source || started.current) return
     started.current = true
-    void look()
-  }, [look, source])
+    void look(gitCommit)
+  }, [gitCommit, look, source])
 
   const confirm = useCallback(async () => {
     if (!inspected || inspected.refused !== undefined) return
-    setBusy(true)
+    setDoing('installing')
     setError(null)
     try {
       await store.transport.request('plugin/install', {
@@ -182,13 +186,13 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
-      setBusy(false)
+      setDoing(null)
     }
   }, [inspected, onClose, project, projectPlugin, purpose, source, specifier, store])
 
   const review = inspected?.update
   // Refused as it was read, or at the yes: either way what is shown is not installed, and reading it again is the way on.
-  const refused = inspected ? error ?? inspected.refused : undefined
+  const refused = inspected ? (error === null ? inspected.refused : visibleText(error)) : undefined
   return (
     <Dialog
       title={project ? 'Install for this project' : inspected && (review || purpose === 'update') ? `Update ${inspected.name}`
@@ -242,10 +246,12 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             <Input {...control}
               placeholder="/path/to/plugin  or  @scope/plugin-name"
               value={specifier}
+              // What is being read is what is then shown and installed.
+              readOnly={busy}
               autoFocus
               onChange={(event) => setSpecifier(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') void look()
+                if (event.key === 'Enter' && !busy) void look()
               }}
             />
           }</Field>
@@ -264,7 +270,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         <>
           <InlineParts>
             <Text role="subject">{inspected.name}</Text>
-            {inspected.version && <Chip tone="neutral" variant="quiet" size="sm" label={`v${inspected.version}`} />}
+            {inspected.version && <Chip tone="neutral" variant="quiet" size="sm" label={named(inspected.version, undefined)!} />}
           </InlineParts>
           <Text as="p" role="muted">{inspected.description ?? 'No description provided.'}</Text>
           <FromAnotherPlace inspected={inspected} />
@@ -302,7 +308,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         </>
       )}
 
-      {!inspected && error && <ActionError>{error}</ActionError>}
+      {!inspected && !busy && error && <ActionError>{visibleText(error)}</ActionError>}
     </Dialog>
   )
 }
@@ -340,9 +346,10 @@ const UpdateArea = ({ area, title, changes }: { area: Exclude<PluginGrantChange[
   )
 }
 
-/** A version or a commit, as the review's header line names it. */
+const UNKNOWN_VERSION = 'Unknown version'
+/** A version or a commit, as the review names it. A manifest may write anything for a version, and only one is shown as one. */
 const named = (version: string | undefined, commit: string | undefined): string | null =>
-  version ? `v${version}` : commit ? commit.slice(0, 7) : null
+  version && parsePluginVersion(version) ? `v${version.trim()}` : commit ? commit.slice(0, 7) : version ? UNKNOWN_VERSION : null
 
 /**
  * The update dialog's body: the version it moves from and to, and only what
@@ -432,7 +439,7 @@ const Steps = ({ inspected: { steps = [], stepsUnread, alreadyInstalled }, chang
   const removed = changed.filter(change => change.change === 'removed')
   // A host from before this review names a changed step and not how it starts, so neither does the heading.
   const unsaid = changed.filter(change => change.change !== 'removed' && !steps.some(step => changeOf(step) === change))
-  const name = projectNames(steps)
+  const name = projectNames(steps, open)
   const row = (key: string, id: string | undefined, sentence: string, chips: ReactNode, lines: readonly (string | undefined)[], tooltip?: string) => {
     const desc = lines.filter(Boolean).join('. ')
     return <Row key={key} title={visibleLine(sentence)} titleChip={<>{id && <CodeText as="code">{id}</CodeText>}{chips}</>} {...(desc ? { desc } : {})} {...(tooltip ? { tooltip } : {})} />
@@ -470,7 +477,7 @@ const doneSentence = (inspected: Inspected, source: string | undefined, purpose:
   if (inspected.update) {
     const to = named(inspected.version, inspected.source?.kind === 'git' ? inspected.source.commit : undefined)
     if (source && purpose === 'source') return `${inspected.name} updated from ${source}.`
-    return to ? `${inspected.name} updated to ${to}.` : `${inspected.name} updated.`
+    return to && to !== UNKNOWN_VERSION ? `${inspected.name} updated to ${to}.` : `${inspected.name} updated.`
   }
   return source && purpose === 'source' ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`
 }

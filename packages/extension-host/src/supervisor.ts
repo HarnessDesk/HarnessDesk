@@ -4825,11 +4825,13 @@ export class SupervisedExtensionHost {
    * id of the review the person answered: without it no call to another
    * plugin is agreed to, and no copy from another place is replaced. With it
    * the package is held to the digest of the one shown there as well.
+   * `stillShown` throws when what else the host said in that review has
+   * changed. It is asked last, before anything stops.
    */
   async installPlugin(
     specifier: string,
     manifestDigest: string,
-    options: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string } = {},
+    options: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string; readonly stillShown?: () => Promise<void> } = {},
   ): Promise<string> {
     // An older version of the same plugin stops before its files are
     // replaced: a process left running through the install could rewrite the
@@ -4862,18 +4864,20 @@ export class SupervisedExtensionHost {
       ...(packageDigest ? { packageDigest } : {}),
       ...(gitCommit !== undefined ? { gitCommit } : {}),
       ...(resolved.index ? { index: resolved.index } : {}),
-    }, options.review))
+    }, options))
   }
 
   async #install(
     inspected: InspectedPlugin, specifier: string,
-    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string }, review: string | undefined,
+    held: { readonly packageDigest?: string; readonly index?: string; readonly gitCommit?: string },
+    { review, stillShown }: { readonly review?: string; readonly stillShown?: () => Promise<void> },
   ): Promise<string> {
     const { id, name, manifestDigest: shownManifest } = inspected
     const existing = this.#members.get(id)
     if (existing?.uninstalling) throw new Error(`${name} is being uninstalled; install it again once that is done.`)
     // In this plugin's turn, and before anything stops: a plugin replaced while this one waited counts as changed.
     const agreed = await this.#agreedCalls(inspected, review)
+    await stillShown?.()
     if (existing) await this.#stop(existing)
     // The record is written before the copy replaces anything. A record that
     // cannot be written then leaves the installed version's files as they
@@ -4895,7 +4899,7 @@ export class SupervisedExtensionHost {
       throw error
     }
     try {
-      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest: shownManifest, ...held })
+      const installed = await this.#installer.call('plugin/install', { specifier, manifestDigest: shownManifest, source: inspected.source, ...held })
       if (installed.id !== id) throw new Error(`The package installed as ${JSON.stringify(installed.id)}, not ${JSON.stringify(id)}.`)
     } catch (error) {
       // What is on disk says whether it happened: the installer may have ended, or run out of time, in the clean-up after.

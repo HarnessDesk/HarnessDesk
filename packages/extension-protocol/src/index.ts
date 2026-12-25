@@ -354,7 +354,7 @@ export interface PluginHostMethods {
    * The copy it replaces is kept for `plugin/rollback`.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string; readonly source?: PluginSource }
     result: { readonly id: string }
   }
   /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */

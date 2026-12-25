@@ -636,7 +636,8 @@ test('a review of an update counts the yes given to a plugin that is off now, wh
 test('an install is held to how its steps were shown to start: a choice made since has it read again', async () => {
   const acme = await realpath(tempDir('hd-consent-held-'))
   const plugin = shipper({ kind: 'local', path: '/plugins/shipper' }, undefined, { version: '1.0.0' })
-  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-consent-held-state-')), () => [plugin])
+  const store = new ConsentPolicyStore(tempDir('hd-consent-held-state-'))
+  const policy = new ConsentPolicy(store, () => [plugin])
   const pack = { id: 'shipper', version: '1.0.0', source: plugin.identity.source, actions: plugin.actions! }
   await policy.review(pack, 'one')
   await policy.checkReview('one')
@@ -653,6 +654,23 @@ test('an install is held to how its steps were shown to start: a choice made sin
   await policy.review(pack, 'three')
   await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'ask' })
   await policy.checkReview('three')
+  // A choice still being written counts.
+  const writing = store.set(acme, 'shipper', 'upload-testing', 'off')
+  await assert.rejects(policy.checkReview('three'), /Read it again/)
+  await writing
+})
+
+test('a plugin that stops or starts while its review is open changes nothing of what the review said', async () => {
+  const acme = await realpath(tempDir('hd-consent-stops-'))
+  const local = { kind: 'local' as const, path: '/plugins/shipper' }
+  const one = shipper(local, undefined, { version: '1.0.0' }), two = shipper(local, undefined, { version: '2.0.0' })
+  let plugins: PluginInstance[] = [one]
+  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-consent-stops-state-')), () => plugins)
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  const [step] = await policy.review({ id: 'shipper', version: '2.0.0', source: local, actions: two.actions! }, 'update')
+  assert.deepEqual(step!.chosen, [{ project: acme, mode: 'ask', was: 'act', lapsed: 'act' }])
+  plugins = [{ ...one, state: { type: 'failed', message: 'It stopped.' }, contributions: [] }]
+  await policy.checkReview('update')
 })
 
 test('a project is one key: the folder as the disk spells it, never a guess when git cannot say', async () => {

@@ -430,6 +430,40 @@ test('an update check keeps both results when npm answers past the scaled invoke
   ])
 })
 
+test('the copy npm fetches for the install is the one reviewed, by its integrity too', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-npm-source-'))
+  const store = join(dir, 'plugins')
+  const host = hosts.make('npm source', { invokeTimeoutMs: 30_000, env: { HARNESSDESK_PLUGINS: store, PATH: `${dir}${delimiter}${process.env['PATH'] ?? ''}` } })
+  t.after(async () => {
+    await host.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  await cp(join(FIXTURES, 'plugin-good'), join(dir, 'package'), { recursive: true })
+  await run('tar', ['-czf', join(dir, 'good.tgz'), '-C', dir, 'package'])
+  // An npm that packs one content each time, and names the archive from the first line left in a list.
+  const served = join(dir, 'served')
+  await writeFile(join(dir, 'npm'), `#!/bin/sh
+for to; do :; done
+cp '${dir}/good.tgz' "$to/good.tgz"
+printf '[{"filename":"good.tgz","version":"1.0.0","integrity":"%s"}]' "$(head -n 1 '${served}')"
+sed 1d '${served}' > '${served}.left' && mv '${served}.left' '${served}'
+`, { mode: 0o755 })
+  await host.loadInstalledPlugins()
+  const serve = (...archives: string[]) => writeFile(served, archives.map((one) => `sha512-${one}\n`).join(''))
+
+  // Shown, read again, and then another archive of the same files: a yes given to that one before would hold again.
+  await serve('B', 'B', 'A')
+  const shown = await host.inspectPlugin('good')
+  assert.deepEqual(shown.source, { kind: 'npm', specifier: 'good', version: '1.0.0', integrity: 'sha512-B' })
+  await assert.rejects(host.installPlugin('good', shown.manifestDigest, { review: shown.review }), /not the one you were shown.*Read it again/)
+  assert.deepEqual(host.plugins().filter((plugin) => plugin.identity.id === 'good'), [])
+
+  await serve('B', 'B', 'B')
+  const again = await host.inspectPlugin('good')
+  await host.installPlugin('good', again.manifestDigest, { review: again.review })
+  assert.deepEqual(host.plugins().find((plugin) => plugin.identity.id === 'good')?.identity.source, again.source)
+})
+
 test('a check for updates reads the index again, so a version it lists since is found', async () => {
   const d = await desk('index refresh')
   try {
