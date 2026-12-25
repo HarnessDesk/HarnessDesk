@@ -9,7 +9,7 @@ import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostR
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
-import { LeadChatIncidents } from './incidents.js'
+import { LeadChatIncidents, type LeadChatWord } from './incidents.js'
 import type { AgentError, LeadChatCandidate, LeadChatIncidentObservation, RateLimits, Turn } from '@harnessdesk/protocol'
 import { boundLeadChatRead } from './chat-read.js'
 import { leadAskOption } from './presence.js'
@@ -18,6 +18,8 @@ import type { LeadChatHandlesPort } from './chat-handles.js'
 import type { LeadSlots } from './slots.js'
 import type { LeadChatChoice } from './chat-choice.js'
 import type { LeadWorkStart } from './work-version.js'
+import type { CarryOnAccount } from '../carry-on/incidents.js'
+import type { AskWho } from '../carry-on/same-account.js'
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -50,6 +52,8 @@ export interface LeadChatsPorts {
     readonly problem?: (reason: string) => void
     readonly candidates: (exclude?: string) => Promise<readonly (LeadChatCandidate & { readonly agent?: string })[]>
     readonly limits: (id: string) => Promise<RateLimits | null>
+    /** Who is signed in to this chat's agent now, asked of the host as carry-on asks it. */
+    readonly signedInAs: (id: string) => Promise<CarryOnAccount | null>
     readonly firstMessage: (id: string) => Promise<string | null>
     readonly retry: (id: string, current: () => boolean, started: () => void) => Promise<void | 'not-started' | 'busy'>
     readonly busy?: (id: string) => boolean
@@ -147,7 +151,7 @@ export class LeadChats {
     const ports = this.ports
     if (ports.recovery) return new LeadChatIncidents({ file: ports.recovery.file, project: ports.project.path, now: ports.now,
       ...(ports.recovery.schedule ? { schedule: ports.recovery.schedule } : {}),
-      goalStartedSeq: () => ports.state().goalStartedSeq,
+      goalStartedSeq: () => ports.state().goalStartedSeq, signedInAs: ports.recovery.signedInAs,
       personRevision: () => Math.max(0, ...ports.state().messages.filter(message => message.role === 'user' && message.source === 'person').map(message => message.revision)),
       problem: ports.recovery.problem, ...(ports.mayContinue ? { mayContinue: ports.mayContinue } : {}), busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
       admit: id => this.#incidentAllowed(id, true), allowed: id => this.#incidentAllowed(id), retry: ports.recovery.retry,
@@ -251,7 +255,7 @@ export class LeadChats {
   }
   /** Only followed chats emit, and only on state transitions. No token output or
    * transcript bytes cross this notification path. Persisted watches survive restarts. */
-  changed(runtime: RuntimeId, session: SessionId, turn?: Turn): Promise<void> {
+  changed(runtime: RuntimeId, session: SessionId, turn?: Turn, ranOutOn?: AskWho): Promise<void> {
     // Capture while the host is handling this event. A fast turn may complete
     // before asynchronous file/scope checks return; its two transitions still matter.
     const id = `${runtime}:${session}`, state = this.#stateOf(id)
@@ -276,7 +280,7 @@ export class LeadChats {
           const error = raw ? { ...raw, code } : (turn.status === 'failed' ? { code: 'unknown' as const, message: 'The turn failed.' } : null)
           if (turn.status === 'interrupted') await incidents.stop(id, () => !superseded())
           else if (error || turn.status !== 'inProgress') await incidents.ended(id, String(turn.id), error,
-            error?.code === 'rateLimit' ? await this.ports.recovery!.limits(id) : null, () => !superseded())
+            error?.code === 'rateLimit' ? await this.ports.recovery!.limits(id) : null, () => !superseded(), ranOutOn)
         }
         if (state !== 'waiting' && (incidents?.waiting(id) || incidents?.get(id)?.state === 'asked')) return
         if (await this.#personHolds(id)) return
@@ -706,10 +710,10 @@ export class LeadChats {
       if (params.retryAt === 'reset') {
         await admit(); await this.#notHeld(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
-        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
+        if (!await this.incidents!.beginRetry(params.id, true, await this.incidents!.word(params.id))) refuse('A reset retry needs the person’s answer first.')
         effectStarted(); return { queued: true }
       }
-      let beganRetry = false, started = false, dispatched = false
+      let beganRetry = false, started = false, dispatched = false, word: LeadChatWord | null = null
       let unconfirmed: (() => Promise<void>) | undefined
       const renewal: { lease: Awaited<ReturnType<LeadChatIncidents['beginRetry']>> } = { lease: null }
       const settle = async () => {
@@ -722,8 +726,9 @@ export class LeadChats {
       if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
       const admission = this.#liveScope(call, attemptId, () => params.id, currentRetry, cause === 'automatic')
       const scope: DispatchAdmission<string> = Object.assign(async (cwd: string) => {
-        try { await admission(cwd) } catch (error) { await settle(); throw error }
+        try { await admission(cwd); if (word) await this.incidents?.heard(params.id, word) } catch (error) { await settle(); throw error }
       }, {
+        lastLook: async () => { await this.incidents?.lastLook(params.id, word) },
         assertDispatch: () => { try { admission.assertDispatch?.() } catch (error) { discard(); throw error } },
         dispatchStarted: () => {
           dispatched = true
@@ -738,7 +743,10 @@ export class LeadChats {
           await admit(); await this.#notHeld(params.id); await this.#watch(params.id); await this.#record(params.id, envelope); await admit(); await this.#notHeld(params.id)
           if (currentRetry && !currentRetry()) refuse('That recovery retry was cancelled.')
           if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
-          if (!currentRetry && !beganRetry) { renewal.lease = await this.incidents?.beginRetry(params.id) ?? null; beganRetry = true }
+          if (!currentRetry && !beganRetry) {
+            word = await this.incidents?.word(params.id) ?? null
+            renewal.lease = await this.incidents?.beginRetry(params.id, false, word) ?? null; beganRetry = true
+          }
         }, () => { started = true; effectStarted(); retryStarted?.() }, scope, [deskContextContent(envelope)])
       } catch (error) { await settle(); throw error }
     })

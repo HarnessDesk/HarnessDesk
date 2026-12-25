@@ -161,11 +161,11 @@ export class LeadDeskChats {
   stop(params: HostParams<'lead/chat/stop'>): Promise<HostResult<'lead/chat/stop'>> { return (this.#holding(params.id) ?? this.#selected).stop(params) }
 
   /** What a chat did, told to the controller that follows it. The state is read here, while the host handles the event. */
-  changed(runtime: RuntimeId, session: SessionId, turn?: Turn): Promise<void> {
+  changed(...[runtime, session, turn, ranOutOn]: Parameters<LeadChats['changed']>): Promise<void> {
     const id = `${runtime}:${session}`, room = this.#holding(id)
-    if (!room && this.#away.has(this.ports.folder(id) ?? '')) return this.#back(id).then(found => found?.changed(runtime, session, turn))
-    return room ? room.changed(runtime, session, turn)
-      : Promise.all([...this.#rooms.values()].map(one => one.changed(runtime, session, turn))).then(() => {})
+    if (!room && this.#away.has(this.ports.folder(id) ?? '')) return this.#back(id).then(found => found?.changed(runtime, session, turn, ranOutOn))
+    return room ? room.changed(runtime, session, turn, ranOutOn)
+      : Promise.all([...this.#rooms.values()].map(one => one.changed(runtime, session, turn, ranOutOn))).then(() => {})
   }
   /** A followed chat of a project the person has opened again: its controller takes up its list. */
   async #back(id: string): Promise<LeadChats | undefined> {

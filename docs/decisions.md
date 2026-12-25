@@ -11711,15 +11711,27 @@ it, for the Lead alone.
   nor is one where a card opened and took the focus.
 - **Only the account that ran out goes on by itself.** With somebody else signed in when
   the reset comes, the desk asks: whoever is there, whatever the switch says, and also
-  under the rule. It looks last, after its own work for the send and right before the
-  message leaves, since an agent at rest answers with the account it had before. When it
-  can't be told, then or when it ran out, the desk asks too. An agent that never names its
-  account goes on while it says the same. The desk keeps digests to tell accounts apart,
-  never a name.
+  under the rule. One function decides (`carry-on/same-account.ts`), and every path that
+  sends asks it last: the reset, Continue, the Lead's own chats, and a message of the
+  Lead's that waited behind a running turn. It says yes for the same account, and for an
+  agent that has none to tell, then and now. Not known, then or now, is a no: an agent
+  that could not say, a sign-in that changed while it was being read, and an agent that
+  shows the last account it knew because it can't read who is signed in. An agent that
+  never names its account goes on while it says the same. The desk keeps digests to tell
+  accounts apart, never a name.
+- **Who ran out is read as the turn ends,** before the meter or anything else is waited
+  for. Whoever signs in a moment later is somebody else.
+- **Continue is for the account signed in when it is pressed,** and the record keeps that
+  one. So is "Wait until reset", and the person's word to the Lead about a chat. An agent
+  at rest may name its account only once a conversation is open; then it is that one.
+- **What is left is the moment between the look and the send.** A sign-in that changes in
+  those few milliseconds goes unseen. Rejected: holding the account still for the send. An
+  agent's sign-in is its own, and the desk can't lock it.
 - **An answer is to one question.** A conversation that went on and ran out again asks anew,
   and an answer still on its way to the question before is refused. A box ticked before
   the reset is not a rule after it.
-- **A wait an older version left behind is asked about.** It does not say who chose it.
+- **A wait an older version left behind is asked about.** It does not say who chose it, nor
+  which account ran out. Only an agent with no account to tell goes on.
 - **A throttle's pause is not a reset.** A minute or five after "too many requests", the
   same turn is tried again; no allowance came back and no new work starts.
 

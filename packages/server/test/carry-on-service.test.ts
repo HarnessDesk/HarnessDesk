@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
-import { renameSync, writeFileSync, unlinkSync, readFileSync } from 'node:fs'
+import { existsSync, renameSync, writeFileSync, unlinkSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -12,6 +12,7 @@ import type { CarryOnChoice, CarryOnIncidentView, CarryOnItem, CarryOnOwner, Car
 import { type CarryOnAccount, BACKOFF_MS, INCIDENT_LIMIT, CarryOnIncidents, type CarryOnRecord } from '../src/carry-on/incidents.js'
 import { CarryOnService, type CarryOnPorts, type CarryOnRuntime, type CarryOnSeatPorts } from '../src/carry-on/service.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+import { WHO, told } from './fixtures/who-ran-out.js'
 
 /** The service of the design's §11.2, over fake ports, a fake clock and a fake timer. */
 
@@ -275,38 +276,120 @@ test('a wait an older desk left behind says nothing of who chose it, so it is as
 })
 
 test('only the account that ran out goes on by itself, whoever is there, whatever the switch says and however the wait was chosen', async t => {
-  const jane = { id: 'one', shown: 'jane' }
-  for (const [then, later, sent] of [
-    [jane, jane, true], [{ shown: 'jane' }, { shown: 'jane' }, true], [null, jane, true], [null, null, true],
-    // Two workspaces can show one name; and an agent that could not say who it is has not said it is the same.
-    [jane, { id: 'two', shown: 'jane' }, false], [{ shown: 'jane' }, { shown: 'other' }, false], [jane, { shown: 'jane' }, false], [jane, { shown: 'nobody' }, false], [jane, {}, false], [jane, null, false], [{}, jane, false], [{}, {}, false],
-  ] as const) for (const how of ['card', 'card, away', 'rule', 'no answer'] as const) {
+  for (const { name, meant, now, goes } of WHO) for (const how of ['card', 'card, away', 'rule', 'no answer'] as const) {
     const r = await rig(t, { choice: how === 'rule' ? 'wait' : 'ask', resetsAt: 1_000_000_000 + HOUR, away: how === 'card, away' })
-    r.signedInAs = then
+    r.signedInAs = meant
     await r.service.ended('codex', 's1', LIMIT)
     if (how.startsWith('card')) await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
     assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
-    r.signedInAs = later
+    r.signedInAs = now
     await r.tick(1_000_000_000 + HOUR + 1_250)
-    const said = JSON.stringify([then, later, how])
-    assert.equal(r.calls.some(call => call.startsWith('send')), sent, said)
-    if (sent) continue
+    assert.equal(sends(r).length, goes ? 1 : 0, `${name}, ${how}`)
+    if (goes) continue
     const { incidentId, choices, note } = r.service.list()[0]!
-    assert.deepEqual([choices.continue, note], [true, 'The account signed in may not be the one that ran out'], said)
+    assert.deepEqual([choices.continue, note], [true, 'The account signed in may not be the one that ran out'], `${name}, ${how}`)
     assert.ok(!r.marks.some(mark => mark.item.phase === 'resumed'), 'and the conversation does not say it went on')
     await r.service.decide({ incidentId, choice: 'continue', always: false })
-    assert.equal(r.calls.filter(call => call.startsWith('send')).length, 1, 'and it goes on when told to')
+    assert.equal(sends(r).length, told(now) || now === null ? 1 : 0, `${name}, ${how}: and it goes on when told to, on an account that can be told`)
   }
+})
+
+test('Continue is for the account signed in when it was pressed', async t => {
+  for (const { name, meant, now, goes } of WHO.filter(one => told(one.meant) || !told(one.now))) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    const s = r.reopen({ resume: async () => { r.signedInAs = now; return 'handle' } })
+    r.signedInAs = { id: 'ran-out' }
+    await s.ended('codex', 's1', LIMIT)
+    r.clock = 1_000_000_000 + 2 * HOUR
+    r.signedInAs = meant
+    await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+    // An agent that could not say when it was pressed is asked again once the conversation is open.
+    assert.equal(sends(r).length, goes || !told(meant) && now === null ? 1 : 0, name)
+    if (sends(r).length) continue
+    const [left] = s.list()
+    assert.deepEqual([left!.state, left!.choices.continue, left!.note], ['asked', true, 'The account signed in changed, or could not be checked'], name)
+  }
+})
+
+test('Continue on an agent that names its account only once a conversation is open goes on with that one', async t => {
+  for (const atRest of [{}, null]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    const s = r.reopen({ resume: async () => { r.signedInAs = { shown: 'jane' }; return 'handle' } })
+    r.signedInAs = { shown: 'jane' }
+    await s.ended('codex', 's1', LIMIT)
+    r.clock = 1_000_000_000 + 2 * HOUR
+    r.signedInAs = atRest
+    await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+    assert.equal(sends(r).length, 1)
+  }
+})
+
+test('who ran out is who was signed in as the turn ended, not after the meter was read', async t => {
+  for (const throttled of [false, true]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+    let later: CarryOnAccount = { id: 'one' }
+    const s = r.reopen({ meter: async () => { r.signedInAs = later; return { reached: !throttled, blocked: !throttled, resetsAt: 1_000_000_000 + HOUR, known: true } } })
+    r.signedInAs = { id: 'one' }
+    if (throttled) for (const id of ['a', 'b']) {
+      await s.ended('codex', 's1', { ...LIMIT, id, error: { message: 'Too many requests', code: 'rateLimit' } })
+      r.timers.at(-1)!.cancelled = true
+    }
+    later = { id: 'two' }
+    await s.ended('codex', 's1', { ...LIMIT, id: 'c', error: { message: 'Limit', code: throttled ? 'rateLimit' : 'credits', resetsAt: 1_000_000_000 + HOUR } })
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await s.idle()
+    assert.deepEqual([sends(r).length, s.list()[0]?.choices.continue], [0, true], String(throttled))
+  }
+})
+
+test('a wait an older version left is asked about, unless its agent has no account to tell', async t => {
+  for (const [now, goes] of [[{ id: 'one' }, false], [{}, false], [null, true]] as const) for (const state of ['asked', 'waiting-reset'] as const) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+    r.signedInAs = { id: 'one' }
+    await r.service.ended('codex', 's1', LIMIT)
+    r.service.close()
+    await r.service.storageIdle()
+    const kept = await disk(r.file)
+    const { account: _account, ...older } = kept.records[0]!
+    await writeFile(r.file, JSON.stringify({ ...kept, records: [{ ...older, state }] }))
+    r.signedInAs = now
+    const next = r.reopen()
+    await next.restore()
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await next.idle()
+    assert.equal(sends(r).length, goes ? 1 : 0, JSON.stringify([now, state]))
+    if (!goes) assert.equal(next.list()[0]?.choices.continue, true)
+  }
+})
+
+test('a timer already on its way when Continue was pressed sends nothing after it', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  r.signedInAs = { id: 'one' }
+  const s = r.reopen({ resume: async (runtime, id) => {
+    r.calls.push(`resume ${runtime} ${id}`)
+    if (r.calls.length > 1) return 'handle'
+    throw new Error('It is gone.')
+  } })
+  await s.ended('codex', 's1', LIMIT)
+  r.clock = 1_000_000_000 + HOUR + 1_250
+  const timer = r.timers.findLast(one => !one.cancelled)!
+  const answer = s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+  timer.run()
+  await answer
+  await s.idle()
+  assert.deepEqual([r.calls, s.list()[0]?.state, s.list()[0]?.choices.continue], [['resume codex s1'], 'asked', true])
+  assert.ok((await disk(r.file)).records[0]!['account'], 'and who it was pressed for is kept')
 })
 
 test('a desk that quits before it has read who ran out asks at the reset, with an account to tell or none', async t => {
   for (const later of [{ id: 'two' }, null]) {
     const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
-    let reading = false
     r.service.close()
-    const first = r.reopen({ signedInAs: () => { reading = true; return new Promise(() => {}) } })
+    const first = r.reopen({ signedInAs: () => new Promise(() => {}) })
     void first.ended('codex', 's1', LIMIT)
-    while (!reading) await new Promise(resolve => setTimeout(resolve, 5))
+    while (!existsSync(r.file)) await new Promise(resolve => setTimeout(resolve, 5))
     await first.storageIdle()
     const [left] = (await disk(r.file)).records
     assert.deepEqual([left!['state'], left!['account']], ['deciding', {}])

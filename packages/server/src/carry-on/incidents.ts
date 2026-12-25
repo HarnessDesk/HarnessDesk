@@ -206,7 +206,10 @@ export interface CarryOnRecord {
   readonly uncertain?: true
   /** The person chose "Wait until reset" on this card: their yes to going on at that one reset, whoever is there then. */
   readonly agreed?: true
-  /** Who was signed in when it ran out, or since then when they chose to wait, as digests: only that account goes on by itself. Absent for an agent that has none to tell. */
+  /**
+   * The account it goes on with, as digests: who was signed in as it ran out, or as the person said to wait or to go on.
+   * Empty while that is not known. Absent for an agent that has none to tell, and in a record an older version left.
+   */
   readonly account?: CarryOnAccount
   /** Counts the questions this incident has asked, each about a limit of its own; absent for the first. */
   readonly question?: number
@@ -271,7 +274,7 @@ const receiptOk = (value: unknown): boolean => {
     Number.isInteger(v['ceilingBytes']) && (v['ceilingBytes'] as number) > 0 && (v['ceilingBytes'] as number) <= CARRY_ON_LEDGER_BYTES &&
     (v['uncertain'] === undefined || v['uncertain'] === true)
 }
-const accountOk = (value: unknown): boolean => !!value && typeof value === 'object' && !Array.isArray(value) &&
+export const accountOk = (value: unknown): boolean => !!value && typeof value === 'object' && !Array.isArray(value) &&
   optionalShort((value as Record<string, unknown>)['id'], 100) && optionalShort((value as Record<string, unknown>)['shown'], 100)
 const reservationOk = (value: unknown): boolean => {
   if (value === undefined) return true

@@ -191,6 +191,12 @@ export interface AccountStatus {
    * none.
    */
   readonly unasked?: boolean
+  /**
+   * True when `accounts` is the last answer, because what says who is signed
+   * in could not be read just now. It is right to show, and no proof that the
+   * same account is still signed in.
+   */
+  readonly lastKnown?: boolean
 }
 
 /**

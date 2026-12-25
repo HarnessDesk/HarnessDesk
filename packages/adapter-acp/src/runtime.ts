@@ -2701,7 +2701,7 @@ export class AcpRuntime implements AgentRuntime {
     // refusal still outranks it until the runtime observes another sign-in.
     const recordAnswers = this.#config.identityIsStatus && (this.#signIn.state !== 'unknown' || !saved?.refusal)
     if (this.#health.state !== 'ready' && saved && !recordAnswers && !(this.#signIn.state === 'required' && this.#signIn.signedOut)) {
-      const { unchecked: _was, ...rest } = saved
+      const { unchecked: _was, lastKnown: _then, ...rest } = saved
       const accounts = [...saved.accounts.filter(account => account.kind !== 'apiKey' && account.kind !== 'externalKey'), ...keyAccounts]
       const observed = await this.#observedAccount(keyAccounts.length > 0, background)
       return {
@@ -2746,6 +2746,7 @@ export class AcpRuntime implements AgentRuntime {
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
         ...(accounts.length === 0 && (observed.unchecked || status.unchecked) ? { unchecked: true } : {}),
         ...(accounts.length === 0 && (freshRefusal || status.unasked) ? { unasked: true } : {}),
+        ...(accounts.length > 0 && observed.lastKnown ? { lastKnown: true } : {}),
       }
     }
     const observed = await this.#observedAccount(keyAccounts.length > 0, background)
@@ -2755,6 +2756,7 @@ export class AcpRuntime implements AgentRuntime {
       signInMethods: methods(cliSignInMethods(this.#accountConfig?.login), observed.signInMethods),
       ...(observed.refusal ? { refusal: observed.refusal } : {}),
       ...(accounts.length === 0 && observed.unchecked ? { unchecked: true } : {}),
+      ...(accounts.length > 0 && observed.lastKnown ? { lastKnown: true } : {}),
     }
   }
 
@@ -4495,7 +4497,7 @@ export class AcpRuntime implements AgentRuntime {
       const identity = record === undefined
         ? (this.#lastAccount ?? this.#restored?.account)?.accounts.find(account => account.kind !== 'apiKey' && account.kind !== 'externalKey')
         : record
-      if (identity) return { accounts: [accountFromRecord(identity)], signInMethods: [] }
+      if (identity) return { accounts: [accountFromRecord(identity)], signInMethods: [], ...(record === undefined ? { lastKnown: true } : {}) }
       const declared = this.#declaredMethods()
       // This record answers signed out, even after a session opened. No
       // declared ACP method means the sign-in happens outside the desk,

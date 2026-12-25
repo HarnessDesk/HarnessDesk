@@ -362,7 +362,7 @@ import { SessionArchive } from './archive.js'
 import { ForgePlane, type ForgePlaneOptions } from './forge.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
-import { carryOnKey } from './carry-on/incidents.js'
+import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
 import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
@@ -5637,6 +5637,7 @@ export class Host {
           const cached = this.#leadChatLimits.get(runtime), agent = this.#runtimes.get(runtime)
           return cached ?? (agent ? await readLeadChatLimits(agent) : null)
         },
+        signedInAs: id => this.#signedInAs(id.slice(0, id.indexOf(':')), 'now'),
         firstMessage: async id => {
           const at = id.indexOf(':'), runtime = runtimeId(id.slice(0, at)), sessionId = makeSessionId(id.slice(at + 1))
           const transcript = await this.#readTranscript(this.#runtime({ runtime }), sessionId, false)
@@ -6216,6 +6217,47 @@ export class Host {
     const at = this.#personAt, now = Date.now()
     if (at !== null && at <= now && now - at < (this.options.leadHereMs ?? LEAD_HERE_MS)) return true
     return await this.#leadPresence?.here() || await this.#leadManager().mayWorkAlone(agent)
+  }
+  /** Counts what each agent said about its sign-in changing, so a reading that ran across one is not taken for either side of it. */
+  readonly #signIns = new Map<string, number>()
+  /**
+   * Who is signed in to an agent, to tell its accounts apart after a limit (`carry-on/same-account.ts`); never kept as it
+   * is. Null for an agent with no account to tell, empty for one that could not say.
+   *
+   * `turnEnds` is asked in the moment a turn ends: a sign-in that changes before the answer is in leaves it empty, since
+   * the turn may have been either one's. `now` starts an agent at rest, which would answer with the account it last had.
+   */
+  async #signedInAs(id: string, when: 'turnEnds' | 'now'): Promise<CarryOnAccount | null> {
+    const at = this.#signIns.get(id), runtime = this.#runtimes.get(runtimeId(id))
+    if (!runtime) return {}
+    const none = () => !runtime.info.capabilities.account || !!this.#infoOf(runtime).slot?.gateway
+    if (none()) return null
+    const within = <T,>(work: Promise<T>): Promise<T | null> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      return Promise.race([work.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })]).finally(() => clearTimeout(timer))
+    }
+    const look = async (): Promise<CarryOnAccount> => {
+      if (runtime.health().state !== 'ready') return {}
+      const read = await runtime.getAccount().catch(() => null)
+      // Nobody signed in, or somebody it never names, is an answer too, and a different one from a name.
+      const shown = read && !saysNeither(read) && !read.lastKnown ? read.accounts.map(one => `${one.kind} ${one.email ?? one.label}`).sort().join('\n') || 'nobody' : undefined
+      // The identity last, since it is what tells two accounts apart: nothing is waited for between it and the answer.
+      const snapshot = await runtime.accountIdentitySnapshot?.().catch(() => null)
+      return { ...(snapshot ? { id: snapshot.key } : {}), ...(shown ? { shown } : {}) }
+    }
+    if (when === 'turnEnds') {
+      const who = await within(look())
+      return who && this.#signIns.get(id) === at ? who : {}
+    }
+    await within(this.#ensureStarted(runtime))
+    return await within((async () => {
+      // An agent tells of its sign-in as it comes up, often while it is being asked: then it is asked once more.
+      for (let tries = 0; tries < 3; tries++) {
+        const before = this.#signIns.get(id), who = await look()
+        if (this.#signIns.get(id) === before) return who
+      }
+      return {}
+    })()) ?? {}
   }
   /** Why an agent may not work for the Lead now, in words for the Lead; null when it may. */
   async #leadAway(agents: readonly string[]): Promise<string | null> {
@@ -8235,21 +8277,7 @@ export class Host {
       // Within one agent, the person's own pool order; across agents, as the desk lists them.
       runtimes: () => this.#inAccountOrder([...this.#runtimes.values()]).map(runtime => String(runtime.info.id)),
       mayGoOn: id => this.#mayGoOn(id),
-      signedInAs: async id => {
-        const runtime = runtimeOf(id)
-        if (!runtime?.info.capabilities.account || this.#infoOf(runtime).slot?.gateway) return null
-        const within = <T,>(work: Promise<T>): Promise<T | null> => {
-          let timer: ReturnType<typeof setTimeout> | undefined
-          return Promise.race([work.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })]).finally(() => clearTimeout(timer))
-        }
-        // An agent at rest answers with the account it last had, or with none.
-        await within(this.#ensureStarted(runtime))
-        if (runtime.health().state !== 'ready') return {}
-        const [snapshot, read] = await Promise.all([within(Promise.resolve(runtime.accountIdentitySnapshot?.() ?? null)), within(runtime.getAccount())])
-        // Nobody signed in, or somebody it never names, is an answer too, and a different one from a name.
-        const shown = read && !saysNeither(read) ? read.accounts.map(one => `${one.kind} ${one.email ?? one.label}`).sort().join('\n') || 'nobody' : undefined
-        return { ...(snapshot ? { id: snapshot.key } : {}), ...(shown ? { shown } : {}) }
-      },
+      signedInAs: (id, when) => this.#signedInAs(id, when),
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -14725,7 +14753,11 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
-          if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
+          const gone = () => !record.queue.messages.some(message => message.id === sending.id)
+          if (gone()) { cancelled = true; return }
+          admit?.assertDispatch?.()
+          await admit?.lastLook?.()
+          if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
           const handoff = this.#beginSegmentSend(record, current, scope)
           sendStarted = true
@@ -16303,6 +16335,7 @@ export class Host {
     }
     if (event.type === 'account/changed') {
       this.#signInRequired.delete(runtime)
+      if (!event.background) this.#signIns.set(runtime, (this.#signIns.get(runtime) ?? 0) + 1)
       if (!event.pendingReadsCurrent) this.#accountReads.get(runtime)?.invalidate()
       // The first observation can be a runtime's startup state, not a change of account.
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
@@ -18594,7 +18627,7 @@ export class Host {
       // inherit the admission of the handle that was actually inspected.
       if (this.registry.get(params.runtime, params.sessionId)?.live !== live || !samePath(live.settings().cwd, cwd) ||
         !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('The chat project scope changed before dispatch.')
-    }, { assertDispatch: admitCwd.assertDispatch, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
+    }, { assertDispatch: admitCwd.assertDispatch, lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
     this.#leadChatAdmissions.add(admission)
     return admission
   }
@@ -19352,7 +19385,10 @@ export class Host {
       const { runtime, event } = notification.params
       if (['turn/started', 'turn/completed', 'approval/requested', 'approval/resolved', 'session/status', 'session/queue', 'session/closed', 'session/detached'].includes(event.type)) {
         const id = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : null
-        if (id) void this.#leadChats.changed(runtime, id, event.type === 'turn/completed' ? event.turn : undefined).catch(() => {})
+        // Who a turn ran out on is asked here, in the moment it ends, not when its chat's turn to be looked at comes.
+        const turn = event.type === 'turn/completed' ? event.turn : undefined, code = turn?.error?.code
+        const who = code === 'rateLimit' || code === 'credits' ? this.#signedInAs(String(runtime), 'turnEnds').catch((): CarryOnAccount => ({})) : undefined
+        if (id) void this.#leadChats.changed(runtime, id, turn, who && (() => who)).catch(() => {})
         if (event.type === 'session/queue') void this.#leadControls?.workerApprovalsChanged().catch(() => { this.#logger.warn('Lead queue projection is unavailable') })
       }
     }

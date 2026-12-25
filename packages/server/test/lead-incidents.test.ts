@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
 import type { RateLimits } from '@harnessdesk/protocol'
+import { WHO, told, type Who } from './fixtures/who-ran-out.js'
 
 const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
   const home = await mkdtemp('/tmp/hd-incidents-'), file = join(home, 'incidents.json')
+  let signedIn: Who = null
   let now = 1000, allowed = true, busy = false, personRevision = 0, alone = true
   let entered!: () => void
   const retryEntered = new Promise<void>(resolve => { entered = resolve })
@@ -19,13 +21,14 @@ const rig = async (t: TestContext) => {
   const before = JSON.stringify(state)
   const ports = { file, project: 'fixture-project', now: () => now, personRevision: () => personRevision,
     schedule: (run: () => void, delay: number) => { scheduled.set(run, now + delay); return () => { scheduled.delete(run) } },
-    problem: (reason: string) => { problems.push(reason) }, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
+    problem: (reason: string) => { problems.push(reason) }, signedInAs: async () => signedIn, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
     publish: async (incident: any) => { wakes.push(incident) } }
   let service = new LeadChatIncidents(ports)
   t.after(async () => { service.close(); await service.idle(); await rm(home, { recursive: true, force: true }) })
   return { retryEntered, answer: () => { personRevision++ }, get service() { return service }, retries, wakes, scheduled, state, before, file,
     problems, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
     elapse: (ms: number) => { now += ms },
+    signIn: (who: Who) => { signedIn = who },
     currentRetry: () => retryCurrent?.(),
     onRetry: (hook: () => Promise<void | 'not-started' | 'busy'>) => { retryHook = hook },
     restart: async () => { service.close(); service = new LeadChatIncidents(ports); await service.restore() },
@@ -364,4 +367,74 @@ test("consent counts only the person's own messages after a failed move releases
   await r.service.claimMove('fixture:chat'); await r.service.releaseMove('fixture:chat')
   assert.equal(r.service.hasPersonAnswer('fixture:chat'), false)
   r.answer(); assert.equal(r.service.hasPersonAnswer('fixture:chat'), true)
+})
+
+const chat = 'fixture:chat', spent = { code: 'rateLimit', message: 'Quota' } as const
+const until5000 = { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
+
+test('after a limit a chat goes on by itself only with the account that ran out, else the person is asked at once', async t => {
+  for (const { name, meant, now, goes } of WHO) {
+    const r = await rig(t)
+    let sent = 0
+    r.onRetry(async () => { try { await r.service.lastLook(chat, null) } catch { return 'not-started' }; sent++ })
+    await r.service.ended(chat, 'one', spent, until5000, undefined, async () => meant)
+    assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
+    r.signIn(now)
+    await r.advance(6000)
+    assert.equal(sent, goes ? 1 : 0, name)
+    if (goes) continue
+    const left = r.service.get(chat)!
+    assert.deepEqual([left.state, left.attempts, r.wakes.length], ['asked', 0, 1], `${name}: asked once, with no retry used up`)
+    assert.match(left.lastError.message, /may not be the one that ran out/)
+  }
+})
+
+test('a chat the person sends on goes to the account signed in when they said so', async t => {
+  for (const { name, meant, now, goes } of WHO) for (const atReset of [false, true]) {
+    const r = await rig(t)
+    let sent = 0
+    const send = async (word: Awaited<ReturnType<typeof r.service.word>>) => { try { await r.service.lastLook(chat, word) } catch { return 'not-started' as const }; sent++ }
+    r.onRetry(() => send(null))
+    await r.service.ended(chat, 'one', { code: 'credits', message: 'Credits' }, null, undefined, async () => ({ id: 'ran-out' }))
+    r.answer()
+    r.signIn(meant)
+    const word = await r.service.word(chat)
+    assert.ok(word)
+    assert.ok(await r.service.beginRetry(chat, atReset, word))
+    r.signIn(now)
+    if (atReset) await r.advance(3_600_000); else { await r.service.heard(chat, word); await send(word) }
+    // Not known when they said so: with the chat open it is asked again, and at a reset it is still the one that ran out.
+    const expected = atReset ? goes && told(meant) : goes || !told(meant) && (told(now) || now === null)
+    assert.equal(sent, expected ? 1 : 0, `${name}, ${atReset ? 'at the reset' : 'now'}`)
+  }
+})
+
+test('a wait an older version left goes on by itself only for an agent with no account to tell', async t => {
+  for (const [now, goes] of [[{ id: 'one' }, false], [{}, false], [null, true]] as const) {
+    const r = await rig(t)
+    let sent = 0
+    r.onRetry(async () => { try { await r.service.lastLook(chat, null) } catch { return 'not-started' }; sent++ })
+    await r.service.ended(chat, 'one', spent, until5000, undefined, async () => ({ id: 'one' }))
+    const kept = JSON.parse(await readFile(r.file, 'utf8')); delete kept.records[0].account
+    await writeFile(r.file, JSON.stringify(kept))
+    r.signIn(now)
+    await r.restart()
+    await r.advance(6000)
+    assert.deepEqual([sent, r.service.get(chat)!.state], goes ? [1, 'retrying'] : [0, 'asked'], JSON.stringify(now))
+  }
+})
+
+test('the Lead’s own message into a chat that ran out is held to the same account until the person has said something', async t => {
+  const r = await rig(t)
+  await r.service.ended(chat, 'one', { code: 'credits', message: 'Credits' }, null, undefined, async () => ({ id: 'one' }))
+  r.signIn({ id: 'two' })
+  assert.equal(await r.service.word(chat), null)
+  await assert.rejects(r.service.lastLook(chat, null), /may not be the one that ran out/)
+  r.answer()
+  await r.service.lastLook(chat, await r.service.word(chat))
+  await r.service.ended(chat, 'two', null)
+  r.signIn({ id: 'three' })
+  await r.service.lastLook(chat, null)
+  await r.service.ended(chat, 'three', { code: 'network', message: 'Lost' }, null, undefined, async () => ({ id: 'one' }))
+  await r.service.lastLook(chat, null)
 })

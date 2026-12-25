@@ -2678,7 +2678,9 @@ account, in three cases: the person chose **Wait until reset** on that card, whi
 is their yes for that one reset; they are there, because a window was used or a
 message sent from a paired phone in the last ten minutes; or the agent has **Work
 when I'm away** on. With another account signed in than the one that ran out, or one
-the desk can't tell, it asks in these cases too. Otherwise nothing is sent, whatever the rule says, and the card
+the desk can't tell, it asks in these cases too. **Continue** is for the account signed
+in when it is pressed: if that changes before the message leaves, or can't be checked,
+nothing is sent, and the card asks again and says so. Otherwise nothing is sent, whatever the rule says, and the card
 asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the
 other places behind the same link, and no box, since going on now is for this once.
 The bell keeps a line of its own for it, and a Seat's card says the same on Work.
@@ -3924,7 +3926,8 @@ window or a paired phone was touched in the last ten minutes, or a message of th
 the Lead has work under way it asks once, for the agent that runs it: **Let Codex work when you're away?**, with **Allow
 Codex** and **Only when I write**. Without it, what is running finishes and notices still arrive; the Lead checks and starts
 the next step when somebody is back. A chat that ran out of its allowance is then brought to the person when the allowance
-is back, and does not go on by itself. The desk offers no such switch for an agent whose adapter says it may not be
+is back, and does not go on by itself. So is one whose agent has another account signed in than the one that ran out, or
+one the desk can't tell, whoever is there. The desk offers no such switch for an agent whose adapter says it may not be
 left alone, and shows **Only while you're here** in its place.
 
 The Lead can start and follow chats in every open project at the same time. Each piece of work names its project, and

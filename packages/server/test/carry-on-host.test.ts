@@ -226,13 +226,13 @@ test('another agent is handed the conversation in one capped packet, with a link
   assert.deepEqual(arrived.find(one => one.phase === 'arrived')?.link, { runtime: PRIMARY, sessionId: session.id }, 'and the new one points back')
 })
 
-/** A conversation whose account ran out and has its allowance back a moment later. */
-const stuckUntil = async (r: Rig, resetsAt: number): Promise<Session> => {
+/** A conversation whose account ran out and has its allowance back `ms` after it did. */
+const stuckFor = async (r: Rig, ms: number): Promise<Session> => {
   const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
   await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text: 'Fix the failing build on main.' }] })
   await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
   const turn = r.host.registry.get(PRIMARY, session.id)!.session.turns.at(-1)!.id
-  r.primary.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: turn, items: [], status: 'failed', error: { message: 'You have hit your usage limit.', code: 'credits', resetsAt } } })
+  r.primary.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: turn, items: [], status: 'failed', error: { message: 'You have hit your usage limit.', code: 'credits', resetsAt: Date.now() + ms } } })
   return session
 }
 const goneOn = (r: Rig) => r.sent.filter(one => one.runtime === PRIMARY && one.text.includes(CONTINUE_TEXT)).length
@@ -240,7 +240,7 @@ const goneOn = (r: Rig) => r.sent.filter(one => one.runtime === PRIMARY && one.t
 test('after a reset with nobody there the desk asks and sends nothing, and goes on when it is told to', async t => {
   const r = await rig(t, { sibling: false, hereMs: 1 })
   await prefer(r, 'ask')
-  await stuckUntil(r, Date.now() + 400)
+  await stuckFor(r, 1_000)
   await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 10_000, 'the reminder')
   const back = changes(r).findLast(one => one !== null)!
   assert.equal(back.state, 'asked')
@@ -254,7 +254,7 @@ test('after a reset the desk goes on by itself for an agent let work while the p
   await prefer(r, 'ask')
   const view = await r.client.call('lead/agent/away', { agent: String(PRIMARY), on: true }) as { agents: { id: string; away: string }[] }
   assert.deepEqual(view.agents.filter(one => one.away === 'on').map(one => one.id), [String(PRIMARY)])
-  await stuckUntil(r, Date.now() + 400)
+  await stuckFor(r, 1_000)
   await r.client.until(() => goneOn(r) === 1, 10_000, 'the conversation to go on')
   assert.ok(!changes(r).some(one => one?.choices.continue), 'and nothing was asked')
 })
@@ -263,7 +263,7 @@ test('after a reset the desk goes on by itself while the person is at a window',
   const r = await rig(t, { sibling: false, hereMs: 60_000 })
   await prefer(r, 'ask')
   await r.client.call('app/here', {})
-  await stuckUntil(r, Date.now() + 400)
+  await stuckFor(r, 1_000)
   await r.client.until(() => goneOn(r) === 1, 10_000, 'the conversation to go on')
 })
 
@@ -314,7 +314,7 @@ test('an account with nobody signed in says so in the list; one that pays throug
 test('"Wait until reset" is for the account signed in when it was pressed', async t => {
   const r = await rig(t, { account: true, sibling: false, hereMs: 1 })
   await prefer(r, 'ask')
-  await stuckUntil(r, Date.now() + 3_000)
+  await stuckFor(r, 3_000)
   await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
   const asked = changes(r).find(one => one.state === 'asked')!
   await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
@@ -324,15 +324,40 @@ test('"Wait until reset" is for the account signed in when it was pressed', asyn
   assert.equal(goneOn(r), 0)
 })
 
+test('who is signed in at the reset is looked at last, and again when the agent says it is changing', async t => {
+  for (const [during, goes] of [['another signs in', false], ['the agent speaks up', true]] as const) {
+    const r = await rig(t, { account: true, sibling: false })
+    await prefer(r, 'ask')
+    let who = 'one', reads = 0, look: (() => Promise<void>) | undefined
+    const read = r.primary.getAccount.bind(r.primary)
+    Object.assign(r.primary, { accountIdentitySnapshot: async () => ({ key: who, generation: 1 }) })
+    r.primary.getAccount = async () => { const answer = await read(); await look?.(); return answer }
+    await stuckFor(r, 3_000)
+    await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
+    const asked = changes(r).find(one => one.state === 'asked')!
+    await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
+    look = async () => {
+      reads++
+      await new Promise(resolve => setTimeout(resolve, 30))
+      if (!goes) who = 'two'
+      else if (reads === 1) r.primary.emit({ type: 'account/changed', runtime: r.primary.info.id })
+    }
+    await r.client.until(() => goes ? goneOn(r) > 0 : changes(r).some(one => one?.choices.continue === true), 15_000, during)
+    assert.equal(goneOn(r), goes ? 1 : 0, during)
+  }
+})
+
 test('an account that changed by the reset, or could not be read then or before, is asked about', async t => {
   const nobody = { accounts: [], signInMethods: [] }
-  for (const [before, after] of [[null, { accounts: [{ kind: 'apiKey', label: 'other' }], signInMethods: [] }], [null, nobody], [null, { ...nobody, unasked: true }], [{ ...nobody, unasked: true }, null], [nobody, null]] as const) {
+  for (const [before, after] of [[null, { accounts: [{ kind: 'apiKey', label: 'other' }], signInMethods: [] }], [null, nobody], [null, { ...nobody, unasked: true }], [{ ...nobody, unasked: true }, null], [nobody, null],
+    // The name it shows while it can't read who is signed in is the last one it knew.
+    [null, { accounts: [{ kind: 'apiKey', label: 'work' }], signInMethods: [], lastKnown: true }]] as const) {
     const r = await rig(t, { account: true, sibling: false })
     await prefer(r, 'ask')
     const own = r.primary.getAccount.bind(r.primary)
     let answer: typeof before | typeof after = before
     r.primary.getAccount = async () => (answer ?? await own()) as never
-    await stuckUntil(r, Date.now() + 3_000)
+    await stuckFor(r, 3_000)
     await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
     const asked = changes(r).find(one => one.state === 'asked')!
     await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })

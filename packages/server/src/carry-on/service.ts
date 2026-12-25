@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   CarryOnStaleError,
@@ -51,6 +51,7 @@ import {
   type CarryOnRecord,
   type CarryOnUnwritten,
 } from './incidents.js'
+import { UNTOLD, accountNow, isTold, mayLeave, type AskWho } from './same-account.js'
 
 /**
  * Carrying a conversation on past a usage limit: the host service.
@@ -130,8 +131,11 @@ export interface CarryOnPorts {
    * are away. Asked when a reset comes that nobody said to go on at.
    */
   readonly mayGoOn: (runtime: string) => Promise<boolean>
-  /** Who is signed in to it now, kept as digests only. Null for an agent that has no account to tell; empty for one that has and could not say just now. */
-  readonly signedInAs: (runtime: string) => Promise<CarryOnAccount | null>
+  /**
+   * Who is signed in to it, kept as digests only. Null for an agent that has no account to tell; empty for one that has
+   * and could not say. `turnEnds` is asked in the moment a turn ends: a sign-in that changes before the answer makes it empty.
+   */
+  readonly signedInAs: (runtime: string, when: 'turnEnds' | 'now') => Promise<CarryOnAccount | null>
   /** A fresh meter read of one account, null when it has none. */
   readonly meter: (runtime: string) => Promise<CarryOnMeter | null>
   readonly models: (runtime: string) => Promise<readonly ModelInfo[]>
@@ -206,8 +210,6 @@ interface Opened {
   readonly footprint: string | null
 }
 
-/** An account not read yet: a desk that quits before it is asks, rather than take whoever is signed in later. */
-const UNTOLD: CarryOnAccount = {}
 const PERSON_FIRST = 'You sent a message first.'
 
 /** Whether a turn ended in a way carry-on may take: failed on a limit, or failed saying nothing, and not being retried. */
@@ -261,6 +263,8 @@ export class CarryOnService {
   /** Per seat incident, the candidates whose replacement refused to open: they stay refused for that incident. */
   readonly #unopened = new Map<string, ReadonlyMap<string, string>>()
   readonly #capacityNotified = new Set<string>()
+  /** Who was signed in as the last few turns that may have run out ended, by turn. */
+  readonly #endedOn = new Map<string, Promise<CarryOnAccount | null>>()
   #closed = false
   readonly #markerWrites = new Set<Promise<boolean>>()
   constructor(private readonly ports: CarryOnPorts) {
@@ -521,8 +525,10 @@ export class CarryOnService {
   async #due(runtime: string, sessionId: string, incident: string, fence: Fence): Promise<void> {
     const record = this.#incidents.get(runtime, sessionId)
     if (!record || record.incidentId !== incident || (record.state !== 'waiting-reset' && record.state !== 'asked') || record.uncertain) return
+    // An answer was first, and left the card with no time to go on at: this timer was already on its way.
+    if (record.nextAt === null) return
     // A timer holds some 24 days, and a clock can be set back: never before the reset itself.
-    if (!record.throttle && record.nextAt !== null && record.resetsAt !== null && record.resetsAt > this.#now()) {
+    if (!record.throttle && record.resetsAt !== null && record.resetsAt > this.#now()) {
       this.#arm({ ...record, nextAt: Math.max(record.nextAt, record.resetsAt) }); return
     }
     const may = record.throttle || record.agreed || await this.ports.mayGoOn(runtime).catch(() => false)
@@ -531,30 +537,15 @@ export class CarryOnService {
     else await this.#settle(record, { state: 'asked', nextAt: null, agreed: undefined })
   }
 
-  /** The account signed in now, as digests that mean nothing outside this incident. The Lead's own chats go by their own rule. */
-  async #who(record: CarryOnRecord): Promise<CarryOnAccount | undefined> {
-    if (record.owner === 'lead') return undefined
-    const said = await this.ports.signedInAs(record.runtime).catch((): CarryOnAccount => ({}))
-    if (!said) return undefined
-    const digest = (name: string) => createHash('sha256').update(`${record.incidentId}\0${name}`).digest('hex').slice(0, 32)
-    return { ...(said.id ? { id: digest(said.id) } : {}), ...(said.shown ? { shown: digest(said.shown) } : {}) }
+  /** Who is signed in now, as this incident keeps it. */
+  #who(record: CarryOnRecord): Promise<CarryOnAccount | undefined> {
+    return accountNow(record.incidentId, () => this.ports.signedInAs(record.runtime, 'now'))
   }
 
-  /**
-   * Whether the account that ran out is still the one signed in, as far as anybody can tell. By its identity when it had
-   * one, since two accounts can look alike. One that could not be told, then or now, is not taken for the same.
-   */
-  async #sameAccount(record: CarryOnRecord): Promise<boolean> {
-    const then = record.account
-    if (!then) return true
-    const now = await this.#who(record)
-    return then.id ? now?.id === then.id : !!then.shown && now?.shown === then.shown
-  }
-
-  async #goOn(record: CarryOnRecord, fence: Fence): Promise<void> {
+  async #goOn(record: CarryOnRecord, fence: Fence, pressed = false): Promise<void> {
     // Someone is already using the conversation: their message is the continuation.
     if (this.ports.busy(record.runtime, record.sessionId)) await this.#settle(record, { state: 'cleared', nextAt: null })
-    else await this.#retry(record, fence)
+    else await this.#retry(record, fence, pressed)
   }
 
   // ------------------------------------------------------------ writing
@@ -778,6 +769,7 @@ export class CarryOnService {
     if (turn.status === 'inProgress') return false
     // Anything the person sends from here on is the continuation, not this failure.
     const fence = this.#fence(runtime, sessionId)
+    const ranOutOn = this.#asItEnded(runtime, sessionId, turn, !!expected)
     // Read the meter before the queue: it is a vendor call, and nothing else should wait on it.
     const meter = carryOnMayTake(turn)
       ? await this.ports.meter(runtime).catch(() => null) : null
@@ -815,7 +807,7 @@ export class CarryOnService {
         } else {
           if (prior.runtime === runtime && prior.sessionId === sessionId && prior.turnId === turn.id) return true
           // The continuation hit a limit too: the same incident goes on, in the conversation that now carries it.
-          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, turn.error?.resetsAt)
+          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, ranOutOn, turn.error?.resetsAt)
           return true
         }
       }
@@ -830,10 +822,25 @@ export class CarryOnService {
       // A Lead chat keeps the Lead's recovery. A seat no running run holds (an old room's flow) keeps its own.
       if (owner === 'lead') return false
       if (owner === 'seat' && !(this.ports.seat && await this.ports.seat.of(runtime, sessionId).catch(() => null))) return false
-      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, meter, turn.error?.resetsAt); return true }
-      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, own?.throttle ? own : undefined, turn.error?.resetsAt)
+      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, ranOutOn, meter, turn.error?.resetsAt); return true }
+      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, ranOutOn, own?.throttle ? own : undefined, turn.error?.resetsAt)
       return true
     }).catch(error => { if (!(error instanceof CarryOnCapacityError)) throw error; this.#capacity({ runtime, sessionId }); return true })
+  }
+
+  /**
+   * Who a turn that may have run out ran out on, asked before anything else is waited for: whoever signs in after it is
+   * somebody else. A turn looked at again later, once its receipt is in, goes by what was read as it ended.
+   */
+  #asItEnded(runtime: string, sessionId: string, turn: EndedTurn, again: boolean): AskWho {
+    if (!carryOnMayTake(turn)) return async () => UNTOLD
+    const key = carryOnTurnKey(runtime, sessionId, turn.id)
+    if (!again && !this.#endedOn.has(key)) {
+      this.#endedOn.set(key, this.ports.signedInAs(runtime, 'turnEnds').catch(() => UNTOLD))
+      if (this.#endedOn.size > 64) this.#endedOn.delete(this.#endedOn.keys().next().value!)
+    }
+    const said = this.#endedOn.get(key) ?? Promise.resolve(UNTOLD)
+    return () => said
   }
 
   /** Invalidate in-flight decisions when the person changes the conversation's history. */
@@ -881,6 +888,9 @@ export class CarryOnService {
 
   /** The person's answer to the card. */
   decide(decision: CarryOnDecision): Promise<CarryOnIncidentView> {
+    // A yes is for the account signed in as it is said, not for whoever is by the time its turn comes.
+    const about = decision.choice === 'continue' || decision.choice === 'wait' ? this.#incidents.byId(decision.incidentId) : undefined
+    const pressed = about?.state === 'asked' ? this.#who(about) : undefined
     return this.#incidents.serial(async () => {
       const record = this.#incidents.byId(decision.incidentId)
       const stale = (current: CarryOnRecord | undefined) => new CarryOnStaleError(
@@ -892,8 +902,7 @@ export class CarryOnService {
       if (decision.choice === 'continue') {
         if (!this.#back(record)) throw stale(record)
         this.#cancelTimer(carryOnKey(record.runtime, record.sessionId))
-        // Said now, on the account signed in now.
-        await this.#goOn({ ...record, account: undefined }, fence)
+        await this.#goOn({ ...record, account: await (pressed ?? this.#who(record)) }, fence, true)
         return this.#view(this.#incidents.byId(record.incidentId) ?? record)
       }
       const { otherAgents } = this.ports.policy(record.agent)
@@ -909,8 +918,8 @@ export class CarryOnService {
       const action: CarryOnAction = input ? decide(input, this.#now()) : { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
       const kind = action.kind === 'move' ? 'move' : action.kind === 'wait' ? 'wait' : action.kind === 'stop' ? 'stop' : undefined
       // Choosing to wait is the yes for this one reset, and is kept with it.
-      const who = action.kind === 'wait' ? await this.#who(record) : undefined
-      const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true, account: who?.id || who?.shown ? who : record.account ?? who } : record
+      const who = action.kind === 'wait' ? await (pressed ?? this.#who(record)) : undefined
+      const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true, account: isTold(who) ? who : record.account ?? who } : record
       const reserved = kind ? await this.#reserve(agreed, kind === 'move' ? 2 : 1, kind) : record
       if (!reserved) return this.#view(record)
       // Another account of an agent that ran out is this conversation's answer alone: no rule moves work there.
@@ -975,12 +984,12 @@ export class CarryOnService {
 
   // ------------------------------------------------------------ the steps
 
-  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, meter?: { readonly resetsAt: number | null } | null, stated?: number): Promise<void> {
+  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, ranOutOn: AskWho, meter?: { readonly resetsAt: number | null } | null, stated?: number): Promise<void> {
     const spent = own?.throttle ? own.backoff ?? 0 : 0
     if (spent >= RETRY_ATTEMPTS) {
       // Backed off twice and still refused: a limit after all. The last refusal's stated reset goes with it, so
       // "Wait until reset" has a time to wait for (#2546).
-      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, own, stated)
+      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, ranOutOn, own, stated)
       return
     }
     const described = this.ports.describe(runtime)
@@ -996,7 +1005,7 @@ export class CarryOnService {
     this.#arm(record)
   }
 
-  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: { readonly resetsAt: number | null } | null, fence: Fence, owner: CarryOnOwner, throttled?: CarryOnRecord, stated?: number): Promise<void> {
+  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: { readonly resetsAt: number | null } | null, fence: Fence, owner: CarryOnOwner, ranOutOn: AskWho, throttled?: CarryOnRecord, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const model = this.ports.modelOf(runtime, sessionId)
@@ -1019,17 +1028,17 @@ export class CarryOnService {
       tried: [], hops: 0, ...(throttled?.backoff ? { backoff: throttled.backoff } : {}), alwaysScope: rule.from,
       handled: [...(throttled?.handled ?? []), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     })
-    const [known, input] = await Promise.all([this.#known(claimed), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
+    const [known, input] = await Promise.all([this.#known(claimed, ranOutOn), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
     await this.#act(known, decide(input, now), fence)
   }
 
-  /** Who it ran out on, read while the agent that said so is still up. */
-  async #known(record: CarryOnRecord): Promise<CarryOnRecord> {
-    return this.#put({ ...record, account: await this.#who(record) })
+  /** Who it ran out on. The claim is on disk without it, so a desk that quits before it is read asks. */
+  async #known(record: CarryOnRecord, ranOutOn: AskWho): Promise<CarryOnRecord> {
+    return this.#put({ ...record, account: await accountNow(record.incidentId, ranOutOn) })
   }
 
   /** A continuation hit a limit too: the rule decides again, with what was tried carried over. An answer was for one move. */
-  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, stated?: number): Promise<void> {
+  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, ranOutOn: AskWho, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const rule = this.ports.policy(agent)
@@ -1046,7 +1055,7 @@ export class CarryOnService {
       resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null, nextAt: null, lastAt: now, tried, account: UNTOLD,
       handled: [...(prior.handled ?? [carryOnTurnKey(prior.runtime, prior.sessionId, prior.turnId)]), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     } as CarryOnRecord, moved ? { runtime: prior.runtime, sessionId: prior.sessionId } : undefined)
-    const [known, input] = await Promise.all([this.#known(claimed), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
+    const [known, input] = await Promise.all([this.#known(claimed, ranOutOn), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
     await this.#act(known, decide(input, now), fence)
   }
 
@@ -1081,18 +1090,22 @@ export class CarryOnService {
     }
   }
 
-  /** One retry on the same account, once its reset has come. The person's yes for that reset is used up by it. */
-  async #retry(record: CarryOnRecord, fence: Fence): Promise<void> {
+  /** One retry on the same account, once its reset has come. The person's yes for that reset is used up by it; `pressed` is their Continue. */
+  async #retry(record: CarryOnRecord, fence: Fence, pressed = false): Promise<void> {
     const at = { runtime: record.runtime, sessionId: record.sessionId }
     const reserved = record.throttle ? record : await this.#reserve(record, 1, 'retry')
     if (!reserved) return
     let sending = await this.#settle(reserved, { state: 'sending', nextAt: null, turnStartedAt: this.#now(), agreed: undefined })
     if (!fence()) { await this.#settleReserved(sending, { state: 'cleared', nextAt: null, throttle: undefined, note: PERSON_FIRST }); return }
-    let admitted = false, other = false
-    // Only the account that ran out goes on by itself: looked at with the agent up, as the last thing before it is sent.
-    const lastLook = async () => { if (!await this.#sameAccount(record)) { other = true; throw new Error('Another account is signed in.') } }
+    let admitted = false, other = false, meant = record.account
+    // Looked at with the agent up, as the last thing before it is sent.
+    const lastLook = async () => {
+      if (!await mayLeave(meant, record.incidentId, () => this.ports.signedInAs(record.runtime, 'now'))) { other = true; throw new Error('Another account is signed in.') }
+    }
     try {
       await this.ports.resume(at.runtime, at.sessionId)
+      // An agent at rest may name its account only once a conversation is open: that is who the person's yes was for.
+      if (pressed && !isTold(meant)) sending = await this.#put({ ...sending, account: meant = await this.#who(record) })
       if (!fence()) { await this.#settleReserved(sending, { state: 'cleared', nextAt: null, throttle: undefined, note: PERSON_FIRST }); return }
       if (record.throttle) {
         await this.ports.send(at.runtime, at.sessionId, CONTINUE_TEXT, 'continue', fence, undefined, record.owner === 'seat')
@@ -1119,7 +1132,7 @@ export class CarryOnService {
       }
       if (other && !admitted) {
         sending = await this.#cancelStaged(sending)
-        await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: 'The account signed in may not be the one that ran out' }); return
+        await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: pressed ? 'The account signed in changed, or could not be checked' : 'The account signed in may not be the one that ran out' }); return
       }
       // Before its marker is staged nothing can have been sent: the question stands, with every answer still open.
       if (sending.reservation?.stage === 'reserved') { await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: 'It could not be opened again; nothing was sent' }); return }
