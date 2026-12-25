@@ -9,7 +9,7 @@ import { isAbsolute, join } from 'node:path'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -4091,6 +4091,10 @@ export class FlowExecutions {
     const mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
       ? await this.#port.mergeInto?.(run.goal, evidence['review.branch'] ?? null).catch(() => null) ?? MERGE_INTO_WORDS
       : null
+    // The Team worked on that branch itself: the card asks for an answer, not for a merge into the same branch.
+    if (mergeInto !== null && mergeInto === evidence['review.branch']) {
+      then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
+    }
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round
        stops here, rather than handing every card the same paths. */

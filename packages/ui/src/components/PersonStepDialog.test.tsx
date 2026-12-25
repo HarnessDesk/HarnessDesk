@@ -252,6 +252,22 @@ it('refuses to merge an attempt into its own branch when no base branch is there
   expect(r.decideFlowReview).not.toHaveBeenCalled()
 })
 
+/* The project's one branch is where the Team worked, so the reviewed change is already there. Only dropping it could
+   be answered, over an instruction nobody could follow (the first Team with real agents, 2026-12-24). */
+it('approves a change made on the project’s own branch, with nothing to merge', async () => {
+  const branches = [{ name: 'lane-2', sha: SHAPE_REV[1]!, current: true, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false }]
+  const r = await rig(undefined, ['merged', 'dropped'], false, { ...REFS, branch: 'lane-2', branches })
+  await r.choose()
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  expect(document.body.textContent).toContain('The Team worked on lane-2, so Attempt B is already there and nothing is left to merge.')
+  expect(document.body.textContent).toContain('The change stays on lane-2.')
+  expect(button('I merged it')).toBeUndefined()
+  await act(async () => button('Approve').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'lane-2')
+  expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
+  expect(r.onClose).toHaveBeenCalledOnce()
+})
+
 it('records a drop without merging anything', async () => {
   const r = await rig(undefined, ['merged', 'dropped'])
   await r.choose()

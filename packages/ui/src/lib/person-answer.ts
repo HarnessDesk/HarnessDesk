@@ -1,4 +1,4 @@
-import { mergeBranchFor, type GitRefsSummary } from '@harnessdesk/protocol'
+import { mergeBranchFor, type Evidence, type GitRefsSummary } from '@harnessdesk/protocol'
 import { stepName } from './flow-model'
 
 /**
@@ -8,16 +8,38 @@ import { stepName } from './flow-model'
  * would change nothing, so the answer offers the project's base branch
  * instead, which moves forward to the attempt without touching the checkout.
  * Null when there is no such branch to offer.
+ *
+ * When the Team worked on the base branch itself, that branch is the
+ * destination and the attempt is already on it: `already`.
  */
 export interface MergeDestination {
   readonly branch: string
   /** Checked out in the Team's folder, where the merge is made; otherwise only moved forward. */
   readonly checkedOut: boolean
+  /** The attempt was made on this branch, so there is nothing to merge. */
+  readonly already?: true
 }
 
 export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: string | null | undefined): MergeDestination | null => {
   const branch = mergeBranchFor(refs.branch, refs.branches.map(one => one.name), attemptBranch)
-  return branch === null ? null : { branch, checkedOut: branch === refs.branch }
+  return branch === null ? null : { branch, checkedOut: branch === refs.branch, ...(branch === attemptBranch ? { already: true as const } : {}) }
+}
+
+/**
+ * The commit a recorded chain of changes ending at `at` began from: what to
+ * compare a change with when its own branch is where it lands. A repair is
+ * recorded from the commit before it, so the chain is walked to its start.
+ * Null when no change ending there was recorded.
+ */
+export const changeStart = (facts: readonly Evidence[], at: string): string | null => {
+  const seen = new Set([at])
+  let start: string | null = null
+  for (let now = at; ;) {
+    const step = facts.find((one) => one.kind === 'diff' && one.to === now && !seen.has(one.from))
+    if (step?.kind !== 'diff') return start
+    start = now = step.from
+    seen.add(now)
+  }
 }
 
 /**
@@ -26,6 +48,12 @@ export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: stri
  * choice in front of a person is the act, and whether Git changes with it.
  */
 export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null } | null): { readonly title: string; readonly desc?: string } => {
+  if (outcome === 'merged' && merge?.destination?.already) {
+    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Records merged.` }
+  }
+  if (outcome === 'dropped' && merge?.destination?.already) {
+    return { title: 'Drop it', desc: `Records dropped. The change stays on ${merge.destination.branch}.` }
+  }
   if (outcome === 'merged' && merge) {
     const what = merge.attempt ?? 'the picked attempt'
     return {

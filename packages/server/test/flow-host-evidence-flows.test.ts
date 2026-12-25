@@ -123,6 +123,28 @@ for (const merge of [false, true]) test(`Write and review offers the reviewed at
   assert.deepEqual(done.rounds.map((one) => one.role), ['writer', 'reviewer', 'referee'])
 })
 
+/* A new project has one branch and the Team works on it: there was no other branch to name, so the person could only
+   drop reviewed work that was already where it belongs (the first Team with real agents, 2026-12-24). */
+test('Write and review on the project\'s own branch asks for an answer, not a merge into itself', E2E, async (t) => {
+  const d = await desk(t, undefined, { onMain: true })
+  const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
+  await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
+  const run = await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task })
+  const [fixer] = await claimed(d, run.goal, 'writer', 1)
+  assert.equal(await git(cwdOf(d, fixer!), 'symbolic-ref', '--short', 'HEAD'), 'main')
+  const head = await write(d, fixer!, 'written', 'committed')
+  await review(d, (await claimed(d, run.goal, 'reviewer', 1))[0]!, 'approve')
+  const handoff = await whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'referee' && card.state === 'open') ?? null, 'the decision')
+  assert.equal(handoff.title, 'Approve the reviewed change')
+  assert.ok(handoff.detail?.startsWith(`Revision ${head.slice(0, 7)} is already on main, where this Team worked. Approve it, or drop it. Findings still open: 0.`), handoff.detail ?? '')
+  const [candidate] = await d.host.call('flow/review/candidates', { run: run.id, card: handoff.id }) as readonly ReviewCandidate[]
+  assert.equal(candidate?.branch, 'main')
+  await d.host.call('flow/review/decide', { run: run.id, card: handoff.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main', merge: false })
+  await settled(d, run.id)
+  assert.equal((await board(d, run.goal)).find(card => card.id === handoff.id)?.outcome, 'merged')
+  assert.equal(await git(d.root, 'rev-parse', 'main'), head, 'the branch is where the writer left it')
+})
+
 test('Write and review offers another review when the branch moved after the approval', E2E, async (t) => {
   const d = await desk(t)
   const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
