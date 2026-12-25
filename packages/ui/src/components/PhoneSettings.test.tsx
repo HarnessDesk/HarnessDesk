@@ -1,9 +1,9 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneDeviceView, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_ANSWER_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
@@ -1032,7 +1032,50 @@ it('a paired browser is listed apart, as read only, and removed as a browser; a 
   expect(mount(online).box.textContent).not.toContain('Browsers')
 })
 
-it('Allow this browser? is asked from the desk’s record of the link it made, and says a browser only reads', async () => {
+it('a browser’s row has Start work and Answer, each on its own, and Answer asks first', () => {
+  const onBrowser = vi.fn()
+  const show = (device: Partial<PhoneDeviceView>) => {
+    const box = document.createElement('div'); document.body.append(box)
+    const root = createRoot(box)
+    clean.push(() => { act(() => root.unmount()); box.remove() })
+    act(() => root.render(<PhoneSettings state={{ ...online, devices: [{ ...browserRow, ...device }] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onBrowser={onBrowser} />))
+    return box
+  }
+  const press = (button: Element | null | undefined) => act(() => { (button as HTMLElement).click() })
+  const reading = show({})
+  expect(reading.textContent).toContain('Read only')
+  press(reading.querySelector('[aria-label="Let Jane Doe’s browser start work"]'))
+  expect(onBrowser).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b1' }), ['read', 'run'])
+  onBrowser.mockClear()
+  press(reading.querySelector('[aria-label="Let Jane Doe’s browser answer"]'))
+  // Nothing is turned on by the press itself: the dialog says what it lets the browser do.
+  expect(onBrowser).not.toHaveBeenCalled()
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Let Jane Doe’s browser answer?')
+  expect(dialog.textContent).toContain(BROWSER_ANSWER_WORDS)
+  press([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Turn on'))
+  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), ['read', 'answer'])
+  const both = show({ tiers: ['read', 'run', 'answer'] })
+  expect(both.textContent).not.toContain('Read only')
+  press(both.querySelector('[aria-label="Let Jane Doe’s browser answer"]'))
+  expect(onBrowser).toHaveBeenLastCalledWith(expect.anything(), ['read', 'run'])
+})
+
+it('a browser let in under older words has no switches until it is allowed again', () => {
+  const onBrowser = vi.fn()
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  act(() => root.render(<PhoneSettings state={{ ...online, devices: [{ ...browserRow, olderWords: true }] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onBrowser={onBrowser} />))
+  expect(box.querySelector('[aria-label="Let Jane Doe’s browser start work"]')).toBeNull()
+  act(() => { box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s browser read conversations"]')!.click() })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain(BROWSER_ALLOW_WORDS)
+  act(() => { [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Allow')!.click() })
+  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), ['read'], true)
+})
+
+it('Allow this browser? is asked from the desk’s record of the link it made, and says what a browser reads', async () => {
   const store = previewStore({ features: { lead: false, mobile: true } })
   store.phone.changed({ method: 'phone/changed', params: { ...online, pending: [{ id: 'p9', kind: 'browser', name: 'Jane Doe’s browser', deviceId: 'b7c9d1e3f5a7', requestedAt: 2 }] } })
   const allow = vi.spyOn(store.phone, 'allow').mockResolvedValue(undefined as never)
@@ -1045,7 +1088,7 @@ it('Allow this browser? is asked from the desk’s record of the link it made, a
   expect(dialog.textContent).toContain('Jane Doe’s browser showed this desk\'s browser link')
   expect(dialog.textContent).toContain(BROWSER_ALLOW_WORDS)
   expect(dialog.textContent).not.toContain(PHONE_ALLOW_WORDS)
-  expect(BROWSER_ALLOW_WORDS).toContain('cannot start, answer or stop')
+  expect(BROWSER_ALLOW_WORDS).toContain('stay off until you turn them on for this browser')
   expect(dialog.querySelector('code')!.textContent).toBe(phoneMatchCode('b7c9d1e3f5a7'))
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
   expect(allow).toHaveBeenCalledWith('p9')

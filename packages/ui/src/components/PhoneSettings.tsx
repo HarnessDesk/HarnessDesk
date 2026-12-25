@@ -2,7 +2,7 @@ import { FeatureSettings } from './FeatureSettings'
 import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { PhoneAppRow } from './PhoneApp'
 import { useSnapshot } from '../state/context'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceKind, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
@@ -86,7 +86,7 @@ const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; 
   const [, setTick] = useState(0)
   useEffect(() => clock.every(1000, () => setTick(next => next + 1)), [clock])
   const left = `Expires in ${expiresIn(pairing.expiresAt - clock.now())}.`
-  // A browser's link is pasted, not scanned, and a browser can only read: said here too, where the link is live.
+  // A browser's link is pasted, not scanned: said here too, where the link is live.
   if (pairing.kind === 'browser') return <>{`Works once, on the HarnessDesk website. ${left}`}</>
   return <>{pairing.away ? `Scan it with the phone, on this network or away from it. It works once. ${left}`
     : `Scan it with the phone on this network. It works once. ${left}`}</>
@@ -98,13 +98,17 @@ const PairingCountdown = ({ pairing, clock }: { readonly pairing: PhonePairing; 
  */
 const CODE_GONE = { used: 'A phone used this code.', expired: 'Expired. Choose New code.', replaced: 'A newer code replaced this one.' } as const
 const LINK_GONE = { used: 'A browser used this link.', expired: 'Expired. Choose New link.', replaced: 'This link no longer works. Choose New link.' } as const
-/** What a browser is, said where the person makes its link: it reads, and that is all it is ever allowed. */
-export const BROWSER_LINK_DESC = 'Shows a link that works once, for ten minutes. Paste it on the HarnessDesk website to follow your Teams there. A browser can only read.'
+/** What a browser is, said where the person makes its link: it reads until they turn on more, on its row. */
+export const BROWSER_LINK_DESC = 'Shows a link that works once, for ten minutes. Paste it on the HarnessDesk website to follow your work there. A browser only reads until you allow more here.'
 /** A browser connects through the account's relay and no other way, so the link waits for that. */
 export const BROWSER_LINK_NEEDS = 'To connect a browser, sign in to HarnessDesk on this computer and turn on Reachable from your phone.'
 export const BROWSER_LINK_STOPPED = 'A browser reaches this computer through your HarnessDesk account, and that connection is stopped on this computer.'
 /** What the person agrees to when the device asking is a browser. */
-export const BROWSER_ALLOW_WORDS = 'Once allowed, it can read your sessions and Teams as a list, and a Team’s run and its changes. It cannot start, answer or stop anything.'
+export const BROWSER_ALLOW_WORDS = 'Once allowed, it can read your sessions, Teams and the Lead\'s conversation, with their changes, usage and plugin cards. Starting work and answering stay off until you turn them on for this browser.'
+/** The two things a browser may be let do, on its row, each on its own. */
+export const BROWSER_START_DESC = 'Send messages, start and stop sessions and Teams'
+export const BROWSER_ANSWER_DESC = 'Approve commands and answer questions'
+export const BROWSER_ANSWER_WORDS = 'It can approve commands that agents run on this computer. Turn this on only for a browser that is yours.'
 
 const REFUSAL_WHY: Readonly<Record<PhoneRefusalReason, string>> = {
   'not-paired': 'it is not paired. Pair it with a new code.',
@@ -316,7 +320,10 @@ const PhoneStartsSettings = ({ starts, busy, onChange }: {
   </Rows>
 </Section>
 
-export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, onSignIns, clock = SYSTEM_CLOCK }: {
+const withTier = (tiers: readonly PhoneTier[], tier: PhoneTier, on: boolean): PhoneTier[] => [...tiers.filter(one => one !== tier), ...(on ? [tier] : [])]
+const browserMay = (device: PhoneDeviceView): 'read' | 'more' => !device.olderWords && (device.tiers.includes('run') || device.tiers.includes('answer')) ? 'more' : 'read'
+
+export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, onSignIns, onBrowser, clock = SYSTEM_CLOCK }: {
   readonly state: PhoneLinkState
   readonly pairing: PhonePairing | null
   readonly error: string | null
@@ -333,10 +340,13 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   readonly onStarts?: (mayStart: boolean) => void
   /** Whether that phone may sign this computer's agents in. */
   readonly onSignIns?: (device: PhoneDeviceView, allowed: boolean) => void
+  /** What a browser may do from now on; `agree`, that the person also said yes to today's words for it. */
+  readonly onBrowser?: (device: PhoneDeviceView, tiers: readonly PhoneTier[], agree?: true) => void
   /** Where the countdown reads the time; the system clock unless a test hands it one. */
   readonly clock?: PairingClock
 }) => {
   const [removing, setRemoving] = useState<PhoneDeviceView | null>(null)
+  const [asking, setAsking] = useState<{ readonly device: PhoneDeviceView; readonly what: 'read' | 'answer' } | null>(null)
   const expired = usePassed(pairing?.expiresAt ?? null, clock)
   const used = !!pairing && state.usedCodes.includes(pairing.id)
   // A used code's story ends when the phone that used it has been answered. Allowed, it is a paired phone that was not
@@ -406,13 +416,24 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     </Section>
     {/* Listed only once there is one: a desk with no browser has nothing to say about them here. */}
     {browsers.length > 0 && <Section title="Browsers">
-      <Rows>{browsers.map(device =>
-        <Row key={device.id} title={device.name} titleChip={<Chip tone="neutral" title="This browser can read your sessions and Teams, and nothing else.">Read only</Chip>} desc={connection(device, clock.now())}
-          control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />)}</Rows>
+      <Rows>{browsers.map(device => <Fragment key={device.id}>
+        <Row title={device.name} titleChip={browserMay(device) === 'read' && <Chip tone="neutral" title={device.olderWords ? 'This browser can read the list of your sessions and Teams, and nothing else.' : 'This browser can read your sessions and Teams, and change nothing.'}>Read only</Chip>} desc={connection(device, clock.now())}
+          control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />
+        {onBrowser && (device.olderWords
+          ? <Row title="Read conversations" desc="Added to browsers after you allowed this one" control={<Button variant="outline" disabled={busy} aria-label={`Let ${device.name} read conversations`} onClick={() => setAsking({ device, what: 'read' })}>Allow</Button>} />
+          : <>
+            <Row title="Start work" desc={BROWSER_START_DESC} control={<Switch aria-label={`Let ${device.name} start work`} disabled={busy} checked={device.tiers.includes('run')} onCheckedChange={on => onBrowser(device, withTier(device.tiers, 'run', on))} />} />
+            <Row title="Answer" desc={BROWSER_ANSWER_DESC} control={<Switch aria-label={`Let ${device.name} answer`} disabled={busy} checked={device.tiers.includes('answer')} onCheckedChange={on => on ? setAsking({ device, what: 'answer' }) : onBrowser(device, withTier(device.tiers, 'answer', false))} />} />
+          </>)}
+      </Fragment>)}</Rows>
     </Section>}
     {starts && onStarts && <PhoneStartsSettings starts={starts} busy={busy} onChange={onStarts} />}
     {onSignIns && phones.length > 0 && <PhoneSignInSettings devices={phones} busy={busy} onChange={onSignIns} />}
     {screenActions && <PhoneScreenSettings screen={screen} devices={phones} busy={busy} actions={screenActions} />}
+    {asking && onBrowser && <ConfirmDialog title={asking.what === 'answer' ? `Let ${asking.device.name} answer?` : `Let ${asking.device.name} read conversations?`} confirmLabel={asking.what === 'answer' ? 'Turn on' : 'Allow'} cancelLabel="Cancel" busy={busy}
+      onConfirm={() => { if (asking.what === 'answer') onBrowser(asking.device, withTier(asking.device.tiers, 'answer', true)); else onBrowser(asking.device, asking.device.tiers, true); setAsking(null) }} onCancel={() => setAsking(null)}>
+      <Text role="prose">{asking.what === 'answer' ? BROWSER_ANSWER_WORDS : BROWSER_ALLOW_WORDS}</Text>
+    </ConfirmDialog>}
     {removing && removing.kind === 'browser' && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove browser" cancelLabel="Keep browser" tone="destructive" busy={busy}
       onConfirm={() => { onRevoke(removing); setRemoving(null) }} onCancel={() => setRemoving(null)}>
       <Text role="prose">The browser is disconnected now and needs a new link to come back.</Text>
@@ -490,6 +511,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     starts={starts} onStarts={mayStart => void run(() => store.phone.setMayStart(mayStart))}
+    onBrowser={(device, tiers, agree) => void run(() => store.phone.setTiers(device.id, tiers, agree))}
     onSignIns={(device, allowed) => void run(() => store.phone.setTiers(device.id,
       allowed ? [...device.tiers.filter(tier => tier !== 'signIn'), 'signIn'] : device.tiers.filter(tier => tier !== 'signIn')))}
     screen={screen} screenActions={{

@@ -209,6 +209,7 @@ export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger,
                 {/* Who started it is a state that fits in a word: a chip at the head of the title's own line, kept whole as the title gives way. */}
                 {run.startedBy?.via === 'mcp' && <><Chip tone="neutral" title={`Started by ${sanitizeText(run.startedBy.client)} through an MCP client`}>MCP</Chip>{' '}</>}
                 {run.startedBy?.via === 'phone' && <><Chip tone="neutral" title={runOrigin(run, undefined) ?? undefined}>Phone</Chip>{' '}</>}
+                {run.startedBy?.via === 'browser' && <><Chip tone="neutral" title={runOrigin(run, undefined) ?? undefined}>Browser</Chip>{' '}</>}
                 {run.startedBy?.via === 'assistant' && <><Chip tone="neutral" title={runOrigin(run, undefined) ?? undefined}>Assistant</Chip>{' '}</>}
                 {title(run)}
               </Text>

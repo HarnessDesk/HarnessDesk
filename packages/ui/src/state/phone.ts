@@ -49,7 +49,7 @@ export const createPhoneState = (transport: PhoneTransport) => {
     async deny(id: string) { set(await current(transport.request('phone/deny', { id }))) },
     async revoke(device: string) { set(await current(transport.request('phone/revoke', { device }))) },
     /** What a phone may do, `screen` (Use apps) among it. */
-    async setTiers(device: string, tiers: readonly PhoneTier[]) { set(await current(transport.request('phone/device/update', { device, tiers }))) },
+    async setTiers(device: string, tiers: readonly PhoneTier[], agree?: true) { set(await current(transport.request('phone/device/update', { device, tiers, ...(agree ? { agree } : {}) }))) },
     async refreshScreen() { setScreen(await current(transport.request('screen/state', {}))) },
     async setScreenEnabled(enabled: boolean) { setScreen(await current(transport.request('screen/settings/update', { enabled }))) },
     async refreshStarts() { setStarts(await current(transport.request('phone/starts/get', {}))) },
