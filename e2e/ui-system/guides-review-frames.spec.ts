@@ -61,6 +61,14 @@ if (process.env.GUIDES_DELAY_REGRESSION === '1' && process.env.UI_SYSTEM_SERVER 
   await expect(frame.locator('[aria-label="Conversation facts"]')).toBeVisible()
 })
 
+/**
+ * Every window the board shows loads the whole app, about 1,450 modules on the dev server. Two at once, on top of the
+ * board's own, can pass the number of requests the browser holds, and the window under test then never starts. Only
+ * that window is measured here, so a neighbour in view opens on an empty page.
+ */
+const onlyMeasuredWindow = (page: Page) => page.route(/\/preview\.html\?/, route =>
+  new URL(route.request().url()).searchParams.has('frame-no-background') ? route.fallback() : route.fulfill({ contentType: 'text/html', body: '' }))
+
 for (const theme of ['light', 'dark'] as const) {
   test(`review board reports the measured Details frame in ${theme}`, async ({ page }) => {
     test.setTimeout(90_000)
@@ -68,6 +76,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme })
     await page.clock.setFixedTime(WALL_TIME)
     await installFramePreviewFixture(page)
+    await onlyMeasuredWindow(page)
     const heard = listen(page)
     await page.goto(`/review.html?themes=${theme}&guides=lines&scene=conversation-details-no-background`)
     const frame = await waitForScene(page, `Details, no background list (${theme})`, heard)
