@@ -43,8 +43,14 @@ const refusal = (settled: readonly ConfigOption[], option: ConfigOption): StartR
     : `${label} stays on ${now}${was ? `, not “${called(was, was.currentValue)}”` : ''}`}.`)
 }
 
+/** The conversation's controls, with what the choices of one that moved or is new are known to do, whether or not the agent says so. */
+const reading = (settled: readonly ConfigOption[], live: AgentSession): readonly ConfigOption[] => {
+  const told = live.options()
+  return (live.markedOptions?.() ?? told).map(option => findOption(settled, option.id)?.currentValue === option.currentValue ? findOption(told, option.id) ?? option : option)
+}
+
 const assertKept = (settled: readonly ConfigOption[], live: AgentSession): void => {
-  const loose = freer(settled, live.options())
+  const loose = freer(settled, reading(settled, live))
   if (loose[0]) throw refusal(settled, loose[0])
 }
 
@@ -56,7 +62,7 @@ export const settledWith = (settled: readonly ConfigOption[], picks: readonly { 
 
 /** As a conversation opens: a control that lets the agent do more is set back once, and refused when it does not stay. */
 export const keepAsSettled = async (live: AgentSession, settled: readonly ConfigOption[]): Promise<void> => {
-  const loose = freer(settled, live.options())
+  const loose = freer(settled, reading(settled, live))
   const settings = loose.flatMap(option => {
     const was = findOption(settled, option.id)
     return was && was.currentValue !== option.currentValue ? [{ option: option.id, value: was.currentValue }] : []
