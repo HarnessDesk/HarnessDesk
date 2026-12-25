@@ -230,9 +230,11 @@ when the power went while the host was starting, the lock that it left can keep 
 "The desk writer lock is unreadable" or "Desk writer recovery is already held".
 
 First make sure that no host runs with this data directory, or two of them would write
-the same data: `pgrep -af managed-serve` prints nothing, the desktop app is closed, and no
-other machine or container shares the directory. Then move `desk-writer.lock`, and
-`desk-writer-recovery` if it is there, out of the data directory and start the host again.
+the same data: `pgrep -af server/dist/src/bin.js` prints nothing, which covers a host in
+a terminal too, the desktop app is closed, and no other machine or container shares the
+directory. When you are not sure, leave the lock where it is. Then move
+`desk-writer.lock`, and `desk-writer-recovery` if it is there, out of the data directory
+and start the host again.
 
 ## Replace it with a newer version
 
