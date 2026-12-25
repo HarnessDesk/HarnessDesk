@@ -29,11 +29,11 @@ export const importable = (library: Library, source: RuntimeId, target: RuntimeI
     if (entry.reach[sourceIndex]?.state !== 'reaches') return false
     const at = entry.reach[targetIndex]?.state
     if (at !== 'absent' && at !== 'unscanned') return false
-    // Anything can only land where the agent has somewhere to keep it —
-    // a skills directory, or a config file for its servers. The plan would
-    // refuse each of these with a reason, but a list that needs its
-    // preview to walk it back was offering too much.
-    if (!library.locations.some((one) => one.runtime === target && one.kind === entry.kind)) {
+    // Anything can only land where the agent has somewhere of its own that it
+    // reads and the desk may write — a skills directory, or a config file for
+    // its servers. The plan would refuse each of these with a reason, but a
+    // list that needs its preview to walk it back was offering too much.
+    if (!library.locations.some((one) => one.runtime === target && one.kind === entry.kind && one.scope === 'user' && one.scanned && !one.readOnly)) {
       return false
     }
     if (entry.kind === 'skill') {

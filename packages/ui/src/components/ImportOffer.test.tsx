@@ -51,14 +51,14 @@ const runtime = (id: string, name: string): RuntimeInfo =>
   }) as unknown as RuntimeInfo
 
 /** What the desk's own reading says: a skill and a server that one added runtime loads and the other does not. */
-const shared = (kinds: readonly ('skill' | 'mcp')[]): Library => ({
+const shared = (kinds: readonly ('skill' | 'mcp')[], readOnly = false): Library => ({
   generatedAt: 1, home: '/home/u', runtimes: [runtimeId('codex'), runtimeId('cursor')], gaps: [],
-  locations: ['skill', 'mcp'].map((kind) => ({ runtime: runtimeId('codex'), kind })),
+  locations: ['skill', 'mcp'].map((kind) => ({ runtime: runtimeId('codex'), kind, scope: 'user', scanned: true, readOnly })),
   entries: kinds.map((kind) => ({ kind, name: `one-${kind}`, reach: [{ state: 'absent' }, { state: 'reaches' }],
     copies: [{ path: `/home/u/.cursor/${kind}`, digest: 'a', hollow: false, readOnly: false, readBy: [runtimeId('cursor')] }] })),
 }) as unknown as Library
 
-const makeStore = (over: Partial<AppSnapshot>, library: Library = shared(['skill', 'mcp'])) => {
+const makeStore = (over: Partial<AppSnapshot>, library: Library | Error = shared(['skill', 'mcp'])) => {
   let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -81,7 +81,7 @@ const makeStore = (over: Partial<AppSnapshot>, library: Library = shared(['skill
       detections += 1
       return Promise.resolve(FOUND)
     },
-    transport: { request: (method: string) => method === 'library/read' ? Promise.resolve(library) : Promise.reject(new Error(method)) },
+    transport: { request: (method: string) => method === 'library/read' && !(library instanceof Error) ? Promise.resolve(library) : Promise.reject(new Error(method)) },
     dismissStanding: (identity: NoticeIdentity) => {
       snapshot = { ...snapshot, noticePolicy: afterDismiss(snapshot.noticePolicy, identity, Date.now()) }
       for (const listener of listeners) listener()
@@ -103,7 +103,7 @@ const makeStore = (over: Partial<AppSnapshot>, library: Library = shared(['skill
 const mount = async (
   over: Partial<AppSnapshot>,
   onReview: () => void = () => {},
-  library?: Library,
+  library?: Library | Error,
 ): Promise<ReturnType<typeof makeStore>> => {
   const store = makeStore(over, library)
   await act(async () => {
@@ -161,11 +161,26 @@ it('offers only what one added runtime could take from another (#2933)', async (
   expect(container.textContent).toContain('Your other runtimes have MCP servers this machine could use')
 })
 
+it('does not count a runtime whose own files HarnessDesk only reads (#2933)', async () => {
+  await mount({ workspace: { path: '/read-only' } as unknown as AppSnapshot['workspace'] }, undefined, shared(['mcp'], true))
+  expect(container.textContent).not.toContain('Skills and servers to share')
+})
+
+it('asks again after a reading that failed, once the desk is back (#2933)', async () => {
+  const workspace = { path: '/dropped' } as unknown as AppSnapshot['workspace']
+  await mount({ workspace }, undefined, new Error('closed'))
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  await mount({ workspace, status: 'connecting' })
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  await mount({ workspace })
+  expect(container.textContent).toContain('Skills and servers to share')
+})
+
 it('looks again once another runtime is added (#2933)', async () => {
   const workspace = { path: '/later' } as unknown as AppSnapshot['workspace']
   await mount({ workspace }, undefined, shared([]))
   expect(container.textContent).not.toContain('Skills and servers to share')
-  await mount({ workspace, runtimes: [runtime('codex', 'OpenAI Codex'), runtime('cursor', 'Cursor'), runtime('third', 'Third')] })
+  await mount({ workspace, runtimes: [runtime('codex', 'OpenAI Codex'), runtime('cursor', 'Cursor'), runtime('cursor-2', 'Cursor')] })
   expect(container.textContent).toContain('Skills and servers to share')
 })
 

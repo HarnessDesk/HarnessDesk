@@ -85,8 +85,8 @@ const subscribeImportCache = (listener: () => void): (() => void) => {
 
 const readImportCache = (): ImportCache | null => importCache
 
-/** Starts a detection for this key, unless one is already running or done for it. */
-const ensureImportDetection = (key: string, detect: () => Promise<readonly LibraryKind[]>): void => {
+/** Starts a detection for this key, unless one is already running or done for it. One that could not read (null) is not an answer, and is asked again. */
+const ensureImportDetection = (key: string, detect: () => Promise<readonly LibraryKind[] | null>): void => {
   if (importCache?.key === key) return
   importCache = { key, kinds: null }
   notifyImportCache()
@@ -95,7 +95,7 @@ const ensureImportDetection = (key: string, detect: () => Promise<readonly Libra
     // runtime changed, or the workspace did) before this one answers; an
     // answer that no longer matches the current question is dropped.
     if (importCache?.key === key) {
-      importCache = { key, kinds: found }
+      importCache = found && { key, kinds: found }
       notifyImportCache()
     }
   })
@@ -106,9 +106,9 @@ const shareable = (library: Library): readonly LibraryKind[] =>
   (['skill', 'mcp'] as const).filter((kind) => library.runtimes.some((source) =>
     library.runtimes.some((target) => importable(library, source, target).some((entry) => entry.kind === kind))))
 
-/** The added runtimes by brand: accounts of one keep the same skills and servers, so the host's reading counts them as one, and so does this. */
-const brandsOf = ({ runtimes }: Pick<AppSnapshot, 'runtimes'>): readonly string[] =>
-  [...new Set(runtimes.map(({ presentation }) => presentation.brand ?? presentation.name.toLowerCase().replace(/\s+/g, '')))].sort()
+/** How many runtimes are added, by brand: accounts of one keep the same skills and servers, so the host's reading counts them as one, and so does this. */
+const brandCount = ({ runtimes }: Pick<AppSnapshot, 'runtimes'>): number =>
+  new Set(runtimes.map(({ presentation }) => presentation.brand ?? presentation.name.toLowerCase().replace(/\s+/g, ''))).size
 
 /**
  * The offer to import what the other agents on this machine already have, as
@@ -121,20 +121,20 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
   const shell = useShell()
   const snapshot = useSnapshot()
   const runtime = useRuntime()
-  const brands = brandsOf(snapshot)
   // Not before a runtime has been used here: a newcomer's first card asked them to import skills before they had sent
   // anything (#2333). It is not answered, only not yet asked.
-  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot) || brands.length < 2
+  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot) || brandCount(snapshot) < 2
   const cwd = snapshot.workspace?.path
-  const cacheKey = `${runtime.id}:${brands.join()}:${cwd ?? ''}`
+  const cacheKey = `${runtime.id}:${snapshot.runtimes.map((one) => one.id).sort().join()}:${cwd ?? ''}`
+  const open = snapshot.status === 'open'
 
   useEffect(() => {
-    if (!runtime.capabilities.extensionStore || answered) return
+    if (!runtime.capabilities.extensionStore || answered || !open) return
     ensureImportDetection(cacheKey, async () => {
       if (!(await store.detectImports()).some((item) => IMPORTABLE.has(item.kind))) return []
-      return store.transport.request('library/read', cwd ? { cwd } : {}).then(shareable, () => [])
+      return store.transport.request('library/read', cwd ? { cwd } : {}).then(shareable, () => null)
     })
-  }, [store, runtime.capabilities.extensionStore, answered, cacheKey, cwd])
+  }, [store, runtime.capabilities.extensionStore, answered, open, cacheKey, cwd])
 
   const cache = useSyncExternalStore(subscribeImportCache, readImportCache)
   const kinds = cache?.key === cacheKey ? cache.kinds ?? [] : []
