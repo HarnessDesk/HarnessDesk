@@ -2720,7 +2720,9 @@ retried whoever is there.
 
 The reset is the meter's, or, when the meter knows
 none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
-a provider's retry time), read for that time and never shown raw. The failed
+a provider's retry time), read for that time and never shown raw. One that comes
+while the desk is still reading the meter has come: the desk goes on, or the card
+offers **Continue**, as at any reset. The failed
 turn itself says the limit in the desk's words ("… reached its usage limit. It
 resets at 4:19 PM."), never the agent's refusal text. An agent that reports no
 usage of its own reads **Limit reached** in Settings › Runtimes, the account

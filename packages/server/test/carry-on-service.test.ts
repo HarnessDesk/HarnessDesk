@@ -666,6 +666,44 @@ test('a reset the failure itself states is the one the card shows when the meter
   assert.equal(r.service.list()[0]?.resetsAt, stated)
 })
 
+test('a reset that passes while the meter is still being read has come: the conversation goes on, or the card offers Continue', async t => {
+  const reset = 1_000_000_000 + 5_000, out = { reached: true, blocked: true, known: true }
+  const cases = [
+    { name: 'the meter names it', meter: { ...out, resetsAt: reset }, stated: undefined },
+    { name: 'only the refusal names it', meter: null, stated: reset },
+    { name: 'the meter was read after it and has room', meter: { reached: false, blocked: false, known: true, resetsAt: reset + 5 * HOUR }, stated: reset },
+  ]
+  for (const { name, meter, stated } of cases) for (const choice of ['ask', 'wait', 'handoff'] as const) for (const away of [false, true]) for (const again of [false, true]) {
+    const r = await rig(t, { choice, away, available: ['codex'], resetsAt: 1_000_000_000 - HOUR })
+    let slow = false
+    const s = r.reopen({ meter: async () => { if (!slow) return { ...out, resetsAt: r.clock + 1 }; r.clock = reset + 1_000; return meter } })
+    const says = `${name}, ${choice}${away ? ', away' : ''}${again ? ', after it went on' : ''}`
+    if (again) {
+      // It went on once already, and that turn is the one that runs out just before the reset.
+      await s.ended('codex', 's1', LIMIT)
+      strike(r, r.clock + 1_251)
+      await s.idle()
+      if (away) await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+      await s.idle()
+      r.calls.length = 0; r.published.length = 0
+    }
+    slow = true
+    await s.ended('codex', 's1', { id: again ? 'continuation-turn' : 't1', status: 'failed', error: { ...LIMIT.error, ...(stated ? { resetsAt: stated } : {}) } })
+    assert.deepEqual([s.list()[0]?.resetsAt, offered(r)], [reset, 0], says)
+    strike(r, r.clock + 1_250)
+    await s.idle()
+    assert.deepEqual([sends(r).length, offered(r)], away ? [0, 1] : [1, 0], says)
+  }
+})
+
+test('a refusal that names a reset already come leaves a later one of the meter’s standing while the account is out', async t => {
+  const reset = 1_000_000_000 + 5_000
+  const r = await rig(t, { choice: 'ask' })
+  const s = r.reopen({ meter: async () => { r.clock = reset + 1_000; return { reached: true, blocked: true, known: true, resetsAt: reset + HOUR } } })
+  await s.ended('codex', 's1', { ...LIMIT, error: { ...LIMIT.error, resetsAt: reset } })
+  assert.deepEqual([s.list()[0]?.resetsAt, s.list()[0]?.choices.wait], [reset + HOUR, true])
+})
+
 test('a fresh meter’s reset still wins over the words, and a stated reset already past is none', async t => {
   const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
   await r.service.ended('claude', 's1', { id: 't1', status: 'failed', error: { message: 'limit', code: 'credits', resetsAt: 1_000_000_000 + 2 * HOUR } })
