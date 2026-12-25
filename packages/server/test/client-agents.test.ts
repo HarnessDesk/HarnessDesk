@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import type { ConfigOption, OptionValue } from '@harnessdesk/protocol'
+import { asSignInRefusal, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
 import { refuseAssistantOption, signedInOf, standsWide } from '../src/client-agents.js'
@@ -314,10 +314,10 @@ test('a signed-out agent says who it is and what to do next, on a start, on its 
   assert.equal(read.error, `${told('start the task again')} It said: Please log in. Use \`/login\`.`)
 
   agent.account = { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }], refusal: 'Authentication required' }
-  agent.createSession = async () => { throw new Error('Authentication required') }
+  agent.createSession = async () => { throw asSignInRefusal(new Error('Authentication required')) }
   const start = await client.call('brief/start', task)
   assert.deepEqual([start.error?.code, start.error?.message], ['refused', told('call again')])
-  agent.reading = async () => { throw new Error('Authentication required') }
+  agent.reading = async () => { throw asSignInRefusal(new Error('Authentication required')) }
   const shown = await client.call('client/agent', { runtime: 'tuned' })
   assert.deepEqual([shown.error?.code, shown.error?.message], ['refused', told('call again')])
 
@@ -326,13 +326,12 @@ test('a signed-out agent says who it is and what to do next, on a start, on its 
   await program.hello()
   assert.match((await program.call('brief/start', { ...task, mode: 'read' })).error.message, /^Tuned Agent is signed out\. Sign in to it in HarnessDesk, then try again\.$/)
 
-  // An agent that only offers a sign-in was not stopped by one, so its own words stand.
-  agent.account = { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }] }
+  // The account still holds that refusal. A later failure for another reason keeps its own words.
+  agent.reading = async () => { throw new Error('The disk is full.') }
+  assert.equal((await client.call('client/agent', { runtime: 'tuned' })).error?.message, 'The disk is full.')
   agent.reading = null
   agent.createSession = async () => { throw new Error('The disk is full.') }
   assert.equal((await client.call('brief/start', task)).error?.message, 'The disk is full.')
-
-
 })
 
 test('a name the desk does not have is answered with where the names are', async t => {
@@ -345,7 +344,7 @@ test('a name the desk does not have is answered with where the names are', async
   assert.deepEqual(await said('client/agent/set', { runtime: 'nobody', set: { model: 'large' } }), agent)
   assert.deepEqual(await said('client/agent/signIn', { runtime: 'nobody' }), agent)
   assert.deepEqual(await said('brief/start', { brief: 'Fix it', cwd: work, seat: { runtime: 'nobody' } }), agent)
-  assert.deepEqual(await said('brief/read', { run: 'brief-gone' }), ['runMissing', 'There is no such task on this desk. runs lists the ones there are.'])
+  assert.deepEqual(await said('brief/read', { run: 'brief-gone' }), ['runMissing', 'There is no such task on this desk.'])
 })
 
 test('a task in a folder outside Git says its changes cannot be shown', async t => {

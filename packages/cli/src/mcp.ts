@@ -50,8 +50,8 @@ export const negotiate = (requested: unknown): McpVersion =>
   MCP_VERSIONS.find(one => one === requested) ?? MCP_VERSIONS[0]
 /** Said after a refusal that leaves the caller not knowing what became of its call, by the code the refusal leads with. */
 const UNFINISHED: Readonly<Record<string, string>> = {
-  disconnected: 'HarnessDesk closed or restarted during this call. Call connect, then read runs before you start anything again.',
-  deadline: 'HarnessDesk may still be working on it. Read runs before you start anything again.',
+  disconnected: 'The connection ended during this call: HarnessDesk closed, or the person changed what you may do. Call connect. Before you start anything again, call runs with all set to true: it may have started, or ended.',
+  deadline: 'HarnessDesk may still be working on it. Before you start anything again, call runs with all set to true.',
 }
 /** How `run wait` ended, by its exit code. These are answers, not failures. */
 const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needsPerson', 7: 'stoppedOrStalled', 8: 'timeout' }
@@ -60,8 +60,9 @@ const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needs
 function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null): string | undefined {
   if (ended === 'timeout') return 'It has not ended yet. Call run_wait again.'
   if (ended !== 'needsPerson') return undefined
-  const what = value?.['outcome'] === 'asked' ? 'The agent has a question.' : value?.['outcome'] === 'blocked' ? 'The agent asks to be allowed something.' : 'The Flow waits for the person: waiting says for what.'
-  return `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
+  const what = value?.['outcome'] === 'asked' ? 'The agent has a question.' : value?.['outcome'] === 'blocked' ? 'The agent asks to be allowed something.' : null
+  return what ? `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
+    : 'The Flow needs the person: reason says what for. Tell them, and call run_wait again once it is done.'
 }
 
 interface Message { readonly id?: string | number | null; readonly method?: string; readonly params?: Record<string, unknown> }

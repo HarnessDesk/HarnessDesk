@@ -161,7 +161,7 @@ export interface HostContext {
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
-  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown'>
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown' | 'noWindow'>
   /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
   /** Whether a paired phone may start a saved Flow, and today's count. The window sets it; the phone's door admits against it. */

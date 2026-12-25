@@ -107,6 +107,9 @@ export class Assistants {
     return this.#options.noWindow ? `on that computer, in a terminal, with: ${ASSISTANTS_COMMAND} remove` : 'in HarnessDesk, in Settings › Permissions › Assistants'
   }
 
+  /** Whether this desk can bring up a page: one with no window cannot, so nothing may promise it. */
+  get noWindow(): boolean { return this.#options.noWindow === true }
+
   async state(): Promise<AssistantsState> {
     await this.#load()
     return this.#view()

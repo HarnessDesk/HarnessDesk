@@ -153,6 +153,10 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     const shown = await server.tool('run_show', { run: started.structuredContent.run })
     assert.equal(shown.isError, undefined, text(shown))
     assert.deepEqual(shown.structuredContent.startedBy, { via: 'mcp', client: CLIENT })
+    const held = await server.tool('run_wait', { run: started.structuredContent.run, timeout: 60 })
+    assert.equal(held.structuredContent.ended, 'needsPerson', text(held))
+    assert.ok(held.structuredContent.reason, 'the Flow says what it needs the person for')
+    assert.equal(held.structuredContent.next, 'The Flow needs the person: reason says what for. Tell them, and call run_wait again once it is done.')
     run = await h.host.call('flow/execution', { run: started.structuredContent.run }) as FlowExecution
     assert.deepEqual(run.startedBy, { via: 'mcp', client: CLIENT })
     assert.equal(run.attended, true, 'a start from MCP is always attended')
@@ -285,12 +289,18 @@ test('a desk that goes away is said plainly, and the next call finds the new one
   assert.equal(up.isError, undefined, text(up))
   // The harness clears a stopped desk's folder; a real desk keeps what the person answered.
   const answered = await readFile(join(r.home, 'assistants.json'), 'utf8')
-  // Quit while a call is being answered: what became of the call is not known, so the next step is to look.
-  const reached = new Promise<void>(resolve => t.mock.method(first.h.host, 'clientBriefStart', () => { resolve(); return new Promise(() => {}) }))
-  const cut = server.tool('run_start', { task: 'Look', cwd: r.repo.dir })
-  await reached
-  await first.down()
-  assert.match(text(await cut), /^exit 1: disconnected: .*\n\nHarnessDesk closed or restarted during this call\. Call connect, then read runs before you start anything again\.$/s)
+  // Taken away or quit while a call is being answered: what became of the call is not known, so the next step is to look.
+  const cutBy = async (end: () => Promise<unknown>) => {
+    const reached = new Promise<void>(resolve => t.mock.method(first.h.host, 'clientBriefStart', () => { resolve(); return new Promise(() => {}) }))
+    const cut = server.tool('run_start', { task: 'Look', cwd: r.repo.dir })
+    await reached
+    await end()
+    assert.match(text(await cut), /^exit 1: disconnected: .*\n\nThe connection ended during this call: HarnessDesk closed, or the person changed what you may do\. Call connect\. Before you start anything again, call runs with all set to true: it may have started, or ended\.$/s)
+  }
+  const { id } = (await first.h.host.call('assistants/state', {})).assistants[0]!
+  await cutBy(() => first.h.host.call('assistants/remove', { id }))
+  await allow(first.h.host, server, { start: true })
+  await cutBy(() => first.down())
   const gone = await server.tool('status')
   assert.equal(gone.isError, true)
   assert.match(text(gone), /^exit 3: noDesk: /)
@@ -429,7 +439,7 @@ test('wire tracing preserves the MCP tool error', async t => {
   await allow(h.host, peer)
   const result = await peer.tool('run_show', { run: 'missing-run' })
   assert.equal(result.isError, true)
-  assert.match(result.content[0].text, /exit 4: runMissing: There is no flow run missing-run/)
+  assert.match(result.content[0].text, /exit 4: runMissing: There is no flow run missing-run\. runs with all set to true lists every one\./)
   assert.match(peer.stderr(), /"direction":"receive"/)
   assert.doesNotMatch(result.content[0].text, /"direction":/)
 })

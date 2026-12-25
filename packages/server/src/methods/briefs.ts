@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
 import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
-import { agentCalled, refusedSignIn, signInFirst, standsWide } from '../client-agents.js'
+import { agentCalled, signInFirst, standsWide } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
@@ -36,7 +36,7 @@ function controls(info: RuntimeInfo, mode: BriefMode) {
 function lookup(ctx: HostContext, run: string, continuing = false) {
   const found = ctx.briefs.brief(run)
   if (!found || !ctx.briefs.isOwn(found.runtime, found.sessionId, !continuing)) {
-    throw Object.assign(new Error('There is no such task on this desk. runs lists the ones there are.'), { wireCode: 'runMissing' })
+    throw Object.assign(new Error('There is no such task on this desk.'), { wireCode: 'runMissing' })
   }
   const test = ctx.sessionWorktrees.test(found.runtime, found.sessionId)
   return { ...found, ...(test ? { commit: test.hash } : {}) }
@@ -60,7 +60,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     ? 'This task has full access, so the person continues it in HarnessDesk.' : 'An assistant cannot start work with full access. The person can, in HarnessDesk.')
   const preferences = ctx.state.state.preferences
   const selected = previous?.runtime ?? params.seat?.runtime ?? preferences['activeRuntime']
-  const agent = typeof selected === 'string' ? agentCalled(ctx, selected) : ctx.runtimes.all()[0]
+  const agent = typeof selected === 'string' ? agentCalled(ctx, selected, assistant !== undefined) : ctx.runtimes.all()[0]
   if (!agent) refused('This desk has no agent yet. The person adds one in HarnessDesk, in Settings.')
   chosen?.(agent)
   await ctx.runtimes.ensureStarted(agent)
@@ -246,8 +246,7 @@ const started = async (ctx: HostContext, params: HostParams<'brief/start'>, assi
   try { return await start(ctx, params, assistant, one => { agent = one }) }
   catch (error) {
     if (assistant && THE_PERSONS.has(wireCodeOf(error))) throw error
-    // What the desk refused itself says what to do. The agent's own refusal for want of a sign-in does not.
-    if (agent && wireCodeOf(error) !== 'refused' && await refusedSignIn(agent)) return refused(signInFirst(ctx, agent, 'call again', assistant !== undefined))
+    if (agent && isSignInRefusal(error)) return refused(signInFirst(ctx, agent, 'call again', assistant !== undefined))
     return refused(error instanceof Error ? error.message : String(error))
   }
 }

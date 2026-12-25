@@ -909,6 +909,22 @@ test('a refusal that is not about versions is left as the desk said it', async t
   assert.match((await asAssistant(['agents'])).err, /^badRequest: ValidationError: message\.params\.runtime/)
 })
 
+test('an older desk that refuses the handshake keeps that code, and is named the same way', async t => {
+  const own = await checkoutVersion()
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/hello': new WireCallError('incompatible', 'The client and desk speak different protocol versions.') })
+  const { code, err } = await asAssistant(['agents'])
+  assert.equal(code, 6)
+  assert.equal(err, `incompatible: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.\n`)
+})
+
+test('a run nobody has is answered with where every run is, for the assistant and for the person', async t => {
+  await libraryDesk(t, [], {}, {}, { 'flow/execution': new WireCallError('runMissing', 'There is no flow run gone.') })
+  assert.equal((await asAssistant(['run', 'show', 'gone'])).err, 'runMissing: There is no flow run gone. runs with all set to true lists every one.\n')
+  assert.equal((await runCli(t, ['run', 'show', 'gone'])).stderr, 'runMissing: There is no flow run gone. harnessdesk runs --all lists every one.\n')
+  // An assistant has no command line, so a wrong call never answers with one.
+  assert.doesNotMatch((await asAssistant(['run', 'show'])).err, /harnessdesk/)
+})
+
 test('a desk newer than this command, on another protocol, is named with the step that helps', async t => {
   const own = await checkoutVersion()
   await libraryDesk(t, [], {}, {}, { hostVersion: '99.0.0', 'client/hello': new WireCallError('incompatible', 'The client and desk speak different protocol versions.') })

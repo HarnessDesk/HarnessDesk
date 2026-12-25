@@ -179,6 +179,8 @@ export interface OpenDeskOptions {
   readonly signal?: AbortSignal
   /** How long the app has to be ready. */
   readonly withinMs: number
+  /** An assistant asks, so the step it is given is for the person it speaks to. */
+  readonly assistant?: boolean
   /** Injected by tests; `null` when there is no app to open. */
   readonly app?: string | null
   readonly launch?: (app: string, args: readonly string[]) => Promise<void>
@@ -199,22 +201,23 @@ export async function openDesk(options: OpenDeskOptions): Promise<{ readonly des
   const running = await missing()
   if (running) return { desk: running, opened: false }
   if (isSeat(env)) throw new WireCallError('noDesk', 'HarnessDesk is not running. One of its own agents does not open it.')
+  const ask = options.assistant ? 'Ask the person to open HarnessDesk, then call again.' : 'Open HarnessDesk, then run this again.'
   const app = options.app === undefined ? packagedApp() : options.app
-  if (app === null) throw new WireCallError('noDesk', 'HarnessDesk is not running, and this copy of its command line cannot open it. Ask the person to open HarnessDesk, then call again.')
+  if (app === null) throw new WireCallError('noDesk', `HarnessDesk is not running, and this copy of its command line cannot open it. ${ask}`)
   const home = options.home ?? env['HARNESSDESK_HOME']
   const until = Date.now() + options.withinMs
   try {
     await (options.launch ?? (async (path, args) => { await promisify(execFile)('/usr/bin/open', ['-a', path, ...args], { env: { ...launchEnvironment(env) } }) }))(
       app, home === undefined ? [] : ['--env', `HARNESSDESK_HOME=${resolve(home)}`])
   } catch (error) {
-    throw new WireCallError('noDesk', `HarnessDesk could not be opened. Ask the person to open it, then call again. (${error instanceof Error ? error.message : String(error)})`)
+    throw new WireCallError('noDesk', `HarnessDesk could not be opened. ${ask} (${error instanceof Error ? error.message : String(error)})`)
   }
   while (Date.now() < until && !options.signal?.aborted) {
     await new Promise(wake => setTimeout(wake, 250))
     const desk = await missing()
     if (desk) return { desk, opened: true }
   }
-  throw new WireCallError('noDesk', 'HarnessDesk is still opening. Call again in a moment.')
+  throw new WireCallError('noDesk', `HarnessDesk is still opening. ${options.assistant ? 'Call again' : 'Run this again'} in a moment.`)
 }
 
 /** One of the desk's own Seats, by the marks its environment carries. A local accident guard, not authentication: another process owned by the user can remove them. */

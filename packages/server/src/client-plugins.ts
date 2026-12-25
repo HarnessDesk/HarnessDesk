@@ -5,6 +5,7 @@ import { toolIsGated } from '@harnessdesk/cordis-host'
 
 import { screenBuiltInAnswer } from './assistant-screen.js'
 import { toolCeiling } from './ceilings/tools.js'
+import { called } from './client-agents.js'
 import type { HostContext } from './methods/context.js'
 
 /**
@@ -63,7 +64,7 @@ export const clientPlugins = (ctx: HostContext): readonly ClientPlugin[] => ctx.
   .map(plugin => ({ ...shared(plugin), tools: toolsOf(plugin).filter(tool => refuseAssistantTool(tool, plugin) === null).length }))
 
 const pluginOf = (ctx: HostContext, id: string): PluginInstance =>
-  ctx.extensions().plugins().find(one => one.identity.id === id) ?? refused(`No plugin called ${id} on this desk. plugins lists the ones there are.`, 'notFound')
+  ctx.extensions().plugins().find(one => one.identity.id === id) ?? refused(`No plugin called ${id} on this desk. ${called('plugins', ctx.assistant !== undefined)} lists the ones there are.`, 'notFound')
 
 const detailOf = (plugin: PluginInstance): ClientPluginDetail => ({
   ...shared(plugin),
@@ -79,10 +80,10 @@ export async function useClientPlugin(ctx: HostContext, params: {
   readonly plugin: string; readonly tool: string; readonly arguments: Readonly<Record<string, unknown>>; readonly project?: string
 }): Promise<ClientPluginAnswer> {
   const plugin = pluginOf(ctx, params.plugin)
-  if (!plugin.enabled) return refused(`${plugin.identity.name} is turned off. plugin_set turns it on.`)
+  if (!plugin.enabled) return refused(`${plugin.identity.name} is turned off. ${called('plugin set', ctx.assistant !== undefined)} turns it on.`)
   if (plugin.state.type !== 'active') return refused([`${plugin.identity.name} is not running.`, problemOf(plugin)].filter(Boolean).join(' '))
   const tool = toolsOf(plugin).find(one => one.name === params.tool)
-  if (!tool) return refused(`${plugin.identity.name} has no tool called ${params.tool}. plugin_tools lists the ones it has.`, 'notFound')
+  if (!tool) return refused(`${plugin.identity.name} has no tool called ${params.tool}. ${called('plugin tools', ctx.assistant !== undefined)} lists the ones it has.`, 'notFound')
   const why = refuseAssistantTool(tool, plugin)
   if (why !== null) return refused(why)
   const builtIn = plugin.identity.source.kind === 'builtin'

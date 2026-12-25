@@ -717,6 +717,14 @@ export function errorText(error: unknown): string {
   return [`${code}${first}`, ...rest.map(line => `${CONTINUATION}${line}`)].join('\n')
 }
 
+/** `errorText` for who asked: an assistant has no command line to be shown, and a run nobody has is looked up. */
+function refusalText(error: unknown, io: CommandIo): string {
+  const assistant = io.surface === 'mcp'
+  if (error instanceof UsageError && assistant) return error.message
+  if (!(error instanceof WireCallError) || error.code !== 'runMissing') return errorText(error)
+  return `${errorText(error)} ${assistant ? 'runs with all set to true lists every one.' : 'harnessdesk runs --all lists every one.'}`
+}
+
 export function errorExit(error: unknown): number {
   if (error instanceof UsageError) return 2
   if (!(error instanceof WireCallError)) return 1
@@ -822,7 +830,8 @@ async function apart(error: unknown, desk: string, io: CommandIo): Promise<unkno
     const step = packagedApp() === null
       ? assistant ? `Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.` : `Quit HarnessDesk and open ${own} or later, then run this again.`
       : assistant ? `Ask the person to quit HarnessDesk, then call connect: it opens ${own}.` : `Quit HarnessDesk, then run harnessdesk connect: it opens ${own}.`
-    return new WireCallError('deskTooOld', `${both} ${step}`)
+    // A desk that refused the handshake itself keeps its code; the other two refusals only mean that it is older.
+    return new WireCallError(error.code === 'incompatible' ? error.code : 'deskTooOld', `${both} ${step}`)
   }
   if (order === 1 && error.code === 'incompatible') {
     return new WireCallError('incompatible', `${both} ${assistant ? 'Ask the person to start a new session with you, which starts the newer command.' : 'Install the command again from HarnessDesk’s menu.'}`)
@@ -878,7 +887,7 @@ const OPENING_MS = 30_000
 
 async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
   const until = Date.now() + ASSISTANT_WAIT_MAX_MS
-  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
+  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, assistant: io.surface === 'mcp', ...(io.signal ? { signal: io.signal } : {}) })
   const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
   const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
   try {
@@ -1205,7 +1214,7 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
     if (error instanceof UsageError) error.command = command
-    io.err(errorText(error) + '\n')
+    io.err(refusalText(error, io) + '\n')
     return errorExit(error)
   }
 }
