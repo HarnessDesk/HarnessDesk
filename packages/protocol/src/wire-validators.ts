@@ -628,6 +628,7 @@ const goalValidators = {
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
+  'client/project/show': goalShape({ folder: atMost(4096, isFilled) }),
   'client/plugins': goalShape({}),
   'client/plugin': goalShape({ plugin: clientName }),
   'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),

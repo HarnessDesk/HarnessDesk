@@ -347,6 +347,31 @@ test('a desk that closes lets go of the calls still waiting', async t => {
   await waiting
 })
 
+test('a folder asked about while the app was opened on it is one question with the same folder asked for before, and says so once answered', async t => {
+  const { assistants } = rig(t)
+  const folder = { path: '/projects/example', identity: 'one' }
+  assistants.show({ page: 'addProject', folder })
+  const first = (await assistants.state()).page!
+  assistants.show({ page: 'addProject', folder, show: true })
+  assert.deepEqual((await assistants.state()).page, { ...first, show: true }, 'the same question, which now also goes there')
+  assistants.show({ page: 'addProject', folder })
+  assert.deepEqual((await assistants.state()).page, { ...first, show: true })
+  assert.equal(assistants.answered(folder), false)
+  await assistants.shown(first.id)
+  assert.equal(assistants.answered(folder), true)
+  assert.equal(assistants.answered({ ...folder, identity: 'another folder there now' }), false)
+})
+
+test('a folder question nobody answered is not an answer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { assistants } = rig(t)
+  const folder = { path: '/projects/example', identity: 'one' }
+  assistants.show({ page: 'addProject', folder, show: true })
+  t.mock.timers.tick(ASSISTANT_ASK_MS)
+  assert.equal((await assistants.state()).page, null)
+  assert.equal(assistants.answered(folder), false)
+})
+
 test('with no window the call is told at once where the person answers, and the next one finds the answer', async t => {
   const { assistants } = rig(t, false, true)
   // A wait far longer than this test: held open, it would never come back.
@@ -359,6 +384,7 @@ test('with no window the call is told at once where the person answers, and the 
   // It can still ask about a folder there. It has nowhere to sign in or to install.
   assert.throws(() => assistants.show({ page: 'signIn', runtime: 'tuned' as never }), code('assistantNoWindow'))
   assert.throws(() => assistants.show({ page: 'installPlugin', source: '/plugins/example' }), code('assistantNoWindow'))
+  assert.throws(() => assistants.show({ page: 'project', path: '/projects/example' }), code('assistantNoWindow'))
   assistants.show({ page: 'addProject', folder: { path: '/projects/example' } })
   assert.equal((await assistants.state()).page?.page, 'addProject')
 })

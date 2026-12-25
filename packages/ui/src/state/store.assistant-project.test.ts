@@ -1,0 +1,106 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { focusedPane } from './layout'
+import { AppStore } from './store'
+
+/** An assistant that opened HarnessDesk names the project it works in, and the window goes there. */
+
+const AGENT = runtimeId('sample-agent')
+const HERE: WorkspaceEntry = { path: '/work/here', name: 'here', lastOpenedAt: 2 }
+const THERE: WorkspaceEntry = { path: '/work/there', name: 'there', lastOpenedAt: 1 }
+const conversation = (id: string, cwd: string): Session => ({ id: sessionId(id), runtime: AGENT, cwd, title: id, status: { type: 'idle' }, turns: [], itemsLoaded: true, createdAt: 1, updatedAt: 1 })
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+let store: AppStore
+let recent: () => readonly WorkspaceEntry[] | Promise<readonly WorkspaceEntry[]>
+let refuse: string | null
+const opened = () => vi.mocked(store.transport.request).mock.calls.filter(([name]) => name === 'workspace/open').map(([, params]) => params)
+
+beforeEach(async () => {
+  store = new AppStore('ws://localhost:0/')
+  recent = () => [HERE, THERE]
+  refuse = null
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: { sessionId: string; path: string }) => {
+    if (method === 'session/read' || method === 'session/resume') return conversation(params.sessionId, HERE.path)
+    if (method === 'workspace/open') {
+      if (refuse) throw new Error(refuse)
+      return { ...[HERE, THERE].find(one => one.path === params.path) ?? { name: 'new', lastOpenedAt: 3 }, path: params.path }
+    }
+    if (method === 'workspace/recent') return recent()
+    if (method === 'worktree/list') return []
+    if (method === 'app/state/get') return { layouts: {} }
+    return null
+  }) as never)
+  await store.loadPreferences()
+  await store.loadWorkspaces()
+  expect(store.getSnapshot().workspace?.path).toBe(HERE.path)
+})
+
+it('goes to the project, off a conversation in another one and off any other page', async () => {
+  await store.openSession(sessionId('mine'), { runtime: AGENT })
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'mine'))
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  await store.showProject(THERE.path)
+  expect(store.getSnapshot().workspace?.path).toBe(THERE.path)
+  expect(focusedPane(store.getSnapshot().layout)?.view).toEqual({ kind: 'conversation', session: null })
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+})
+
+it('leaves the window as it is when it is in that project already, in its own checkout or in one of its worktrees', async () => {
+  await store.openSession(sessionId('mine'), { runtime: AGENT })
+  const before = opened().length
+  await store.showProject(HERE.path)
+  Object.assign(store.getSnapshot(), { workspace: { path: '/worktrees/there/fix', name: 'fix', lastOpenedAt: 3, repo: { root: THERE.path, worktree: true } } })
+  await store.showProject(THERE.path)
+  expect(opened()).toHaveLength(before)
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'mine'))
+})
+
+it('never adds back a project the person closed since the assistant named it', async () => {
+  recent = () => [HERE]
+  await store.showProject(THERE.path)
+  expect(opened()).toEqual([])
+  expect(store.getSnapshot().workspace?.path).toBe(HERE.path)
+  // Nor one the person has to open again themselves.
+  recent = () => [HERE, { ...THERE, requiresOpen: true }]
+  await store.showProject(THERE.path)
+  expect(opened()).toEqual([])
+})
+
+it('waits for a window that is still starting, and is not taken back by what that window last had open', async () => {
+  const fresh = new AppStore('ws://localhost:0/')
+  const list = deferred<readonly WorkspaceEntry[]>()
+  let reads = 0
+  vi.spyOn(fresh.transport, 'connect').mockImplementation(() => {})
+  vi.spyOn(fresh.transport, 'status', 'get').mockReturnValue('open')
+  vi.spyOn(fresh.transport, 'request').mockImplementation((async (method: HostMethodName, params: { path: string }) => {
+    if (method === 'host/hello') return { runtimes: [], capabilities: {}, home: '/home/dev', stateDir: '/home/dev/.desk' }
+    if (method === 'workspace/recent') return ++reads === 1 ? list.promise : [HERE, THERE]
+    if (method === 'workspace/open') return { ...THERE, path: params.path }
+    if (method === 'app/state/get') return { layouts: {} }
+    if (method === 'worktree/list') return []
+    return null
+  }) as never)
+  const starting = fresh.connect().catch(() => {})
+  await vi.waitFor(() => expect(reads).toBe(1))
+  const showing = fresh.showProject(THERE.path)
+  await Promise.resolve()
+  expect(vi.mocked(fresh.transport.request).mock.calls.some(([method]) => method === 'workspace/open')).toBe(false)
+  list.resolve([HERE, THERE])
+  await showing
+  await starting
+  expect(fresh.getSnapshot().workspace?.path).toBe(THERE.path)
+})
+
+it('a folder the person has just added is opened as the one they were shown, and the window goes to it', async () => {
+  const folder = { path: '/work/new', identity: 'the one shown' }
+  expect(await store.openCheckout(folder.path, folder)).toBe(true)
+  expect(opened()).toEqual([{ path: folder.path, expectedFolder: folder }])
+  expect(store.getSnapshot().workspace?.path).toBe(folder.path)
+  refuse = 'This folder changed after it was shown.'
+  expect(await store.openCheckout('/work/other', { path: '/work/other', identity: 'gone' })).toBe(false)
+  expect(store.getSnapshot().workspace?.path).toBe(folder.path)
+})

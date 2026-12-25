@@ -1,5 +1,6 @@
 import { clientAgent, clientAgents, clientProjects, setClientAgent } from '../client-agents.js'
 import { clientPlugin, clientPlugins, setClientPlugin, useClientPlugin } from '../client-plugins.js'
+import { showClientProject } from '../client-show.js'
 import type { MethodsUnder } from './context.js'
 
 const refuse = async (): Promise<never> => {
@@ -17,6 +18,7 @@ export const clientMethods = {
     return { opened: true }
   },
   'client/projects': clientProjects,
+  'client/project/show': showClientProject,
   'client/plugins': clientPlugins,
   'client/plugin': clientPlugin,
   'client/plugin/use': useClientPlugin,

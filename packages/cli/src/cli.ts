@@ -12,6 +12,7 @@ interface Arguments {
   json?: boolean
   traceWire?: boolean
   project?: string
+  folder?: string
   kind?: 'skill' | 'mcp'
   issues?: boolean
   text?: boolean
@@ -79,15 +80,16 @@ interface Command {
 /** The executable dispatch table is also the client-surface coverage contract. */
 export const COMMANDS = [
   {
-    name: 'connect', tier: 'read', methods: ['client/hello'], flags: ['start', 'settings'], execute: connectDesk,
-    usage: 'connect [--start] [--settings]',
+    name: 'connect', tier: 'read', methods: ['client/hello', 'client/project/show'], flags: ['folder', 'start', 'settings'], execute: connectDesk,
+    usage: 'connect [--folder DIR] [--start] [--settings]',
     description: 'Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.',
     arguments: [],
     options: [
+      { flag: '--folder', value: 'DIR', description: 'Also bring HarnessDesk to the open project this folder is in. From an assistant, HarnessDesk asks you whether to add a folder that is in none, once.' },
       { flag: '--start', description: 'From an assistant: also ask to start work.' },
       { flag: '--settings', description: 'From an assistant: also ask to change settings.' },
     ],
-    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).',
+    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`). With `--folder` also `project`, the open project the folder is in (`path` and `name`) or null, and `note` when there is something to say about it.',
     exits: { 0: 'The desk is running.', 3: 'HarnessDesk is not running and could not be opened, or is still opening.' },
   },
   {
@@ -583,7 +585,7 @@ export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const repeated = new Set(['input', 'seat', 'set'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--folder': 'folder', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
 
 /** `--set model=x --set effort=high` as the settings it names. */
 function settingsOf(pairs: readonly string[]): Record<string, string> {
@@ -847,7 +849,16 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
 /** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
 const OPENING_MS = 30_000
 
+/** Brings the desk to the folder's project. A desk from before this is connected to all the same, and is not sent what it does not know. */
+async function showFolder(client: Client, folder: string, io: CommandIo): Promise<HostResult<'client/project/show'>> {
+  const { methods, hostVersion } = client.hello
+  if (!methods.includes('client/project/show')) return { project: null, note: `HarnessDesk ${hostVersion} is open, and cannot go to a folder by itself.` }
+  return await client.call('client/project/show', { folder: io.surface === 'mcp' ? folder : await canonicalProject(folder) })
+}
+
 async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
+  // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
+  if (args.folder !== undefined && io.surface === 'mcp' && !args.folder.startsWith('/')) usage('A folder is given as a full path')
   const until = Date.now() + ASSISTANT_WAIT_MAX_MS
   const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
   const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
@@ -855,8 +866,11 @@ async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
   try {
     const { desk, hostVersion, tiers, runtimes, assistant } = client.hello
     const agents = runtimes.map(runtime => ({ id: runtime.id, name: runtime.name, state: runtime.health.state }))
-    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, agents }, () => {
+    const shown = args.folder === undefined ? null : await showFolder(client, args.folder, io)
+    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, ...shown, agents }, () => {
       line(io, [opened ? 'Opened' : 'Running', desk.home, hostVersion])
+      if (shown?.project) line(io, ['Project', shown.project.name, shown.project.path])
+      if (shown?.note) line(io, [shown.note])
       for (const agent of agents) line(io, [agent.name, agent.id, agent.state])
     })
     return 0

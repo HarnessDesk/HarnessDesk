@@ -123,13 +123,15 @@ export const AssistantProject = () => {
   return <ProjectPage key={page.id} page={page} />
 }
 
-const ProjectPage = ({ page: { id, folder } }: { readonly page: FolderPage }) => {
+const ProjectPage = ({ page: { id, folder, show } }: { readonly page: FolderPage }) => {
   const store = useStore()
   const { busy, error, run } = useAction()
   // The desk keeps the question until it is answered, in this window or another.
   const answered = () => store.assistants.pageOpened(id)
+  // An assistant that opened HarnessDesk on the folder brings the window to it. One that asked in passing leaves the page alone.
+  const add = () => show ? store.openCheckout(folder.path, folder) : store.reopenWorkspaceInPlace(folder.path, folder)
   return <ConfirmDialog title="Add this folder as a project?" confirmLabel="Add project" cancelLabel="Don’t add" busy={busy}
-    onConfirm={() => void run(async () => { if (await store.reopenWorkspaceInPlace(folder.path, folder)) await answered() })} onCancel={() => void run(answered)}>
+    onConfirm={() => void run(async () => { if (await add()) await answered() })} onCancel={() => void run(answered)}>
     <FormStack>
       <Text as="p" role="prose"><CodeText as="code" size="inherit">{sanitizeText(folder.path)}</CodeText></Text>
       <Text as="p" role="prose">An assistant asked for this folder. Once you add it, the assistants you allow can read it, and work in it if they may start work.</Text>

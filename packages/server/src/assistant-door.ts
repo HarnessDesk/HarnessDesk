@@ -57,7 +57,10 @@ const notOpen = (): Error => refusal('folderNotOpen',
 const notWork = (): Error => refusal('refused',
   'That conversation is the person’s own. An assistant reads only the conversations of tasks and Teams.')
 
-const realFolder = async (path: string): Promise<string | null> => isAbsolute(path) ? await realpath(path).catch(() => null) : null
+export const realFolder = async (path: string): Promise<string | null> => isAbsolute(path) ? await realpath(path).catch(() => null) : null
+
+/** The home folder, by whichever path the computer reaches it, and the whole disk. The folder is a real path. */
+export const cannotBeProject = async (folder: string): Promise<boolean> => folder === parse(folder).root || folder === await realpath(homedir())
 
 /** The nearest open project that holds this folder. Both are real paths, so a link that leads out of a project is out of it. */
 export const projectHolding = (folder: string, projects: readonly string[]): string | null =>
@@ -103,6 +106,8 @@ const REACH: Reach = {
   'client/plugin/use': async (ground, params) =>
     params.project === undefined ? params : { ...params, project: (await held(ground, params.project)).project },
   'plugin/api': 'desk', 'plugin/describe': 'desk',
+  // It names a folder and opens none: what it answers for one in no open project is its own to say (`client-show.ts`).
+  'client/project/show': 'desk',
 
   'brief/start': async (ground, params) => {
     if (params.continue !== undefined) await heldTask(ground, params.continue)
@@ -144,7 +149,7 @@ const REACH: Reach = {
     if (!folder) throw refusal('folderNotOpen', 'There is no such folder on this computer. Give its full path.')
     const project = projectHolding(folder, ground.projects())
     if (project) return { path: project }
-    if (folder === parse(folder).root || folder === await realpath(homedir())) {
+    if (await cannotBeProject(folder)) {
       throw refusal('folderNotOpen', 'The home folder and the whole disk cannot be a project. Choose a folder inside.')
     }
     // The folder that stands there now is the one the person is asked about, and the only one their answer adds.

@@ -129,7 +129,7 @@ test('Lead is offered none of the methods kept for the command line and assistan
   // Written out, so a method that leaves the rule, or joins it, is a decision made here too.
   const kept = [
     'brief/start', 'brief/read', 'brief/list', 'brief/stop', 'brief/changes',
-    'client/agents', 'client/agent', 'client/agent/set', 'client/agent/signIn', 'client/projects',
+    'client/agents', 'client/agent', 'client/agent/set', 'client/agent/signIn', 'client/projects', 'client/project/show',
     'client/plugins', 'client/plugin', 'client/plugin/set', 'client/plugin/install', 'client/plugin/use',
   ]
   assert.deepEqual(Object.keys(NOT_FOR_LEAD_METHODS).sort(), [...kept].sort())

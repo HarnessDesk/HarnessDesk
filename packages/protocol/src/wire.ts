@@ -1387,6 +1387,11 @@ export interface HostMethods {
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
   'client/projects': { params: Record<string, never>; result: readonly ClientProject[] }
+  /**
+   * Shows the open project a folder is in. For a folder in none, `project` is `null` and the person is asked whether to
+   * add it, once; `note` says what follows, and never what else is known of the folder.
+   */
+  'client/project/show': { params: { readonly folder: string }; result: { readonly project: Pick<ClientProject, 'path' | 'name'> | null; readonly note?: string } }
   'client/plugins': { params: Record<string, never>; result: readonly ClientPlugin[] }
   /** One plugin, with its tools and which of them an assistant may use itself. */
   'client/plugin': { params: { readonly plugin: string }; result: ClientPluginDetail }

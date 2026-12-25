@@ -2732,6 +2732,9 @@ export class AppStore {
     } catch { /* Unsupported or disconnected: keep the estimate unverified. */ }
   }
 
+  /** The window's own last project is back, or there was none. */
+  #started: Promise<unknown> = Promise.resolve()
+
   async connect(): Promise<void> {
     // The host can replay full sessions before the saved workspace is known.
     // Wait until its panes own their transcripts before requesting eviction
@@ -2742,6 +2745,7 @@ export class AppStore {
       this.#pendingStartupLayouts--
       this.#scheduleTranscriptPressure()
     })
+    this.#started = workspace.catch(() => {})
     await Promise.all([
       workspace,
       preferences.then(({ history }) => Promise.all([
@@ -3494,9 +3498,10 @@ export class AppStore {
    * workspace alone changed only the sidebar's selection while a conversation
    * was in front: the conversation keeps its own folder, so nothing on screen
    * moved. With no conversation in front, or when the folder's own saved panes
-   * came back, there is nothing to add.
+   * came back, there is nothing to add. With `expectedFolder`, only the folder
+   * a person was shown is opened, and not another put in its place since.
    */
-  async openCheckout(path: string): Promise<boolean> {
+  async openCheckout(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
     // What the MAIN pane shows, not `activeSessionKey`, which also answers for a
     // conversation docked beside a draft that is already the new-session page.
     // A conversation or a room is set aside; a new-session page is left alone.
@@ -3509,13 +3514,28 @@ export class AppStore {
     }
     const before = this.#snapshot.layout
     const wasShown = shown()
-    const opened = await this.openWorkspace(path)
+    const opened = await this.openWorkspace(path, expectedFolder ? { expectedFolder } : {})
     if (!opened || this.#snapshot.workspace?.path !== path) return opened
     // Only the view the switch left untouched is set aside: when the
     // destination brought back its own saved panes, those are the new view,
     // even if they hold the same conversation.
     if (wasShown && this.#snapshot.layout === before && shown()) this.newDraft()
     return opened
+  }
+
+  /**
+   * Goes to a project an assistant opened HarnessDesk on. A window that has only just started first has its own last
+   * project back, so that does not land on top of this one. Nothing moves when the window is in the project already, and
+   * one the person has closed since is not opened again: opening it is what adds it. Nor is one whose folder only they
+   * can open again.
+   */
+  async showProject(path: string): Promise<void> {
+    await this.#started
+    const listed = await this.transport.request('workspace/recent', {}).catch(() => [])
+    const project = listed.find(one => one.path === path && !one.requiresOpen)
+    const here = this.#snapshot.workspace
+    if (!project || here?.path === path || here?.repo?.root === path) return
+    await this.openCheckout(path, workspaceFolderAt(project))
   }
 
   /**
@@ -11857,9 +11877,9 @@ export class AppStore {
    * Switches workspace. The panes belong to a workspace, so the previous
    * layout is put away and this one's comes back.
    */
-  async openWorkspace(path: string, { preserveDraft = false, keepPage }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination } = {}): Promise<boolean> {
+  async openWorkspace(path: string, { preserveDraft = false, keepPage, expectedFolder }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination; readonly expectedFolder?: WorkspaceFolderBinding } = {}): Promise<boolean> {
     if (keepPage && this.#snapshot.workbench.navigation.current !== keepPage) return false
-    return await this.#selectWorkspace(path, preserveDraft, undefined, undefined, keepPage) !== null
+    return await this.#selectWorkspace(path, preserveDraft, expectedFolder, undefined, keepPage) !== null
   }
 
   /**
