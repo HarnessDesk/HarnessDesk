@@ -298,8 +298,8 @@ export type FlowExecutionEnd =
 /** Where a Run came from when it did not start in the window (`FlowExecution.startedBy`). */
 export type FlowStartedBy =
   | { readonly via: 'cli' | 'mcp'; readonly client: string }
-  /** A paired device, by its id here: a phone, or an assistant connected through the account. */
-  | { readonly via: 'phone' | 'assistant'; readonly client: string; readonly name?: string; readonly request?: string }
+  /** A paired device, by its id here: a phone, a browser, or an assistant connected through the account. */
+  | { readonly via: 'phone' | 'browser' | 'assistant'; readonly client: string; readonly name?: string; readonly request?: string }
 
 /**
  * A flow run as execution state attached to one Goal. Its membership is the

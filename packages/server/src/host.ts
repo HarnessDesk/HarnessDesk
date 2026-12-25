@@ -282,7 +282,7 @@ import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } fr
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
 import { AssistantStarts } from './assistant-starts.js'
-import { PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
+import { browserStarts, PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -383,7 +383,7 @@ import { SessionNames } from './names.js'
 import { SessionPicks, withApprovalsPick } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { toolCallCeilingSec, waitFor } from './flow.js'
-import { Flows, runCheck } from './flows.js'
+import { Flows, runCheck, type DeviceDoor } from './flows.js'
 import { CONSULT_CLEANUP_MS, CONSULT_CLOSED_REFUSAL, ConsultPlane, type OpenedConsult } from './consult.js'
 import { dispatchAfter, Serial } from './goals/assignments.js'
 import { goalMembers, memberProjection } from './goals/members.js'
@@ -8588,7 +8588,7 @@ export class Host {
         allow: (id, tiers) => this.#requirePhoneLink().allow(id, tiers),
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
-        setTiers: (device, tiers) => this.#requirePhoneLink().setTiers(device, tiers),
+        setTiers: (device, tiers, agree) => this.#requirePhoneLink().setTiers(device, tiers, agree),
         alerts: (device, report) => this.#requirePhoneLink().alerts(device, report),
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
@@ -18154,6 +18154,7 @@ export class Host {
         return known ? this.#infoOf(known).presentation.name : null
       },
       agentName: runtime => this.#agentOf(runtime),
+      agentChoice: runtime => this.#agentChoice(runtime),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
@@ -18575,11 +18576,11 @@ export class Host {
   /**
    * Asked until the moment a paired device's Flow becomes a Team, one check for every kind that may start one. The
    * device is still of the kind this door is for, still paired under the pairing it asked with, and still may run
-   * things. For a phone the person's one switch is still on; an assistant's own permission is on its row, and the
+   * things. For a phone the person's one switch is still on; a browser's or an assistant's own permission is on its row, and the
    * project it named is still open, as for one on this computer (`clientStart`). Preparing a start can take a while,
    * and the person may change any of these meanwhile.
    */
-  #heldStart(via: 'phone' | 'assistant', device: string, pairing: number | null, root: string): () => void {
+  #heldStart(via: DeviceDoor, device: string, pairing: number | null, root: string): () => void {
     const still = () => {
       const row = this.#phoneLink?.state().devices.find(one => one.id === device)
       if ((row?.kind ?? 'phone') !== via || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
@@ -18587,7 +18588,7 @@ export class Host {
       }
       if (via === 'phone' && !this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
     }
-    if (via === 'phone') return still
+    if (via !== 'assistant') return still
     return () => {
       // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
       const open = this.#state.state.workspaces.find(one => samePath(one.path, root))
@@ -18599,7 +18600,7 @@ export class Host {
    * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
    * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
    */
-  #flowDoorFor(via: 'phone' | 'assistant', starts: FlowDoorStarts): PhoneFlowDoor {
+  #flowDoorFor(via: DeviceDoor, starts: FlowDoorStarts): PhoneFlowDoor {
     return new PhoneFlowDoor({
       via, starts,
       now: () => Date.now(),
@@ -18612,6 +18613,7 @@ export class Host {
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),
       pairing: device => this.#pairingOf(device),
+      agentName: runtime => this.#agentOf(runtime),
       brand: runtime => {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
@@ -18638,6 +18640,13 @@ export class Host {
     if (known && !slot && this.options.accounts?.isAccountRow?.(known.info)) return 'Agent'
     const agent = known && this.#runtimes.get(slot?.agent ?? known.info.id)
     return agent ? agent.info.presentation.name : 'Agent'
+  }
+
+  /** `#agentOf`, with a number from the second of the agent's accounts on: "Codex", "Codex 2". */
+  #agentChoice(runtime: string): string {
+    const name = this.#agentOf(runtime)
+    const nth = [...this.#runtimes.values()].map(one => String(one.info.id)).filter(id => this.#agentOf(id) === name).indexOf(String(runtime))
+    return nth > 0 ? `${name} ${nth + 1}` : name
   }
 
   /**
@@ -18705,7 +18714,13 @@ export class Host {
     }
     const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     if (this.#phoneWork) return this.#phoneWork
-    const assistantDoor = this.#flowDoorFor('assistant', this.#assistantStarts)
+    const doors = {
+      phone: this.#flowDoorFor('phone', this.#phoneStarts),
+      browser: this.#flowDoorFor('browser', browserStarts(this.#phoneStarts, device => this.#deviceMayRun(device))),
+      assistant: this.#flowDoorFor('assistant', this.#assistantStarts),
+    }
+    // A device that is not on the list is a phone's, whose door refuses what is not paired.
+    const kindOf = (device: string) => this.#phoneLink?.state().devices.find(one => one.id === device)?.kind ?? 'phone'
     const projectRoots = () => {
       const roots = deskPhoneProjectRoots(this.#state)
       const opened = new Set(roots.map(root => worktreePathKey(root)))
@@ -18725,8 +18740,9 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
-      flowDoor: this.#flowDoorFor('phone', this.#phoneStarts),
-      flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
+      flowDoor: doors.phone,
+      flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
+      deviceKind: kindOf,
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
@@ -18787,6 +18803,8 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? this.#infoOf(known).presentation.name : null
       },
+      agentName: runtime => this.#agentOf(runtime),
+      agentChoice: runtime => this.#agentChoice(runtime),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)

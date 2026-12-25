@@ -28,6 +28,7 @@ rules:
 /** The two that start work away from the desk. Both are promised that it never happens in the project's own folder. */
 const AWAY = [
   { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' },
+  { via: 'browser', client: 'device-3', name: 'Chrome on macOS', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a02' },
   { via: 'assistant', client: 'device-2', name: 'Example Assistant', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a03' },
 ] as const
 

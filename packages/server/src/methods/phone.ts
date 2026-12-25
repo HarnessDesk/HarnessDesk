@@ -28,7 +28,7 @@ export const phoneMethods = {
       ...(typeof params.registered === 'boolean' ? { registered: params.registered } : {}), ...(params.account ? { account: params.account } : {}) })
   },
   // The window only: Use apps on a phone's row grants or takes back the `screen` tier.
-  'phone/device/update': (ctx, params) => ctx.phone.setTiers(params.device, params.tiers),
+  'phone/device/update': (ctx, params) => ctx.phone.setTiers(params.device, params.tiers, params.agree),
   'phone/sessions/list': (ctx, params) => ctx.phoneWorkspace.sessionsList(params),
   'phone/teams/list': (ctx, params) => ctx.phoneWorkspace.teamsList(params),
   'phone/dashboard/read': (ctx, params) => ctx.phoneWorkspace.dashboardRead(params),

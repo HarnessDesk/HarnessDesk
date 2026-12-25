@@ -13,6 +13,7 @@ import { assistantName, type AssistantsState, type HarnessDeskAccountStatus, typ
 import { ASSISTANT_SURFACE } from '../src/assistant-device.js'
 import { Assistants } from '../src/assistants.js'
 import { BROWSER_SURFACE, browserResult, browserTeamRun, browserWorkSnapshot } from '../src/browser-device.js'
+import { BROWSER_DESK_SURFACE, browserDeskResult, browserLead, browserMayDecide, browserRefusal, browserSurface, browserWords, DECIDE_AT_DESK } from '../src/browser-desk.js'
 import { Host, StateStore } from '../src/index.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds } from '../src/linked-devices.js'
 import { Logger } from '../src/log.js'
@@ -130,6 +131,8 @@ let failsGoals: Error | null = null
 let snapshot = snapshotOf()
 let broadcast: (notification: WireNotification) => void = () => {}
 const calls: string[] = []
+/** What the host answers a method with, while a test says so. */
+let answers: Record<string, unknown> = {}
 /** The same calls, with what each was run with. */
 const sent: { readonly method: string; readonly params: unknown }[] = []
 /** How long the computer has been away in all, on the clock the link spaces its account reads by. */
@@ -144,6 +147,7 @@ beforeEach(async () => {
   snapshot = snapshotOf()
   calls.length = 0
   sent.length = 0
+  answers = {}
   reads.length = 0
   away = 0
   wrapped = []
@@ -225,6 +229,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
       if (method === 'goal/list') { if (failsGoals) throw failsGoals; return [{ goal: { id: 'goal-1', state: wrapped.includes('goal-1') ? 'wrapped' : 'open', root: '/work/acme-app' } }] }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
+      if (Object.hasOwn(answers, method)) return answers[method]
       return { echoed: method }
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
@@ -292,6 +297,11 @@ const backAfterAWhile = async (desk: PhoneLinkControl) => {
   const desks = relay.desks.length
   relay.desk!.close(CloseCode.UNAVAILABLE, 'unavailable')
   await until(() => relay.desks.length > desks && desk.state().relay === 'connected', 'the relay to come back')
+}
+/** The next devices let in are written as let in under the words before these: what a desk updated since then holds. */
+const olderWords = (t: TestContext) => {
+  const { add } = DeviceRegistry.prototype
+  t.mock.method(DeviceRegistry.prototype, 'add', async function (this: DeviceRegistry, device: Device) { await add.call(this, device.kind === 'browser' ? { ...device, agreed: 1 } : device) })
 }
 const settled = () => new Promise(resolve => setTimeout(resolve, 120))
 const pairPhone = async (desk: PhoneLinkControl, name = 'Jane’s phone', way: 'nearby' | 'account' = 'nearby') => {
@@ -372,12 +382,13 @@ test('turning Reachable off, or signing out, ends a code for a device that has n
   phone.close()
 })
 
-test('a browser is allowed as a browser, reads only, and is held to four calls and one topic', async () => {
+test('a browser let in under older words is held to four calls and one topic, whatever is turned on for it', async t => {
   const desk = await online()
+  olderWords(t)
   const { sim, asked, ok } = await pairBrowser(desk)
   assert.equal(asked.kind, 'browser', 'the dialog asks about a browser, from the desk’s own record')
   assert.deepEqual([ok.kind, ok.tiers], ['browser', ['read']])
-  assert.deepEqual(desk.state().devices.map(device => [device.name, device.kind, device.tiers]), [['Jane’s browser', 'browser', ['read']]])
+  assert.deepEqual(desk.state().devices.map(device => [device.name, device.kind, device.tiers, device.olderWords]), [['Jane’s browser', 'browser', ['read'], true]])
   // Everything a phone may ask for that is not in a browser's table: refused as off its surface, and never dispatched.
   const refusedForABrowser = [
     ['lead/thread/read', {}], ['workspace/thread/read', { id: 'agent-a:s1' }], ['workspace/session/changes', { id: 'agent-a:s1' }],
@@ -431,8 +442,9 @@ test('a browser’s run page is cut by name, whatever it is handed', () => {
   assert.equal(browserResult('workspace/team/changes', change), change)
 })
 
-test('a browser is sent the desk’s name and each row’s named fields, by the call and by the event, and nothing else of the snapshot', async () => {
+test('a browser let in under older words is sent the desk’s name and each row’s named fields, by the call and by the event, and nothing else of the snapshot', async t => {
   const desk = await online()
+  olderWords(t)
   const phone = await pairPhone(desk)
   const { sim } = await pairBrowser(desk)
   // By the call.
@@ -481,6 +493,170 @@ test('a browser is sent the desk’s name and each row’s named fields, by the 
     { deskName: 'Studio', items: [{ id: 'x', kind: 'team', title: 'T', phase: 'running', line: 'L', updatedAt: 1, team: { run: { id: 'r', state: 'ready', needs: 0 } } }] })
   assert.deepEqual(browserWorkSnapshot('not a snapshot'), { deskName: '', items: [] })
   assert.deepEqual(browserWorkSnapshot({ deskName: 'Studio', items: [{ id: 'x', kind: 'plugin', phase: 'running', updatedAt: 1 }, null, 'row'] }).items, [], 'a row it cannot read by name is no row')
+})
+
+/** A conversation, an answer with a name the person typed for the account and things a later change might add. */
+const THREAD = {
+  id: 'agent-a:s1', title: 'Why the count drifts', project: 'acme-app', status: 'asksYou', usedTokens: 900, context: { used: 10, size: 100, laterField: 'later-value' }, laterField: 'later-value',
+  agent: { name: 'later-value', agent: 'Agent A', model: 'Model One', brand: 'agentmark' },
+  turns: [
+    { type: 'you', id: 't1', text: 'Why does it drift?', attachments: [] }, { type: 'agent', id: 't2', markdown: 'It is lowered **twice**.' },
+    { type: 'work', id: 't3', seconds: 3, summary: 'Ran 1 command', steps: [{ id: 's', kind: 'run', title: 'Run the tests', files: [], failed: false, command: 'pnpm test', output: ['ok'], todos: [], laterField: 'later-value' }] },
+    { type: 'approval', id: 'a1', title: 'Run a command', command: 'rm -rf dist', why: 'Clean', highRisk: true, state: 'pending', who: 'later-value', sessionGrant: 'later-value' },
+    { type: 'laterTurn', id: 'x', text: 'later-value' }, { type: 'approval', id: 'a2', title: 'later-value', why: '', highRisk: false, state: 'pending' },
+  ],
+}
+const contract = { digest: 'd'.repeat(64), goal: 'Fix the banner', project: { id: 'p', path: '/home/dev/acme-app' }, steps: [{ title: 'Fix it', assignments: [{ role: 'fixer', ceiling: 'edit', agent: 'later-value' }] }], assertions: [{ id: 'c1', kind: 'check', description: 'The tests pass' }], caps: { usdMicros: 5, rounds: 3 }, publicationRepository: null }
+const LEAD = {
+  revision: 7, wayOut: 'resume', canStop: true, stage: 'you-answer', settings: { name: 'lex', memory: 'later-value' }, spendUsdMicros: 77, activity: null,
+  thread: {
+    state: 'awaiting-plan', olderMessages: 2, contract, budget: { leadUsdMicros: 77 },
+    messages: [{ id: 'm1', role: 'user', text: 'Fix it', at: 1, device: { label: 'later-value' } }, { id: 'm2', role: 'assistant', text: 'Which one?', at: 2, ask: { question: 'Which?', options: [{ id: 'o1', label: 'This' }, { id: 'o2', label: 'That' }], recommended: 'o1' } }],
+    cards: [
+      { id: 'plan-1', type: 'plan', revision: 3, contractDigest: contract.digest, at: 3, contract },
+      { id: 'plan-2', type: 'plan', revision: 3, contractDigest: contract.digest, at: 3, contract: { ...contract, repeat: { every: 'day', at: '09:00' } } },
+      { id: 'plan-3', type: 'plan', revision: 3, contractDigest: contract.digest, at: 3, contract: { ...contract, steps: [{ title: 'Fix it', assignments: [{ role: 'fixer', ceiling: 'later-value' }] }] } },
+      { id: 'res-1', type: 'result', revision: 4, contractDigest: contract.digest, at: 4, outcome: 'reviewed', summary: 'Done.', budget: { leadUsdMicros: 77 } },
+      { id: 'res-2', type: 'result', revision: 4, contractDigest: contract.digest, at: 4, outcome: 'reviewed', summary: 'Done.', publication: 'push' },
+      { id: 'res-3', type: 'result', revision: 4, contractDigest: contract.digest, at: 4, outcome: 'accepted', summary: 'Done.' },
+      { id: 'bud-1', type: 'budget-change', revision: 5, contractDigest: null, proposed: { usdMicros: 77 } }, { id: 'warn', type: 'allowance-warning', revision: 5, contractDigest: null },
+    ],
+  },
+  personActions: [{ kind: 'worker-approval', id: 'w1', runId: 'r', role: 'fixer', request: 'pnpm install', choices: ['yes-once', 'yes-goal', 'no'] }, { kind: 'check', id: 'c1', runId: 'r', name: 'verify', command: 'pnpm test' }],
+}
+
+test('a browser let in under today’s words reads conversations, and does nothing until the person turns it on', async () => {
+  const desk = await online()
+  const { sim, ok } = await pairBrowser(desk)
+  assert.deepEqual([ok.kind, ok.tiers], ['browser', ['read']])
+  assert.equal(desk.state().devices[0]!.olderWords, undefined)
+  answers['workspace/thread/read'] = THREAD
+  const thread = (await sim.request('workspace/thread/read', { id: 'agent-a:s1' })).result
+  assert.deepEqual(thread.agent, { name: 'Agent A', brand: 'agentmark', model: 'Model One' })
+  assert.deepEqual(thread.turns.map((turn: { type: string }) => turn.type), ['you', 'agent', 'work', 'approval'], 'a turn it does not know, and a request it cannot read whole, are left out')
+  assert.ok(!JSON.stringify(thread).includes('later-value') && !JSON.stringify(thread).includes('usedTokens'), JSON.stringify(thread))
+  // Every call that starts or answers something is refused by its tier until it is turned on, and none reaches the host.
+  const doing = Object.entries(BROWSER_DESK_SURFACE.methods).filter(([, tier]) => tier !== 'read')
+  for (const [method] of doing) assert.equal((await sim.request(method, {})).error.code, 'tierNotGranted', method)
+  assert.deepEqual(calls.filter(method => doing.some(([one]) => one === method)), [])
+  // What is not in its table is not a browser's, with everything on that can be.
+  await desk.setTiers(sim.id, ['read', 'run', 'answer', 'screen', 'signIn'])
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run', 'answer'])
+  const others = Object.keys(PHONE_POLICY.methods).filter(method => !Object.hasOwn(BROWSER_DESK_SURFACE.methods, method))
+  for (const method of ['screen/state', 'phone/signin/start', 'workspace/session/delete', 'workspace/team/wrap', 'lead/settings/phone', 'lead/repeat/control', 'lead/steer', 'workspace/undo']) assert.ok(!Object.hasOwn(BROWSER_DESK_SURFACE.methods, method), method)
+  for (const method of others) assert.equal((await sim.request(method, {})).error.code, 'notOnPhoneSurface', method)
+  // Each call it has is a phone's too, at the tier a phone needs for it.
+  for (const [method, tier] of Object.entries(BROWSER_DESK_SURFACE.methods)) assert.equal(PHONE_POLICY.methods[method], tier, method)
+  sim.close()
+})
+
+test('a switch turned on or off reaches the open page and the next call', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  const may = async () => (await sim.request('workspace/read', {})).result.may
+  assert.deepEqual(await may(), { start: false, answer: false })
+  await desk.setTiers(sim.id, ['read', 'run'])
+  assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: true, answer: false }, 'the page is told, though no work moved')
+  const send = { id: 'agent-a:s1', text: 'Tests first', key: KEY }
+  assert.ok((await sim.request('workspace/session/send', send)).result)
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/send')!.params)), { ...send, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id }, 'the desk says who asks')
+  await desk.setTiers(sim.id, ['read'])
+  assert.equal((await sim.request('workspace/session/send', send)).error.code, 'tierNotGranted')
+  assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
+  sim.close()
+})
+
+test('a browser let in under older words reads conversations once the person allows that, and only then can be let do more', async t => {
+  const desk = await online()
+  olderWords(t)
+  const { sim } = await pairBrowser(desk)
+  answers['workspace/thread/read'] = THREAD
+  const read = () => sim.request('workspace/thread/read', { id: 'agent-a:s1' })
+  await desk.setTiers(sim.id, ['read', 'run'])
+  assert.equal((await read()).error.code, 'notOnPhoneSurface')
+  assert.equal(desk.state().devices[0]!.olderWords, true)
+  await desk.setTiers(sim.id, ['read'], true)
+  assert.equal(desk.state().devices[0]!.olderWords, undefined)
+  assert.equal((await read()).result.title, 'Why the count drifts')
+  sim.close()
+})
+
+test('a browser’s snapshot names agents and allowances, and no account, no money and nothing a later change adds', () => {
+  const from = { ...snapshotOf(), agents: [{ id: 'agent-a-2', name: 'later-value', agent: 'Agent A 2', brand: 'agentmark', models: [{ id: 'one', name: 'Model One', hint: '', efforts: ['low'], fast: false, laterField: 'later-value' }], unavailable: 'later-value' }],
+    usage: { spent: 3, runtimes: [{ id: 'agent-a', name: 'later-value', agent: 'Agent A', standing: 'low', balance: { micros: 5 }, lanes: [{ label: 'Week', left: 40, resetsAt: 5, balance: 'later-value' }] }] } }
+  const made = browserDeskResult('workspace/read', from, ['read', 'answer']) as Record<string, any>
+  assert.deepEqual(made['may'], { start: false, answer: true })
+  assert.deepEqual(made['agents'], [{ id: 'agent-a-2', name: 'Agent A 2', brand: 'agentmark', models: [{ id: 'one', name: 'Model One', hint: '', efforts: ['low'], fast: false }], unavailable: true }])
+  assert.deepEqual(made['usage'], [{ id: 'agent-a', name: 'Agent A', standing: 'low', lanes: [{ label: 'Week', left: 40, resetsAt: 5 }] }])
+  assert.deepEqual(Object.keys(made).sort(), ['agents', 'capabilities', 'deskName', 'items', 'may', 'projects', 'startDefaults', 'usage'])
+  for (const leak of ['later-value', 'micros', 'cost', 'spent', 'fromPhone', 'memory', 'autonomy', 'dev@example.com', 'roomId']) assert.ok(!JSON.stringify(made).includes(leak), leak)
+  // Whatever it is handed that is no snapshot is an empty one.
+  assert.deepEqual((browserDeskResult('workspace/read', 'not a snapshot', ['read']) as Record<string, any>)['items'], [])
+  // An answer that cannot be read is said to be, never passed on; and a call not in its table has none.
+  for (const [method, result] of [['workspace/thread/read', { id: 'x' }], ['lead/thread/read', {}], ['lead/schedule/read', 7], ['workspace/sessions/list', null], ['workspace/session/delete', {}]] as const) assert.throws(() => browserDeskResult(method, result, ['read']), /cannot be shown/, method)
+})
+
+test('what a Run waits for says where it is answered, and what only the computer answers does not', () => {
+  const made = browserDeskResult('workspace/team/run/read', RUN_PAGE, ['read']) as { needs: unknown[] }
+  assert.deepEqual(made, { ...RUN_PAGE_FOR_A_BROWSER, needs: [{ ...RUN_PAGE_FOR_A_BROWSER.needs[0], session: 'agent-a:s1', request: 'approval-7' }, RUN_PAGE_FOR_A_BROWSER.needs[1]] })
+})
+
+test('a preview says what a start would do in full or is not sent, and its sentences are a browser’s', () => {
+  const preview = { key: KEY, expiresAt: 9, machine: 'Studio', project: 'acme-app', goal: 'Fix it', flow: { id: 'f', revision: 'r', name: 'Fix and check' }, seats: [{ role: 'fixer', kind: 'writer', grant: 'edit', agent: { name: 'later-value', agent: 'Agent A', runs: 'Model One', model: 'later-value' } }],
+    checks: [{ name: 'verify', command: 'pnpm test' }], person: [], budget: { rounds: 4, withoutProgress: 2 }, startsLeft: 3, notes: ['A person step is answered from this phone.'], laterField: 'later-value' }
+  const made = browserDeskResult('workspace/team/preview', preview, ['read', 'run']) as Record<string, any>
+  assert.deepEqual([made['seats'], made['notes']], [[{ role: 'fixer', kind: 'writer', grant: 'edit', agent: { name: 'Agent A', model: 'Model One' } }], ['A person step is answered from this browser.']])
+  assert.ok(!JSON.stringify(made).includes('later-value'))
+  assert.throws(() => browserDeskResult('workspace/team/preview', { ...preview, checks: [{ name: 'verify' }] }, ['read', 'run']), /cannot be shown/)
+  assert.deepEqual(browserDeskResult('workspace/team/preview', { key: KEY, problem: 'Turned off for this phone.', code: 'off', extra: 1 }, ['read', 'run']), { key: KEY, problem: 'Turned off for this browser.', code: 'off' })
+  assert.equal(browserWords('A phone cannot do that. Use the phone app, or your phone number.'), 'A browser cannot do that. Use the phone app, or your phone number.')
+})
+
+test('the Lead as a browser reads it: the words, and which of its cards are decided at the computer', () => {
+  const made = browserLead(LEAD)!
+  assert.deepEqual([made.name, made.state, made.canStop, made.canResume, made.olderMessages], ['lex', 'awaiting-plan', true, true, 2])
+  assert.deepEqual(made.messages[1]!.ask, { question: 'Which?', options: [{ id: 'o1', label: 'This' }, { id: 'o2', label: 'That' }], recommended: 'o1' })
+  // A plan that repeats, one it cannot read whole, a result that is pushed on and a change of limits are the computer's.
+  assert.deepEqual(made.cards.map(card => [card.id, card.type, card.atDesk ?? false]), [['plan-1', 'plan', false], ['plan-2', 'plan', true], ['plan-3', 'plan', true], ['res-1', 'result', false], ['res-2', 'result', true], ['bud-1', 'other', true]])
+  assert.deepEqual(made.cards[0]!.plan, { project: 'acme-app', steps: [{ title: 'Fix it', seats: [{ role: 'fixer', may: 'edit' }] }], checks: ['The tests pass'] })
+  assert.deepEqual(made.actions, [{ kind: 'worker-approval', id: 'w1', request: 'pnpm install', role: 'fixer' }, { kind: 'check', id: 'c1', request: 'pnpm test', role: 'verify' }])
+  for (const leak of ['later-value', 'Micros', '/home/dev', 'memory']) assert.ok(!JSON.stringify(made).includes(leak), leak)
+  const asked = (cardId: string, cardType: string, over = {}) => ({ cardId, cardType, expectedRevision: 3, contractDigest: contract.digest, choice: 'approve', ...over })
+  assert.equal(browserMayDecide(LEAD, asked('plan-1', 'plan')), true)
+  for (const [why, no] of [['repeats', asked('plan-2', 'plan')], ['not read whole', asked('plan-3', 'plan')], ['another revision', asked('plan-1', 'plan', { expectedRevision: 2 })], ['another plan', asked('plan-1', 'plan', { contractDigest: 'e'.repeat(64) })], ['not there', asked('plan-9', 'plan')], ['another kind', asked('plan-1', 'result')]] as const) assert.equal(browserMayDecide(LEAD, no), false, why)
+})
+
+test('from a browser nothing is allowed for longer than once, and what may not happen twice carries a key', async () => {
+  for (const [method, params] of [
+    ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: 's', text: 'Hello' }], ['workspace/team/start', { project: 'p', goal: 'g', flow: 'f' }], ['workspace/team/start', { project: 'p', goal: 'g', flow: 'plan', key: KEY }],
+    ['workspace/approval/decide', { id: 'a', session: 's', allow: true, scope: 'session' }], ['workspace/approval/decide', { id: 'a', session: 's', allow: true, notice: 'n' }],
+    ['consent/pending/answer', { id: 'c', answer: 'approve', fromNowOn: true }], ['lead/action/perform', { id: 'w1', contractDigest: 'd', choice: 'yes-goal' }],
+    ['lead/card/decide', { cardType: 'budget-change', choice: 'approve' }], ['lead/card/decide', { cardType: 'permission-change', choice: 'approve' }], ['lead/card/decide', { cardType: 'result', choice: 'accept-open-pr' }], ['lead/card/decide', {}],
+  ] as const) assert.equal(typeof browserRefusal(method, params), 'string', `${method} ${JSON.stringify(params)}`)
+  for (const [method, params] of [
+    ['workspace/session/send', { id: 's', text: 'Hello', key: KEY }], ['workspace/approval/decide', { id: 'a', session: 's', allow: true, scope: 'once' }], ['workspace/approval/decide', { id: 'a', session: 's', allow: false }],
+    ['consent/pending/answer', { id: 'c', answer: 'approve' }], ['lead/action/perform', { id: 'w1', contractDigest: 'd', choice: 'yes-once' }], ['lead/card/decide', { cardType: 'plan', choice: 'approve' }],
+  ] as const) assert.equal(browserRefusal(method, params), null, `${method} ${JSON.stringify(params)}`)
+  // Held on the link, not only in the page: refused before the host hears of it.
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.setTiers(sim.id, ['read', 'run', 'answer'])
+  assert.equal((await sim.request('workspace/approval/decide', { id: 'a', session: 'agent-a:s1', allow: true, scope: 'session' })).error.code, 'notOnPhoneSurface')
+  assert.equal((await sim.request('workspace/session/send', { id: 'agent-a:s1', text: 'Hello' })).error.code, 'notOnPhoneSurface')
+  // A card the page was told is the computer's stays the computer's, whatever the page sends.
+  answers['lead/thread/read'] = LEAD
+  answers['lead/card/decide'] = LEAD
+  const decide = (cardId: string) => sim.request('lead/card/decide', { version: 1, cardId, cardType: 'plan', expectedRevision: 3, contractDigest: contract.digest, choice: 'approve' })
+  assert.equal((await decide('plan-2')).error.message, DECIDE_AT_DESK)
+  assert.ok(!calls.includes('lead/card/decide') && !calls.includes('workspace/approval/decide') && !calls.includes('workspace/session/send'))
+  assert.equal((await decide('plan-1')).result.revision, 7)
+  assert.ok(calls.includes('lead/card/decide'))
+  sim.close()
+})
+
+test('the table a browser is held to goes by the words it was let in under', () => {
+  assert.equal(browserSurface({ agreed: 2 }), BROWSER_DESK_SURFACE)
+  for (const agreed of [undefined, 0, 1]) assert.deepEqual([Object.keys(browserSurface({ agreed }).methods).length, browserSurface({ agreed }).agreement], [4, 2])
 })
 
 test('an assistant’s link is made as a browser’s is, and tells the service that reads it no computer’s name', async () => {
@@ -1178,9 +1354,9 @@ test('a browser’s read is run with nothing but what its table allows: it canno
   // (The link reads the work for itself too, with nothing asked; what is counted is a read run with the option.)
   const refreshed = () => reads.filter(params => (params as { refreshUsage?: boolean } | undefined)?.refreshUsage === true).length
   const before = reads.length
-  assert.deepEqual((await sim.request('workspace/read', { refreshUsage: true })).result, BROWSER_VIEW)
+  assert.equal((await sim.request('workspace/read', { refreshUsage: true })).result.deskName, 'Studio')
   assert.ok(reads.length > before, 'the read ran')
-  assert.equal(refreshed(), 0, 'the option is for a section a browser is never sent, and is not passed on')
+  assert.equal(refreshed(), 0, 'a page asks for what the desk has: the option is not passed on')
   await phone.request('workspace/read', { refreshUsage: true })
   assert.equal(refreshed(), 1, 'a phone’s own read is run as it asked')
   sim.close(); phone.close()

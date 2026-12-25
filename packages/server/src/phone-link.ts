@@ -8,7 +8,8 @@ import {
 } from '@harnessdesk/protocol'
 import { kindOf, PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
 import { ASSISTANT_SURFACE, assistantDesk, assistantError, assistantParams, assistantResult } from './assistant-device.js'
-import { BROWSER_SURFACE, browserParams, browserResult } from './browser-device.js'
+import { browserParams, browserResult } from './browser-device.js'
+import { BROWSER_DESK_SURFACE, browserDeskResult, browserMayDecide, browserRefusal, browserSurface, browserWords, DECIDE_AT_DESK, readsConversations } from './browser-desk.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
@@ -34,7 +35,7 @@ export interface PhoneLinkControl {
   deny(id: string): PhoneLinkState
   revoke(device: string): Promise<PhoneLinkState>
   /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
-  setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
+  setTiers(device: string, tiers: readonly PhoneTier[], agree?: boolean): Promise<PhoneLinkState>
   /**
    * Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`).
    * `report` is what the phone says of itself; it is kept, in memory, for the phone's row in Settings › Mobile.
@@ -316,12 +317,14 @@ const PHONE_DEVICE_METHODS = new Set([
   // A once-only action is remembered under the key of the phone the link proved, never one the phone names.
   'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
   // A sign-in belongs to the phone that started it.
+  // A start and a message are remembered under a key too, when the device sends one.
+  'workspace/session/start', 'workspace/session/send',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
@@ -398,7 +401,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // An assistant's call is made anew from what its table names, before the link says who is asking.
     const assistant = kindOf(device) === 'assistant'
     if (assistant) params = assistantParams(method, params)
-    const refusal = phoneActionRefusal(method, params)
+    const browser = kindOf(device) === 'browser', desk = browser && readsConversations(device)
+    const refusal = phoneActionRefusal(method, params) ?? (desk ? browserRefusal(method, params) : null)
     if (refusal) throw new PhoneCallError('notOnPhoneSurface', refusal)
     // Who is asking is what the link proved, never what the phone's request says about itself, and a request that
     // leaves its params out says it all the same: these methods never run without the phone's own name.
@@ -415,7 +419,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     }
     // A browser asks with what its table allows and no more: an option that makes the desk work for a part of the
     // answer a browser is never sent is not passed on.
-    if (kindOf(device) === 'browser') params = browserParams(method, params)
+    if (browser) params = browserParams(method, params)
     try { parsed = parseClientMessage({ id: 0, method, params: params ?? {} }) } catch (error) {
       // The screen's contract names its own refusal, and never echoes what was sent: input can carry a password.
       if (method.startsWith('screen/')) throw new PhoneCallError('badInput', 'The request is not valid.')
@@ -424,12 +428,23 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       if (method.startsWith('phone/signin/')) throw new PhoneCallError('badRequest', 'The request is not valid.')
       throw new PhoneCallError('badRequest', error instanceof Error ? error.message : String(error))
     }
+    // The record says what a browser did here, by the browser: a start and a stop also carry its name on their Run.
+    if (desk && BROWSER_DESK_SURFACE.methods[method] !== 'read') log.info('browser action', { device: device.id, method })
     try {
+      if (browser && method === 'lead/card/decide') {
+        // Decided only where the page was offered it, by the reading the page is given. The browser is asked about
+        // again after that read: what it may do can have been taken back meanwhile.
+        const offered = browserMayDecide(await host.call('lead/thread/read', {}), parsed.params)
+        const now = service.devices().find(one => one.id === device.id)
+        if (!offered) throw new PhoneCallError('notOnPhoneSurface', DECIDE_AT_DESK)
+        if (!now?.tiers.includes('answer')) throw new PhoneCallError('tierNotGranted', 'This browser was not allowed to do that.')
+      }
       if (method === 'consent/pending/read' || method === 'consent/pending/answer') {
-        return await phoneConsentCall({
+        const settled = await phoneConsentCall({
           read: run => host.call('consent/pending/read', run === undefined ? {} : { run }),
           answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
         }, device.tiers, method, parsed.params)
+        return desk ? browserDeskResult(method, settled, device.tiers) : settled
       }
       const answer = await host.call(parsed.method as HostMethodName, parsed.params as never)
       // A Flow step's question is pointed at the desk only when this phone cannot answer it: it may not answer at all,
@@ -446,19 +461,20 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       // An open page reads its Run again by itself. What it finds, the list's row is made to say too.
       if (method === 'workspace/team/run/read') feed.pageRead((parsed.params as { readonly id: string }).id, phoneTeamRunLight(result as PhoneTeamRun))
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
-      return kindOf(device) === 'browser' ? browserResult(method, result) : result
+      return desk ? browserDeskResult(method, result, device.tiers) : browser ? browserResult(method, result) : result
     } catch (error) {
-      if (error instanceof PhoneCallError) throw assistant ? assistantError(error.code) : error
+      if (error instanceof PhoneCallError) throw assistant ? assistantError(error.code) : browser ? new PhoneCallError(error.code, browserWords(error.message)) : error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and
       // logging the bare read as null said the phone got no code at all.
       const code = wireCodeOf(error) ?? 'methodFailed'
       log.info('phone request failed', { device: device.id, method, code })
       if (assistant) throw assistantError(code)
-      throw new PhoneCallError(code, error instanceof Error ? error.message : String(error))
+      const said = error instanceof Error ? error.message : String(error)
+      throw new PhoneCallError(code, browser ? browserWords(said) : said)
     }
   }
   const service = await PhoneLinkService.start({
-    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: BROWSER_SURFACE, assistant: ASSISTANT_SURFACE }, call, port: options.port, host: options.host,
+    dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, port: options.port, host: options.host,
     name: options.name ?? hostname(), includeLoopback: options.includeLoopback,
     log: (message, fields) => log.info(message, fields),
   })
@@ -858,7 +874,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Off from the moment it is being turned off: the devices are still listed while what is under way ends.
     enabled: !closed, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     // One list, each row with its kind: a browser and an assistant are listed and removed as a phone is.
-    devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+    devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt, agreed }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+      ...(kind === 'browser' && !readsConversations({ agreed }) ? { olderWords: true as const } : {}),
       // A phone's alone: no other kind is ever sent a notification.
       ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
     pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code })),
@@ -912,12 +929,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       void unlinks?.flush()
       return state()
     }),
-    setTiers: (device, tiers) => controlWork(async () => {
-      const before = service.devices().find(known => known.id === device)?.tiers.includes('screen')
+    setTiers: (device, tiers, agree) => controlWork(async () => {
+      const held = service.devices().find(known => known.id === device), before = held?.tiers.includes('screen')
       if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
       // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once. Another
       // tier's change leaves `allowed` where it was and publishes nothing.
       if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
+      if (held && kindOf(held) === 'browser') {
+        if (agree) await service.agree(device)
+        // An open page draws only what is granted: its snapshot, which says what that is, is made again at once.
+        feed.poke(true)
+      }
       return state()
     }),
     // A plugin's note: open phones hear that notes moved and read their own; the rest get a push, unless they muted it.

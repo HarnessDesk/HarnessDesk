@@ -284,8 +284,8 @@ test('a phone lists the saved Flow, looks at it, and starts one Run stamped with
       key: key(1), expiresAt: d.state.now + 10 * 60_000, machine: 'Studio', project: PROJECT, goal: GOAL,
       flow: { id: FLOW, revision, name: 'Write, check and review' },
       seats: [
-        { role: 'writer', kind: 'writer', grant: 'edit', agent: { name: 'Agent A', model: 'Model One', brand: 'codex' } },
-        { role: 'reviewer', kind: 'reviewer', independent: true, grant: 'read', agent: { name: 'Agent B', model: 'Model Two' } },
+        { role: 'writer', kind: 'writer', grant: 'edit', agent: { name: 'Agent A', model: 'Model One', runs: 'Model One', brand: 'codex' } },
+        { role: 'reviewer', kind: 'reviewer', independent: true, grant: 'read', agent: { name: 'Agent B', model: 'Model Two', runs: 'Model Two' } },
       ],
       checks: [{ name: 'verify', command: 'pnpm test' }], person: ['referee'],
       budget: { rounds: 7, withoutProgress: 2 }, startsLeft: 10, notes: true,

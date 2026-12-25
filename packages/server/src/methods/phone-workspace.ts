@@ -24,7 +24,7 @@ export const phoneWorkspaceMethods = {
   'workspace/team/stop': (ctx, params) => ctx.phoneWork.teamStop(params),
   'workspace/session/start': (ctx, params) => ctx.phoneWork.sessionStart(params),
   'workspace/session/opened': (ctx, params) => ctx.phoneWork.sessionOpened(params, address => sessionMethods['session/opened'](ctx, address)),
-  'workspace/session/send': (ctx, params) => ctx.phoneWork.sessionSend(params),
+  'workspace/session/send': (ctx, params) => ctx.phoneWork.sessionSendOnce(params),
   // The desk's own option change, reached through the host's door so a switch, a Team seat's ceiling and the option's
   // own refusals apply exactly as they do to the window's composer.
   'workspace/session/option': (ctx, params) => ctx.phoneWork.sessionOption(params),

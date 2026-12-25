@@ -59,7 +59,7 @@ const runPath = (value: unknown): PhoneRunPathStep[] | undefined =>
   }) : undefined
 
 /** One row, or null for anything that is not a row a browser can be shown. Every field is read by name and by type. */
-const browserItem = (value: unknown): BrowserWorkItem | null => {
+export const browserItem = (value: unknown): BrowserWorkItem | null => {
   const item = record(value)
   if (!item) return null
   const id = words(item['id'], 300), kind = item['kind'], phase = item['phase']
@@ -190,6 +190,6 @@ export const browserResult = (method: string, result: unknown): unknown =>
 
 /**
  * What a browser's call is run with. `workspace/read` takes nothing from a browser: its one option, `refreshUsage`,
- * has the desk read usage again, for a section a browser is never sent.
+ * has the desk ask every agent for its usage again, and a page is sent what the desk last read.
  */
 export const browserParams = (method: string, params: unknown): unknown => method === 'workspace/read' ? {} : params

@@ -42,6 +42,8 @@ export interface PhoneDeviceView {
   readonly lastSeenAt: number | null
   /** Null while the phone is not connected. */
   readonly route: PhoneRoute | null
+  /** A browser let in under words that did not mention conversations: it reads what they said until the person allows it again. */
+  readonly olderWords?: true
   /**
    * Whether a notification can reach this phone while its app is closed: the same answer the phone gets from
    * `phone/alerts/read`, from the account as last heard and the phone's own latest report.
@@ -398,7 +400,7 @@ export interface PhoneMoney {
 export interface PhoneAgentLabel {
   readonly name: string
   /**
-   * The agent itself, on a Team's seats, steps and reviews, where `name` is the name of the account it runs on and may
+   * The agent itself, on a session, a conversation, and a Team's seats, steps and reviews, where `name` is the name of the account it runs on and may
    * be one the person typed. A browser is sent this as the name. Left out elsewhere and by an older desk.
    */
   readonly agent?: string
@@ -545,6 +547,8 @@ export interface PhoneWorkAllowance {
   /** Unique per row: an agent signed in twice sends two ids. */
   readonly id: string
   readonly name: string
+  /** The agent itself, numbered when it is signed in more than once: `name` may be one the person typed. A browser is sent this as the name. */
+  readonly agent?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -812,6 +816,8 @@ export interface PhoneAgentChoice {
   readonly loading?: true
   readonly id: string
   readonly name: string
+  /** As on `PhoneWorkAllowance`. */
+  readonly agent?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -1030,6 +1036,8 @@ export interface PhoneQuestionCard {
 export interface PhoneWorkThread {
   readonly questions?: readonly PhoneQuestionCard[]
   readonly usedTokens?: number
+  /** The tokens in the model's context now, and how many it holds. Left out when the agent does not say both. */
+  readonly context?: { readonly used: number; readonly size: number }
   /** Recent activity is retained by the host but is not yet safely saved. */
   readonly historyPending?: boolean
   /** Present only for chats the host records as Lead-managed. */

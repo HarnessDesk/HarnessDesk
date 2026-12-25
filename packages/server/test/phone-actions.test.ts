@@ -63,6 +63,7 @@ const desk = async () => {
     running: true, steers: true, leadHolds: false,
     /** What the desk's steer answers next: the turn was over, the words were refused, or (an error) nobody can say whether they went. */
     steered: [] as string[], steerAnswers: null as 'ended' | { refused: string } | Error | null, steerCalls: 0,
+    sends: [] as string[], sendFails: null as 'before' | 'after' | null, created: 0,
     queued: [] as unknown[], nowRefused: null as 'cannotSteer' | 'leadHolds' | null,
     unread: [] as string[],
     tasks: [task()] as BackgroundTask[], stopped: [] as string[], canStop: true,
@@ -98,7 +99,14 @@ const desk = async () => {
     live: () => ({ running: state.running, pending: [], cwd: '/home/dev/acme-app' }),
     respond: unused, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => ['/home/dev/acme-app'], canInterrupt: () => true,
     models: async () => [], knownModels: async () => null, newSessionValues: async () => ({}),
-    create: unused, send: unused, queue: unused, interrupt: unused,
+    create: async () => { state.created++; return { id: OTHER } as never }, send: async ({ input }, _admit, began) => { began?.(); state.sends.push((input[0] as { text: string }).text) }, interrupt: unused,
+    queue: async ({ input }, _admit, began) => {
+      if (state.sendFails === 'before') throw new Error('the agent is not signed in')
+      began?.()
+      if (state.sendFails === 'after') throw new Error('the link to the agent dropped')
+      state.sends.push((input[0] as { text: string }).text)
+      return { sent: true } as never
+    },
     hasSecret: text => text.includes('hunter2'), now: () => state.now,
   })
   const tokens = new Map<string, { run: string; card: number }>()
@@ -266,6 +274,39 @@ test('words are added to the running turn once per key, and a refusal sends noth
     // The file keeps keys and answers, and never the words.
     const kept = await readFile(join(d.dir, 'phone-acts.json'), 'utf8')
     assert.ok(kept.includes(key(1)) && !kept.includes('Reconnect.tsx') && !kept.includes('someone-else'), kept)
+  } finally { await d.done() }
+})
+
+test('a start and a message sent with a key happen once, and one that may have gone is looked for, not sent again', async () => {
+  const d = await desk()
+  try {
+    const phone = await d.pair()
+    const send = (n: number, over: Record<string, unknown> = {}) => phone.request('workspace/session/send', { id: SESSION, text: 'Tests first', key: key(n), ...over })
+    assert.deepEqual((await Promise.all([send(1), send(1)])).map(one => one.result), [{}, {}])
+    assert.deepEqual((await send(1)).result, {})
+    assert.deepEqual(d.state.sends, ['Tests first'])
+    // The key is for that conversation's message and nothing else.
+    assert.equal((await phone.request('workspace/session/start', { text: 'Tests first', key: key(1) })).result.code, 'keyUsed')
+    // Refused before it left: said as before, and the key is free.
+    d.state.sendFails = 'before'
+    assert.ok((await send(2)).error)
+    d.state.sendFails = null
+    assert.deepEqual((await send(2)).result, {})
+    // It began and nobody can say it stayed here: the key is taken, now and after the link comes back.
+    d.state.sendFails = 'after'
+    assert.deepEqual((await send(3)).result, { problem: NOT_SETTLED, code: 'keyUsed' })
+    d.state.sendFails = null
+    assert.deepEqual((await send(3)).result, { problem: NOT_SETTLED, code: 'keyUsed' })
+    assert.equal(d.state.sends.length, 2)
+    // A start: one session, however often it is asked for.
+    const start = (n: number) => phone.request('workspace/session/start', { text: 'Fix the importer', key: key(n) })
+    const [one, two] = await Promise.all([start(5), start(5)])
+    assert.deepEqual([one.result, two.result, (await start(5)).result], Array(3).fill({ id: `${RT}:${OTHER}` }))
+    assert.equal(d.state.created, 1)
+    // A phone from before sends no key, and every request of its is its own.
+    await phone.request('workspace/session/start', { text: 'Fix the importer' })
+    await phone.request('workspace/session/start', { text: 'Fix the importer' })
+    assert.equal(d.state.created, 3)
   } finally { await d.done() }
 })
 

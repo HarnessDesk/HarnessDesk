@@ -1150,8 +1150,12 @@ export interface HostMethods {
   'phone/unpair': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: Record<string, never> }
   // Whether this computer can notify the phone that asks while its app is closed, and why not. The link names the caller.
   'phone/alerts/read': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string } & import('./phone.js').PhoneAlertsReport; result: import('./phone.js').PhoneAlerts }
-  /** The window only: a paired phone's tiers, which is how the person grants or takes back Use apps (`screen`). */
-  'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[] }; result: PhoneLinkState }
+  /**
+   * The window only: a paired device's tiers, which is how the person grants or takes back Use apps (`screen`) on a
+   * phone, and Start work and Answer on a browser. `agree`: the person also agreed to today's words for a browser they
+   * had let in under older ones (`PhoneDeviceView.olderWords`).
+   */
+  'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[]; readonly agree?: true }; result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */
   'phone/sessions/list': { params: { readonly state?: PhoneSessionState; readonly limit?: number; readonly cursor?: string }; result: PhoneSessionsList }
   /** What a paired phone reads of the Teams: stage, progress, workers and cost, no paths or transcripts. */
@@ -1241,9 +1245,13 @@ export interface HostMethods {
    * when `run` is not a Run of that Team. Run tier.
    */
   'workspace/team/stop': { params: { readonly id: string; readonly run: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
-  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
+  /**
+   * With a `key`, a start and a message happen once for it: the same key again answers what the first came to. A
+   * browser always sends one, since its link can drop with the answer on the way.
+   */
+  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
-  'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }
+  'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key?: string } & PhoneCaller; result: { readonly queued?: boolean } | import('./phone.js').PhoneActProblem }
   /**
    * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed
    * choice's value). Run tier. Only an option of the desk composer's Permissions slot, and never a choice marked

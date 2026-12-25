@@ -104,7 +104,7 @@ test('a paired phone starts a saved Flow as a real Team run, stamped as the phon
   assert.equal(preview.project, project)
   assert.equal(preview.machine, 'Studio')
   assert.deepEqual(preview.checks, [{ name: 'verify', command: 'node -e 0' }])
-  assert.deepEqual(preview.seats[0]?.agent, { name: 'Fake Runtime', model: 'Fake One' }, JSON.stringify(preview.seats))
+  assert.deepEqual(preview.seats[0]?.agent, { name: 'Fake Runtime', agent: 'Fake Runtime', model: 'Fake One', runs: 'Fake One' }, JSON.stringify(preview.seats))
   assert.ok(!JSON.stringify(preview).includes(work), 'no path of the desk reaches the phone')
 
   const started = await host.call('workspace/team/start', { project, flow: 'fix-and-check', goal, key: KEY, ...PHONE })
@@ -212,7 +212,7 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
   assert.deepEqual(before.subject, { commit: null, ...(before.subject.branch ? { branch: before.subject.branch } : {}), candidates: 1 }, 'a checkout that stands where it was cut holds no change yet')
   assert.deepEqual(before.steps.map(step => [step.role, step.kind, step.state]), [['fixer', 'agent', 'running']])
   const listed = (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
-  assert.deepEqual(listed?.team?.run, { id: started.run, state: before.state, needs: before.needs.length, fromPhone: true }, 'the list and the page agree')
+  assert.deepEqual(listed?.team?.run, { id: started.run, state: before.state, needs: before.needs.length, path: [{ name: 'Fixer', state: 'working' }, { name: 'Verify', state: 'future' }], fromPhone: true }, 'the list and the page agree')
 
   // The writer commits its change and finishes its card; the desk then runs the Flow's check itself.
   const card = await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).board.intents.find(one => one.role === 'fixer' && one.state === 'claimed'), 'a claimed card')
@@ -313,7 +313,7 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
   assert.deepEqual({ kind: need.kind, session: need.session, risk: need.risk }, { kind: 'approval', session: `${runtime.info.id}:${seat.session.sessionId}`, risk: 'high' })
   assert.ok(need.request && need.request !== 'ap-install', 'the request is named by its phone id, never the agent’s own')
   const listed = (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
-  assert.deepEqual(listed?.team?.run, { id: started.run, state: 'needs-you', needs: 1, fromPhone: true })
+  assert.deepEqual(listed?.team?.run, { id: started.run, state: 'needs-you', needs: 1, path: [{ name: 'Fixer', state: 'waiting' }, { name: 'Verify', state: 'future' }], fromPhone: true })
   // What raises the push: the Inbox lists the Team as needing the person, under the id a push opens the Team by.
   const inbox = await host.call('lead/inbox/read', {})
   const item = inbox.items.find(one => one.id === `team:${started.id}`)
@@ -329,6 +329,40 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
   assert.deepEqual(await answered, { type: 'option', optionId: 'opt-0' })
   const after = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([after.state, after.needs.length], ['running', 0])
+})
+
+test('a paired browser starts a saved Flow by Start work on its own row, not the phones’ switch, stamped as a browser’s, once', async (t) => {
+  const { host, project, allow, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  const KEY_B = KEY.replace(/11$/, '21'), goal = 'Fix the reconnect banner'
+  // The phones' switch is off all along: it says nothing about a browser.
+  assert.equal((await host.call('phone/starts/get', {})).mayStart, false)
+  setTiers(['read'])
+  const off = await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string; problem?: string }
+  assert.deepEqual([off.code, /Turn on Start work/.test(off.problem ?? '')], ['off', true])
+  setTiers(['read', 'run'])
+  const choice = (await host.call('workspace/team/flows', { project, ...PHONE })).flows.find(flow => flow.id === 'fix-and-check')!
+  const asked = { project, flow: 'fix-and-check', goal, key: KEY_B, ...PHONE }
+  const preview = await host.call('workspace/team/preview', { ...asked, revision: choice.revision })
+  assert.ok(!('code' in preview), JSON.stringify(preview))
+  assert.deepEqual([preview.seats[0]?.agent?.agent, preview.seats[0]?.agent?.runs], ['Fake Runtime', 'Fake One'], 'what a browser is shown of a seat: the agent and what it runs')
+  // Two presses that arrive together, and one after: one Team.
+  const [first, second] = await Promise.all([host.call('workspace/team/start', asked), host.call('workspace/team/start', asked)])
+  assert.match(first.id, /^goal-/, JSON.stringify(first))
+  assert.deepEqual([second, await host.call('workspace/team/start', asked)], [first, first])
+  const run = await host.call('flow/execution', { run: first.run! }) as FlowExecution
+  assert.deepEqual(run.startedBy, { via: 'browser', client: PHONE.phone, name: 'Jane’s phone', request: KEY_B })
+  assert.equal((await host.call('flow/executions', { active: false })).length, 1)
+  // Its start is one of the day's, which phones and browsers share, and it is no phone's on the list.
+  assert.equal((await host.call('phone/starts/get', {})).started, 1)
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === first.id)?.team?.run?.fromPhone, undefined)
+  // Taken away: the next one is refused at once. And what a phone may start is still the phones' switch.
+  setTiers(['read', 'answer'])
+  assert.equal(((await host.call('workspace/team/preview', { ...asked, key: KEY.replace(/11$/, '22'), revision: choice.revision })) as { code?: string }).code, 'off')
+  setTiers(['read', 'run', 'answer']); setKind('phone')
+  assert.equal(((await host.call('workspace/team/flows', { project, ...PHONE })) as { code?: string }).code, 'off')
+  await allow(true)
+  assert.ok((await host.call('workspace/team/flows', { project, ...PHONE })).flows.length > 0)
 })
 
 test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {

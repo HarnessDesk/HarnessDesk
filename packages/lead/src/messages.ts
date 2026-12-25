@@ -212,7 +212,7 @@ export const LEAD_WAKE_REFERENCE = 'Desk reference for the preceding desk wake: 
  * says what that surface opens, so the Lead never sends a phone user to the desktop for a Team the phone opens (#2182).
  */
 export const LEAD_SURFACE_LINES: Readonly<Record<LeadMessageSurface, string>> = Object.freeze({
-  phone: 'Desk note: the person sent the message above from their phone, which opens any Team or chat from its Inbox or Work tab and answers questions and cards there.',
+  phone: 'Desk note: the person sent the message above from their phone or from a browser. Each opens any Team or chat, the phone from its Inbox or Work tab, and answers questions and cards there.',
   desktop: 'Desk note: the person sent the message above from the desktop window, which opens anything on the desk.',
 })
 /** The most turns of the person's readable conversation one request carries. The request admits LIMIT.turns - 2;

@@ -9,7 +9,7 @@ import {
 
 import { leadDataContainsCredential } from '@harnessdesk/lead'
 import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
-import { phoneStartStands } from './flows.js'
+import { phoneStartStands, type DeviceDoor } from './flows.js'
 import { scrub, scrubText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
 
@@ -34,6 +34,9 @@ import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStar
  * own stamp, its own permission and the assistants' one count (`AssistantStarts`). It is sent less of what the door
  * answers (`assistant-device.ts`), which is not decided here. What is: the word it knows a saved Flow by, since a
  * Flow's id is its file's name and that name is not one of the words an assistant is told.
+ *
+ * A paired browser starts one as a phone does, with a stamp of its own. What lets it is Start work on its own row, not
+ * the phones' switch, and its starts are part of the phones' daily count (`browserStarts`).
  */
 
 /** What a door starts by: whether this device may, how many starts are left, and what became of each request it sent. */
@@ -49,7 +52,7 @@ export interface PhoneCallerDevice { readonly id: string; readonly name: string 
 
 export interface PhoneFlowDoorPorts {
   /** Whose door this is: what each start made here is stamped with. A phone's when it is not said. */
-  readonly via?: 'phone' | 'assistant'
+  readonly via?: DeviceDoor
   readonly starts: FlowDoorStarts
   readonly now: () => number
   readonly deskName: () => string
@@ -71,6 +74,8 @@ export interface PhoneFlowDoorPorts {
   readonly paired: (device: string) => boolean
   /** Which pairing a start came under, taken as it comes in: a device removed and paired again is another one. */
   readonly pairing?: (device: string) => number | null
+  /** The agent a runtime is, whatever the person called its account. */
+  readonly agentName?: (runtime: string) => string
   /** The agent's mark, a brand key; null when it has none. */
   readonly brand?: (runtime: string) => string | null
 }
@@ -123,6 +128,7 @@ const shownWhole = (command: string): boolean =>
 const refused = (code: PhoneStartRefusal, problem: string): PhoneStartRefused => ({ problem: scrub(problem, 300) || 'The computer refused this.', code })
 
 const OFF = refused('off', PHONE_STARTS_OFF)
+export const BROWSER_STARTS_OFF = 'Starting work is off for this browser. Turn on Start work in Settings › Mobile on this computer.'
 const CHANGED = 'This Flow changed on the computer. Look at it again before you start.'
 const PREVIEW_GONE = 'Look at this Flow again before you start: the computer holds no current look at it for this request.'
 const RESTARTED = 'The computer stopped or restarted before this start finished. Nothing was started.'
@@ -194,16 +200,28 @@ const checksOf = (policy: FlowPolicy): { readonly name: string; readonly command
   policy.roles.flatMap(role => role.kind === 'check' ? [{ name: scrub(role.id, 60) || 'check', command: role.check.run }] : [])
 const personOf = (policy: FlowPolicy): string[] => policy.roles.flatMap(role => role.kind === 'person' ? [scrub(role.id, 60) || 'person'] : [])
 
+/** A browser's door: its row's own permission instead of the phones' switch, and the phones' one daily count. */
+export const browserStarts = (starts: PhoneStarts, mayRun: (device: string) => boolean): FlowDoorStarts => ({
+  enabled: async device => mayRun(device),
+  view: () => starts.view(),
+  claim: (device, key, flow) => starts.claim(device, key, flow, undefined, true),
+  record: (device, key) => starts.record(device, key),
+  settle: (device, key, outcome, refund) => starts.settle(device, key, outcome, refund),
+  claimStop: (device, key, team, run) => starts.claimStop(device, key, team, run),
+  stopped: (device, key, result) => starts.stopped(device, key, result),
+})
+
 export class PhoneFlowDoor {
   readonly #ports: PhoneFlowDoorPorts
-  readonly #via: 'phone' | 'assistant'
+  readonly #via: DeviceDoor
+  readonly #off: PhoneStartRefused
   readonly #previews = new Map<string, HeldPreview>()
   /** Starts under way in this process, by device and key: a second call with the key waits for the first one's answer. */
   readonly #starting = new Map<string, Promise<{ readonly id: string; readonly run?: string } & Partial<PhoneStartRefused>>>()
   /** Stops under way in this process, by device and key, with the Team each is for: a second call with the key waits for the first. */
   readonly #stopping = new Map<string, { readonly team: string; readonly run: string; readonly done: Promise<'stopped' | 'not-running'> }>()
 
-  constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports; this.#via = ports.via ?? 'phone' }
+  constructor(ports: PhoneFlowDoorPorts) { this.#ports = ports; this.#via = ports.via ?? 'phone'; this.#off = this.#via === 'browser' ? refused('off', BROWSER_STARTS_OFF) : OFF }
 
   /** Whether the person lets this device start work: the one switch of all phones, or an assistant's own permission. */
   enabled(device = ''): Promise<boolean> { return this.#ports.starts.enabled(device) }
@@ -230,7 +248,7 @@ export class PhoneFlowDoor {
 
   /** The saved Flows a phone can start in this project. Weighs no seat and spends nothing. */
   async flows(root: string, device = ''): Promise<PhoneFlowsResult> {
-    if (!await this.enabled(device)) return { flows: [], ...OFF }
+    if (!await this.enabled(device)) return { flows: [], ...this.#off }
     let entries: Awaited<ReturnType<PhoneFlowDoorPorts['catalog']>>
     try { entries = await this.#ports.catalog(root) } catch (error) { return { flows: [], ...refused('failed', error instanceof Error ? error.message : '') } }
     const flows: PhoneFlowChoice[] = []
@@ -272,7 +290,7 @@ export class PhoneFlowDoor {
    */
   async preview(device: PhoneCallerDevice, root: string, project: string, params: { readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string }): Promise<PhoneFlowPreviewResult> {
     const { key } = params, goal = params.goal.trim()
-    if (!await this.enabled(device.id)) return { key, ...OFF }
+    if (!await this.enabled(device.id)) return { key, ...this.#off }
     if (this.#starting.has(this.#slot(device.id, key)) || await this.#ports.starts.record(device.id, key) || this.#lost(device.id, key)) {
       return { key, ...refused('keyUsed', 'This request was already sent. Check what became of it before starting again.') }
     }
@@ -337,7 +355,10 @@ export class PhoneFlowDoor {
   #agentLabel(candidate: { readonly seat: { readonly runtime: string }; readonly label: string; readonly runtimeName: string }): PhoneAgentLabel {
     // "Agent · Model · Effort", in the runtime's own labels: everything after the agent's name is what it runs.
     const model = scrub(candidate.label.split(' · ').slice(1).join(' · '), 60)
-    return { name: scrub(candidate.runtimeName, 60) || 'Agent', ...(model ? { model } : {}), ...brandKeyField(this.#ports.brand?.(candidate.seat.runtime)) }
+    // The same again where nothing of an account's name can be in it: only what follows that very name.
+    const lead = `${candidate.runtimeName} · `
+    const runs = candidate.label.startsWith(lead) ? scrub(candidate.label.slice(lead.length), 60) : ''
+    return { name: scrub(candidate.runtimeName, 60) || 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(candidate.seat.runtime) } : {}), ...(runs ? { runs } : {}), ...(model ? { model } : {}), ...brandKeyField(this.#ports.brand?.(candidate.seat.runtime)) }
   }
 
   /**
@@ -360,7 +381,7 @@ export class PhoneFlowDoor {
     const lost = this.#lost(device.id, params.key)
     if (lost?.goal) return { id: lost.goal, run: lost.id }
     if (lost?.running) return { id: '', ...refused('keyUsed', STILL_FINISHING) }
-    if (!await this.enabled(device.id)) return { id: '', ...OFF }
+    if (!await this.enabled(device.id)) return { id: '', ...this.#off }
     if (root === null) return { id: '', ...refused('projectGone', 'That project is not open on the computer now, or more than one has its name.') }
     const held = this.#heldPreview(device.id, params.key)
     if (!held || held.root !== root || held.project !== project || held.flow !== params.flow || held.goal !== params.goal.trim()) return { id: '', ...refused('previewGone', PREVIEW_GONE) }

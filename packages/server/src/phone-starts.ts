@@ -259,18 +259,19 @@ export class PhoneStarts {
    * Admits one start for a key, in one step: a key already used answers with its record and counts nothing; a switch
    * that is off or a day that is full refuses and records nothing, so the key is still free; otherwise the key is
    * written as starting and the day's count taken, before anything starts. `counted` is the day of a count that is
-   * kept elsewhere (`keysOnly`), taken just before this.
+   * kept elsewhere (`keysOnly`), taken just before this. `permitted`: this device starts by a permission of its own,
+   * already asked (a browser's row), so the phones' switch is not; the count is still the one count.
    */
-  claim(device: string, key: string, flow: string, counted?: PhoneStartTicket): Promise<PhoneStartClaim> {
+  claim(device: string, key: string, flow: string, counted?: PhoneStartTicket, permitted = false): Promise<PhoneStartClaim> {
     return this.#transact<PhoneStartClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used', record } }
-      if (!this.#keysOnly && !this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
+      if (!this.#keysOnly && !permitted && !this.#on(state)) return { next: null, value: { state: 'refused', code: 'off', problem: PHONE_STARTS_OFF } }
       if (state.keys.filter(one => one.kind === 'start' && one.device === device).length >= PHONE_STARTS_HELD) {
         return { next: null, value: { state: 'refused', code: 'limitReached', problem: `This ${this.#keysOnly ? 'assistant' : 'phone'} has sent as many start requests as this computer keeps for two days. Start this at the computer.` } }
       }
       if (!this.#keysOnly && state.started >= state.dailyStarts) {
-        return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from phones are used. They reset at midnight.` } }
+        return { next: null, value: { state: 'refused', code: 'limitReached', problem: `Today's ${state.dailyStarts} starts from ${permitted ? 'phones and browsers' : 'phones'} are used. They reset at midnight.` } }
       }
       const ticket = counted ?? { day: state.day }
       const starting: PhoneKeyRecord = { kind: 'start', device, key, at: now, state: 'starting', flow, day: ticket.day }

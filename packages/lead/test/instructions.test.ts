@@ -182,7 +182,7 @@ test('#2182: the Lead knows one person message reads as one reply, so a lead lin
 })
 
 test('#2182: the device note says what the person\'s surface opens: the phone opens a Team or chat from its Inbox', () => {
-  assert.match(LEAD_SURFACE_LINES.phone, /^Desk note: the person sent the message above from their phone, which opens any Team or chat from its Inbox or Work tab and answers questions and cards there\.$/)
+  assert.match(LEAD_SURFACE_LINES.phone, /^Desk note: the person sent the message above from their phone or from a browser\. Each opens any Team or chat, the phone from its Inbox or Work tab, and answers questions and cards there\.$/)
   assert.match(LEAD_SURFACE_LINES.desktop, /^Desk note: the person sent the message above from the desktop window\b/)
 })
 

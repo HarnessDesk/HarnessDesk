@@ -99,6 +99,8 @@ export interface PhoneWorkspacePorts {
   readonly seatName: (runtime: RuntimeId) => string | null
   /** The agent itself, whichever of its accounts this is; sent beside the name so a browser can be told that and no more. */
   readonly agentName?: (runtime: RuntimeId) => string
+  /** The same, numbered from the second of an agent's accounts on, where two of them stand in one list. */
+  readonly agentChoice?: (runtime: RuntimeId) => string
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. Checked here before it is sent. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this agent moves deleted conversations to the Trash. */
@@ -609,7 +611,7 @@ export class PhoneWorkspace {
       canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
       line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
-      agent: { name: row.seat, ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
+      agent: { name: row.seat, ...(split > 0 && this.#ports.agentName ? { agent: this.#ports.agentName(row.id.slice(0, split) as RuntimeId) } : {}), ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
       ...(row.fromPhone ? { fromPhone: true as const } : {}),
       updatedAt: row.lastActivityAt, ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
       ...(row.cost === null ? {} : { cost: micros(row.cost) }),
@@ -763,7 +765,7 @@ export class PhoneWorkspace {
     }
     const seats = seatRows(reports, this.#ports.seatName, this.#ports.seatBrand)
     const runtimes = seats.map(seat => {
-      const row = allowanceRowOf(seat, now)
+      const row = { ...allowanceRowOf(seat, now), ...(this.#ports.agentChoice ? { agent: this.#ports.agentChoice(seat.runtime) } : {}) }
       const account = this.#ports.accountState?.(seat.runtime)
       if (account?.signedIn === undefined) return row
       return { ...row, ...(account.signedIn && row.notReporting && !seat.report.error ? { status: 'Signed in' } : {}), signedIn: account.signedIn, ...(!row.plan && account.plan ? { plan: account.plan } : {}) }

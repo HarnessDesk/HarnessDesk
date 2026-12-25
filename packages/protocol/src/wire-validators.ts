@@ -1373,6 +1373,10 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
+const literalTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, 'expected true')
+  return true
+}
 const phoneTier = literalUnion('read', 'run', 'answer', 'screen', 'signIn')
 
 /*
@@ -1548,7 +1552,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
     notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
     account: optional(literalUnion('signedIn', 'signedOut')) }),
-  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
+  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier), agree: optional(literalTrue) }),
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
@@ -1576,8 +1580,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
-  'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
+  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),

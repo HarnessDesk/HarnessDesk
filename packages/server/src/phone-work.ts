@@ -11,7 +11,7 @@ import type { BackgroundTask, FindingPage, FindingView, PhoneActRefusal, PhoneFi
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
-  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneApprovalState, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
+  findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
   type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionSummary,
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
@@ -143,8 +143,10 @@ export interface PhoneWorkPorts {
   readonly startTeam?: (root: string, goal: string) => Promise<string>
   /** The phone's door to a saved Flow (`PhoneFlowDoor`): absent on a host that cannot start one for a phone. */
   readonly flowDoor?: PhoneFlowDoor
-  /** The door of a paired device that is not a phone and starts Flows by rules of its own (an assistant); null for a phone. */
+  /** The door of a paired device that is not a phone and starts Flows by rules of its own (a browser, an assistant); null for a phone. */
   readonly flowDoorOf?: (device: string) => PhoneFlowDoor | null
+  /** What kind of paired device this is; a phone when it is not said. */
+  readonly deviceKind?: (device: string) => PhoneDeviceKind
   /**
    * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
@@ -185,6 +187,9 @@ export interface PhoneWorkPorts {
   readonly deskName: () => string
   readonly home: string | null
   readonly seatName: (runtime: RuntimeId) => string | null
+  /** The agent a runtime is, whatever the person called its account; and the same, numbered where an agent has several. */
+  readonly agentName?: (runtime: RuntimeId) => string
+  readonly agentChoice?: (runtime: RuntimeId) => string
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this is the conversation of an open or past seat on a Team that still stands. */
@@ -839,7 +844,7 @@ export class PhoneWork {
     const usage = 'value' in usageRead ? usageRead.value : undefined
     const agents: PhoneAgentChoice[] = ids.map(id => {
       const { models, loading, problem } = choices.get(id)!, unavailable = this.#ports.agentProblem?.(id) ?? problem
-      return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...brandKeyField(this.#ports.seatBrand?.(id)),
+      return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...(this.#ports.agentChoice ? { agent: this.#ports.agentChoice(id) } : {}), ...brandKeyField(this.#ports.seatBrand?.(id)),
         models, ...(unavailable ? { unavailable } : {}), ...(loading ? { loading } : {}), ...(id === runtime ? { default: true as const } : {}) }
     })
     let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null
@@ -869,7 +874,7 @@ export class PhoneWork {
   }
 
   #context(runtime: RuntimeId): ThreadContext {
-    return { home: this.#ports.home, seat: this.#ports.seatName(runtime) ?? 'Agent', hasSecret: this.#ports.hasSecret }
+    return { home: this.#ports.home, seat: this.#ports.seatName(runtime) ?? 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(runtime) } : {}), ...brandKeyField(this.#ports.seatBrand?.(runtime)), hasSecret: this.#ports.hasSecret }
   }
 
   /**
@@ -1109,7 +1114,7 @@ export class PhoneWork {
   /** The one admitted root a project name stands for now to this device, or null when none or several do. */
   #projectRoot(project: string, device: string): string | null {
     try {
-      const roots = this.#projectNames(!!this.#ports.flowDoorOf?.(device)).get(project)
+      const roots = this.#projectNames(this.#ports.deviceKind?.(device) === 'assistant').get(project)
       return roots?.length === 1 ? roots[0]! : null
     } catch { return null }
   }
@@ -1443,7 +1448,18 @@ export class PhoneWork {
     }))]
   }
 
+  /** A start, once per key when there is one. A key in use elsewhere, or a start that may have been made, is said and not tried again. */
   async sessionStart(params: HostParams<'workspace/session/start'>): Promise<HostResult<'workspace/session/start'>> {
+    const { key, device: _device, phone: _phone, ...start } = params
+    if (key === undefined) return this.#sessionStart(start, true)
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
+    if (!acts) return refuse('Start this on the desk.')
+    const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', () => this.#sessionStart(start, this.#ports.deviceKind?.(device.id) !== 'browser'))
+    return 'id' in answer ? answer : { id: '', ...answer }
+  }
+
+  /** `mark`: listed as started from a phone. */
+  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean): Promise<HostResult<'workspace/session/start'>> {
     let cwd: string | undefined
     if (params.project !== undefined) {
       const matches = this.#projectNames().get(params.project) ?? []
@@ -1463,7 +1479,7 @@ export class PhoneWork {
       if (!selected || !this.#ports.imageInput?.(selected)) return { id: '', problem: 'This agent does not accept photos.' }
     }
     return this.startInProject({ ...params, cautious: true }, cwd, async (id, runtime) => {
-      if (id) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
+      if (id && mark) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
     }, undefined, undefined, this.#content(params))
   }
 
@@ -1517,7 +1533,26 @@ export class PhoneWork {
     })
   }
 
-  async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<HostResult<'workspace/session/send'>> {
+  /**
+   * A paired device's message, once per key when it sends one. Refused before anything left, its key is free again. A
+   * failure after the message began to go does not say it stayed here, so the key stays taken and the device is told
+   * to look first.
+   */
+  async sessionSendOnce(params: HostParams<'workspace/session/send'>): Promise<HostResult<'workspace/session/send'>> {
+    const { key, device: _device, phone: _phone, ...message } = params
+    if (key === undefined) return this.sessionSend(message)
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
+    if (!acts) return refuse('Send this on the desk.')
+    return acts.once<{ readonly queued?: boolean }>(device.id, key, 'session-send', message.id, async () => {
+      let began = false
+      try { return await this.sessionSend(message, undefined, () => { began = true }) } catch (error) {
+        if (began) throw new PhoneActUnsettled()
+        throw error
+      }
+    })
+  }
+
+  async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<{ readonly queued?: boolean }> {
     const { runtime, session } = this.#target(params.id)
     const problem = this.#ports.agentProblem?.(runtime)
     if (problem && !input) return refuse(problem)

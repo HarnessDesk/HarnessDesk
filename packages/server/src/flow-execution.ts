@@ -603,7 +603,7 @@ export class ExecutionFiles {
 export const sourceDigest = (source: string): string => createHash('sha256').update(source).digest('hex')
 
 /** The origin stamp as a run keeps it: only the fields its door's stamp has, copied one by one, never a request's own object. */
-const startedByOf = (by: NonNullable<FlowExecution['startedBy']>): NonNullable<FlowExecution['startedBy']> => by.via === 'phone' || by.via === 'assistant'
+const startedByOf = (by: NonNullable<FlowExecution['startedBy']>): NonNullable<FlowExecution['startedBy']> => by.via === 'phone' || by.via === 'browser' || by.via === 'assistant'
   ? { via: by.via, client: by.client, ...(by.name ? { name: by.name } : {}), ...(by.request ? { request: by.request } : {}) }
   : { via: by.via, client: by.client }
 
@@ -760,10 +760,10 @@ export const RUN_CHECK_CLEAN = 'This ran in a clean checkout of the commit, with
 
 export const CHECK_CWD_OUTSIDE = 'This check points outside the project. Choose a folder inside the project and review it again.'
 /**
- * Whether a Run was started away from the desk: by a paired phone, or by an assistant connected through the account.
- * Both doors promise the same of where its work happens, so both are held to the same rules below.
+ * Whether a Run was started away from the desk: by a paired phone or browser, or by an assistant connected through the account.
+ * Each door promises the same of where its work happens, so all are held to the same rules below.
  */
-const startedAway = (run: Pick<StoredFlowExecution, 'startedBy'>): boolean => run.startedBy?.via === 'phone' || run.startedBy?.via === 'assistant'
+const startedAway = (run: Pick<StoredFlowExecution, 'startedBy'>): boolean => run.startedBy?.via === 'phone' || run.startedBy?.via === 'browser' || run.startedBy?.via === 'assistant'
 /**
  * Work started away from the desk never runs a command in the project's own folder, which the person may have open
  * with work of their own in it. A check that has no writer's checkout to run in, and no `base` to open one from,
