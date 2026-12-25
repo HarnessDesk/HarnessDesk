@@ -614,14 +614,15 @@ it('folds equivalent visits into one flat row and selects its latest recorded ro
   } finally { act(() => root.unmount()) }
 })
 
-it.each(['complete', 'stopped', 'stalled'] as const)('the compact %s ending retains reasons without repeating the bar state', scene => {
+it.each(['complete', 'stopped', 'stalled'] as const)('the compact %s ending keeps its reason, and says a stop with none as a whole sentence', scene => {
   const input = runFixture(scene)
   const { container, done } = withFlow({ model: runTimeline(input), execution: input.execution, stepsInput: input })
   try {
     const ending = container.querySelector('[data-slot="run-ending"]')
-    expect(ending?.textContent ?? '').not.toContain(scene === 'complete' ? 'Settled' : scene === 'stopped' ? 'Stopped' : 'Needs you')
+    expect(ending?.textContent ?? '').not.toContain(scene === 'complete' ? 'Settled' : scene === 'stopped' ? 'By you' : 'Needs you')
     if (scene === 'complete') expect(ending?.textContent).toContain('Nothing waits.')
-    if (scene === 'stopped') expect(ending?.textContent).toContain('By you')
+    // With no reason beside it, "By you" alone would not say what was done.
+    if (scene === 'stopped') expect(ending?.textContent).toContain('Stopped by you')
     if (scene === 'stalled') expect(container.querySelector('[data-slot="run-need"]')).not.toBeNull()
   } finally { done() }
 })

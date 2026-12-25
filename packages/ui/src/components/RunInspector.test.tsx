@@ -326,13 +326,13 @@ it('says who stopped the Run beside the reason, as the board does', () => {
   const stopped = (end: object, reason: string | null) => ({ ...fixture, execution: { ...fixture.execution, state: 'stopped', end: { kind: 'stopped', ...end }, reason } as typeof fixture.execution })
   for (const [end, reason, said] of [
     [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'Wrong branch', 'Wrong branch · By an assistant · Acme Helper'],
-    // A reason that only says it was stopped adds nothing to who stopped it, so that is said once.
-    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'By you'],
-    [{ by: 'person', via: { via: 'phone', client: 'device-1' } }, 'the person stopped this flow', 'By you · From a phone'],
-    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'An assistant stopped this Run.', 'By an assistant · Acme Helper'],
-    [{ by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run.', 'By the Lead'],
-    [{ by: 'desk' }, 'The desk stopped this Run.', 'By the desk'],
-    [{ by: 'desk' }, null, 'By the desk'],
+    // A reason that only says it was stopped adds nothing to who stopped it, so that is said once, and as a whole sentence: nothing stands beside it.
+    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'Stopped by you'],
+    [{ by: 'person', via: { via: 'phone', client: 'device-1' } }, 'the person stopped this flow', 'Stopped by you · From a phone'],
+    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'An assistant stopped this Run.', 'Stopped by an assistant · Acme Helper'],
+    [{ by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run.', 'Stopped by the Lead'],
+    [{ by: 'desk' }, 'The desk stopped this Run.', 'Stopped by the desk'],
+    [{ by: 'desk' }, null, 'Stopped by the desk'],
   ] as const) {
     const view = render({ input: stopped(end, reason) })
     try {

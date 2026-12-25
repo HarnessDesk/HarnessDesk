@@ -762,7 +762,7 @@ it.each(['Overview', 'Run'])('stops the %s Run with only its open Seats, from ca
     const stop = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Stop run…')!
     expect(stop.disabled).toBe(true)
     expect(stop.title).toBe('This Run is not running')
-    expect(container.textContent).toContain('By you')
+    expect(container.textContent).toContain('Stopped by you')
   } else {
     act(() => (row('Overview') as HTMLButtonElement).click())
     expect(container.textContent).toContain('Stop run…')

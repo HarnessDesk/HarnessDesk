@@ -5,7 +5,7 @@ import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
-import { ownStopReason, runStopper, stoppedLine, stoppedTitle } from '@harnessdesk/client/views'
+import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
 import { roundWords } from '../lib/team-run-facts'
@@ -240,7 +240,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {[endingDetail(ending?.detail ?? null), stoppedBy].filter(Boolean).join(' · ')}
+          {stopper ? words(stoppedWords(stopper, endingDetail(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>

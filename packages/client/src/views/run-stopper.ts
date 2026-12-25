@@ -26,9 +26,11 @@ const WHO = { person: 'you', assistant: 'an assistant', lead: 'the Lead', desk: 
 /** "Stopped by an assistant": an ending's title, the same on every surface. */
 export const stoppedTitle = (stopper: RunStopper): string => `Stopped by ${WHO[stopper.who]}`
 
-/** "By an assistant · Builder", "By you · From the command line": the line that says who, beside an ending's own words. */
-export const stoppedLine = (stopper: RunStopper): string => [`By ${WHO[stopper.who]}`, stopper.name,
+const withFacts = (said: string, stopper: RunStopper): string => [said, stopper.name,
   stopper.from === 'cli' ? 'From the command line' : stopper.from === 'phone' ? 'From a phone' : null].filter(Boolean).join(' · ')
+
+/** "By an assistant · Builder", "By you · From the command line": the line that says who, beside an ending's own words. */
+export const stoppedLine = (stopper: RunStopper): string => withFacts(`By ${WHO[stopper.who]}`, stopper)
 
 /** The sentences a Stop records when nobody wrote a reason: they say it was stopped, and by whom, and nothing else. */
 const ONLY_STOPPED = /^(?:you|the person|an assistant|the lead|the desk) stopped this (?:run|flow)\.?(?: no further step starts\.?)?(?: its cards and findings are kept\.?)?$/i
@@ -37,6 +39,9 @@ const ONLY_STOPPED = /^(?:you|the person|an assistant|the lead|the desk) stopped
 export const ownStopReason = (reason: string | null | undefined): string | null =>
   reason && !ONLY_STOPPED.test(reason.trim()) ? reason : null
 
-/** A stop said once: the reason that was given, then who. A reason that only names who is left out. */
-export const stoppedWords = (stopper: RunStopper, reason: string | null | undefined): string =>
-  [ownStopReason(reason), stoppedLine(stopper)].filter(Boolean).join(' · ')
+/** A stop said once: the reason that was given, then who. With no reason of its own, who stopped it is the whole
+ * sentence, "Stopped by you", because "By you" alone does not say what was done. */
+export const stoppedWords = (stopper: RunStopper, reason: string | null | undefined): string => {
+  const own = ownStopReason(reason)
+  return own ? `${own} · ${stoppedLine(stopper)}` : withFacts(stoppedTitle(stopper), stopper)
+}

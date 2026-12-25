@@ -3906,7 +3906,8 @@ and the timeline reads **Stopped by you**. A Run somebody else stopped names
 them there, in the Teams list, in Details and at its end: **By an assistant** with the name
 the assistant gave, **By the Lead** or **By the desk**, with their reason. A
 stop of yours from elsewhere adds **From the command line** or **From a phone**.
-A reason that only says who stopped it is left out, so that is said once.
+A reason that only says who stopped it is left out, so that is said once. With no
+other reason, Details and the line beside **Run again…** say it whole: **Stopped by you**.
 A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
