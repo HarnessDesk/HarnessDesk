@@ -482,6 +482,8 @@ test('an open person step needs its person only while the run that opened it is 
 
   proof.port.executions = () => [executionWith('stopped')]
   assert.notEqual((await proof.plane.view('g1')).activity, 'needs-you', 'a stopped run is asking nothing more of its unanswered card')
+  // The activity of an open Team reads "working" all the same; what a window goes by before it has read the Run is this.
+  assert.equal((await proof.plane.view('g1')).stageReason, 'stopped')
 
   proof.port.executions = () => [executionWith('running')]
   assert.equal((await proof.plane.view('g1')).activity, 'needs-you', 'a live run still asks its person')

@@ -665,7 +665,9 @@ hover instead. Unread loose-conversation output stays in the Inbox.
 **Teams and their Seats.** Each active Team, and each finished Team until it is
 wrapped, sits inside its project, one indent step beside the project's loose
 conversations. A collapsed working Team shows a spinner; an expanded Team
-leaves running marks to its Seats. Orange **Needs you** means someone
+leaves running marks to its Seats. Before a window has read the Team's Run,
+as right after a start, the row goes by the desk's own reading of the Team, so a
+stopped Team shows no spinner. Orange **Needs you** means someone
 is waiting on you. Blue **New** means news since you last opened the Team:
 it became **Ready to wrap**, a Seat has unread activity, or its Run ended.
 Opening any Team tab clears blue; the host stores when you looked, so windows,
