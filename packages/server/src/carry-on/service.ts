@@ -226,14 +226,18 @@ export interface EndedTurn {
   readonly error?: TurnError | null
 }
 
+/** What a turn that may have run out left to go by: when it ended, and who was signed in then. */
+interface AsItEnded { readonly at: number; readonly who: AskWho }
+
 /**
  * When the stuck account comes back: the first of the fresh meter's reading,
- * the reset the failure itself stated, and the cached meter's, that is still
- * ahead — a meter with no reset, or a past one, does not hide what the refusal
- * said (#2331).
+ * the reset the failure itself stated, and the cached meter's, that was still
+ * ahead as the turn ended — a meter with no reset, or a past one, does not hide
+ * what the refusal said (#2331). One that came while the desk was reading has
+ * come, which is not the same as not known.
  */
-const firstReset = (now: number, ...readings: readonly (number | null | undefined)[]): number | null =>
-  readings.find((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > now) ?? null
+const firstReset = (ended: number, ...readings: readonly (number | null | undefined)[]): number | null =>
+  readings.find((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > ended) ?? null
 
 /** Moves a rule has made for this incident, which stops at `CARRY_ON_HOPS`. The person's own pick is not one of them. */
 const nextHop = (record: CarryOnRecord, picked?: true): number => picked ? record.hops : Math.min(CARRY_ON_HOPS_KEPT, record.hops + 1)
@@ -267,8 +271,8 @@ export class CarryOnService {
   /** Per seat incident, the candidates whose replacement refused to open: they stay refused for that incident. */
   readonly #unopened = new Map<string, ReadonlyMap<string, string>>()
   readonly #capacityNotified = new Set<string>()
-  /** Who was signed in as the last few turns that may have run out ended, by turn. */
-  readonly #endedOn = new Map<string, Promise<CarryOnAccount | null>>()
+  /** When the last few turns that may have run out ended, and who was signed in then, by turn. */
+  readonly #endedOn = new Map<string, AsItEnded>()
   #closed = false
   readonly #markerWrites = new Set<Promise<boolean>>()
   constructor(private readonly ports: CarryOnPorts) {
@@ -787,7 +791,7 @@ export class CarryOnService {
     if (turn.status === 'inProgress') return false
     // Anything the person sends from here on is the continuation, not this failure.
     const fence = this.#fence(runtime, sessionId)
-    const ranOutOn = this.#asItEnded(runtime, sessionId, turn, !!expected)
+    const ending = this.#asItEnded(runtime, sessionId, turn, !!expected)
     // Read the meter before the queue: it is a vendor call, and nothing else should wait on it.
     const meter = carryOnMayTake(turn)
       ? await this.ports.meter(runtime).catch(() => null) : null
@@ -825,7 +829,7 @@ export class CarryOnService {
         } else {
           if (prior.runtime === runtime && prior.sessionId === sessionId && prior.turnId === turn.id) return true
           // The continuation hit a limit too: the same incident goes on, in the conversation that now carries it.
-          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, ranOutOn, turn.error?.resetsAt)
+          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, ending, turn.error?.resetsAt)
           return true
         }
       }
@@ -840,25 +844,27 @@ export class CarryOnService {
       // A Lead chat keeps the Lead's recovery. A seat no running run holds (an old room's flow) keeps its own.
       if (owner === 'lead') return false
       if (owner === 'seat' && !(this.ports.seat && await this.ports.seat.of(runtime, sessionId).catch(() => null))) return false
-      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, ranOutOn, meter, turn.error?.resetsAt); return true }
-      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, ranOutOn, own?.throttle ? own : undefined, turn.error?.resetsAt)
+      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, ending, meter, turn.error?.resetsAt); return true }
+      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, ending, own?.throttle ? own : undefined, turn.error?.resetsAt)
       return true
     }).catch(error => { if (!(error instanceof CarryOnCapacityError)) throw error; this.#capacity({ runtime, sessionId }); return true })
   }
 
   /**
-   * Who a turn that may have run out ran out on, asked before anything else is waited for: whoever signs in after it is
-   * somebody else. A turn looked at again later, once its receipt is in, goes by what was read as it ended.
+   * When a turn that may have run out ended, and who it ran out on, asked before anything else is waited for: whoever
+   * signs in after it is somebody else. A turn looked at again later, once its receipt is in, goes by what was read as
+   * it ended.
    */
-  #asItEnded(runtime: string, sessionId: string, turn: EndedTurn, again: boolean): AskWho {
-    if (!carryOnMayTake(turn)) return async () => UNTOLD
+  #asItEnded(runtime: string, sessionId: string, turn: EndedTurn, again: boolean): AsItEnded {
+    const untold: AsItEnded = { at: this.#now(), who: async () => UNTOLD }
+    if (!carryOnMayTake(turn)) return untold
     const key = carryOnTurnKey(runtime, sessionId, turn.id)
     if (!again && !this.#endedOn.has(key)) {
-      this.#endedOn.set(key, this.ports.signedInAs(runtime, 'turnEnds').catch(() => UNTOLD))
+      const said = this.ports.signedInAs(runtime, 'turnEnds').catch(() => UNTOLD)
+      this.#endedOn.set(key, { at: untold.at, who: () => said })
       if (this.#endedOn.size > 64) this.#endedOn.delete(this.#endedOn.keys().next().value!)
     }
-    const said = this.#endedOn.get(key) ?? Promise.resolve(UNTOLD)
-    return () => said
+    return this.#endedOn.get(key) ?? untold
   }
 
   /** Invalidate in-flight decisions when the person changes the conversation's history. */
@@ -1003,12 +1009,12 @@ export class CarryOnService {
 
   // ------------------------------------------------------------ the steps
 
-  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, ranOutOn: AskWho, meter?: { readonly resetsAt: number | null } | null, stated?: number): Promise<void> {
+  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, meter?: CarryOnMeter | null, stated?: number): Promise<void> {
     const spent = own?.throttle ? own.backoff ?? 0 : 0
     if (spent >= RETRY_ATTEMPTS) {
       // Backed off twice and still refused: a limit after all. The last refusal's stated reset goes with it, so
       // "Wait until reset" has a time to wait for (#2546).
-      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, ranOutOn, own, stated)
+      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, ending, own, stated)
       return
     }
     const described = this.ports.describe(runtime)
@@ -1024,14 +1030,22 @@ export class CarryOnService {
     this.#arm(record)
   }
 
-  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: { readonly resetsAt: number | null } | null, fence: Fence, owner: CarryOnOwner, ranOutOn: AskWho, throttled?: CarryOnRecord, stated?: number): Promise<void> {
+  /** When the account a turn ran out on is back, as far as anything says; it may have come while the meter was read. */
+  #backAt(runtime: string, cause: CarryOnCause, ended: number, meter: CarryOnMeter | null, stated: number | undefined): number | null {
+    // A billing refusal has no window that comes back: a meter's reset would offer a wait that ends refused again.
+    if (cause === 'billing') return null
+    // Read after the reset the refusal names, a meter with room again gives the next one, which nothing waits for.
+    if (stated !== undefined && stated > ended && stated <= this.#now() && meter && !meter.reached && !meter.blocked) return stated
+    return firstReset(ended, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
+  }
+
+  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, throttled?: CarryOnRecord, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const model = this.ports.modelOf(runtime, sessionId)
     const rule = this.ports.policy(agent)
     const now = this.#now()
-    // A billing refusal has no window that comes back: a meter's reset would offer a wait that ends refused again.
-    const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
+    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, stated)
     // Markers an earlier incident here still waits to write go on with this one.
     const previous = this.#incidents.get(runtime, sessionId)
     const waiting = previous?.unwritten
@@ -1042,13 +1056,13 @@ export class CarryOnService {
       ...(waiting?.length ? { unwritten: waiting } : {}),
       incidentId: randomUUID(), runtime, sessionId, owner, state: 'deciding', cause, turnId, agent,
       from: side(described, runtime, model), ...(model ? { model } : {}),
-      resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null, nextAt: null, openedAt: now, lastAt: now,
+      resetsAt, nextAt: null, openedAt: now, lastAt: now,
       account: UNTOLD,
       tried: [], hops: 0, ...(throttled?.backoff ? { backoff: throttled.backoff } : {}), alwaysScope: rule.from,
       handled: [...(throttled?.handled ?? []), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     })
-    const [known, input] = await Promise.all([this.#known(claimed, ranOutOn), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
-    await this.#act(known, decide(input, now), fence)
+    const [known, input] = await Promise.all([this.#known(claimed, ending.who), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
+    await this.#act(known, decide(input, ending.at), fence)
   }
 
   /** Who it ran out on. The claim is on disk without it, so a desk that quits before it is read asks. */
@@ -1057,13 +1071,13 @@ export class CarryOnService {
   }
 
   /** A continuation hit a limit too: the rule decides again, with what was tried carried over. An answer was for one move. */
-  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, ranOutOn: AskWho, stated?: number): Promise<void> {
+  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, ending: AsItEnded, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const rule = this.ports.policy(agent)
     const now = this.#now()
     const model = this.ports.modelOf(runtime, sessionId)
-    const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
+    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, stated)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
     const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, account: _f, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId
@@ -1071,11 +1085,11 @@ export class CarryOnService {
       ...kept, runtime, sessionId, state: 'deciding', cause, turnId, agent, from: side(described, runtime, model), ...(model ? { model } : {}),
       // A new question, about this agent: an answer to the last one does not fit it, nor does the place its rule was read from.
       question: (prior.question ?? 0) + 1, alwaysScope: rule.from, agents: [...new Set([...prior.agents ?? [], prior.agent])].slice(-16),
-      resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null, nextAt: null, lastAt: now, tried, account: UNTOLD,
+      resetsAt, nextAt: null, lastAt: now, tried, account: UNTOLD,
       handled: [...(prior.handled ?? [carryOnTurnKey(prior.runtime, prior.sessionId, prior.turnId)]), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     } as CarryOnRecord, moved ? { runtime: prior.runtime, sessionId: prior.sessionId } : undefined)
-    const [known, input] = await Promise.all([this.#known(claimed, ranOutOn), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
-    await this.#act(known, decide(input, now), fence)
+    const [known, input] = await Promise.all([this.#known(claimed, ending.who), this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents)])
+    await this.#act(known, decide(input, ending.at), fence)
   }
 
   async #act(record: CarryOnRecord, action: CarryOnAction, fence: Fence): Promise<CarryOnRecord> {

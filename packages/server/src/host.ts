@@ -6283,19 +6283,23 @@ export class Host {
   async #leadHere(): Promise<boolean> {
     const last = this.#leadJournal?.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
     if (last?.role === 'user' && (last.source ?? 'person') === 'person' && last.at !== undefined && Date.now() - last.at < LEAD_ANSWERING_MS && this.#leadControls?.answering) return true
-    return await this.#leadPresence?.here() ?? false
+    return this.#personHere()
   }
   /** When the person last used a window of this desk, or sent something from a phone. */
   #personAt: number | null = null
   #personIsHere(): void { this.#personAt = Date.now(); this.#leadPresence?.touched() }
+  /** Whether somebody used a window or looked at a phone lately, also when that was before the Lead's own record was opened. */
+  async #personHere(): Promise<boolean> {
+    const at = this.#personAt, now = Date.now()
+    if (at !== null && at <= now && now - at < (this.options.leadHereMs ?? LEAD_HERE_MS)) return true
+    return await this.#leadPresence?.here() ?? false
+  }
   /**
    * Whether the desk may send on, by itself, a conversation whose account has its allowance back. The person is there,
    * or let its agent work while they are away; the same switch the Lead goes by, and it stands with the Lead off.
    */
   async #mayGoOn(agent: string): Promise<boolean> {
-    const at = this.#personAt, now = Date.now()
-    if (at !== null && at <= now && now - at < (this.options.leadHereMs ?? LEAD_HERE_MS)) return true
-    return await this.#leadPresence?.here() || await this.#leadManager().mayWorkAlone(agent)
+    return await this.#personHere() || await this.#leadManager().mayWorkAlone(agent)
   }
   /** Counts what each agent said about its sign-in changing, so a reading that ran across one is not taken for either side of it. */
   readonly #signIns = new Map<string, number>()

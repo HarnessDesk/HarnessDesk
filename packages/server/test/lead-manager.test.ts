@@ -10,13 +10,17 @@ import { tempDir } from './scratch.js'
 interface Made { id: string; slot?: string; brand?: string; manager?: 'ask' | 'never'; alone?: 'never'; health?: string; learns?: 'ask' | 'never' }
 const usageOf = (value: { signedOut?: boolean; reached?: number | 'undated'; fetchedAt?: number }): UsageReport => ({ fetchedAt: value.fetchedAt ?? 1000, lanes: value.reached ? [{ id: 'week', label: 'Week', usedPercent: 100, resetsAt: value.reached === 'undated' ? null : value.reached }] : [], reached: value.reached ? 'week' : null,
   ...(value.signedOut ? { error: { message: 'Signed out', needsSignIn: true } } : {}) }) as unknown as UsageReport
-const rig = (made: Made[], options: { starting?: () => Promise<void>; key?: boolean; here?: boolean; now?: number; usage?: Record<string, UsageReport> } = {}) => {
+const rig = (made: Made[], options: { starting?: () => Promise<void>; key?: boolean; here?: boolean; now?: number; usage?: Record<string, UsageReport>; answers?: true } = {}) => {
   const home = tempDir('hd-lead-manager-'), started: string[] = [], opened: string[] = [], state = { key: options.key ?? false, here: options.here ?? true }
   const infos = made.map(one => ({ ...one }))
   const runtimes = infos.map(one => ({
     get info() { return { id: one.id, presentation: { name: one.id.toUpperCase(), ...(one.brand ? { brand: one.brand } : {}) }, ...(one.manager ? { manager: { how: 'x' } } : {}), ...(one.manager === 'never' || one.alone === 'never' ? { unattended: 'never' } : {}) } },
     health: () => one.health === 'missing' ? { state: 'unavailable', reason: 'notInstalled', message: '' } : { state: one.health ?? 'ready' },
-    openManager: async () => { opened.push(one.id); throw new Error('unused') },
+    openManager: async () => {
+      opened.push(one.id)
+      if (!options.answers) throw new Error('unused')
+      return { model: 'm', ended: null, turn: async () => ({ text: `From ${one.id}.` }), usage: () => ({ inputTokens: 1, cachedInputTokens: 0, outputTokens: 1 }), close: async () => {} }
+    },
   })) as unknown as AgentRuntime[]
   const manager = new LeadManager({ home, runtimes: () => runtimes, now: () => options.now ?? 1000,
     // Only the desk knows that a runtime is one more account of another: the runtime itself never says so.
@@ -172,6 +176,28 @@ test('who takes over when the chosen agent runs out is the person\'s: any, one t
   assert.deepEqual((await r.manager.view()).next, { kind: 'wait' })
   assert.deepEqual((await r.manager.view()).use, { kind: 'agent', agent: 'one' }, 'who it runs on is as it was')
   await assert.rejects(r.manager.choose({ next: { kind: 'agent', agent: 'nobody' } }), /lead-agent-missing/)
+})
+
+test('a stand-in gives way once the person says anew who takes over, and the one they chose to run it stays', async () => {
+  for (const [use, next, then] of [['one', { kind: 'agent', agent: 'three' }, 'three'], ['one', { kind: 'wait' }, null], ['two', { kind: 'agent', agent: 'three' }, 'two']] as const) {
+    const r = rig([{ id: 'one', manager: 'ask' }, { id: 'two', manager: 'ask' }, { id: 'three', manager: 'ask' }], { usage: { one: usageOf({ reached: 9000 }) }, answers: true })
+    const said: object[] = []
+    const ask = async (text: string): Promise<string> => {
+      said.push({ role: 'user', content: [{ type: 'text', text }] })
+      const response = await r.manager.transport.send({ requestId: text, origin: 'https://api.anthropic.com', path: '/v1/messages', method: 'POST', headers: {} as never, maxResponseBytes: 1_048_576, signal: new AbortController().signal,
+        body: JSON.stringify({ model: 'm', max_tokens: 10, stream: false, system: [{ type: 'text', text: 'Manage.' }], tools: leadToolDefinitions, messages: said }) })
+      const { content } = JSON.parse(response.body) as { content: { text: string }[] }
+      said.push({ role: 'assistant', content }); return content[0]!.text
+    }
+    await r.manager.choose({ use: { kind: 'agent', agent: use } })
+    assert.equal(await ask('Hi'), 'From two.')
+    assert.equal(await ask('And now?'), 'From two.')
+    assert.deepEqual(r.opened, ['two'], 'one conversation')
+    await r.manager.choose({ next })
+    if (then) assert.equal(await ask('Still there?'), `From ${then}.`)
+    else await assert.rejects(ask('Still there?'))
+    assert.deepEqual(r.opened, then === 'three' ? ['two', 'three'] : ['two'])
+  }
 })
 
 test('waiting is for an agent that ran out: one that is signed out is passed over whatever was chosen', async () => {
