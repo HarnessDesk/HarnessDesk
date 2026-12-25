@@ -326,11 +326,19 @@ it('says who stopped the Run beside the reason, as the board does', () => {
   const stopped = (end: object, reason: string | null) => ({ ...fixture, execution: { ...fixture.execution, state: 'stopped', end: { kind: 'stopped', ...end }, reason } as typeof fixture.execution })
   for (const [end, reason, said] of [
     [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'Wrong branch', 'Wrong branch · By an assistant · Acme Helper'],
-    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'You stopped this Run. No further step starts. · By you'],
+    // A reason that only says it was stopped adds nothing to who stopped it, so that is said once.
+    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'By you'],
+    [{ by: 'person', via: { via: 'phone', client: 'device-1' } }, 'the person stopped this flow', 'By you · From a phone'],
+    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'An assistant stopped this Run.', 'By an assistant · Acme Helper'],
+    [{ by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run.', 'By the Lead'],
+    [{ by: 'desk' }, 'The desk stopped this Run.', 'By the desk'],
     [{ by: 'desk' }, null, 'By the desk'],
   ] as const) {
     const view = render({ input: stopped(end, reason) })
-    try { expect(view.container.textContent).toContain(said) } finally { view.close() }
+    try {
+      expect(view.container.textContent).toContain(said)
+      expect(view.container.textContent).not.toMatch(/stopped this (?:Run|flow)/i)
+    } finally { view.close() }
   }
 })
 it('reads findings rows and falls back to the Run when the selected card is gone', () => {

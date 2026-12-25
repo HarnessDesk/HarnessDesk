@@ -29,3 +29,14 @@ export const stoppedTitle = (stopper: RunStopper): string => `Stopped by ${WHO[s
 /** "By an assistant · Builder", "By you · From the command line": the line that says who, beside an ending's own words. */
 export const stoppedLine = (stopper: RunStopper): string => [`By ${WHO[stopper.who]}`, stopper.name,
   stopper.from === 'cli' ? 'From the command line' : stopper.from === 'phone' ? 'From a phone' : null].filter(Boolean).join(' · ')
+
+/** The sentences a Stop records when nobody wrote a reason: they say it was stopped, and by whom, and nothing else. */
+const ONLY_STOPPED = /^(?:you|the person|an assistant|the lead|the desk) stopped this (?:run|flow)\.?(?: no further step starts\.?)?(?: its cards and findings are kept\.?)?$/i
+
+/** The reason somebody gave for a stop; null when it says no more than who stopped it. */
+export const ownStopReason = (reason: string | null | undefined): string | null =>
+  reason && !ONLY_STOPPED.test(reason.trim()) ? reason : null
+
+/** A stop said once: the reason that was given, then who. A reason that only names who is left out. */
+export const stoppedWords = (stopper: RunStopper, reason: string | null | undefined): string =>
+  [ownStopReason(reason), stoppedLine(stopper)].filter(Boolean).join(' · ')

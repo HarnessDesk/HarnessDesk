@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { endedOnPersonAnswer, type FlowExecution } from '@harnessdesk/protocol'
 import { runNeedsAttention } from '../../src/views/run-attention.js'
 import { runStory, stepsNotReached } from '../../src/views/run-story.js'
-import { runStopper, stoppedLine } from '../../src/views/run-stopper.js'
+import { ownStopReason, runStopper, stoppedLine, stoppedWords } from '../../src/views/run-stopper.js'
 
 /** The Alignment Flow's shape: propose, a person aligns, then build. */
 const alignment = (patch: Partial<FlowExecution> = {}): FlowExecution => ({
@@ -44,6 +44,24 @@ describe('runStory', () => {
     const story = runStory({ execution, publication: { label: 'Not posted', tone: 'warning', needsYou: true },
       findingReason: 'This review round closed without a recorded review.' })
     assert.equal(story.title, 'Propose answered disagree')
+  })
+  it('says who stopped a Run once, whoever it was, and keeps a reason that says more', () => {
+    const ends: readonly (readonly [NonNullable<FlowExecution['end']>, string, string])[] = [
+      [{ kind: 'stopped', by: 'person' }, 'You stopped this Run. No further step starts.', 'By you'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'cli', client: 'harnessdesk@1.0.0' } }, 'the person stopped this flow', 'By you · From the command line'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Example assistant@2.1.0' } }, 'An assistant stopped this Run.', 'By an assistant · Example assistant'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run', 'By the Lead'],
+      [{ kind: 'stopped', by: 'desk' }, 'The desk stopped this Run. Its cards and findings are kept.', 'By the desk'],
+    ]
+    for (const [end, plain, said] of ends) {
+      const stopper = runStopper(end)!
+      assert.equal(stoppedWords(stopper, plain), said)
+      assert.equal(stoppedWords(stopper, null), said)
+      assert.equal(stoppedWords(stopper, 'Not needed now'), `Not needed now · ${stoppedLine(stopper)}`)
+      assert.equal(runStory({ execution: alignment({ state: 'stopped', end, reason: plain }) }).detail, null)
+    }
+    // Only the whole sentence says nothing more: what a person wrote after it stays.
+    assert.equal(ownStopReason('You stopped this Run because the branch is wrong.'), 'You stopped this Run because the branch is wrong.')
   })
   it('says working, settled, stopped and budget endings in one place', () => {
     assert.equal(runStory({ execution: alignment() }).state, 'working')

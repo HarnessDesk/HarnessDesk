@@ -59,7 +59,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
-import { approvedInPlace, runStopper, shownOutcome, stoppedLine } from '@harnessdesk/client/views'
+import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
 import { lifecycleWords, moreLeft } from '../lib/findings'
@@ -302,7 +302,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const { execution } = input
   const checkout = checkoutWait(execution)
   const stopper = runStopper(execution.end)
-  const reason = checkout?.summary ?? ([execution.reason, stopper && stoppedLine(stopper)].filter(Boolean).join(' · ') || null)
+  const reason = checkout?.summary ?? (stopper ? stoppedWords(stopper, execution.reason) : execution.reason || null)
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound

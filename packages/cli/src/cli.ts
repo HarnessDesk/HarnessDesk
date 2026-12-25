@@ -1,6 +1,6 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
-import { runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
+import { ownStopReason, runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
@@ -2019,7 +2019,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   if (rawFailure && code === undefined) throw rawFailure
   state ??= client?.snapshot().runs.find(run => run.id === args.target)?.state ?? null
   output(io, args, { run: args.target, state, reason, ...(stopped ? { end: stopped.end } : {}) },
-    () => line(io, [args.target, state, stopped && stoppedWords(stopped), reason]))
+    () => line(io, [args.target, state, stopped && stoppedWords(stopped), stopped ? ownStopReason(reason) : reason]))
   return code!
 }
 
@@ -2049,7 +2049,7 @@ async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
       return 0
     }
     const run = await client.call('flow/execution/stop', { run: args.target!, reason: args.reason! })
-    output(io, args, run, () => line(io, [run.id, run.state, stoppedWords(run), run.reason]))
+    output(io, args, run, () => line(io, [run.id, run.state, stoppedWords(run), ownStopReason(run.reason)]))
     return 0
   } finally { client.close() }
 }
