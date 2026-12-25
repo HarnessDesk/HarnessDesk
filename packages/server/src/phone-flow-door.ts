@@ -72,6 +72,8 @@ export interface PhoneFlowDoorPorts {
   readonly runOfRequest: (device: string, key: string, since: number) => { readonly id: string; readonly goal: string; readonly running: boolean } | null
   /** Whether this device is still paired here and may still run things. Asked again right before a start begins. */
   readonly paired: (device: string) => boolean
+  /** Whether the desk's connections to paired devices are up. They close first when it quits, or Mobile is turned off. */
+  readonly connected: () => boolean
   /** Which pairing a start came under, taken as it comes in: a device removed and paired again is another one. */
   readonly pairing?: (device: string) => number | null
   /** The agent a runtime is, whatever the person called its account. */
@@ -132,6 +134,11 @@ export const BROWSER_STARTS_OFF = 'Starting work is off for this browser. Turn o
 const CHANGED = 'This Flow changed on the computer. Look at it again before you start.'
 const PREVIEW_GONE = 'Look at this Flow again before you start: the computer holds no current look at it for this request.'
 const RESTARTED = 'The computer stopped or restarted before this start finished. Nothing was started.'
+/**
+ * Why a start was refused at its last look when the desk's own connections were gone by then. Nobody took a permission
+ * back, so nothing may say so: the sentence is kept with the key, and is read once the desktop is open again.
+ */
+export const LINK_CLOSED = 'The computer closed its connections before this start finished. Nothing was started.'
 const STILL_FINISHING = 'The computer is still finishing this start. Check what became of it in a moment.'
 
 /**
@@ -421,7 +428,7 @@ export class PhoneFlowDoor {
     // The link proved the phone when the call arrived. It may have been removed, or lost Run, while the Flow was read
     // and the key admitted: nothing starts for it then, and its count goes back.
     if (!this.#ports.paired(device.id)) {
-      const gone = refused('failed', `This ${this.#via} is no longer allowed to start work on this computer.`)
+      const gone = refused('failed', this.#ports.connected() ? `This ${this.#via} is no longer allowed to start work on this computer.` : LINK_CLOSED)
       await this.#ports.starts.settle(device.id, key, gone, claim.ticket).catch(() => {})
       return { id: '', ...gone }
     }

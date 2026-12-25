@@ -283,7 +283,7 @@ import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } fr
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
 import { AssistantStarts } from './assistant-starts.js'
-import { browserStarts, PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
+import { browserStarts, LINK_CLOSED, PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -18646,6 +18646,9 @@ export class Host {
       (one.kind !== 'assistant' || one.tiers.includes('read')))
   }
 
+  /** Whether the desk's connections to paired devices are up. A quit closes them before it stops anything else. */
+  #linkUp(): boolean { return this.#phoneLink?.state().enabled === true }
+
   /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */
   #pairingOf(device: string): number | null {
     return this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt ?? null
@@ -18660,6 +18663,7 @@ export class Host {
    */
   #heldStart(via: DeviceDoor, device: string, pairing: number | null, root: string): () => void {
     const still = () => {
+      if (!this.#linkUp()) throw new Error(LINK_CLOSED)
       const row = this.#phoneLink?.state().devices.find(one => one.id === device)
       if ((row?.kind ?? 'phone') !== via || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
         throw Object.assign(new Error(`This ${via} is no longer allowed to start work on this computer.`), via === 'assistant' ? { wireCode: 'assistantNotAllowed' } : {})
@@ -18683,6 +18687,7 @@ export class Host {
     if (row ? row.kind !== 'browser' : !this.#browsersHeld.has(device)) return undefined
     const pairing = row?.createdAt ?? null
     return () => {
+      if (!this.#linkUp()) throw Object.assign(new Error(LINK_CLOSED), { wireCode: 'tierNotGranted' })
       const now = this.#phoneLink?.state().devices.find(one => one.id === device)
       if (now?.kind !== 'browser' || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
         throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' })
@@ -18723,6 +18728,7 @@ export class Host {
       runOfRequest: (device, key, since) => this.#flows.startedFromDevice(via, device, key, since),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),
+      connected: () => this.#linkUp(),
       pairing: device => this.#pairingOf(device),
       agentName: runtime => this.#agentOf(runtime),
       brand: runtime => {

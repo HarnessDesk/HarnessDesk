@@ -243,7 +243,7 @@ test('an assistant’s request answers with the Run it made, however long ago, w
   const made = [{ id: 'run-1', goal: 'goal-1', running: false, at: now - 30 * 24 * 60 * 60 * 1000 }]
   const door = (via: 'phone' | 'assistant') => new PhoneFlowDoor({
     via, starts: new AssistantStarts(join(dir, `${via}.json`), new McpStarts(join(dir, 'client-starts.json')), () => true), now: () => now, deskName: () => 'Studio',
-    catalog: async () => [], preview: unused, start: unused, paired: () => true,
+    catalog: async () => [], preview: unused, start: unused, paired: () => true, connected: () => true,
     runOfRequest: (_device, key, since) => key === 'key-00001' ? made.findLast(run => run.at >= since) ?? null : null,
   })
   const device = { id: 'device-1', name: 'Example Assistant' }, asked = { flow: 'f', goal: 'Fix it', key: 'key-00001' }
@@ -288,15 +288,16 @@ const desk = async (t: TestContext, agent: { readonly runtime?: FakeRuntime; rea
   await git(work, 'commit', '-q', '-m', 'first')
   await host.call('workspace/open', { path: work })
   let tiers: readonly PhoneTier[] = ['read', 'run'], paired = 1, kind: PhoneDeviceKind = 'assistant'
-  host.attachPhoneLink({
+  const control = {
     state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [
       { id: ASSISTANT.phone, kind, name: 'Example Assistant', tiers, createdAt: paired, lastSeenAt: null, route: 'account' },
       { id: PHONE.phone, name: 'Jane’s phone', tiers: ['read', 'run', 'answer'], createdAt: 1, lastSeenAt: null, route: 'nearby' },
     ] }),
     onChange: () => () => {}, refresh: () => {},
     signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
-  } as unknown as PhoneLinkControl)
-  return { host, work, project: basename(work), setTiers: (next: readonly PhoneTier[]) => { tiers = next }, pairAgain: () => { paired++ }, setKind: (next: PhoneDeviceKind) => { kind = next } }
+  } as unknown as PhoneLinkControl
+  let detach = host.attachPhoneLink(control)
+  return { host, work, project: basename(work), closeLink: () => detach(), openLink: () => { detach = host.attachPhoneLink(control) }, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, pairAgain: () => { paired++ }, setKind: (next: PhoneDeviceKind) => { kind = next } }
 }
 type Listed = { readonly flows: readonly { readonly id: string; readonly name: string; readonly revision: string }[] }
 /** The Flow of that name, as an assistant is listed it. */
@@ -391,7 +392,7 @@ test('the desk knows the name typed for an account, and says which agent it is',
 })
 
 test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {
-  const { host, work, project, setTiers, pairAgain, setKind } = await desk(t)
+  const { host, work, project, setTiers, pairAgain, setKind, closeLink, openLink } = await desk(t)
   const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })
   const { id: flow, revision } = flowNamed(flows)
   const before = (await host.call('app/mcpStarts/get', {})).remaining, web = join(work, 'web')
@@ -442,6 +443,12 @@ test('taking Start work or Read away, or closing the project, stops an assistant
   assert.deepEqual(await opened(), last, 'an assistant’s start is not the person opening the project')
   assert.equal(started.code, undefined, JSON.stringify(started))
   assert.deepEqual((await host.call('goal/list', {})).map(one => String(one.goal.id)), [started.id])
+  // The desktop is quitting, or Mobile was turned off: its connections close first. That is the reason given, and not
+  // that the assistant may no longer start work, which it still may.
+  const cut = await start(closeLink)
+  assert.deepEqual([cut.started.id, cut.started.code, cut.started.problem], ['', 'failed', 'The computer closed its connections before this start finished. Nothing was started.'])
+  openLink()
+  assert.equal((await cut.receipt()).state, 'failed')
   // Start work alone, with Read taken away, is nothing.
   setTiers(['run'])
   assert.equal(((await host.call('workspace/team/flows', { project, ...ASSISTANT })) as { code?: string }).code, 'off')

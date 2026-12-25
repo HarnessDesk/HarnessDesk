@@ -158,7 +158,8 @@ const door = async (home?: string) => {
     },
     runOfRequest: (device, key, since) => state.runs.findLast(run => run.device === device && run.key === key && (run.at ?? state.now) >= since) ?? null,
     // As the host asks it: still paired here, and still allowed to run things.
-    paired: device => attached?.state().devices.some(one => one.id === device && one.tiers.includes('run')) ?? false,
+    paired: device => attached?.state().enabled === true && attached.state().devices.some(one => one.id === device && one.tiers.includes('run')),
+    connected: () => attached?.state().enabled === true,
     brand: runtime => runtime === 'agent-a' ? 'codex' : null,
   })
   const unused = async (): Promise<never> => { throw new Error('not part of this test') }
@@ -781,6 +782,26 @@ test('a phone removed while its start is being admitted starts nothing, and the 
     assert.equal(narrowed.code, 'failed')
     assert.equal(d.state.starts.length, 0)
     reader.close()
+  } finally { await d.done() }
+})
+
+test('a start the desk’s own quit cut off says so, and does not say the phone lost its permission', async () => {
+  const d = await door()
+  try {
+    await d.allowStarts()
+    const phone = await d.pair()
+    await phone.request('workspace/team/preview', look(1))
+    // The desktop closes its connections first when it quits, with the start still under way.
+    d.state.atStart = async () => { await d.running.close() }
+    const from = { phone: phone.id, device: { id: 'phone:quit', label: 'Jane’s phone' } }
+    const answer = await d.host.call('workspace/team/start', { ...go(1), ...from }) as { id: string; code?: string; problem?: string }
+    assert.deepEqual([answer.id, answer.code], ['', 'failed'])
+    assert.equal(answer.problem, 'The computer closed its connections before this start finished. Nothing was started.')
+    // What the key is told afterwards, which is what a page asks once the desktop is back.
+    const receipt = await d.host.call('workspace/team/receipt', { key: key(1), ...from }) as { state: string; problem?: string }
+    assert.deepEqual([receipt.state, receipt.problem], ['failed', answer.problem])
+    assert.equal(d.state.starts.length, 0)
+    assert.equal(await d.started(), 0, 'and the day’s count was given back')
   } finally { await d.done() }
 })
 
