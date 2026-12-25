@@ -588,9 +588,8 @@ export class UsageService {
     const meter = this.#options.meters.get(id) ?? null
     const spend = this.#options.spend?.spendFor(id) ?? null
     const previous = this.#cache.get(id) ?? null
-    // Worth keeping through a failed refresh: a window, a prepaid balance (`hasReading`) or a limit it said was hit, not an error alone.
-    const figures = previous !== null && (previous.lanes.length > 0 || hasReading(previous))
-    const kept = figures || (previous !== null && previous.reached !== null)
+    // Figures worth keeping through a failed refresh: a window, or a prepaid balance (`hasReading`), not an error alone.
+    const kept = previous !== null && (previous.lanes.length > 0 || hasReading(previous))
     // A failure that is not about sign-in says nothing about sign-in (#2141): the last report's needsSignIn stands on
     // every failure below, until a reading or a fresh answer from the source replaces it. A carried-on turn reads it.
     const signInStands = previous?.error?.needsSignIn === true
@@ -613,8 +612,6 @@ export class UsageService {
     let meterAllowed = !this.#meterDenied.has(id)
     // The live source's own failure, kept apart: a file read below may clear `error`, but an old file is not recovery.
     let liveError: UsageReport['error'] = null
-    // The live source answered, so a limit it said was hit before and says nothing of now no longer stands.
-    let liveAnswered = false
 
     // The runtime first: it is the only source that can be live.
     if (!meter?.localBillingOnly && !fileOnly && (runtime.info.capabilities.metered || runtime.getAccountActivity)) {
@@ -639,7 +636,6 @@ export class UsageService {
         // failed check cannot make that judgement; they retain it until the runtime can answer again.
         if (limits === null) { meterAllowed = true; this.#meterDenied.delete(id) }
         if (limits) {
-          liveAnswered = true
           meterAllowed = limits.planLimitsUnavailable !== true
           if (meterAllowed) this.#meterDenied.delete(id)
           else this.#meterDenied.add(id)
@@ -671,8 +667,7 @@ export class UsageService {
     // live figures with a cache.
     let answered = false
     const take = async (candidate: UsageMeter | null): Promise<void> => {
-      // A limit the agent says was hit is an answer too, with or without figures beside it.
-      if (!candidate || !meterAllowed || lanes.length > 0 || reached !== null) return
+      if (!candidate || !meterAllowed || lanes.length > 0) return
       const read = await this.#readMeter(id, candidate)
       // A meter that fails keeps the reading it had, below — but only one it
       // had. With nothing before it, a failure is still silence rather than a
@@ -703,7 +698,7 @@ export class UsageService {
       answered = true
       // Reading an older file is not recovery from a failed live refresh. Keep the newer observation for this
       // account, including its source clock and the failure; a different account must still replace it.
-      if (previous && (figures || (kept && !liveAnswered)) && reading.unverified === undefined && reading.account === previous.account &&
+      if (previous && kept && reading.unverified === undefined && reading.account === previous.account &&
           (reading.fetchedAt < previous.fetchedAt || reading.fetchedAt === previous.fetchedAt && (error !== null || previous.error !== null))) {
         lanes = previous.lanes
         plan = previous.plan
@@ -775,7 +770,7 @@ export class UsageService {
       return this.#finish(id, lastGood, fileOnly)
     }
 
-    if (lanes.length === 0 && !credits && reached === null && !spend && !error && !unverified && !accountActivity && !billing?.kinds.length) {
+    if (lanes.length === 0 && !credits && !spend && !error && !unverified && !accountActivity && !billing?.kinds.length) {
       // Nothing to say about this agent. A card with no content is worse than
       // no card, and the screen names the roster from the runtimes anyway. A
       // balance counts as something: pay-as-you-go has no window to run out
@@ -789,7 +784,7 @@ export class UsageService {
       account = await this.#accountLabel(runtime, !explicit)
     }
     // The ledger's own label only when the ledger is genuinely all we have.
-    if (lanes.length === 0 && reached === null && !answered && spend) source = LEDGER_SOURCE
+    if (lanes.length === 0 && !answered && spend) source = LEDGER_SOURCE
 
     const turns = this.#turnsFor(id, billing, lanes)
 

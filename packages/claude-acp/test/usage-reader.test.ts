@@ -199,6 +199,12 @@ test('the live reader keeps the account\'s own limits, an id for each row, and a
   const extra = { is_enabled: true, monthly_limit: 50, used_credits: 50 }
   const stopped = await read({ limits: [model], extra_usage: { ...extra, spend_limit_reached: true } })
   assert.deepEqual([stopped?.reached, stopped?.credits?.remaining], ['spend_limit_reached', 0])
+
+  // Figures of models nobody uses are passed on as such: refused here, an older file would speak for the account.
+  for (const percent of [0, 100]) {
+    const alone = await read({ limits: [{ ...model, percent }] })
+    assert.deepEqual([alone?.reached, alone?.lanes?.map(lane => [lane.usedPercent, lane.inactive])], [null, [[percent, true]]])
+  }
 })
 
 test('saved file-meter lane pins survive a switch to the live source', async () => {

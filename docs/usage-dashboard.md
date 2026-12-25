@@ -174,8 +174,7 @@ source names, and there is no time to wait for when one of them says none
 for one model that names no model is still one model's, and the session and the
 whole week are the account's own whatever scope is written beside them. Figures
 of unused models alone say nothing of the account (`onlyUnusedModels`): it
-stands as unknown, and unattended work waits. A limit the agent says was hit
-stands without any figure, and no older file replaces it.
+stands as unknown, and unattended work waits.
 The legacy footer and composer use the same source clock and account-wide
 binding lane. Accepted same-account usage reports also update their timestamped
 limits directly, without another request. Older runtime replies cannot roll

@@ -1,4 +1,4 @@
-import { distinctLaneIds, hitLimitOf, laneDecides, lanesWorthKeeping, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
+import { distinctLaneIds, hitLimitOf, lanesWorthKeeping, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
 import { query as openControl } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -99,9 +99,9 @@ const parse = (value: unknown, at: number): RateLimits | null => {
   }
   const extra = object(limits['extra_usage'])
   if (extra['is_enabled'] === true) add('extra-usage', 'Extra usage', 43_200, extra)
-  // Figures of models that are not in use are no reading of the account. A spend limit it says was reached is one.
+  // Figures of unused models alone go on, so that what decides says unknown. A spend limit it says was reached is a reading too.
   const stopped = extra['spend_limit_reached'] === true
-  if (!lanes.some(laneDecides) && !stopped) throw new Error('Usage response contained no measured allowance.')
+  if (lanes.length === 0 && !stopped) throw new Error('Usage response contained no measured allowance.')
   const remaining = typeof extra['monthly_limit'] === 'number' && typeof extra['used_credits'] === 'number'
     ? Math.max(0, extra['monthly_limit'] - extra['used_credits']) : null
   const credits = extra['is_enabled'] === true && remaining !== null && Number.isFinite(remaining)

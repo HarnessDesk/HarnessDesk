@@ -159,6 +159,10 @@ test('figures of models nobody uses never let unattended work start', () => {
     credits: null, reached: null, error: null, fetchedAt: now, staleAfterMs: 120_000 } as unknown as UsageReport
   assert.equal(allowanceOfReport(one, now), 'unknown')
   assert.equal(allowanceOfReport({ ...one, lanes: [] }, now), 'available', 'an account that reports no limits at all is not one of these')
+  // Nor does a lane that only stands in for one nobody measured, unless a prepaid balance speaks for the account.
+  const standIn = { ...one, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 0, windowMinutes: 10_080, resetsAt: null, placeholder: true }] } as UsageReport
+  assert.equal(allowanceOfReport(standIn, now), 'unknown')
+  assert.equal(allowanceOfReport({ ...standIn, credits: { remaining: 5, unit: 'USD' } } as UsageReport, now), 'available')
 })
 
 test('scopes keep model ids and structured surface names when no model display name is supplied', async () => {
