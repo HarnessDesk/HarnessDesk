@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { open, readFile, rename, rm } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   ASSISTANT_PERMISSIONS, assistantName,
@@ -80,7 +81,7 @@ export class Assistants {
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
   /** The page an assistant asked the window to open: the newest one, until a window has opened it, or the folder question, until it is answered. */
-  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout>; /** Every assistant that asked for it; `null` is the command line. */ readonly by: Set<string | null> } | null = null
+  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout>; /** Everyone that asked for it, and whether they asked to go to the folder; `null` is the command line. */ readonly by: Map<string | null, boolean> } | null = null
   /** The folders the person has answered about, so opening HarnessDesk from one does not ask again. Kept while this desk is open. */
   readonly #answered = new Set<string>()
   #loaded: Promise<void> | null = null
@@ -228,21 +229,19 @@ export class Assistants {
     const open = this.#page?.asked
     if (open?.page === 'addProject') {
       if (page.page === 'addProject' && folderKey(page.folder) === folderKey(open.folder)) {
-        this.#page!.by.add(who)
         // The same question. Opening HarnessDesk on the folder adds only that the window goes there after a yes.
-        if (page.show && !open.show) {
-          this.#page = { ...this.#page!, asked: { ...open, show: true } }
-          this.#changed()
-        }
+        this.#page!.by.set(who, page.show === true || this.#page!.by.get(who) === true)
+        this.#settleShow()
         return
       }
       throw refusal('assistantsBusy', this.busyAsking)
     }
+    const same = this.#page && open && isDeepStrictEqual({ ...open, id: '' }, { ...page, id: '' }) ? this.#page.by : []
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
     const expiry = setTimeout(() => { this.#takeDown(asked.id) }, ASSISTANT_ASK_MS)
     expiry.unref()
-    this.#page = { asked, expiry, by: new Set([who]) }
+    this.#page = { asked, expiry, by: new Map([...same, [who, page.page === 'addProject' && page.show === true]]) }
     this.#changed()
   }
 
@@ -285,7 +284,19 @@ export class Assistants {
 
   /** What an assistant asked for goes with it, unless another one that still may has asked for the same. */
   #withdraw(name: string): void {
-    if (this.#page?.by.delete(name) && this.#page.by.size === 0) this.#takeDown(this.#page.asked.id)
+    if (!this.#page?.by.delete(name)) return
+    if (this.#page.by.size === 0) this.#takeDown(this.#page.asked.id)
+    else this.#settleShow()
+  }
+
+  /** The window goes to an added folder while someone who still may has asked it to. */
+  #settleShow(): void {
+    const page = this.#page
+    if (page?.asked.page !== 'addProject') return
+    const { show: before = false, ...asked } = page.asked, show = [...page.by.values()].includes(true)
+    if (show === before) return
+    this.#page = { ...page, asked: show ? { ...asked, show } : asked }
+    this.#changed()
   }
 
   #takeDown(id: string): void {
@@ -403,6 +414,7 @@ export class Assistants {
       const least = kept.filter(one => one.id !== next.id).reduce((worst, one) => worth(one) < worth(worst) ? one : worst)
       await this.#write(kept.filter(one => one !== least))
       this.#close(least.name, false)
+      this.#withdraw(least.name)
       return
     }
     await this.#write(kept)

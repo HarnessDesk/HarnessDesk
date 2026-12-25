@@ -269,19 +269,27 @@ test('a project is shown only while it is one: closed, or another folder by then
   await rename(project, `${project}-before`); await mkdir(project)
   await assert.rejects(host.call('workspace/open', { path: project, listed: true }), /just closed/)
   assert.deepEqual(await listed(), [project])
+  // A window names a project opened through a link by its folder, too: it is that project, and not a second one.
+  const link = `${outside}-link`
+  await symlink(outside, link)
+  await host.call('workspace/open', { path: link })
+  assert.equal((await host.call('workspace/open', { path: outside, expectedFolder: await readWorkspaceFolder(outside), listed: true })).path, link)
+  assert.deepEqual(await listed(), [link, project])
 })
 
 test('Read taken away while the folder is looked at brings up nothing', async t => {
   const { host, assistant, page, project, outside } = await rig(t)
   await host.call('workspace/open', { path: project })
-  const one = await assistant()
+  const one = await assistant({ start: true })
   const { may } = host.assistants
-  let looks = 0
-  // It holds as the request comes in, and is gone by the time there is something to show.
-  t.mock.method(host.assistants, 'may', (name: string) => ++looks > 2 ? { look: false, start: false, settings: false } : may.call(host.assistants, name))
-  assert.equal(code(await one.call('client/project/show', { folder: outside })), 'assistantNotAllowed')
-  t.mock.restoreAll()
-  assert.equal(await page(), null)
+  // It holds as the request comes in, and is gone by the time there is something to show: `open` looks at the folder before the door asks again.
+  for (const [method, params, held] of [['client/project/show', { folder: outside }, 2], ['workspace/open', { path: outside }, 1]] as const) {
+    let looks = 0
+    t.mock.method(host.assistants, 'may', (name: string) => ++looks > held ? { look: false, start: false, settings: false } : may.call(host.assistants, name))
+    assert.equal(code(await one.call(method, params)), 'assistantNotAllowed', method)
+    t.mock.restoreAll()
+    assert.equal(await page(), null, method)
+  }
 })
 
 test('the command line shows a project too, and is told how to add a folder instead of asking about it', async t => {

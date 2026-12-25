@@ -467,7 +467,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         }
         if (assistant !== null) {
           try {
-            request = await holdAssistant({ ...options.host.assistantGround, show: page => options.host.assistantGround.show(page, assistant!) }, parsed.method as ClientMethodName, parsed.params as never)
+            const { assistantGround } = options.host
+            // `open` has looked at the folder by now, which takes a moment too.
+            request = await holdAssistant({ ...assistantGround, show: page => { stillAllowed!(); assistantGround.show(page, assistant!) } }, parsed.method as ClientMethodName, parsed.params as never)
             // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
             stillAllowed!()
           } catch (error) {

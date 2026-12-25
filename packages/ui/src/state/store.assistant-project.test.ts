@@ -82,6 +82,37 @@ it('shows the project’s work, not the page that was left open over it', async 
   expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
 })
 
+it('is on the project’s work from the first, and leaves the person where they go next', async () => {
+  await store.openCheckout(THERE.path)
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  await store.openCheckout(HERE.path)
+  const list = deferred<readonly WorkspaceEntry[]>()
+  let reads = 0
+  recent = () => ++reads > 1 ? list.promise : [HERE, THERE]
+  const showing = store.showProject(THERE.path)
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(THERE.path))
+  // The list is still being read.
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('work')
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  list.resolve([THERE, HERE])
+  await showing
+  expect(store.getSnapshot().workbench.navigation.current.kind).toBe('teams')
+})
+
+it('does not add a project back when it puts the desk in step after two switches at once', async () => {
+  const slow = deferred<void>(), request = vi.mocked(store.transport.request), answer = request.getMockImplementation()!
+  request.mockImplementation((async (method: HostMethodName, params: { path: string }) => {
+    if (method === 'workspace/open' && params.path === '/work/slow') await slow.promise
+    return answer(method, params as never)
+  }) as never)
+  const first = store.openWorkspace('/work/slow'), second = store.showProject(THERE.path)
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(THERE.path))
+  slow.resolve()
+  await Promise.all([first, second])
+  expect(opened().at(-1)).toEqual({ path: THERE.path, listed: true })
+  expect(opened()).toHaveLength(3)
+})
+
 it('gives way to where the person has gone meanwhile', async () => {
   const list = deferred<readonly WorkspaceEntry[]>()
   recent = () => list.promise

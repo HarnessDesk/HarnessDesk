@@ -365,6 +365,28 @@ test('a folder asked about while the app was opened on it is one question with t
   assert.equal(assistants.folderStands(folder), 'asking')
 })
 
+test('a page stands for each assistant that asked for it, and only for what those still allowed asked', async t => {
+  const { assistants } = rig(t)
+  for (const name of ['first', 'second']) await allow(assistants, name)
+  const remove = async (name: string) => assistants.remove((await assistants.state()).assistants.find(one => one.name === name)!.id)
+  const folder = { path: '/projects/example', identity: 'one' }
+  assistants.show({ page: 'addProject', folder }, 'first')
+  assistants.show({ page: 'addProject', folder, show: true }, 'second')
+  assert.equal((await assistants.state()).page?.page === 'addProject' && 'show' in (await assistants.state()).page!, true)
+  // Only the second wanted the window to go there.
+  const { id, ...left } = (await remove('second')).page!
+  assert.deepEqual(left, { page: 'addProject', folder })
+  await assistants.shown(id)
+  // Any other page asked for by both stays for the one that is left.
+  await allow(assistants, 'second')
+  for (const name of ['first', 'second']) assistants.show({ page: 'project', path: '/projects/example' }, name)
+  assert.equal((await remove('second')).page?.page, 'project')
+  await allow(assistants, 'second')
+  assistants.show({ page: 'project', path: '/projects/other' }, 'second')
+  assert.equal((await remove('first')).page?.page, 'project')
+  assert.equal((await remove('second')).page, null)
+})
+
 test('a folder question nobody answered is not an answer', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { assistants } = rig(t)

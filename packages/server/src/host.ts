@@ -10428,12 +10428,18 @@ export class Host {
     })
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
-    const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
+    let record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
     // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
-    const known = listed ? this.#state.state.workspaces.find(one => one.path === record.path && !one.fromBackup) : record
-    const folder = known && savedWorkspaceBinding(known)
-    if (listed && !(folder && sameWorkspaceFolder({ path: realPath, identity: record.folderIdentity }, folder))) {
-      throw Object.assign(new Error('This project was just closed in HarnessDesk, or its folder is another one now.'), { wireCode: 'folderNotOpen' })
+    if (listed) {
+      const now = { path: realPath, identity: described.folderIdentity }
+      const same = this.#state.state.workspaces.filter(one => {
+        const folder = !one.fromBackup && savedWorkspaceFolder(one)
+        return folder && sameWorkspaceFolder(now, { path: folder, identity: one.folderIdentity })
+      })
+      const known = same.find(one => one.path === record.path) ?? same[0]
+      if (!known) throw Object.assign(new Error('This project was just closed in HarnessDesk, or its folder is another one now.'), { wireCode: 'folderNotOpen' })
+      // By the name the person opened it with, or it would be listed twice.
+      record = { ...record, path: known.path, name: known.name }
     }
     await this.#state.touchWorkspace(record)
     // Here, not at one call site: `workspace/pick` opens a workspace too, and
@@ -10451,7 +10457,7 @@ export class Host {
     this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
-    this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
+    this.#openForPlugins({ path: record.path, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()

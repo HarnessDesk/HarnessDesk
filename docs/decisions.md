@@ -11650,12 +11650,14 @@ came up on whatever it had last shown. `connect` now takes that folder.
   answered differently, as `open` always did.
 - **Add project goes there.** The question from `open` still leaves the page the
   person is on alone; from `connect` going there is what was asked for.
-- **The window goes nowhere the person has left.** Opening a folder is what adds
-  it, so a project closed while the window was on its way would have come back.
-  The desk refuses that in the step that writes the list (`listed`), and a person
-  who goes somewhere else meanwhile stays there.
+- **Going to a project never adds it.** Opening a folder is what adds it, so a
+  project closed while the window was on its way would have come back. The desk
+  refuses that in the step that writes the list (`listed`), and the window's own
+  repair after two switches at once is held to the same. A person who goes
+  somewhere else meanwhile stays there.
 - **What an assistant asked for goes with it.** Taking Read from an assistant, or
-  removing it, takes down the question or page it brought up, unless another one
-  that still may has asked for the same.
+  removing it, takes down its question, and a page no window has opened yet,
+  unless another one that still may has asked for the same. What a window has
+  already opened is the person's to close.
 - **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
   and its folder is shown on it, as when they change project themselves.

@@ -151,7 +151,7 @@ it('keeps a newer project selection when a managed chat workspace opens late', a
   expect(hostWorkspace).toBe(project.path)
   expect(store.getSnapshot().sessions.get(key!)?.cwd).toBe(created.cwd)
   expect(request.mock.calls.filter(([method]) => method === 'workspace/open').map(([, params]) => params))
-    .toEqual([{ path: created.cwd }, { path: project.path }, { path: project.path }])
+    .toEqual([{ path: created.cwd }, { path: project.path }, { path: project.path, listed: true }])
 })
 
 it('persists a folderless conversation under its host-created workspace, preserving the draft pane', async () => {
