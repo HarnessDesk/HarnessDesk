@@ -409,6 +409,48 @@ test('Continue on an agent that names its account only once a conversation is op
   }
 })
 
+test('a restart once Continue has read the account keeps every card', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  let left = ''
+  const s = r.reopen({ resume: async () => { r.signedInAs = { id: 'two', shown: 'jane' }; return 'handle' },
+    // The last thing written before its marker is staged is who is signed in: this is what a quit there leaves behind.
+    incarnation: () => { left = readFileSync(r.file, 'utf8'); return 'owner' } })
+  r.signedInAs = {}
+  for (const id of ['s1', 's2']) await s.ended('codex', id, LIMIT)
+  r.clock = 1_000_000_000 + 2 * HOUR
+  await s.decide({ incidentId: s.list().find(one => one.sessionId === 's1')!.incidentId, choice: 'continue', always: false })
+  s.close(); await s.storageIdle()
+  assert.match(left, /"account":\{"id":"[0-9a-f]{32}","shown"/)
+  await writeFile(r.file, left)
+  const again = r.reopen()
+  await again.restore()
+  assert.deepEqual(again.list().map(one => [one.sessionId, one.state]).sort(), [['s1', 'asked'], ['s2', 'asked']])
+})
+
+test('a slot an earlier version took, with no room counted for the account, is still read', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  let left = ''
+  const s = r.reopen({ incarnation: () => { left = readFileSync(r.file, 'utf8'); return 'owner' } })
+  await s.ended('codex', 's1', LIMIT)
+  r.clock = 1_000_000_000 + 2 * HOUR
+  await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+  s.close(); await s.storageIdle()
+  const kept = JSON.parse(left) as { records: { account?: unknown; reservation: { ceilingBytes: number } }[] }, [record] = kept.records
+  delete record!.account
+  const room = JSON.stringify({ account: { id: '\0'.repeat(100), shown: '\0'.repeat(100) } }).length - 1
+  record!.reservation.ceilingBytes -= room
+  await writeFile(r.file, JSON.stringify(kept))
+  const again = r.reopen()
+  await again.restore()
+  assert.deepEqual(again.list().map(one => [one.sessionId, one.state]), [['s1', 'asked']])
+  // One byte less than that version counted is no reservation of its own.
+  record!.reservation.ceilingBytes -= 1
+  await writeFile(r.file, JSON.stringify(kept))
+  const broken = r.reopen()
+  await broken.restore()
+  assert.deepEqual(broken.list(), [])
+})
+
 test('who ran out is who was signed in as the turn ended, not after the meter was read', async t => {
   for (const throttled of [false, true]) {
     const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })

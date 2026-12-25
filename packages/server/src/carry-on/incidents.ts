@@ -319,6 +319,7 @@ const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringif
 const worstString = (length: number): string => '\0'.repeat(length)
 const worstSide = { name: worstString(120), account: worstString(120), model: worstString(200) }
 const worstPointer = { runtime: worstString(300), sessionId: worstString(300) }
+const worstAccount = { id: worstString(100), shown: worstString(100) }
 const worstMarker = {
   id: worstString(100), ...worstPointer, phase: 'exhausted', to: worstSide, mode: 'sameThread', note: worstString(300),
   link: worstPointer, anchor: { kind: 'turn', turnId: worstString(300), operationId: worstString(100) }, prospective: true,
@@ -333,8 +334,12 @@ export const markerReceiptCeiling = (marker: CarryOnUnwritten): number => {
     receipt: { ...marker.receipt, ceilingBytes: CARRY_ON_LEDGER_BYTES, uncertain: true } })
 }
 
-/** Maximum complete record the active action may settle, preserving all already-accepted unknown fields. */
-const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation): number => {
+/**
+ * Maximum complete record the active action may settle, preserving all already-accepted unknown fields. An agent may name
+ * its account only once the conversation is open, after the slots were taken, so room for it is counted before. `held` is
+ * what a reservation read back must cover: one an earlier version took never counted the account.
+ */
+const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation, held = false): number => {
   const extra = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   const projection = {
     ...record,
@@ -345,6 +350,7 @@ const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation):
     to: { ...extra(record.to), ...worstSide }, toRuntime: worstString(300), mode: 'sameThread',
     link: { ...extra(record.link), ...worstPointer },
     watch: { ...extra(record.watch), ...worstPointer, pending: true, skip: Array(32).fill(worstString(300)), turnId: worstString(300) },
+    account: held ? undefined : { ...extra(record.account), ...worstAccount },
     turnStartedAt: Number.MAX_SAFE_INTEGER, note: worstString(300), handled: Array(8).fill(worstString(1000)), uncertain: true,
     reservation: { ...extra(reservation), id: worstString(100), action: 'retry', slots: 2, ceilingBytes: CARRY_ON_LEDGER_BYTES,
       stage: 'awaitingReceipt', markerIds: [worstString(100), worstString(100)], incarnation: worstString(300),
@@ -433,7 +439,7 @@ class CarryOnLedger {
       }
       if ((record.unwritten?.length ?? 0) + (record.reservation?.slots ?? 0) > UNWRITTEN_LIMIT ||
           (record.unwritten ?? []).some(marker => marker.receipt && marker.receipt.ceilingBytes < markerReceiptCeiling(marker)) ||
-          record.reservation && record.reservation.ceilingBytes < projectedCeiling(record, record.reservation)) {
+          record.reservation && record.reservation.ceilingBytes < projectedCeiling(record, record.reservation, true)) {
         this.#frozen = true
         this.options.problem?.('Carry-on reservations were inconsistent; existing history was preserved.')
         return
