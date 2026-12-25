@@ -6,7 +6,8 @@ import { handOverToComposer } from '../lib/compose'
 import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
 import { addIncludedTitle, addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { folderName } from '../lib/projects'
-import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
+import { canBeFixedInATerminal, isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
+import { useTreeRefresh } from '../lib/tree-refresh'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 import {
@@ -82,7 +83,11 @@ export const FirstRunWelcome = ({
   const snapshot = useSnapshot()
   const shell = useShell()
   const draftRuntime = useRuntime()
-  const installed = useInstalledAgents(store, snapshot.runtimes)
+  const installed = useInstalledAgents(store, snapshot.runtimes, { readAgain: true })
+  // A person who installs one in the desk's own terminal never leaves the window, so there is no
+  // return to notice. This page also looks every few seconds, while it is in front and one is missing.
+  const { tick } = useTreeRefresh(snapshot.runtimes.some(info => canBeFixedInATerminal(snapshot.healthByRuntime[info.id])))
+  useEffect(() => { if (tick > 0) void store.lookAgain() }, [store, tick])
 
   // Sign-in state per runtime comes from the same read the settings page
   // uses; without it every account-bearing runtime would look unchecked.

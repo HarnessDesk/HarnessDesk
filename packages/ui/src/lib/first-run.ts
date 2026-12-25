@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { draftIdOf, type AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
+import { newestRead } from './newest-read'
 import { isBlocking, readinessOfRuntime } from './readiness'
+import { onWindowReturn } from './window-return'
 
 /** One offer on the strip: where it came from decides how it is added. */
 export interface InstalledOffer {
@@ -17,6 +19,8 @@ interface Scan {
   templates?: Promise<readonly AgentTemplateInfo[] | null>
   registry?: Promise<readonly AcpRegistryAgentInfo[] | null>
   readonly added: Set<string>
+  /** The reading made on a return to the window, shared by every list that asks for it. */
+  again?: Promise<void>
 }
 
 /** The answer, or null when the host errs or misses the deadline. */
@@ -65,6 +69,17 @@ const scan = (store: AppStore) => {
   return { templates: held.templates, registry: held.registry, added: held.added }
 }
 
+/** Reads this Mac again: the PATH first, then both lists. The lists on screen stand until the new ones are in. */
+const rescan = (store: AppStore): Promise<ReturnType<typeof scan>> => {
+  scan(store)
+  const held = scans.get(store)!
+  held.again ??= store.lookAgain().then(() => {
+    held.templates = undefined
+    held.registry = undefined
+  }).finally(() => { held.again = undefined })
+  return held.again.then(() => scan(store))
+}
+
 /**
  * What Add beside an agent found on this Mac does, for its hover. A bare
  * "Add" next to an installed agent read as installing it, not as choosing it
@@ -91,10 +106,16 @@ export const addIncludedTitle = (name: string): string =>
  * program and without a copy, and then there is something to install. They are
  * kept apart because every list of `offers` calls them installed on this Mac. A
  * registry agent the host would have to download is neither.
+ *
+ * `readAgain` is for a page whose business this list is: it is read again each
+ * time the person comes back to the window, since what they left for may have
+ * been to install one. The other places keep the window's one reading, which
+ * runs every agent's program to learn its version.
  */
-export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[]) => {
+export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[], { readAgain = false } = {}) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
   const [registry, setRegistry] = useState<readonly AcpRegistryAgentInfo[]>([])
+  const [reads] = useState(() => ({ templates: newestRead(), registry: newestRead() }))
   const [busy, setBusy] = useState<string | null>(null)
   /** The runtime an Add just made, while the desk asks it whether it can run. */
   const [checking, setChecking] = useState<RuntimeId | null>(null)
@@ -102,18 +123,33 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const mounted = useRef(false)
   // Rescan when the roster changes, not whenever a new array carries the same agents.
   const runtimeIds = runtimes.map(runtime => runtime.id).join('\n')
+  // A reading that failed says nothing about this Mac, so what is on screen stays.
+  const show = useCallback((entry: ReturnType<typeof scan>, current: () => boolean): void => {
+    const templatesRead = reads.templates.begin(), registryRead = reads.registry.begin()
+    void entry.templates.then(loaded => {
+      if (current() && Array.isArray(loaded) && loaded.length > 0) templatesRead.show(() => setTemplates(loaded.filter(template => !entry.added.has(template.key))))
+    })
+    void entry.registry.then(loaded => {
+      if (current() && Array.isArray(loaded)) registryRead.show(() => setRegistry(loaded.filter(agent => !entry.added.has(agent.id))))
+    })
+  }, [reads])
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
-    void entry.templates.then(loaded => {
-      if (!cancelled) setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key)))
-    })
-    void entry.registry.then(loaded => {
-      if (!cancelled) setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id)))
-    })
+    show(entry, () => !cancelled)
     return () => { cancelled = true; mounted.current = false }
-  }, [store, runtimeIds])
+  }, [show, store, runtimeIds])
+  useEffect(() => {
+    if (!readAgain) return
+    let cancelled = false
+    const off = onWindowReturn(() => {
+      void rescan(store).then(entry => {
+        if (!cancelled) show(entry, () => !cancelled)
+      })
+    })
+    return () => { cancelled = true; off() }
+  }, [show, store, readAgain])
 
   const addable = templates.filter(template => template.available && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))

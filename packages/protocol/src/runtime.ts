@@ -1318,6 +1318,14 @@ export interface AgentRuntime {
    */
   discoverProgram?(): Promise<void>
   /**
+   * Whether the program could be run now, for a runtime that has already said
+   * it could not. A look and nothing more: it starts nothing, and `health()`
+   * and its listeners do not hear of it. The host asks each time the person
+   * comes back to the window, so what changes nothing must also show nothing.
+   * It settles within the same bound as `discoverProgram`.
+   */
+  canRunProgram?(): Promise<boolean>
+  /**
    * A secret this runtime declared was stored, replaced, or removed.
    *
    * An agent reads its environment when it starts, so the new value reaches

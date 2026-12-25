@@ -54,6 +54,8 @@ import { accountHasCompletedTurn } from '../lib/account-turn-proof'
 import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
+import { newestRead } from '../lib/newest-read'
+import { onWindowReturn } from '../lib/window-return'
 import { withCount } from '../lib/with-count'
 import { Prose } from './Prose'
 import { trackedUsage, useFirstNote } from '@harnessdesk/protocol'
@@ -88,6 +90,7 @@ import {
   CardViewport,
   Chip,
   CodeText,
+  InlineCommand,
   Field,
   FormStack,
   Input,
@@ -1379,6 +1382,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
   const snapshot = useSnapshot()
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[] | null>(null)
   const [registry, setRegistry] = useState<AcpRegistryCatalogInfo | null>(null)
+  const [reads] = useState(() => ({ templates: newestRead(), registry: newestRead() }))
   const [registryQuery, setRegistryQuery] = useState('')
   const [browsing, setBrowsing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -1391,28 +1395,54 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     }
   }, [])
 
+  // What is listed stays until a newer answer is in, and through a reading that failed.
+  const readTemplates = useCallback(async (current: () => boolean): Promise<void> => {
+    const read = reads.templates.begin()
+    const loaded = await store.agentCatalog()
+    if (!current()) return
+    if (loaded.length > 0) read.show(() => setTemplates(loaded))
+    else setTemplates((listed) => listed ?? loaded)
+  }, [reads, store])
+  /** `quiet` is the reading nobody asked for: one that failed says nothing. Any other says why, beside Try again. */
+  const readRegistry = useCallback(async (current: () => boolean, quiet = false): Promise<void> => {
+    const read = reads.registry.begin()
+    const loaded = await store.acpRegistry()
+    if (!current()) return
+    if (!loaded.unavailable) read.show(() => setRegistry(loaded))
+    else if (!quiet) read.failed(() => setRegistry((listed) => (listed ? { ...listed, unavailable: loaded.unavailable } : loaded)))
+  }, [reads, store])
+
   useEffect(() => {
     if (!destinationActive) return
 
     let cancelled = false
-    void store.agentCatalog().then((loaded) => {
-      if (!cancelled) setTemplates(loaded)
-    })
-    void store.acpRegistry().then((loaded) => {
-      if (!cancelled) setRegistry(loaded)
-    })
+    void readTemplates(() => !cancelled)
+    void readRegistry(() => !cancelled)
     return () => {
       cancelled = true
     }
-  }, [destinationActive, store])
+  }, [destinationActive, readTemplates, readRegistry])
+
+  // The page sends the person to a terminal and says to come back: coming back reads this Mac again.
+  useEffect(() => {
+    if (!destinationActive) return
+    let cancelled = false
+    const off = onWindowReturn(() => {
+      void store.lookAgain().then(() => {
+        if (cancelled) return
+        void readTemplates(() => !cancelled)
+        void readRegistry(() => !cancelled, true)
+      })
+    })
+    return () => { cancelled = true; off() }
+  }, [destinationActive, readTemplates, readRegistry, store])
 
   /* A failed read is asked again in place: the sheet goes back to its reading
      state and the row that said why is replaced by the answer. */
   const retryRegistry = async (): Promise<void> => {
     const owns = capture()
     setRegistry(null)
-    const next = await store.acpRegistry()
-    if (owns()) setRegistry(next)
+    await readRegistry(owns)
   }
 
   const add = async (key: string): Promise<void> => {
@@ -1421,8 +1451,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ template: key })
       if (added && owns()) {
-        const next = await store.agentCatalog()
-        if (owns()) { setTemplates(next); setFocusKey(key) }
+        // It is added whatever the next reading says, or whether there is one.
+        setTemplates((listed) => listed?.map((one) => (one.key === key ? { ...one, registered: true } : one)) ?? null)
+        await readTemplates(owns)
+        if (owns()) setFocusKey(key)
       }
     } finally {
       setBusy(null)
@@ -1435,8 +1467,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ registry: { id } })
       if (added && owns()) {
-        const next = await store.acpRegistry()
-        if (owns()) { setRegistry(next); setFocusKey(id) }
+        setRegistry((listed) => listed && { ...listed, agents: listed.agents.map((one) => (one.id === id ? { ...one, registered: true } : one)) })
+        await readRegistry(owns)
+        if (owns()) setFocusKey(id)
       }
     } finally {
       setBusy(null)
@@ -1535,9 +1568,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
                   {template.requires?.installCommand && (
                     <>
                       {' '}
-                      To install the command-line app, run{' '}
-                      <CodeText>{template.requires.installCommand}</CodeText>, then
-                      return here to add it to HarnessDesk.
+                      To install it, run{' '}
+                      <InlineCommand text={template.requires.installCommand}
+                        onCopyError={() => store.notice('warning', 'Could not copy to the clipboard.')} />{' '}
+                      then return here.
                     </>
                   )}
                 </>
@@ -1580,7 +1614,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
           <Row title="Reading the registry…" />
         </Rows>
       )}
-      {registry !== null && otherRegistry.length === 0 && (
+      {registry !== null && (registry.unavailable || otherRegistry.length === 0) && (
         <Rows>
           <Row
             title={

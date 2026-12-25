@@ -855,6 +855,8 @@ export const createDefaultHost = (
   })
 
   const host: Host = new Host({
+    // Quiet: it is read each time the person comes back, and what it finds is logged by the look that follows.
+    refreshPath: () => applyLoginShellPath({ stateDir }).settled,
     ...(native ? { computer, phoneScreen, simulator: {
       diagnose: () => iosEngine.diagnose(),
       devices: () => iosEngine.devices(),

@@ -754,6 +754,11 @@ export class CodexRuntime implements AgentRuntime {
     for (const listener of this.#healthListeners) listener(this.health())
   }
 
+  async canRunProgram(): Promise<boolean> {
+    if (this.#disposed) return false
+    return requireCodex(this.#binaryPath, this.#discovery).then(() => true, () => false)
+  }
+
   subscribe(listener: (event: AgentEvent) => void): Unsubscribe {
     this.#eventListeners.add(listener)
     return () => this.#eventListeners.delete(listener)

@@ -2481,6 +2481,34 @@ describe('the first-run welcome (#2346)', () => {
       expect(welcome()?.querySelector('button[aria-label="Add Beta"]')).toBeNull()
     })
 
+    it('lists what was installed while the person was in the terminal, when they come back', async () => {
+      const store = await open([])
+      store.lookAgain = vi.fn(async () => {})
+      vi.mocked(store.agentCatalog).mockResolvedValue([installedTemplate('gamma', 'Gamma')] as never)
+      expect(welcome()?.querySelector('button[aria-label="Add Gamma"]')).toBeNull()
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(store.lookAgain).toHaveBeenCalled()
+      expect(welcome()?.querySelector('button[aria-label="Add Gamma"]')).not.toBeNull()
+      // A read that failed takes nothing off the page.
+      vi.mocked(store.agentCatalog).mockResolvedValue([])
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(welcome()?.querySelector('button[aria-label="Add Gamma"]')).not.toBeNull()
+    })
+
+    it('looks by itself while one is missing and the window is in front, for an install in the desk’s own terminal', async () => {
+      const inFront = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+      try {
+        const store = await open([])
+        store.lookAgain = vi.fn(async () => {})
+        await act(async () => { vi.advanceTimersByTime(10_000) })
+        expect(store.lookAgain).toHaveBeenCalledTimes(1)
+        inFront.mockReturnValue(false)
+        await act(async () => { vi.advanceTimersByTime(30_000) })
+        expect(store.lookAgain).toHaveBeenCalledTimes(1)
+      } finally { vi.useRealTimers(); inFront.mockRestore() }
+    })
+
     it('says Not installed in the neutral tone, on the page and in the composer', async () => {
       await open([])
       const chips = [...container.querySelectorAll<HTMLElement>('[data-slot="chip"][data-state="missing"]')]

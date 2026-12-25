@@ -19,10 +19,10 @@ so each one's configuration, MCP servers and skills apply unchanged.
 ```bash
 brew install codex          # or: npm i -g @openai/codex   — 0.145.0 or later
 npm i -g @anthropic-ai/claude-code
-curl https://cursor.com/install -fsS | bash
+curl https://cursor.com/install -fsS | bash   # Grok Build, as cursor-agent
 ```
 
-**Codex** is spoken natively. **Claude Code** and **Cursor** arrive through the
+**Codex** is spoken natively. **Claude Code** and **Grok Build** (formerly Cursor) arrive through the
 ACP adapter, using the bridges in this repository. Settings › Runtimes ›
 **Add a runtime** lists them at the top with **DeepSeek Harness**, **Gemini
 CLI**, **OpenClaw** and **Hermes Agent**, one click each. Every other agent the
@@ -46,7 +46,7 @@ not know is the custom-command form in the same dialog, or one entry in
     "account": { "status": { "command": "claude", "args": ["auth", "status"] },
                  "login":  { "command": "claude", "args": ["auth", "login"] },
                  "logout": { "command": "claude", "args": ["auth", "logout"] } } },
-  { "id": "cursor", "name": "Cursor", "brand": "cursor",
+  { "id": "cursor", "name": "Grok Build", "brand": "cursor",
     "command": "node", "args": ["<repo>/packages/cursor-acp/dist/src/main.js"],
     "executable": { "command": "cursor-agent", "env": "CURSOR_ACP_COMMAND" },
     "account": { "status": { "command": "cursor-agent", "args": ["status"] },
@@ -141,7 +141,7 @@ window notices either way:
 codex login
 ```
 
-For Claude Code and Cursor, sign in through their CLIs or the button in
+For Claude Code and Grok Build, sign in through their CLIs or the button in
 Settings › Runtimes:
 
 ```bash
@@ -194,6 +194,27 @@ the computer, then turn on **Reachable from your phone** in Settings › Mobile.
 An assistant you already use can see what this desk is doing and start work on
 it, once you allow it. This is not offered on Windows yet.
 
+On a Mac, with HarnessDesk in Applications, add
+[the package](https://github.com/HarnessDesk/harnessdesk-plugins/tree/main/assistants)
+for the assistant you use:
+
+```bash
+claude plugin marketplace add HarnessDesk/harnessdesk-plugins
+claude plugin install harnessdesk@harnessdesk
+```
+
+```bash
+codex plugin marketplace add HarnessDesk/harnessdesk-plugins
+codex plugin add harnessdesk@harnessdesk
+```
+
+Then start a new session and ask it to open HarnessDesk. The first time,
+HarnessDesk asks **Allow this assistant?**. **Read** is on; tick **Start work**
+or **Change settings** if you want it to do that too. Change or remove it later
+in Settings › Permissions › Assistants.
+
+On Linux, or without the package:
+
 1. In the HarnessDesk menu, under **Settings…**, choose **Install command-line
    tool…**. If the message after it says the folder is not on your PATH, add the
    line it gives you and open a new terminal window first.
@@ -205,9 +226,7 @@ it, once you allow it. This is not offered on Windows yet.
    ```
 
 3. Then ask the assistant to open HarnessDesk. On Linux, open it yourself
-   first. The first time, HarnessDesk asks **Allow this assistant?**. **Read** is
-   on; tick **Start work** or **Change settings** if you want it to do that too.
-   Change or remove it later in Settings › Permissions › Assistants.
+   first.
 
 An assistant works only in the projects open in HarnessDesk. For another folder,
 HarnessDesk asks **Add this folder as a project?**.
@@ -283,7 +302,7 @@ password. [cli.md](cli.md) has every command, flag and exit code.
 Twelve ship built in: git, files, search, task list, team, checkpoints,
 guardrails, web, browser, iOS simulator, Android and tests. Their tools reach
 every agent — Codex as dynamic tools, Claude Code and DeepSeek Harness through
-an MCP server offered with each conversation, and Cursor through a generated
+an MCP server offered with each conversation, and Grok Build through a generated
 plugin directory. If your DSH composition still has a `dsh-mcp-client` entry
 for HarnessDesk from an older setup, remove it. **Customize** in the sidebar,
 on its **Plugins** tab, shows each one's state, what it contributes, what it was granted, and
@@ -460,7 +479,9 @@ the `PATH` HarnessDesk was started with. Run `codex --version` in a terminal to
 see the same words. HarnessDesk keeps asking in the background for several
 seconds after it opens, and again once the `PATH` your login shell builds has
 arrived, so a machine that was busy or a `PATH` still arriving clears by
-itself; choose Codex again to try once more. Empty output is retried too.
+itself. It also looks each time you come back to its window, so a Codex you
+repaired or installed in a terminal is found without a restart. Empty output is
+retried too.
 Nonempty output that is not a version, or a non-executable copy, is reported
 without scheduled retries.
 
@@ -478,7 +499,7 @@ bridge has no entry point to run. `agents.json` spawns the ACP bridges by
 absolute path into `packages/*/dist`, so a `pnpm clean` that was not followed by
 `pnpm build:node` leaves Node with a missing module and an immediate exit 1.
 The giveaway is which agents survive: Codex is a binary and DeepSeek Harness
-builds in its own repository, so they come up while Claude Code and Cursor both
+builds in its own repository, so they come up while Claude Code and Grok Build both
 fail together. `pnpm build:node` restores them.
 
 **"the plugin tool bridge is missing"** — a warning, not a failure: agents run,

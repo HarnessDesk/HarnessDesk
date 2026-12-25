@@ -761,3 +761,88 @@ test('an agent that was missing and then crashed is not asked at launch', async 
   await pause(100)
   assert.equal(again.starts, 0, 'the missing program is not the reason any more')
 })
+
+/** A runtime that can be looked for without being started, as both real adapters can. */
+class QuietProgram extends Program {
+  looks = 0
+  shown = 0
+  async canRunProgram(): Promise<boolean> {
+    this.looks += 1
+    return this.found
+  }
+}
+
+test('coming back to the window finds what was installed meanwhile, and shows nothing while it is still missing', async (t) => {
+  const one = new QuietProgram({ id: runtimeId('one') })
+  const host = await desk(t, {}, one)
+  assert.deepEqual(one.health(), notInstalled)
+  one.onHealthChange(() => { one.shown += 1 })
+
+  for (const look of [1, 2]) {
+    await host.call('runtime/lookAgain', {})
+    await until(() => one.looks === look, 'coming back did not look for the program')
+    await pause(20)
+  }
+  assert.deepEqual([one.starts, one.shown], [1, 0], 'a program that is still missing must not make its row flicker')
+
+  one.found = true
+  await host.call('runtime/lookAgain', {})
+  await until(() => one.health().state === 'ready', 'what was installed was not found')
+  assert.equal(one.starts, 2)
+})
+
+test('coming back reads the PATH first, once for two returns at once, and a PATH that cannot be read stops nothing', async (t) => {
+  const one = new QuietProgram({ id: runtimeId('one') })
+  let reads = 0
+  const host = await desk(t, { refreshPath: async () => {
+    reads += 1
+    await pause(5)
+    one.found = true
+    throw new Error('The shell did not answer.')
+  } }, one)
+
+  await Promise.all([host.call('runtime/lookAgain', {}), host.call('runtime/lookAgain', {})])
+  await until(() => one.health().state === 'ready', 'the look did not follow the PATH')
+  assert.deepEqual([reads, one.starts], [1, 2])
+})
+
+test('a return during a look is looked at too: the look had passed one agent and waits for a slower one', async (t) => {
+  const quick = new QuietProgram({ id: runtimeId('quick') })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  class Slow extends QuietProgram {
+    override async canRunProgram(): Promise<boolean> {
+      await held
+      return super.canRunProgram()
+    }
+  }
+  const slow = new Slow({ id: runtimeId('slow') })
+  const host = await desk(t, {}, quick, slow)
+  await host.call('runtime/lookAgain', {})
+  await until(() => quick.looks === 1, 'the first look did not reach the quick one')
+
+  quick.found = true
+  await host.call('runtime/lookAgain', {})
+  await pause(20)
+  assert.equal(quick.looks, 1, 'one look at a time')
+  release()
+  await until(() => quick.health().state === 'ready', 'what was installed during a look stayed missing')
+  assert.equal(slow.looks, 2)
+  await pause(20)
+  assert.equal(slow.looks, 2, 'one more look, and no more')
+})
+
+test('coming back asks again only what a person can fix in a terminal', async (t) => {
+  const old = new QuietProgram({ id: runtimeId('old') })
+  old.failure = { state: 'unavailable', reason: 'versionTooOld', message: 'Too old.', remediation: 'Upgrade.' }
+  const silentCopy = new QuietProgram({ id: runtimeId('silent') })
+  silentCopy.failure = unreadable
+  const broken = new QuietProgram({ id: runtimeId('broken') })
+  broken.failure = { state: 'unavailable', reason: 'spawnFailed', message: 'It was found and would not run.' }
+  const host = await desk(t, {}, old, silentCopy, broken)
+  for (const runtime of [old, silentCopy, broken]) runtime.found = true
+
+  await host.call('runtime/lookAgain', {})
+  await until(() => old.health().state === 'ready' && silentCopy.health().state === 'ready', 'an upgraded or repaired agent was not asked again')
+  assert.deepEqual([broken.looks, broken.starts], [0, 1], 'coming back changes nothing about one that failed for its own reason')
+})

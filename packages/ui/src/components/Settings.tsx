@@ -23,7 +23,7 @@ import type {
 } from '@harnessdesk/protocol'
 
 import { withCount } from '../lib/with-count'
-import { desktop, hasInlineBrowser } from '../lib/desktop'
+import { desktop, hasInlineBrowser, openExternal } from '../lib/desktop'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
 
 
@@ -1320,6 +1320,10 @@ export const GeneralSectionRows = () => (
         desc="Versions, runtime health, plugin state and the recent log, scrubbed."
         control={<DiagnosticsButton />}
       />
+      <Row
+        title="Get help"
+        control={<RowAction title={SUPPORT_URL.replace('https://', '')} onClick={() => openExternal(SUPPORT_URL)}>Open</RowAction>}
+      />
     </Rows></Section>
   </>
 )
@@ -1427,6 +1431,9 @@ export const BackupRows = () => {
     </Rows>
   )
 }
+
+/** The product's own help page, opened in the browser. */
+const SUPPORT_URL = 'https://harnessdesk.app/support'
 
 /** Assembles the bundle host-side and hands it over as a JSON file. */
 const DiagnosticsButton = () => {

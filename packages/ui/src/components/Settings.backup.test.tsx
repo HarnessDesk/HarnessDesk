@@ -92,6 +92,15 @@ it('says before a restore that the preferences here are replaced', () => {
   expect(container.textContent).not.toContain('Nothing here is replaced')
 })
 
+it('opens the help page from Support', () => {
+  const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+  const snapshot = emptySnapshot()
+  renderGeneral({ subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn() } } as unknown as AppStore)
+  button('Open').click()
+  expect(opened).toHaveBeenCalledWith('https://harnessdesk.app/support', '_blank', 'noopener,noreferrer')
+  opened.mockRestore()
+})
+
 it('uses the action labels alone for export, restore and diagnostics', () => {
   const snapshot = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn() } } as unknown as AppStore
