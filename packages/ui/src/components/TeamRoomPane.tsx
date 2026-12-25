@@ -1445,6 +1445,7 @@ export const TeamRoomPane = ({
 
               <TeamRunView key={timelineRun.id} insight={report} execution={timelineRun} unified recordRequest={recordRequest} lead={seatNotices} introduction={timelineRun.id === flowExecution?.id ? workSummary : undefined}
                 waitingSeats={waitingSeats}
+                waiting={!record && timelineRun.id === flowExecution?.id && (pendingApproval !== null || needsYou)}
                 stopRefusal={record ? RECORD_REASON : undefined}
                 onStop={!record ? () => setStoppingRun(timelineRun.id) : undefined}
                 continuesNumber={timelineRun.continues ? runs.findIndex(one => one.id === timelineRun.continues) + 1 || undefined : undefined}

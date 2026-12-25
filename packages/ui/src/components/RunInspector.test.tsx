@@ -160,6 +160,10 @@ it.each([
     expect(run?.textContent?.startsWith(`Run${word}`)).toBe(true)
   } finally { view.close() }
 })
+it('says Needs you when only the Team knows what waits', () => {
+  const view = render({ input: runFixture('running'), waiting: true })
+  try { expect(view.container.textContent).toContain('RunNeeds you') } finally { view.close() }
+})
 it('shows that a checkout waits for you and how to proceed in Run Details', () => {
   const fixture = runFixture('running')
   const view = render({ input: { ...fixture, execution: {

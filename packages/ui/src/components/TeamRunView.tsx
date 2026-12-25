@@ -25,7 +25,9 @@ const findingsRead = (list: FindingsListState | undefined): 'reading' | 'failed'
 }
 
 /** Reads only while the Run is mounted; the pane's rail owns conversation navigation. */
-export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, insight, ...view }: ComponentProps<typeof RunView> & {
+export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, waiting, insight, ...view }: ComponentProps<typeof RunView> & {
+  /** The page counts this Run as waiting on the person. */
+  waiting?: boolean
   execution: RunTimelineInput['execution']
   origin: string | null
   /** The room owns usage reads when supplied; null means it has no report yet. Omit for a standalone Run. */
@@ -107,6 +109,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
     home: snapshot.home,
     teamState: goal?.goal.state,
+    waiting,
     faces: view.faces,
     faceTints,
     pullRequest: view.pullRequest,
