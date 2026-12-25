@@ -53,7 +53,7 @@ export interface RunInspectorProps {
   attemptsRead?: 'reading' | 'failed'
 }
 
-import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
+import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, ToolEntries, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
@@ -130,10 +130,10 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     && (selected?.kind === 'findings' || one.origin.card === selected?.card))
   // None is only said of a read that is whole: until then, say what is happening to it instead.
   const unread = findingsRead ?? (input.findings ? undefined : 'reading')
-  const wordsOf = (finding: FindingView): ReactNode => <div key={finding.id} className="flex min-w-0 flex-col gap-1">
+  const listOf = (all: readonly FindingView[]): ReactNode => <ToolEntries entries={all.map(finding => ({ key: finding.id, content: <>
     <Words>{finding.title}</Words><Text role="meta">{lifecycleWords(finding)}{finding.inactiveReason ? ' · Not published' : ''}</Text><Words fold>{finding.body}</Words>{finding.problem && <Words>{finding.problem}</Words>}
-  </div>
-  const showFindings = <Section title="Findings">{findings.length ? findings.map(wordsOf) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
+  </> }))} />
+  const showFindings = <Section title="Findings">{findings.length ? listOf(findings) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
   const abandon = onAbandon && card
@@ -201,7 +201,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     // The step's sentence only counts them, and which they are is what the answer turns on. Once answered, the count is history and today's list is not it.
     const leftOpen = door && execution.findings ? (input.findings ?? []).filter(stillOpen) : []
     body = <>{detailWords(card.detail) && <Section title="Step"><Words>{detailWords(card.detail)!}</Words></Section>}
-      {leftOpen.length > 0 && <Section title="Findings still open">{leftOpen.map(wordsOf)}</Section>}
+      {leftOpen.length > 0 && <Section title="Findings still open">{listOf(leftOpen)}</Section>}
       {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
         ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}

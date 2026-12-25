@@ -557,6 +557,8 @@ it('says which findings a person’s answer leaves open, not only how many', () 
     // A repair nobody confirmed is still open, and the number in the step's sentence counts it.
     expect(section?.textContent).toContain('The backoff needs a cap')
     expect(section?.textContent).not.toContain('Keep the last failure visible')
+    // Each is an entry of its own, so two never read as one.
+    expect(section?.querySelector('[data-slot="tool-entries"]')?.childElementCount).toBe(2)
   } finally { view.close() }
   // Read without an answer to give, it is history: today's list is not what the person saw.
   const read = render({ input, selectedRow: 'person-4-4' })
