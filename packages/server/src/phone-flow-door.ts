@@ -111,14 +111,30 @@ const digestOf = (source: string): string => createHash('sha256').update(source)
 export const phoneFlowRevision = (source: string): string => digestOf(source).slice(0, 12)
 
 const WRITES_IN_PROJECT = 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).'
-const checkBeforeWriter = (check: string): string =>
-  `The ${scrub(check, 60) || 'first'} check of this Flow can run before any step has written a change, so it would run in the project’s own folder. A phone starts only a Flow whose checks follow a step that writes in a checkout of its own.`
+const checkBeforeWriter = (check?: string): string => {
+  const which = check === undefined ? 'A' : `The ${scrub(check, 60) || 'first'}`
+  return `${which} check of this Flow can run before any step has written a change, so it would run in the project’s own folder. A phone starts only a Flow whose checks follow a step that writes in a checkout of its own.`
+}
 const GONE = 'That Flow is no longer saved in this project.'
 const KEY_STOPS = 'That key is stopping a Run. Use a new one to start work.'
 const NOT_THIS_TEAMS_RUN = 'That is not a Run of this Team on this computer. Open the Team again and stop the Run it shows.'
 const TOO_MANY_STOPS = 'This phone has sent as many stops as this computer keeps in two days. Stop this Run on the desk.'
 /** Whether a catalogue id, which is a file's name, reaches a phone exactly as it is: no address, nothing key-shaped. */
 const sendable = (id: string): boolean => id.length <= 128 && scrub(id, 200) === id && scrubText(id, 200) === id
+const FILE_NOT_SHOWN = 'This Flow’s file name cannot be sent to a phone in full.'
+const UNREADABLE = 'The computer could not read this Flow.'
+
+/** The catalogue falls back to the file name, and parser diagnostics can quote lines of the saved text. */
+const computerOnly = (entry: FlowEntry, reason: string) => {
+  const name = scrub(entry.name, 80)
+  const file = entry.name === entry.id || entry.name === entry.path || entry.name.replace(/\.ya?ml$/i, '') === entry.id
+  let why = scrub(reason, 241)
+  // Parser problems begin with a location and colon. Keep those, paths and file names out of the list.
+  if (reason === entry.problem && (reason.includes(':') || /[/\\"]/.test(why) || why.includes(entry.id))) why = UNREADABLE
+  if (why.length > 240) why = why.match(/^.{1,239}[.!?](?= )/)?.[0] ?? UNREADABLE
+  return { name: file || !name || name === '…' ? 'A Flow' : name, why: !why || why === '…' ? UNREADABLE : why }
+}
+
 const COMMAND_NOT_SHOWN = 'A check of this Flow has a command a phone is not shown in full, so it starts at the computer.'
 const COMMAND_SHOWN = 1000
 /**
@@ -148,7 +164,7 @@ const STILL_FINISHING = 'The computer is still finishing this start. Check what 
  * when at most one input is left without a default (the goal fills the first input that is not the brief). A Flow
  * with a step a plugin runs is left to the desk, where its consent is read.
  */
-const startable = (entry: FlowEntry): { readonly policy: FlowPolicy } | { readonly why: string } => {
+const startable = (entry: FlowEntry, listing = false): { readonly policy: FlowPolicy } | { readonly why: string } => {
   if (entry.origin === 'plugin') return { why: 'A Flow a plugin provides starts at the computer.' }
   if (entry.problem) return { why: entry.problem }
   if (entry.format !== 'agents' || !entry.policy) return { why: 'This Flow uses the old format, which starts at the computer.' }
@@ -169,7 +185,7 @@ const startable = (entry: FlowEntry): { readonly policy: FlowPolicy } | { readon
     // no checkout of its own, and would run in the project's folder. Here a writer is read from the Flow's grants;
     // the preview reads it again from the seating, which is what the engine goes by.
     const [bare] = checksBeforeAnyWriter(policy, id => { const role = policy.roles.find(one => one.id === id); return role?.kind === 'agent' && role.grant !== 'read' })
-    if (bare !== undefined) return { why: checkBeforeWriter(bare) }
+    if (bare !== undefined) return { why: checkBeforeWriter(listing ? undefined : bare) }
     if (policy.roles.some(role => role.kind === 'check' && role.check.cwd)) return { why: 'A check of this Flow runs in a folder of the project itself, so it starts at the computer.' }
   }
   // The person agrees to each command as it will run, so a command a phone is not sent whole is not one to agree to there.
@@ -258,32 +274,36 @@ export class PhoneFlowDoor {
     return held ?? null
   }
 
-  #startable(entry: FlowEntry): ReturnType<typeof startable> {
+  #startable(entry: FlowEntry, explain = false): ReturnType<typeof startable> {
     const policy = entry.policy
     // The desktop template writes in the open checkout. Its device start needs a separate checkout from the first card.
-    if (this.#via === 'assistant' || entry.origin !== 'builtin' || entry.id !== 'fix-and-review' || !policy || policy.base || !supportsWriteReviewCheck(policy)) return startable(entry)
+    if (this.#via === 'assistant' || entry.origin !== 'builtin' || entry.id !== 'fix-and-review' || !policy || policy.base || !supportsWriteReviewCheck(policy)) return startable(entry, explain)
     const roles = policy.roles.map(role => role.kind === 'agent' && role.id === policy.seed.role && role.grant === 'edit' && !role.isolate
       ? { ...role, isolate: true } : role)
-    return startable({ ...entry, policy: { ...policy, roles } })
+    return startable({ ...entry, policy: { ...policy, roles } }, explain)
   }
 
   #usesProjectCheck(policy: FlowPolicy): boolean {
     return this.#via !== 'assistant' && supportsWriteReviewCheck(policy) && !writeReviewCheckOf(policy)
   }
 
-  /** The saved Flows a phone can start in this project. Weighs no seat and spends nothing. */
+  /** The saved Flows a device can start, and for a phone why the others stay at the computer. */
   async flows(root: string, device = ''): Promise<PhoneFlowsResult> {
     if (!await this.enabled(device)) return { flows: [], ...this.#off }
     let entries: Awaited<ReturnType<PhoneFlowDoorPorts['catalog']>>
     try { entries = await this.#ports.catalog(root) } catch (error) { return { flows: [], ...refused('failed', error instanceof Error ? error.message : '') } }
     const flows: PhoneFlowChoice[] = []
     let projectCommand: string | null | undefined
+    const atComputer: { name: string; why: string }[] = []
     for (const { entry, source } of entries) {
-      if (flows.length >= FLOWS_LISTED) break
-      // A file name a phone would not be sent whole is not sent in part either: the Flow is left out.
-      if (!sendable(entry.id)) continue
-      const can = this.#startable(entry)
-      if (!('policy' in can) || source === null) continue
+      const explain = this.#via === 'phone' && atComputer.length < FLOWS_LISTED
+      if (flows.length >= FLOWS_LISTED && !explain) break
+      const can = sendable(entry.id) ? this.#startable(entry, true) : { why: FILE_NOT_SHOWN }
+      if ('why' in can || source === null) {
+        if (explain) atComputer.push(computerOnly(entry, 'why' in can ? can.why : UNREADABLE))
+        continue
+      }
+      if (flows.length >= FLOWS_LISTED) continue
       let policy = can.policy
       if (this.#usesProjectCheck(policy)) {
         if (projectCommand === undefined) projectCommand = await projectCheckCommand(root)
@@ -298,7 +318,7 @@ export class PhoneFlowDoor {
         person: personOf(policy),
       })
     }
-    return { flows }
+    return atComputer.length ? { flows, atComputer } : { flows }
   }
 
   /** The catalogue's entry a device named and its saved text, or the refusal that says why there is none to start. */

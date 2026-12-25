@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type FlowStoppedVia, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
+import { assistantResult } from '../src/assistant-device.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { Logger } from '../src/log.js'
@@ -250,6 +252,69 @@ const revision = phoneFlowRevision(SOURCE)
 const look = (n: number, over: Record<string, unknown> = {}) => ({ project: PROJECT, flow: FLOW, revision, goal: GOAL, key: key(n), ...over })
 const go = (n: number, over: Record<string, unknown> = {}) => ({ project: PROJECT, flow: FLOW, goal: GOAL, key: key(n), ...over })
 
+const saved = (id: string, name: string, over: Partial<FlowEntry> = {}, source: string | null = SOURCE) => ({
+  entry: { id, name, origin: 'project', path: `.harnessdesk/flows/${id}.yml`, description: null, format: 'agents',
+    problem: null, policy: source === null ? null : policyOf(source), shadows: [], ...over } satisfies FlowEntry,
+  source,
+})
+/** Ask the same catalogue through each door without opening a link. */
+const list = async (entries: ReturnType<typeof saved>[], via: 'phone' | 'browser' | 'assistant' = 'phone') => {
+  const r = await record(true)
+  try {
+    const unused = (): never => { throw new Error('listing only') }
+    return await new PhoneFlowDoor({
+      via, starts: r.open(), catalog: async () => entries, now: unused, deskName: unused, preview: unused,
+      start: unused, runOfRequest: unused, paired: unused, connected: unused,
+    }).flows(CWD)
+  } finally { await r.done() }
+}
+
+test('only a phone learns which saved Flows start at the computer and why', async () => {
+  const ready = saved(FLOW, 'Write, check and review')
+  const entries = [
+    saved('shared', 'Shared writer', {}, SOURCE.replace('isolate: true, ', '')),
+    ready,
+    saved('extension', 'Tidy for dev@example.com', { origin: 'plugin' }),
+    saved('broken', 'Unavailable', { format: null, problem: 'Cannot read /home/dev/private/broken.yml.' }, null),
+    saved('dev@example.com', 'Nightly tidy'),
+    saved('private file '.repeat(10), 'private file '.repeat(10)),
+  ]
+  const phone = await list(entries)
+  assert.deepEqual(await list([ready]), { flows: phone.flows })
+  assert.deepEqual(phone.flows.map(flow => flow.id), [FLOW])
+  const file = 'This Flow’s file name cannot be sent to a phone in full.'
+  assert.deepEqual(phone, { flows: phone.flows, atComputer: [
+    { name: 'Shared writer', why: 'This Flow writes in the project’s own checkout. A phone starts only a Flow whose writing roles work in a checkout of their own (isolate: true).' },
+    { name: 'Tidy for …', why: 'A Flow a plugin provides starts at the computer.' },
+    { name: 'Unavailable', why: 'Cannot read ….' },
+    { name: 'Nightly tidy', why: file },
+    { name: 'A Flow', why: file },
+  ] })
+  const browser = await list(entries, 'browser')
+  assert.deepEqual(browser, { flows: phone.flows })
+  assert.deepEqual(browserDeskResult('workspace/team/flows', browser, ['read']), browser)
+  const assistant = await list(entries, 'assistant')
+  assert.deepEqual(Object.keys(assistant), ['flows'])
+  const id = assistant.flows[0]!.id
+  assert.notEqual(id, FLOW)
+  assert.deepEqual(assistantResult('workspace/team/flows', assistant, ['read']), { flows: [{ id, revision, name: ready.entry.name }] })
+})
+
+test('each list has its own limit and catalogue errors never send a fragment of a Flow or a sentence', async () => {
+  const ready = Array.from({ length: 51 }, (_, i) => saved(`ready-${i}`, 'Ready'))
+  const broken = Array.from({ length: 51 }, (_, i) => saved(`broken-${i}`, `Broken ${i}`, {
+    format: null, problem: i ? 'Cannot read this Flow. ' + 'More detail '.repeat(30) : 'line 2: "private instructions" is not "key: value"',
+  }, null))
+  for (const entries of [[...ready, ...broken], [...broken, ...ready]]) {
+    const answer = await list(entries)
+    assert.deepEqual(answer.flows.map(flow => flow.id), ready.slice(0, 50).map(one => one.entry.id))
+    assert.ok('atComputer' in answer && Array.isArray(answer.atComputer))
+    assert.equal(answer.atComputer.length, 50)
+    assert.deepEqual(answer.atComputer[0], { name: 'Broken 0', why: 'The computer could not read this Flow.' })
+    assert.deepEqual(answer.atComputer[49], { name: 'Broken 49', why: 'Cannot read this Flow.' })
+  }
+})
+
 test('the door is off until the person turns it on, and the plan path is untouched either way', async () => {
   const d = await door()
   try {
@@ -456,15 +521,17 @@ test('a Flow that is not saved, or was edited since the phone listed it, is refu
     // A Flow with an error, and one no agent can be seated for, are refused with their own codes.
     d.state.source = SOURCE
     d.state.problem = 'roles.writer names no agent'
-    assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, { flows: [] })
+    const onlyAtComputer = (why: string) => ({ flows: [], atComputer: [{ name: 'Write, check and review', why }] })
+    assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, onlyAtComputer(d.state.problem))
     assert.equal((await phone.request('workspace/team/preview', look(1))).result.code, 'notStartable')
     d.state.problem = null
     // Work started away from the desk never writes in the project's own checkout: the Flow must say its writer has its own.
     d.state.source = SOURCE.replace('isolate: true, ', '')
-    assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, { flows: [] })
+    const writers = (await phone.request('workspace/team/flows', { project: PROJECT })).result
     const shared = (await phone.request('workspace/team/preview', look(1, { revision: phoneFlowRevision(d.state.source) }))).result
     assert.equal(shared.code, 'notStartable')
     assert.match(shared.problem, /checkout of their own/)
+    assert.deepEqual(writers, onlyAtComputer(shared.problem))
     // Nothing of a phone's start runs in the project's own folder: not its first step, not a check, not a reading seat.
     for (const [what, source] of [
       ['a check told to run in a folder of the project', SOURCE.replace('timeout: 900 }', 'timeout: 900, cwd: packages/app }')],
@@ -473,9 +540,10 @@ test('a Flow that is not saved, or was edited since the phone listed it, is refu
       ['a command that carries a key', SOURCE.replace('pnpm test', 'API_TOKEN=sk-abcdefghijklmnop pnpm test')],
     ] as const) {
       d.state.source = source
-      assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result, { flows: [] }, what)
+      const listed = (await phone.request('workspace/team/flows', { project: PROJECT })).result
       const answer = (await phone.request('workspace/team/preview', look(1, { revision: phoneFlowRevision(source) }))).result
       assert.equal(answer.code, 'notStartable', what)
+      assert.deepEqual(listed, onlyAtComputer(answer.problem), what)
       assert.ok(!/\/home\/|sk-abcdefghijkl/.test(JSON.stringify(answer)), what)
     }
     d.state.source = SOURCE
@@ -1083,7 +1151,10 @@ test('a Flow with a check that no writer comes before is not a phone’s to star
     ] as const) {
       assert.equal(parseFlowPolicy(source).document?.format, 'agents', `${what}: the Flow itself is a valid one`)
       d.state.source = source
-      assert.deepEqual((await phone.request('workspace/team/flows', { project: PROJECT })).result.flows, [], what)
+      const listed = (await phone.request('workspace/team/flows', { project: PROJECT })).result
+      assert.deepEqual(listed.flows, [], what)
+      assert.match(listed.atComputer[0].why, /before any step has written/, what)
+      assert.doesNotMatch(listed.atComputer[0].why, /verify/, what)
       const refused = (await phone.request('workspace/team/preview', { ...look(1), revision: phoneFlowRevision(source) })).result
       assert.equal(refused.code, 'notStartable', what)
       assert.match(refused.problem, /verify check .* before any step has written/, what)
@@ -1101,7 +1172,7 @@ test('a Flow with a check that no writer comes before is not a phone’s to star
   } finally { await d.done() }
 })
 
-test('a Flow whose file name would not reach a phone as it is, is not listed and cannot be named', async () => {
+test('a Flow whose file name would not reach a phone whole is not offered and cannot be named', async () => {
   const d = await door()
   try {
     await d.allowStarts()

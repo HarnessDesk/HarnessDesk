@@ -482,8 +482,11 @@ off; `harnessdesk-host phone flows on` on a host with no window), a phone with R
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,
-name, summary, role names with their ceilings, check names and person steps;
-and for a preview the desk's name, the agent and model each seat would get,
+revision, name, summary, role names with their ceilings, check names and person steps.
+For saved Flows it cannot start, only a phone gets `atComputer` with a cleaned
+name and reason (at most 80 and 240 characters respectively, up to 50 rows).
+No file name, id, revision, path or Flow text goes in those rows.
+For a preview it gets the desk's name, the agent and model each seat would get,
 each saved check's command or the project's suggested test command for Write
 and review (a Flow whose command names a
 home folder or holds what reads as a key, a cookie header or another

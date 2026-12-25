@@ -91,8 +91,15 @@ and its own count, and a Run it starts says a phone started it).
    all start at the desk: the door answers `notStartable`. A Flow whose file
    name would not reach a phone exactly as it is (an address, something
    key-shaped, or 40 or more letters, digits and hyphens with no space, which
-   the phone's text cleaning reads as a key) is not listed and cannot be
-   named. Give such a Flow a shorter file name to start it from a phone.
+   the phone's text cleaning reads as a key) cannot be named for a start.
+   Give such a Flow a shorter file name to start it from a phone.
+
+   The phone gets a separate list, `atComputer`, for saved Flows these rules
+   keep off the start list. Each row gives only a cleaned name and a short
+   reason (up to 240 characters). Where the only name is the file name, the
+   row says “A Flow”. Each list holds up to 50 entries in catalogue order.
+   The desk leaves out `atComputer` when empty and never sends it to a browser
+   or an assistant.
 5. **Tiers.** Listing Flows, reading a Run and its change, and asking what
    became of a key are Read. Previewing, starting and stopping are Run. A
    phone without the tier is refused by the link before the host sees the
@@ -178,7 +185,7 @@ and its own count, and a Run it starts says a phone started it).
 
 | call | tier | what it does |
 |---|---|---|
-| `workspace/team/flows` | Read | The saved Flows a phone can start in one project: id, a revision of the saved text, name, roles, check names, person steps. Weighs no seat. |
+| `workspace/team/flows` | Read | `flows` lists the saved Flows a phone can start in one project with id, revision, name, summary, roles, check names and person steps. When present, `atComputer` gives only `name` and `why` for the others. Weighs no seat. |
 | `workspace/team/preview` | Run | What starting one would do: the seats and the agent each would get, each check's command as it will run, the Flow's loop limit, the starts left today. Spends nothing. |
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |

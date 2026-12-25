@@ -1521,7 +1521,11 @@ export interface PhoneStartRefused {
 }
 
 export type PhoneFlowsResult =
-  | { readonly flows: readonly PhoneFlowChoice[] }
+  | {
+    readonly flows: readonly PhoneFlowChoice[]
+    /** Only for a phone, and only when some saved Flows cannot start there. */
+    readonly atComputer?: readonly { readonly name: string; readonly why: string }[]
+  }
   | ({ readonly flows: readonly never[] } & PhoneStartRefused)
 
 /** What starting this Flow now would do, spending nothing. The desk holds the token that redeems it, never the phone. */
