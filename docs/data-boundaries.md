@@ -497,9 +497,12 @@ it reads a session's, and with Run stop the Run it names by its id. No path, sig
 in any of it. The notification for a Team that needs its person is the
 Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
-checks. Approval decisions require Answer, as does setting or turning off the
-Lead's spending limit; the phone never changes the Lead's other settings,
-permissions or key. Read, Run and Answer grants bound its
+checks. Approval decisions require Answer. So do setting, raising or turning off the
+Lead's spending limit, switching what the Lead may do on its own, taking back a
+saved approval, applying or declining a change the Lead proposed to its settings, and
+keeping, declining or forgetting an entry of its memory. The phone never writes the
+Lead's rules, deadline or memory, and never changes its key, its agent or its other
+settings. Read, Run and Answer grants bound its
 surface. Lead worker cards can carry complete bounded request details, including
 extra permissions. Saved approvals expose target descriptions and counts; each
 automatically allowed file change adds its exact bounded diff to that rule’s
