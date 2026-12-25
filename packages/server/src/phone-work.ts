@@ -312,8 +312,12 @@ const DECISION_TTL = 24 * 60 * 60 * 1000
 /** A refusal the phone shows as it is. */
 export class PhoneWorkRefusal extends Error {}
 
-/** Why a start ended before its first message, with no conversation kept. */
-export class StartRefused extends PhoneWorkRefusal {}
+/** Why a start ended before its first message, and what became of its conversation. */
+export class StartRefused extends PhoneWorkRefusal {
+  constructor(readonly why: string, kept = false) {
+    super(`${why} Nothing was sent, and ${kept ? 'its chat is still in HarnessDesk on the computer' : 'no chat was kept. It can be started in HarnessDesk on the computer'}.`)
+  }
+}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 

@@ -14,7 +14,7 @@ import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
 import { assertAbsoluteCwd } from '../workspace.js'
-import { phoneSessionValues } from '../phone-work.js'
+import { StartRefused, phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
 import { createConversation, removeUnsent, sessionMethods } from './sessions.js'
@@ -147,8 +147,8 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const admission = assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check
   const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] }, settled ? sendAsSettled(settled, admission) : admission)
     .catch(async (error: unknown) => {
-      if (assistant && !previous && !sent) await removeUnsent(ctx, at)
-      throw error
+      const kept = assistant && !previous && !sent && !await removeUnsent(ctx, at)
+      throw kept && error instanceof StartRefused ? new StartRefused(error.why, true) : error
     })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)

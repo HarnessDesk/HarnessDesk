@@ -1,7 +1,7 @@
 import { findOption, type AgentSession, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { HOLD_WAIT_MS, setAndReadBack } from './ceilings/hold.js'
-import { grew, within } from './client-agents.js'
+import { SETTABLE, grew, within } from './client-agents.js'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { StartRefused } from './phone-work.js'
 
@@ -13,9 +13,21 @@ import { StartRefused } from './phone-work.js'
  * `settled` is what the agent answered for the values the start sends.
  */
 
+const RISKS = [undefined, 'elevated', 'high'] as const
+const risk = (option: ConfigOption | undefined, value: OptionValue) =>
+  option?.type === 'select' ? option.choices.find(choice => choice.value === value)?.risk : undefined
+
 /** The controls that let the agent do more in this conversation than the start worked out. */
-const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] =>
-  now.filter(option => grew(option, findOption(settled, option.id)?.currentValue))
+const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
+  const was = findOption(settled, option.id)
+  if (option.type === 'boolean') return grew(option, was?.currentValue)
+  // The same choice, which the agent now says does more.
+  if (option.currentValue === was?.currentValue) return RISKS.indexOf(risk(option, option.currentValue)) > RISKS.indexOf(risk(was, option.currentValue))
+  // A list of modes says what the agent may do as a permission does, and so does a control with a value its adapter recommends (a sandbox).
+  // An open conversation does not mark or rank them, so any move counts.
+  const allows = option.category === 'mode' || was?.recommendedValue !== undefined && !SETTABLE.has(option.category ?? '')
+  return grew(allows ? { ...option, category: '_permissions' } : option, was?.currentValue)
+})
 
 const called = (option: ConfigOption, value: unknown): string => {
   const label = option.type === 'select' ? option.choices.find(choice => choice.value === value)?.label ?? String(value) : value ? 'on' : 'off'
@@ -23,9 +35,9 @@ const called = (option: ConfigOption, value: unknown): string => {
 }
 
 const refusal = (settled: readonly ConfigOption[], option: ConfigOption): StartRefused => {
-  const was = findOption(settled, option.id)
-  return new StartRefused(`This agent would not start as carefully as asked: ${option.label.slice(0, 40)} stays on “${called(option, option.currentValue)}”${
-    was ? `, not “${called(was, was.currentValue)}”` : ''}. Nothing was sent, and no chat was kept. It can be started in HarnessDesk on the computer.`)
+  const was = findOption(settled, option.id), label = option.label.slice(0, 40), now = `“${called(option, option.currentValue)}”`
+  return new StartRefused(`This agent would not start as carefully as asked: ${was?.currentValue === option.currentValue ? `${label} on ${now} lets it do more now`
+    : `${label} stays on ${now}${was ? `, not “${called(was, was.currentValue)}”` : ''}`}.`)
 }
 
 const assertKept = (settled: readonly ConfigOption[], live: AgentSession): void => {
@@ -41,13 +53,17 @@ export const settledWith = (settled: readonly ConfigOption[], picks: readonly { 
 
 /** As a conversation opens: a control that lets the agent do more is set back once, and refused when it does not stay. */
 export const keepAsSettled = async (live: AgentSession, settled: readonly ConfigOption[]): Promise<void> => {
-  const settings = freer(settled, live.options()).flatMap(option => {
+  const loose = freer(settled, live.options())
+  const settings = loose.flatMap(option => {
     const was = findOption(settled, option.id)
-    return was ? [{ option: option.id, value: was.currentValue }] : []
+    return was && was.currentValue !== option.currentValue ? [{ option: option.id, value: was.currentValue }] : []
   })
   // Whatever became of it, the conversation is read again below and judged by that alone.
   if (settings.length > 0) await within(() => setAndReadBack(live, settings), null, HOLD_WAIT_MS)
   assertKept(settled, live)
+  // One that is no longer there to read was not seen to go back.
+  const gone = loose.find(option => !findOption(live.options(), option.id))
+  if (gone) throw refusal(settled, gone)
 }
 
 /** As its first message leaves: read again at the moment it is sent, after the last wait. An agent can change a control by itself. */

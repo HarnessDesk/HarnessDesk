@@ -26,7 +26,7 @@ import { savedWorkspaceFolder } from './state.js'
 /** One slow agent must not hold up the list: what it has not said by then is unknown. */
 const READ_MS = 5_000
 /** The kinds of setting that say how well, how fast or how long an agent works, never what it may do. */
-const SETTABLE: ReadonlySet<string> = new Set(['model', 'thought_level', '_speed'])
+export const SETTABLE: ReadonlySet<string> = new Set(['model', 'thought_level', '_speed'])
 
 const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'refused' }) }
 

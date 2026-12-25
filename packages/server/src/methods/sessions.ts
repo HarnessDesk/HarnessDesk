@@ -24,7 +24,7 @@ import {
   type HostResult,
 } from '@harnessdesk/protocol'
 
-import { createChatFolder, rememberChatFolder } from '../chats.js'
+import { createChatFolder, isManagedChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
 import { projectRootsWith } from '../project-repositories.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
@@ -162,21 +162,26 @@ const closePane = async (ctx: HostContext, params: { runtime: RuntimeId; session
 export const removeConversation = async (ctx: HostContext, { runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }, unused?: () => boolean): Promise<HostResult<'session/remove'> | null> => {
   const remembered = await ctx.sessionWorktrees.remember(runtime, sessionId, true).then(() => true, () => false)
   if (unused?.() === false) return null
-  await closeSession(ctx, { runtime, sessionId })
+  // One nobody used goes whether or not its agent lets go of it.
+  await closeSession(ctx, { runtime, sessionId }).catch((error: unknown) => { if (!unused) throw error })
   await ctx.transcripts.flushSession(runtime, sessionId)
   const result = ctx.sessionIndex.setRemoved(runtime, sessionId, true)
   ctx.push({ method: 'session/removed', params: { runtime, sessionId, deleted: false } })
   return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
 }
 
-/** Takes a conversation whose first message never left off the lists, unless the person has begun to use it: then it is theirs. */
-export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void> => {
+/** Takes a conversation whose first message never left off the lists, unless the person has begun to use it: then it is theirs. Whether it went. */
+export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<boolean> => {
+  const folder = ctx.registry.get(at.runtime, at.sessionId)?.live?.settings().cwd
   const removed = await removeConversation(ctx, at, () => {
     const record = ctx.registry.get(at.runtime, at.sessionId)
-    return !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
+    return !record || !(record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage')) || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
   }).catch(() => null)
   // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
   if (removed && ctx.sessionWorktrees.test(at.runtime, at.sessionId)) await ctx.sessionWorktrees.cleanup(at.runtime, at.sessionId).catch(() => {})
+  // So does the folder the desk made for it, unless something was put in it.
+  if (removed && folder && isManagedChatFolder(ctx.state, folder)) await rmdir(folder).catch(() => {})
+  return removed !== null
 }
 
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */

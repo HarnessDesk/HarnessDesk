@@ -18914,8 +18914,7 @@ export class Host {
         const admission = this.#scopedLiveAdmission(params, admitCwd)
         const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
         await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
-          if (error instanceof StartRefused) await removeUnsent(this.#context, params)
-          throw error
+          throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
         })
       },
       queue: async (params, admit, effectStarted, admitCwd, releases) => {
