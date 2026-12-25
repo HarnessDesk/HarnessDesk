@@ -47,11 +47,11 @@ describe('runStory', () => {
   })
   it('says who stopped a Run once, whoever it was, and keeps a reason that says more', () => {
     const ends: readonly (readonly [NonNullable<FlowExecution['end']>, string, string])[] = [
-      [{ kind: 'stopped', by: 'person' }, 'You stopped this Run. No further step starts.', 'By you'],
-      [{ kind: 'stopped', by: 'person', via: { via: 'cli', client: 'harnessdesk@1.0.0' } }, 'the person stopped this flow', 'By you · From the command line'],
-      [{ kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Example assistant@2.1.0' } }, 'An assistant stopped this Run.', 'By an assistant · Example assistant'],
-      [{ kind: 'stopped', by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run', 'By the Lead'],
-      [{ kind: 'stopped', by: 'desk' }, 'The desk stopped this Run. Its cards and findings are kept.', 'By the desk'],
+      [{ kind: 'stopped', by: 'person' }, 'You stopped this Run. No further step starts.', 'Stopped by you'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'cli', client: 'harnessdesk@1.0.0' } }, 'the person stopped this flow', 'Stopped by you · From the command line'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Example assistant@2.1.0' } }, 'An assistant stopped this Run.', 'Stopped by an assistant · Example assistant'],
+      [{ kind: 'stopped', by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run', 'Stopped by the Lead'],
+      [{ kind: 'stopped', by: 'desk' }, 'The desk stopped this Run. Its cards and findings are kept.', 'Stopped by the desk'],
     ]
     for (const [end, plain, said] of ends) {
       const stopper = runStopper(end)!
