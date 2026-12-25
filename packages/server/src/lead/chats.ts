@@ -473,16 +473,37 @@ export class LeadChats {
     const { ask, option } = this.#personsLast() ?? {}
     return ask?.startsMarked && option && !option.starts ? { question: ask.question, label: option.label } : null
   }
-  /** The person's newest message, with the Lead's question just before it and the option of it that they picked, if any. */
-  #personsLast() {
-    const messages = this.ports.state().messages
+  /**
+   * The person's last word on this chat since it stopped, when that was an option that does not have it go on: "Stop".
+   * Naming the chat, or picking an option marked `starts`, is a later word; a message about anything else is none.
+   */
+  #saidNo(id: string): { readonly question: string; readonly label: string } | null {
+    if (this.incidents?.get(id)?.state !== 'asked') return null
+    const since = this.incidents.askedSince(id), messages = this.ports.state().messages, handle = this.ports.handles?.of(id)
+    let newest = true
+    for (let end = messages.length; ;) {
+      const { message, ask, option, at } = this.#personsLast(end) ?? {}
+      if (!message || at === undefined || message.revision <= since) return null
+      if (ask?.startsMarked && option && (newest || namesChat(ask.question, id, handle))) return option.starts ? null : { question: ask.question, label: option.label }
+      if (namesChat(message.text, id, handle)) return null
+      newest = false; end = at
+    }
+  }
+  /** Nothing goes on with a chat the person said no to, on its own agent or on another. */
+  #notDeclined(id: string): void {
+    const no = this.#saidNo(id)
+    if (no) refuse(`The person answered your question ${quoteLeadWorkText(no.question, 200)} with ${quoteLeadWorkText(no.label, 60)}, so this chat does not go on. Stop it if they asked for that. If they want it to go on after all, ask them again.`)
+  }
+  /** The person's newest message before `end`, with the Lead's question just before it and the option of it that they picked, if any. */
+  #personsLast(end = Infinity) {
+    const messages = this.ports.state().messages.slice(0, end)
     const person = (one: (typeof messages)[number]) => one.role === 'user' && !one.wake && (one.source === undefined || one.source === 'person')
     const at = messages.findLastIndex(person), message = messages[at]
     if (!message) return null
     const since = messages.slice(0, at).findLastIndex(person)
     const asked = messages.slice(since + 1, at).findLast(one => one.role === 'assistant' && leadMessageAsk(one) !== undefined)
     const ask = asked ? leadMessageAsk(asked) : undefined
-    return { message, ask, option: ask ? leadAskOption(ask.options, message.text) : undefined }
+    return { at, message, ask, option: ask ? leadAskOption(ask.options, message.text) : undefined }
   }
   /**
    * The person wrote to the Lead. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
@@ -542,6 +563,7 @@ export class LeadChats {
     if (await this.ports.control?.holder(this.ports.project.path, id) !== 'lead' || this.incidents?.get(id)?.state !== 'asked')
       refuse('That incident is no longer waiting for a move, or was already moved.')
     if (!this.incidents?.hasPersonAnswer(id)) refuse('Wait for the person’s answer before moving this chat.')
+    this.#notDeclined(id)
     if (!params.agent) refuse('Choose an available agent for the move.')
     const brief = this.#startText(params)
     if (typeof brief !== 'string') refuse(brief.problem)
@@ -658,6 +680,7 @@ export class LeadChats {
           if (params.moveFrom) {
             await this.#target(params.moveFrom, false); await this.#notHeld(params.moveFrom)
             if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
+            this.#notDeclined(params.moveFrom)
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
           if (!id && agent && params.agent !== undefined && this.ports.recovery) {
@@ -732,7 +755,7 @@ export class LeadChats {
         throw Object.assign(new Error(`Your question ${quoteLeadWorkText(open.question, 200)} is still open. Send nothing it decides; point the person to it.`), { wireCode: 'leadAskOpen' })
       }
       if (params.retryAt === 'reset') {
-        await admit(); await this.#notHeld(params.id)
+        await admit(); await this.#notHeld(params.id); this.#notDeclined(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
         if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
         effectStarted(); return { queued: true }
@@ -767,6 +790,7 @@ export class LeadChats {
           await admit(); await this.#notHeld(params.id); await this.#watch(params.id); await this.#record(params.id, envelope); await admit(); await this.#notHeld(params.id)
           if (currentRetry && !currentRetry()) refuse('That recovery retry was cancelled.')
           if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
+          if (!currentRetry) this.#notDeclined(params.id)
           if (!currentRetry && !beganRetry) { renewal.lease = await this.incidents?.beginRetry(params.id) ?? null; beganRetry = true }
         }, () => { started = true; effectStarted(); retryStarted?.() }, scope, [deskContextContent(envelope)])
       } catch (error) { await settle(); throw error }

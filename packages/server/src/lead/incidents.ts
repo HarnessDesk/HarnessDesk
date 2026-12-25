@@ -282,6 +282,8 @@ export class LeadChatIncidents {
       if (record && !this.#closed && await this.ports.allowed(record.chatId)) await this.ports.publish(record)
     })
   }
+  /** The journal revision this chat last asked at: what the person said after it can be an answer. */
+  askedSince(id: string): number { return Math.max(this.#records.get(id)?.personRevision ?? 0, this.ports.goalStartedSeq?.() ?? 0) }
   /** A journal revision is a durable happens-after receipt, even within one clock tick. */
   hasPersonAnswer(id: string): boolean {
     const record = this.#records.get(id)

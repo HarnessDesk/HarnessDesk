@@ -920,6 +920,24 @@ test('a chat that ran out and then failed for another reason is still for the ac
   }
 })
 
+test('after Stop a chat goes on nowhere, on its own agent or another, until the person has it go on', async t => {
+  for (const [said, goes] of [['Stop', false], ['And the menu, please', false], ['go', true]] as const) for (const where of ['same', 'moved', 'reset'] as const) {
+    const r = await rig(t), second = new FakeRuntime({ id: runtimeId('second') }), created = await r.start(), handle = handleOf(r, created.id)
+    Object.assign(second.info, { presentation: { ...second.info.presentation, name: 'Agent Two' } })
+    r.host.register(second); await second.start()
+    r.fail(created.id, 'credits'); await r.idle()
+    const options = [{ id: 'go', label: 'Go on', starts: true as const }, { id: 'stop', label: 'Stop' }]
+    await r.journal.appendReply('It stopped.', undefined, { question: `${handle} ran out. Go on with it?`, options, recommended: 'go', startsMarked: true })
+    await r.journal.appendMessage('picked', 'Stop', 'person')
+    if (said !== 'Stop') await r.journal.appendMessage('next', said === 'go' ? `Do go on with ${handle}` : said, 'person')
+    await r.idle()
+    await r.execute(where === 'moved' ? { method: 'lead/chat/start', params: { text: 'Finish the helper', agent: 'Agent Two', moveFrom: created.id } }
+      : { method: 'lead/chat/send', params: { id: created.id, text: 'Go on', ...(where === 'reset' ? { retryAt: 'reset' as const } : {}) } }, goes ? 'succeeded' : 'failed')
+    const state = (await r.stored()).records[0].state
+    assert.deepEqual([r.prompts.length, second.sessions.size, state], !goes ? [1, 0, 'asked'] : where === 'moved' ? [1, 1, 'moved'] : where === 'reset' ? [1, 0, 'waiting-reset'] : [2, 0, 'retrying'], `${said}, ${where}`)
+  }
+})
+
 test('only an answer that starts the chat is a word on the account', async t => {
   for (const [picked, goes] of [['Go on', true], ['When it resets', true], ['Stop', false], ['Leave it', false]] as const) {
     const r = await rig(t), created = await r.start(), handle = handleOf(r, created.id)
