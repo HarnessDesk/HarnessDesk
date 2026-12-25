@@ -126,15 +126,21 @@ const targets = async () => {
   return response.json()
 }
 
+const ANSWER_MS = runsTranslated(binaryArchs(binary)) ? 60_000 : 10_000
+
 /**
  * One evaluation over the page's debugger socket, result by value. It goes
  * through the desk driver, which keeps an awaited promise alive until the
  * debugger has read it (`script/lib/held-evaluation.mjs`).
+ *
+ * A translated app gets longer to answer. Measured on Apple silicon, the x64
+ * app's first `agent/list` took 10.1s and 10.7s in two builds, so ten seconds
+ * was a coin toss. A native app keeps the ten seconds.
  */
 const evaluate = async (socketUrl, expression) => {
   let expiry
   const deadline = new Promise((_, reject) => {
-    expiry = setTimeout(() => reject(new Error('the page did not answer')), 10_000)
+    expiry = setTimeout(() => reject(new Error('the page did not answer')), ANSWER_MS)
   })
   let cdp
   try {
@@ -144,7 +150,7 @@ const evaluate = async (socketUrl, expression) => {
       }),
       deadline,
     ])
-    return await Promise.race([cdp.eval(expression, 10_000), deadline])
+    return await Promise.race([cdp.eval(expression, ANSWER_MS), deadline])
   } finally {
     clearTimeout(expiry)
     cdp?.close()
