@@ -463,6 +463,10 @@ export interface FlowExecutionPort {
   busy?(seat: SeatRecord): boolean
   /** The last turn of a Seat's conversation, running or ended. Absent or null when it is not known. */
   lastTurn?(seat: SeatRecord): string | null
+  /** A Seat's agent as it is now: up, down by itself, or stopped or removed by somebody. Absent, it is up. */
+  agentState?(seat: SeatRecord): 'up' | 'down' | 'stopped'
+  /** Whether a Seat's last turn ended because its agent's program went away. */
+  turnCutOff?(seat: SeatRecord): boolean
   /**
    * Interrupts a Seat's live turn, keeping what it already said: what a
    * trigger's run does to every Seat it releases, so no turn it started
@@ -6702,7 +6706,13 @@ export class FlowExecutions {
         }
       }
       const said = error instanceof Error ? error.message : String(error)
-      await this.#stall(id, why === 'agent-stopped' && ended ? agentStoppedReason(cardId, ended.left, said, isRuntimeDown(error))
+      const agent = this.#port.agentState?.(seat) ?? 'up'
+      // An agent may report its turn as ended before its program is reported gone: the turn's end alone does not say it stopped.
+      const left = !ended || agent === 'stopped' ? null
+        : why === 'agent-stopped' ? ended.left
+        : why !== 'turn-ended' || agent === 'up' ? null
+        : ended.left.at !== 'work' || this.#port.turnCutOff?.(seat) ? ended.left : { ...ended.left, at: 'between' as const }
+      await this.#stall(id, left ? agentStoppedReason(cardId, left, said, agent === 'down')
         : `Card #${cardId} could not be handed back to its Seat${why === 'relaunched' ? ' after the desk restarted' : ''}: ${said}`)
       return false
     }

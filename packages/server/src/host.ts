@@ -2464,6 +2464,14 @@ export class Host {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
         return last ? String(last.id) : null
       },
+      agentState: (seat) => {
+        const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health()
+        // An agent that was removed, or stopped on purpose: `unknown` may be a stop.
+        if (!health || (health.state === 'unavailable' && health.reason === 'unknown')) return 'stopped'
+        return health.state === 'unavailable' || health.state === 'starting' ? 'down' : 'up'
+      },
+      turnCutOff: (seat) =>
+        this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)?.error?.code === 'runtimeUnavailable',
       settleApprovals: async (seat, reason) => {
         const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
         const record = this.registry.get(runtime, id)

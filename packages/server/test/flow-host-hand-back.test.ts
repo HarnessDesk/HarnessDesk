@@ -169,6 +169,28 @@ test('an agent that stops at every start is asked once for each try, and then it
   assert.equal(orders.length, 1, 'nothing was sent to an agent that was not there')
 })
 
+test('an agent whose turn is reported as failed before its program is reported gone is said to have stopped, unless it was removed', { timeout: 180_000 }, async (t) => {
+  for (const removed of [false, true]) {
+    const { d, run, runtime, first, working, settled } = await briefed(t)
+    first.finish()
+    await working(1)
+    await settled(1)
+    runtime.start = async () => {
+      runtime.setHealth({ state: 'unavailable', reason: 'spawnFailed', message: 'The agent did not start.' })
+      throw new Error('The agent did not start.')
+    }
+    for (const session of [...runtime.sessions.values()]) if (session.busy) session.fail('The agent exited mid-turn.', 'runtimeUnavailable')
+    crash(runtime, 'health')
+    if (removed) await d.host.unregister(runtime.info.id)
+    const stopped = await whenChanged(d, async () => {
+      const now = await execution(d, run.id)
+      return now.state === 'stalled' ? now : null
+    }, 'the Run stopped')
+    if (removed) assert.match(stopped.reason ?? '', /^Card #1 could not be handed back to its Seat: /)
+    else assert.match(stopped.reason ?? '', /^The agent stopped while it was working on card #1, and did not come back: .*The agent did not start\. Its work so far is kept\. Check the agent in Settings › Runtimes, then choose Run again\.$/)
+  }
+})
+
 test('an agent that is up again only after the second try still gets its card back (#2935)', { timeout: 120_000 }, async (t) => {
   const { d, run, runtime, first, working, settled } = await briefed(t)
   first.finish()

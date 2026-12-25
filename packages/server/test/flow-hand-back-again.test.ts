@@ -50,6 +50,7 @@ const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orde
   /** The agent's program went away; `cutOff` when a turn was running in it. */
   const stopped = async (cutOff = true) => {
     rig.busySeats.delete('seat-1')
+    rig.agentIs = 'down'
     await rig.flows.agentStopped(runtime, sessionId, cutOff)
   }
   return { rig, run, orders, read, ended, stopped }
@@ -396,11 +397,48 @@ test('an agent that stops and does not come back stops the Run, which says what 
   }
   {
     const { rig, read, stopped } = await started(t)
-    rig.onReseat = () => { throw new SessionGoneError('the agent keeps no record of that conversation') }
+    rig.onReseat = () => { rig.agentIs = 'up'; throw new SessionGoneError('the agent keeps no record of that conversation') }
     await stopped()
     assert.equal(read().state, 'stalled')
     assert.equal(read().reason, 'The agent stopped while it was working on card #1, and its conversation could not be opened again: the agent keeps no record of that conversation. Its work so far is kept. Choose Run again to go on.')
   }
+})
+
+test('an agent that is down once its turn has ended is said to have stopped, whatever its refusal says', async (t) => {
+  const next = 'and did not come back: the pipe closed. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.'
+  // Its turn is reported as ended before its program is reported gone, and the refusal carries no code.
+  for (const [cutOff, reason] of [
+    [true, `The agent stopped while it was working on card #1, ${next}`],
+    [false, `The agent stopped between turns, with card #1 still open, ${next}`],
+  ] as const) {
+    const { rig, orders, read, ended } = await started(t)
+    rig.turnCutOff = cutOff
+    rig.onReseat = () => { rig.agentIs = 'down'; throw new Error('the pipe closed') }
+    await ended()
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, reason)
+    assert.equal(orders(), 1)
+  }
+})
+
+test('an agent a person stopped is not said to have left by itself', async (t) => {
+  for (const by of ['its turn', 'its program'] as const) {
+    const { rig, read, ended, stopped } = await started(t)
+    rig.turnCutOff = true
+    rig.onReseat = () => { rig.agentIs = 'stopped'; throw refusal('notRunning', 'the agent is not running') }
+    await (by === 'its turn' ? ended() : stopped())
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, 'Card #1 could not be handed back to its Seat: the agent is not running', by)
+  }
+})
+
+test('an agent that is up and only refuses the card is not said to have stopped', async (t) => {
+  const { rig, read, ended } = await started(t)
+  rig.turnCutOff = true
+  rig.onReseat = () => { throw refusal('sessionBusy', 'it is in use') }
+  await ended()
+  await until('the Run stopped', () => read().state !== 'running')
+  assert.equal(read().reason, 'Card #1 could not be handed back to its Seat: it is in use')
 })
 
 test('an agent that keeps stopping is not handed the card for ever, and the Run counts only what happened (#2935)', async (t) => {
