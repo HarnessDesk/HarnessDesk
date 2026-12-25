@@ -34,7 +34,7 @@ type Guest = Window & { build?: (level: number) => void }
  * step a person takes at the end of a race. It only draws; the button is never
  * clicked, so the picture never changes the scene.
  */
-const Pointer = ({ at, times }: { at: () => number | null; times: typeof POINTER }) => {
+const Pointer = ({ at, times }: { at: () => number | null; times: { arrive: number; press: number; leave: number } }) => {
   const layer = useRef<HTMLDivElement>(null)
   const pointer = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLSpanElement>(null)

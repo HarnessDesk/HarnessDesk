@@ -20,8 +20,7 @@ const DRAWN: Readonly<Record<string, (root: HTMLElement) => boolean>> = {
   'home-switch': root => says(root, 'Switched from Codex to Claude Code', 'Done.') && (root.querySelector('[data-home-tile] > div')?.scrollTop ?? 0) > 0,
   'home-point': root => pages(root, 1) && Boolean(root.querySelector('iframe')?.contentDocument?.querySelector<HTMLTextAreaElement>('[placeholder="Add a comment…"]')?.value),
   'home-walkthrough': root => says(root, 'Take the seat in one step', 'takeSeat'),
-  'home-assistant': root => says(root, 'Allow this assistant?', 'Change settings'),
 }
 
-/** The test for a home scene or its phone-wide twin; nothing for the older scenes, which say they are ready as before. */
+/** The test for a home scene or a phone-wide twin of it; nothing for the older scenes, which say they are ready as before. */
 export const homeDrawn = (name: SceneName): ((root: HTMLElement) => boolean) | null => DRAWN[name.replace(/-narrow$/, '')] ?? null

@@ -23,16 +23,13 @@ export const SCENES = {
   // The README's race on the home page: it opens on the pick, as its still does.
   'home-race': { width: 1200, height: 750 },
   'home-race-narrow': { width: 520, height: 760 },
-  // The smaller pictures, two to a row at 588, and each again as a phone-wide one.
-  'home-limits': { width: 588, height: 450 },
-  'home-switch': { width: 588, height: 450 },
-  'home-point': { width: 588, height: 560 },
+  // The smaller pictures. Two share a row, a wide one beside a phone-wide one of the same height, and each is
+  // drawn at the size the page shows it, so none is stretched.
+  'home-limits': { width: 588, height: 510 },
+  'home-switch': { width: 440, height: 510 },
+  'home-point': { width: 440, height: 560 },
   'home-walkthrough': { width: 588, height: 560 },
-  'home-assistant': { width: 588, height: 640 },
-  'home-assistant-narrow': { width: 440, height: 700 },
-  'home-limits-narrow': { width: 588, height: 450 },
-  'home-switch-narrow': { width: 440, height: 540 },
-  'home-point-narrow': { width: 440, height: 560 },
+  // On a phone a walkthrough at 588 would shrink its code past reading.
   'home-walkthrough-narrow': { width: 440, height: 640 },
 } as const
 

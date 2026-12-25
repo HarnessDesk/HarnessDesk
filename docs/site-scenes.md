@@ -22,9 +22,8 @@ or `theme=dark` at the registered logical size.
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
 | `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
 | `home-race` | 1200 × 750 | The hero race again, for the home page: it opens on the pick and then plays from the start |
-| `home-limits`, `home-switch` | 588 × 450 | What is left on each plan; a conversation that changed agent, with the work each agent did |
-| `home-point`, `home-walkthrough` | 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
-| `home-assistant` | 588 × 640 | "Allow this assistant?" |
+| `home-limits`, `home-switch` | 588 × 510, 440 × 510 | What is left on each plan; a conversation that changed agent, with the work each agent did |
+| `home-point`, `home-walkthrough` | 440 × 560, 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
 
 The iframe has no window shell, sidebar or page heading. The focused views
 paint the app's surface with a 20px inset, without a frame, border or radius;
@@ -112,9 +111,14 @@ between Codex and Claude Code that was started from the command line, with
 both games as the agents wrote them. The website's questions say that a race
 between two vendors starts there today.
 
-Each `home-*` scene has a `-narrow` twin: the same picture in a phone-wide
+A wide `home-*` scene has a `-narrow` twin: the same picture in a phone-wide
 window, which the website loads at 640px and below, because a wide window
-scaled to a phone can no longer be read.
+scaled to a phone can no longer be read. `home-limits` has none: its table
+needs all of its width to show a whole address.
+
+The smaller scenes share a row on the page, two at a time, a wide one beside
+a phone-wide one. The two in a row have one height, and each is drawn at the
+size the page shows it, so neither is stretched.
 
 `home-team` and `home-race` play a story, and both open on its last picture:
 the step that waits for a person, and the pick. That is the still the website
@@ -131,9 +135,10 @@ an empty window where a picture was.
 
 Every size ends its picture on a whole row: a table on its last row, a diff
 between two lines, a list after an item. When a scene's content changes,
-measure where it ends and move the size, on the wide scene and on its twin. `home-point` runs the Browser's
-own annotation script (`ANNOTATE_SOURCE`) in the picked attempt's page, served
-beside the demo from `public/home/`.
+measure where it ends and move the size, on the wide scene, on its twin and
+on the scene it shares a row with. `home-point` runs the Browser's own
+annotation script (`ANNOTATE_SOURCE`) in the class page, served beside the
+demo from `public/home/`.
 
 `packages/ui/src/preview/site-home.test.ts` checks the story's shape, the
-seats, the twins and the two pages.
+seats, the twins, the rows and the page.

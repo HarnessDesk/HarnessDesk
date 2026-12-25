@@ -125,7 +125,7 @@ const HomeRace = ({ name, theme, motion }: { name: 'home-race' | 'home-race-narr
 /* The home page's own scenes all carry its name. */
 const isHomeScene = (name: SceneName): name is Extract<SceneName, `home-${string}`> => name.startsWith('home-')
 
-/* A tile and its phone-wide twin draw the same thing; only the window they stand in differs. */
+/* A tile and a phone-wide twin draw the same thing; only the window they stand in differs. */
 const tileOf = (name: SceneName) => name.replace(/-narrow$/, '') as HomeTile | 'home-limits'
 
 const HomeTileBody = ({ name, theme, motion }: { name: SceneName; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
@@ -138,9 +138,6 @@ const HomeTileBody = ({ name, theme, motion }: { name: SceneName; theme: 'light'
 const HomeLimits = ({ name, theme, motion }: { name: SceneName; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
   const data = useMemo(() => {
     const data = dashboardData()
-    // Five accounts, each with an address: the table then ends on a whole row with its note under it.
-    const snapshot = data.store.getSnapshot()
-    Object.assign(snapshot, { usage: snapshot.usage.filter(report => report.account) })
     data.store.setTheme(theme)
     return data
   }, [])

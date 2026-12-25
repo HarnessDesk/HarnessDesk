@@ -5,13 +5,11 @@
  * walkthrough of the repair.
  */
 import { useEffect, useMemo, useRef } from 'react'
-import { runtimeId, sessionKey, type AgentItem, type AssistantsState, type ConversationLineage, type Session, type SessionId, type WalkthroughFile, type WalkthroughView } from '@harnessdesk/protocol'
-import { AssistantAsk } from '../src/components/Assistants'
+import { runtimeId, sessionKey, type AgentItem, type ConversationLineage, type Session, type SessionId, type WalkthroughFile, type WalkthroughView } from '@harnessdesk/protocol'
 import { ConversationHistory } from '../src/components/ConversationHistory'
 import { ItemView } from '../src/components/Items'
 import { Page, PageStack } from '../src/design'
 import { ANNOTATE_SOURCE, annotateCall, annotateTheme } from '../src/lib/annotate'
-import { assistantAskFixture } from '../src/preview/assistants-fixture'
 import { PreviewWalkthrough } from '../src/preview/frames-walkthrough'
 import { previewStore } from '../src/preview/harness'
 import { previewSession } from '../src/preview/sidebar-fixture'
@@ -21,7 +19,7 @@ import { HOME_PAGES } from './home-pages'
 import { HOME_RUNTIMES } from './home-team'
 import { STORY } from './home-story'
 
-export type HomeTile = 'home-switch' | 'home-walkthrough' | 'home-point' | 'home-assistant'
+export type HomeTile = 'home-switch' | 'home-walkthrough' | 'home-point'
 
 const CODEX = runtimeId('codex')
 const CLAUDE = runtimeId('claude')
@@ -49,7 +47,7 @@ const AFTER = conversation(CLAUDE, 'home-second', [
   user('home-3', 'Email the first person on the list when a seat opens.'),
   edited('home-3a', 'src/classes/waitlist.ts', '@@ -3,0 +4,3 @@\n+export const seatOpened = async (classId: string) =>\n+  notify(await db.waitlist.first(classId))\n+'),
   ran('home-3b', 'Tests: 48 passed'),
-  answer('home-4', 'Done. When a booking is cancelled, the first person on the waitlist gets the seat and an email. I added two tests, and all 48 pass.'),
+  answer('home-4', 'Done. A freed seat goes to the first person waiting, with an email.'),
 ])
 const KEY = sessionKey(AFTER.runtime, AFTER.id)
 const LINEAGE: ConversationLineage = { conversationId: 'home-switch', segments: [
@@ -94,19 +92,9 @@ const WALKTHROUGH: WalkthroughView = { change: 'home-waitlist', files: FILES, st
     places: [{ part: 'working', path: FILES[1]!.path, side: 'after', start: 45, end: 48, available: true }] },
 ] } }
 
-/** The page an assistant on this computer brings up the first time, under the name Claude Code gives itself. */
-const asking = (): AssistantsState => {
-  const state = assistantAskFixture(Date.now())
-  return { ...state, asking: state.asking.map(one => ({ ...one, name: 'claude-code' })) }
-}
-
-export const homeTileStore = (theme: 'light' | 'dark'): AppStore => {
-  const store = Object.assign(previewStore({
-    theme, runtimes: HOME_RUNTIMES, sessions: new Map([[KEY, AFTER]]), approvals: [],
-  }), { readConversationSegment: async () => EARLIER })
-  store.assistants.changed({ method: 'assistants/changed', params: asking() })
-  return store
-}
+export const homeTileStore = (theme: 'light' | 'dark'): AppStore => Object.assign(previewStore({
+  theme, runtimes: HOME_RUNTIMES, sessions: new Map([[KEY, AFTER]]), approvals: [],
+}), { readConversationSegment: async () => EARLIER })
 
 /* The camera starts at the first agent's answer, so the change of agent and the whole of the second agent's turn are in
    the picture. The earlier turn is read after the pane mounts, so look until it is there, and hold while it settles. */
@@ -181,7 +169,7 @@ const Point = () => {
 
 export const HomeTileScene = ({ name }: { name: HomeTile }) => (
   <div data-home-tile={name} className="relative flex h-full flex-col overflow-hidden bg-background text-foreground">
-    {name === 'home-switch' ? <Switch /> : name === 'home-point' ? <Point /> : name === 'home-assistant' ? <AssistantAsk />
+    {name === 'home-switch' ? <Switch /> : name === 'home-point' ? <Point />
       : <div data-home-walkthrough className="-mt-36"><Page width="canvas" topInset="compact"><PageStack><PreviewWalkthrough view={WALKTHROUGH} active /></PageStack></Page></div>}
   </div>
 )

@@ -7,15 +7,18 @@ import { SCENES } from '../../site-demo/scenes'
 
 const HOME = Object.keys(SCENES).filter(name => name.startsWith('home-'))
 
-it('gives every picture of the home page a phone-wide twin', () => {
+it('gives each wide picture of the home page a phone-wide twin, and each row of two one height', () => {
   const wide = HOME.filter(name => !name.endsWith('-narrow'))
-  expect(wide).toEqual(['home-team', 'home-race', 'home-limits', 'home-switch', 'home-point', 'home-walkthrough', 'home-assistant'])
-  for (const name of wide) {
+  expect(wide).toEqual(['home-team', 'home-race', 'home-limits', 'home-switch', 'home-point', 'home-walkthrough'])
+  // The table of plans needs all of its width to show whole addresses, so it alone is wide with no twin.
+  for (const name of wide.filter(name => SCENES[name as keyof typeof SCENES].width > 440 && name !== 'home-limits')) {
     const twin = SCENES[`${name}-narrow` as keyof typeof SCENES]
     expect(twin, name).toBeDefined()
-    // A twin is never wider than the picture it stands in for; the table of plans needs all of its width to show whole addresses.
-    expect(twin.width, name).toBeLessThanOrEqual(name === 'home-limits' ? 588 : 520)
+    expect(twin.width, name).toBeLessThanOrEqual(520)
   }
+  // Two pictures that share a row end on one line.
+  expect(SCENES['home-limits'].height).toBe(SCENES['home-switch'].height)
+  expect(SCENES['home-point'].height).toBe(SCENES['home-walkthrough'].height)
 })
 
 it('walks the Team from the first write to the step that waits for a person', () => {

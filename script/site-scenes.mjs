@@ -382,9 +382,8 @@ try {
     'showcase-run': 'Write → Check', 'showcase-board': 'Add jitter to the backoff',
     // The home page's story, each scene and its phone-wide twin by something only it draws.
     'home-team': 'A decision is waiting', 'home-team-narrow': 'A decision is waiting', 'home-race': 'To: Both', 'home-race-narrow': 'The judge picked',
-    'home-limits': 'What is left', 'home-limits-narrow': 'What is left', 'home-switch': 'Switched from Codex to Claude Code', 'home-switch-narrow': 'Switched from Codex to Claude Code',
-    'home-point': 'The class page', 'home-point-narrow': 'The class page', 'home-walkthrough': 'Take the seat in one step', 'home-walkthrough-narrow': 'Take the seat in one step',
-    'home-assistant': 'Allow this assistant?', 'home-assistant-narrow': 'Allow this assistant?' }
+    'home-limits': 'What is left', 'home-switch': 'Switched from Codex to Claude Code',
+    'home-point': 'The class page', 'home-walkthrough': 'Take the seat in one step', 'home-walkthrough-narrow': 'Take the seat in one step' }
   for (const [name, scene] of Object.entries(SCENES).filter(([name]) => !isDashboardScene(name))) for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: scene.width, height: scene.height }, colorScheme: theme })
     const errors = [], external = []
