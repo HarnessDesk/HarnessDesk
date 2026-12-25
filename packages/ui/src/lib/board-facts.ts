@@ -7,7 +7,9 @@
 export {
   FACT_COLUMNS,
   flowRoleOf,
+  cardsInPlay,
   flowStepOf,
+  runOfCard,
   evidenceForCard,
   placeCard,
   type FactColumn,

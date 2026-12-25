@@ -120,11 +120,13 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
   const declaredRole = execution.document.flow.roles.find(one => one.id === stepId)
-  const latestStepRound = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n)[0] : undefined
+  const stepRounds = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n) : []
+  const latestStepRound = stepRounds[0]
   // Keep a selected future step attached to its first/newest recorded card as
-  // the Run advances, without changing the person's retained step selection.
+  // the Run advances, without changing the person's retained step selection. A
+  // newest round that stopped before it had a card leaves the one before it.
   const selected = model.rows.find(row => row.id === selectedRow)
-    ?? (latestStepRound ? model.rows.find(row => row.round === latestStepRound.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind)) : undefined)
+    ?? stepRounds.map(round => model.rows.find(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))).find(Boolean)
   const round = execution.rounds.find(one => one.n === selected?.round)
   const card = cards.find(one => one.id === selected?.card)
   const duration = selected?.durationMs ?? (selected?.working && selected.since !== null ? Math.max(0, Date.now() - selected.since) : null)

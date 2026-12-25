@@ -1887,8 +1887,8 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
       header.revision ? `revision ${header.revision}` : null, header.continues ? `continues ${header.continues}` : null,
       header.publication?.label, header.needsYou ? 'Needs you' : null])
     for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
-    for (const row of timeline.rows) line(io, [row.title, row.kind === 'end' ? runStopper(run.end)?.name : null, row.status, row.publication?.label, row.detail,
-      row.durationMs === null ? null : `${row.durationMs}ms`])
+    for (const row of timeline.rows) line(io, [row.title, row.kind === 'end' ? runStopper(run.end)?.name : null, row.status, row.publication?.label,
+      row.kind === 'end' && runStopper(run.end) ? ownStopReason(row.detail) : row.detail, row.durationMs === null ? null : `${row.durationMs}ms`])
     if (run.state === 'running' && run.rounds.at(-1)?.state === 'waiting-evidence' && run.reason) {
       line(io, ['Waiting', checkoutWait(run, 'cli')?.summary ?? run.reason])
     }

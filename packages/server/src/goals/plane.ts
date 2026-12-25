@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import {
-  activityOf, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
+  activityOf, cardsLeftBehind, checkoutWait, pullRequestWait, checkedDependencies, endedOnPersonAnswer, flowStepOf, evidenceForCard, placeCard, sessionKey,
   type BoardEvidence, type CarryFindingsInput, type EvidenceRecord, type FindingReceipt, type FlowExecution, type FlowPermission, type FlowRun, type FlowSeat,
   type Goal, type GoalCitation, type GoalCreateInput, type GoalMemoryIndex, type GoalOrigin, type GoalReceiptEvidenceSeat, type GoalReceipt, type GoalSeatRequest, type GoalView,
   type Intent, type SeatId, type SeatRecord, type SessionPointer, type TeamSnapshotOrder, type TeamState,
@@ -312,6 +312,8 @@ export class GoalPlane {
     const endingNeedsYou = (current?.end?.kind === 'unrouted' && !endedOnPersonAnswer(current)) || current?.end?.kind === 'budget' || current?.end?.kind === 'stalled' ||
       (current?.state === 'stopped' && current.end?.kind === 'stopped' && current.end.by === 'desk')
     const steps = board.intents.map((intent) => flowStepOf(intent, run, executions))
+    // A card a newer Run left behind is history: it does not keep the Team from finishing.
+    const leftBehind = cardsLeftBehind(executions)
     const placements = board.intents.map((intent, index) => {
       const step = steps[index] ?? null
       return placeCard({
@@ -330,14 +332,13 @@ export class GoalPlane {
       placements.some((one) => one.column === 'needs' && one.why !== 'nothing checked')
     const busy = problem !== null || members.some((seat) => this.port.busy(seat.session)) ||
       placements.some((one) => one.column === 'review') ||
-      (evidence?.cards.some((card) => card.running.length > 0) ?? false)
+      (evidence?.cards.some((card) => card.running.length > 0 && !leftBehind.has(card.card)) ?? false)
     const liveFlow = run?.state === 'running' || run?.state === 'stalled' || (this.port.flowLive?.(id) ?? false)
     const activity = document.restored ? null : activityOf(document.goal, {
       needsYou: endingNeedsYou || personNeedsYou || Boolean(checkoutWait(current) ?? pullRequestWait(current)),
       busy,
       liveFlow,
-      // A card a newer Run left behind is history: it does not keep the Team from finishing.
-      cards: board.intents.filter((_, index) => !steps[index]?.continued),
+      cards: board.intents.filter((intent) => !leftBehind.has(intent.id)),
       dependencies,
     })
     // A reservation may name a successor that has no execution yet. Its

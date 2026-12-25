@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { runtimeId, type FlowExecution, type FlowRun, type Intent } from '@harnessdesk/protocol'
+import { cardsLeftBehind, runtimeId, type FlowExecution, type FlowRun, type Intent } from '@harnessdesk/protocol'
 
 import { cardEvidence, checkView, ciView, diffView, prView } from '../preview/evidence-fixture'
 import { flowRoleOf, flowStepOf, evidenceForCard, placeCard, type PlaceInput } from './board-facts'
@@ -89,6 +89,17 @@ describe('a card of a Run that a newer Run continues (#2953)', () => {
     expect(placed(card, earlier('stalled'), [], failed).column).toBe('needs')
     expect(placed(card, earlier('stalled'), [later], failed)).toEqual(aside)
     expect(placed(card, earlier('stalled'), [later])).toEqual({ column: 'ready', why: null })
+  })
+
+  it('a card the newer Run took over is the newer Run’s, not history', () => {
+    const card = intent({ state: 'open', role: 'writer' })
+    const taken = { ...later, state: 'running', rounds: [{ role: 'writer', cards: [1, 2] }] } as unknown as FlowExecution
+    expect(cardsLeftBehind([earlier('stalled'), taken])).toEqual(new Set())
+    expect(placed(card, earlier('stalled'), [taken])).toEqual({ column: 'todo', why: null })
+    // Until a third Run continues that one too.
+    const third = { ...later, id: 'run-3', continues: 'run-2', rounds: [] } as unknown as FlowExecution
+    expect(cardsLeftBehind([earlier('stalled'), taken, third])).toEqual(new Set([1, 2]))
+    expect(placed(card, earlier('stalled'), [taken, third])).toEqual(aside)
   })
 
   it('the newer Run’s own cards are read as ever', () => {

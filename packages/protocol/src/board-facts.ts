@@ -86,9 +86,27 @@ export interface FlowStep {
 const continuedBy = (execution: Pick<FlowExecution, 'id'>, executions: readonly Pick<FlowExecution, 'continues'>[]): boolean =>
   executions.some((other) => Boolean(other.continues) && other.continues === execution.id)
 
-/** The cards of every Run that a newer Run continues. They ask for nothing and keep nothing working. */
-export const cardsLeftBehind = (executions: readonly Pick<FlowExecution, 'id' | 'continues' | 'rounds'>[]): ReadonlySet<number> =>
-  new Set(executions.filter((one) => continuedBy(one, executions)).flatMap((one) => one.rounds.flatMap((round) => round.cards)))
+/**
+ * The cards of every Run that a newer Run continues. They ask for nothing and keep nothing working. One that the newer
+ * Run took over is that Run's own card, not history.
+ */
+export const cardsLeftBehind = (executions: readonly Pick<FlowExecution, 'id' | 'continues' | 'rounds'>[]): ReadonlySet<number> => {
+  const cardsOf = (runs: typeof executions) => runs.flatMap((one) => one.rounds.flatMap((round) => round.cards))
+  const kept = new Set(cardsOf(executions.filter((one) => !continuedBy(one, executions))))
+  return new Set(cardsOf(executions.filter((one) => continuedBy(one, executions))).filter((card) => !kept.has(card)))
+}
+
+/** A Team's cards without the unfinished ones an earlier Run left behind: what there is to do, and what was done. */
+export const cardsInPlay = <C extends Pick<Intent, 'id' | 'state'>>(cards: readonly C[], executions: Parameters<typeof cardsLeftBehind>[0]): readonly C[] => {
+  const left = cardsLeftBehind(executions)
+  return left.size === 0 ? cards : cards.filter((card) => card.state === 'done' || !left.has(card.id))
+}
+
+/** The Run whose step a card is: the one that goes on, where a newer Run took the card over from the one it continues. */
+export const runOfCard = (intent: Pick<Intent, 'id' | 'role'>, executions: readonly FlowExecution[]): FlowExecution | undefined => {
+  const runs = executions.filter((one) => one.rounds.some((round) => round.role === intent.role && round.cards.includes(intent.id)))
+  return runs.find((one) => !continuedBy(one, executions)) ?? runs[0]
+}
 
 /**
  * The person's own answer is what ended this Run: no rule follows the word
@@ -147,11 +165,10 @@ export const flowStepOf = (
     }
   }
   if (!intent.role) return null
-  for (const execution of executions) {
-    if (execution.document.format !== 'agents') continue
-    if (!execution.rounds.some((round) => round.role === intent.role && round.cards.includes(intent.id))) continue
+  const execution = runOfCard(intent, executions.filter((one) => one.document.format === 'agents'))
+  if (execution?.document.format === 'agents') {
     const role = execution.document.flow.roles.find((one) => one.id === intent.role)
-    if (!role) continue
+    if (!role) return null
     const continued = continuedBy(execution, executions)
     return {
       kind: role.kind,

@@ -20,7 +20,7 @@ import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList
 import { chipOf, ciVerdict, evidenceSummary, isCurrent, standingWords } from '../lib/evidence'
 import { openExternal } from '../lib/desktop'
 import { compactTeamSeatName, teamSeats, type TeamSeat } from '../lib/team-seats'
-import { FACT_COLUMNS, flowStepOf, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
+import { FACT_COLUMNS, cardsInPlay, flowStepOf, runOfCard, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
 import { brandForRuntime } from '../lib/brands'
 import { stepName } from '../lib/flow-model'
 import { namedGoalRun } from '../lib/goal-run'
@@ -350,7 +350,6 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   const record = isRecord(goal)
   const namedRun = namedGoalRun(goal)
   const intents = board?.intents ?? []
-  const openCards = intents.filter((one) => one.state === 'open' && !one.claim).length
   /* The front door's own reusable-empty-Goal rule: no Seats yet. A Goal
      already carrying one is a live effort, not a blank slate — reusing it
      from here would start a second, unrelated run beside it rather than
@@ -456,6 +455,9 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     () => [...snapshot.flowExecutions.values()].filter((one) => one.goal === room),
     [snapshot.flowExecutions, room],
   )
+  // What can be handed to a member: never a card an earlier Run left behind.
+  const inPlay = useMemo(() => cardsInPlay(intents, executions), [intents, executions])
+  const openCards = inPlay.filter((one) => one.state === 'open' && !one.claim).length
   const attempts = useMemo(() => {
     const labels = new Map<number, string>()
     for (const execution of executions) {
@@ -679,7 +681,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
               placement={placed.get(intent.id) ?? null} now={now} attached={attached}
               evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)} checks={evidence ?? NO_CHECKS}
               onRunCheck={name => runCheck(intent.id, name)}
-              onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
+              onAssign={goal && !intent.claim && intent.state === 'open' && inPlay.includes(intent) ? () => setAssigning(intent.id) : undefined}
               onAct={(verb, outcome) => verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)} />
           )} />
         ) : (
@@ -700,7 +702,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                       evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)}
                       checks={evidence ?? NO_CHECKS}
                       onRunCheck={(name) => runCheck(intent.id, name)}
-                      onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
+                      onAssign={goal && !intent.claim && intent.state === 'open' && inPlay.includes(intent) ? () => setAssigning(intent.id) : undefined}
                       onAct={(verb, outcome) =>
                         verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)
                       }
@@ -742,7 +744,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       {handing && (
         <HandOut
           room={room}
-          intents={intents}
+          intents={inPlay}
           peers={peers ?? []}
           onClose={() => setHanding(false)}
           onTrouble={setTrouble}
@@ -916,7 +918,7 @@ const IntentCard = ({
     [intent, room, snapshot.flowRuns, snapshot.flowExecutions],
   )
 
-  const hostRun = [...snapshot.flowExecutions.values()].find(run => run.goal === room && run.rounds.some(round => round.role === intent.role && round.cards.includes(intent.id)))
+  const hostRun = runOfCard(intent, [...snapshot.flowExecutions.values()].filter(run => run.goal === room))
   const host = role?.kind === 'job' || role?.kind === 'consent'
   const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
   const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
@@ -1005,7 +1007,7 @@ const IntentCard = ({
     readonly label: string
     readonly why: string | null
   }[] =
-    intent.state === 'abandoned'
+    intent.state === 'abandoned' || role?.continued
       ? []
       : [
           ...checks.checks.map((name) => ({

@@ -896,6 +896,18 @@ it('marks the primary recorded card selected when a retained step opens several 
   } finally { view.close() }
 })
 
+it('keeps a step’s earlier card in view when its next round stopped before it had one', () => {
+  const fixture = runFixture('running')
+  const writer = fixture.execution.rounds.find(one => one.role === 'writer')!
+  const next = { ...writer, n: 99, cards: [], state: 'running' as const }
+  const input = { ...fixture, execution: { ...fixture.execution, state: 'stalled' as const, rounds: [...fixture.execution.rounds, next] } }
+  const view = render({ input, inspectionOnly: true, selectedRow: 'step:writer' })
+  try {
+    expect(view.container.textContent).toMatch(/#\d+ · /)
+    expect(view.container.textContent).not.toContain('No card recorded')
+  } finally { view.close() }
+})
+
 it('inspectionOnly retains a valid selected step without another Run or Seats summary', () => {
   const view = render({ inspectionOnly: true, selectedRow: 'person-4-4' })
   try {

@@ -141,6 +141,8 @@ import {
   type NoticeItem,
   type SeatCeiling,
   currentTurn,
+  cardsInPlay,
+  cardsLeftBehind,
   flowStepOf,
   isBusy,
   subagentsOutlastTurn,
@@ -1864,6 +1866,7 @@ export class Host {
         cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
         push: (notification) => this.#push(notification),
         log: (message, details) => this.#logger.warn(message, details ?? {}),
+        leftBehind: (goal, card) => cardsLeftBehind(this.#flows.executionsFor(goal)).has(card),
         canMutateBoard: (goal) => {
           try {
             const document = this.#goalStore.read(goal)
@@ -18334,7 +18337,9 @@ export class Host {
           get relayed() { return relayed ??= relays() }, wrapsOnDesk: (team: string) => this.#publications.unsettled(team) }
       },
       flowConsentTeams: () => new Set(this.#pendingFlowConsent().flatMap(row => row.team ? [row.team] : [])),
-      teams: async () => (await this.#goals.list()).map((view) => {
+      teams: async () => (await this.#goals.list()).map((goal) => {
+        // The phone counts, and waits on, what there is to do: never a card an earlier Run left behind.
+        const view = { ...goal, board: { ...goal.board, intents: cardsInPlay(goal.board.intents, this.#flows.executionsFor(goal.goal.id)) } }
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
           const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)

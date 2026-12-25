@@ -40,6 +40,7 @@ export interface EvidencePort {
   push(notification: WireNotification): void
   log(message: string, details?: Readonly<Record<string, unknown>>): void
   canMutateBoard?(board: string): boolean
+  leftBehind?(room: string, card: number): boolean
   watchingPullRequest?(room: string, cwd: string): boolean
   /**
    * New facts are on the disk for these boards — whoever appended them: a
@@ -140,6 +141,7 @@ export class EvidencePlane {
         changed: (room) => this.announce(room),
         log: (message, details) => port.log(message, details),
         canMutateBoard: (room) => port.canMutateBoard?.(room) ?? true,
+        leftBehind: (room, card) => port.leftBehind?.(room, card) ?? false,
       },
       ...(options.now ? { now: options.now } : {}),
     })

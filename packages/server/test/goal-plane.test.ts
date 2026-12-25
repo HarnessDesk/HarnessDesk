@@ -539,6 +539,14 @@ test('a card left by a Run that a newer Run continues does not keep its Team fro
     const view = await proof.plane.view('g1')
     assert.equal(view.activity, 'ready-to-wrap', state)
     assert.deepEqual(view.board.intents.map((one) => [one.id, one.state]), [[1, 'open'], [2, 'done']], 'it is still there for Wrap to list')
+    // A check that was already running on it when the newer Run took over does not keep the Team working either.
+    const read = proof.port.evidence
+    const running = (card: number) => async () => ({ ...await read('g1'), cards: [{ card, facts: [], running: [{ name: 'verify', startedAt: 1 }] }] }) as unknown as Awaited<ReturnType<typeof read>>
+    proof.port.evidence = running(1)
+    assert.equal((await proof.plane.view('g1')).activity, 'ready-to-wrap', state)
+    proof.port.evidence = running(2)
+    assert.equal((await proof.plane.view('g1')).activity, 'working', 'a check on a card of the Run that goes on does')
+    proof.port.evidence = read
     // The Run that goes on is still held to its own cards.
     proof.port.executions = () => [old, { ...next, rounds: [] }]
     await proof.store.save({ ...proof.store.read('g1'), goal: { ...proof.store.read('g1').goal, revision: 2 },
