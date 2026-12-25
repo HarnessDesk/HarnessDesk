@@ -593,6 +593,12 @@ test('built flow CLI opens and previews caller files without spending, and start
   assert.equal(run.attended, true)
   assert.equal(run.brief, 'Read the synthetic brief.\n')
   assert.equal((await r.h.host.call('goal/read', { goal: run.goal })).goal.sentence, 'Demo')
+  // A reader that is gone takes nothing from the work: the Flow starts after its preview found nobody.
+  const teams = (await r.h.host.call('goal/list', {})).length
+  const unread = launch(t, r.directory, r.home, ['flow', 'start', path, '--brief-file', brief, '--title', 'Unread', '--yes'], r.repo.dir)
+  unread.child.stdout!.destroy()
+  assert.equal(await unread.exit, 0, unread.output().stderr)
+  assert.equal((await r.h.host.call('goal/list', {})).length, teams + 1)
   await writeFile(join(r.repo.dir, 'no-brief.yaml'), 'version: 2\nname: No brief\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship }\n')
   const badBrief = launch(t, r.directory, r.home, ['flow', 'preview', 'no-brief.yaml', '--brief-file', brief], r.repo.dir)
   assert.equal(await badBrief.exit, 2, badBrief.output().stderr)
@@ -1328,13 +1334,24 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
   else assert.deepEqual((await flowRig.settled(d, run.id)).end, { kind: 'complete' })
 })
 
-test('a reader that stops early, as `| head` does, ends the command without a stack trace', async t => {
-  const child = spawn(process.execPath, [bin, '--help'], { stdio: ['ignore', 'pipe', 'pipe'] })
-  t.after(() => { child.kill() })
-  // Gone before the command has started, so its first write already finds nobody.
-  child.stdout.destroy()
-  let stderr = ''
-  child.stderr.on('data', chunk => { stderr += String(chunk) })
-  const [code] = await once(child, 'close') as [number | null]
-  assert.deepEqual([code, stderr], [0, ''])
+test('a reader that stops early, as `| head` does, gets no stack trace and hides no failure', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  for (const [args, expected] of [[['--help'], 0], [['plugin', 'check', folder], 1]] as const) {
+    const child = launch(t, folder, folder, args)
+    // Gone before the command has started, so its first write already finds nobody.
+    child.child.stdout!.destroy()
+    assert.equal(await child.exit, expected, args.join(' '))
+    assert.doesNotMatch(child.output().stderr, /EPIPE|\n {4}at /, args.join(' '))
+  }
+})
+
+test('a command that prints until it is stopped ends when nobody reads it any more', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const child = launch(t, r.directory, r.home, ['watch', '--json', '--run', r.run.id])
+  await child.until(lines => lines.some(event => event.type === 'run.changed'))
+  child.child.stdout!.destroy()
+  await r.complete()
+  assert.equal(await child.exit, 130, child.output().stderr)
+  assert.equal(child.output().stderr, '')
 })

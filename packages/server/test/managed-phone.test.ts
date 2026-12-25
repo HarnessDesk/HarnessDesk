@@ -256,11 +256,13 @@ test('a browser and an assistant are listed as what they are, and only a phone m
   const state = {
     enabled: true, port: 4100, relay: 'off', usedCodes: [], replacedCodes: [], refusals: [],
     pending: [{ id: 'ask-1', deviceId: 'x', name: '', kind: 'assistant', requestedAt: 1 },
-      { id: 'ask-2', deviceId: 'aB3dEf9hIjK', name: 'Jane’s other phone', requestedAt: 1 }],
+      { id: 'ask-2', deviceId: 'aB3dEf9hIjK', name: 'Jane’s other phone', requestedAt: 1 },
+      { id: 'ask-3', deviceId: 'cD4eFg0iJkL', name: 'Jane Doe’s laptop', kind: 'browser', requestedAt: 1 }],
     devices: [device('browser-1', 'Jane Doe’s browser', 'browser'), device('phone-1', 'Jane’s phone'), device('assistant-1', '', 'assistant')],
   } as unknown as Parameters<typeof phoneSummary>[0]
   const listed = phoneSummary(state)
-  assert.match(listed, /Waiting for your answer:\n {2}ask-1\n {4}Assistant \(assistant\)/)
+  assert.match(listed, /Waiting for your answer:\n {2}ask-1\n {4}Assistant \(assistant\)\n/, 'an assistant shows nothing to compare')
+  assert.match(listed, /ask-3\n {4}Jane Doe’s laptop \(browser\)\. Its screen shows cD4e Fg0i\./)
   assert.match(listed, /ask-2\n {4}Jane’s other phone\. Its screen shows aB3d Ef9h\./)
   assert.match(listed, /Paired phones:\n {2}phone-1\n {4}Jane’s phone \(read\)/)
   assert.match(listed, /Browsers:\n {2}browser-1\n {4}Jane Doe’s browser \(read\)/)
