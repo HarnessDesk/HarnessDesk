@@ -22,7 +22,7 @@ npm i -g @anthropic-ai/claude-code
 curl https://cursor.com/install -fsS | bash
 ```
 
-**Codex** is spoken natively. **Claude Code** and **Cursor** arrive through the
+**Codex** is spoken natively. **Claude Code** and **Grok Build** (formerly Cursor) arrive through the
 ACP adapter, using the bridges in this repository. Settings › Runtimes ›
 **Add a runtime** lists them at the top with **DeepSeek Harness**, **Gemini
 CLI**, **OpenClaw** and **Hermes Agent**, one click each. Every other agent the
@@ -141,7 +141,7 @@ window notices either way:
 codex login
 ```
 
-For Claude Code and Cursor, sign in through their CLIs or the button in
+For Claude Code and Grok Build, sign in through their CLIs or the button in
 Settings › Runtimes:
 
 ```bash
@@ -302,7 +302,7 @@ password. [cli.md](cli.md) has every command, flag and exit code.
 Twelve ship built in: git, files, search, task list, team, checkpoints,
 guardrails, web, browser, iOS simulator, Android and tests. Their tools reach
 every agent — Codex as dynamic tools, Claude Code and DeepSeek Harness through
-an MCP server offered with each conversation, and Cursor through a generated
+an MCP server offered with each conversation, and Grok Build through a generated
 plugin directory. If your DSH composition still has a `dsh-mcp-client` entry
 for HarnessDesk from an older setup, remove it. **Customize** in the sidebar,
 on its **Plugins** tab, shows each one's state, what it contributes, what it was granted, and
@@ -497,7 +497,7 @@ bridge has no entry point to run. `agents.json` spawns the ACP bridges by
 absolute path into `packages/*/dist`, so a `pnpm clean` that was not followed by
 `pnpm build:node` leaves Node with a missing module and an immediate exit 1.
 The giveaway is which agents survive: Codex is a binary and DeepSeek Harness
-builds in its own repository, so they come up while Claude Code and Cursor both
+builds in its own repository, so they come up while Claude Code and Grok Build both
 fail together. `pnpm build:node` restores them.
 
 **"the plugin tool bridge is missing"** — a warning, not a failure: agents run,
