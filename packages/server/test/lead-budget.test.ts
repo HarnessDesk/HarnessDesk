@@ -315,6 +315,27 @@ test('a worker turn that ends while the usage read is in flight is metered again
   assert.notEqual(s.rig.flows.executionOf(run.id)!.state, 'stopped')
 })
 
+for (const waiting of ['a re-armed worker', 'a second look', 'a repair'] as const) test(`a stop's cleanup does not wait for the usage reading ${waiting} waits for`, async t => {
+  const s = await leadRig(t), run = await s.start()
+  await s.observe(0)
+  const seat = [...s.rig.seats.values()][0]!, stored = s.rig.flows.leadRuns()[0]!
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve }), entered = new Promise<void>(resolve => { enter = resolve })
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none',
+    usage: async () => { enter(); await held; return { complete: true, samples: [] } } })
+  const ahead = waiting === 'a re-armed worker' ? s.rig.executions.reArm(seat.session.runtime, seat.session.sessionId)
+    : assert.rejects(waiting === 'a second look' ? s.budgets.prepareSecondLook(stored, `second-look-${'a'.repeat(64)}`, 2) : s.budgets.prepareRepair(stored, 'repair', 2), /not-approved/)
+  let timer!: NodeJS.Timeout
+  try {
+    await entered
+    const stopped = s.journal.stop(() => s.budgets.cleanup('logical-1')).then(async () => { await ahead; return 'stopped' })
+    const late = new Promise<string>(resolve => { timer = setTimeout(resolve, 2000, 'still waiting') })
+    assert.equal(await Promise.race([stopped, late]), 'stopped')
+    assert.equal(s.rig.flows.executionOf(run.id)!.state, 'stopped')
+    assert.equal(s.journal.state.stopEffectsPending, null)
+  } finally { clearTimeout(timer); release(); await ahead; await s.budgets.idle() }
+})
+
 test('a recovered Lead Seat must hold its ceiling again before another turn', async t => {
   const s = await leadRig(t), run = await s.start()
   await s.observe(0)
