@@ -87,6 +87,10 @@ const PER_ROW = 12
    seventeen pixels and read as grey smudges. */
 const MARK = 28
 const STEP = 76
+/* A phone shows a README column a third as wide, where twelve to a row leaves
+   names nobody can read. Six to a row keeps them close to the size they have
+   on a wide page. */
+const NARROW = { perRow: 6, step: 62 }
 const LABEL_Y = MARK + 20
 
 /* The bare strip packs tighter because it has no names to sit under. */
@@ -118,13 +122,13 @@ const glyph = (name) => {
  * are illegible smears and the marks under them are grey blobs. Names that
  * cannot be read are not information, they are dirt along the bottom edge.
  */
-const strip = (ink, label) => {
+const strip = (ink, label, { perRow: most, step: apart } = { perRow: PER_ROW, step: STEP }) => {
   const bare = label == null
   const agents = bare ? BARE_AGENTS : AGENTS
-  const step = bare ? BARE_STEP : STEP
+  const step = bare ? BARE_STEP : apart
   const rowHeight = bare ? MARK : LABEL_Y + 18
-  const rows = bare ? 1 : Math.ceil(agents.length / PER_ROW)
-  const perRow = bare ? agents.length : PER_ROW
+  const rows = bare ? 1 : Math.ceil(agents.length / most)
+  const perRow = bare ? agents.length : most
   const width = step * perRow
   const height = rowHeight * rows + ROW_GAP * (rows - 1)
   const items = agents.map(([name, text], n) => {
@@ -156,7 +160,9 @@ ${items.join('\n')}
    image pasted onto it. */
 writeFileSync(join(OUT, 'agents-light.svg'), strip('#1f2328', '#59636e'))
 writeFileSync(join(OUT, 'agents-dark.svg'), strip('#e6edf3', '#9198a1'))
+writeFileSync(join(OUT, 'agents-narrow-light.svg'), strip('#1f2328', '#59636e', NARROW))
+writeFileSync(join(OUT, 'agents-narrow-dark.svg'), strip('#e6edf3', '#9198a1', NARROW))
 /* Dark only: the card it feeds has one theme, and an unused light variant is a
    file somebody has to keep believing in. */
 writeFileSync(join(OUT, 'agents-bare-dark.svg'), strip('#e6edf3', null))
-process.stdout.write(`  ✓ agents-{light,dark}.svg + agents-bare-dark.svg  ${AGENTS.length} marks\n`)
+process.stdout.write(`  ✓ agents-{light,dark}.svg, agents-narrow-{light,dark}.svg + agents-bare-dark.svg  ${AGENTS.length} marks\n`)
