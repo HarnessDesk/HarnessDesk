@@ -962,6 +962,8 @@ export interface AccountFactory {
     /** Present when this account pays through an endpoint of the user's own. */
     gateway?: { name: string; endpoint: string; credentialRef: string }
   } | null
+  /** Whether this row was made as an account of another agent, also where `slotOf` can no longer read it. */
+  isAccountRow?(info: RuntimeInfo): boolean
   /**
    * One more account of an agent.
    *
@@ -18517,6 +18519,8 @@ export class Host {
       ...[...roster].filter(([at, { session, closed }]) => asked.has(at) || (closed === null && !this.#runtimes.has(runtimeId(session.runtime))) ||
         this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.queue.status === 'paused').map(([, seat]) => String(seat.id)),
     ])
+    // A seat whose card a replacement took at a usage limit waits for nobody, whatever its old conversation still holds.
+    for (const { id, closed } of roster.values()) if (closed?.why === 'limit') waiting.delete(String(id))
     return {
       facts: {
         execution, cards: board.intents, records, subject,
@@ -18629,8 +18633,10 @@ export class Host {
    * which can say whose it is, so what must not name an account is given this and never the runtime's own name.
    */
   #agentOf(runtime: string): string {
-    const known = this.#runtimes.get(runtimeId(runtime))
-    const agent = known && this.#runtimes.get(this.options.accounts?.slotOf(known.info)?.agent ?? known.info.id)
+    const known = this.#runtimes.get(runtimeId(runtime)), slot = known && this.options.accounts?.slotOf(known.info)
+    // An account whose own record cannot be read still carries the name typed for it: it is an agent and no more.
+    if (known && !slot && this.options.accounts?.isAccountRow?.(known.info)) return 'Agent'
+    const agent = known && this.#runtimes.get(slot?.agent ?? known.info.id)
     return agent ? agent.info.presentation.name : 'Agent'
   }
 

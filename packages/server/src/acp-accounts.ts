@@ -157,6 +157,12 @@ export class AcpAccounts {
     return { agent: runtimeId(originalId), home, removable: true }
   }
 
+  /** Whether the row says it is an account of another one, whatever else in it can be read. */
+  isAccountRow(id: string): boolean {
+    const parent = this.#entry(id)?.['accountOf']
+    return typeof parent === 'string' && parent !== id
+  }
+
   /**
    * Makes one more account: a row of its own over a folder of its own.
    *

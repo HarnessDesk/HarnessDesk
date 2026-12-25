@@ -9,6 +9,7 @@ import { ASSISTANT_PLACES, runtimeId, type FlowExecution, type PhoneDeviceKind, 
 import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult, type AssistantDesk } from '../src/assistant-device.js'
 import { AssistantStarts } from '../src/assistant-starts.js'
 import { browserResult } from '../src/browser-device.js'
+import { SeatBook } from '../src/evidence/seats.js'
 import { GoalPlane } from '../src/goals/plane.js'
 import type { AccountFactory } from '../src/host.js'
 import { Host, StateStore } from '../src/index.js'
@@ -347,8 +348,11 @@ test('a phone’s Run page and list say the agent beside its account, and which 
   const account = new FakeRuntime({ id: second })
   // The name the person gave this account, as an agent's own account rows carry it.
   Object.assign(account.info, { presentation: { ...account.info.presentation, name: 'Fake · Jane Doe' } })
-  const { host, project } = await desk(t, { prefer: 'fake-2', runtime: account,
-    accounts: { canAdd: () => false, slotOf: (info: RuntimeInfo) => ({ agent: runtimeId('fake'), home: null, removable: info.id === second, asksName: info.id === second }) } as unknown as AccountFactory })
+  let readable = true, seats: SeatBook | undefined
+  const { all } = SeatBook.prototype
+  t.mock.method(SeatBook.prototype, 'all', function (this: SeatBook) { seats = this; return all.call(this) })
+  const { host, project } = await desk(t, { prefer: 'fake-2', runtime: account, accounts: { canAdd: () => false, isAccountRow: (info: RuntimeInfo) => info.id === second,
+    slotOf: (info: RuntimeInfo) => readable ? { agent: runtimeId('fake'), home: null, removable: info.id === second, asksName: info.id === second } : null } as unknown as AccountFactory })
   const flow = flowNamed(await host.call('workspace/team/flows', { project, ...ASSISTANT }))
   await host.call('workspace/team/preview', { project, flow: flow.id, goal: 'Fix it', revision: flow.revision, key: 'key-00001', ...ASSISTANT })
   const started = await host.call('workspace/team/start', { project, flow: flow.id, goal: 'Fix it', key: 'key-00001', ...ASSISTANT })
@@ -365,6 +369,14 @@ test('a phone’s Run page and list say the agent beside its account, and which 
   const card = run.rounds[0]!.cards[0]!
   await host.call('team/intent', { room: started.id, id: card, action: 'block', reason: 'Which key do I use?' })
   assert.equal((await read()).path?.[0]?.state, 'waiting')
+  // A usage limit gave its card to a replacement: the old seat waits for nobody.
+  await seats!.closeId(run.rounds[0]!.seats[0] as Parameters<SeatBook['closeId']>[0], 'limit')
+  assert.notEqual((await read()).path?.[0]?.state, 'waiting')
+  // The account's own record cannot be read any more: it is an agent and no more, never the name typed for it.
+  readable = false
+  const unread = await read()
+  assert.equal(unread.steps[0]?.agent?.agent, 'Agent')
+  assert.doesNotMatch(JSON.stringify(browserResult('workspace/team/run/read', unread)), /Jane/)
 })
 
 test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {

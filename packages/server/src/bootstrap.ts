@@ -482,6 +482,7 @@ export const createDefaultHost = (
           }
         : { agent: CODEX_RUNTIME_ID, home: codexHome, removable: false, gateways: true }
     },
+    isAccountRow: info => acpAccounts.isAccountRow(info.id),
     add: async (info, gateway, name) => {
       // An ACP agent has no gateway story: an account of one is a signed-in
       // Google account over its own home, and there is no endpoint of the
