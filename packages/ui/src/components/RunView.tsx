@@ -220,8 +220,8 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   </div>
   return <div data-slot="run-view" data-unified={unified || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
-    <div data-slot="run-scroll" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-      <PaneColumn inset="reading">
+    <div data-slot="run-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+      <PaneColumn inset="reading" besideScrollbar>
         {/* What stands above the Flow brings the step under it, and says nothing where it is empty. */}
         {unified ? <Page width="canvas" gutter="none">{lead}{standing}</Page> : <>{lead}{standing}</>}
         {introduction}

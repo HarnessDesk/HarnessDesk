@@ -5,6 +5,7 @@ import { createContext, useContext } from 'react'
 import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
+import { switcherItem, switcherTrack } from './switcher'
 
 /*
  * Vendored from shadcn/ui (toggle-group, with toggle's variants inlined);
@@ -28,6 +29,10 @@ import { cn } from '@/lib/utils'
  * as `undefined` (uncontrolled, `defaultValue` applies) and only turns an
  * explicitly empty string into `[]` (a controlled "nothing chosen" stays
  * that way).
+ *
+ * `chips` chooses what a page or a list shows, which is what the quiet
+ * switcher does on every other page, so it wears that look.
+ * desk: 24px high with a 6px inset → 28px with 8px, the size of those tabs.
  */
 const toggleVariants = cva(
     'inline-flex items-center justify-center gap-1.5 rounded-md text-sm font-medium hover:bg-muted hover:text-muted-foreground disabled:pointer-events-none disabled:opacity-50 data-pressed:bg-accent data-pressed:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 outline-none transition-colors whitespace-nowrap',
@@ -90,10 +95,11 @@ const ToggleGroup = ({
     data-slot="toggle-group"
     data-variant={variant}
     data-size={size}
+    data-look={variant === 'chips' ? 'quiet' : undefined}
     role={type === 'single' ? 'radiogroup' : 'group'}
     className={cn(
       'group/toggle-group flex w-fit items-center rounded-md data-[variant=outline]:shadow-xs',
-      variant === 'chips' && 'gap-1',
+      variant === 'chips' && switcherTrack,
       wrap && 'flex-wrap justify-end',
       className,
     )}
@@ -152,6 +158,7 @@ const ToggleGroupItem = ({
         // A wrapped line can begin or end at any item. Give every item's
         // hover fill complete corners while preserving the group's pitch.
         (context.variant === 'chips' || context.wrap) && 'rounded-md first:rounded-md last:rounded-md',
+        context.variant === 'chips' && switcherItem,
         className,
       )}
       render={(renderProps, state) => (

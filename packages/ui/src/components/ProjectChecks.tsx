@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 
 import type { ProjectChecks as Checks } from '@harnessdesk/protocol'
 
-import { Button, Chip, CodeText, EmptyState, ListRow, ListRows, Note, Row, Rows, Section, Text } from '../design'
+import { Button, Chip, CodeText, EmptyState, Note, Row, Rows, RowValue, Section } from '../design'
 import { shortSha } from '../lib/evidence'
 import { shortPath } from '../lib/paths'
 import { retryWords } from '../lib/retry-words'
@@ -64,29 +64,25 @@ export const ProjectChecksView = ({ checks }: { readonly checks: Checks }) => {
           change for a card to offer it.
         </Note>
       )}
-      <ListRows>
+      <Rows>
         {checks.checks.length === 0 && checks.problems.length === 0 && <EmptyState variant="row" title="No checks" />}
         {checks.checks.map((check) => (
-          <ListRow
-            density="compact"
+          <Row
             key={check.name}
             title={check.name}
-            subtitle={<CodeText>{check.run}</CodeText>}
-            wrapSubtitle
-            trail={check.seen === 'changed' ? <Chip tone="warning">Changed</Chip> : <Text role="meta">{check.seen === 'yes' ? 'Approved' : 'Not approved'}</Text>}
+            desc={<CodeText>{check.run}</CodeText>}
+            control={check.seen === 'changed' ? <Chip tone="warning">Changed</Chip> : <RowValue>{check.seen === 'yes' ? 'Approved' : 'Not approved'}</RowValue>}
           />
         ))}
         {checks.problems.map((problem) => (
-          <ListRow
-            density="compact"
+          <Row
             key={`${problem.at}:${problem.text}`}
             title={problem.at === '' ? 'The file' : problem.at}
-            subtitle={problem.text}
-            wrapSubtitle
-            trail={<Chip tone="danger">Not offered</Chip>}
+            desc={problem.text}
+            control={<Chip tone="danger">Not offered</Chip>}
           />
         ))}
-      </ListRows>
+      </Rows>
     </Section>
   )
 }

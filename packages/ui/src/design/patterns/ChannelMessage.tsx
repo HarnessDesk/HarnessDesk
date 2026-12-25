@@ -26,7 +26,7 @@ export type ChannelState = 'delivered' | 'queued' | 'held' | 'refused' | 'shown'
 /** The face column, which every row keeps open so its words start on one line. */
 const FACE = 'grid-cols-[var(--hd-space-10)_minmax(0,1fr)] gap-(--hd-space-2)'
 /** The same column, held open by a row with no face — a board event, a notice. */
-const SPINE = 'mr-2 flex w-10 flex-none justify-center self-stretch'
+const SPINE = 'mr-2 flex w-10 flex-none justify-center'
 
 export type ChannelMessageProps = {
   /** Ownership comes from the actor, never from a display name such as "You". */
@@ -444,9 +444,11 @@ export const ChannelSignal = ({
   readonly at: string
 }) => (
   <TurnItem register="light" data-channel="signal" className="flex items-baseline">
-    <span className={SPINE} aria-hidden>
-      <Dot className="mt-1.5" />
-    </span>
+    {/* The empty character gives the mark a line of the sentence's own type, so
+        it stands on that line's middle whatever else the line holds. */}
+    <Text role="meta" className={`${SPINE} items-center before:content-['\\200b']`} aria-hidden>
+      <Dot />
+    </Text>
     <div className="min-w-0 flex-1">
       <div data-slot="channel-event-head" className="flex min-w-0 items-baseline gap-(--hd-space-2)">
       <Text role="meta" className="min-w-0 flex-1">

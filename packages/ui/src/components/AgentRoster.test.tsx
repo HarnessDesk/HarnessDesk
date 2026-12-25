@@ -601,7 +601,7 @@ it('names no folder for a roster still read for the workspace open before', () =
   // The workspace changed and its own roster has not arrived (or failed): these rows came from /w/old.
   mount({ agentsProject: '/w/old', workspace: { path: '/w/storefront', checkoutRoot: '/w/storefront', name: 'storefront', lastOpenedAt: 1 } as AppSnapshot['workspace'] })
   openSources()
-  expect(sectionText('Sources: Project')).toContain('Read from the Agents folder, and committed with the code')
+  expect(sectionText('Sources: Project')).toContain('Read from the Agents folder — committed with the code')
   expect(container.textContent).not.toContain('/w/storefront/.harnessdesk/agents')
   expect(container.textContent).not.toContain('undefined')
 })
