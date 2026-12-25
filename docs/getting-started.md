@@ -146,7 +146,7 @@ Settings › Runtimes:
 
 ```bash
 claude auth login
-cursor-agent login          # or, where the command is grok: grok login --device-auth
+cursor-agent login
 ```
 
 Agents requiring an API key (such as Gemini CLI or DeepSeek Harness) accept it in
