@@ -19042,13 +19042,24 @@ export class Host {
    */
   #heldBrowser(device: string): (() => void) | undefined {
     const row = this.#phoneLink?.state().devices.find(one => one.id === device)
-    if (row ? row.kind !== 'browser' : !this.#browsersHeld.has(device)) return undefined
-    const pairing = row?.createdAt ?? null
+    return (row ? row.kind === 'browser' : this.#browsersHeld.has(device)) ? this.#heldPairing(device, 'browser') : undefined
+  }
+
+  /** The same for a new conversation, which a phone may ask for too. Undefined with no phone link to ask. */
+  #heldSessionStart(device: string): (() => void) | undefined {
+    const browser = this.#heldBrowser(device)
+    if (browser || !this.#phoneLink) return browser
+    const row = this.#phoneLink.state().devices.find(one => one.id === device)
+    return row?.kind === 'assistant' ? undefined : this.#heldPairing(device, 'phone')
+  }
+
+  #heldPairing(device: string, kind: 'browser' | 'phone'): () => void {
+    const pairing = this.#pairingOf(device)
     return () => {
       if (!this.#linkUp()) throw Object.assign(new Error(LINK_CLOSED), { wireCode: 'tierNotGranted' })
       const now = this.#phoneLink?.state().devices.find(one => one.id === device)
-      if (now?.kind !== 'browser' || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
-        throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' })
+      if (!now || (now.kind ?? 'phone') !== kind || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
+        throw Object.assign(new Error(`This ${kind} is no longer allowed to start work on this computer.`), { wireCode: 'tierNotGranted' })
       }
     }
   }
@@ -19243,6 +19254,7 @@ export class Host {
       flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
       deviceKind: kindOf,
       heldDevice: device => this.#heldBrowser(device),
+      heldSessionStart: device => this.#heldSessionStart(device),
       asksFirst: (device, runtime, session) => this.#browserWrites(device, runtime, session),
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.

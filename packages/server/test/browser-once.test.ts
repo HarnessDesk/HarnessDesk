@@ -51,6 +51,7 @@ const rig = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
     acts: new PhoneActs(join(dir, 'phone-acts.json')),
     deviceKind: device => device === 'browser-1' ? 'browser' : 'phone',
     heldDevice: device => device === 'browser-1' ? () => { if (!state.may) throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' }) } : undefined,
+    heldSessionStart: device => ports.heldDevice?.(device),
     agentProblem: () => state.problem,
     isOwn: (_runtime, id) => id === S1, summary: () => null, read: async () => { throw new Error('not read here') },
     live: () => ({ running: state.running, pending: state.pending, cwd: '/home/dev/acme-app' }),
