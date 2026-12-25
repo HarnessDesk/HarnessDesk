@@ -24,8 +24,9 @@ import {
   type HostResult,
 } from '@harnessdesk/protocol'
 
-import { createChatFolder, isManagedChatFolder, rememberChatFolder } from '../chats.js'
+import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
+import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
 import { readKeptTranscriptFile } from '../kept-transcript.js'
 import { resumeSeatSession } from '../session-resume.js'
@@ -165,14 +166,18 @@ export const removeConversation = async (ctx: HostContext, { runtime, sessionId 
   // One nobody used goes whether or not its agent lets go of it.
   await closeSession(ctx, { runtime, sessionId }).catch((error: unknown) => { if (!unused) throw error })
   await ctx.transcripts.flushSession(runtime, sessionId)
+  if (unused?.() === false) return null
   const result = ctx.sessionIndex.setRemoved(runtime, sessionId, true)
   ctx.push({ method: 'session/removed', params: { runtime, sessionId, deleted: false } })
   return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
 }
 
+/** The empty folder the desk made for a conversation that named none, by the conversation it was made for. */
+const madeFolders = new WeakMap<AgentSession, string>()
+
 /** Takes a conversation whose first message never left off the lists, unless the person has begun to use it: then it is theirs. Whether it went. */
 export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<boolean> => {
-  const folder = ctx.registry.get(at.runtime, at.sessionId)?.live?.settings().cwd
+  const live = ctx.registry.get(at.runtime, at.sessionId)?.live, folder = live && madeFolders.get(live)
   const removed = await removeConversation(ctx, at, () => {
     const record = ctx.registry.get(at.runtime, at.sessionId)
     return !record || !(record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage')) || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
@@ -180,7 +185,7 @@ export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: Run
   // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
   if (removed && ctx.sessionWorktrees.test(at.runtime, at.sessionId)) await ctx.sessionWorktrees.cleanup(at.runtime, at.sessionId).catch(() => {})
   // So does the folder the desk made for it, unless something was put in it.
-  if (removed && folder && isManagedChatFolder(ctx.state, folder)) await rmdir(folder).catch(() => {})
+  if (removed && folder) await rmdir(folder).catch(() => {})
   return removed !== null
 }
 
@@ -249,7 +254,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   if (params.mode === 'test' && !rest.cwd) throw new Error('Choose a project folder to test a commit.')
   let test: TestCheckout | undefined
   const allocated = rest.cwd === undefined ? await createChatFolder(ctx.state) : null
-  let live: AgentSession
+  let live: AgentSession, kept = false
   try {
     await ctx.runtimes.ensureStarted(runtime)
     // An explicit start can wait for the disk longer than the passive folder status shown in a menu.
@@ -274,6 +279,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     // project's links again, which a moment's silence from the disk would turn against the conversation for good.
     if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
     live = await runtime.createSession(request)
+    if (allocated) madeFolders.set(live, allocated)
     try {
       if (test) {
         ctx.sessionWorktrees.pinTest(runtime.info.id, live.id, test)
@@ -281,14 +287,21 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
       }
       if (admit) await admit(live)
     } catch (error) {
-      await live.close().catch(() => {})
-      ctx.sessionIndex.setRemoved(runtime.info.id, live.id, true)
-      throw error
+      const at = { runtime: runtime.info.id, sessionId: live.id }
+      // The desk lists it as soon as it opens, so the person may have begun to use it already.
+      if (!test && ctx.registry.get(at.runtime, at.sessionId)) kept = !await removeUnsent(ctx, at)
+      else {
+        await live.close().catch(() => {})
+        ctx.sessionIndex.setRemoved(at.runtime, at.sessionId, true)
+        ctx.push({ method: 'session/removed', params: { ...at, deleted: false } })
+      }
+      if (kept && allocated) await rememberChatFolder(ctx.state, allocated).catch(() => {})
+      throw kept && error instanceof StartRefused ? new StartRefused(error.why, true) : error
     }
   } catch (error) {
     // Never remove a caller's folder or files a runtime managed to write.
     if (test) await ctx.sessionWorktrees.abandonTest(test).catch(() => {})
-    if (allocated) await rmdir(allocated).catch(() => {})
+    if (allocated && !kept) await rmdir(allocated).catch(() => {})
     throw error
   }
   if (allocated) await rememberChatFolder(ctx.state, allocated)

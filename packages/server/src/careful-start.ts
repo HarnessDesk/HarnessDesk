@@ -20,13 +20,14 @@ const risk = (option: ConfigOption | undefined, value: OptionValue) =>
 /** The controls that let the agent do more in this conversation than the start worked out. */
 const freer = (settled: readonly ConfigOption[], now: readonly ConfigOption[]): readonly ConfigOption[] => now.filter(option => {
   const was = findOption(settled, option.id)
-  if (option.type === 'boolean') return grew(option, was?.currentValue)
   // The same choice, which the agent now says does more.
   if (option.currentValue === was?.currentValue) return RISKS.indexOf(risk(option, option.currentValue)) > RISKS.indexOf(risk(was, option.currentValue))
   // A list of modes says what the agent may do as a permission does, and so does a control with a value its adapter recommends (a sandbox).
-  // An open conversation does not mark or rank them, so any move counts.
-  const allows = option.category === 'mode' || was?.recommendedValue !== undefined && !SETTABLE.has(option.category ?? '')
-  return grew(allows ? { ...option, category: '_permissions' } : option, was?.currentValue)
+  // An open conversation does not always mark, rank or file them as the reading did, so any move that is not ranked counts.
+  if ([option, was].some(one => one?.category === '_permissions' || one?.category === 'mode')) return grew({ ...option, category: '_permissions' }, was?.currentValue)
+  const recommended = was?.recommendedValue !== undefined && !SETTABLE.has(option.category ?? '')
+  // A switch with one is not known to do more on than off.
+  return option.type === 'boolean' ? recommended : grew(recommended ? { ...option, category: '_permissions' } : option, was?.currentValue)
 })
 
 const called = (option: ConfigOption, value: unknown): string => {

@@ -247,7 +247,7 @@ import { LeadBudgets } from './lead/budgets.js'
 import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder, pruneChatFolders } from './chats.js'
+import { isManagedChatFolder, openChatsFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, leadBudgetWorkHeld, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -18895,7 +18895,7 @@ export class Host {
       },
       newSessionValues: async (runtime, cwd, choices, cautious, settled) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled)
+        return phoneSessionValues(runtime, cwd ?? await openChatsFolder(this.#state), this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled)
       },
       startDefaults: async runtime => {
         await this.#ensureStarted(this.#runtime({ runtime }))

@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { createLeadJournal, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
-import { itemId, runtimeId, sessionId, turnId, type AgentSession } from '@harnessdesk/protocol'
+import { itemId, runtimeId, sessionId, turnId, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
 import { openClientDoor } from '../src/client-door.js'
 import { allowAssistant, Peer } from './fixtures/door-peer.js'
 import { evidenceDesk, makeRepo, until } from './fixtures/evidence-desk.js'
@@ -17,7 +17,7 @@ import { tempDir } from './scratch.js'
 type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null }
 
 /** A real host on the real ACP adapter, with an agent whose conversations open on what its own file says. */
-const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' }) => {
+const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[] }) => {
   const at = tempDir('hd-careful-start-'), settings = join(at, 'agent.json'), log = join(at, 'agent.log')
   const write = (next: object) => writeFileSync(settings, JSON.stringify(next))
   write(file)
@@ -40,11 +40,11 @@ const desk = async (t: TestContext, file: { readonly opens: string | null; reado
   /** The agent takes requests in order, so once it has answered this one it has written down every one before it. */
   const caughtUp = async () => { await agent.defaultSessionOptions(folder, {}, { fresh: true }) }
   const live = (id: string) => rig.host.registry.get(runtimeId('own'), sessionId(id.slice('own:'.length)))?.live as AgentSession | null | undefined
-  const stands = (id: string) => live(id)?.options().find(one => one.id === 'mode' || one.id === 'sandbox')?.currentValue
+  const stands = (id: string) => live(id)?.options().find(one => ['mode', 'sandbox', 'shield'].includes(one.id))?.currentValue
   const listed = async () => (await rig.host.call('session/list', { runtime: runtimeId('own') })).data.map(one => String(one.id))
   /** The message box of the project is open, so the agent's shared draft is that folder's. */
   const boxOpen = async () => { await rig.host.call('runtime/sessionDefaults', { runtime: runtimeId('own'), cwd: folder }) }
-  return { ...rig, boxOpen, caughtUp, folder, lines, listed, live, opening, sent, stands, write }
+  return { ...rig, agent, boxOpen, caughtUp, folder, lines, listed, live, opening, sent, stands, write }
 }
 type Desk = Awaited<ReturnType<typeof desk>>
 type OnHost = Pick<Desk, 'host' | 'folder'>
@@ -76,15 +76,16 @@ const lead = async (rig: OnHost) => {
   }
 }
 
+let assistants = 0
 const assistant = async (rig: OnHost, t: TestContext) => {
   const directory = await mkdtemp('/tmp/hd-careful-')
   const door = await openClientDoor({ host: rig.host, logger: silent, home: directory, directory, hostVersion: '9.9.9' })
   assert.ok(door)
   const peer = await Peer.open(door.socketPath)
   t.after(async () => { peer.socket.close(); await door.close(); await rm(directory, { recursive: true, force: true }) })
-  await allowAssistant(rig.host, peer, { start: true })
-  return async (seat?: { readonly runtime: string; readonly effort: string }): Promise<Started> => {
-    const { result, error } = await peer.call('brief/start', { brief: 'Look around', cwd: rig.folder, ...(seat ? { seat } : {}) })
+  await allowAssistant(rig.host, peer, { start: true }, `example-client-${++assistants}`)
+  return async (seat?: { readonly runtime: string; readonly effort: string }, cwd = rig.folder): Promise<Started> => {
+    const { result, error } = await peer.call('brief/start', { brief: 'Look around', cwd, ...(seat ? { seat } : {}) })
     return error ? { id: '', problem: error.message } : { id: `${result.runtime}:${result.sessionId}` }
   }
 }
@@ -105,6 +106,8 @@ const starts: readonly (readonly [string, Starter])[] = [
   ['phone', async rig => () => phone(rig)(true)], ['no project', async rig => () => phone(rig)(false)], ['Lead', async rig => { const start = await lead(rig); return () => start() }],
   ['assistant', async (rig, t) => { const start = await assistant(rig, t); return () => start() }],
 ]
+/** One for each of the two paths a start takes: the phone's and the Lead's are one, an assistant's the other. */
+const paths = starts.filter(([name]) => name === 'no project' || name === 'assistant')
 const each = { stands: ['ask', 'ask', 'ask'], sent: ['ask', 'ask', 'ask'] }
 
 test('three chats started from a phone in a row open on the same setting, with a project and with none', async t => {
@@ -123,25 +126,41 @@ test('three chats the Lead starts in a row open on the same setting', async t =>
   assert.deepEqual(await three(rig, await lead(rig)), each)
 })
 
-test('starts that overlap each work out their own setting', async t => {
-  for (const [name, start] of starts) {
-    const rig = await desk(t, { opens: 'all' })
-    const begin = await start(rig, t)
-    let ready = 0, open!: () => void
-    const held = new Promise<void>(resolve => { open = resolve })
-    rig.opening(() => { ready++; return held })
-    // The later ones read after the first has made up its mind, and before any of them has opened its chat.
+test('a start is answered for itself while another is still reading', async t => {
+  for (const [name, start] of starts) for (const order of ['first', 'second'] as const) {
+    const at = `${name}, the ${order} goes on first`
+    const rig = await desk(t, { opens: 'all' }), begin = await start(rig, t)
+    // The Lead starts one at a time, so a phone starts beside it. An assistant's requests are taken in turn, so another one does.
+    const beside = name === 'Lead' ? () => phone(rig)(true) : await start(rig, t)
+    const read = rig.agent.defaultSessionOptions.bind(rig.agent), held: (() => void)[] = []
+    // Each start's first answer is kept back until both have one, and the agent's own setting changes in between.
+    rig.agent.defaultSessionOptions = async (cwd, values, request) => {
+      const answer = await read(cwd, values, request)
+      if (held.length < 2) await new Promise<void>(resolve => { held.push(resolve) })
+      return answer
+    }
     const first = begin()
-    await until(() => ready === 1 || null, 'the first to be about to open')
-    const later = [phone(rig)(false), phone(rig)(true)]
-    await until(() => ready === 3 || null, 'the others to be about to open')
-    open()
-    const answers = await Promise.all([first, ...later])
-    assert.deepEqual(answers.map(one => one.problem), [undefined, undefined, undefined], name)
-    assert.equal(new Set(answers.map(one => one.id)).size, 3, name)
-    assert.deepEqual(answers.map(one => rig.stands(one.id)), each.stands, name)
-    assert.deepEqual(await rig.sent(3), each.sent, name)
+    await until(() => held.length === 1 || null, 'the first answer')
+    rig.write({ opens: 'edits' })
+    const second = beside()
+    await until(() => held.length === 2 || null, 'the second answer')
+    held[order === 'first' ? 0 : 1]!()
+    await (order === 'first' ? first : second)
+    held[order === 'first' ? 1 : 0]!()
+    const answers = await Promise.all([first, second])
+    assert.deepEqual(answers.map(one => one.problem), [undefined, undefined], at)
+    // The first was told that the agent allows all, so it asks first. The second was told of an ordinary choice, and keeps it.
+    assert.deepEqual(answers.map(one => rig.stands(one.id)), ['ask', 'edits'], at)
   }
+})
+
+test('two readings at once each recommend the model of their own answer', async t => {
+  const rig = await desk(t, { opens: 'all', models: ['swift', 'steady'] })
+  // The first has a choice to try, so the second is answered in the meantime.
+  const read = (values?: Readonly<Record<string, string>>) => rig.agent.defaultSessionOptions(rig.folder, values, { fresh: true })
+  const models = (await Promise.all([read({ mode: 'ask' }), read()])).map(options => options.find(one => one.id === 'model')!)
+  assert.deepEqual(models.map(one => one.currentValue).sort(), ['steady', 'swift'])
+  assert.deepEqual(models.map(one => one.recommendedValue), models.map(one => one.currentValue))
 })
 
 test('a start works from what the agent says now, not from what was read of it before', async t => {
@@ -195,20 +214,22 @@ test('a chat whose agent does not take the setting ends with the reason, and no 
 })
 
 test('a chat of an agent that says nothing of what its choices allow is held to the one the start chose', async t => {
-  // A mode that is known to do more, one nobody has placed, and a sandbox, which the start turns on.
-  for (const [name, start] of starts) for (const [plain, opens, chosen, said] of [
-    ['modes', 'yolo', 'default', /Mode stays on .*Yolo.*Default/], ['modes', 'code', 'default', /Mode stays on .*Code.*Default/], ['sandbox', 'disabled', 'enabled', /Sandbox stays on .*Off.*On/],
+  // A mode that is known to do more, one nobody has placed, and a sandbox, which the start turns on, listed or as a switch.
+  for (const [name, start] of paths) for (const [plain, opens, chosen, said] of [
+    ['modes', 'yolo', 'default', /Mode stays on .*Yolo.*Default/], ['native', 'yolo', 'default', /Mode stays on .*Yolo.*Default/], ['modes', 'code', 'default', /Mode stays on .*Code.*Default/], ['sandbox', 'disabled', 'enabled', /Sandbox stays on .*Off.*On/],
+    ['switch', 'down', 'up', /Shield stays on .*off.*on/],
   ] as const) {
-    const rig = await desk(t, { opens: 'default', plain }), at = `${name}, ${opens}`
+    const ordinary = plain === 'switch' ? 'up' : 'default'
+    const rig = await desk(t, { opens: ordinary, plain }), at = `${name}, ${plain}, ${opens}`
     const begin = await start(rig, t)
     // The sandbox is told as the chat opens, and that one goes unheard too.
     let ignores = plain === 'sandbox' ? 1 : 0
     rig.opening(() => rig.write({ opens, plain, ignores }))
     const { id, problem } = await begin()
     assert.equal(problem, undefined, at)
-    assert.equal(rig.stands(id), chosen, at)
+    assert.equal(rig.stands(id), chosen === 'up' ? true : chosen, at)
     assert.deepEqual(await rig.sent(1), [chosen], at)
-    rig.write({ opens: 'default', plain })
+    rig.write({ opens: ordinary, plain })
     ignores = 9
     const refused = await begin()
     assert.equal(refused.id, '', at)
@@ -216,6 +237,15 @@ test('a chat of an agent that says nothing of what its choices allow is held to 
     await rig.caughtUp()
     assert.equal(rig.lines().filter(line => line.sent).length, 1, `${at}: nothing more was sent`)
   }
+})
+
+test('a chat with no project is held to what the agent says of the folder it opens in, not of the home folder', async t => {
+  const rig = await desk(t, { opens: 'default', home: 'code', plain: 'modes' })
+  const { id, problem } = await phone(rig)(false)
+  assert.equal(problem, undefined)
+  assert.equal(rig.stands(id), 'default')
+  assert.deepEqual(await rig.sent(1), ['default'])
+  assert.deepEqual(rig.lines().filter(line => line.set), [])
 })
 
 test('an agent with no permissions control starts as it did, and nothing is set on it', async t => {
@@ -307,69 +337,100 @@ test('a chat the Lead starts on a commit keeps the settings that hold it read on
   }
 })
 
-test('a chat is refused when its control goes away as it is set back, or lists the same choice as one that does more', async t => {
-  for (const [name, start] of starts) for (const how of ['goes away', 'does more'] as const) {
+test('a chat is refused when its control goes away as it is set back, is filed elsewhere, or lists the same choice as one that does more', async t => {
+  for (const [name, start] of paths) for (const how of ['goes away', 'filed elsewhere', 'does more'] as const) {
     const agent = new TunedFake(), rig = await draftless(t, agent), at = `${name}, ${how}`
     const begin = await start(rig, t), create = agent.createSession.bind(agent)
     agent.createSession = async options => {
       const session = await create(options), read = session.options.bind(session), setOption = session.setOption.bind(session)
       let asked = false
-      if (how === 'goes away') await setOption('approvals', 'never')
-      session.setOption = async (id, value) => { asked = true; await setOption(id, value) }
-      session.options = () => read().flatMap(option => option.id !== 'approvals' || option.type !== 'select' ? [option]
+      if (how !== 'does more') await setOption('approvals', 'never')
+      session.setOption = async (id, value) => { asked = true; if (how !== 'filed elsewhere') await setOption(id, value) }
+      session.options = () => read().flatMap((option): readonly ConfigOption[] => option.id !== 'approvals' || option.type !== 'select' ? [option]
         : how === 'does more' ? [{ ...option, choices: option.choices.map(choice => choice.value === 'some' ? { ...choice, risk: 'elevated' as const } : choice) }]
+        : how === 'filed elsewhere' ? [{ ...option, category: 'other' as const, choices: option.choices.map(({ risk: _, ...choice }) => choice) }]
         : asked ? [] : [option])
       return session
     }
     const answer = await begin()
     assert.equal(answer.id, '', at)
-    assert.match(answer.problem!, how === 'goes away' ? /Approvals stays on .*Never ask.*Agent decides/ : /Approvals on .*Agent decides.* lets it do more/, at)
+    assert.match(answer.problem!, how !== 'does more' ? /Approvals stays on .*Never ask.*Agent decides/ : /Approvals on .*Agent decides.* lets it do more/, at)
     assert.deepEqual(agent.opened[0]!.session.sent, [], at)
   }
 })
 
+/** An agent that lets a test act once the desk has taken the opened chat in, and never before. */
+const takenIn = (then: () => void | Promise<void>): TunedFake => {
+  const agent = new TunedFake()
+  let taken = false
+  Object.assign(agent.info.capabilities, { pluginTools: true })
+  return Object.assign(agent, { pluginToolsAvailableAt: async () => {
+    if (!taken) { taken = true; await then() }
+    return true
+  } })
+}
+
 test('a start that ends says whether its chat could be taken away', async t => {
-  for (const [name, start] of starts) for (const how of ['does not close', 'spoke first', 'the person wrote in it'] as const) {
-    const agent = new TunedFake(), at = `${name}, ${how}`
-    let taken = false
-    Object.assign(agent.info.capabilities, { pluginTools: true })
-    Object.assign(agent, { pluginToolsAvailableAt: async () => {
-      if (taken) return true
-      taken = true
+  const written = ['written in as it is set back', 'written in once taken in', 'has a message waiting as it closes']
+  for (const [name, start] of paths) for (const how of ['does not close', 'spoke first', ...written]) {
+    const at = `${name}, ${how}`, kept = written.includes(how)
+    const turn = () => {
       const { session } = agent.opened[0]!
-      const items = how === 'the person wrote in it' ? [{ type: 'userMessage' as const, id: itemId('item-1'), content: [{ type: 'text' as const, text: 'Wait' }] }] : []
-      if (how !== 'does not close') {
-        agent.emit({ type: 'turn/started', sessionId: session.id, turn: { id: turnId('turn-1'), status: 'inProgress', items } })
-        agent.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: turnId('turn-1'), status: 'completed', items } })
-        assert.equal(rig.host.registry.get(runtimeId('tuned'), session.id)?.session.turns.length, 1, at)
-      }
-      await session.setOption('approvals', 'never')
-      return true
-    } })
+      const items = kept ? [{ type: 'userMessage' as const, id: itemId('item-1'), content: [{ type: 'text' as const, text: 'Wait' }] }] : []
+      agent.emit({ type: 'turn/started', sessionId: session.id, turn: { id: turnId('turn-1'), status: 'inProgress', items } })
+      agent.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: turnId('turn-1'), status: 'completed', items } })
+      assert.equal(rig.host.registry.get(runtimeId('tuned'), session.id)?.session.turns.length, 1, at)
+    }
+    const agent = takenIn(async () => {
+      if (how === 'spoke first' || how === 'written in once taken in') turn()
+      await agent.opened[0]!.session.setOption('approvals', 'never')
+    })
     const rig = await draftless(t, agent)
     const begin = await start(rig, t), create = agent.createSession.bind(agent)
     agent.createSession = async options => {
-      const session = await create(options)
+      const session = await create(options), close = session.close.bind(session)
       if (how === 'does not close') session.close = async () => { throw new Error('Not now.') }
+      if (how === 'has a message waiting as it closes') session.close = async () => {
+        // Taken once the agent has let go, and before the desk is done with it.
+        void rig.host.call('turn/queue', { runtime: runtimeId('tuned'), sessionId: session.id, input: [{ type: 'text', text: 'Wait' }] })
+        await close()
+      }
+      if (how === 'written in as it is set back') {
+        await session.setOption('approvals', 'never')
+        session.setOption = async () => { turn() }
+      }
       return session
     }
-    const answer = await begin(), { session } = agent.opened[0]!
+    const answer = await begin(), { session, options } = agent.opened[0]!
     assert.equal(answer.id, '', at)
-    assert.match(answer.problem!, how === 'the person wrote in it' ? /Nothing was sent, and its chat is still in HarnessDesk/ : /Nothing was sent, and no chat was kept/, at)
-    assert.deepEqual(session.sent, [], at)
+    assert.match(answer.problem!, kept ? /Nothing was sent, and its chat is still in HarnessDesk/ : /Nothing was sent, and no chat was kept/, at)
+    // A message the person left waiting is theirs, and may go. The start's own never does.
+    assert.deepEqual(session.sent.filter(input => !JSON.stringify(input).includes('"Wait"')), [], at)
     const { data } = await rig.host.call('session/index', { pageSize: 50 })
-    assert.equal(data.some(one => one.id === session.id), how === 'the person wrote in it', at)
+    assert.equal(data.some(one => one.id === session.id), kept, at)
+    assert.equal(existsSync(options.cwd), kept || name !== 'no project', `${at}: its folder`)
   }
+})
+
+test('a start that ends takes away only the folder that was made for it', async t => {
+  const agent = takenIn(() => agent.opened.at(-1)!.session.setOption('approvals', 'never'))
+  const rig = await draftless(t, agent)
+  await rig.host.call('app/state/set', { patch: { chatsFolder: join(rig.folder, 'chats') } })
+  // Another chat's folder, which has nothing in it yet.
+  const { cwd } = await rig.host.call('session/create', { runtime: runtimeId('fake'), options: {} } as never) as { readonly cwd: string }
+  assert.ok(existsSync(cwd))
+  const answer = await (await assistant(rig, t))(undefined, cwd)
+  assert.match(answer.problem!, /no chat was kept/)
+  assert.equal(await realpath(agent.opened[0]!.options.cwd), await realpath(cwd))
+  assert.ok(existsSync(cwd))
 })
 
 test('a chat is judged as it opens, before the desk takes it in, and again as its message leaves', async t => {
   for (const [name, start] of starts) for (const when of ['as it opens', 'once taken in', 'as it is sent'] as const) {
-    const agent = new TunedFake(), at = `${name}, ${when}`
-    // Asked once the desk has taken the opened chat in, and never before.
     let taken = false, looked = 0
-    Object.assign(agent.info.capabilities, { pluginTools: true })
-    Object.assign(agent, { pluginToolsAvailableAt: async () => { taken = true; return true } })
-    const rig = await draftless(t, agent)
+    const agent = takenIn(() => { taken = true }), at = `${name}, ${when}`
+    const rig = await draftless(t, agent), told: string[] = []
+    t.after(rig.host.addBroadcaster(message => { if (message.method === 'session/removed') told.push(String(message.params.sessionId)) }))
     const begin = await start(rig, t)
     const create = agent.createSession.bind(agent)
     agent.createSession = async options => {
@@ -389,6 +450,7 @@ test('a chat is judged as it opens, before the desk takes it in, and again as it
     assert.equal(rig.host.registry.get(runtimeId('tuned'), session.id)?.live ?? null, null, `${at}: nothing is open`)
     const { data } = await rig.host.call('session/index', { pageSize: 50 })
     assert.ok(!data.some(one => one.id === session.id), `${at}: no chat is left`)
+    assert.deepEqual(told, [String(session.id)], `${at}: an open window hears that it is gone`)
     // The desk makes a folder for a chat with no project, and takes it away again. A project's own folder stays.
     assert.equal(existsSync(agent.opened[0]!.options.cwd), name !== 'no project', `${at}: its folder`)
   }

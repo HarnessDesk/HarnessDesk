@@ -3596,7 +3596,7 @@ export class AcpRuntime implements AgentRuntime {
     values?: Readonly<Record<string, OptionValue>>,
     request?: { readonly fresh: boolean },
   ): Promise<readonly ConfigOption[]> {
-    if (request?.fresh) return this.#recommendOptions(await this.#freshSessionOptions(cwd, values), cwd)
+    if (request?.fresh) return this.#freshSessionOptions(cwd, values)
     return this.#sessionOptions(cwd, values)
   }
 
@@ -3604,9 +3604,11 @@ export class AcpRuntime implements AgentRuntime {
     return recommendAcpOptions(options, this.#folderDefaultModels.get(cwd ?? homedir()) ?? null)
   }
 
-  #rememberDefaultModel(cwd: string, probe: AcpSession): void {
+  #rememberDefaultModel(cwd: string, probe: AcpSession): string | null {
     const model = findOption(probe.options(), 'model')?.currentValue
-    this.#folderDefaultModels.set(cwd, typeof model === 'string' && model.trim() ? model : null)
+    const own = typeof model === 'string' && model.trim() ? model : null
+    this.#folderDefaultModels.set(cwd, own)
+    return own
   }
 
   /** A one-off probe in `cwd`, applying only `values`; the shared draft is left as it is. */
@@ -3623,10 +3625,11 @@ export class AcpRuntime implements AgentRuntime {
         ...(Object.keys(forTheAgent(values)).length > 0 ? { _meta: { harnessdesk: { options: forTheAgent(values) } } } : {}),
       }, undefined, true)
       probe = AcpSession.probe(this, opened, where)
-      if (values?.['model'] === undefined) this.#rememberDefaultModel(where, probe)
+      // Its own, kept here: another reading of the folder may answer before this one does.
+      const own = values?.['model'] === undefined ? this.#rememberDefaultModel(where, probe) : this.#folderDefaultModels.get(where) ?? null
       this.#rememberProbe(probe.id)
       this.#sessions.set(probe.id, probe)
-      return await this.#draftOptions(probe, values)
+      return recommendAcpOptions(await this.#draftOptions(probe, values), own)
     } finally {
       try { if (probe) this.#restReadLater(probe) } finally {
         this.#optionReads--
@@ -6255,12 +6258,12 @@ class AcpSession implements AgentSession {
   #approvals: HostApprovals = 'ask'
   /**
    * How many times the agent has re-declared its controls on its own
-   * (`config_option_update`) and its model (`current_model_update`). A setter
+   * (`config_option_update`), its model (`current_model_update`) and its mode (`current_mode_update`). A setter
    * compares before and after its call: whatever the agent announced while the
    * call was open is its word on where the pick landed, and is kept over the
    * value that was asked for (`setOption`).
    */
-  readonly #announced = { options: 0, model: 0 }
+  readonly #announced = { options: 0, model: 0, mode: 0 }
   #turns: Turn[] = []
   #currentTurn: MutableTurn | null = null
   #turnCompletion: Promise<void> | null = null
@@ -6713,11 +6716,12 @@ class AcpSession implements AgentSession {
       (this.#host.isUnifiedGrok && id === 'effort' ? this.#configOptions.find(entry => entry.id === 'reasoning_effort') : undefined)
     const configId = declared?.id ?? id
     if (id === 'mode' && this.#modes && !declared) {
+      const before = this.#announced.mode
       await this.#host.connectionFor(this.id).request('session/set_mode', {
         sessionId: this.id,
         modeId: value,
       })
-      this.#modes = { ...this.#modes, currentModeId: value as string }
+      if (this.#announced.mode === before) this.#modes = { ...this.#modes, currentModeId: value as string }
     } else if (id === 'model') {
       // Picking the model a session already runs is a no-op worth skipping:
       // Claude Code records every model change as a `/model` command in its
@@ -7709,6 +7713,7 @@ class AcpSession implements AgentSession {
       case 'current_mode_update': {
         if (this.#modes) {
           this.#modes = { ...this.#modes, currentModeId: update.currentModeId }
+          this.#announced.mode += 1
           this.#emit({ type: 'session/options', sessionId: this.id, options: this.options() })
         }
         return
