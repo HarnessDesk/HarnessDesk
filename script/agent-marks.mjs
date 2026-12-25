@@ -42,12 +42,13 @@ if (!ICONS) throw new Error('@lobehub/icons-static-svg is not installed — run 
  * Who appears, and what to call them: the agents the app's own picker draws a
  * mark for, in the order harnessdesk.app's agent band reads them, so the
  * README and the website show the same roster. `deepseek` stands in for
- * DeepSeek Harness, which has no mark of its own.
+ * DeepSeek Harness, which has no mark of its own. Grok Build is what Cursor is
+ * called now; it keeps Cursor's mark here, as it does in the app.
  */
 const AGENTS = [
   ['codex', 'Codex'],
   ['claudecode', 'Claude Code'],
-  ['cursor', 'Cursor'],
+  ['cursor', 'Grok Build'],
   ['geminicli', 'Gemini CLI'],
   ['deepseek', 'DeepSeek Harness'],
   ['githubcopilot', 'GitHub Copilot'],
@@ -71,10 +72,11 @@ const AGENTS = [
 ]
 
 /* The social card's strip predates the website's roster and its picture was
-   rendered from these twelve; it keeps them until the card is drawn again. */
+   rendered from twelve marks: these, and an older one for Grok Build, which
+   leaves the card when it is drawn again. */
 const BARE_AGENTS = [
-  ['codex', 'Codex'], ['claudecode', 'Claude Code'], ['cursor', 'Cursor'], ['geminicli', 'Gemini CLI'],
-  ['githubcopilot', 'Copilot'], ['opencode', 'OpenCode'], ['antigravity', 'Antigravity'], ['grok', 'Grok Build'],
+  ['codex', 'Codex'], ['claudecode', 'Claude Code'], ['cursor', 'Grok Build'], ['geminicli', 'Gemini CLI'],
+  ['githubcopilot', 'Copilot'], ['opencode', 'OpenCode'], ['antigravity', 'Antigravity'],
   ['cline', 'Cline'], ['kimi', 'Kimi'], ['codebuddy', 'CodeBuddy'], ['deepseek', 'DeepSeek'],
 ]
 

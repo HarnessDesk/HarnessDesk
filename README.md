@@ -15,7 +15,7 @@
 <h3 align="center">Where your agents work, whoever made them.</h3>
 
 <p align="center">
-  Run Codex, Claude Code, Cursor and other coding agents in one Mac app.<br/>
+  Run Codex, Claude Code, Grok Build and other coding agents in one Mac app.<br/>
   Race two on a task, have one review another, and decide what merges.
 </p>
 
@@ -41,7 +41,7 @@
     <source media="(prefers-color-scheme: dark) and (min-width: 641px)" srcset="docs/images/agents-dark.svg" />
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-narrow-dark.svg" />
     <source media="(max-width: 640px)" srcset="docs/images/agents-narrow-light.svg" />
-    <img src="docs/images/agents-light.svg" width="912" alt="Codex, Claude Code, Cursor, Gemini CLI, DeepSeek Harness, GitHub Copilot, OpenCode, Cline, Windsurf, Antigravity, Kiro, Kilo Code, Devin, Trae, Amp, CodeBuddy, Goose, Hermes, Junie, Pi, Poolside, Qoder and OpenClaw" />
+    <img src="docs/images/agents-light.svg" width="912" alt="Codex, Claude Code, Grok Build (formerly Cursor), Gemini CLI, DeepSeek Harness, GitHub Copilot, OpenCode, Cline, Windsurf, Antigravity, Kiro, Kilo Code, Devin, Trae, Amp, CodeBuddy, Goose, Hermes, Junie, Pi, Poolside, Qoder and OpenClaw" />
   </picture>
 </p>
 
