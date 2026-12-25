@@ -347,8 +347,9 @@ const RUNS_WITHOUT_ASKING = 'This session does not ask before it runs commands, 
 
 const TURN_RUNS_WITHOUT_ASKING = 'This turn has run without asking before its commands, and this browser may not approve them. Send this as a reply, and it waits for the turn to end.'
 
-/** Why a reply such a browser wrote, or sent on, goes on waiting. Read at the computer, where Continue sends it. */
-const WAITS_FOR_THE_PERSON = 'This session runs commands without asking now, and a paired browser that may not approve them sent this. Continue to send it anyway.'
+/** Why a reply a browser wrote, or sent on, goes on waiting: read above the waiting replies at the computer, by its Send now. */
+const WAITS_FOR_THE_PERSON = 'This session runs commands without asking now, and a paired browser that may not approve them sent this. Send now sends it anyway.'
+const SENDER_MAY_NOT = 'A paired browser sent this, and it may not start work any more. Send now sends it anyway.'
 
 /** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
 export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
@@ -712,7 +713,12 @@ const asked = (held: (() => void) | undefined): void => {
 /** An effect's receipt that asks `held` once more before the effect, and is told only of one that goes ahead. */
 const stillHeld = (held: (() => void) | undefined, began: () => void = () => {}, asks?: AsksFirst): EffectStarted => {
   const still = () => { asked(held); asks?.now() }
-  return Object.assign(() => { still(); began() }, held || asks ? { stillAllowed: still } : {}, asks ? { whenDelivered: asks.whenDelivered } : {})
+  if (!held && !asks) return () => { began() }
+  const whenDelivered = (joins?: boolean) => {
+    try { held?.() } catch { refuse(SENDER_MAY_NOT) }
+    asks?.whenDelivered(joins)
+  }
+  return Object.assign(() => { still(); began() }, { stillAllowed: still, whenDelivered })
 }
 /** Both throw where a browser's words may not go: as they are sent, and as a reply that waited goes. */
 interface AsksFirst { readonly now: () => void; readonly whenDelivered: (joins?: boolean) => void }

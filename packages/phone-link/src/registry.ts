@@ -54,10 +54,10 @@ export const BROWSER_UNUSED_MS = 30 * 24 * 60 * 60 * 1000
 const restedWhenUnused = (device: Device, now: number): Device => {
   const on = kindOf(device) === 'browser' ? device.tiers.filter(isBrowserSwitch) : []
   if (on.length === 0) return device
-  const seen = device.lastSeenAt ?? 0, turned = device.turnedOnAt ?? 0
-  // The time of pairing is what tells one pairing from the next, so it stays as it is, and counts only when it can.
-  if (seen > now || turned > now || (device.createdAt > now && seen === 0 && turned === 0)) return { ...device, lastSeenAt: device.lastSeenAt === null ? null : Math.min(seen, now), turnedOnAt: now }
-  if (now - Math.max(device.createdAt > now ? 0 : device.createdAt, seen, turned) < BROWSER_UNUSED_MS) return device
+  // The time of pairing tells one pairing from the next, so it is never put right, and counts only where there is no other.
+  const last = Math.max(device.lastSeenAt ?? 0, device.turnedOnAt ?? 0) || device.createdAt
+  if (last > now) return { ...device, lastSeenAt: device.lastSeenAt === null ? null : Math.min(device.lastSeenAt, now), turnedOnAt: now }
+  if (now - last < BROWSER_UNUSED_MS) return device
   return { ...device, tiers: device.tiers.filter(tier => !isBrowserSwitch(tier)), unusedOff: [...new Set([...(device.unusedOff ?? []), ...on])] }
 }
 /**

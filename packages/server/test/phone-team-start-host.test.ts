@@ -507,7 +507,7 @@ test('a browser with Start work alone reaches a session only while it asks, at t
   live.finish()
   await until(async () => (await queue()).status === 'paused' || null, 'the reply to be held')
   assert.deepEqual([said, (await queue()).messages.map(one => one.state)], [[], ['queued']])
-  assert.match((await queue()).reason ?? '', /Continue to send it anyway/)
+  assert.match((await queue()).reason ?? '', /Send now sends it anyway/)
   // Neither the browser's own Continue nor a new reply of its gets past that.
   await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE }), /does not ask before it runs commands/)
   await assert.rejects(send('And the docs'), /does not ask before it runs commands/)
@@ -553,6 +553,59 @@ test('a browser with Start work alone reaches a session only while it asks, at t
   await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
   await until(async () => said.length === 3 || null, 'it to go')
   assert.equal(said[2], 'Publish it')
+})
+
+test('a waiting reply goes only while the browser that sent it on may, the ones behind it included, and a refused one keeps its place', async (t) => {
+  const { host, runtime, project, setTiers, setKind, setPaired } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  let n = 30
+  const keyed = () => KEY.replace(/11$/, String(n++))
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: keyed(), ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const set = (value: 'ask' | 'allow') => live.setOption(HOST_APPROVALS_OPTION_ID, value)
+  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
+  const paused = () => until(async () => queue().status === 'paused' || null, 'the queue to stop')
+  const type = (text: string, sendAt?: number) => host.call('turn/queue', { ...at, input: [{ type: 'text', text }], ...(sendAt ? { sendAt } : {}) })
+
+  // Start work turned off, or the browser removed, while its reply waits: the reply stays, and the person may send it.
+  for (const [taken, back] of [[() => setTiers(['read']), () => setTiers(['read', 'run'])], [() => setPaired(null), () => setPaired(1)]] as const) {
+    said.length = 0
+    assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'Then the tests', key: keyed(), ...PHONE }), { queued: true })
+    taken()
+    live.finish()
+    await paused()
+    assert.deepEqual([said, /may not start work any more/.test(queue().reason ?? '')], [[], true])
+    await host.call('turn/queue/now', { ...at, id: queue().messages[0]!.id })
+    await until(async () => said.length === 1 || null, 'the reply to go')
+    back()
+  }
+
+  // Two replies the person wrote, held by a stop. The browser sends the first now, and the second follows on its word.
+  said.length = 0
+  await type('One'); await type('Two')
+  await host.call('turn/interrupt', at)
+  live.finish()
+  await paused()
+  await host.call('workspace/session/queue', { id: made.id, action: 'now', reply: queue().messages[0]!.id, ...PHONE })
+  await until(async () => said.length === 1 || null, 'the first to go')
+  await set('allow')
+  live.finish()
+  await paused()
+  assert.deepEqual([said, queue().messages.length], [['One'], 1])
+
+  // Refused mid-turn, a reply keeps its place in the line and the time it was given.
+  await host.call('turn/queue/now', { ...at, id: queue().messages[0]!.id })
+  await until(async () => said.length === 2 || null, 'the second to go')
+  await type('Three'); await type('Later', Date.now() + 3_600_000)
+  await set('ask')
+  const before = queue().messages
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'now', reply: before[1]!.id, ...PHONE }), /This turn has run without asking/)
+  assert.deepEqual(queue().messages, before)
 })
 
 test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {

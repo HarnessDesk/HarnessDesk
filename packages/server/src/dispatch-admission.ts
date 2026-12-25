@@ -4,7 +4,7 @@
  *
  * `whenDelivered` stays with a message that has to wait. It is asked as that message goes, and throws to keep it
  * waiting: what was so when it was written may not be by then. `joins`: it would go into the turn that is running.
- * The person who sends it on at the desk ends it.
+ * The person who sends it on ends it.
  */
 export type EffectStarted = (() => void) & { readonly stillAllowed?: () => void; readonly whenDelivered?: (joins?: boolean) => void }
 

@@ -19045,9 +19045,11 @@ export class Host {
             if (!steer) refused()
           }
           this.#assertDispatchable(params)
+          if (record.running.size > 0) effectStarted?.whenDelivered?.(true)
           this.#noteReach(params)
           effectStarted?.()
-          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered, reply.id)
+          // Sent now from a held queue, it lets the rest go after it: those are sent on by the same hand.
+          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered, record.queue.status === 'paused' ? undefined : reply.id)
           else this.registry.releaseHolds(record, reply.id)
           await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
           return

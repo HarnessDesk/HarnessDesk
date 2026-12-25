@@ -5,7 +5,7 @@ import {
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
-import { DeviceKindConflict, cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
+import { BROWSER_UNUSED_MS, DeviceKindConflict, cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
 import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
@@ -279,7 +279,11 @@ export class PhoneEndpoint {
     const session = this.#session!
     const message = await session.openJson(frame as Uint8Array<ArrayBuffer>)
     if (this.closed || this.#removed) return
-    this.#heardAt = this.deps.now()
+    const now = this.deps.now()
+    // A browser silent for that long on a connection still open is one the computer slept through. It signs in again,
+    // which is where its switches are looked at, before anything it asks for here is done.
+    if (this.#heardAt !== null && now - this.#heardAt >= BROWSER_UNUSED_MS && this.#device && kindOf(this.#device) === 'browser') return this.#close(CloseCode.UNAVAILABLE, 'sign in again')
+    this.#heardAt = now
     if (this.#stage === 'auth') return this.#first(message)
     return this.#message(message)
   }

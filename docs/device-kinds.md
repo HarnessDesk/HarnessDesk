@@ -125,8 +125,9 @@ desk and not only in the page:
   words would go, a new session's first message included.
 - **A reply that waits** is asked about when its turn comes, whether the browser
   wrote it or sent on one the person wrote. Where the session no longer asks, the
-  queue stops with the reply in it and says why. The person's own Continue or
-  Send now, at the computer or on a phone, sends it.
+  queue stops with the reply in it and says why. It stops as well when the browser
+  has lost Start work or was removed. The person sends it on: Send now at the
+  computer or on a phone, or Continue on a phone.
 - **Words for a turn that is running** need a turn that has asked from its
   beginning: an agent may keep to what a turn began on. The browser may make the
   session more careful, and then write to its next turn. A browser that may also
@@ -174,7 +175,8 @@ stays until the person moves the switch, and turning one switch on brings back
 no other.
 
 "Here" is when the browser last said something, not whether a connection looks
-open, so a computer that slept for those days counts them. A time the computer's
+open, so a computer that slept for those days counts them, and a browser that
+was silent for thirty on an open connection signs in again first. A time the computer's
 clock has not reached yet cannot be right, and the thirty days start over from
 now. A clock put forward by more than that looks the same as a long sleep: the
 switches go off, and the row says so.

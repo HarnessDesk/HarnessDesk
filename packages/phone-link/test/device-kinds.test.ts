@@ -212,6 +212,11 @@ describe('the device file', () => {
     assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.createdAt], [['read', 'run'], 2 * year], 'which pairing it is does not change')
     assert.equal(await registry.restUnused(year + 30 * day - 1, () => null), false)
     assert.equal(await registry.restUnused(year + 30 * day, () => null), true)
+    // A pairing time that was only some days ahead comes true meanwhile, and adds nothing to the thirty.
+    await registry.add(aBrowser('r', { createdAt: year + 20 * day, lastSeenAt: null, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(year, id => id === ID.b ? year : null), false)
+    await registry.restUnused(year + 30 * day, () => null)
+    assert.deepEqual(registry.get(ID.r)!.tiers, ['read'])
     // Turned on now, though every other time it holds is still to come.
     await registry.turnTier(ID.b, 'run', true, year + 31 * day)
     assert.equal(await registry.restUnused(year + 32 * day, () => null), false)

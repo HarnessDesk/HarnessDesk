@@ -640,7 +640,11 @@ test('a browser’s connection the computer slept through does not count as thir
   // The browser went away while the computer slept: its connection still looks open when the computer wakes.
   away += 31 * 24 * 60 * 60_000
   assert.equal(desk.state().devices[0]!.route, 'account')
-  await running!.service.restUnused()
+  // It has not gone after all, and asks before the desk looked by itself: it has to sign in again first.
+  await sim.send({ t: 'req', id: 'late', method: 'workspace/session/send', params: { id: 'agent-a:s1', text: 'Tests first', key: KEY } })
+  await until(() => sim.closed !== null, 'the old connection to end')
+  assert.ok(!calls.includes('workspace/session/send'))
+  await until(() => desk.state().devices[0]!.tiers.length === 1, 'its switches to go off')
   assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read'], ['run']])
   sim.close()
 })
