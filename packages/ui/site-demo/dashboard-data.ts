@@ -6,7 +6,7 @@ export const SCENE_NOW = new Date('2026-10-08T13:30:00').getTime()
 const DAY = 86_400_000
 const presentations = [
   { id: 'claude', name: 'Claude Code', brand: 'claudecode' },
-  { id: 'cursor', name: 'Cursor', brand: 'cursor' },
+  { id: 'cursor', name: 'Grok Build', brand: 'cursor' },
   { id: 'codex', name: 'Codex', brand: 'codex' },
   { id: 'gemini', name: 'Gemini CLI', brand: 'geminicli' },
   { id: 'cline', name: 'Cline', brand: 'cline' },

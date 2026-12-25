@@ -175,7 +175,7 @@ if (!staged && !scene) void store
                 {
                   // The last agent in the roster, so the arrow rises out of
                   // empty rail and crosses none of the others on its way.
-                  find: rosterRow('Cursor'),
+                  find: rosterRow('Grok Build'),
                   text: 'Open an agent',
                   // Below, in the rail's own empty space: to the side is the
                   // board, and a label there covers the work it points from.

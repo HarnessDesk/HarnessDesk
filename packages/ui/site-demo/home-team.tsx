@@ -22,7 +22,7 @@ const CODEX = runtimeId('codex')
 const CLAUDE = runtimeId('claude')
 const WRITER = { runtime: CODEX, sessionId: 'home-writer' }
 const REVIEWER = { runtime: CLAUDE, sessionId: 'home-reviewer' }
-export const HOME_RUNTIMES = [runtime('codex', 'Codex'), runtime('claude', 'Claude Code'), runtime('cursor', 'Cursor')]
+export const HOME_RUNTIMES = [runtime('codex', 'Codex'), runtime('claude', 'Claude Code'), runtime('cursor', 'Grok Build')]
 
 /** Where the story stands: 0 Codex writes, 1 Claude Code reads, 2 Codex answers the review, 3 Claude Code reads again, 4 it waits for the person. */
 export type TeamStage = 0 | 1 | 2 | 3 | 4

@@ -199,7 +199,7 @@ it('supplies a busy, consistent year and six correctly classified demo accounts'
   const data = dashboardData(NOW)
   const snapshot = data.store.getSnapshot()
   expect(snapshot.runtimes.map(info => info.presentation.name)).toEqual([
-    'Claude Code', 'Cursor', 'Codex', 'Gemini CLI', 'Cline', 'OpenCode', 'Antigravity CLI', 'DeepSeek',
+    'Claude Code', 'Grok Build', 'Codex', 'Gemini CLI', 'Cline', 'OpenCode', 'Antigravity CLI', 'DeepSeek',
   ])
   expect(snapshot.usage.map(report => report.account)).toEqual([
     'dev@example.com', 'assistant@example.com', 'review@example.com', 'studio@example.com', null, 'api@example.com',

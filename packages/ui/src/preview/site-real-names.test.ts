@@ -21,7 +21,7 @@ it('renames placeholder names inside maps, arrays and plain objects, and leaves 
   const opaque = new Opaque()
   const out = renamed({ a: ['Beta', { b: new Map([['k', 'Gamma']]) }], opaque, number: 3 })
   expect(out.a[0]).toBe('Claude Code')
-  expect((out.a[1] as { b: Map<string, string> }).b.get('k')).toBe('Cursor')
+  expect((out.a[1] as { b: Map<string, string> }).b.get('k')).toBe('Grok Build')
   expect(out.opaque).toBe(opaque)
   expect(out.number).toBe(3)
 })
@@ -43,7 +43,7 @@ it('renames the snapshot and every transport reply', async () => {
   const snapshot = store.getSnapshot() as unknown as { title: string; models: { displayName: string }[] }
   expect(snapshot.title).toBe('Codex')
   expect(snapshot.models[0]!.displayName).toBe('Sol')
-  expect(await store.transport.request('x' as never, undefined as never)).toEqual({ agent: 'Cursor', model: 'Sol High' })
+  expect(await store.transport.request('x' as never, undefined as never)).toEqual({ agent: 'Grok Build', model: 'Sol High' })
 })
 
 it('also renames later patches and peer lists', async () => {
