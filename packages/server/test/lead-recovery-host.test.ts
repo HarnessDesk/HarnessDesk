@@ -812,3 +812,125 @@ test('a message the desk refused does not let the Lead’s next one through', as
   await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on now' } })
   assert.equal(r.prompts.length, 2)
 })
+
+test('a chat that has worked again since is compared no more, whoever held it and whether or not the Lead was looking', async t => {
+  for (const how of ['taken over', 'the request over', 'the Lead off'] as const) for (const then of ['works', 'is stopped', 'runs out again'] as const) {
+    const r = await rig(t), created = await r.start(), name = `${how}, ${then}`
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    if (how === 'taken over') await r.host.call('lead/chat/takeOver', { id: created.id })
+    if (how === 'the request over') { await r.journal.stop(); await r.idle() }
+    if (how === 'the Lead off') await r.service.setEnabled(false)
+    signIn(r.runtime, 'two')
+    // The person's own message, in the chat itself.
+    await r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)), input: [{ type: 'text', text: 'Go on, this is mine' }] })
+    const session = r.runtime.sessions.get(created.id.slice(created.id.indexOf(':') + 1))!
+    if (then === 'works') session.finish('Done'); else if (then === 'is stopped') await session.interrupt(); else session.fail('Synthetic provider failure', 'credits')
+    await r.host.leadChats?.idle()
+    if (how === 'taken over') await r.host.call('lead/chat/handBack', { id: created.id })
+    if (how === 'the request over') await r.journal.beginGoal('next-request', Date.now())
+    if (how === 'the Lead off') await r.service.setEnabled(true)
+    await r.idle()
+    await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, then === 'works' ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, then === 'works' ? 3 : 2, name)
+  }
+})
+
+test('a chat that worked again before its body left memory, or before the desk was closed, is compared no more', async t => {
+  for (const what of ['the chat', 'the desk'] as const) for (const works of [true, false]) {
+    const r = await rig(t), created = await r.start(), target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.host.call('lead/chat/takeOver', { id: created.id })
+    signIn(r.runtime, 'two')
+    await r.host.call('turn/send', { ...target, input: [{ type: 'text', text: 'Go on, this is mine' }] })
+    const session = r.runtime.sessions.get(String(target.sessionId))!
+    if (works) session.finish('Done'); else await session.interrupt()
+    await r.idle()
+    await r.host.call('lead/chat/handBack', { id: created.id })
+    const sent = r.prompts.length
+    if (what === 'the chat') {
+      await r.host.call('session/close', target)
+      assert.equal(r.host.registry.get(target.runtime, target.sessionId)!.session.itemsLoaded, false)
+    } else await r.stop()
+    const next = what === 'the chat' ? r : await rig(t, { ...r, signedIn: 'two' })
+    await next.journal.appendMessage('next', 'And the menu, please', 'person'); await next.idle()
+    await next.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, works ? 'succeeded' : 'failed')
+    assert.equal(next.prompts.length, (what === 'the chat' ? sent : 0) + (works ? 1 : 0), `${what}, ${works}`)
+  }
+})
+
+test('a message that waited behind a turn leaves when that turn went well, each time, and not when it was stopped', async t => {
+  for (const [works, times] of [[true, 3], [false, 1]] as const) for (let time = 0; time < times; time++) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.host.call('workspace/session/send', { id: created.id, text: 'Go on, this is mine' })
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } })
+    signIn(r.runtime, 'two')
+    const session = r.runtime.sessions.get(created.id.slice(created.id.indexOf(':') + 1))!
+    if (works) session.finish('Done'); else await session.interrupt()
+    await r.idle(); await new Promise(resolve => setTimeout(resolve, 100)); await r.idle()
+    if (!works) await r.host.call('turn/queue/flush', { runtime: r.runtime.info.id, sessionId: session.id }).catch(() => {})
+    await r.idle()
+    assert.equal(r.prompts.length, works ? 3 : 2, String(works))
+  }
+})
+
+test('a send that could not be confirmed leaves the chat with the account that ran out', async t => {
+  for (const [now, goes] of [['two', false], ['one', true]] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person'); await r.idle()
+    await r.host.call('workspace/session/send', { id: created.id, text: 'Person turn still running' })
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on after this turn' } })
+    const target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+    r.runtime.emit({ type: 'session/detached', sessionId: target.sessionId }); await r.idle()
+    const again = new FakeSession(r.runtime, target.sessionId, r.runtime.sessions.get(String(target.sessionId))!.settings(), { model: 'fake-1', tone: 'plain', uppercase: false })
+    r.runtime.sessions.set(String(target.sessionId), again)
+    // The agent goes away as it is handed the message, which is what a sign-in change can do.
+    again.sendFailure = new Error('Synthetic send rejection')
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    const record = (await r.stored()).records[0]
+    assert.deepEqual([record.kind, record.state, r.prompts.length], ['failed', 'asked', 2])
+    signIn(r.runtime, now)
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    assert.equal(r.prompts.length, goes ? 3 : 2, now)
+  }
+})
+
+test('a chat that ran out and then failed for another reason is still for the account that ran out', async t => {
+  for (const code of ['network', 'unknown'] as const) for (const [now, goes] of [['two', false], ['one', true]] as const) {
+    const r = await rig(t), created = await r.start(), name = `${code}, then ${now}`
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person'); await r.idle()
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } })
+    r.fail(created.id, code); await r.idle()
+    signIn(r.runtime, now)
+    // After a network failure the desk tries again by itself; after another one the Lead does, on a word about something else.
+    if (code === 'network') await r.nextRetry()
+    else {
+      await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
+      await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on again' } }, goes ? 'succeeded' : 'failed')
+    }
+    assert.equal(r.prompts.length, goes ? 3 : 2, name)
+  }
+})
+
+test('only an answer that starts the chat is a word on the account', async t => {
+  for (const [picked, goes] of [['Go on', true], ['When it resets', true], ['Stop', false], ['Leave it', false]] as const) {
+    const r = await rig(t), created = await r.start(), handle = handleOf(r, created.id)
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    signIn(r.runtime, 'two')
+    const options = [{ id: 'go', label: 'Go on', starts: true as const }, { id: 'reset', label: 'When it resets', starts: true as const }, { id: 'stop', label: 'Stop' }, { id: 'leave', label: `Leave ${handle}` }]
+    await r.journal.appendReply('It stopped.', undefined, { question: `Go on with ${handle}?`, options, recommended: 'go' })
+    await r.journal.appendMessage('picked', picked === 'Leave it' ? `Leave ${handle}` : picked, 'person'); await r.idle()
+    if (!goes) await r.journal.appendMessage('next', 'And the menu, please', 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, picked)
+  }
+})

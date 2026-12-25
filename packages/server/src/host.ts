@@ -5638,6 +5638,8 @@ export class Host {
           return cached ?? (agent ? await readLeadChatLimits(agent) : null)
         },
         signedInAs: id => this.#signedInAs(id.slice(0, id.indexOf(':')), 'now'),
+        // Before a message leaves, its chat is open and its turns are here, a restart in between or not.
+        turns: id => { const at = id.indexOf(':'); return this.registry.get(runtimeId(id.slice(0, at)), makeSessionId(id.slice(at + 1)))?.session.turns ?? [] },
         firstMessage: async id => {
           const at = id.indexOf(':'), runtime = runtimeId(id.slice(0, at)), sessionId = makeSessionId(id.slice(at + 1))
           const transcript = await this.#readTranscript(this.#runtime({ runtime }), sessionId, false)

@@ -11724,20 +11724,25 @@ it, for the Lead alone.
 - **Continue is for the account signed in when it is pressed,** and the record keeps that
   one. So is "Wait until reset". An agent at rest may name its account only once a
   conversation is open; for Continue it is that one.
-- **To the Lead, the person's word on a chat names that chat.** The account is read as the
-  message comes in, not when the Lead gets to it. It counts when the message names the
-  chat by its handle, or picks an answer to a question of the Lead's that does. After any
-  other message the chat still belongs to the account that ran out: the Lead may send it
-  on with that one, and with another it is refused and has to ask, by name. Rejected:
-  letting the Lead say which message was about which chat. That is the mistake this is
-  here for.
-- **It holds until the chat has worked again.** The end of a request, a Stop, or a message
-  the desk refused says nothing about the account, so the Lead's next message into that
-  chat is compared as well. Sending a queue on that stopped over the account is no word on
-  it either: the person tells the Lead, or writes in the chat themselves.
+- **To the Lead, the person's word on a chat names that chat.** The account is read as
+  the message comes in, not when the Lead gets to it. It counts when the message names
+  the chat by its handle, or picks an answer that starts it to a question of the Lead's
+  that names it; "Stop" is no word on the account. After any other message the chat
+  still belongs to the account that ran out: the Lead may send it on with that one, and
+  with another it is refused and has to ask, by name. Rejected: letting the Lead say
+  which message was about which chat. That is the mistake this is here for.
+- **It holds until the chat has worked again.** The chat itself is asked, at the last look,
+  whether a turn has gone well since: the Lead does not hear of one while the person holds
+  the chat, after the request is over, or while it is off. Nothing else ends it. The end of
+  a request, a Stop, a message the desk refused, one it could not confirm, and another
+  failure on top all say nothing about the account. Sending a queue on that stopped over
+  the account is no word on it either: the person tells the Lead, or writes in the chat
+  themselves.
 - **What is left is the moment between the look and the send.** A sign-in that changes in
   those few milliseconds goes unseen. Rejected: holding the account still for the send. An
   agent's sign-in is its own, and the desk can't lock it.
+- **A name is all the desk reads.** "Leave web-opus-2 alone" names the chat too, and counts.
+  The desk does not guess at what a message means; the Lead reads that.
 - **An answer is to one question.** A conversation that went on and ran out again asks anew,
   and an answer still on its way to the question before is refused. A box ticked before
   the reset is not a rule after it.

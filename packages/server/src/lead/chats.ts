@@ -52,6 +52,8 @@ export interface LeadChatsPorts {
     readonly problem?: (reason: string) => void
     readonly candidates: (exclude?: string) => Promise<readonly (LeadChatCandidate & { readonly agent?: string })[]>
     readonly limits: (id: string) => Promise<RateLimits | null>
+    /** The chat's turns as the desk has them, whoever held it. */
+    readonly turns: (id: string) => readonly Turn[]
     /** Who is signed in to this chat's agent now, asked of the host as carry-on asks it. */
     readonly signedInAs: (id: string) => Promise<CarryOnAccount | null>
     readonly firstMessage: (id: string) => Promise<string | null>
@@ -154,7 +156,7 @@ export class LeadChats {
     const ports = this.ports
     if (ports.recovery) return new LeadChatIncidents({ file: ports.recovery.file, project: ports.project.path, now: ports.now,
       ...(ports.recovery.schedule ? { schedule: ports.recovery.schedule } : {}),
-      goalStartedSeq: () => ports.state().goalStartedSeq, signedInAs: ports.recovery.signedInAs,
+      goalStartedSeq: () => ports.state().goalStartedSeq, signedInAs: ports.recovery.signedInAs, turns: ports.recovery.turns,
       personRevision: () => Math.max(0, ...ports.state().messages.filter(message => message.role === 'user' && message.source === 'person').map(message => message.revision)),
       problem: ports.recovery.problem, ...(ports.mayContinue ? { mayContinue: ports.mayContinue } : {}), busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
       admit: id => this.#incidentAllowed(id, true), allowed: id => this.#incidentAllowed(id), retry: ports.recovery.retry,
@@ -484,16 +486,17 @@ export class LeadChats {
   }
   /**
    * The person wrote to the Lead. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
-   * wrote about a chat when the message names it, or picks an answer to a question that does: a message about anything else
-   * is no word on it, and the desk does not guess.
+   * wrote about a chat when the message names it, or picks an answer that starts a chat to a question that names it. A
+   * message about anything else is no word on it, nor is "Stop", and the desk does not guess.
    */
   personWrote(): void {
     const { message, ask, option } = this.#personsLast() ?? {}
     if (!message || message.revision <= this.#heard) return
     this.#heard = message.revision
     const stuck = this.incidents?.stuck() ?? [], named = (text: string) => stuck.filter(id => namesChat(text, id, this.ports.handles?.of(id)))
+    if (option && !option.starts) return
     const direct = named(message.text)
-    for (const id of direct.length ? direct : ask && option ? named(ask.question) : [])
+    for (const id of direct.length || !ask || !option ? direct : named(ask.question))
       void this.incidents!.said(id, message.revision).catch(() => this.ports.recovery?.problem?.('What the person said about a stuck chat could not be kept.'))
   }
   #envelope(text: string): string { return leadMessageEnvelope(leadDisplayName(this.ports.state().name), text) }

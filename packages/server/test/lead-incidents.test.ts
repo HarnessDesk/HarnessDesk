@@ -3,9 +3,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
-import type { RateLimits } from '@harnessdesk/protocol'
+import { turnId, type RateLimits, type Turn } from '@harnessdesk/protocol'
 import { WHO, told, type Who } from './fixtures/who-ran-out.js'
 
+type Told = readonly [id: string, status: Turn['status'], code?: string]
 const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
   const home = await mkdtemp('/tmp/hd-incidents-'), file = join(home, 'incidents.json')
@@ -15,13 +16,14 @@ const rig = async (t: TestContext) => {
   const retryEntered = new Promise<void>(resolve => { entered = resolve })
   let retryHook: (() => Promise<void | 'not-started' | 'busy'>) | undefined, retryCurrent: (() => boolean) | undefined
   const problems: string[] = []
+  let turns: readonly Turn[] = []
   const scheduled = new Map<() => void, number>(), retries: string[] = [], wakes: any[] = []
   const state = { ...initialLeadState(), policy: { version: 1, revision: 7, mode: 'manage', rules: [{ id: 'deny-publish', effect: 'deny', method: 'git/*' }] }, workerApprovals: [{ id: 'saved-rule', contractDigest: 'a'.repeat(64), goalStartedSeq: 1, key: { kind: 'tool', tool: 'read' }, target: 'Read files', count: 4 }], budget: reduceLeadBudget(null, { version: 1, type: 'initialize', logicalGoalId: 'fixture', now,
     freshnessMs: 60_000, caps: { usdMicros: 10000, rounds: 3 } }) }
   const before = JSON.stringify(state)
   const ports = { file, project: 'fixture-project', now: () => now, personRevision: () => personRevision,
     schedule: (run: () => void, delay: number) => { scheduled.set(run, now + delay); return () => { scheduled.delete(run) } },
-    problem: (reason: string) => { problems.push(reason) }, signedInAs: async () => signedIn, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
+    problem: (reason: string) => { problems.push(reason) }, signedInAs: async () => signedIn, turns: () => turns, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
     publish: async (incident: any) => { wakes.push(incident) } }
   let service = new LeadChatIncidents(ports)
   t.after(async () => { service.close(); await service.idle(); await rm(home, { recursive: true, force: true }) })
@@ -29,6 +31,10 @@ const rig = async (t: TestContext) => {
     problems, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
     elapse: (ms: number) => { now += ms },
     signIn: (who: Who) => { signedIn = who },
+    /** What the chat's own turns say, told apart from what the record heard. */
+    has: (...all: readonly Told[]) => {
+      turns = all.map(([id, status, code]) => ({ id: turnId(id), items: [], status, ...(code ? { error: { message: code, code: code as never } } : {}) }))
+    },
     currentRetry: () => retryCurrent?.(),
     onRetry: (hook: () => Promise<void | 'not-started' | 'busy'>) => { retryHook = hook },
     restart: async () => { service.close(); service = new LeadChatIncidents(ports); await service.restore() },
@@ -460,4 +466,52 @@ test('the Lead’s own message into a chat that ran out is held to the same acco
   await r.service.lastLook(chat)
   await r.service.ended(chat, 'three', { code: 'network', message: 'Lost' }, null, undefined, async () => ({ id: 'one' }))
   await r.service.lastLook(chat)
+})
+
+test('the chat itself says whether it has worked since the account ran out', async t => {
+  const cases: readonly (readonly [name: string, turns: readonly Told[], goes: boolean])[] = [
+    ['nothing since', [['zero', 'completed'], ['one', 'failed', 'credits']], false],
+    ['one that went well', [['one', 'failed', 'credits'], ['two', 'completed']], true],
+    ['one that went well, then one that was stopped', [['one', 'failed', 'credits'], ['two', 'completed'], ['three', 'interrupted']], true],
+    ['one that went well, then ran out again', [['one', 'failed', 'credits'], ['two', 'completed'], ['three', 'failed', 'rateLimit']], false],
+    ['one that was stopped', [['one', 'failed', 'credits'], ['two', 'interrupted']], false],
+    ['one that failed', [['one', 'failed', 'credits'], ['two', 'failed', 'network']], false],
+    ['one still running', [['one', 'failed', 'credits'], ['two', 'inProgress']], false],
+    ['a notice of the desk’s own', [['one', 'failed', 'credits'], ['notice:two', 'completed']], false],
+    ['the turn it ran out on is not there', [['two', 'completed']], false],
+    ['no turns to read', [], false],
+  ]
+  for (const [name, turns, goes] of cases) {
+    const r = await rig(t)
+    await r.service.ended(chat, 'one', spent, null, undefined, async () => ({ id: 'ran-out' }))
+    r.signIn({ id: 'two' }); r.has(...turns)
+    if (goes) await r.service.lastLook(chat); else await assert.rejects(r.service.lastLook(chat), /may not be the one that ran out/, name)
+    assert.deepEqual(r.service.stuck(), goes ? [] : [chat], name)
+  }
+})
+
+test('another failure on top of a limit keeps the account that ran out, until the chat has worked', async t => {
+  for (const [who, other] of [[{ id: 'ran-out' }, { id: 'two' }], [null, { id: 'two' }]] as const) {
+    const r = await rig(t)
+    await r.service.ended(chat, 'one', spent, null, undefined, async () => who)
+    r.has(['one', 'failed', 'credits'], ['two', 'failed', 'unknown'], ['three', 'failed', 'network'])
+    await r.service.ended(chat, 'two', { code: 'unknown', message: 'Failed' })
+    await r.service.ended(chat, 'three', { code: 'network', message: 'Offline' })
+    await r.restart()
+    assert.equal(r.service.get(chat)!.kind, 'transient')
+    r.signIn(who); await r.service.lastLook(chat)
+    r.signIn(other); await assert.rejects(r.service.lastLook(chat), /may not be the one that ran out/)
+    // Said by name, it goes on with the other one, through one more failure as well.
+    await r.service.said(chat, r.answer()); await r.service.lastLook(chat)
+    await r.service.ended(chat, 'four', { code: 'unknown', message: 'Failed' }); await r.service.lastLook(chat)
+    await r.service.ended(chat, 'five', null)
+    r.signIn({ id: 'three' }); await r.service.lastLook(chat)
+    await r.service.ended(chat, 'six', { code: 'network', message: 'Offline' }); await r.service.lastLook(chat)
+  }
+  // Worked in between, while nobody told the record: the failure after it is not about an account.
+  const r = await rig(t)
+  await r.service.ended(chat, 'one', spent, null, undefined, async () => ({ id: 'ran-out' }))
+  r.has(['one', 'failed', 'credits'], ['two', 'completed'], ['three', 'failed', 'network'])
+  await r.service.ended(chat, 'three', { code: 'network', message: 'Offline' })
+  r.signIn({ id: 'two' }); await r.service.lastLook(chat)
 })
