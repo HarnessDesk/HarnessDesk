@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { sessionKey, type CapabilityContribution, type PhoneCardAsk, type RuntimeId, type SessionId, type UiBlock } from '@harnessdesk/protocol'
+import { sessionKey, type CapabilityContribution, type PhoneCardAsk, type RuntimeId, type SessionId, type UiBlock, type UiSlot } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -134,7 +134,7 @@ const slotPanel = (label: string, id: string, blocks: readonly UiBlock[], title?
   owner: `${plugin}#1`, pluginId: plugin, id, label, data: { title, blocks },
 }) as unknown as CapabilityContribution
 
-const mountSlot = (contributions: AppSnapshot['contributions'], plugins: AppSnapshot['plugins'] = []) => {
+const mountSlot = (contributions: AppSnapshot['contributions'], plugins: AppSnapshot['plugins'] = [], name: UiSlot = 'sidebar.panel') => {
   let snapshot: AppSnapshot = { ...emptySnapshot(), contributions, plugins }
   const listeners = new Set<() => void>()
   const patch = (change: Partial<AppSnapshot>) => {
@@ -147,7 +147,7 @@ const mountSlot = (contributions: AppSnapshot['contributions'], plugins: AppSnap
     setListPrefs: (prefs: Partial<AppSnapshot['listPrefs']>) => patch({ listPrefs: { ...snapshot.listPrefs, ...prefs } }),
     runCommand,
   } as unknown as AppStore
-  act(() => root.render(<StoreProvider store={store}><Slot name="sidebar.panel" /></StoreProvider>))
+  act(() => root.render(<StoreProvider store={store}><Slot name={name} /></StoreProvider>))
   return (items: AppSnapshot['contributions']) => act(() => patch({ contributions: items }))
 }
 
@@ -370,6 +370,18 @@ describe('the panel as a whole', () => {
 
 describe('the section around a panel', () => {
   const blocks: readonly UiBlock[] = [{ type: 'markdown', text: 'the body' }]
+
+  it.each([
+    ['composer.action', false],
+    ['composer.row', true],
+    ['sidebar.panel', true],
+    ['session.header', true],
+  ] as const)('uses the expected border and inset for %s', (slot, inset) => {
+    mountSlot([{ ...slotPanel('Build status', 'build-status', [{ type: 'markdown', text: 'CI' }]), slot } as unknown as CapabilityContribution], [], slot)
+    const section = container.querySelector('section')
+    expect(section?.classList.contains('border-t')).toBe(inset)
+    expect(section?.classList.contains('p-(--hd-inset-row)')).toBe(inset)
+  })
 
   it('folds every plugin to a named header and remembers a panel opened before a contribution update', () => {
     const builds = slotPanel('Builds', 'builds-1', blocks, 'Builds · Running')
