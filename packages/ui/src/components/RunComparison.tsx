@@ -6,7 +6,7 @@ import type { AppStore } from '../state/store'
 import { wordOf } from '../lib/agents'
 import { currentRunEnd } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 type Saved = Awaited<ReturnType<AppStore['flowExecutionSource']>>
 type SourceRead = Saved | 'reading' | 'unavailable'

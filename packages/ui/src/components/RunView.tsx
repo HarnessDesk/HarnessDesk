@@ -12,7 +12,7 @@ import { PluginIcon, ShieldIcon, AgentIcon, BlindIcon, CheckIcon, ReviewIcon } f
 import { RetryCheck } from './RetryCheck'
 import { RunRoundCards, type SeatName } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 import { RunSteps } from './RunSteps'
 import styles from './RunView.module.css'
 

@@ -10,7 +10,7 @@ import type { FindingsListState } from '../lib/findings'
 import { usePane, useSnapshot, useStore } from '../state/context'
 import { useTopBarView } from '../panels/top-bar'
 import { ChevronIcon } from './Icons'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 const words = (value: string): string => {
   const box = document.createElement('template')

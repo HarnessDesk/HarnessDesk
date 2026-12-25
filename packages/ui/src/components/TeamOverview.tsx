@@ -18,7 +18,7 @@ import { comparisonProgress } from '../lib/team-run-words'
 import { runReasonWords } from '../lib/run-reason'
 import { AgentIcon, ChevronIcon } from './Icons'
 import { NeedsYouRow } from './NeedsYouRow'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 /** Agent words stay plain text, with the transcript's sanitation boundary. */
 const words = (value: string): string => {

@@ -4,7 +4,7 @@ import { exampleFrame, examplePaths } from '../../lib/flow-example'
 import { Button } from '../ui/button'
 import { NativeSelect } from '../ui/native-select'
 import { Chip, Field, Note, Text } from './Settings'
-import { FlowGraph } from './FlowGraph'
+import { FlowGraph } from './DesktopFlow'
 import styles from './FlowExample.module.css'
 
 export interface FlowExampleProps {

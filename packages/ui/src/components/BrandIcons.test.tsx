@@ -5,7 +5,7 @@ import codexColour from '@lobehub/icons-static-svg/icons/codex-color.svg?raw'
 import kimiColour from '@lobehub/icons-static-svg/icons/kimi-color.svg?raw'
 
 import { BRANDS } from '../lib/brands'
-import { BrandMark, COLOUR_FIXES } from './BrandIcons'
+import { BrandMark, COLOUR_FIXES, GitHubMark, HarnessMark, BUNDLED_MARKS } from './BrandIcons'
 
 /**
  * Every brand mark comes from lobe-icons through this one wrapper, on the
@@ -146,5 +146,29 @@ describe('brand mark ids across React roots', () => {
     const ids = (markup: string) => [...markup.matchAll(/id="([^"]*)"/g)].map((match) => match[1])
     expect(ids(first).length).toBeGreaterThan(0)
     expect(ids(first).filter((id) => ids(second).includes(id))).toEqual([])
+  })
+})
+
+describe('bundled SVG drawings', () => {
+  const tree = (parent: Element): unknown[] => Array.from(parent.childNodes, (node) => {
+    if (!(node instanceof Element)) return [node.nodeType, node.nodeValue]
+    const attributes = Object.fromEntries(Array.from(node.attributes, ({ name, value }) => [
+      name,
+      name === 'id'
+        ? value.replace(/-[a-z0-9]+$/, '')
+        : value.replace(/url\(#([^)]*)-[a-z0-9]+\)/g, 'url(#$1)'),
+    ]))
+    return [node.localName, node.namespaceURI, attributes, tree(node)]
+  })
+
+  it.each([...BRANDS, 'github' as const, 'harnessdesk' as const])('keeps the browser-parsed %s child tree', (brand) => {
+    const host = document.createElement('div')
+    host.innerHTML = renderToStaticMarkup(brand === 'github' ? <GitHubMark /> :
+      brand === 'harnessdesk' ? <HarnessMark /> : <BrandMark brand={brand} />)
+    const expected = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    expected.innerHTML = BUNDLED_MARKS[brand]
+      .replace(/id="([^"]+)"/g, 'id="$1-reference"')
+      .replace(/url\(#([^)]*)\)/g, 'url(#$1-reference)')
+    expect(tree(host.firstElementChild!)).toEqual(tree(expected))
   })
 })

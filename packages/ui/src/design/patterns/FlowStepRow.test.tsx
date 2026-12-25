@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { FlowStepRow as DesktopFlowStepRow } from '../index'
 import { FlowStepRow } from './FlowStepRow'
 import { flowModel } from '../../lib/flow-model'
 import { runFixture } from '../../preview/run-view-fixture'
@@ -132,5 +133,18 @@ it('keeps every recorded seat mark unframed and announces the multi-seat count',
     expect(mark.textContent).toContain('First runtime')
     expect(mark.textContent).toContain('Second runtime')
     expect(mark.querySelector('[data-slot="icon-tile"], [data-tint]')).toBeNull()
+  } finally { act(() => root.unmount()) }
+})
+
+it('reads recorded markup as words at the desktop entry point and plain text in the shared row', () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const outcome = { ...run, line: '<b>pass</b> &amp; settled' }
+  try {
+    act(() => root.render(<DesktopFlowStepRow step={model.steps[0]!} run={outcome} />))
+    expect(container.textContent).toContain('Pass & settled')
+    act(() => root.render(<FlowStepRow step={model.steps[0]!} run={outcome} />))
+    expect(container.textContent).toContain('<b>pass</b> &amp; settled')
+    expect(container.querySelector('b')).toBeNull()
   } finally { act(() => root.unmount()) }
 })
