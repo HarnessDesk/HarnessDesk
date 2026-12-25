@@ -21,6 +21,8 @@ export const PRIVATE_CLIENT_METHODS = {
   'lead/work/list': 'read',
   'lead/work/read': 'read',
   'lead/work/note': 'read',
+  // Asks the desk to look at what is done. The command, the result and the mark are the desk's, never the caller's.
+  'lead/work/check': 'read',
   // The Lead's memory: a proposal only reaches the person's inbox, and a search reads its own notes and conversation.
   'lead/memory/propose': 'read',
   'lead/memory/search': 'read',

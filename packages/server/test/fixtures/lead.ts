@@ -15,6 +15,7 @@ export const leadRig = async (t: { after(fn: () => Promise<void>): void }, revis
   const rig = await goalRig(t, { executionOptions: { lead: {
     acceptance: (run: StoredFlowExecution) => budgets.acceptance(run),
     prepareSecondLook: (run: StoredFlowExecution, key: string, round: number) => budgets.prepareSecondLook(run, key, round),
+    mayReopen: (run: StoredFlowExecution) => budgets.mayReopen(run),
     prepareRepair: (run: any, key: string, round: number) => budgets.prepareRepair(run, key, round),
     bind: (run: any) => budgets.bind(run), round: (run: any, id: string) => budgets.round(run, id), gate: (run: any) => budgets.gate(run),
   } } })

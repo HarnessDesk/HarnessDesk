@@ -59,7 +59,9 @@ import type { UserContent } from './items.js'
 import type { LibraryIntent, LibraryPlannedOp } from './library.js'
 import { runtimeId, type RuntimeId, type SessionId } from './ids.js'
 import type { ReviewRequest } from './runtime.js'
-import { parseLeadWorkClose, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
+import { parseLeadWorkApprove, parseLeadWorkCheck, parseLeadWorkClose, parseLeadWorkJudge, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
+import { parseLeadProofAsks } from './lead-proof.js'
+import { parseLeadAgentAwaySet, parseLeadAgentChoose } from './lead-agent.js'
 import { parseLeadAutonomySet, parseLeadDeadlineSet, parseLeadRulesUpdate } from './lead-autonomy.js'
 import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide } from './lead-autonomy.js'
 import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
@@ -634,7 +636,7 @@ const goalValidators = {
   'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),
   'client/plugin/set': goalShape({ plugin: clientName, enabled: isBoolean }),
   'client/plugin/install': goalShape({ source: atMost(4096, isFilled) }),
-  'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
+  'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)), chats: optional(literalUnion('desk')) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),
   'goal/read': goalShape({ goal: goalId }),
@@ -1199,9 +1201,12 @@ const authoringValidators = {
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
 }
 
-/** The carry-on rule, whole: both fields, nothing else. */
+/**
+ * The carry-on rule, whole: both fields, nothing else. `switch` is a rule older settings hold; it is let in, from a
+ * backup for one, and the host keeps it as asking.
+ */
 const carryOnPolicyValidator = goalShape({
-  onLimit: literalUnion(...CARRY_ON_CHOICES),
+  onLimit: literalUnion(...CARRY_ON_CHOICES, 'switch'),
   otherAgents: isBoolean,
 })
 
@@ -1618,13 +1623,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new ValidationError(path, 'expected an integer from 1 to 20')
     return limit
   } }),
-  'lead/chat/list': phoneShape({ cursor: optional(phoneText(2048)), limit: optional((value, path = '') => {
+  'lead/chat/list': phoneShape({ project: optional(phoneText(4096)), cursor: optional(phoneText(2048)), limit: optional((value, path = '') => {
     const limit = isNumber(value, path)
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new ValidationError(path, 'expected an integer from 1 to 50')
     return limit
   }) }),
   'lead/chat/read': phoneShape({ id: phoneText(300) }),
-  'lead/chat/start': phoneShape({ commit: optional(phoneText(512)), text: phoneText(16_384), agent: optional(phoneText(300)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
+  'lead/chat/start': phoneShape({ lines: optional(parseLeadProofAsks), commit: optional(phoneText(512)), text: phoneText(16_384), agent: optional(phoneText(300)), model: optional(phoneText(300)), project: optional(phoneText(4096)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
     const ids = arrayOf((value, at = '') => {
       const id = phoneText(256)(value, at)
       if (!/^[A-Za-z0-9._:/@-]+$/.test(id)) throw new ValidationError(at, 'expected a message id')
@@ -1725,6 +1730,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'carryOn/list': goalShape({}),
   'carryOn/decide': goalShape({
     incidentId: atMost(300, isFilled),
+    question: optional(nonNegativeSafeInteger),
     choice: literalUnion(...CARRY_ON_DECISIONS),
     target: optional(atMost(300, isFilled)),
     always: isBoolean,
@@ -2465,6 +2471,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
+  'app/here': goalShape({}),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
   'app/mcpStarts/set': goalShape({ revision: goalInteger(0), dailyStarts: mcpDailyStarts }),
@@ -2483,6 +2490,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/work/list': parseLeadWorkList,
   'lead/work/read': parseLeadWorkRead,
   'lead/work/note': parseLeadWorkNote,
+  'lead/work/check': parseLeadWorkCheck,
+  'lead/work/approve': parseLeadWorkApprove,
+  'lead/work/judge': parseLeadWorkJudge,
   'lead/work/close': parseLeadWorkClose,
   'lead/presence/read': parseLeadPresenceRead,
   'lead/presence/dismiss': parseLeadPresenceDismiss,
@@ -2490,6 +2500,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/brief/update': parseLeadBriefUpdate,
   'lead/autonomy/read': parseLeadEmpty,
   'lead/autonomy/set': parseLeadAutonomySet,
+  'lead/agent/read': parseLeadEmpty,
+  'lead/agent/choose': parseLeadAgentChoose,
+  'lead/agent/away': parseLeadAgentAwaySet,
   'lead/rules/read': parseLeadEmpty,
   'lead/rules/update': parseLeadRulesUpdate,
   'lead/deadline/set': parseLeadDeadlineSet,

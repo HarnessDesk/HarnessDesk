@@ -7,7 +7,7 @@ import { LeadControls } from '../src/lead/controls.js'
 import { LeadFileJournal } from '../src/lead/journal.js'
 import { leadShownMessage } from '../src/lead/projection.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
-import { evidenceDesk, until } from './fixtures/evidence-desk.js'
+import { evidenceDesk, until, personLooks } from './fixtures/evidence-desk.js'
 
 /** The real host and its context, an ordinary fake runtime and a journaled Lead; no child, model or vendor traffic. */
 const workRig = async (t: TestContext, durable = false) => {
@@ -31,6 +31,7 @@ const workRig = async (t: TestContext, durable = false) => {
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
   let attempt = 0
   const execute = (call: LeadPermissionCall) => journal.execute({ id: `work-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
     async parsed => ({ value: await desk.host.call(parsed.method, parsed.params as never), identity: null }))
@@ -102,6 +103,9 @@ test('the window and the phone read one projection: four groups, Needs you first
   assert.deepEqual(phone.work?.items.map(item => [item.id, item.group, item.stage]), board.items.map(item => [item.id, item.group, item.stage]))
   assert.equal(PHONE_POLICY.methods['lead/work/close'], 'run', 'the phone may close an item')
   assert.equal(PHONE_POLICY.methods['lead/work/note'], undefined, 'and only the Lead annotates one')
+  assert.deepEqual(['check', 'judge', 'approve'].map(name => PHONE_POLICY.methods[`lead/work/${name}`]), ['run', 'run', undefined], 'a command of the project is approved where it can be read, on the computer')
+  for (const [method, params] of [['lead/work/approve', { id: 'work-1', line: 'line-1' }], ['lead/work/judge', { id: 'work-1', line: 'line-1', say: 'checked' }]] as const)
+    assert.notEqual((await r.execute({ method, params } as never)).outcome, 'succeeded', `the Lead cannot speak for the person: ${method}`)
   const closed = await r.host.call('lead/work/close', { id: 'work-2', outcome: 'dropped' })
   assert.equal(closed.items.at(-1)?.id, 'work-2')
   assert.equal(closed.items.at(-1)?.group, 'done')

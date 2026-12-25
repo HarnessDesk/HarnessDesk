@@ -122,6 +122,13 @@ export class LeadChatUnknownError extends Error {
   readonly wireCode = 'lead-chat-unknown'
   constructor() { super('lead-chat-unknown') }
 }
+/** No open project goes by the name the Lead gave. The host refuses it before anything is decided. */
+export class LeadProjectUnknownError extends Error {
+  readonly wireCode = 'lead-project-unknown'
+  constructor() { super('lead-project-unknown') }
+}
+/** What the Lead is told then. The name is not echoed: it may be anything. */
+export const LEAD_PROJECT_UNKNOWN = 'Tool failed: no open project on this desk has that name. Nothing was started. Call desk_summary and use a name from open; if none fits, ask the person which project they mean, or to open it on the desk first.'
 /**
  * The chat a reference names: an id stays itself, a handle becomes its chat's id. A handle nobody holds is refused.
  * Handles are lowercase by construction, so case and surrounding spaces are folded before the lookup.

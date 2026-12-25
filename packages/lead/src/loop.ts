@@ -80,6 +80,9 @@ export interface LeadContextPort {
   /** The desk's memory status of this moment (`leadMemoryStatus`), or null. Core is frozen for an epoch, so a desk
    * wake carries it as desk context the way a host-built request does: a mid-epoch Forget or No is not "kept". */
   memoryStatus?(): Promise<string | null>
+  /** Whether the desk may wake the Lead by itself now: somebody is there, or the person let the agent that runs it work
+   * while they are away. A wake that may not go waits, with everything that changed, for the next check. */
+  mayWake?(): Promise<boolean>
 }
 export interface LeadContextRecordInput extends LeadContextRecord {
   readonly epoch: number
@@ -101,6 +104,8 @@ export interface LeadLoopState {
   /** One reading per owned run: advanced, stuck, plan only, blocked or done. */
   readonly readings: readonly LeadRunReading[]
 }
+/** A project folder's own name: how the Lead is told which project a chat is in. */
+const folderOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 const terminal = (phase: LeadThreadState) => ['accepted', 'declined', 'stopped'].includes(phase)
 const resultSignature = (contract: string, assertions: readonly LeadAssertionResult[], budget: LeadBudgetState) => JSON.stringify({
   contract, assertions: assertions.map(({ revision: _revision, ...fact }) => fact),
@@ -116,6 +121,9 @@ const REQUEST_CAUSE_WAITS: Readonly<Record<string, string>> = Object.freeze({
   'lead-messages-auth': 'lead-request-key-refused', 'lead-messages-request': 'lead-request-rejected', 'lead-messages-too-long': 'lead-request-too-long',
   'lead-messages-provider-error': 'lead-request-provider-error',
   'lead-messages-unreachable': 'lead-request-unreachable', 'lead-messages-timeout': 'lead-request-timed-out',
+  'lead-messages-agent-missing': 'lead-request-agent-missing', 'lead-messages-agent-signed-out': 'lead-request-agent-signed-out',
+  'lead-messages-agent-limit': 'lead-request-agent-limit', 'lead-messages-agent-breach': 'lead-request-agent-breach', 'lead-messages-agent-failed': 'lead-request-agent-failed',
+  'lead-messages-agent-away': 'lead-request-agent-away',
 })
 export const leadRequestCauseWait = (result: Pick<LeadMessagesResult, 'reason'>): string | null =>
   result.reason !== undefined && Object.hasOwn(REQUEST_CAUSE_WAITS, result.reason) ? REQUEST_CAUSE_WAITS[result.reason]! : null
@@ -125,6 +133,7 @@ const empty = (): ClientSnapshot => ({ teams: [], runs: [], boards: [], seats: [
 /** Said to the model when the person's message is still waiting on it. */
 const LEAD_PERSON_OWED = "The person's message has no reply yet. Reply to them now in plain words: what you did and what happens next. The quiet marker is never an answer to the person."
 /** Said to the model when a reminder the person asked for has woken it and it has not said it yet. */
+const LEAD_UNREADABLE = 'Your last reply could not be read, so nobody has seen it: it was written as a lead-output envelope that does not have the shape in your instructions. Send it again. When unsure, answer in plain words with no envelope.'
 const LEAD_REMINDER_OWED = 'The reminder the person asked for is due and you have not said it yet. Write it to the person now, in one short message. The quiet marker does not deliver it.'
 const withObservation = (messages: readonly MessagesTurn[], text: string): readonly MessagesTurn[] => {
   const last = messages.at(-1), block = { type: 'text' as const, text }
@@ -178,7 +187,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
   /** Result cards this loop has seen stand for other evidence or spend than it read: never taken as current again. */
   const movedResults = new Set<string>()
   let noProgressTurns = 0, waitingForResume = false
-  const chatStates = new Map<string, LeadStage>(), chatFingerprints = new Map<string, string>(), changedChats = new Map<string, { handle?: string; state: string; stage: LeadStage; incident?: import('@harnessdesk/protocol').LeadChatIncidentObservation }>()
+  const chatStates = new Map<string, LeadStage>(), chatFingerprints = new Map<string, string>(), changedChats = new Map<string, { handle?: string; project?: string; state: string; stage: LeadStage; incident?: import('@harnessdesk/protocol').LeadChatIncidentObservation }>()
   // Pin pre-gap stages while a full replay can reorder the 64-entry live cache.
   let disconnectedChatStates = new Map<string, LeadStage>()
   const teamStages = new Map<string, LeadStage | undefined>()
@@ -487,6 +496,13 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
           if (workerNotices().some(notice => !leadCompletionSeen(journal.state.workerCompletions, notice))) schedule(true)
         }
       }
+      // A reply nobody could read is asked for once more, before the person is made to ask again.
+      if (result.status === 'invalid-response' && result.reason === 'lead-messages-output' && !active.signal.aborted && !blocked()) {
+        const unread = result, next = withObservation(sent, LEAD_UNREADABLE)
+        result = await messages.request({ ...request, messages: next, system }, active.signal)
+        result = { ...result, usage: addUsage(unread.usage, result.usage) }
+        sent = next
+      }
       if (shown && !deskWake && (stale || !pending.length || pending.every(notice => leadCompletionSeen(journal.state.workerCompletions, notice)))) gate.shown(shown)
       spent = result.usage
       if (result.usage) last = { usage: result.usage, messages: sent }
@@ -673,6 +689,10 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         ...(used ? { tokens: { input: used.inputTokens, output: used.outputTokens, cacheRead: used.cacheReadTokens, cacheWrite: used.cacheWriteTokens } } : {}) })
     }
   }
+  const mayWake = async (): Promise<boolean> => {
+    if (!options.context?.mayWake) return true
+    try { return await options.context.mayWake() } catch { return false }
+  }
   const schedule = (activity = true) => {
     dirty ||= activity
     // Coalesce across the queued work as well as the timer. Evidence reads may
@@ -685,7 +705,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
       // Past the hard line, or after the provider refused the last wake as too long, the desk compacts first. It runs
       // outside the queue: its checkpoint request comes back through `compact`, which takes the queue itself.
       const owed = wakeOverflow
-      const run = (changed: boolean) => queue(async () => {
+      const run = (changed: boolean, may?: boolean) => queue(async () => {
         if (closed) return
         // A wake refused as too long reads the stored conversation again whatever it was doing: a tool loop cut there
         // goes on from the stored copy, its open calls closed as text.
@@ -722,6 +742,12 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
           const completion = workerNotices().some(notice => !leadCompletionSeen(journal.state.workerCompletions, notice))
           if (look?.wake || chatChanges.length || deskOwed) caused = true
           if (look && !look.wake && !continueTools && !deskOwed && !chatChanges.length && !completion) return
+          // Nobody is there and the agent that runs the Lead may not work alone: nothing is taken as seen, and the same
+          // changes are looked at again at the next check. What the person asked for is still finished.
+          if (!continueTools && deskOwed !== 'person' && !(may ?? await mayWake())) {
+            dirty ||= activity; evidenced ||= fromEvidence; caused = false
+            return
+          }
           // The person's Off and Observe for unasked reports: the host looked, nothing woke the model. Observe says what it
           // would have done in the wake ledger; the change is taken as seen, so it is said once and not at every check.
           // A wake the person's own request owes (a tool waiting on the desk) is theirs; every other one is checked now, at
@@ -803,8 +829,12 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         }
       })
       // Without a compaction to wait for, the batch is queued at once, so `idle()` sees it.
-      const queued = options.context?.compact && history && requestTemplate
-        ? options.context.compact(owed ? 'overflow' : 'due').catch(() => false).then(run) : run(false)
+      const compact = options.context?.compact
+      const compacted = (may?: boolean) => compact!(owed ? 'overflow' : 'due').catch(() => false).then(changed => run(changed, may))
+      const queued = !(compact && history && requestTemplate) ? run(false)
+        : continuationPending || deskOwed === 'person' ? compacted()
+          // A checkpoint is the agent's work too: a wake that has to wait compacts nothing.
+          : mayWake().then(may => may ? compacted(true) : run(false, false))
       preparing = queued.catch(() => {})
       void queued.catch(async failure => { noteFailure('activity', failure); await waitForUser('lead-activity-failed') }).catch(() => {})
     })
@@ -817,9 +847,8 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
         if (item.done) { if (!closed) { synchronized = false; generation++; cancelBatch?.(); cancelBatch = null; reportActivity(); await invalidate(); reason = 'lead-connection-ended' }; return }
         const event = item.value
         if (event.type === 'chat.changed') {
-          // The host emits only tracked ordinary chats, and the client door
-          // independently confines these metadata-only events to this project.
-          if (event.project !== project.path) continue
+          // The host emits only ordinary chats the Lead follows, in whichever open project each one is, and the client
+          // door checks each of these metadata-only events again.
           // Older desks have only the legacy state vocabulary.
           const stage = event.stage ?? ({ running: 'working', waiting: 'you-answer', idle: 'idle' } as const)[event.state]
           const current = chatStates.get(event.id)
@@ -842,7 +871,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
             gate.quietChat(event.id, stage, forgotten)
             continue
           }
-          changedChats.set(event.id, { ...(event.handle ? { handle: event.handle } : {}), state: event.state, stage, ...(event.incident ? { incident: event.incident } : {}) })
+          changedChats.set(event.id, { ...(event.handle ? { handle: event.handle } : {}), ...(event.project === project.path ? {} : { project: folderOf(event.project) }), state: event.state, stage, ...(event.incident ? { incident: event.incident } : {}) })
           if (changedChats.size > 64) changedChats.delete(changedChats.keys().next().value!)
           schedule(true)
           continue
@@ -904,7 +933,7 @@ export const createLeadLoop = (options: LeadLoopOptions) => {
     pump = observe().catch(() => {})
     try {
       await journal.recoverUnsettledRequests()
-      const subscribed = await tools.execute({ method: LEAD_OWN_CALLS.subscribe, params: { topics: LEAD_TOPICS, scope: { project: project.path } } })
+      const subscribed = await tools.execute({ method: LEAD_OWN_CALLS.subscribe, params: { topics: LEAD_TOPICS, scope: { project: project.path, chats: 'desk' } } })
       if (subscribed.outcome !== 'succeeded') throw new Error('lead-subscription-refused')
       await refresh()
     } catch (failure) { noteFailure('subscribe', failure); synchronized = false; await waitForUser('lead-subscription-failed') }

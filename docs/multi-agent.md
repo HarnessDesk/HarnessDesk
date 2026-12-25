@@ -640,7 +640,9 @@ conversation it continued in, and the old row folds under done as Moved.
 A switch seats a replacement for the same card rather than moving the
 seat; the round keeps both seats, the stopped one closed with `limit`, and a
 replacement must pass the run's `independentOf` check. While the question is
-open the seat's card is not re-armed. See the decision in `decisions.md`.
+open the seat's card is not re-armed. After a reset nobody said to go on at, with
+nobody there and the agent's **Work when I'm away** off, the seat stays where it is
+and the card asks whether to continue. See the decisions in `decisions.md`.
 
 Notices represent events happening *to* a member, distinct from words spoken
 by a member. Therefore, notices are never gated by the **Show answers in the

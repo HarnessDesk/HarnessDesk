@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { createLeadJournal, type LeadPermissionContext, type LeadPermissionCall } from '@harnessdesk/lead'
 import { runtimeId, sessionId, type AgentSession, type WireNotification } from '@harnessdesk/protocol'
 import { clientRefusal, topicsOf } from '../src/client-door.js'
-import { evidenceDesk, until } from './fixtures/evidence-desk.js'
+import { evidenceDesk, until, personLooks } from './fixtures/evidence-desk.js'
 import { silent } from './fixtures/harness.js'
 
 const boot = async (t: import('node:test').TestContext) => {
@@ -27,6 +27,7 @@ const boot = async (t: import('node:test').TestContext) => {
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(host)
   let attempt = 0
   const execute = async (call: LeadPermissionCall) => {
     let refusal: unknown
@@ -193,7 +194,7 @@ test('64 person-held slots refuse a new Lead chat before allocation', async t =>
   await mkdir(join(h.stateDir, 'lead'), { recursive: true })
   await writeFile(join(h.stateDir, 'lead', 'chat-control.json'), JSON.stringify({ version: 2, projects: { [h.project.path]: chats } }))
   const before = h.runtime.sessions.size
-  await assert.rejects(h.execute({ method: 'lead/chat/start', params: { text: 'another chat' } }), /64.*held/)
+  await assert.rejects(h.execute({ method: 'lead/chat/start', params: { text: 'another chat' } }), /All 64 chat control slots are in use/)
   assert.equal(h.runtime.sessions.size, before)
   assert.equal((await h.host.call('lead/chats/control', {})).chats.filter(chat => chat.holder === 'person').length, 64)
 })

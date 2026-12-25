@@ -47,7 +47,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 1440, height: 1200 })
       await page.goto(`/preview.html?${query}&theme=${theme}`)
       const rows = page.locator('[data-slot="workbench-rail"]:visible [data-slot="list-row"][data-size="sm"]')
-      await expect(rows.first()).toBeVisible()
+      // Work that waits elsewhere arrives after the plan.
+      await expect(rows.nth(1)).toBeVisible()
       // A second line, or a title that wraps, is as tall as its words and keeps the same air.
       const heights = await rows.evaluateAll(nodes => nodes.map(node => ({ height: node.getBoundingClientRect().height, words: node.querySelector('[data-slot="list-row-content"]')!.getBoundingClientRect().height })))
       for (const row of heights) expect(row.height, `${query}: ${JSON.stringify(row)}`).toBe(row.words + 8)

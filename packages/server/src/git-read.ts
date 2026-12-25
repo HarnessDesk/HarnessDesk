@@ -522,7 +522,8 @@ const statusInView = async (view: View, args: readonly string[], options: ReadOp
         const head = (await childView.run(['rev-parse', '--verify', 'HEAD'])).stdout.trim()
         if (head !== indexed) return true
         if (ignored === 'dirty') return false
-        const status = await statusInView(childView, ['status', '--porcelain=v1', '-z', `--untracked-files=${ignored === 'untracked' || untracked === 'no' ? 'no' : 'normal'}`], options, visited)
+        // Whoever asked for every submodule whatever its settings say gets the ones inside this one as well.
+        const status = await statusInView(childView, ['status', '--porcelain=v1', '-z', `--untracked-files=${ignored === 'untracked' || untracked === 'no' ? 'no' : 'normal'}`, ...(explicit === 'none' ? ['--ignore-submodules=none'] : [])], options, visited)
         return status.stdout.length > 0
       }, { trusted: view.trusted })
       if (!changed) continue

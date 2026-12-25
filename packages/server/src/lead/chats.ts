@@ -8,14 +8,18 @@ import { decideLeadPermission, leadBudgetProjection, leadBudgetWorkHeld, leadReq
 import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostResult, type LeadProject, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
-import { scrub } from '../phone-redact.js'
+import { folderName, scrub } from '../phone-redact.js'
 import { LeadChatIncidents } from './incidents.js'
 import type { AgentError, LeadChatCandidate, LeadChatIncidentObservation, RateLimits, Turn } from '@harnessdesk/protocol'
 import { boundLeadChatRead } from './chat-read.js'
 import { leadAskOption } from './presence.js'
 import type { LeadWorkClaim, LeadWorkLedger, LeadWorkLinkState } from './work.js'
-import type { LeadChatHandlesPort } from './chat-handles.js'
+import { namesChat, type LeadChatHandlesPort } from './chat-handles.js'
 import type { LeadSlots } from './slots.js'
+import type { LeadChatChoice } from './chat-choice.js'
+import type { LeadWorkStart } from './work-version.js'
+import type { CarryOnAccount } from '../carry-on/incidents.js'
+import type { AskWho } from '../carry-on/same-account.js'
 
 export class LeadChatBusyError extends Error { constructor() { super('That chat is busy; defer the recovery retry.') } }
 
@@ -26,6 +30,8 @@ export interface LeadChatActivity { readonly id: string; readonly handle?: strin
 export interface LeadChatsPorts {
   readonly control?: Pick<LeadChatControlStore, 'holder' | 'noteSent'> & Partial<Pick<LeadChatControlStore, 'assertDispatch' | 'assertCanStart' | 'current'>>
   readonly project: LeadProject
+  /** Shared with the controllers of the person's other projects (`LeadDeskChats`); alone, a controller has its own. */
+  readonly lane?: LeadChatLane
   readonly state: () => LeadState
   readonly managementAvailable?: () => boolean
   readonly queuedSends?: () => boolean
@@ -46,15 +52,25 @@ export interface LeadChatsPorts {
     readonly problem?: (reason: string) => void
     readonly candidates: (exclude?: string) => Promise<readonly (LeadChatCandidate & { readonly agent?: string })[]>
     readonly limits: (id: string) => Promise<RateLimits | null>
+    /** The chat's turns as the desk has them, whoever held it. */
+    readonly turns: (id: string) => readonly Turn[]
+    /** Who is signed in to this chat's agent now, asked of the host as carry-on asks it. */
+    readonly signedInAs: (id: string) => Promise<CarryOnAccount | null>
     readonly firstMessage: (id: string) => Promise<string | null>
     readonly retry: (id: string, current: () => boolean, started: () => void) => Promise<void | 'not-started' | 'busy'>
     readonly busy?: (id: string) => boolean
     readonly schedule?: (run: () => void, delay: number) => () => void
   }
   readonly publish?: (event: LeadChatActivity) => void
+  /** What the desk needs to show a new piece of work is done: the project's check names, and its files as they are now. */
+  readonly proof?: { readonly checks: (commit?: string) => Promise<readonly string[]>; readonly start: () => Promise<LeadWorkStart | null> }
   /** The chats' handles for the Lead (`chat-handles.ts`): what it is shown names a chat by its handle as well as its id. */
   readonly handles?: LeadChatHandlesPort
   /** The reserved run: a start the Lead makes for automatic work is refused while only the person's slot is left. */
+  /** Why an agent may not work now with nobody there, in words for the Lead; null when it may. */
+  readonly away?: (runtime: string) => Promise<string | null>
+  /** Whether the desk may go on with a stopped chat by itself. */
+  readonly mayContinue?: (id: string, kind: 'quota' | 'credits' | 'transient' | 'failed') => Promise<boolean>
   readonly slots?: Pick<LeadSlots, 'admit' | 'checkHeadroom' | 'hold' | 'mark' | 'reasons'>
   /**
    * The goal's time: true once the open goal's deadline has passed (read after the file has loaded). A start or a send
@@ -69,6 +85,8 @@ export interface LeadChatsPorts {
    * turned on "Prefer the account that resets soonest" for the agent the desk would start on. The agent is one the
    * desk can start on now; the label is the presentation name the Lead may say, never an address.
    */
+  /** The agent and model that fit what the person named, or what to tell them. Never asked for a move. */
+  readonly choose?: (want: { readonly agent?: string; readonly model?: string }) => Promise<LeadChatChoice>
   readonly pacing?: { readonly choose: () => Promise<{ readonly agent: string; readonly label: string } | null> }
   /** The work ledger's duplicate guard: a start joins an open item or makes one, and a duplicate is refused. It also
    * hears that the Lead is stopping a chat, so the stop is said to be the Lead's and not the person's. */
@@ -81,36 +99,47 @@ export const MOVE_TEXT_CHARS = 48 * 1024
 const MAX_SCAN = 200
 const CURSOR_TTL = 15 * 60 * 1000
 
+/** What the chat controllers of several projects share: one effect at a time across the desk, and one record of which
+ * durable attempts are queued and which are spent. */
+export class LeadChatLane {
+  readonly queued = new Set<string>()
+  readonly consumed = new Set<string>()
+  generation = 0
+  tail: Promise<unknown> = Promise.resolve()
+  clear(): void { this.generation++; this.queued.clear() }
+}
+
 /** No Flow ownership or allowance is conferred here. These are ordinary sessions,
  * with ordinary permissions and spend, in one host-selected canonical folder.
  * Cursors are bounded host-local handles: reconnect/restart begins a fresh list. */
 export class LeadChats {
   readonly #cursors = new Map<string, { root: string; cursor: string; expires: number }>()
-  readonly #consumed = new Set<string>()
   readonly #watched = new Set<string>()
   readonly #states = new Map<string, LeadStage>()
-  readonly #queuedMutations = new Set<string>()
-  #effectGeneration = 0
+  readonly #lane: LeadChatLane
   /** Local liveness only: journal history cannot manufacture a queued effect. */
   get effectsQueued(): boolean {
     const state = this.ports.state()
     if (['stopped', 'accepted', 'declined'].includes(state.phase) || state.recoveryBlocked || state.stopEffectsPending !== null) {
-      this.#queuedMutations.clear(); return false
+      this.#lane.queued.clear(); return false
     }
-    for (const id of this.#queuedMutations) {
+    for (const id of this.#lane.queued) {
       const attempt = state.attempts.get(id)
-      if (!attempt || attempt.phase !== 'started' || !attempt.dispatched || attempt.effect !== 'allow' || attempt.recoveryReported) this.#queuedMutations.delete(id)
+      if (!attempt || attempt.phase !== 'started' || !attempt.dispatched || attempt.effect !== 'allow' || attempt.recoveryReported) this.#lane.queued.delete(id)
     }
-    return this.#queuedMutations.size > 0 || this.ports.queuedSends?.() === true
+    return this.#lane.queued.size > 0 || this.ports.queuedSends?.() === true
   }
-  clearEffects(): void { this.#effectGeneration++; this.#queuedMutations.clear() }
-  #tail: Promise<unknown> = Promise.resolve()
+  clearEffects(): void { this.#lane.clear() }
   #changes: Promise<unknown> = Promise.resolve()
-  incidents: LeadChatIncidents | undefined
-  #ready: Promise<void>
+  readonly incidents: LeadChatIncidents | undefined
+  readonly #ready: Promise<void>
+  /** The person's newest message looked at, by its revision. One from before this desk began is not read as if it came now. */
+  #heard: number
   constructor(private readonly ports: LeadChatsPorts) {
+    this.#lane = ports.lane ?? new LeadChatLane()
     this.incidents = this.#createIncidents(); this.#ready = this.incidents?.restore() ?? Promise.resolve()
     void this.#ready.catch(() => {})
+    this.#heard = this.#personsLast()?.message.revision ?? 0
   }
   restore(): Promise<void> { return this.#ready }
   /** Chats the Lead holds that are working right now. */
@@ -127,9 +156,9 @@ export class LeadChats {
     const ports = this.ports
     if (ports.recovery) return new LeadChatIncidents({ file: ports.recovery.file, project: ports.project.path, now: ports.now,
       ...(ports.recovery.schedule ? { schedule: ports.recovery.schedule } : {}),
-      goalStartedSeq: () => ports.state().goalStartedSeq,
+      goalStartedSeq: () => ports.state().goalStartedSeq, signedInAs: ports.recovery.signedInAs, turns: ports.recovery.turns,
       personRevision: () => Math.max(0, ...ports.state().messages.filter(message => message.role === 'user' && message.source === 'person').map(message => message.revision)),
-      problem: ports.recovery.problem, busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
+      problem: ports.recovery.problem, ...(ports.mayContinue ? { mayContinue: ports.mayContinue } : {}), busy: id => { const at = id.indexOf(':'); return ports.recovery!.busy?.(id) || ports.live(runtimeId(id.slice(0, at)), sessionId(id.slice(at + 1))).running },
       admit: id => this.#incidentAllowed(id, true), allowed: id => this.#incidentAllowed(id), retry: ports.recovery.retry,
       publish: async incident => {
         if (!await this.#incidentAllowed(incident.chatId)) return
@@ -141,12 +170,6 @@ export class LeadChats {
         await this.#publish({ id: incident.chatId, project: ports.project.path, state: 'waiting', stage: 'you-blocked', incident: { chatId: incident.chatId, turnId: incident.turnId, kind: incident.kind, attempts: incident.attempts, firstAt: incident.firstAt, lastAt: incident.lastAt, resetsAt: incident.resetsAt, lastError: incident.lastError, state: incident.state, ...(incident.movedTo ? { movedTo: incident.movedTo } : {}), candidates } })
       },
     })
-  }
-  async projectChanged(): Promise<void> {
-    this.incidents?.cancel(); this.incidents?.close(); await this.incidents?.idle()
-    this.incidents = this.#createIncidents(); this.#ready = this.incidents?.restore() ?? Promise.resolve()
-    void this.#ready.catch(() => {})
-    this.#watched.clear(); this.#states.clear(); this.#cursors.clear()
   }
   async close(): Promise<void> { this.incidents?.close(); await this.#changes; await this.incidents?.idle() }
   async #incidentAllowed(id: string, retry = false): Promise<boolean> {
@@ -237,7 +260,7 @@ export class LeadChats {
   }
   /** Only followed chats emit, and only on state transitions. No token output or
    * transcript bytes cross this notification path. Persisted watches survive restarts. */
-  changed(runtime: RuntimeId, session: SessionId, turn?: Turn): Promise<void> {
+  changed(runtime: RuntimeId, session: SessionId, turn?: Turn, ranOutOn?: AskWho): Promise<void> {
     // Capture while the host is handling this event. A fast turn may complete
     // before asynchronous file/scope checks return; its two transitions still matter.
     const id = `${runtime}:${session}`, state = this.#stateOf(id)
@@ -262,7 +285,7 @@ export class LeadChats {
           const error = raw ? { ...raw, code } : (turn.status === 'failed' ? { code: 'unknown' as const, message: 'The turn failed.' } : null)
           if (turn.status === 'interrupted') await incidents.stop(id, () => !superseded())
           else if (error || turn.status !== 'inProgress') await incidents.ended(id, String(turn.id), error,
-            error?.code === 'rateLimit' ? await this.ports.recovery!.limits(id) : null, () => !superseded())
+            error?.code === 'rateLimit' ? await this.ports.recovery!.limits(id) : null, () => !superseded(), ranOutOn)
         }
         if (state !== 'waiting' && (incidents?.waiting(id) || incidents?.get(id)?.state === 'asked')) return
         if (await this.#personHolds(id)) return
@@ -324,7 +347,7 @@ export class LeadChats {
       if (['stopped', 'accepted', 'declined'].includes(state.phase) || state.recoveryBlocked || state.stopEffectsPending !== null ||
         [...state.attempts.values()].some(attempt => attempt.kind === 'mutation' &&
           (attempt.outcome === 'uncertain' || attempt.resolutionPending || attempt.contested ||
-            !finalAdmission && attempt.id !== attemptId && attempt.phase === 'started' && attempt.dispatched && !this.#queuedMutations.has(attempt.id))))
+            !finalAdmission && attempt.id !== attemptId && attempt.phase === 'started' && attempt.dispatched && !this.#lane.queued.has(attempt.id))))
         refuse('Lead management is stopped pending recovery or user action.')
       // Checked again here, at dispatch: a request from an issue or pull request starts and sends nothing unapproved,
       // nor once that approval has run out. Stops are not in this branch, so they still go through.
@@ -343,23 +366,23 @@ export class LeadChats {
     // Only an already accepted durable call counts as queued. Admission still
     // rechecks its record inside the tail before crossing any effect boundary.
     const summary = JSON.stringify(summarizeLeadArguments(call.params))
-    const generation = this.#effectGeneration
+    const generation = this.#lane.generation
     const accepted = [...this.ports.state().attempts.values()].find(attempt => (effectId === undefined || attempt.id === effectId) &&
       attempt.method === call.method && attempt.kind === 'mutation' && attempt.phase === 'started' && attempt.dispatched && attempt.effect === 'allow' &&
-      !attempt.recoveryReported && !this.#consumed.has(attempt.id) && !this.#queuedMutations.has(attempt.id) && JSON.stringify(attempt.arguments) === summary)
+      !attempt.recoveryReported && !this.#lane.consumed.has(attempt.id) && !this.#lane.queued.has(attempt.id) && JSON.stringify(attempt.arguments) === summary)
     const queued = accepted?.id ?? null
-    if (queued) this.#queuedMutations.add(queued)
-    const dispatched = () => { if (queued) this.#queuedMutations.delete(queued) }
-    const task = this.#tail.then(async () => {
+    if (queued) this.#lane.queued.add(queued)
+    const dispatched = () => { if (queued) this.#lane.queued.delete(queued) }
+    const task = this.#lane.tail.then(async () => {
       // A model cannot bypass journaling with a raw private socket call, or replay
       // a durable attempt. Summary matching is an audit constraint; the actual
       // params are independently scoped and policy-checked at every dispatch.
       const current = queued === null ? undefined : this.ports.state().attempts.get(queued)
       if (!current || current.phase !== 'started' || !current.dispatched || current.effect !== 'allow' || current.recoveryReported ||
-        this.#consumed.has(current.id) || generation !== this.#effectGeneration) refuse('Lead chat requires one unconsumed durable allow attempt.')
+        this.#lane.consumed.has(current.id) || generation !== this.#lane.generation) refuse('Lead chat requires one unconsumed durable allow attempt.')
       const id = current!.id, selected = { ...this.ports.project }
       const admit = async (target?: string) => {
-        if (generation !== this.#effectGeneration) refuse('Lead chat effects were stopped.')
+        if (generation !== this.#lane.generation) refuse('Lead chat effects were stopped.')
         if (this.ports.project.path !== selected.path || this.ports.project.id !== selected.id) refuse('Lead project scope changed.')
         const params = call.params as { id?: string }
         if (target ?? params.id) await this.#target((target ?? params.id)!, false)
@@ -369,9 +392,9 @@ export class LeadChats {
       }
       // Consume before admission can refuse: a no-effect receipt must never
       // coexist with a replay that later crosses the effect boundary.
-      this.#consumed.add(id)
+      this.#lane.consumed.add(id)
       // Retained journal attempts bound the replay set as the journal compacts.
-      for (const previous of this.#consumed) if (!this.ports.state().attempts.has(previous)) this.#consumed.delete(previous)
+      for (const previous of this.#lane.consumed) if (!this.ports.state().attempts.has(previous)) this.#lane.consumed.delete(previous)
       let effectStarted = false
       try {
         await admit()
@@ -384,7 +407,7 @@ export class LeadChats {
       }
     })
     const result = task.finally(dispatched)
-    this.#tail = result.catch(() => {})
+    this.#lane.tail = result.catch(() => {})
     return result
   }
 
@@ -447,15 +470,34 @@ export class LeadChats {
    * and an answer to a question stored before the `starts` rule, which carries no `startsMarked` and keeps the old way.
    */
   #answerWithoutStart(): { readonly question: string; readonly label: string } | null {
+    const { ask, option } = this.#personsLast() ?? {}
+    return ask?.startsMarked && option && !option.starts ? { question: ask.question, label: option.label } : null
+  }
+  /** The person's newest message, with the Lead's question just before it and the option of it that they picked, if any. */
+  #personsLast() {
     const messages = this.ports.state().messages
     const person = (one: (typeof messages)[number]) => one.role === 'user' && !one.wake && (one.source === undefined || one.source === 'person')
-    const at = messages.findLastIndex(person)
-    if (at < 0) return null
+    const at = messages.findLastIndex(person), message = messages[at]
+    if (!message) return null
     const since = messages.slice(0, at).findLastIndex(person)
     const asked = messages.slice(since + 1, at).findLast(one => one.role === 'assistant' && leadMessageAsk(one) !== undefined)
     const ask = asked ? leadMessageAsk(asked) : undefined
-    const option = ask ? leadAskOption(ask.options, messages[at]!.text) : undefined
-    return ask?.startsMarked && option && !option.starts ? { question: ask.question, label: option.label } : null
+    return { message, ask, option: ask ? leadAskOption(ask.options, message.text) : undefined }
+  }
+  /**
+   * The person wrote to the Lead. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
+   * wrote about a chat when the message names it, or picks an answer that starts a chat to a question that names it. A
+   * message about anything else is no word on it, nor is "Stop", and the desk does not guess.
+   */
+  personWrote(): void {
+    const { message, ask, option } = this.#personsLast() ?? {}
+    if (!message || message.revision <= this.#heard) return
+    this.#heard = message.revision
+    const stuck = this.incidents?.stuck() ?? [], named = (text: string) => stuck.filter(id => namesChat(text, id, this.ports.handles?.of(id)))
+    if (option && !option.starts) return
+    const direct = named(message.text)
+    for (const id of direct.length || !ask || !option ? direct : named(ask.question))
+      void this.incidents!.said(id, message.revision).catch(() => this.ports.recovery?.problem?.('What the person said about a stuck chat could not be kept.'))
   }
   #envelope(text: string): string { return leadMessageEnvelope(leadDisplayName(this.ports.state().name), text) }
   /** The person messages a start comes from: the ones it quotes, or the latest that was not an option's answer. */
@@ -520,8 +562,12 @@ export class LeadChats {
     return this.#mutate(call, effectId, async (admit, effectStarted, attemptId) => {
       const candidates = params.agent === undefined ? [] : await this.ports.recovery?.candidates(params.moveFrom) ?? []
       const matches = candidates.filter(one => one.key === params.agent || one.name === params.agent)
-      if (params.agent !== undefined && matches.length !== 1) refuse('That agent is not in the available candidate list.')
-      const namedAgent = matches[0]?.agent ?? matches[0]?.key
+      const choice = this.ports.choose && params.moveFrom === undefined && (params.model !== undefined || params.agent !== undefined && matches.length !== 1)
+        ? await this.ports.choose({ ...(params.agent !== undefined ? { agent: matches.length === 1 ? matches[0]!.agent ?? params.agent : params.agent } : {}), ...(params.model !== undefined ? { model: params.model } : {}) }) : null
+      if (choice && 'problem' in choice) { this.ports.noteDispatchNotStarted(attemptId); return { id: '', problem: choice.problem, ...(choice.unmatched ? { unmatched: choice.unmatched } : {}) } }
+      if (!choice && params.agent !== undefined && matches.length !== 1) refuse('That agent is not in the available candidate list.')
+      if (!choice && params.model !== undefined) refuse('A model can be named only for a new chat.')
+      const namedAgent = choice?.agent ?? matches[0]?.agent ?? matches[0]?.key
       // Whatever woke the turn: the presence store frees the question once the person says anything new, so an open one
       // here means the person only repeated the request it is about (or nobody spoke). Letting a person-caused start
       // through would start exactly the work the question was asked to decide.
@@ -544,6 +590,15 @@ export class LeadChats {
           : await this.ports.slots?.admit('automatic', namedAgent).then(verdict => verdict.ok ? null : verdict.reason)
         if (refusal) { this.ports.noteDispatchNotStarted(attemptId); return { id: '', problem: refusal } }
       }
+      // A line that names a check the project does not have could never be shown: the Lead hears the names it does have.
+      if (params.lines?.some(line => line.need === 'check') && this.ports.proof) {
+        const names: readonly string[] = await this.ports.proof.checks(params.commit).catch(() => []), wrong = params.lines.find(line => line.need === 'check' && (line.check === undefined ? names.length !== 1 : !names.includes(line.check)))
+        if (wrong) {
+          this.ports.noteDispatchNotStarted(attemptId)
+          return { id: '', unmatched: 'check', problem: `Nothing was started: the line ${quoteLeadWorkText(wrong.text, 160)} ${wrong.check === undefined ? 'names no check' : `names a check called ${quoteLeadWorkText(wrong.check, 80)}`}. ` +
+            (names.length ? `${params.commit ? 'The checks at that commit' : "This project's checks"}: ${names.slice(0, 12).join(', ')}. ` : params.commit ? 'That commit has no checks. ' : 'This project has no checks. ') + 'Start again with one of them, or have the line shown by files, opinion or look.' }
+        }
+      }
       const text = params.moveFrom ? await this.#moveText(params) : this.#startText(params)
       if (typeof text !== 'string') {
         this.ports.noteDispatchNotStarted(attemptId)
@@ -551,7 +606,7 @@ export class LeadChats {
       }
       // The duplicate guard reads the ledger before anything is created, so a refusal starts nothing.
       await this.ports.ledger?.current?.()
-      const claim = this.ports.ledger ? await this.ports.ledger.claim({ title: params.text, quotes: this.#quoteIds(params), cause,
+      const claim = this.ports.ledger ? await this.ports.ledger.claim({ title: params.text, quotes: this.#quoteIds(params), cause, project: folderName(this.ports.project.path), place: this.ports.project.path, ...(params.lines ? { lines: params.lines } : {}),
         ...(params.ledgerItem !== undefined ? { ledgerItem: params.ledgerItem } : {}), ...(params.moveFrom !== undefined ? { moveFrom: params.moveFrom } : {}) }) : undefined
       if (claim && 'problem' in claim) {
         this.ports.noteDispatchNotStarted(attemptId)
@@ -562,20 +617,23 @@ export class LeadChats {
       try {
         // Claim first, then pace, then create: a refused duplicate never reads usage, and the fallback retry inside
         // #create runs under this one claim.
-        const paced = params.agent === undefined && !params.moveFrom ? await this.ports.pacing?.choose().catch(() => null) ?? null : null
+        const paced = namedAgent === undefined && !params.moveFrom ? await this.ports.pacing?.choose().catch(() => null) ?? null : null
         const agent = namedAgent ?? paced?.agent
         // The slot is taken at once before the chat is made, so two starts at the same moment cannot both pass the cap.
         const hold = this.ports.slots ? this.ports.slots.hold(cause) : { release: () => {} }
         if (hold === null) { this.ports.noteDispatchNotStarted(attemptId); return { id: '', problem: this.ports.slots!.reasons.cap } }
         let result: Awaited<ReturnType<LeadChats['start']>>
+        // A test of a commit works in a checkout of its own, so the project's files say nothing about where it began.
+        const began = params.lines && !params.commit ? await this.ports.proof?.start().catch(() => null) ?? null : null
         try {
-          result = await this.#create(params, call, text, agent, paced, cause, admit, () => { creationDispatched = true; effectStarted() }, attemptId, claim)
+          result = await this.#create(params, call, text, agent, choice?.model, paced, cause, admit, () => { creationDispatched = true; effectStarted() }, attemptId, claim)
           if (result.id && !result.problem) await this.ports.slots?.mark(result.id, cause).catch(() => {})
         } finally { hold.release() }
         // A started chat is named at once, so the Lead's receipt already carries the name it will use.
         const handle = result.id && !result.problem ? (await this.#handles([result.id])).get(result.id) : undefined
         if (handle) result = { ...result, handle }
-        if (claim && result.id) return { ...result, ledgerItem: await this.ports.ledger!.started(claim, result.id) }
+        if (choice && result.id) result = { ...result, agent: choice.agentName, ...(choice.modelName ? { model: choice.modelName } : {}) }
+        if (claim && result.id) return { ...result, ledgerItem: await this.ports.ledger!.started(claim, result.id, began) }
         return result
       } finally {
         if (claim) {
@@ -586,7 +644,7 @@ export class LeadChats {
     })
   }
   async #create(params: Omit<HostParams<'lead/chat/start'>, 'effectId'>, call: { readonly method: 'lead/chat/start'; readonly params: Omit<HostParams<'lead/chat/start'>, 'effectId'> },
-    text: string, agent: string | undefined, paced: { readonly agent: string; readonly label: string } | null, cause: LeadStartCause, admit: (id?: string) => Promise<void>, effectStarted: () => void, attemptId: string, claim?: LeadWorkClaim): Promise<HostResult<'lead/chat/start'>> {
+    text: string, agent: string | undefined, model: string | undefined, paced: { readonly agent: string; readonly label: string } | null, cause: LeadStartCause, admit: (id?: string) => Promise<void>, effectStarted: () => void, attemptId: string, claim?: LeadWorkClaim): Promise<HostResult<'lead/chat/start'>> {
     {
       const envelope = this.#envelope(text)
       await this.ports.control?.assertCanStart?.(this.ports.project.path)
@@ -594,7 +652,7 @@ export class LeadChats {
       const scope = this.#liveScope(call, attemptId, () => createdId)
       try {
         // A chat the Lead starts never inherits a permission the person picked for their own chats (Bypass and the like).
-        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(params.commit ? { commit: params.commit } : {}), ...(chosen ? { agent: chosen } : {}) }, this.ports.project.path, async (id, runtime) => {
+        const begin = (chosen: string | undefined) => this.ports.work.startInProject({ text, cautious: true, ...(params.commit ? { commit: params.commit } : {}), ...(chosen ? { agent: chosen } : {}), ...(model ? { model } : {}) }, this.ports.project.path, async (id, runtime) => {
           createdId = id
           await admit(id)
           if (params.moveFrom) {
@@ -602,8 +660,8 @@ export class LeadChats {
             if (!this.incidents?.hasPersonAnswer(params.moveFrom)) refuse('Wait for the person’s answer before moving this chat.')
             if (this.incidents?.get(params.moveFrom)?.state !== (moveClaimed ? 'moved' : 'asked')) refuse('That incident was already moved or stopped.')
           }
-          if (!id && agent && params.agent !== undefined) {
-            if (!(await this.ports.recovery!.candidates(params.moveFrom)).some(one => (one.agent ?? one.key) === agent)) refuse('That agent is no longer available.')
+          if (!id && agent && params.agent !== undefined && this.ports.recovery) {
+            if (!(await this.ports.recovery.candidates(params.moveFrom)).some(one => (one.agent ?? one.key) === agent)) refuse('That agent is no longer available.')
           }
           if (!id && cause === 'automatic') {
             // The worker has resolved the account for this attempt, including any fallback.
@@ -660,6 +718,12 @@ export class LeadChats {
         this.ports.noteDispatchNotStarted(attemptId)
         throw Object.assign(new Error('The time for this goal has run out.'), { wireCode: 'leadDeadline' })
       }
+      // Nobody is there, and the person has not let this chat's agent work alone: the message waits for them.
+      const away = cause === 'automatic' && params.retryAt !== 'reset' ? await this.ports.away?.(params.id.slice(0, Math.max(0, params.id.indexOf(':')))) : null
+      if (away) {
+        this.ports.noteDispatchNotStarted(attemptId)
+        throw Object.assign(new Error(away), { wireCode: 'leadAway' })
+      }
       // A message into a chat is work too: while the Lead's question is open, nothing it decides is sent, whatever woke the
       // turn. The presence store has already freed the question if the person said anything new since.
       const open = params.retryAt === undefined ? this.ports.askHoldingChatStart?.() ?? null : null
@@ -684,10 +748,11 @@ export class LeadChats {
       const discard = () => { void settle().catch(() => this.ports.recovery?.problem?.('The dropped chat retry could not be settled.')) }
       if (currentRetry && !currentRetry()) refuse('That recovery retry was cancelled.')
       if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
-      const admission = this.#liveScope(call, attemptId, () => params.id, currentRetry)
+      const admission = this.#liveScope(call, attemptId, () => params.id, currentRetry, cause === 'automatic')
       const scope: DispatchAdmission<string> = Object.assign(async (cwd: string) => {
         try { await admission(cwd) } catch (error) { await settle(); throw error }
       }, {
+        lastLook: async () => { await this.incidents?.lastLook(params.id) },
         assertDispatch: () => { try { admission.assertDispatch?.() } catch (error) { discard(); throw error } },
         dispatchStarted: () => {
           dispatched = true
@@ -725,14 +790,14 @@ export class LeadChats {
     })
   }
 
-  #liveScope(call: LeadPermissionCall, attemptId: string, target: () => string | undefined, currentRetry?: () => boolean): DispatchAdmission<string> {
+  #liveScope(call: LeadPermissionCall, attemptId: string, target: () => string | undefined, currentRetry?: () => boolean, automatic = false): DispatchAdmission<string> {
     const selected = { ...this.ports.project }
     const requestGoal = this.ports.state().budget?.logicalGoalId ?? null
-    const generation = this.#effectGeneration
+    const generation = this.#lane.generation
     const assertCurrentRequest = () => {
       if (call.method !== 'lead/chat/stop' && (this.ports.state().budget?.logicalGoalId ?? null) !== requestGoal)
         refuse('The Lead request changed. Cancel this queued reply and send a new message.')
-      if (generation !== this.#effectGeneration) refuse('Lead chat effects were stopped.')
+      if (generation !== this.#lane.generation) refuse('Lead chat effects were stopped.')
     }
     // An accepted queue item outlives its journal attempt. Keep its pinned
     // scope and current policy checks, without requiring an unfinished attempt.
@@ -750,6 +815,9 @@ export class LeadChats {
       // dispatch is not recovery; every unresolved effect and live policy fence is.
       await this.#gate(call, attemptId, true)
       await this.#notHeld(id!)
+      // Queued while the person was there, delivered after they left: asked again, or the agent would work alone unasked.
+      const away = automatic ? await this.ports.away?.(id!.slice(0, Math.max(0, id!.indexOf(':')))) ?? null : null
+      if (away) refuse(away)
       const source = (call.params as { moveFrom?: string }).moveFrom
       if (source) { await this.#target(source, false); await this.#notHeld(source); if (!this.incidents?.hasPersonAnswer(source)) refuse('Wait for the person’s answer before moving this chat.') }
       assertCurrentRequest()

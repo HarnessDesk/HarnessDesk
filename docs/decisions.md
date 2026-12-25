@@ -6686,13 +6686,13 @@ A sitting saw every question the Lead asked "expire" within a minute: the phone 
 
 ## Carry on past a usage limit — 2026-11-11
 
-A conversation that reached its usage limit used to stop where it was. The usage notice offered the next account to new sessions only, and an open conversation stayed on its account because its thread lives in that account's history. Now a running conversation carries on: on another account of the same agent, in a new conversation with another agent, or by waiting for its reset, after asking or by a rule the person set. The desk's rule is the `carryOn` preference (Settings › Permissions › When a usage limit is reached); an agent's own **When an account runs out** overrides it, and **Always do this** on the card writes whichever of the two the card names. The order candidates are tried in is the pacing order ("Account pacing is an order and a note, not a scheduler", above), so this adds no ranking of its own and no new request to any vendor.
+A conversation that reached its usage limit used to stop where it was. The usage notice offered the next account to new sessions only, and an open conversation stayed on its account because its thread lives in that account's history. Now a running conversation carries on: on another account of the same agent, in a new conversation with another agent, or by waiting for its reset, after asking or by a rule the person set. The desk's rule is the `carryOn` preference (Settings › Permissions › When a usage limit is reached); an agent's own **When an account runs out** overrides it, and **Always do this** on the card writes whichever of the two the card names. The order candidates are tried in is the pacing order ("Account pacing is an order and a note, not a scheduler", above), so this adds no ranking of its own and no new request to any vendor. (Changed 2026-12-25: no rule moves a conversation to another account of the same agent, see [A second account is picked by hand](#a-second-account-is-picked-by-hand--2026-12-25).)
 
 - **The switch is an item in the transcript, not a notice.** Notice kinds can be muted, and a muted switch would leave a conversation that changed account or agent with nothing to say so; a notice also has no field for the two sides or the link between two conversations. Only the inbox's kept copy (*Usage limits in a conversation*) can be muted. Rejected: a `NoticeItem` kind (mutable, and shapeless).
 - **Choose before waiting.** The candidates are ranked before any timer is set, so a conversation never waits for a reset while an account with room sits idle. Rejected: "retry at reset" alone (it waits even when the next account is free).
-- **"Soon" is five hours.** A reset retry comes before another agent only when the reset is within one five-hour window: a handoff to another agent loses its working context (it gets a packet, not its memory), and beyond a window a stopped conversation costs more than that loss. A weekly limit resetting in days always prefers a switch. It is a number to revisit with use.
+- **"Soon" is five hours.** A reset retry comes before another agent only when the reset is within one five-hour window: a handoff to another agent loses its working context (it gets a packet, not its memory), and beyond a window a stopped conversation costs more than that loss. A weekly limit resetting in days always prefers a switch. It is a number to revisit with use. (Gone 2026-12-25: the rule now names another agent, and does what it says.)
 - **No automatic switch to an API-key slot.** A gateway slot bills a key by the token, which no rule the person set for their plans agreed to. The card may still list it, marked API key, for the person to pick.
-- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
+- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. (Changed 2026-12-25: at the reset it goes on only with a yes, see [After a reset the desk goes on only with a yes](#after-a-reset-the-desk-goes-on-only-with-a-yes--2026-12-25).) Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
 - **A seat's switch is a replacement seat.** A seat record is bound to its session and label, and the flow engine stalls a run whose seat changes label under it, so a Team seat that runs out is replaced by a new seat of the same run on the same card, after the same independence check a reviewer's provider takes. Rejected: mutating the seat in place (the evidence would describe a seat that never existed).
 - **Other agents are on by default.** The owner's rule asks every limit to carry on, and the same agent is not always there; the row's own line and `docs/data-boundaries.md` say the recent text goes to that agent's provider, and the switch turns it off.
 
@@ -11700,6 +11700,160 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## The Lead runs on a signed-in agent — 2026-12-24
+
+The Lead needed a model key, so a person who had signed in to an agent still met a key
+form on its first page. It now runs on an agent signed in on the computer, and a key is one way
+among others.
+
+- **The loop, the gate and the journal stay the desk's.** An agent only answers the
+  requests the provider used to answer. When it calls a tool the call waits, and the
+  desk checks, records and runs it as before. Rejected: giving the agent the desk's
+  tools directly as a tool server. That is a second path for permissions and recovery,
+  and the desk could no longer say what the Lead did.
+- **Only an agent that can be held to managing may run it.** No shell, files, web or
+  tool server, read back from the agent's own answer before a word is sent, and one
+  step outside ends the session. An agent that can't be held is listed greyed out with
+  the reason, and can still work for the Lead.
+- **An agent's own program answers, each held in its own adapter.** Codex and Claude are the
+  two that can be held so far. Rejected: reading an agent's sign-in and calling its
+  service from the desk, which would hand the desk a sign-in that isn't its own.
+- **An agent runs the Lead on its sign-in, never on a key.** Its program gets only the
+  machine's own variables and where its sign-in is, so choosing an agent can't quietly be
+  billed to a key. Rejected: letting the agent decide as it does in a terminal, and taking
+  out the names we know, because that list is never complete.
+- **One agent, not one account.** When it runs out, another vendor's agent takes over.
+  Rejected: switching to a second account of the same agent. An agent of the same brand
+  that was added by itself has a switch of its own: a brand is a name anybody can write.
+- **Nobody there, nobody works, until the person says so for that agent.** The question is
+  asked once, when it first matters, and is off until answered. A rule that always allows
+  something does not count as an answer. Rejected: one switch for everything, which
+  would allow an agent the person never thought about.
+- **One Lead for every project.** Rejected: one for each project. The person would have
+  to remember which one to ask, and nothing would see across them.
+
+## Finished work says what is shown, line by line — 2026-12-24
+
+"Done" was the worker's own word. The Lead now writes down what the person asked for as
+short lines before the work starts, and the desk finds out which of them hold.
+
+- **Only the desk writes a mark.** The Lead writes the lines and may ask for a try. It
+  can't choose the command, tick a line or take one away. The rule holds in the wire,
+  not in its instructions.
+- **A tick means the desk's own record or the person's word.** Another agent's opinion is
+  a speech bubble under its name and is counted apart. Rejected: counting two agents
+  that agree as proof.
+- **A mark belongs to one version of the files.** An agent's chat usually leaves its work
+  uncommitted, so the version is the commit plus the changes on top of it. Any later change
+  makes the mark old.
+- **Nothing shown is said, with a way to find out.** *Not shown* and *Not checked* carry
+  their buttons. Rejected: leaving such lines out, which reads as done.
+- **Pictures are not in it yet.** A line about how something looks is the person's to
+  judge.
+
+## The Lead's page is a conversation and one list — 2026-12-24
+
+- **The first page asks what to do**, with the agent that will answer beside Send. The key
+  form, the context gauge, cache figures and the money block are gone from the screens.
+- **The rail is one list of work** in four groups, and is there only while there is work.
+  Goal, Plan, Workers and Limits were four cards about one thing.
+- **Unasked work is said in plain words**: Off, Just note it, Do it.
+- **The morning summary is on by default.** The desk makes it from its own records, so it
+  costs nothing. It says nothing on a day with nothing to say.
+
+## After a reset the desk goes on only with a yes — 2026-12-25
+
+A conversation that ran out went on by itself when its allowance came back: at three in the
+morning, on a card nobody had answered, in a project the person had put down. When an
+agent works without them is the person's to decide, and the desk already had a switch for
+it, for the Lead alone.
+
+- **Three things are a yes.** "Wait until reset" on the card, for that one reset; the
+  person being there; and **Work when I'm away** for that agent. Without one the desk
+  sends nothing and asks, with Continue first. Rejected: asking every time. A person who
+  is there, or who said to wait, has already answered.
+- **A rule is not a yes for when nobody is there.** "Wait until it resets" says what to do
+  about a limit, for every conversation from then on; it was not an answer about this
+  night. It still means wait: what it no longer means is starting unasked. The same holds
+  for the Lead, where no saved permission stands in for the switch.
+- **One switch, with the Lead off as well.** It is on the agent's own page beside what
+  happens when an account runs out, and on the Lead's. Rejected: a second switch for
+  ordinary chats, which would be two answers to one question.
+- **Being there is using a window.** A window says so at most once a minute, while it is
+  used, and nothing of it is kept. An open window nobody touches is not somebody there,
+  nor is one where a card opened and took the focus.
+- **Only the account that ran out goes on by itself.** With somebody else signed in when
+  the reset comes, the desk asks: whoever is there, whatever the switch says, and also
+  under the rule. One function decides (`carry-on/same-account.ts`), and every path that
+  sends asks it last: the reset, Continue, the Lead's own chats, and a message of the
+  Lead's that waited behind a running turn. It says yes for the same account, and for an
+  agent that has none to tell, then and now. Not known, then or now, is a no: an agent
+  that could not say, a sign-in that changed while it was being read, and an agent that
+  shows the last account it knew because it can't read who is signed in. An agent that
+  never names its account goes on while it says the same. The desk keeps digests to tell
+  accounts apart, never a name.
+- **Who ran out is read as the turn ends,** before the meter or anything else is waited
+  for. Whoever signs in a moment later is somebody else.
+- **Continue is for the account signed in when it is pressed,** and the record keeps that
+  one. So is "Wait until reset". An agent at rest may name its account only once a
+  conversation is open; for Continue it is that one.
+- **To the Lead, the person's word on a chat names that chat.** The account is read as
+  the message comes in, not when the Lead gets to it. It counts when the message names
+  the chat by its handle, or picks an answer that starts it to a question of the Lead's
+  that names it; "Stop" is no word on the account. After any other message the chat
+  still belongs to the account that ran out: the Lead may send it on with that one, and
+  with another it is refused and has to ask, by name. Rejected: letting the Lead say
+  which message was about which chat. That is the mistake this is here for.
+- **It holds until the chat has worked again.** The chat itself is asked, at the last look,
+  whether a turn has gone well since: the Lead does not hear of one while the person holds
+  the chat, after the request is over, or while it is off. Nothing else ends it. The end of
+  a request, a Stop, a message the desk refused, one it could not confirm, and another
+  failure on top all say nothing about the account. Sending a queue on that stopped over
+  the account is no word on it either: the person tells the Lead, or writes in the chat
+  themselves.
+- **What is left is the moment between the look and the send.** A sign-in that changes in
+  those few milliseconds goes unseen. Rejected: holding the account still for the send. An
+  agent's sign-in is its own, and the desk can't lock it.
+- **A name is all the desk reads.** "Leave web-opus-2 alone" names the chat too, and counts.
+  The desk does not guess at what a message means; the Lead reads that.
+- **An answer is to one question.** A conversation that went on and ran out again asks anew,
+  and an answer still on its way to the question before is refused. A box ticked before
+  the reset is not a rule after it.
+- **A wait an older version left behind is asked about.** It does not say who chose it, nor
+  which account ran out. Only an agent with no account to tell goes on.
+- **A throttle's pause is not a reset.** A minute or five after "too many requests", the
+  same turn is tried again; no allowance came back and no new work starts.
+
+## A second account is picked by hand — 2026-12-25
+
+A limit's rule could be "Switch to another account", and the card offered that account
+first, with a box that made it the rule. The desk then spent one of a person's accounts
+after another by itself. Which account does the work is the person's to say, each time.
+
+- **The list, not the first answer.** The card offers another agent first, or the reset
+  when there is none. The agent's other accounts are behind the link, last. Rejected:
+  leaving them off the card. The person may well want that one, and it is the only
+  choice that keeps the thread.
+- **No "always" for it, anywhere.** Not on the card, not for the desk, not for one agent.
+  While the box is ticked, its row says why it can't be picked. The host holds the same
+  line: a pick of another account never writes a rule, whatever a window asks for.
+- **An agent stands for one account.** The first signed in, in the person's order: when it
+  is out, the agent is. Two moves in a row would otherwise come back to the first agent's
+  second account, and of two accounts elsewhere the one that resets sooner would be taken.
+  A signed-out account does give way to the next: it isn't one the person uses.
+- **It holds for every agent alike.** The desk compares the two accounts' agent and
+  nothing else, so no agent is named and none is an exception.
+- **"Continue with another agent" is a rule of its own.** It used to be the second half
+  of switching accounts, and came after waiting when the reset was within five hours. It
+  now does what it says. While nobody is there it hands work only to an agent that may
+  work then.
+- **A saved rule falls back to asking.** The desk reads an old "switch" as Ask me, for the
+  desk and for each agent, and says so once in the bell. Rejected: reading it as
+  "Continue with another agent". Work would go to a company the person never chose for it.
+- **New chats stay where the person put them.** An account that ran out used to move
+  the default to the next one. The banner over a stopped chat offers another agent, not
+  another account.
 
 ## An assistant opens HarnessDesk on the project it works in — 2026-12-25
 

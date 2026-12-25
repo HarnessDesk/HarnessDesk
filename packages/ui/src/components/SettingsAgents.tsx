@@ -4,6 +4,8 @@ import { useNewSessionDefaults } from '../lib/use-new-session-defaults'
 import { CheckIcon } from './Icons'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls, PageOptions, MenuItem, MenuNote, Toolbar, SettingsBack } from '../design'
+import { AgentAwayRow } from './AgentAwayRow'
+import { CARRY_ON_ROWS } from './SettingsCarryOn'
 import { AgentHistory } from './History'
 import { RuntimeResources } from './RuntimeResources'
 import { RuntimeFace } from './RuntimeFace'
@@ -58,11 +60,11 @@ import { newestRead } from '../lib/newest-read'
 import { onWindowReturn } from '../lib/window-return'
 import { withCount } from '../lib/with-count'
 import { Prose } from './Prose'
-import { trackedUsage, useFirstNote } from '@harnessdesk/protocol'
+import { carryOnFor, trackedUsage, useFirstNote } from '@harnessdesk/protocol'
 import { bindingLane, describeLane, describeLaneReset, isBlocked, planLabel as usagePlanLabel, remainingOf } from '../lib/usage'
 import { usageAccount } from '../lib/usage-alerts'
 import { Card as UsageCard } from './usage/shared'
-import { firstInPool, inPoolOrder, isPaced, movedInPool, WHEN_OUT, WHEN_OUT_LABEL, type WhenOut } from '../lib/account-pool'
+import { firstInPool, inPoolOrder, isPaced, movedInPool } from '../lib/account-pool'
 import { describeUpdate, describeVersion } from '../lib/versions'
 import { copyReason, describeCopy, describeFallback, installSummary, standingChip, pinHolds } from '../lib/installs'
 import { useSnapshot, useStore } from '../state/context'
@@ -1121,14 +1123,17 @@ const AgentAccounts = ({
             <NativeSelect
               aria-label="When an account runs out"
               disabled={poolsReading}
-              value={pool?.whenOut ?? FOLLOW_DESK}
-              onChange={(event) => store.setAccountPool(agent, { whenOut: event.target.value === FOLLOW_DESK ? undefined : event.target.value as WhenOut })}
+              value={pool?.whenOut ? carryOnFor(snapshot.carryOnPolicy, pool).choice : FOLLOW_DESK}
+              onChange={(event) => store.setAccountPool(agent, { whenOut: CARRY_ON_ROWS.find((row) => row.value === event.target.value)?.value })}
             >
               <option value={FOLLOW_DESK}>Follow the desk setting</option>
-              {WHEN_OUT.map((rule) => <option key={rule} value={rule}>{WHEN_OUT_LABEL[rule]}</option>)}
+              {CARRY_ON_ROWS.map((row) => (
+                <option key={row.value} value={row.value} disabled={row.value === 'handoff' && !snapshot.carryOnPolicy.otherAgents}>{row.title}</option>
+              ))}
             </NativeSelect>
           }
         />
+        <AgentAwayRow name={info.presentation.name} runtimes={siblings.map((entry) => String(entry.id))} />
       </Rows>
       {pools === 'unread'
         ? <Note ink="muted">The saved order and rule could not be read, so they cannot be changed here. Open this page again to try once more.</Note>

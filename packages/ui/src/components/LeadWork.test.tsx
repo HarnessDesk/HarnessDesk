@@ -25,29 +25,25 @@ const groups = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('[dat
 const items = (box: HTMLElement, group: string) => [...box.querySelectorAll(`[data-work-group="${group}"] [data-work-item]`)].map(row => row.getAttribute('data-work-item'))
 
 it('groups the host board in the order the phone uses, Needs you first, and keeps a stage nobody set here', () => {
-  expect(leadWorkGroups(leadWorkFixture).map(entry => entry.label)).toEqual([LEAD_WORK_GROUP_LABELS['needs-you'], 'Working', 'In review', 'Done'])
+  expect(leadWorkGroups(leadWorkFixture).map(entry => entry.label)).toEqual([LEAD_WORK_GROUP_LABELS['needs-you'], 'Working', 'To check', 'Done'])
   expect(leadWorkGroups({ version: 1, more: 0, items: leadWorkFixture.items.filter(item => item.group !== 'needs-you') })[0]!.group).toBe('working')
 })
 
-it('draws the Work card in the rail from the host board: four groups, the wait on the line that earns it', async () => {
+it('draws the rail from the host board: a card per group, the wait on the line that earns it', async () => {
   const { box } = await mount('work-ledger')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)) })
-  const card = box.querySelector<HTMLElement>('section[aria-label="Work"]')!
-  expect(card).not.toBeNull()
+  const count = (label: string) => box.querySelector(`section[aria-label="${label}"] [data-slot="tool-section-value"]`)?.textContent
   expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'reminders', 'done'])
   expect(items(box, 'needs-you')).toEqual(['work-4'])
   expect(items(box, 'working')).toEqual(['work-3', 'work-5'])
   // The item that waits on an approval, and the Team the desk says needs you that no item holds.
-  expect(card.textContent).toContain('Needs you · 2')
+  expect(count('Needs you')).toBe('2')
   expect(box.querySelector('[data-work-item="work-4"]')!.textContent).toContain('An approval waits for you')
   expect(box.querySelector('[data-work-item="work-3"]')!.textContent).not.toContain('A chat is working')
-  // The badge is the open items, whichever group they sit in (a stopped item is open in Done until the person closes it),
-  // and the waiting rows beside them, each counted once.
-  const badge = card.querySelector('[data-slot="tool-section-value"]')!.textContent
-  const open = leadWorkFixture.items.filter(item => item.closedAt === undefined).length
-  const rows = box.querySelectorAll('[data-work-waiting]').length
-  expect([open, rows]).toEqual([5, 1])
-  expect(badge).toBe(String(open + rows))
+  expect([count('Working'), count('To check'), count('Reminders'), count('Done')]).toEqual(['2', '1', '3', '2'])
+  // Where work stands is a mark with a name; finished work nobody looked at says so, and earns no green tick.
+  expect(box.querySelector('[data-work-item="work-4"] [role="img"]')!.getAttribute('aria-label')).toBe('Needs you')
+  expect(box.querySelector('[data-work-group="in-review"] [data-work-item]')!.textContent).toContain('Not checked')
 })
 
 it('counts a Team once when the board links it by its room and the inbox names it by its goal (#2110)', async () => {
@@ -61,7 +57,7 @@ it('counts a Team once when the board links it by its room and the inbox names i
   expect([...box.querySelectorAll('[data-work-waiting]')].map(row => row.getAttribute('data-work-waiting'))).toEqual([])
   const inbox: LeadInbox = { version: 1, needsYou: 1, items: [{ id: 'team:game-team', kind: 'team', title: 'Build a small browser game', at: 1, needsYou: true, target: 'game-team' }] }
   expect(leadWorkOpenCount(board, leadWorkWaiting(board, inbox))).toBe(6)
-  expect(box.querySelector('section[aria-label="Work"] [data-slot="tool-section-value"]')!.textContent).toBe('5')
+  expect(box.querySelector('section[aria-label="Needs you"] [data-slot="tool-section-value"]')!.textContent).toBe('1')
 })
 
 it('lists under Needs you a Team the header counts that no item of the work holds, and opens it (#2110)', async () => {
@@ -71,7 +67,7 @@ it('lists under Needs you a Team the header counts that no item of the work hold
   const waiting = [...box.querySelectorAll('[data-work-group="needs-you"] [data-work-waiting]')].map(row => row.getAttribute('data-work-waiting'))
   expect(waiting).toEqual(['game-team'])
   // The group counts what the header counts: the item that waits, and the Team nobody filed as work.
-  expect(box.querySelector('section[aria-label="Work"]')!.textContent).toContain('Needs you · 2')
+  expect(box.querySelector('section[aria-label="Needs you"] [data-slot="tool-section-value"]')!.textContent).toBe('2')
   const opened: string[] = []
   store.openGoal = ((id: string) => { opened.push(id) }) as typeof store.openGoal
   await act(async () => { box.querySelector<HTMLButtonElement>('[data-work-waiting="game-team"] button[aria-label="Open Build a small browser game"]')!.click() })
@@ -130,7 +126,7 @@ it('a reminder whose message was never written says Missed, and one still being 
 
 it('a live board from the host replaces the card, and no tracked work draws no card', async () => {
   const { box, store } = await mount('empty')
-  expect(box.querySelector('section[aria-label="Work"]')).toBeNull()
+  expect(box.querySelector('[data-slot="lead-work"]')).toBeNull()
   await act(async () => { store.lead.changed({ method: 'lead/work/changed', params: leadWorkFixture }) })
   expect(groups(box)).toEqual(['needs-you', 'working', 'in-review', 'reminders', 'done'])
 })
@@ -180,7 +176,7 @@ it('#2144: a fired reminder has Clear, which takes it off the card through the h
 it('a reminder alone draws the card, so a reminder is never set where the person cannot see it', async () => {
   const { box, store } = await mount('empty')
   await act(async () => { store.lead.changed({ method: 'lead/work/changed', params: { version: 1, items: [], more: 0, reminders: [leadWorkFixture.reminders![0]!] } }) })
-  expect(box.querySelector('section[aria-label="Work"]')).not.toBeNull()
+  expect(box.querySelector('[data-slot="lead-work"]')).not.toBeNull()
   expect(reminders(box)).toEqual(['remind-2'])
 })
 

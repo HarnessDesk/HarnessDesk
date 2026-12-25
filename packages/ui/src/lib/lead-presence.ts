@@ -1,6 +1,7 @@
 import { isWaitingOnYou, leadNeedsYou, leadPersonNeeds, leadWaitUnsent } from '@harnessdesk/protocol'
 import type { LeadPresence as LeadChecks, LeadRunReading } from '@harnessdesk/protocol'
 import type { LeadState } from '../state/lead'
+import { leadBackAt, leadChosenAgent } from './lead-agents'
 import type { LeadMood } from './lead-faces'
 
 /** One word for where the Lead stands, shared by the sidebar, the bar, the popover and the phone. */
@@ -18,6 +19,8 @@ export interface LeadPresence {
   readonly quiet: boolean
 }
 
+/** Its agent ran out: the bar says so whatever else waits. */
+const RESTING = /^(Used up$|Back at )/
 const needWord = (count: number) => `${count} need${count === 1 ? 's' : ''} you`
 const ENDED = new Set(['stopped', 'accepted', 'declined'])
 
@@ -37,6 +40,12 @@ const reading = (state: LeadState, openAsk: boolean): Omit<LeadPresence, 'quiet'
   const started = thread.state !== 'draft' || thread.messages.some(message => message.role === 'user')
   const reviewed = !!thread.contract || !!thread.pr || thread.cards.some(card => card.type === 'plan')
   const goalActive = reviewed && started && !ENDED.has(thread.state)
+  // Its agent has no room left: that is not a wait on the person, and the bar says when it is back. Anything the person
+  // has to decide is counted as ever.
+  if (state.waitReason === 'lead-request-agent-limit' && !state.personActions.length && !thread.cards.length) {
+    const chosen = state.agent && leadChosenAgent(state.agent), at = state.failure?.retryAt ?? (chosen?.problem === 'limit' ? chosen.retryAt : undefined)
+    return { mood: 'sleeping', word: at === undefined ? 'Used up' : `Back at ${leadBackAt(at, Date.now())}`, needs: 0, goalActive }
+  }
   const lead = { personActions: state.personActions, wayOut: state.wayOut, waitReason: state.waitReason, thread }
   const needs = leadPersonNeeds(lead)
   const waiting = state.stage === undefined ? needs > 0 || thread.state === 'waiting-for-user' || state.waitReason === 'lead-result-awaiting-person' : isWaitingOnYou(state.stage)
@@ -61,10 +70,10 @@ const reading = (state: LeadState, openAsk: boolean): Omit<LeadPresence, 'quiet'
  */
 export const withDeskNeeds = (presence: LeadPresence, needs: number | null | undefined): LeadPresence => {
   if (needs === null || needs === undefined || needs <= 0 || needs < presence.needs) return presence
-  if (presence.mood === 'sleeping' && presence.word !== 'Paused') return presence
+  if (presence.mood === 'sleeping' && presence.word !== 'Paused' && !RESTING.test(presence.word)) return presence
   if (needs === presence.needs && presence.word === 'Done · ready to accept') return presence
   // A paused Lead stays paused, and a request the desk did not send still says so: the desk's count goes beside the word.
-  if (presence.word === 'Paused' || presence.word === 'Not sent') return { ...presence, word: `${presence.word} · ${needWord(needs)}`, needs, quiet: false }
+  if (presence.word === 'Paused' || presence.word === 'Not sent' || RESTING.test(presence.word)) return { ...presence, word: `${presence.word} · ${needWord(needs)}`, needs, quiet: false }
   return { ...presence, mood: presence.needs > 0 || presence.mood === 'done' ? 'alert' : presence.mood, word: needWord(needs), needs, quiet: false }
 }
 

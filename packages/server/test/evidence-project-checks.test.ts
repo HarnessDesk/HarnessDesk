@@ -7,7 +7,8 @@ import { parseClientMessage, ValidationError, type ProjectChecks } from '@harnes
 
 import { canonical } from '../src/evidence/revision.js'
 import { CommandsSeen, incarnationOf, SEEN_FILE } from '../src/evidence/seen.js'
-import { evidenceDesk } from './fixtures/evidence-desk.js'
+import { EvidencePlane } from '../src/evidence/plane.js'
+import { evidenceDesk, makeRepo } from './fixtures/evidence-desk.js'
 import { tempDir } from './scratch.js'
 
 /*
@@ -59,6 +60,22 @@ test("through the host: a project's checks, verbatim, and whether this machine h
   const changed = (await host.call('evidence/checks', { project: repo.dir })) as ProjectChecks
   assert.deepEqual(changed.checks.map((one) => [one.name, one.seen]), [['verify', 'changed'], ['lint', 'no']])
   assert.equal(changed.uncommitted, false)
+})
+
+test('a chat that tests an older commit has that commit’s checks, and reading them drops no approval of the project’s own', async () => {
+  const repo = await makeRepo(), dir = tempDir('hd-chat-checks-'), file = join(repo.dir, '.harnessdesk', 'checks.yml')
+  await mkdir(join(repo.dir, '.harnessdesk'))
+  const commit = async (text: string): Promise<string> => { await writeFile(file, text); await repo.git('add', '.harnessdesk'); await repo.git('commit', '-q', '-m', 'checks'); return repo.git('rev-parse', 'HEAD') }
+  const old = await commit('smoke: { run: pnpm smoke }\n')
+  await commit('verify: { run: pnpm verify }\n')
+  const plane = new EvidencePlane({ dir, seenFile: join(dir, SEEN_FILE) }, { board: () => null, cwdOf: () => null, push: () => {}, log: () => {} } as unknown as ConstructorParameters<typeof EvidencePlane>[1])
+  const project = await canonical(repo.dir), scope = { project, incarnation: await incarnationOf(project), digest: await repo.git('rev-parse', 'HEAD:.harnessdesk/checks.yml') }
+  await new CommandsSeen(join(dir, SEEN_FILE)).approve(scope, { name: 'verify', run: 'pnpm verify' })
+  const names = async (at?: string) => (await plane.chatChecks(repo.dir, at)).checks.map(one => [one.name, one.approved])
+  assert.deepEqual(await names(), [['verify', true]])
+  assert.deepEqual(await names(old), [['smoke', false]])
+  assert.deepEqual(await names('no-such-commit'), [])
+  assert.deepEqual(await names(), [['verify', true]], 'what the person approved is still approved')
 })
 
 test('through the host: a folder the person did not open is refused before anything is read', async (t) => {

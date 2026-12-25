@@ -404,6 +404,8 @@ export interface DecisionAlternative {
    * it first appears.
    */
   readonly group?: string
+  /** An answer for this time only: refused, with this reason, while the box that would make it the rule is ticked. */
+  readonly once?: string
 }
 
 /** Alternatives by kind, in first-seen order; one kind, or none named, is one unheaded list. */
@@ -464,7 +466,9 @@ export const DecisionNotice = ({
   /** Said under the answers, such as the reason the last one was refused. */
   children?: ReactNode
 }) => {
-  const [remember, setRemember] = useState(false)
+  const [ticked, setRemember] = useState(false)
+  // Without its box on screen there is nothing to remember, whatever was ticked before.
+  const remember = always !== undefined && ticked
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
   const hintId = useId()
   const lead: NoticeMessage = { id: 'decision', tone, title: message, ...(mark ? { mark } : {}) }
@@ -530,6 +534,7 @@ export const DecisionNotice = ({
                   mark={item.mark}
                   name={item.name}
                   tag={item.chip ? <Chip tone="neutral" size="sm">{item.chip}</Chip> : undefined}
+                  disabled={remember && item.once}
                   onSelect={() => alternatives.onPick(item.id, remember)}
                 />
               ))

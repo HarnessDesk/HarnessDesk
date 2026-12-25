@@ -36,8 +36,8 @@ const buttons = (box: ParentNode, label: string) => [...box.querySelectorAll('bu
 
 it('#2106: each card says what it changes and when it takes effect, and an asked-again card says so', async () => {
   const { box } = await mount(<LeadSettingsProposals proposals={leadSettingsProposals} />)
-  expect(leadSettingsProposalTitle(leadSettingsProposals[0]!)).toBe('Desk-change reports: Act → Observe')
-  expect(box.textContent).toContain('Desk-change reports: Act → Observe')
+  expect(leadSettingsProposalTitle(leadSettingsProposals[0]!)).toBe('Say when its work changes: Do it → Just note it')
+  expect(box.textContent).toContain('Say when its work changes: Do it → Just note it')
   expect(box.textContent).toContain('Lead every report with the conclusion.')
   expect(box.textContent).toContain('How to talk to me')
   // Each card names the Lead as the person chose to call it, as the phone's card does (#2146).

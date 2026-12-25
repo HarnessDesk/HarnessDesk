@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LEAD_DIGEST_GROUPS, LEAD_DIGEST_GROUP_LABELS, leadDigestGroup, leadDigestMore, type LeadAskState, type LeadDigest, type LeadDigestItem } from '@harnessdesk/protocol'
 import { Button, MenuItem, ListRow, ListRows, Spinner, ToolGroup, ToolProse, ToolSection, TopBarToolButton } from '../design'
+import { watchPerson } from '../lib/person-here'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import type { LeadState } from '../state/lead'
@@ -15,7 +16,6 @@ export const LEAD_PRESENCE_REFRESH_MS = 60_000
 /** How long after the person last touched the window a read still says they looked. An open window nobody uses is not
  * someone looking, or the desk would never see them away. */
 export const LEAD_PRESENCE_IDLE_MS = 2 * 60_000
-const LEAD_PRESENCE_INPUT = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus'] as const
 
 /** When the person last touched this window, on any page: the window is theirs, whichever page it shows. */
 let leadTouchedAt = Date.now()
@@ -43,10 +43,9 @@ export const useLeadPresence = (enabled: boolean): void => {
     const shown = () => { if (document.visibilityState !== 'hidden') leadPresenceTouch(); read() }
     const timer = setInterval(read, LEAD_PRESENCE_REFRESH_MS)
     document.addEventListener('visibilitychange', shown)
-    for (const name of LEAD_PRESENCE_INPUT) window.addEventListener(name, input, { passive: true, capture: true })
+    const unwatch = watchPerson(input)
     return () => {
-      clearInterval(timer); document.removeEventListener('visibilitychange', shown)
-      for (const name of LEAD_PRESENCE_INPUT) window.removeEventListener(name, input, { capture: true })
+      unwatch(); clearInterval(timer); document.removeEventListener('visibilitychange', shown)
     }
   }, [store, enabled])
 }
@@ -54,7 +53,7 @@ export const useLeadPresence = (enabled: boolean): void => {
 export const leadDigestNote = (digest: LeadDigest): string =>
   digest.more > 0 ? leadDigestMore(digest.more) : ''
 export const leadDigestTitle = (digest: LeadDigest): string =>
-  digest.kind === 'brief' ? 'Morning brief' : digest.kind === 'recap' ? 'What happened' : `While you were away · ${clock(digest.from)}–${clock(digest.to)} ${zone(digest.to)}`.trim()
+  digest.kind === 'brief' ? 'Morning summary' : digest.kind === 'recap' ? 'What happened' : `While you were away · ${clock(digest.from)}–${clock(digest.to)} ${zone(digest.to)}`.trim()
 
 /**
  * The digest's items in the order the person acts on them: Needs you, Reminders, Stopped or stuck and Done, then what was

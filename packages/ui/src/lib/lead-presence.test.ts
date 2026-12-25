@@ -32,6 +32,17 @@ describe('the Lead between turns', () => {
       thread: { ...leadProjection().thread, state: 'stopped' } }) })
     expect(leadPresence(state.state)).toMatchObject({ mood: 'alert', word: '1 needs you', needs: 1, goalActive: false })
   })
+  it('says when its agent is back while it rests, asks nothing of the person, and still counts what waits for them', () => {
+    const state = createLeadState({ request: async () => leadProjection() } as never, () => true), at = new Date(); at.setHours(23, 40, 0, 0)
+    const out = (failure?: object) => state.changed({ method: 'lead/changed', params: leadProjection({ waitReason: 'lead-request-agent-limit', wayOut: 'resume', revision: state.state.revision + 1,
+      ...(failure ? { failure } : {}), thread: { ...leadProjection().thread, state: 'waiting-for-user' } } as never) })
+    out({ kind: 'limit', retryAt: at.getTime() })
+    const resting = leadPresence(state.state)
+    expect(resting).toMatchObject({ mood: 'sleeping', needs: 0 })
+    expect(resting.word).toMatch(/^Back at 11:40\sPM$/)
+    // A chat that waits for the person is theirs to answer whether or not the Lead can speak.
+    expect(withDeskNeeds(resting, 2)).toMatchObject({ needs: 2, word: `${resting.word} · 2 need you` })
+  })
   it('says how often it looked and whether it let everything pass', () => {
     expect(leadWakeLine(null)).toBeNull()
     expect(leadWakeLine({ checked: 0, quiet: 0, lastCheckedAt: null, readings: [] })).toBeNull()

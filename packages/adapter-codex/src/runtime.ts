@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { copyToolArguments } from '@harnessdesk/protocol'
+import { copyToolArguments, ManagerError, type ManagerSession, type ManagerSessionOptions } from '@harnessdesk/protocol'
 import type { RuntimeLoadout, RuntimeLoadoutPart } from '@harnessdesk/protocol'
 import { realpathSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -113,6 +113,7 @@ import { ApprovalRouter } from './approvals.js'
 import { holderOf, isBusyRefusal, sessionStoreOf } from './writer-lock.js'
 import { codexEnvironmentConfig } from './lane-environment.js'
 import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
+import { CodexManager, MANAGER_CONTROL } from './manager.js'
 import { codexProvider, launchOverridesProvider } from './provider.js'
 
 /**
@@ -427,6 +428,9 @@ export class CodexRuntime implements AgentRuntime {
   #sessionStore: string
   readonly #gitEnvironment: CodexRuntimeOptions['gitEnvironment']
   readonly #onGitSession: CodexRuntimeOptions['onGitSession']
+  /** What a manager session's own app-server is started with: this account, as the shared one is. */
+  readonly #managerServer: CodexAppServerOptions
+  readonly #managers = new Set<CodexManager>()
   /** What Codex is started with, for reading which provider its sessions reach. */
   readonly #launch: { readonly env: Readonly<Record<string, string | undefined>>; readonly overrides: readonly string[] }
   /** Resolved on construction and refreshed on start, unknown until then; see `RuntimeInfo.provider`. */
@@ -467,6 +471,7 @@ export class CodexRuntime implements AgentRuntime {
       ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
     }
+    this.#managerServer = serverOptions
     this.#server = new CodexAppServer(serverOptions)
     this.#catalog = new CodexCatalog(this.#server)
     this.#sandbox = new SandboxCheck(this.#server)
@@ -532,6 +537,8 @@ export class CodexRuntime implements AgentRuntime {
         : this.#sharesHistory
           ? { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection(), listHistory: false, searchHistory: false }
           : { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection() },
+      // `environments` and per-thread tool servers are what hold it, so it is claimed where the latter is.
+      ...(this.#everStarted && this.#nativeServerSelection() ? { manager: MANAGER_CONTROL } : {}),
       ...(this.#everStarted ? { ceilings: CODEX_CEILINGS, grantControls: CODEX_GRANT_CONTROLS, briefModes: BRIEF_MODES } : {}),
       // Observations, not defaults, the same rule `capabilities` above
       // follows: nothing is claimed before the app-server has answered.
@@ -678,7 +685,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#approvals.abandonAll('The Codex runtime is shutting down.')
     this.#sessions.clear()
     this.tasks.dispose()
-    await this.#server.stop()
+    await Promise.all([this.#server.stop(), ...[...this.#managers].map(manager => manager.close())])
     this.#forgetResumeOwners()
   }
 
@@ -1398,6 +1405,17 @@ export class CodexRuntime implements AgentRuntime {
   readonly #archived = new Set<string>()
 
   // ------------------------------------------------------------ live sessions
+
+  /** On an app-server of its own, so it neither keeps the shared one awake nor waits for it. */
+  async openManager(options: ManagerSessionOptions): Promise<ManagerSession> {
+    if (this.#disposed) throw new ManagerError('failed', 'The agent has stopped.')
+    if (!this.info.manager) throw new ManagerError('not-held', 'This version of the agent cannot be held to managing only.')
+    const manager = await CodexManager.open(this.#managerServer, options)
+    this.#managers.add(manager)
+    manager.onEnd(() => this.#managers.delete(manager))
+    if (this.#disposed) { await manager.close(); throw new ManagerError('failed', 'The agent has stopped.') }
+    return manager
+  }
 
   createSession(options: SessionOptions): Promise<AgentSession> {
     return this.#opened(() => this.#createSession(options))

@@ -142,6 +142,8 @@ export interface HostContext {
     tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: import('@harnessdesk/protocol').IosFrame }>
   }
 
+  /** The person is at a window or phone of this desk now. */
+  readonly personHere: () => void
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   /** The commit a conversation started on, for the review that diffs from it. */
@@ -257,7 +259,11 @@ export interface HostContext {
   }
   readonly leadChats: Pick<import('../lead/chats.js').LeadChats, 'list' | 'read' | 'start' | 'send' | 'stop'>
   /** The Lead's work ledger; refuses with `lead-unavailable` while no Lead runs here. */
-  readonly leadWork: Pick<import('../lead/work.js').LeadWorkLedger, 'board' | 'read' | 'note' | 'close' | 'setReminder' | 'cancelReminder' | 'clearReminder'>
+  readonly leadWork: Pick<import('../lead/work.js').LeadWorkLedger, 'board' | 'read' | 'note' | 'close' | 'setReminder' | 'cancelReminder' | 'clearReminder'> & {
+    readonly check: (params: HostParams<'lead/work/check'>) => Promise<HostResult<'lead/work/check'>>
+    readonly approve: (params: HostParams<'lead/work/approve'>) => Promise<HostResult<'lead/work/approve'>>
+    readonly judge: (params: HostParams<'lead/work/judge'>) => Promise<HostResult<'lead/work/judge'>>
+  }
   /**
    * The person is stopping chat `runtime:session` (from the window or a phone), so the work ledger says the stop was
    * theirs. Called right before the interrupt is sent; it returns at once and never throws, so a stop is never held up
@@ -286,6 +292,9 @@ export interface HostContext {
   readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
   readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'review' | 'checkReview' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
+  /** What runs the Lead. The desk's own window alone may change it. */
+  readonly leadAgent: { view(): Promise<import('@harnessdesk/protocol').LeadAgentView>; choose(choice: import('@harnessdesk/protocol').LeadAgentChoose): Promise<import('@harnessdesk/protocol').LeadAgentView>
+    setAway(agent: string, on: boolean): Promise<import('@harnessdesk/protocol').LeadAgentView> }
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>
   leadUsageSummary(): Promise<HostResult<'lead/usage/summary'>>

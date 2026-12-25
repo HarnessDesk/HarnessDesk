@@ -18,7 +18,8 @@ export const RunCheck = ({
   onCancel,
 }: {
   readonly unseen: CheckUnseen
-  readonly card: number
+  /** The Team card the check is for; left out for work that is on no Team's board. */
+  readonly card?: number
   readonly busy: boolean
   /** The card's Team wrapped while this was open — a Run that ends wraps its Team, under whoever is being asked (#1317). */
   readonly record: boolean
@@ -50,7 +51,7 @@ export const RunCheck = ({
     >
       <div className="flex flex-col gap-2">
         {record && <Note>{RECORD_REASON}</Note>}
-        <p>{`For #${card}, in ${shortPath(unseen.cwd, snapshot.home)}, it runs exactly this:`}</p>
+        <p>{`${card === undefined ? 'In' : `For #${card}, in`} ${shortPath(unseen.cwd, snapshot.home)}, it runs exactly this:`}</p>
         <CodeText as="pre" className="whitespace-pre-wrap break-all">
           {check.run}
         </CodeText>

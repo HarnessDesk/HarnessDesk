@@ -84,6 +84,8 @@ export const createLeadClientAuthority = async (options: LeadClientAuthorityOpti
         if (request.method === 'lead/desk/summary' || request.method === 'lead/usage/summary' || request.method === 'library/usage') return null
         // The work ledger is this Lead's own record, kept by the host for this project; a note only annotates it.
         if (request.method === 'lead/work/list' || request.method === 'lead/work/read' || request.method === 'lead/work/note') return null
+        // The desk finds out what shows finished work; only the person presses for one more reading of it than it gives by itself.
+        if (request.method === 'lead/work/check') return (request.params as { readonly asked?: unknown }).asked === undefined ? null : 'leadScope'
         // The Lead's memory is the person's and this Lead's, kept by the host; a proposal only reaches the person's inbox.
         if (request.method === 'lead/memory/propose' || request.method === 'lead/memory/search') return null
         // How full its own conversation is: a figure, with no summary text.
@@ -114,7 +116,7 @@ export const createLeadClientAuthority = async (options: LeadClientAuthorityOpti
           case 'flow/start-goal':
             if (!await inProject(request.params.root) || request.params.continues != null || request.params.goal !== undefined) return 'leadScope'
             if (await authorizeStart?.(request.params) === true) return null
-            return await options.admission?.capped(request.params) ? 'leadRunCap' : 'leadStartNotApproved'
+            return await options.admission?.away(request.params) ? 'leadAway' : await options.admission?.capped(request.params) ? 'leadRunCap' : 'leadStartNotApproved'
           case 'flow/execution': case 'flow/execution/stop':
             return await runInScope(request.params.run) ? null : 'leadScope'
           case 'goal/read': case 'insight/goal': case 'finding/list':

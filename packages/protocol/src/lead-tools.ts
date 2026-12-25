@@ -5,13 +5,17 @@ const pathSchema = { type: 'string', maxLength: 4096 }
 const schema = (properties: Record<string, unknown>, required: readonly string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const flowProperties = { root: pathSchema, source: textSchema, vars: { type: 'object', additionalProperties: textSchema },
   seats: { type: 'object' }, attended: { type: 'boolean' } }
+/** What the person asked for, line by line, with what would show each (`lead-proof.ts`, which holds them to its limits). */
+const linesSchema = { type: 'array', minItems: 1, maxItems: 12, items: schema({ text: { type: 'string', maxLength: 160 }, need: { type: 'string', enum: ['check', 'files', 'opinion', 'look'] },
+  check: { type: 'string', maxLength: 80 }, paths: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 200 } } }, ['text', 'need']) }
 /** Lead tool aliases, their desk methods and the input shapes advertised to the model. */
 export const LEAD_TOOLS = {
   usage_summary: { method: 'lead/usage/summary', input_schema: schema({}) },
   desk_summary: { method: 'lead/desk/summary', input_schema: schema({ limit: { type: 'integer', minimum: 1, maximum: 20 } }) },
-  chat_list: { method: 'lead/chat/list', input_schema: schema({ cursor: { type: 'string', maxLength: 300 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }) },
+  chat_list: { method: 'lead/chat/list', input_schema: schema({ cursor: { type: 'string', maxLength: 300 }, limit: { type: 'integer', minimum: 1, maximum: 50 }, project: { type: 'string', minLength: 1, maxLength: 120 } }) },
   chat_read: { method: 'lead/chat/read', input_schema: schema({ id: { type: 'string', maxLength: 300 } }, ['id']) },
-  chat_start: { method: 'lead/chat/start', input_schema: schema({ text: textSchema, commit: { type: 'string', minLength: 1, maxLength: 512 }, agent: { type: 'string', maxLength: 300 }, moveFrom: { type: 'string', maxLength: 300 }, quote: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', maxLength: 256 } }, ledgerItem: { type: 'string', maxLength: 64 } }, ['text']) },
+  chat_start: { method: 'lead/chat/start', input_schema: schema({ text: textSchema, commit: { type: 'string', minLength: 1, maxLength: 512 }, agent: { type: 'string', maxLength: 300 }, model: { type: 'string', minLength: 1, maxLength: 120 }, project: { type: 'string', minLength: 1, maxLength: 120 }, moveFrom: { type: 'string', maxLength: 300 }, quote: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', maxLength: 256 } }, ledgerItem: { type: 'string', maxLength: 64 },
+    lines: linesSchema }, ['text']) },
   chat_send: { method: 'lead/chat/send', input_schema: schema({ id: { type: 'string', maxLength: 300 }, text: textSchema, retryAt: { type: 'string', enum: ['reset'] } }, ['id', 'text']) },
   chat_stop: { method: 'lead/chat/stop', input_schema: schema({ id: { type: 'string', maxLength: 300 } }, ['id']) },
   flow_catalog: { method: 'flow/catalog', input_schema: schema({ root: pathSchema }, ['root']) },
@@ -34,7 +38,8 @@ export const LEAD_TOOLS = {
   library_usage: { method: 'library/usage', input_schema: schema({}) },
   work_list: { method: 'lead/work/list', input_schema: schema({ state: { type: 'string', enum: ['open', 'all'] } }) },
   work_read: { method: 'lead/work/read', input_schema: schema({ id: { type: 'string', maxLength: 64 } }, ['id']) },
-  work_note: { method: 'lead/work/note', input_schema: schema({ id: { type: 'string', maxLength: 64 }, note: { type: 'string', maxLength: 300 },
+  work_check: { method: 'lead/work/check', input_schema: schema({ id: { type: 'string', maxLength: 64 }, line: { type: 'string', maxLength: 16 } }, ['id']) },
+  work_note: { method: 'lead/work/note', input_schema: schema({ id: { type: 'string', maxLength: 64 }, note: { type: 'string', maxLength: 300 }, lines: linesSchema,
     after: { type: ['string', 'null'], maxLength: 64 }, remindAt: { type: ['integer', 'null'], minimum: 0 } }, ['id']) },
   memory_propose: { method: 'lead/memory/propose', input_schema: schema({ text: { type: 'string', maxLength: 4096 }, kind: { type: 'string', enum: ['preference', 'fact', 'lesson', 'rule'] },
     source: schema({ kind: { type: 'string', enum: ['message', 'result'] }, id: { type: 'string', maxLength: 256 } }, ['kind', 'id']) }, ['text', 'kind']) },

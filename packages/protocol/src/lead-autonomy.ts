@@ -17,12 +17,14 @@ export type LeadAutonomyMode = typeof LEAD_AUTONOMY_MODES[number]
 export type LeadAutonomyModes = Readonly<Record<LeadAutonomyKind, LeadAutonomyMode>>
 export const LEAD_AUTONOMY_DEFAULTS: LeadAutonomyModes = Object.freeze({ 'desk-change': 'act', stuck: 'act', repeat: 'act', mention: 'act', brief: 'act' })
 export const LEAD_AUTONOMY_LABELS: Readonly<Record<LeadAutonomyKind, { readonly title: string; readonly hint: string }>> = Object.freeze({
-  'desk-change': { title: 'Desk-change reports', hint: 'Speak up when work the Lead follows changes.' },
-  stuck: { title: 'Stuck nudges', hint: 'Say so when a run has gone quiet.' },
-  repeat: { title: 'Repeat runs', hint: 'Open a goal at its scheduled time.' },
-  mention: { title: 'Mention triggers', hint: 'Answer a comment that addresses the Lead.' },
-  brief: { title: 'Morning brief', hint: 'Send the daily summary.' },
+  'desk-change': { title: 'Say when its work changes', hint: 'Speak up when work the Lead follows changes.' },
+  stuck: { title: 'Say when work goes quiet', hint: 'Say so when a run has gone quiet.' },
+  repeat: { title: 'Start repeat work', hint: 'Open a goal at its scheduled time.' },
+  mention: { title: 'Answer comments that name it', hint: 'Answer a comment that addresses the Lead.' },
+  brief: { title: 'Morning summary', hint: 'Send the daily summary.' },
 })
+/** The three modes in the person's words. `observe` writes down what would have been done, and does nothing. */
+export const LEAD_AUTONOMY_MODE_LABELS: Readonly<Record<LeadAutonomyMode, string>> = Object.freeze({ off: 'Off', observe: 'Just note it', act: 'Do it' })
 
 /** The three sections the person writes. */
 export const LEAD_RULE_SECTIONS = ['talk', 'delegate', 'done'] as const

@@ -4,6 +4,8 @@ export type DispatchAdmission<T> = ((value: T) => Promise<void>) & {
   /** The message must wait for a separate turn and keep its composed input. */
   readonly fixedQueueEntry?: true
   readonly assertDispatch?: () => void
+  /** Waited for once the host has done its own work for a send, with only the synchronous fence after it. */
+  readonly lastLook?: () => Promise<void>
   /** Host receipts distinguish queue admission from the actual send. */
   readonly dispatchStarted?: () => void
   /** The ID returned by this exact accepted send, with its live handle. */

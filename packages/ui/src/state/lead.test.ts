@@ -83,6 +83,21 @@ describe('Lead state facade', () => {
 })
 
 
+it('reads and sets which agents may work alone with the Lead off, and nothing else of it', async () => {
+  const { createLeadState } = await load()
+  const agents = (away: string) => ({ agents: [{ id: 'alpha', name: 'Alpha', away }] })
+  const request = vi.fn(async (method: string) => method === 'lead/agent/away' ? agents('on') : agents('off'))
+  const facade = createLeadState({ request }, () => false)
+  await facade.readAgent()
+  expect(facade.state.agent).toEqual(agents('off'))
+  await facade.setAgentAway('alpha', true)
+  expect(facade.state.agent).toEqual(agents('on'))
+  facade.changed({ method: 'lead/agent/changed', params: {} })
+  await vi.waitFor(() => expect(facade.state.agent).toEqual(agents('off')))
+  await expect(facade.chooseAgent({ use: { kind: 'key' } })).rejects.toMatchObject({ code: 'lead-unavailable' })
+  expect(request.mock.calls.map(call => call[0])).not.toContain('lead/agent/choose')
+})
+
 it('returns one stable snapshot object per revision', async () => {
   const { createLeadState } = await load()
   const facade = createLeadState({ request: vi.fn() }, () => true)

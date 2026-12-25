@@ -5,6 +5,7 @@
  * the digest, the expiry of an ask and the receipt of an answer are computed here, once, so every surface draws the
  * same thing. Titles and facts are untrusted prose; the summary paragraph is the observer model's words.
  */
+import { LEAD_NOT_CHECKED } from './lead-work.js'
 import { arrayOf, isBoolean, isNumber, isObject, isString, literalUnion, optional, ValidationError, type Validator } from './validate.js'
 
 /**
@@ -285,14 +286,19 @@ export const parseLeadPresenceView: Validator<LeadPresenceView> = (value, path =
 }
 /**
  * What a push counts: what needs the person, reminders, work done and work stopped. Notes kept and settings applied are
- * told on the card, not pushed. Empty: the digest holds nothing a push would say, so the host sends none.
+ * told on the card, not pushed. Work is finished, not done: it says how much of it nobody checked, and how much of each is shown is on its row. Empty: the digest holds nothing a push would say, so the host sends none.
  */
 export const leadDigestPushParts = (digest: LeadDigest): readonly string[] => {
   const count = (group: LeadDigestGroup) => digest.items.filter(entry => leadDigestGroup(entry) === group).length + 0
+  const facts = digest.items.flatMap(entry => leadDigestGroup(entry) === 'done' ? [entry.fact ?? ''] : []), unchecked = facts.filter(fact => fact === LEAD_NOT_CHECKED).length
+  // "1 of 3 shown": less than all of what was asked for.
+  const partly = facts.filter(fact => { const counted = /^(\d+) of (\d+) shown$/.exec(fact); return !!counted && counted[1] !== counted[2] })
+  const less = unchecked + partly.length === 0 ? '' : facts.length === 1 ? ` (${unchecked ? 'not checked' : partly[0]})` : unchecked === facts.length ? ' (not checked)'
+    : ` (${[unchecked && `${unchecked} not checked`, partly.length && `${partly.length} not all shown`].filter(Boolean).join(', ')})`
   return [count('waiting') && `${count('waiting')} need${count('waiting') === 1 ? 's' : ''} you`, count('reminder') && `${count('reminder')} reminder${count('reminder') === 1 ? '' : 's'}`,
-    count('done') && `${count('done')} done`, count('stopped') && `${count('stopped')} stopped`].filter((part): part is string => !!part)
+    count('done') && `${count('done')} finished${less}`, count('stopped') && `${count('stopped')} stopped`].filter((part): part is string => !!part)
 }
 export const leadDigestPushText = (digest: LeadDigest, name: string): { readonly title: string; readonly body: string } => {
   const parts = leadDigestPushParts(digest)
-  return { title: digest.kind === 'brief' ? `${name}: morning brief` : `${name}: while you were away`, body: parts.length ? parts.join(', ') : 'Nothing new.' }
+  return { title: digest.kind === 'brief' ? `${name}: morning summary` : `${name}: while you were away`, body: parts.length ? parts.join(', ') : 'Nothing new.' }
 }

@@ -337,3 +337,47 @@ test('remembering one project is one step on the host: a removal in one window a
   assert.equal(heard.length, 2)
   stop()
 })
+
+test('a saved rule that switched accounts by itself loads as asking, and says so once', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json')
+  const earlier = { id: 'earlier', title: 'Earlier', at: 1, read: true }
+  await writeFile(file, JSON.stringify({ version: 1, workspaces: [], preferences: {
+    theme: 'dark', carryOn: { onLimit: 'switch', otherAgents: false }, inbox: [earlier],
+    accountPools: { alpha: { order: ['alpha-2', 'alpha'], whenOut: 'next' }, beta: { whenOut: 'stop' }, gamma: 'unreadable' },
+  } }))
+  const said = (store: StateStore) => (store.state.preferences['inbox'] as { id: string; read: boolean; title: string }[]).filter(row => row.id !== 'earlier')
+
+  const store = new StateStore(file)
+  await store.load()
+  const { preferences } = store.state
+  assert.deepEqual(preferences['carryOn'], { onLimit: 'ask', otherAgents: false })
+  assert.deepEqual(preferences['accountPools'], { alpha: { order: ['alpha-2', 'alpha'], whenOut: 'ask' }, beta: { whenOut: 'stop' }, gamma: 'unreadable' })
+  assert.equal(preferences['theme'], 'dark')
+  assert.deepEqual((preferences['inbox'] as unknown[])[1], earlier)
+  assert.deepEqual(said(store).map(row => [row.read, row.title]), [[false, 'The desk now asks you at a usage limit']], 'one row, for the desk’s rule and an agent’s together')
+
+  // Clearing it saves the changed rule with it: nothing is left to say after a restart.
+  await store.setPreferences({ inbox: [earlier] })
+  const later = new StateStore(file)
+  await later.load()
+  assert.deepEqual(said(later), [])
+  assert.deepEqual(later.state.preferences['carryOn'], { onLimit: 'ask', otherAgents: false })
+
+  // A backup from before brings the rule back: read the same way, and said again.
+  await later.setPreferences({ carryOn: { onLimit: 'switch', otherAgents: true } })
+  assert.deepEqual(later.state.preferences['carryOn'], { onLimit: 'ask', otherAgents: true })
+  assert.equal(said(later).length, 1)
+})
+
+test('settings that never held such a rule load untouched', async (t) => {
+  const dir = await dirFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'state.json')
+  const preferences = { carryOn: { onLimit: 'handoff', otherAgents: true }, accountPools: { alpha: { order: ['alpha'] } } }
+  await writeFile(file, JSON.stringify({ version: 1, installId: 'desk', workspaces: [], preferences }))
+  const store = new StateStore(file)
+  await store.load()
+  assert.deepEqual(store.state.preferences, preferences)
+})

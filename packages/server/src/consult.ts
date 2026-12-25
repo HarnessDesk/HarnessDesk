@@ -231,6 +231,51 @@ export class ConsultPlane implements AgentsEngine {
     for (const controller of this.#byRun.get(run) ?? []) controller.abort(refused('askCancelled', 'The run ended before the agent asked answered.'))
   }
 
+  /**
+   * One question the desk itself asks, for the person: whether finished work does what they asked. The same hidden,
+   * read-only conversation a Flow seat's question gets, with no seat, no run and no Goal to count it against. Who may be
+   * asked, and whether anybody may be now, is the caller's to decide before this is reached.
+   */
+  async forDesk(input: { /** Asked right before the agent is opened, and last, right before the question is sent. */ readonly mayAsk?: () => Promise<boolean>; readonly agent: string; readonly cwd: string; readonly project: string | null; readonly question: string; readonly context: string | null; readonly timeoutMs: number; readonly about: { readonly runtime: string; readonly sessionId: string } }, stopped: AbortSignal): Promise<AskAnswer> {
+    const startedAt = this.port.now(), bytesIn = bytes(input.question) + bytes(input.context ?? '')
+    if (bytes(input.question) > ASK_INPUT_BYTES || input.context !== null && bytes(input.context) > ASK_INPUT_BYTES) throw refused('askTooLarge', 'The question is larger than 16 KiB.')
+    const target = this.port.runtime(input.agent)
+    if (!target) throw refused('askUnavailable', `${input.agent} is not on this desk.`)
+    if (!target.ceilings?.read) throw refused('askNoReadCeiling', `${target.presentation.name} cannot be held read-only here, so it is not asked.`)
+    const controller = new AbortController()
+    const withdraw = (): void => { controller.abort(refused('askCancelled', 'The question was withdrawn before it was answered.')) }
+    if (stopped.aborted) withdraw()
+    stopped.addEventListener('abort', withdraw, { once: true })
+    const timer = this.port.setTimer(() => controller.abort(refused('askTimeout', `${target.presentation.name} did not answer in time.`)), input.timeoutMs)
+    let outcome = 'failed', bytesOut = 0
+    let opening: Promise<OpenedConsult> | null = null, consult: OpenedConsult | null = null
+    const still = async () => { if (input.mayAsk && !await this.#within(controller.signal, input.mayAsk())) throw refused('askCancelled', 'Nobody is at the desk, and no other agent may work alone.') }
+    try {
+      if (controller.signal.aborted) throw controller.signal.reason
+      await still()
+      opening = this.port.open({ runtime: input.agent }, { cwd: input.cwd, project: input.project }, controller.signal)
+      consult = await this.#within(controller.signal, opening)
+      if (!await this.#within(controller.signal, this.port.holdRead(consult))) throw refused('askNoReadCeiling', `${target.presentation.name} cannot be held read-only here, so it is not asked.`)
+      await still()
+      const turn = await this.port.ask(consult, [CONSULT_PROMPT, input.question, ...(input.context ? [input.context] : [])].join('\n\n'), controller.signal)
+      const said = turn.status === 'failed' ? null : lastMessage(turn)
+      if (said === null) throw refused('askFailed', `${target.presentation.name} could not answer.`)
+      const answer = answerText(said)
+      bytesOut = bytes(answer.text); outcome = answer.truncated ? 'truncated' : 'answered'
+      return { text: answer.text, agentName: target.presentation.name, truncated: answer.truncated }
+    } catch (error) {
+      const code = (error as { wireCode?: unknown } | null)?.wireCode
+      if (typeof code === 'string') outcome = code
+      throw error
+    } finally {
+      this.port.clearTimer(timer)
+      stopped.removeEventListener('abort', withdraw)
+      if (consult) await this.#discard(consult)
+      else if (opening) void opening.then(late => this.#discard(late), () => undefined)
+      this.port.audit({ ...input.about, agent: input.agent, outcome, bytesIn, bytesOut, durationMs: this.port.now() - startedAt })
+    }
+  }
+
   async #ask(input: AskInput, scope: AgentsScope): Promise<AskAnswer> {
     const startedAt = this.port.now()
     // 1. Who is calling.

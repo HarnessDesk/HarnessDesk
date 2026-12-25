@@ -125,11 +125,13 @@ class Observation {
   private waiting = new Map<string, WaitingItem>()
   private chatValues = new Map<string, string>()
   private chatProject: string | undefined
+  private everyProject = false
   constructor(private topics: ReadonlySet<string>, private readonly emit: (event: EventBody) => void,
     private readonly checkoutWaitSurface: CheckoutWaitSurface | undefined) {}
   subscribe(subscription: HostParams<'client/subscribe'> | undefined) {
     this.topics = new Set(subscription?.topics ?? [])
     this.chatProject = subscription?.scope?.team === undefined && subscription?.scope?.run === undefined ? subscription?.scope?.project : undefined
+    this.everyProject = this.chatProject !== undefined && subscription?.scope?.chats === 'desk'
   }
   reset() {
     this.teams.clear(); this.seats.clear(); this.approvals.clear(); this.reviews.clear()
@@ -204,7 +206,7 @@ class Observation {
         if (!this.topics.has('chats') || this.chatProject === undefined) break
         let chat: ReturnType<typeof parseLeadChatChangedParams>
         try { chat = parseLeadChatChangedParams(notification.params) } catch { break }
-        if (chat.project !== this.chatProject) break
+        if (!this.everyProject && chat.project !== this.chatProject) break
         const { id, handle, project, state, stage, incident } = chat
         if (this.changed(this.chatValues, id, [project, state, stage, incident])) this.emit({ type: 'chat.changed', id, ...(handle ? { handle } : {}), project, state, stage, ...(incident ? { incident } : {}), ...(baseline ? { baseline: true as const } : {}) })
         break

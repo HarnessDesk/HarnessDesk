@@ -80,6 +80,17 @@ it('lists the other places behind its link, each with one chip, and answers with
   expect(onPick).toHaveBeenCalledWith('beta', false)
 })
 
+it('without its box, nothing is remembered from when it had one', async () => {
+  const onChoose = vi.fn()
+  const draw = (always?: { label: string }) => act(async () => root.render(
+    <DecisionNotice message="Alpha reached its usage limit." choices={CHOICES} {...(always ? { always } : {})} onChoose={onChoose} />))
+  await draw({ label: 'Always do this' })
+  await act(async () => container.querySelector<HTMLElement>('[data-slot="checkbox"]')!.click())
+  await draw()
+  await act(async () => buttons().find(button => !button.disabled)!.click())
+  expect(onChoose).toHaveBeenCalledWith(expect.any(String), false)
+})
+
 it('holds every control while an answer is on its way', async () => {
   await act(async () => root.render(
     <DecisionNotice message="Alpha reached its usage limit." choices={CHOICES} always={{ label: 'Always do this' }} busy onChoose={() => {}} />,

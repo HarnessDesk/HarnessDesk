@@ -3,7 +3,7 @@ import { useSnapshot } from '../state/context'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { focusWhenDrawn } from '../lib/focus-when-drawn'
 import { LEAD_LIMITS, LEAD_RULE_METHODS, LEAD_TOOLS, leadNoSpendLimit, type ClientMethodName, type LeadWindowProjection, type LeadPermissionPolicy, type LeadSettingsProjection, type LeadSettingsUpdate, type LeadCard } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, Input, NativeSelect, Row, Rows, Section, LeadNameChoice, Switch, Text } from '../design'
+import { Banner, Button, Chip, ConfirmDialog, FormStack, InlineParts, Input, NativeSelect, Row, RowButton, Rows, Section, SettingsBack, LeadNameChoice, Switch, Text, Toolbar } from '../design'
 
 import { useStore } from '../state/context'
 import { useDestinationActive } from '../panels/destination-page'
@@ -12,11 +12,9 @@ import { formatLeadConsentTime } from './lead-consent-time'
 import { PERMISSION_LABELS } from './lead-permission-labels'
 import { LeadTriggerSettings } from './LeadTriggerSettings'
 import { LeadPlanSettingsSection } from './LeadPlanSettings'
-import { LeadContextSection } from './LeadCheckpoint'
-import { LeadBriefSettingsSection } from './LeadBriefSettings'
 import { LeadMemorySection } from './LeadMemory'
-import { LeadAutonomySection } from './LeadAutonomySettings'
-import { LeadMentionBudget } from './LeadMentionBudget'
+import { LeadAutonomySection, LeadDeadlineRow, LeadSettingsChanges } from './LeadAutonomySettings'
+import { LeadBrainSettings } from './LeadBrainSettings'
 import { LeadRulesSection } from './LeadRulesSettings'
 import { PluginStepSettings } from './PluginStepSettings'
 
@@ -34,8 +32,14 @@ export const leadPolicyWidens = (previous: LeadPermissionPolicy, next: LeadPermi
 const spendLimitOf = (settings: LeadSettingsProjection): number | null => settings.spendLimitUsdMicros !== undefined ? settings.spendLimitUsdMicros
   : leadNoSpendLimit(settings.caps.usdMicros) ? null : settings.caps.usdMicros
 
-export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError, error, cards = [], onOpen, children }: {
-  readonly children?: ReactNode
+/** The pages behind the first one: what is read now and then stands one row away, so the first page is what matters daily. */
+export type LeadSettingsPage = 'memory' | 'repeat' | 'words' | 'limits'
+
+export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError, error, cards = [], onOpen, page = null, onPage = () => {}, pages = {} }: {
+  /** Which page shows; none is the first one. */
+  readonly page?: LeadSettingsPage | null
+  readonly onPage?: (page: LeadSettingsPage | null) => void
+  readonly pages?: Partial<Record<LeadSettingsPage, ReactNode>>
   readonly error?: string | null
   readonly settings: LeadSettingsProjection
   readonly expiry: number | null
@@ -50,6 +54,7 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
   const key = useRef<HTMLInputElement>(null), busy = useRef(false)
   const [pending, setPending] = useState(false), [remove, setRemove] = useState(false)
   const [editingKey, setEditingKey] = useState(false)
+  const label = settings.name === 'lex' ? 'Lex' : 'Dex'
   const [policy, setPolicy] = useState(settings.policy)
   const limit = spendLimitOf(settings)
   const [limitOn, setLimitOn] = useState(limit !== null), [dollars, setDollars] = useState(limit === null ? '' : String(limit / 1000000))
@@ -92,29 +97,20 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
   // A key another build's keystore item encrypted is stored and useless here; the row says so instead of Configured.
   const keyUnreadable = settings.key.configured && settings.key.unreadable === true
   const waiting = (type: LeadCard['type']) => { const card = cards.find(card => card.type === type); return card ? <Row title="Waiting for your approval in the conversation" control={<Button variant="outline" onClick={() => onOpen(card.id)}>Open</Button>} /> : null }
-  return <>
-      {error && <Banner role="alert" tone="warning">{error}</Banner>}
-      <Section title="Who runs your desk"><LeadNameChoice value={settings.name} pending={pending} onChange={name => void submit({ name })} /><Text as="p" role="muted">Only the name and the look differ.</Text></Section>
-      <Section title="Provider key">
-      <Rows>
-        <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : settings.key.configured ? 'Configured' : 'Not set'}</Chip>}
-          // A consequence the chip cannot carry: nothing is sent until the key is entered again.
-          desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
-          {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
-            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
-          {settings.key.configured && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
-        </InlineParts>} />
-        <Row title="Model" desc={settings.modelName ?? settings.model} />
-      </Rows>
-      {settings.key.protection !== 'encrypted' && <Banner>Encrypted key storage is unavailable.</Banner>}
-      </Section>
-      {children}
-      <Section title="Allowances">
+  const allowed = settings.policy.rules.filter(rule => rule.effect === 'allow')
+  const notice = error && <Banner role="alert" tone="warning">{error}</Banner>
+  const titles: Readonly<Record<LeadSettingsPage, string>> = { memory: `What ${label} remembers`, repeat: 'Repeat work', words: `How ${label} works with you`, limits: 'Limits and permissions' }
+  if (page) return <>
+      <Toolbar><SettingsBack onClick={() => onPage(null)}>Lead</SettingsBack></Toolbar>
+      {notice}
+      {page !== 'limits' ? pages[page] : <>
+      <Section title="Limits">
       <Rows>
         <Row title="Spending limit" desc={limitOn ? 'Stops when reported spend reaches the limit. Applies to the goal in hand once saved.' : 'Off. No dollar limit; work still stops at the round allowance or when you stop it.'}
           control={<Switch aria-label="Spending limit" checked={limitOn} disabled={pending} onCheckedChange={setLimitOn} />} />
         {limitOn && <Row title="Limit per goal" control={<Input aria-label="Spending limit amount" type="number" min={0.000001} step="0.000001" placeholder="Dollars" value={dollars} disabled={pending} onChange={event => setDollars(event.target.value)} />} />}
         <Row title="Round allowance" desc={roundsWiden ? 'Asks for your approval in the conversation.' : 'Tightening applies at once.'} control={<Input aria-label="Round allowance" type="number" min={0} max={LEAD_LIMITS.rounds} step={1} value={rounds} disabled={pending} onChange={event => setRounds(event.target.value)} />} />
+        <LeadDeadlineRow />
         {expiry !== null && <Row title="Plan consent expires" desc={formatLeadConsentTime(expiry)} />}
       </Rows>
       <Row title={null} control={<Button disabled={pending || !validCaps || !limitChanged && !roundsChanged} aria-busy={pending} onClick={() => void saveAllowances()}>Save allowances</Button>} />
@@ -141,6 +137,35 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       {waiting('permission-change')}
       </Section>
 
+      </>}
+  </>
+  return <>
+      {notice}
+      <Section title="Who runs your desk"><LeadNameChoice value={settings.name} pending={pending} onChange={name => void submit({ name })} /></Section>
+      <LeadBrainSettings onKey={() => setEditingKey(true)} />
+      {/* A key is one way to run it, not the first one: shown once there is one, or one is being added. */}
+      {(settings.key.configured || editingKey) && <Section title="API key" data-lead-settings-focus="key" tabIndex={-1}>
+      <Rows>
+        <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : settings.key.configured ? 'Configured' : 'Not set'}</Chip>}
+          // A consequence the chip cannot carry: nothing is sent until the key is entered again.
+          desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
+          {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
+            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
+          {settings.key.configured && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
+        </InlineParts>} />
+        <Row title="Model" control={<Text role="meta">{settings.modelName ?? settings.model}</Text>} />
+      </Rows>
+      {settings.key.protection !== 'encrypted' && <Banner>Encrypted key storage is unavailable.</Banner>}
+      </Section>}
+      <LeadAutonomySection follow={settings.follow ?? { checks: true, reviews: true }} setFollow={follow => update({ follow })} />
+      {allowed.length > 0 && <Section title="Always allowed">
+        <Rows>{allowed.map(rule => <Row key={rule.id} title={PERMISSION_LABELS[rule.method] ?? rule.method} desc={[rule.action, rule.project].filter(Boolean).join(' · ') || undefined}
+          control={<Button variant="outline" disabled={pending} onClick={() => void submit({ policy: { ...settings.policy, rules: settings.policy.rules.filter(one => one.id !== rule.id), revision: settings.policy.revision + 1 } })}>Remove</Button>} />)}</Rows>
+      </Section>}
+      <Rows aria-label="More">
+        {(['memory', 'repeat', 'words', 'limits'] as const).map(one => <RowButton key={one} title={titles[one]} onClick={() => onPage(one)} />)}
+      </Rows>
+
     {remove && <ConfirmDialog title="Remove Lead key?" confirmLabel="Remove key" cancelLabel="Keep key" tone="destructive" busy={pending} onConfirm={() => void submit({ credential: { provider: 'anthropic', key: null } })} onCancel={() => setRemove(false)}><Text role="prose">Removes the saved provider key and stops paid Lead requests.</Text></ConfirmDialog>}
   </>
 }
@@ -152,6 +177,9 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
  * arrive after the page does: the page waits for it (a few seconds at most), then brings it into view and focus once.
  */
 const SETTINGS_ROW_FOCUS = /^(memory|autonomy|rules|steps):([\w.:-]{1,200})$/
+/** The page a row stands on; a row of the first page has none. */
+const pageOf = (focus: string | null | undefined): LeadSettingsPage | null => !focus ? null
+  : focus === 'lead-runs' ? 'repeat' : ({ memory: 'memory', rules: 'words', repeat: 'repeat', limits: 'limits' } as const)[/^(\w+)/.exec(focus)?.[1] as 'memory'] ?? null
 const useSettingsRowFocus = (focus: string | null | undefined, nonce?: number): void => {
   const store = useStore(), done = useRef<string | null>(null)
   useEffect(() => {
@@ -174,20 +202,20 @@ const EnabledLeadSettingsSection = ({ focus, nonce }: { readonly focus?: string 
   const state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => { if (active) void store.lead.readSettings().catch(error => setError(leadRefusalText(error))) }, [active, store])
+  // A door into a row on one of the inner pages opens that page first; the row is then waited for as any other.
+  const [page, setPage] = useState<LeadSettingsPage | null>(() => pageOf(focus)), top = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (focus) setPage(pageOf(focus)) }, [focus, nonce])
+  const turn = (next: LeadSettingsPage | null) => { setPage(next); top.current?.scrollIntoView?.({ block: 'start' }) }
   useSettingsRowFocus(active ? focus : null, nonce)
-  return state.settings ? <LeadSettings settings={state.settings} expiry={state.planConsentExpiresAt} cards={state.thread?.cards}
+  const label = state.settings?.name === 'lex' ? 'Lex' : 'Dex'
+  return state.settings ? <><div ref={top} /><LeadSettings settings={state.settings} expiry={state.planConsentExpiresAt} cards={state.thread?.cards}
     error={error} onError={error => setError(leadRefusalText(error))} update={value => { setError(null); return store.lead.updateSettings(value) }}
     setSpendLimit={usdMicros => { setError(null); return store.lead.setSpendLimit(usdMicros) }}
-    onOpen={focus => store.openDestination({ kind: 'lead', focus })}>
-    <LeadAutonomySection />
-    <LeadRulesSection />
-    <LeadContextSection />
-    <LeadMentionBudget />
-    <LeadTriggerSettings follow={state.settings.follow} root={state.thread?.project?.path ?? null} update={value => store.lead.updateSettings(value)} onError={error => setError(leadRefusalText(error))} />
-    <LeadBriefSettingsSection label={state.settings.name === 'lex' ? 'Lex' : 'Dex'} />
-    <LeadPlanSettingsSection focus={focus} label={state.settings.name === 'lex' ? 'Lex' : 'Dex'} />
-    <LeadMemorySection label={state.settings.name === 'lex' ? 'Lex' : 'Dex'} cards={state.thread?.cards} />
-  </LeadSettings> : error ? <Banner role="alert" tone="warning">{error}</Banner> : null
+    onOpen={focus => store.openDestination({ kind: 'lead', focus })} page={page} onPage={turn} pages={{
+      memory: <LeadMemorySection label={label} cards={state.thread?.cards} />,
+      repeat: <><LeadPlanSettingsSection focus={focus} label={label} /><LeadTriggerSettings root={state.thread?.project?.path ?? null} /></>,
+      words: <><LeadRulesSection /><LeadSettingsChanges /></>,
+    }} /></> : error ? <Banner role="alert" tone="warning">{error}</Banner> : null
 }
 
 export const LeadSettingsSection = (props: { readonly focus?: string | null; readonly nonce?: number }) => {

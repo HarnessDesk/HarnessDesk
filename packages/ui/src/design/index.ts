@@ -54,6 +54,7 @@ import './foundation/focus-input'
 
 export {
   Dot,
+  OutcomeMark,
   Spinner,
   type SpinnerProps,
   Chip,
@@ -264,7 +265,7 @@ export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type F
 
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
 export { ComparisonNotice } from './patterns/ComparisonNotice'
-export { DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
+export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 
@@ -321,7 +322,7 @@ export { SelectionAction } from './patterns/SelectionAction'
 
 export { CustomizeTabs, type CustomizeSection } from './patterns/CustomizeTabs'
 export { LeadContract } from './patterns/lead-contract'
-export { LeadPlanFlow, leadRoleWord } from './patterns/LeadPlanFlow'
+export { LeadPlanFlow } from './patterns/LeadPlanFlow'
 
 export { ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage, scrollThreadToEnd, threadFollowsEnd } from './patterns/ConversationShell'
 export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadNameChoice, LeadSlot, LeadTurn } from './patterns/LeadAvatar'
@@ -329,6 +330,9 @@ export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadNameChoice, L
 export { LeadAskOptions } from './patterns/LeadAskOptions'
 
 export { LeadWorking } from './patterns/LeadWorking'
+
+export { LeadJobList, LeadProof, LeadWorkMark, type LeadJob, type LeadProofLook, type LeadProofRow, type LeadWorkLook } from './patterns/LeadWorkCards'
+export { LeadAgentPicker, LeadAwayAsk, type LeadAgentOption } from './patterns/LeadAgentPicker'
 
 export { FileChangeChip } from './patterns/FileChangeChip'
 export { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts } from './patterns/FlowHostFacts'

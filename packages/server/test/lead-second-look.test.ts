@@ -257,6 +257,37 @@ test('nor does one that only writes to the worker', async t => {
   assert.equal(s.journal.state.secondLooks.length, 1)
 })
 
+test('a second look opens no round for a worker that may not work with nobody there, also when they leave as it is claimed', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  // Asked before the claim, and again right before the run is changed.
+  for (const leaves of [0, 1]) {
+    const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start(), asked: string[] = []
+    Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+    const first = run.rounds[0]!
+    await s.rig.team.complete(first.cards[0]!, { outcome: 'blocked', handoff: 'Blocked on #231' }, s.rig.sessionOf(first.seats[0]!))
+    await s.rig.flows.flush(); await s.observe(0)
+    Object.assign(s.budgets.port, { mayWork: async (team: string) => { asked.push(team); return asked.length <= leaves } })
+    await assert.rejects(s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop)), /lead-second-look-away/)
+    assert.deepEqual([[...new Set(asked)], s.journal.state.secondLooks.length], [[run.goal], leaves ? 1 : 0])
+    assert.equal(asked.length, leaves + 1)
+    const stored = s.rig.executions.stored(run.id)!
+    assert.deepEqual([stored.state, stored.rounds.length], ['settled', 1], 'nothing was started')
+    assert.match(stored.reason ?? '', /waits for you/, 'and the stop still says what it waits for')
+  }
+})
+
+test('once its round is written the work is under way, and finishes with nobody there', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start(); let asked = 0
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+  const first = run.rounds[0]!
+  await s.rig.team.complete(first.cards[0]!, { outcome: 'blocked', handoff: 'Blocked on #231' }, s.rig.sessionOf(first.seats[0]!))
+  await s.rig.flows.flush(); await s.observe(0)
+  Object.assign(s.budgets.port, { mayWork: async () => ++asked <= 2 })
+  const next = await s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop))
+  assert.deepEqual([next.n, next.state, next.seats.length > 0, s.rig.executions.stored(run.id)!.state], [2, 'running', true, 'running'])
+})
+
 test('one inside its time is claimed once', async t => {
   const { leadRig } = await import('./fixtures/lead.js')
   const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()

@@ -1,61 +1,34 @@
-import {
-  DEFAULT_CARRY_ON,
-  pacedOrder,
-  whenOutForChoice,
-  WHEN_OUT,
-  WHEN_OUT_LABEL,
-  type CarryOnPolicy,
-  type RuntimeId,
-  type RuntimeInfo,
-  type UsageReport,
-  type WhenOut,
-} from '@harnessdesk/protocol'
+import { CARRY_ON_CHOICES, pacedOrder, type CarryOnChoice, type RuntimeId, type RuntimeInfo, type UsageReport } from '@harnessdesk/protocol'
 
 import { isBlocked } from './usage'
 
 /**
- * The order an agent's accounts are used in, and what happens when one of
- * them is out of quota.
+ * The person's order of an agent's accounts, and that agent's own answer to
+ * running out.
  *
- * An agent with several accounts used to have exactly one answer: the banner
- * over the conversation offered the roomiest agent of any kind, and nothing
- * remembered which of your own accounts should be next. The pool is that
- * memory. It is per agent (`agentKey`), and it names runtimes because every
+ * The pool is per agent (`agentKey`), and it names runtimes because every
  * extra account is a runtime of its own.
  *
- * `whenOut` is the agent's own answer to the desk's carry-on rule
- * (`carryOn` in the host's preferences, Settings › Approvals): it applies to a
- * conversation that is running as well as to the pick for new sessions, and
- * absent means "follow the desk". The vocabulary is the protocol's, so the
- * host reads the same words:
- *
- * - `next`: carry on on the next account in the order that still has room,
- *   and say so.
- * - `ask`: say that it is out and ask what to do.
- * - `wait`: retry once when the account resets; with no reset known, stop.
- * - `stop`: say that it is out and do nothing more.
+ * `whenOut` is the agent's own answer to the desk's carry-on rule (`carryOn`
+ * in the host's preferences, Settings › Permissions), in the same words the
+ * host reads (`CARRY_ON_CHOICES`); absent means "follow the desk". No rule
+ * moves work to another account of the agent: the person picks it, each time.
  *
  * `pace: 'soonest'` replaces the person's own order with the one the usage
  * reports give: the account whose window refills soonest, and still has room,
  * goes first, so allowance about to expire is spent before the one that keeps.
  * The person's order stays stored and comes back when the setting is cleared.
  */
-export { WHEN_OUT, WHEN_OUT_LABEL, type WhenOut }
-
 export interface AccountPool {
   /** Runtime ids, first used first. Siblings it does not name follow, in the catalogue's order. */
   readonly order?: readonly RuntimeId[]
   /** The agent's own rule; absent follows the desk's. */
-  readonly whenOut?: WhenOut
+  readonly whenOut?: CarryOnChoice
   readonly pace?: 'soonest'
 }
 
 /** Keyed by `agentKey`. */
 export type AccountPoolMap = Readonly<Record<string, AccountPool>>
-
-/** The rule in force for one agent: its own, or the desk's in the agent's spelling. */
-export const whenOutOf = (pool: AccountPool | undefined, desk: CarryOnPolicy = DEFAULT_CARRY_ON): WhenOut =>
-  pool?.whenOut ?? whenOutForChoice(desk.onLimit)
 
 /** What the host kept, with anything it cannot be dropped rather than trusted. */
 export const readAccountPools = (raw: unknown): AccountPoolMap => {
@@ -65,7 +38,7 @@ export const readAccountPools = (raw: unknown): AccountPoolMap => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue
     const { order, whenOut, pace } = value as { order?: unknown; whenOut?: unknown; pace?: unknown }
     const ids = Array.isArray(order) ? order.filter((id): id is RuntimeId => typeof id === 'string') : []
-    const rule = WHEN_OUT.find((entry) => entry === whenOut)
+    const rule = CARRY_ON_CHOICES.find((entry) => entry === whenOut)
     const paced = pace === 'soonest'
     if (ids.length === 0 && !rule && !paced) continue
     pools[agent] = { ...(ids.length > 0 ? { order: ids } : {}), ...(rule ? { whenOut: rule } : {}), ...(paced ? { pace: 'soonest' as const } : {}) }
@@ -155,22 +128,3 @@ export const firstInPool = (
   fallback: RuntimeId,
 ): RuntimeId =>
   (ordered.find((entry) => canTakeTurn(entry, view) && !runtimeOut(entry.id, view.usage)) ?? ordered[0])?.id ?? fallback
-
-/**
- * The account after `from` in the pool that could take a session now:
- * signed in, started, and not out. Wraps around, so the first account comes
- * back once a later one runs out in its turn.
- */
-export const nextInPool = (
-  ordered: readonly RuntimeInfo[],
-  from: RuntimeId,
-  usable: (runtime: RuntimeId) => boolean,
-): RuntimeInfo | null => {
-  const at = ordered.findIndex((entry) => entry.id === from)
-  if (at === -1) return null
-  for (let step = 1; step < ordered.length; step += 1) {
-    const candidate = ordered[(at + step) % ordered.length]!
-    if (usable(candidate.id)) return candidate
-  }
-  return null
-}

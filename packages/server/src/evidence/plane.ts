@@ -1,20 +1,21 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, normalize, join } from 'node:path'
 
-import { factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
+import { CheckUnseenError, factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type NamedCheck, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
+import { repositoryRoot, testCommitOf } from '../worktree.js'
 import type { FlowSubject, ReviewAppendOutcome } from '../flow-evidence.js'
 import type { CredentialCipher } from '../credentials.js'
 import type { SeatedAs } from '../registry.js'
 import { boardEvidence, freshnessReader, RunningChecks } from './board.js'
 import { assertCheckCleanup, recoverCheckProcesses } from './check-processes.js'
 import { CheckRuns } from './check-runs.js'
-import { readChecks } from './checks-file.js'
+import { readChecks, readChecksAt } from './checks-file.js'
 import { readPullRequest, type GhInCheckout, type PullRequestRead } from './forge.js'
 import { boundPullRequest, repositoryOf } from '../findings/publication.js'
 import { Observer, type Look } from './observe.js'
 import { idOfLine, LINE_LIMIT, lineOf, LINE_VERSION, mintId, type StoreFile, type StoredLine } from './records.js'
-import { headMarkOf, headOf, projectOf, revisionOf } from './revision.js'
+import { canonical, headMarkOf, headOf, projectOf, revisionOf } from './revision.js'
 import { runCommand, TAIL_LIMIT, type CommandRun } from './run.js'
 import { SeatBook } from './seats.js'
 import { CommandsSeen, incarnationOf } from './seen.js'
@@ -850,6 +851,43 @@ export class EvidencePlane {
     }
     this.announce(card.goal)
     return { result, evidence: record.id, problem: null }
+  }
+
+  /**
+   * The project's checks as a chat's folder has them committed, each with whether a person approved that exact command
+   * on this machine; with `commit`, as that commit has them. The same file, the same approval and the same runner as a
+   * card's check (`check-runs.ts`): only who asks is different.
+   */
+  async chatChecks(cwd: string, commit?: string): Promise<{ readonly file: string; readonly digest: string | null; readonly checks: readonly (NamedCheck & { readonly approved: boolean })[] }> {
+    const project = await repositoryRoot(cwd), head = commit === undefined ? await headOf(cwd) : (await testCommitOf(cwd, commit).catch(() => null))?.hash as Awaited<ReturnType<typeof headOf>> ?? null
+    if (project === null || head === null) return { file: '', digest: null, checks: [] }
+    const read = await readChecksAt(await canonical(cwd), head)
+    if (read.digest === null) return { file: read.file, digest: null, checks: [] }
+    const scope = { project, incarnation: await incarnationOf(project), digest: read.digest }
+    // Only the project's own commit says which approvals still hold: reading another one (a test of an older commit, a
+    // branch in a checkout of its own) drops none of them.
+    if (await headOf(project) === head) await this.seen.reconcile(scope, read.checks.map(one => one.name))
+    return { file: read.file, digest: read.digest, checks: await Promise.all(read.checks.map(async one => ({ ...one, approved: await this.seen.approved(scope, one) }))) }
+  }
+
+  /** The person's answer to one check's question, or the question itself: `CheckUnseenError` with the command as it would run. */
+  async approveChatCheck(cwd: string, name: string, answer: { readonly seen?: string; readonly digest?: string; readonly folder?: string }): Promise<void> {
+    const { file, digest, checks } = await this.chatChecks(cwd), check = checks.find(one => one.name === name)
+    if (!check || digest === null) throw new Error(`This project has no check called “${name}”.`)
+    if (check.approved) return
+    const project = (await repositoryRoot(cwd))!, scope = { project, incarnation: await incarnationOf(project), digest }
+    const { approved: _approved, ...named } = check
+    // Two projects can hold the same checks file: the answer is for the folder the question named.
+    if (answer.seen !== check.run || answer.digest !== digest || answer.folder !== cwd) {
+      throw new CheckUnseenError(`${name} runs a command this machine has not approved as it is written now, so it has not run.`,
+        { check: named, previous: await this.seen.previous(scope, name, check.run), cwd, file, digest })
+    }
+    await this.seen.approve(scope, check)
+  }
+
+  /** Runs an approved check for a piece of the Lead's work. One runs for a piece of work at a time; the desk's close stops it. */
+  runChatCheck(check: { readonly run: string; readonly timeout: number }, cwd: string, work: number, signal: AbortSignal): Promise<CommandRun> {
+    return runCommand(check.run, { cwd, timeoutSec: check.timeout, signal, processDir: this.#checkProcessDir, processOwner: { board: 'lead-work', card: work } })
   }
 
   /** A retry preview and its redemption both refuse a card's unresolved recorded cleanup. */

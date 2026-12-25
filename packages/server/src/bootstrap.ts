@@ -223,6 +223,8 @@ export interface BootstrapOptions {
   readonly phoneLink?: HostOptions['phoneLink']
   /** Test seam: a scripted provider for the Lead's model requests. */
   readonly leadMessagesTransport?: HostOptions['leadMessagesTransport']
+  /** Test seam: how long after a look or a touch the desk takes somebody to be there. */
+  readonly leadHereMs?: number
   /** The desktop shell's candidates for the Lead's child, in order; absent is this host's own runtime. */
   readonly leadRuntimes?: HostOptions['leadRuntimes']
   /** Injectable selection and filesystem probes for the opt-in macOS workaround. */
@@ -787,6 +789,7 @@ export const createDefaultHost = (
       ...knowledgeOverlay(agent, installs.knowledgeFor(agent), {
         warn: (message, details) => log.warn(message, details),
       }),
+      ...unattendedFor(agent, installs.knowledgeFor(agent)),
       // Entries written before templates carried brands have none; the
       // template's is what they would say today. See `templateBrandFor`.
       ...(agent.brand ? {} : templateBrandFor(agent.id) ? { brand: templateBrandFor(agent.id) } : {}),
@@ -870,6 +873,7 @@ export const createDefaultHost = (
     headlessMachine: options.headlessMachine === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
     ...(options.leadMessagesTransport ? { leadMessagesTransport: options.leadMessagesTransport } : {}),
+    ...(options.leadHereMs === undefined ? {} : { leadHereMs: options.leadHereMs }),
     ...(options.leadRuntimes ? { leadRuntimes: options.leadRuntimes } : {}),
     logger,
     accounts,
@@ -1086,6 +1090,18 @@ export const createDefaultHost = (
  */
 const OPENROUTER_SECRET_ENV = 'OPENROUTER_API_KEY'
 
+/** The CLI a registered row drives, by the program it names; null when it names none this desk knows how to read. */
+const drives = (agent: AcpAgentConfig, known?: Pick<KnownAgent, 'cli'>): string | null => {
+  const named = agent.executable?.command ?? agent.account?.status?.command ?? known?.cli.commands[0] ?? ownCli(agent)
+  return named ? commandName(named) : null
+}
+/**
+ * Whether the desk may offer an agent for work it starts by itself while nobody is there. Not offered for Claude Code.
+ * Told by the program the row drives, never by the name the person gave the row, so a second account is held the same.
+ */
+export const unattendedFor = (agent: AcpAgentConfig, known?: Pick<KnownAgent, 'cli'>): { readonly unattended?: 'never' } =>
+  drives(agent, known) === 'claude' ? { unattended: 'never' } : {}
+
 export const localUsageFor = (
   agent: AcpAgentConfig & { readonly accountOf?: unknown },
   known?: Pick<KnownAgent, 'cli'> | undefined,
@@ -1107,7 +1123,6 @@ export const localUsageFor = (
   // Extra accounts isolate credentials the vendor CLI's meter cannot read.
   // Returning here also avoids binding the fallback OpenRouter meter.
   if (typeof agent.accountOf === 'string') return { deskTurns: true }
-  const named = agent.executable?.command ?? agent.account?.status?.command ?? known?.cli.commands[0] ?? ownCli(agent)
   // Where the agent keeps its records is decided by its own environment — a
   // row can move an agent's home to hold a second account — so paths are
   // resolved against what the row adds to the desk's.
@@ -1119,7 +1134,7 @@ export const localUsageFor = (
   const home = env['HOME']?.trim() || homedir()
   const records = (corpus: CorpusKind) => ({ corpus, root: corpusRoot(corpus, env, home) })
   const base = ((): { meter?: UsageMeter; corpus?: CorpusKind; root?: string; remote?: RemoteEventsSource; deskTurns?: boolean } => {
-  switch (named ? commandName(named) : null) {
+  switch (drives(agent, known)) {
     case 'agy_acp_server':
     case 'agy_acp_server.par':
     case 'antigravity':
