@@ -1358,6 +1358,23 @@ test('a base branch that moved on, or is checked out elsewhere, is refused and l
   await assert.rejects(mergeVerified(dir, picked, 'no-such-branch', async () => () => {}), /There is no branch no-such-branch/)
 })
 
+test('a checkout switched while a person merge is prepared is neither merged into nor moved under its files', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'team-branch')
+  await writeFile(join(dir, 'attempt.txt'), 'chosen attempt\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'attempt')
+  const picked = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-q', 'main')
+  const before = await sha(dir, 'main')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'checkout', '-qb', 'other'); return () => {} }), /destination branch changed/)
+  assert.deepEqual([await sha(dir, 'main'), await sha(dir, 'other')], [before, before])
+
+  const linked = join(await tempDir(), 'linked')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'worktree', 'add', '-q', linked, 'main'); return () => {} }), /main is checked out in linked/)
+  assert.equal(await sha(dir, 'main'), before)
+})
+
 // ------------------------------------------------------- stage and discard
 
 /** A trash that records what it was asked to move and takes it out of the tree. */

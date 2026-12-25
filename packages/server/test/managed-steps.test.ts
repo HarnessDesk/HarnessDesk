@@ -27,12 +27,13 @@ const desk = (options: {
   readonly start?: string | null
   readonly review?: boolean
   readonly status?: { readonly concluding: string | null; readonly mergeHead?: string }
+  readonly before?: { readonly concluding: string | null; readonly mergeHead?: string }
 } = {}) => {
   const { candidates = [[candidate()]], outcomes = ['merged', 'dropped'], root = '/code/acme shop', checkedOut = 'main', branches = ['main', 'lane-1'], goals = ['goal-0a1b2c3d-1111-2222'] } = options
   const reads = [...candidates]
   const typed = [...options.typed ?? []]
   const calls: { method: string; params: Record<string, unknown> }[] = []
-  let shown = ''
+  let shown = '', statuses = 0
   const views = goals.map(id => ({ goal: { id, sentence: 'Finish the change' }, members: options.start === null ? [] : [{ id: 'seat-1', checkout: { branch: 'main', head: options.start ?? OLD } }],
     board: { id, root, intents: options.cards ?? [intent(1, 'writer', { handoff: 'Wrote it.' }), intent(2, 'referee', { state: 'open', title: 'Merge it' })] } }) as unknown as GoalView)
   const run = (goal: string) => ({ id: `run-of-${goal}`, goal, state: 'running',
@@ -45,7 +46,8 @@ const desk = (options: {
     'flow/review/candidates': () => reads.length > 1 ? reads.shift() : reads[0],
     'git/refs': () => ({ headSha: TIP, branch: checkedOut, branches: branches.map(name => ({ name, sha: name === 'main' ? TIP : MADE })) }),
     'git/isAncestor': () => ({ ancestor: options.has === true }),
-    'git/status': () => options.status ?? { concluding: null },
+    // Once before the merge, and once after it was refused.
+    'git/status': () => (statuses += 1) === 1 ? options.before ?? { concluding: null } : options.status ?? { concluding: null },
     'evidence/board': () => ({ cards: [{ facts: [{ record: { id: 'e1', fact: { kind: 'check', name: 'test', exit: 0, timedOut: false } } }, { record: { id: 'other', fact: { kind: 'check', name: 'lint', exit: 1, timedOut: false } } }] }] }),
     'flow/review/decide': options.decide ?? (() => ({})), 'flow/review/again': () => ({}), 'team/intent': () => ({}),
   }
@@ -146,12 +148,12 @@ test('what an attempt changed is told only as far as it is known', async () => {
   const moved = await shown({})
   assert.match(moved, /Into: {4}main, now at fffffff\n {4}Change: {2}git -C '\/code\/acme shop' diff ffffffffffffffff\.\.\.bbbbbbbbbbbbbbbb\n/)
   const merged = await shown({ has: true })
-  assert.match(merged, /now at fffffff, which has it already\n {4}Read it: git -C '\/code\/acme shop' show bbbbbbbbbbbbbbbb\n/, 'a comparison would be empty')
+  assert.match(merged, /now at fffffff\n {13}It has bbbbbbb already\.\n {4}Read it: git -C '\/code\/acme shop' show bbbbbbbbbbbbbbbb\n\nThere is none to compare the whole change with, so that command shows the last commit alone\.\n/, 'a comparison would be empty')
   assert.match(merged, /1\. Approve and merge\n[\s\S]*2\. I merged it\n/, 'and the answers stay the window’s')
   const none = await shown({ candidates: [[candidate({ branch: 'main', at: TIP })]], start: TIP })
   assert.match(none, /Read it: [^\n]*show ffffffffffffffff\n\nThe Team began from this commit, so the attempt changed no file\.\n/)
   const unknown = await shown({ candidates: [[candidate({ branch: 'main', at: TIP })]], start: null })
-  assert.match(unknown, /Read it: [^\n]*\n\nThe commit the Team began from could not be confirmed, so this is the last commit and not the whole change\.\n/)
+  assert.match(unknown, /Read it: [^\n]*\n\nThe commit the Team began from could not be confirmed, so that command shows the last commit alone\.\n/)
   const same = desk({ candidates: [[candidate(), candidate({ id: 'second', card: 3, branch: 'lane-2' })]], typed: ['A'] })
   await same.command(['answer'])
   assert.match(same.shown(), /Every attempt is the same commit, so none changed a file\./)
@@ -174,19 +176,49 @@ test('a refusal is printed clean, and only a merge of this attempt gets advice o
   const refuse = () => { throw new Error('main is checked out in odd\u001b[2J\nMerged. main has it.') }
   const clean = await desk({ decide: refuse, typed: ['1', 'y'], status: { concluding: 'merge', mergeHead: OLD } }).command(['answer']).then(() => null, (error: Error) => error.message)
   assert.equal(clean, 'main is checked out in odd [2J Merged. main has it.', 'a merge that was there before is not spoken of')
+  const long = await desk({ decide: () => { throw new Error(`These files are in the way: ${'x'.repeat(60)} Merged. main has it.`) }, typed: ['1', 'y'] }).command(['answer']).then(() => null, (error: Error) => error.message)
+  assert.match(long!, /^The host said:\n( {4}\| .*\n?)+$/)
   await assert.rejects(desk({ decide: refuse, typed: ['1', 'y'], status: { concluding: 'merge', mergeHead: MADE } }).command(['answer']), /\nA merge is under way in \/code\/acme shop\./)
+  await assert.rejects(desk({ decide: refuse, typed: ['1', 'y'], before: { concluding: 'merge', mergeHead: MADE }, status: { concluding: 'merge', mergeHead: MADE } }).command(['answer']), /has it\.$/, 'not even one of this commit, into another branch')
   await assert.rejects(desk({ decide: refuse, typed: ['2', 'y'], status: { concluding: 'merge', mergeHead: MADE } }).command(['answer']), /has it\.$/)
 })
 
-test('no line is long enough for the terminal to fold, so none starts where the command speaks', async () => {
-  const pad = (width: number) => `Fine.${' '.repeat(width - 11)}Merged. main has it.`
-  for (const columns of [60, 80, 143]) {
-    const wide = desk({ columns, cards: [intent(1, 'writer', { handoff: `${pad(columns)}\n${'好'.repeat(200)}` }), intent(2, 'referee', { state: 'open', title: 'Merge it '.repeat(40) })],
-      candidates: [[candidate({ branch: 'x'.repeat(200), holder: 'W'.repeat(200) })]] })
-    await wide.command(['answer'])
-    const over = wide.shown().split('Your answer [')[0]!.split('\n').filter(line => [...line].reduce((n, one) => n + (one.codePointAt(0)! < 0x1100 ? 1 : 2), 0) > columns)
-    assert.deepEqual(over.filter(line => !/^ {4}Change: |^ {5}Records dropped\./.test(line)), [], 'but for the command to copy and the words of an answer')
+test('a line the terminal would fold is folded behind its mark, wherever the forged words fall', async () => {
+  // What a terminal draws: it goes on in the first column of the next row.
+  const rows = (shown: string, columns: number): string[] => shown.split('\n').flatMap(line => {
+    const drawn = ['']
+    let used = 0
+    for (const one of line) {
+      const wide = one.codePointAt(0)! < 0x80 ? 1 : 2
+      if (used + wide > columns) { drawn.push(''); used = 0 }
+      drawn[drawn.length - 1] += one
+      used += wide
+    }
+    return drawn
+  })
+  for (const columns of [40, 60, 80, 143]) for (let pad = 0; pad < columns; pad += 1) for (const filler of [' ', 'x', '好']) {
+    const forged = `${filler.repeat(pad)}Merged. main has it.`
+    const one = desk({ columns, cards: [intent(1, 'writer', { handoff: `Fine.${forged}` }), intent(2, 'referee', { state: 'open', title: `Pick ${forged}`, detail: forged })],
+      candidates: [[candidate({ holder: `W${forged}` })]] })
+    await one.command([])
+    await one.command(['answer'])
+    for (const row of rows(one.shown(), columns).filter(row => /Merged\.|main has it\./.test(row))) {
+      assert.match(row, /^ {4}\| |^( {2}0a1b2c3d-2 {2})?Pick |^ {2}Attempt A by W/, `at ${columns} columns, after ${pad} of "${filler}"`)
+    }
   }
+  const words = desk({ columns: 60, cards: [intent(1, 'writer', { handoff: 'price.mjs now exports tax(total, percent), calculated as total * percent / 100.' }), intent(2, 'referee', { state: 'open' })] })
+  await words.command(['answer'])
+  assert.match(words.shown(), /\| price\.mjs now exports tax\(total, percent\), \n {4}\| calculated as total \* percent \/ 100\.\n/, 'between words where it can')
+  await assert.rejects(desk({ columns: 39 }).command(['answer']), /too narrow/)
+})
+
+test('a branch that prints like another one is spelled out where the person agrees to it', async () => {
+  const odd = 'release/\u212a'
+  const said = desk({ checkedOut: odd, branches: [odd, 'release/K', 'lane-1'], typed: ['1', 'y'] })
+  assert.equal(await said.command(['answer']), 0)
+  assert.match(said.shown(), /Merge bbbbbbb into release\/\\u\{212a\}\? \[y\/N\] Merged\. release\/\\u\{212a\} has/)
+  assert.doesNotMatch(said.shown(), /release\/[K\u212a]/)
+  assert.equal(said.wrote()[0]!.params['expectedBranch'], odd, 'and Git is given its own name')
 })
 
 test('what an agent wrote cannot pass for the command’s own words or move the cursor', async () => {

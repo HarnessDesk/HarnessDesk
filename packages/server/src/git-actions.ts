@@ -770,8 +770,11 @@ export const mergeVerified = async (root: string, revision: string, expectedBran
  * and only a checkout can show them.
  */
 const fastForwardWithin = async (root: string, revision: string, branch: string, prepare: () => Promise<() => void>): Promise<void> => {
-  const elsewhere = await checkedOutIn(root, branch)
-  if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  const noCheckout = async (): Promise<void> => {
+    const elsewhere = await checkedOutIn(root, branch)
+    if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  }
+  await noCheckout()
   const picked = await resolveCommitish(root, revision)
   const tip = await resolveCommitish(root, `refs/heads/${branch}`)
   if (picked === tip) return
@@ -781,6 +784,8 @@ const fastForwardWithin = async (root: string, revision: string, branch: string,
     throw new Error(`${branch} has commits the picked attempt does not have, so it cannot simply move forward to it. Check out ${branch} in Changes, merge the attempt there, then choose I merged it.`)
   }
   const check = await prepare()
+  // As in `mergeWithin`: a checkout that took the branch meanwhile would have it moved under its files.
+  await noCheckout()
   check()
   try {
     // The old tip is named, so a branch that moved since the read is refused by git itself.

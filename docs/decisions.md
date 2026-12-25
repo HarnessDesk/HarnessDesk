@@ -11324,7 +11324,8 @@ person's terminal is the desk.
   then.
 - **The branch is read once more right before the merge**, for the window too. A
   checkout that another program switched while the merge was prepared is not
-  merged into. Git has no merge that names its destination, so the moment between
+  merged into, and one that took the branch meanwhile does not have it moved under
+  its files. Git has no merge that names its destination, so the moment between
   that reading and Git's own is left.
 - **A terminal, and not one the host opened.** An agent told to get a change
   merged can find this command, and can open a terminal to run it in. So the
@@ -11332,8 +11333,9 @@ person's terminal is the desk.
   accident. A program that means to get past it can: it runs as the same user.
 - **What agents wrote is marked line by line** (`|`), so none of it can pass for a
   line the command wrote, and the facts stand under it, next to the question. The
-  command folds long lines itself: a line the terminal folds goes on in the first
-  column, without the mark.
+  command folds long lines itself, to the terminal's width as it prints: a line the
+  terminal folds goes on in the first column, without the mark. Below 40 columns it
+  does not ask.
 - **Rejected:** letting `harnessdesk card answer` take a review step. That command
   is for scripts, and its switch lets every one of them answer.
 - **Rejected:** a flag that skips the questions. The questions are the point.
