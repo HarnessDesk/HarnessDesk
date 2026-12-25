@@ -4483,7 +4483,7 @@ const needsYouRow = (): HTMLElement => container.querySelector('[data-slot="run-
 const inNeedsYou = (label: string): HTMLButtonElement =>
   [...needsYouRow().querySelectorAll('button')].find((one) => one.textContent === label) as HTMLButtonElement
 
-it("answers a person's step from the Overview with the request the board's own menu makes", async () => {
+it("answers a person's step from the Overview with the request the board's own question makes", async () => {
   const execution = personRun([{ id: 'ship', on: 'decide', when: { every: ['approved'] }, then: { role: 'decide', title: 'Again' } }])
   const { store } = rig(undefined, undefined, { intents: [personCard] }, GOAL, new Map([[execution.id, execution]]))
   await render(store)
@@ -4496,7 +4496,7 @@ it("answers a person's step from the Overview with the request the board's own m
   const fromOverview = vi.mocked(store.teamIntent).mock.lastCall
   expect(fromOverview).toEqual([ROOM, 5, 'done', undefined, 'approved'])
 
-  // The board's menu, for the same card and the same word.
+  // The board's menu opens the question; the same card and the same word are recorded from there.
   act(() => row('Board').click())
   await act(async () => {})
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="What to do with #5"]')!
@@ -4505,9 +4505,11 @@ it("answers a person's step from the Overview with the request the board's own m
     trigger.click()
   })
   await act(async () => {})
-  const item = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-item"]')].find((one) => one.textContent?.includes('Answer approved'))!
-  act(() => item.click())
-  await act(async () => {})
+  const item = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-item"]')].find((one) => one.textContent?.includes('Answer…'))!
+  await act(async () => item.click())
+  expect(store.teamIntent).toHaveBeenCalledTimes(1)
+  await act(async () => document.querySelector<HTMLElement>('[role="dialog"] [role="radio"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Record answer')!.click())
   expect(store.teamIntent).toHaveBeenCalledTimes(2)
   expect(vi.mocked(store.teamIntent).mock.lastCall).toEqual(fromOverview)
 })
