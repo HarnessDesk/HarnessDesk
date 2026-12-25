@@ -598,6 +598,8 @@ const door = async (workspace: PhoneWorkspace, extra: Partial<HostContext> = {})
     phone: { state: () => attached?.state() ?? phoneLinkOff, pairing: () => attached!.pairing(), allow: (...a: never[]) => (attached!.allow as any)(...a),
       deny: (id: string) => attached!.deny(id), revoke: (d: string) => attached!.revoke(d) },
     phoneWorkspace: workspace,
+    // The host has one registry, and renames of a conversation queue on it.
+    registry: {},
     ...extra,
   } as unknown as HostContext
   const host = {
