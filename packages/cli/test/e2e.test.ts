@@ -595,10 +595,14 @@ test('built flow CLI opens and previews caller files without spending, and start
   assert.equal((await r.h.host.call('goal/read', { goal: run.goal })).goal.sentence, 'Demo')
   // A reader that is gone takes nothing from the work: the Flow starts after its preview found nobody.
   const teams = (await r.h.host.call('goal/list', {})).length
-  const unread = launch(t, r.directory, r.home, ['flow', 'start', path, '--brief-file', brief, '--title', 'Unread', '--yes'], r.repo.dir)
-  unread.child.stdout!.destroy()
-  assert.equal(await unread.exit, 0, unread.output().stderr)
-  assert.equal((await r.h.host.call('goal/list', {})).length, teams + 1)
+  const unread = (closed: 'stdout' | 'stderr', ...json: string[]) => {
+    const start = launch(t, r.directory, r.home, ['flow', 'start', path, '--brief-file', brief, '--title', 'Unread', '--yes', ...json], r.repo.dir)
+    start.child[closed]!.destroy()
+    return start.exit
+  }
+  // The preview goes to the first of these, and with --json to the other.
+  assert.deepEqual(await Promise.all([unread('stdout'), unread('stderr', '--json')]), [0, 0])
+  assert.equal((await r.h.host.call('goal/list', {})).length, teams + 2)
   await writeFile(join(r.repo.dir, 'no-brief.yaml'), 'version: 2\nname: No brief\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship }\n')
   const badBrief = launch(t, r.directory, r.home, ['flow', 'preview', 'no-brief.yaml', '--brief-file', brief], r.repo.dir)
   assert.equal(await badBrief.exit, 2, badBrief.output().stderr)
@@ -1334,7 +1338,7 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
   else assert.deepEqual((await flowRig.settled(d, run.id)).end, { kind: 'complete' })
 })
 
-test('a reader that stops early, as `| head` does, gets no stack trace and hides no failure', async t => {
+test('a reader that stops early, as `| head` does, gets no stack trace, and the command its own exit code', async t => {
   const folder = await mkdtemp('/tmp/hd-unread-')
   t.after(() => rm(folder, { recursive: true, force: true }))
   for (const [args, expected] of [[['--help'], 0], [['plugin', 'check', folder], 1]] as const) {
@@ -1348,10 +1352,18 @@ test('a reader that stops early, as `| head` does, gets no stack trace and hides
 
 test('a command that prints until it is stopped ends when nobody reads it any more', { timeout: REAL_HOST_TEST_MS }, async t => {
   const r = await rig(t)
-  const child = launch(t, r.directory, r.home, ['watch', '--json', '--run', r.run.id])
-  await child.until(lines => lines.some(event => event.type === 'run.changed'))
-  child.child.stdout!.destroy()
+  const children = [['watch', '--json', '--run', r.run.id], ['--json', 'watch', '--run', r.run.id]].map(args => launch(t, r.directory, r.home, args))
+  await Promise.all(children.map(child => child.until(lines => lines.some(event => event.type === 'run.changed'))))
+  for (const child of children) child.child.stdout!.destroy()
   await r.complete()
-  assert.equal(await child.exit, 130, child.output().stderr)
-  assert.equal(child.output().stderr, '')
+  for (const child of children) assert.deepEqual([await child.exit, child.output().stderr], [130, ''])
+})
+
+test('the tools server ends when its client no longer reads, though its input stays open', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const child = launch(t, folder, folder, ['mcp'], undefined, undefined, LOADED_MACHINE_MS, true)
+  child.child.stdout!.destroy()
+  child.child.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+  assert.deepEqual([await child.exit, child.output().stderr], [0, ''])
 })

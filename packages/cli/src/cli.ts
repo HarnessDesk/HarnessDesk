@@ -763,8 +763,11 @@ export const processIo: CommandIo = {
   get interactive() { return Boolean(process.stdin.isTTY) && !process.stdin.readableEnded },
 }
 
-/** Ends a command as Ctrl-C or SIGTERM would: from the process's signals, or from the call's own `signal`. */
-function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void): () => void {
+/**
+ * Ends a command as Ctrl-C or SIGTERM would: from the process's signals, or from the call's own `signal`. One that only
+ * prints until it is stopped has nothing left to do once nobody reads it, so that ends it too.
+ */
+function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void, onlyPrints = false): () => void {
   const signal = io.signal
   if (signal) {
     signal.addEventListener('abort', interrupt, { once: true })
@@ -772,7 +775,8 @@ function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void
     return () => signal.removeEventListener('abort', interrupt)
   }
   process.on('SIGINT', interrupt); process.on('SIGTERM', terminate)
-  return () => { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate) }
+  if (onlyPrints) process.stdout.on('error', interrupt)
+  return () => { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate); process.stdout.off('error', interrupt) }
 }
 
 const line = (io: CommandIo, parts: readonly unknown[]) => io.out(parts.filter(part => part !== undefined && part !== null).map(part => sanitizeHuman(typeof part === 'string' ? part : JSON.stringify(part))).join('  ') + '\n')
@@ -1114,7 +1118,7 @@ async function watch(args: Arguments, io: CommandIo): Promise<number> {
   const cancel = () => { if (client) client.close(); else pendingTransport?.close() }
   const interrupt = () => { signalCode ||= 130; cancel() }
   const terminate = () => { signalCode ||= 143; cancel() }
-  const release = onInterrupt(io, interrupt, terminate)
+  const release = onInterrupt(io, interrupt, terminate, true)
   let ending: Extract<ClientEvent, { type: 'end' }> | undefined, failure: unknown, rawFailure: unknown
   let raw: Promise<void> | undefined
   const write = (event: ClientEvent) => { if (args.json || args.raw) jsonLine(io, event); else eventLine(io, event) }
@@ -2148,7 +2152,7 @@ async function waiting(args: Arguments, io: CommandIo): Promise<number> {
   const cancel = () => { client?.close(); pending?.close() }
   const interrupt = () => { signalCode ||= 130; cancel() }
   const terminate = () => { signalCode ||= 143; cancel() }
-  const release = onInterrupt(io, interrupt, terminate)
+  const release = onInterrupt(io, interrupt, terminate, args.watch)
   let drain: Promise<void> | undefined
   try {
     client = await open(args, io, undefined, { topics: ['waiting'] }, transport => { pending = transport; if (signalCode) transport.close() })
