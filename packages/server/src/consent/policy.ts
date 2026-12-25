@@ -153,9 +153,9 @@ const REVIEWS_KEPT = 64
 export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
   readonly #plugins: () => readonly PluginInstance[]
-  /** What each review said of the steps, by the id the install gives back. */
   /** Choices being made: git may take a while to say which project one is for. */
   readonly #setting = new Set<Promise<unknown>>()
+  /** What each review said of the steps, by the id the install gives back. */
   readonly #reviews = new Map<string, { readonly next: ReviewedPackage; readonly installed: InstalledSteps; readonly said: string }>()
 
   constructor(store: ConsentPolicyStore, plugins: () => readonly PluginInstance[]) {
