@@ -1058,6 +1058,9 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
   return null
 }
 
+/** A conversation an agent's program held as it went away, and whether it was in a turn. */
+interface OpenConversation { readonly id: string; readonly cutOff: boolean }
+
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
   browserProfileAllowed(profile: string): boolean {
@@ -8041,6 +8044,26 @@ export class Host {
     // The same turn-ended signal answers a v2 release still waiting on this
     // Seat, rather than a poll of its own guessing when to ask again (#1027).
     this.#flows.retryRelease(runtime, sessionId)
+  }
+
+  /**
+   * Conversations open in an agent's program that is going away, and whether
+   * each was in a turn: read before the registry lets go of them, since no
+   * turn end follows and a Run's Seat would wait for one for ever (#2935).
+   */
+  #openIn(runtime: RuntimeId, records: Iterable<SessionRecord | undefined>): readonly OpenConversation[] {
+    return [...records].flatMap((record) => record?.runtime === runtime && record.live
+      ? [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record) }] : [])
+  }
+
+  #recoverStopped(runtime: RuntimeId, open: readonly OpenConversation[]): void {
+    if (this.#disposed) return
+    for (const { id, cutOff } of open) {
+      void this.#flows.agentStopped(runtime, id, cutOff).catch((error: unknown) => {
+        if (!this.#disposed) this.#logger.warn('a Seat could not be handed its card after its agent stopped', { runtime, session: id, error: String(error) })
+      })
+      if (cutOff) this.#flows.retryRelease(runtime, id)
+    }
   }
 
   /**
@@ -16599,6 +16622,7 @@ export class Host {
     const foldKey = eventSession ? String(sessionKey(runtime, eventSession)) : null
     if (foldKey) this.#runtimeFolds.set(foldKey, (this.#runtimeFolds.get(foldKey) ?? 0) + 1)
     let record: SessionRecord | undefined
+    const stoppedIn = event.type === 'session/detached' ? this.#openIn(runtime, [priorRecord]) : []
     const restKey = event.type === 'session/closed' ? String(sessionKey(runtime, event.sessionId)) : null
     const waitingRest = restKey ? this.#admissionRests.get(restKey) : undefined
     const expectedClose = !!(waitingRest && waitingRest.authority.current() && this.#restingSessions.get(restKey!) === waitingRest.promise && localSessionCloseOrigin(event) === waitingRest.handle)
@@ -16643,6 +16667,7 @@ export class Host {
       this.#walkthroughs.detached({ runtime, sessionId: event.sessionId })
     }
     if (record && event.type === 'session/detached') this.#pushQueue(record)
+    this.#recoverStopped(runtime, stoppedIn)
     if (record && (event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'approval/requested' ||
       (event.type === 'session/tasks' && event.tasks.some((task) => task.state === 'running')))) {
       this.#seatQuietSince.delete(recordKey(record))
@@ -18003,6 +18028,7 @@ export class Host {
         const current = this.#startingRuntimes.get(id)
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
       }
+      const stoppedIn = this.#openIn(runtime, this.registry.all())
       for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
@@ -18010,6 +18036,7 @@ export class Host {
       // `session/closed` each, and a message marked queued against a
       // conversation that no longer exists is a message dropped in silence.
       this.#team.onRuntimeDetached(runtime, 'The agent stopped before the message was read.')
+      this.#recoverStopped(runtime, stoppedIn)
     }
     this.#push({ method: 'runtime/healthChanged', params: { runtime, health } })
   }

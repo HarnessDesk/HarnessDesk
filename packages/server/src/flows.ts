@@ -1539,6 +1539,11 @@ export class Flows implements TeamFlows {
     this.#save(run.id)
   }
 
+  /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
+  }
+
   /**
    * The same host signal `reArm` answers, for a v2 release waiting on this
    * Seat's turn to end instead: legacy runs have no such wait, so this is

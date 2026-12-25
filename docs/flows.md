@@ -555,6 +555,14 @@ own default — measured after a desk restart, a re-armed Gemini seat billed as
 who did the work, so the seat's picks are re-applied and read back before its
 order goes out, and a seat that comes back on something else is said so.
 
+**An agent that goes away mid-turn is a turn that ended.** When an agent's
+program exits while its Seat is working, no turn end is reported, so the host
+tells the run itself. The card goes back to the same conversation as soon as the
+agent can be reached: at once, then after 2, 10 and 30 seconds. It spends the
+same re-arm budget. A run whose agent does not come back stalls, saying that
+the agent stopped, on which card, why it could not go on, and what to do next
+(#2935).
+
 **What is the lever: how often a seat is made to think.** A seat whose turn
 ends while its run is going is handed its order again — but only when there is
 a card it can take, which includes one it is *holding*: a seat that stopped
