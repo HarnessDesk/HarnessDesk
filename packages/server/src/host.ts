@@ -14373,15 +14373,8 @@ export class Host {
       const outcome = await this.#reasonJoins(record, id)
       if (outcome !== 'refused') return outcome === 'joined'
     }
-    await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {}, hold: this.registry.queuedHold(record, id) })
+    await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} })
     return false
-  }
-
-  /** Whoever presses Continue sends on every reply that was stopped, those another browser had sent on as well. */
-  #resumeHeldQueue(record: SessionRecord, hold?: (joins?: boolean) => void): void {
-    if (!hold || record.queue.status === 'paused') this.registry.releaseHolds(record)
-    this.registry.resumeQueue(record, hold)
-    this.#pushQueue(record)
   }
 
   async #reasonJoins(record: SessionRecord, id: string): Promise<'joined' | 'waits' | 'refused'> {
@@ -14393,7 +14386,6 @@ export class Host {
     let through = (): void => {}
     joining.last = new Promise((resolve) => { through = resolve })
     const held = (): boolean => this.#reasonsJoining.get(key) !== joining
-    const hold = this.registry.queuedHold(record, id)
     const waits = (): boolean => record.queue.messages.some((message) => message.id === id)
     if (joining.count > 1) {
       // Behind the reasons ahead of it, before what was typed earlier, and shown there while it waits.
@@ -14405,11 +14397,11 @@ export class Host {
       if (held()) return waits() ? 'waits' : 'joined'
       // The turn that asked is over, and nothing took its place: the reason starts the next one.
       if (record.running.size === 0 && !this.#sendingNow.has(key)) return 'refused'
-      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held, hold })
+      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
       if (waits()) return 'waits'
       // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
       if (record.queue.status === 'paused' && !held()) {
-        this.registry.resumeQueue(record, hold)
+        this.registry.resumeQueue(record)
         this.#pushQueue(record)
         if (!this.#queueBusy(record)) void this.#drain(record)
       }
@@ -14424,18 +14416,12 @@ export class Host {
     }
   }
 
-  /**
-   * `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest.
-   * `hold` is what the message, and what it lets go behind it, is held to: absent when the person sends it on.
-   */
-  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly held?: () => boolean; readonly hold?: ((joins?: boolean) => void) | undefined }): Promise<void> {
+  /** `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest. */
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly held?: () => boolean }): Promise<void> {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
     if (waiting.fixed) throw new Error('This message waits until the agent is done.')
-    const putBack = this.registry.queuedPlace(record, id)
-    if (how.hold) this.registry.holdQueued(record, how.hold, id)
-    else this.registry.releaseHolds(record, id)
     // Now means now: a message timed for later loses its time.
     this.registry.untimeQueued(record, id)
     this.registry.moveQueued(record, id, 0)
@@ -14444,7 +14430,7 @@ export class Host {
     const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(recordKey(record))
     if (!turnRunning()) {
       // Nothing to wait for: this is a flush with this message at the head.
-      this.registry.resumeQueue(record, how.hold)
+      this.registry.resumeQueue(record)
       this.#pushQueue(record)
       await this.#drain(record)
       return
@@ -14478,13 +14464,11 @@ export class Host {
           // The turn ended while the steer was on its way: nothing to add to,
           // so the message goes as the next turn, as the person asked.
           this.registry.moveQueued(record, id, 0)
-          this.registry.resumeQueue(record, how.hold)
+          this.registry.resumeQueue(record)
           this.#pushQueue(record)
           await this.#drain(record)
           return
         }
-        // The turn would not take it: it waits where it did, until when it did.
-        putBack()
         this.#pushQueue(record)
         if (!this.#queueBusy(record)) void this.#drain(record)
         throw error
@@ -14496,14 +14480,12 @@ export class Host {
     }
     const key = recordKey(record)
     this.#sendAfterStop.set(key, id)
-    this.registry.resumeQueue(record, how.hold)
+    this.registry.resumeQueue(record)
     this.#pushQueue(record)
     try {
       await how.stop()
     } catch (error) {
       if (this.#sendAfterStop.get(key) === id) this.#sendAfterStop.delete(key)
-      putBack()
-      this.#pushQueue(record)
       throw error
     }
   }
@@ -16735,7 +16717,7 @@ export class Host {
       if (event.turn.status === 'completed' || room) {
         if (room) {
           this.registry.moveQueued(record, madeRoomFor, 0)
-          this.registry.resumeQueue(record, this.registry.queuedHold(record, madeRoomFor))
+          this.registry.resumeQueue(record)
           this.#pushQueue(record)
         }
         void this.#drain(record)
@@ -19018,7 +19000,11 @@ export class Host {
         const record = this.registry.get(params.runtime, params.sessionId)
         if (releases && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
-          this.#resumeHeldQueue(record, effectStarted?.whenDelivered)
+          // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
+          // asked about as it goes, and the person's own are the person's, whoever lets them go on.
+          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
         }
         return result
@@ -19032,7 +19018,9 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
-          this.#resumeHeldQueue(record, effectStarted?.whenDelivered)
+          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
           if (!this.#queueBusy(record)) void this.#drain(record)
           return
@@ -19044,6 +19032,7 @@ export class Host {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone or already going: nothing to send, and no error.
           if (!reply || reply.state === 'sending') return
+          if (reply.fixed) throw new Error('This message waits until the agent is done.')
           const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
           const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
           // Every refusal comes before the queue is touched: a reply that is refused keeps its place and its time.
@@ -19060,7 +19049,19 @@ export class Host {
           if (record.running.size > 0) effectStarted?.whenDelivered?.(true)
           this.#noteReach(params)
           effectStarted?.()
-          await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() }, hold: effectStarted?.whenDelivered })
+          const hold = effectStarted?.whenDelivered, had = this.registry.queuedHold(record, reply.id)
+          if (hold) this.registry.holdQueued(record, hold, reply.id)
+          else this.registry.releaseHolds(record, reply.id)
+          try {
+            await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+          } catch (error) {
+            // Not sent: the reply is as much this browser's as it was before.
+            if (hold && this.registry.queuedHold(record, reply.id) === hold) {
+              if (had) this.registry.holdQueued(record, had, reply.id)
+              else this.registry.releaseHolds(record, reply.id)
+            }
+            throw error
+          }
           return
         }
         effectStarted?.()

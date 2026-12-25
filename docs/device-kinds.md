@@ -123,14 +123,14 @@ desk and not only in the page:
   setting shown, a value its agent does not list, or one its agent left out when
   it ranked them. The desk asks as the call arrives, and again at the moment the
   words would go, a new session's first message included.
-- **A reply that waits** is asked about when its turn comes, whether the browser
-  wrote it or sent on one the person wrote. Where the session no longer asks, the
+- **A reply that waits** is asked about when its turn comes, where the browser
+  wrote it. Where the session no longer asks, the
   queue stops with the reply in it and says why. It stops as well when the browser
   has lost Start work or was removed. The person sends it on: Send now at the
   computer or on a phone, or Continue on a phone.
-  Resuming a stopped queue answers for the replies it lets go, and for no others:
-  a message timed for later keeps the person's time, and a Send now that is
-  refused leaves every waiting reply where it was.
+  What the person wrote stays the person's: a browser may let a stopped queue go
+  on only while the session asks, and what the person changes after that, the
+  setting or the browser's own switches, is not asked about again for their words.
 - **Words for a turn that is running** need a turn that has asked from its
   beginning: an agent may keep to what a turn began on. The browser may make the
   session more careful, and then write to its next turn. A browser that may also

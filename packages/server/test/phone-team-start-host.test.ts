@@ -535,27 +535,26 @@ test('a browser with Start work alone reaches a session only while it asks, at t
   live.finish(); await idle()
   said.length = 0
 
-  // What the person wrote and held is no way round either, once the browser is the one to send it on.
+  // What the person wrote is the person's: the browser may let it go on while the session asks, and what the person
+  // changes after that is theirs to change.
   await set('ask')
   await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Look first' }] })
   await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Publish it' }] })
   await host.call('turn/interrupt', at)
   live.finish(); await idle()
   await until(async () => (await queue()).status === 'paused' || null, 'the stop to hold the queue')
+  await set('allow')
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE }), /does not ask before it runs commands/)
+  await set('ask')
   await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'One more look' }] })
   await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
   await set('allow')
   live.finish()
-  await until(async () => (await queue()).status === 'paused' || null, 'the released message to be held')
-  assert.deepEqual(said, ['Look first', 'One more look'])
-  // A phone, whose person approves on it, sends it on.
-  setKind('phone'); setTiers(['read', 'run', 'answer'])
-  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
   await until(async () => said.length === 3 || null, 'it to go')
   assert.equal(said[2], 'Publish it')
 })
 
-test('a waiting reply goes only while the browser that sent it on may, the ones behind it included, and a refused one keeps its place', async (t) => {
+test('a waiting reply goes only while the browser that wrote it may, and a refused one keeps its place', async (t) => {
   const { host, runtime, project, setTiers, setKind, setPaired } = await desk(t)
   setKind('browser')
   setTiers(['read', 'run'])
@@ -585,22 +584,11 @@ test('a waiting reply goes only while the browser that sent it on may, the ones 
     back()
   }
 
-  // Two replies the person wrote, held by a stop. The browser sends the first now, and the second follows on its word.
-  said.length = 0
-  await type('One'); await type('Two')
-  await host.call('turn/interrupt', at)
-  live.finish()
-  await paused()
-  await host.call('workspace/session/queue', { id: made.id, action: 'now', reply: queue().messages[0]!.id, ...PHONE })
-  await until(async () => said.length === 1 || null, 'the first to go')
-  await set('allow')
-  live.finish()
-  await paused()
-  assert.deepEqual([said, queue().messages.length], [['One'], 1])
-
   // Refused mid-turn, a reply keeps its place in the line and the time it was given.
-  await host.call('turn/queue/now', { ...at, id: queue().messages[0]!.id })
-  await until(async () => said.length === 2 || null, 'the second to go')
+  live.finish()
+  await until(async () => !live.busy || null, 'the turn to end')
+  await set('allow')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Run it all' }] })
   await type('Three'); await type('Later', Date.now() + 3_600_000)
   await set('ask')
   const before = queue().messages
@@ -608,7 +596,7 @@ test('a waiting reply goes only while the browser that sent it on may, the ones 
   assert.deepEqual(queue().messages, before)
 })
 
-test('a browser that resumes a queue holds only what it let go, never a timed message or one that goes by itself', async (t) => {
+test('a browser that lets a stopped queue go on takes none of the person’s replies as its own, and answers for its own still', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')
   setTiers(['read', 'run'])
@@ -618,33 +606,25 @@ test('a browser that resumes a queue holds only what it let go, never a timed me
   const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
   const said: string[] = []
   runtime.onSend = (_session, text) => { said.push(text) }
-  const record = () => host.registry.get(at.runtime, at.sessionId)!
-  const held = () => record().queue.messages.filter(message => host.registry.queuedHold(record(), message.id)).length
-  const type = (text: string, sendAt?: number) => host.call('turn/queue', { ...at, input: [{ type: 'text', text }], ...(sendAt ? { sendAt } : {}) })
-  const resume = () => host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
-
-  // Not paused: the person's reply goes when the turn ends, whoever presses Continue and whatever the setting is then.
-  await type('One')
-  await resume()
-  assert.equal(held(), 0)
-  await live.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
-  live.finish()
-  await until(async () => said.length === 1 || null, 'the person’s own reply to go')
-  await live.setOption(HOST_APPROVALS_OPTION_ID, 'ask')
-
-  // Paused: the reply that was stopped is the browser's to answer for, and the one for tomorrow stays the person's.
-  await type('Two'); await type('Three'); await type('Tomorrow', Date.now() + 86_400_000)
+  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Two' }] })
+  assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'And the docs', key: KEY.replace(/11$/, '12'), ...PHONE }), { queued: true })
   await host.call('turn/interrupt', at)
   live.finish()
-  await until(async () => record().queue.status === 'paused' || null, 'the queue to stop')
-  await resume()
-  await until(async () => said.length === 2 || null, 'the first stopped reply to go')
-  const [three, tomorrow] = await until(async () => record().queue.messages.length === 2 ? record().queue.messages : null, 'two replies to be left')
-  assert.equal(typeof tomorrow!.sendAt, 'number')
-  assert.deepEqual([said, Boolean(host.registry.queuedHold(record(), three!.id)), Boolean(host.registry.queuedHold(record(), tomorrow!.id))], [['One', 'Two'], true, false])
+  await until(async () => queue().status === 'paused' || null, 'the queue to stop')
+  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+  setTiers(['read'])
+  for (const left of [2, 1]) {
+    await until(async () => (live.busy && queue().messages.length === left) || null, 'the person’s reply to go')
+    live.finish()
+  }
+  await until(async () => queue().status === 'paused' || null, 'the browser’s own to wait')
+  assert.deepEqual([said, queue().messages.length], [['One', 'Two'], 1])
+  assert.match(queue().reason ?? '', /may not start work any more/)
 })
 
-test('a Send now the agent or the desk refuses leaves every waiting reply as it was', async (t) => {
+test('a Send now that is refused leaves no waiting reply to answer for', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')
   setTiers(['read', 'run', 'answer'])
@@ -662,7 +642,7 @@ test('a Send now the agent or the desk refuses leaves every waiting reply as it 
   live.steer = async () => { throw new Error('no turn is currently running') }
   const before = record().queue.messages
   await assert.rejects(now(before[1]!.id))
-  assert.deepEqual([record().queue.messages, holds()], [before, [undefined, undefined]])
+  assert.deepEqual([record().queue.messages.length, holds()], [2, [undefined, undefined]])
   live.steer = steer
 
   // One that waits for the agent to be done is not sent now, and the stopped replies beside it keep what they had.
@@ -671,34 +651,10 @@ test('a Send now the agent or the desk refuses leaves every waiting reply as it 
   host.registry.holdQueued(record(), one, before[0]!.id)
   await host.call('turn/interrupt', at)
   await until(async () => record().queue.status === 'paused' || null, 'the queue to stop')
-  const stopped = record().queue
+  const stopped = record().queue, had = holds()
+  assert.equal(had.filter(hold => hold === one).length, 1)
   await assert.rejects(now('fixed'), /waits until the agent is done/)
-  assert.deepEqual([record().queue, holds()], [stopped, [one, undefined, undefined]])
-})
-
-test('replies that go after a browser’s reason for declining are held to that browser too', async (t) => {
-  const { host, runtime, project, setTiers, setKind } = await desk(t)
-  setKind('browser')
-  setTiers(['read', 'run', 'answer'])
-  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
-  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
-  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
-  const said: string[] = []
-  runtime.onSend = (_session, text) => { said.push(text) }
-  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
-  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Two' }] })
-  // This agent ends its turn when it is told no.
-  void live.askApproval(approvalId('ask-1')).then(() => live.interrupt())
-  const need = await until(async () => (await host.call('workspace/thread/read', { id: made.id })).turns.find(turn => turn.type === 'approval'), 'the question')
-  await host.call('workspace/approval/decide', { id: need.id, session: made.id, allow: false, reason: 'Not that folder', ...PHONE })
-  await until(async () => said.length === 1 || null, 'the reason to go')
-  assert.match(said[0]!, /Not that folder/)
-  setTiers(['read'])
-  live.finish()
-  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
-  await until(async () => queue().status === 'paused' || null, 'the queue to stop')
-  assert.deepEqual([said.length, queue().messages.length], [1, 2])
-  assert.match(queue().reason ?? '', /may not start work any more/)
+  assert.deepEqual([record().queue, holds()], [stopped, had])
 })
 
 test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {
