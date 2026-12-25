@@ -21,7 +21,7 @@ or `theme=dark` at the registered logical size.
 | `showcase-run` | 1260 × 520 | A Run's path drawn as it happens, ending on the step that waits for you |
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
 | `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
-| `home-race` | 1200 × 750 | The hero race again, for the home page: it opens on the pick and then plays from the start |
+| `home-race` | 1200 × 618 | The hero race again, for the home page, from the two agents' headers down: it opens on the pick and then plays from the start |
 | `home-limits`, `home-switch` | 588 × 510, 440 × 510 | What is left on each plan; a conversation that changed agent, with the work each agent did |
 | `home-point`, `home-walkthrough` | 440 × 560, 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
 

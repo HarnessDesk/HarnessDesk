@@ -113,12 +113,20 @@ const HomeTeam = ({ name, theme, motion }: { name: 'home-team' | 'home-team-narr
   return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomeTeamScene store={store} narrow={name === 'home-team-narrow'} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
 }
 
-/* The README's race, opening on the pick. A phone-wide window shows one attempt at a time: the picked one. */
+/* What stands above the two attempts on a Team's page: the window's bar, the Team's name and its tabs. */
+const RACE_TOP = 132
+
+/* The README's race, opening on the pick. The wide window starts at the two agents' own headers, because it is the
+   website's first picture and what stands above them pushed the games off the first screen. A phone-wide window
+   shows one attempt at a time: the picked one. */
 const HomeRace = ({ name, theme, motion }: { name: 'home-race' | 'home-race-narrow'; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
   const store = useMemo(() => { const store = withRealNamesAlways(raceStore(theme)); store.stage(3); return store }, [])
   const reduced = useReduced(motion)
+  const narrow = name === 'home-race-narrow'
   return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}>
-    <RaceScene store={store} opening="pick" focused={name === 'home-race-narrow' ? 1 : 0} motion={reduced ? 'reduce' : undefined} />
+    <div className="h-full overflow-hidden"><div style={narrow ? { height: '100%' } : { marginTop: -RACE_TOP, height: `calc(100% + ${RACE_TOP}px)` }}>
+      <RaceScene store={store} opening="pick" focused={narrow ? 1 : 0} motion={reduced ? 'reduce' : undefined} />
+    </div></div>
   </SceneBody></StoreProvider>
 }
 

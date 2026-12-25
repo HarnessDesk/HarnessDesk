@@ -20,8 +20,8 @@ export const SCENES = {
   'home-team': { width: 1200, height: 640 },
   // The same page as a phone-wide window, for a narrow screen: the picture stays readable instead of shrinking.
   'home-team-narrow': { width: 480, height: 712 },
-  // The README's race on the home page: it opens on the pick, as its still does.
-  'home-race': { width: 1200, height: 750 },
+  // The README's race on the home page: it opens on the pick, as its still does, and starts at the agents' headers.
+  'home-race': { width: 1200, height: 618 },
   'home-race-narrow': { width: 520, height: 760 },
   // The smaller pictures. Two share a row, a wide one beside a phone-wide one of the same height, and each is
   // drawn at the size the page shows it, so none is stretched.
