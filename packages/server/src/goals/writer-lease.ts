@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, readlink, rm, type FileHandle } from 'node:fs/promises'
+import { mkdir, open, readFile, readlink, rename, rm, rmdir, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { syncDirectory } from './store.js'
+import { macStart, onMacDisk } from './writer-lease-mac.js'
 
 /** What a process number leaves out: the machine and namespaces it was given in, the boot, and the tick its process started at. */
 interface Start {
@@ -48,13 +49,14 @@ const withoutTime = (error: unknown): string => {
   throw error
 }
 
-/** Linux only, and null whenever something cannot be read: whoever asks then has the number alone. */
+/** Linux and macOS only, and null whenever something cannot be read: whoever asks then has the number alone. */
 export const processStart = async (
   pid: number,
   platform: NodeJS.Platform = process.platform,
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
   follow: (path: string) => Promise<string> = path => readlink(path),
 ): Promise<Start | null> => {
+  if (platform === 'darwin') return macStart().catch(() => null)
   if (platform !== 'linux') return null
   try {
     const [self, machine, numbers, ticks, boot, stat] = await Promise.all([follow('/proc/self'), read('/etc/machine-id'),
@@ -78,10 +80,11 @@ const LOCAL_DISKS: ReadonlySet<string | undefined> = new Set(['ext2', 'ext3', 'e
  * meanwhile, so its mount keeps its number, whatever is mounted over its folder.
  */
 export const onLocalDisk = async (
-  handle: { readonly fd: number },
+  handle: Pick<FileHandle, 'fd' | 'stat'>,
   platform: NodeJS.Platform = process.platform,
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
 ): Promise<boolean> => {
+  if (platform === 'darwin') return onMacDisk(handle).catch(() => false)
   if (platform !== 'linux') return false
   try {
     const id = /^mnt_id:\t(\d+)$/m.exec(await read(`/proc/self/fdinfo/${handle.fd}`))?.[1]
@@ -91,6 +94,16 @@ export const onLocalDisk = async (
   } catch {
     return false
   }
+}
+
+/** Longer than a disk that answers needs. Listing the mounts can wait for one that does not, which need not be this one. */
+const DISK_ANSWER_MS = 1000
+
+/** What a disk says in time. Any other one is not a local one, and no start waits for it. */
+const inTime = async (answer: Promise<boolean>): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<boolean>(resolve => { timer = setTimeout(resolve, DISK_ANSWER_MS, false) })
+  try { return await Promise.race([answer, late]) } finally { clearTimeout(timer) }
 }
 
 /**
@@ -116,6 +129,8 @@ const ended = async (
   return now !== null && now.tick !== tick
 }
 
+const CHANGED = 'The desk writer changed during recovery. Close the other desk and retry.'
+
 export async function acquireDeskWriter(
   home: string,
   write: (handle: FileHandle, text: string) => Promise<void> = async (handle, text) => {
@@ -130,29 +145,29 @@ export async function acquireDeskWriter(
   const recovery = join(home, 'desk-writer-recovery')
   const start = await startOf(process.pid)
   const mine = { version: 1, pid: process.pid, token: randomUUID(), startedAt: Date.now() } satisfies Writer
-  const create = async (): Promise<void> => {
-    const handle = await open(file, 'wx', 0o600)
+  const create = async (at: string): Promise<void> => {
+    const handle = await open(at, 'wx', 0o600)
     try {
-      const said: Writer = start ? { ...mine, start: { ...start, ...(await localDisk(handle) ? { localDisk: true } : {}) } } : mine
+      const said: Writer = start ? { ...mine, start: { ...start, ...(await inTime(localDisk(handle)) ? { localDisk: true } : {}) } } : mine
       await write(handle, JSON.stringify(said))
     } catch (error) {
       await handle.close()
-      await rm(file, { force: true })
+      await rm(at, { force: true })
       throw error
     }
     await handle.close()
-    await syncDirectory(home)
   }
   try {
-    await create()
+    await create(file)
+    await syncDirectory(home)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const lock = await open(file, 'r')
     let observed: Writer
     try {
       observed = ownerOf(await lock.readFile('utf8'))
-      if (!await ended(observed, startOf, () => localDisk(lock))) {
-        throw new Error('Another desk holds this state directory. Close it before opening this desk.')
+      if (!await ended(observed, startOf, () => inTime(localDisk(lock)))) {
+        throw new Error(`Another desk holds this state directory. Close it before opening this desk. If no desk uses it, on this machine or another, move ${file} out of there and try again.`)
       }
     } finally {
       await lock.close()
@@ -162,17 +177,28 @@ export async function acquireDeskWriter(
     } catch {
       throw new Error('Desk writer recovery is already held. Repair desk-writer-recovery before retrying.')
     }
+    // Named by this attempt's own token, so no other folder has it.
+    const next = join(recovery, mine.token)
+    let written = false
     try {
-      // The same lock is still the same process's, and that one has ended. Nothing is asked between this and its removal.
+      await create(next)
+      written = true
+      // The same lock is still the same process's, and that one has ended. Nothing is asked between this and its end.
       const current = ownerOf(await readFile(file, 'utf8'))
-      if (current.token !== observed.token) {
-        throw new Error('The desk writer changed during recovery. Close the other desk and retry.')
-      }
-      await rm(file)
-      await create()
-    } finally {
-      await rm(recovery, { recursive: true })
+      if (current.token !== observed.token) throw new Error(CHANGED)
+      // In one step, and only in the folder that was looked at: another one mounted over it since has no `next` in it,
+      // so the lock that is there stays.
+      await rename(next, file).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ENOENT' || error.code === 'EXDEV' ? new Error(CHANGED, { cause: error }) : error
+      })
+      await syncDirectory(home)
+    } catch (error) {
+      // Where `next` is gone this is another folder now, and the recovery in it is another desk's.
+      if (!written || await rm(next).then(() => true, () => false)) await rmdir(recovery).catch(() => {})
+      throw error
     }
+    // Never with what is in it, which would be another desk's.
+    await rmdir(recovery)
   }
   return {
     async release(): Promise<void> {
