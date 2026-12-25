@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
+import type { RateLimits } from '@harnessdesk/protocol'
 
 const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
@@ -55,6 +56,20 @@ test('quota waits on the named provider window, retries twice, then asks; waitin
   await r.service.ended('fixture:chat', 'turn-4', null)
   assert.equal(r.service.get('fixture:chat')?.state, 'cleared')
   assert.equal(JSON.stringify(r.state), r.before)
+})
+
+test('the reset waited for is the limit an agent names by its id, or the spent one when it only says that a limit was reached', async t => {
+  const lane = (id: string, usedPercent: number, resetsAt: number, scope?: string) => ({ id, label: `The ${id} limit`, usedPercent, windowMinutes: null, resetsAt, ...(scope ? { scope } : {}) })
+  const resetOf = async (limits: RateLimits) => {
+    const r = await rig(t)
+    await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, limits)
+    return r.service.get('fixture:chat')?.resetsAt
+  }
+  assert.equal(await resetOf({ reached: 'five-hour', lanes: [lane('five-hour', 100, 5000), lane('week', 60, 90_000)] }), 5000)
+  assert.equal(await resetOf({ reached: 'rate_limit_reached', lanes: [lane('five-hour', 100, 5000), lane('week', 60, 90_000)] }), 5000)
+  assert.equal(await resetOf({ reached: 'five-hour', lanes: [lane('five-hour', 100, 5000), lane('week', 100, 90_000)] }), 90_000, 'the last of two spent limits holds the account')
+  assert.equal(await resetOf({ reached: 'large', lanes: [lane('week', 60, 90_000), lane('large', 100, 7000, 'Large')] }), 7000, 'one model is out: its own limit stopped the turn')
+  assert.equal(await resetOf({ reached: null, lanes: [lane('week', 60, 90_000)] }), null, 'nothing is out, so there is no reset to wait for')
 })
 
 test('an agent not switched on to work alone is not sent on when its allowance is back: the person is asked', async t => {
@@ -147,8 +162,8 @@ test('missing or unmatched reset windows use one minute then five minutes and ad
   const r = await rig(t)
   await r.service.ended('fixture:chat', 'adapter', { code: 'network', message: 'Recovering', retrying: true })
   assert.equal(r.service.get('fixture:chat'), undefined)
-  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Weekly', windows: [{ label: 'Daily', usedPercent: 100, windowMinutes: 1440, resetsAt: 3000 }] })
-  assert.equal(r.service.get('fixture:chat')?.resetsAt, null)
+  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Weekly', windows: [{ label: 'Daily', usedPercent: 40, windowMinutes: 1440, resetsAt: 3000 }] })
+  assert.equal(r.service.get('fixture:chat')?.resetsAt, null, 'a window with room says nothing about when the account is back')
   await r.advance(59_999); assert.equal(r.retries.length, 0)
   await r.advance(1); assert.equal(r.retries.length, 1)
   await r.service.ended('fixture:chat', 'two', { code: 'interrupted', message: 'Connection interrupted', retrying: false })

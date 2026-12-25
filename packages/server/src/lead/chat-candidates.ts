@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AgentRuntime, LeadChatCandidate, RateLimits } from '@harnessdesk/protocol'
 import { scrub } from '../phone-redact.js'
+import { leadLimitIn } from './limits.js'
 
 const READ_DEADLINE_MS = 2000
 const within = async <T>(read: () => Promise<T>, timeoutMs: number): Promise<T | null> => {
@@ -20,7 +21,7 @@ export const leadChatCandidates = async (runtimes: readonly AgentRuntime[], excl
     if (!info.capabilities.resume || !info.capabilities.listHistory) return null
     const [account, freshLimits] = await Promise.all([within(() => runtime.getAccount(), timeoutMs), within(() => runtime.getRateLimits(), timeoutMs)])
     const limits = freshLimits ?? latest.get(info.id)
-    if (info.capabilities.account && (!account || account.unchecked || !account.accounts.length) || limits?.reached) return null
+    if (info.capabilities.account && (!account || account.unchecked || !account.accounts.length) || leadLimitIn(limits).out) return null
     const name = scrub(info.presentation.name, 80)
     if (!name) return null
     return { key: `agent-${createHash('sha256').update(info.id).digest('hex').slice(0, 16)}`, name, agent: String(info.id) }

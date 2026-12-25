@@ -1,7 +1,8 @@
 import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { bindingLane, isBlocked, parseLeadAgentFile, reachedLaneOf, type AgentRuntime, type LeadAgentAway, type LeadAgentChoose, type LeadAgentFile, type LeadAgentProblem, type LeadAgentView, type LeadBrainNext, type LeadBrainUse, type LeadControlRefusal, type ManagerFailure, type UsageReport } from '@harnessdesk/protocol'
+import { isBlocked, parseLeadAgentFile, type AgentRuntime, type LeadAgentAway, type LeadAgentChoose, type LeadAgentFile, type LeadAgentProblem, type LeadAgentView, type LeadBrainNext, type LeadBrainUse, type LeadControlRefusal, type ManagerFailure, type UsageReport } from '@harnessdesk/protocol'
 import { atomicJson } from '../goals/store.js'
+import { leadLimitOf } from './limits.js'
 import { LeadAgentTransport, type LeadAgentEvent, type LeadAgentTransportOptions, type LeadManagerAgent, type LeadManagerChoice } from './agent-transport.js'
 
 /**
@@ -222,7 +223,7 @@ export class LeadManager {
     if (usage?.error?.needsSignIn) return { problem: 'signed-out' }
     const resting = this.transport.resting(String(runtime.info.id)), known = resting && PROBLEM[resting.failure]
     if (known && known !== 'limit') return { problem: known }
-    const blocked = !!usage && isBlocked(usage), at = blocked ? (reachedLaneOf(usage) ?? bindingLane(usage.lanes))?.resetsAt ?? null : null
+    const limit = usage && leadLimitOf(usage), blocked = !!usage && !!limit?.out, at = blocked ? limit!.resetsAt : null
     // Spent, and nobody says until when: believed for as long as a refusal of its own would be, then tried.
     const undated = blocked && at === null && this.#now() - usage.fetchedAt < UNDATED_MS
     if (known === 'limit' || undated || at !== null && at > this.#now()) return { problem: 'limit', ...(at !== null && at > this.#now() ? { retryAt: at } : {}) }

@@ -1,5 +1,6 @@
 import type { AgentError, LeadChatIncident, RateLimits } from '@harnessdesk/protocol'
 import { scrub } from '../phone-redact.js'
+import { leadLimitIn } from './limits.js'
 import { BACKOFF_MS, INCIDENT_LIMIT, IncidentLedger, RETRY_ATTEMPTS, afterReset, isTimestamp as timestamp, scheduleTimer as schedule } from '../carry-on/incidents.js'
 
 export const LEAD_CHAT_RETRY_ATTEMPTS = RETRY_ATTEMPTS
@@ -185,7 +186,7 @@ export class LeadChatIncidents {
       if (previous?.state === 'moved') return
       const kind = error.code === 'rateLimit' ? 'quota' : error.code === 'credits' ? 'credits' : ['network', 'interrupted'].includes(error.code) ? 'transient' : 'failed'
       const active = previous && !['cleared', 'stopped'].includes(previous.state) ? previous : undefined
-      const reset = kind === 'quota' && limits?.reached ? limits.windows?.find(window => window.label === limits.reached)?.resetsAt : null
+      const reset = kind === 'quota' ? leadLimitIn(limits).resetsAt : null
       const resetsAt = reset != null && timestamp(reset) ? reset : null, now = this.ports.now()
       // A different turn can end while the host is still admitting the claimed retry.
       // Only a retry that crossed the host effect boundary belongs to that successor.
