@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { isFinishedTask, type BackgroundTask } from '@harnessdesk/protocol'
 
 import { Button, CodeBlock, SectionBody, Spinner, Text, ToolRow } from '../design'
@@ -43,6 +43,17 @@ export const taskHasLog = (task: BackgroundTask): boolean => {
 /** A line about a log rather than in it, such as that only its end is shown. */
 export const TaskLogNote = ({ children }: { readonly children: ReactNode }) => <Text as="div" role="meta">{children}</Text>
 
+// A log file can arrive after completion. Allow the usual retry window even
+// when the agent never sends a final update.
+const PendingCommandOutput = () => {
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setExpired(true), 16_000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return expired ? 'Its output was never found.' : 'Fetching what it printed…'
+}
+
 /** What a task ran and what it printed: the plate the transcript draws for a command. */
 export const TaskLog = ({ task }: { task: BackgroundTask }) => {
   const done = isFinishedTask(task)
@@ -61,8 +72,9 @@ export const TaskLog = ({ task }: { task: BackgroundTask }) => {
         <Text role="meta">
           {task.job ? (done ? 'Nothing was logged.' : 'Nothing logged yet.')
             : !done ? 'No output received from the task yet.'
-            : task.outputMissing
+            : task.outputMissing || (task.kind === 'command' && (task.itemId || task.exitCode != null))
               ? 'Its output was never found.'
+              : task.kind === 'command' ? <PendingCommandOutput key={task.id} />
               : 'Fetching what it printed…'}
         </Text>
       )}
