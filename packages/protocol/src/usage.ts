@@ -538,6 +538,31 @@ export const isLaneKnown = (lane: UsageLane): boolean => lane.usageKnown !== fal
 export const laneDecides = (lane: Pick<UsageLane, 'placeholder' | 'inactive'>): boolean =>
   lane.placeholder !== true && lane.inactive !== true
 
+/**
+ * An id for each lane of one reading, in the source's order: a base already taken gets the first free number after it.
+ * Two limits that name their model alike, or not at all, must not share one, because `reached` is looked up by it.
+ */
+export const distinctLaneIds = (): ((base: string) => string) => {
+  const taken = new Set<string>()
+  return (base) => {
+    let id = base
+    for (let nth = 2; taken.has(id); nth += 1) id = `${base}-${nth}`
+    taken.add(id)
+    return id
+  }
+}
+
+/** Whether a reading holds only figures of models that are not in use: they say nothing of the account, neither room nor a stop. */
+export const onlyUnusedModels = (lanes: readonly UsageLane[]): boolean =>
+  lanes.some((lane) => lane.inactive === true) && !lanes.some(laneDecides)
+
+/**
+ * The lanes worth keeping of one reading: a model nobody uses, at nothing, is left out beside limits that count. With
+ * none that counts it stays, because it is then all that tells such a reading from an account that has no limits.
+ */
+export const lanesWorthKeeping = (lanes: readonly UsageLane[]): UsageLane[] =>
+  lanes.some(laneDecides) ? lanes.filter((lane) => lane.inactive !== true || lane.usedPercent > 0) : [...lanes]
+
 /** What a lane has left, or null when the source never said. */
 export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
@@ -977,6 +1002,9 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // A failed read with nothing earlier to keep says nothing at all. One that kept its last good figures is judged on
   // them below, as of when they were read.
   if (report.error && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
+
+  // A balance beside unused models' figures is no answer either: it is what may be spent on top of a plan nobody read.
+  if (report.reached === null && onlyUnusedModels(report.lanes)) return { ...base, status: 'unknown', runsOutAt: null, backAt: null }
 
   // A prepaid balance with no measured plan lane beside it is the account's
   // whole allowance: below zero is a debt, at zero there is nothing to run on.

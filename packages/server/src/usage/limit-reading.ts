@@ -1,5 +1,5 @@
 import {
-  accountBackAt, bindingLane, hasReading, isBlocked, laneDecides, overageCovering, reachedLaneOf, usageIsFresh, type UsageReport,
+  accountBackAt, bindingLane, hasReading, isBlocked, laneDecides, onlyUnusedModels, overageCovering, reachedLaneOf, usageIsFresh, type UsageReport,
 } from '@harnessdesk/protocol'
 
 /*
@@ -17,9 +17,8 @@ export const allowanceOfReport = (report: UsageReport | null, now: number): 'ava
   // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
   if (report.reached !== null || report.lanes.some((lane) => laneDecides(lane) && lane.usedPercent >= 100 && overageCovering(lane, report.lanes) === null)) return 'spent'
   if (now - report.fetchedAt > report.staleAfterMs) return 'unknown'
-  // Nothing here speaks for the account: a failed read with no figures, or only models that are not in use.
-  if (!report.credits && !report.lanes.some(laneDecides) && (report.error || report.lanes.length > 0)) return 'unknown'
-  return 'available'
+  if (onlyUnusedModels(report.lanes)) return 'unknown'
+  return report.error && report.lanes.length === 0 && !report.credits ? 'unknown' : 'available'
 }
 
 export interface LimitReading {

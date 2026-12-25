@@ -118,6 +118,23 @@ test('legacy limits prefer a newer fresh observation for the same account', asyn
   assert.equal((await usage.limitsFor(different))?.account, 'other@example.com', 'never borrow a different account')
 })
 
+test('a limit the agent says was hit stands without a figure: an older file does not replace it', async t => {
+  let reached: string | null = 'spend_limit_reached', down = false
+  const agent = { ...runtime(METERED), info: { ...runtime(METERED).info, capabilities: { metered: true } },
+    getRateLimits: async () => { if (down) throw new Error('no answer'); return { lanes: [], reached, account: 'someone@example.com', fetchedAt: 100_000, staleAfterMs: 120_000 } } } as unknown as AgentRuntime
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, meter]]), now: () => 110_000, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const read = async () => (await usage.refresh(METERED, { byPerson: true })).map(one => [one.reached, one.lanes.length, one.error?.message ?? null])
+  assert.deepEqual(await read(), [['spend_limit_reached', 0, null]])
+  // Neither the agent failing to answer nor the older file read then lifts it.
+  down = true
+  assert.deepEqual(await read(), [['spend_limit_reached', 0, 'no answer']])
+  // The agent answering that nothing is hit does, and the file fills in its figures.
+  down = false
+  reached = null
+  assert.deepEqual(await read(), [[null, 1, null]])
+})
+
 test('rechecking an old source does not cause unbounded reads or change its observation time', async t => {
   let now = 10 * 86_400_000
   let reads = 0

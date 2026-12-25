@@ -1,4 +1,4 @@
-import { hitLimitOf, laneDecides, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
+import { hitLimitOf, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
 
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -24,8 +24,9 @@ export const usageLimits = (value: unknown): RateLimits | null => {
   // A limit that is not in force cannot be the one that was hit. The account may still be out by another.
   const said = typeof raw['reached'] === 'string' ? raw['reached'] : null
   const reached = lanes.some(lane => lane.id === said && lane.inactive) ? hitLimitOf(lanes) : said
-  // No figure of the account and no limit it says was hit: only models that are not in use, or nothing at all.
-  if (reached === null && !lanes.some(laneDecides)) return null
+  // A limit it says was hit is an answer without any figure. Figures of unused models alone are kept too: they decide
+  // nothing, and without them such an account would read as one that has no limits.
+  if (!lanes.length && reached === null) return null
   const at = raw['fetchedAt']
   const credits = object(raw['credits'])
   const money = typeof credits['remaining'] === 'number' && Number.isFinite(credits['remaining']) && typeof credits['unit'] === 'string'

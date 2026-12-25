@@ -1,4 +1,4 @@
-import { isLaneKnown, laneDecides, type UsageReport } from '@harnessdesk/protocol'
+import { isLaneKnown, laneDecides, onlyUnusedModels, type UsageReport } from '@harnessdesk/protocol'
 
 /**
  * Whether an account's own plan pays for its next turn, for a gate that has
@@ -39,6 +39,8 @@ export const planReadAtOf = (report: UsageReport | null): number | null =>
 export const planStandingOf = (report: UsageReport | null, now: number): PlanStanding => {
   if (!report || !paidByPlan(report)) return 'none'
   const windows = planWindows(report)
+  // Billed by a plan, and only models nobody uses were read: nothing says what is left of it, unless a limit was hit.
+  if (windows.length === 0 && onlyUnusedModels(report.lanes)) return report.reached !== null ? 'past' : 'unread'
   if (windows.length === 0) return 'none'
   if (report.reached !== null || windows.some((lane) => isLaneKnown(lane) && lane.usedPercent >= 100)) return 'past'
   if (report.error !== null) return 'unread'

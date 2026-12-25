@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { bindingLane, type UsageReport } from '@harnessdesk/protocol'
+import { bindingLane, usageStandingOf, type UsageReport } from '@harnessdesk/protocol'
 
 import { tempDir } from './scratch.js'
 
@@ -86,9 +86,12 @@ test('a spent model that is not in use stays a figure: nothing reached, nothing 
   assert.equal(limitReadingOf(both, now)?.resetsAt, Date.parse(at(70)))
   assert.equal(limitReadingOf({ ...other, reached: 'spend_limit_reached' }, now)?.resetsAt, null)
 
-  // Figures of models nobody uses are no reading of the account.
-  assert.equal(await new ClaudeFileMeter(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: { limits: [
-    { kind: 'weekly_scoped', percent: 100, severity: 'critical', is_active: false, scope: { model: { display_name: 'Fable' } } }] } } })).read(), null)
+  // Figures of models nobody uses say nothing of the account: neither room nor a stop.
+  for (const percent of [0, 100]) {
+    const alone = await read(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: { limits: [
+      { kind: 'weekly_scoped', percent, severity: 'critical', is_active: false, scope: { model: { display_name: 'Fable' } } }] } } }))
+    assert.deepEqual([alone.lanes.length, alone.reached, allowanceOfReport(alone, now), usageStandingOf(alone, now).status], [1, null, 'unknown', 'unknown'])
+  }
 })
 
 test('a limit for one model that names no model is still not the account\'s', async () => {
@@ -125,6 +128,11 @@ test('two limits that name their model alike each keep an id, so the one that wa
   assert.deepEqual(one.lanes.map(lane => lane.id), ['session', 'weekly_scoped:one-model', 'weekly_scoped:one-model-2'])
   assert.equal(one.reached, 'weekly_scoped:one-model-2')
   assert.equal(limitReadingOf(one, now)?.resetsAt, now + 72 * 3_600_000)
+  // A number the source itself wrote is not taken twice either.
+  const named = (display_name: string, hours: number, active: boolean) => ({ ...row(hours, active), scope: { model: { display_name } } })
+  const three = await read(named('Fable', 1, false), named('Fable', 2, false), named('Fable 2', 72, true))
+  assert.equal(new Set(three.lanes.map(lane => lane.id)).size, 4)
+  assert.equal(limitReadingOf(three, now)?.resetsAt, now + 72 * 3_600_000)
   // An unused one is not shown, and still does not lend its id to the next.
   assert.deepEqual((await read({ ...row(1, false), percent: 0 }, row(72, true))).lanes.map(lane => lane.id), ['session', 'weekly_scoped:one-model-2'])
 })
@@ -139,7 +147,9 @@ test('a spend limit that was reached is a reading of its own beside figures of m
     assert.deepEqual([reading?.reached, reading?.credits?.remaining], ['spend_limit_reached', 0])
     const one = { ...reading, error: null } as unknown as UsageReport
     assert.deepEqual([allowanceOfReport(one, now), limitReadingOf(one, now)?.blocked, limitReadingOf(one, now)?.resetsAt], ['spent', true, null])
-    assert.equal(await read(percent, false), null, 'what is left to spend on top says nothing of the plan')
+    // Without the stop, what is left to spend on top says nothing of the plan.
+    const going = { ...await read(percent, false), error: null } as unknown as UsageReport
+    assert.deepEqual([allowanceOfReport(going, now), usageStandingOf(going, now).status, planStandingOf(going, now)], ['unknown', 'unknown', 'unread'])
   }
 })
 

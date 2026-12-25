@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { hitLimitOf, laneDecides, type UsageLane } from '@harnessdesk/protocol'
+import { distinctLaneIds, hitLimitOf, lanesWorthKeeping, type UsageLane } from '@harnessdesk/protocol'
 
 import { WINDOW_MINUTES, type MeterReading, type UsageMeter } from './meter.js'
 
@@ -187,20 +187,17 @@ export class ClaudeFileMeter implements UsageMeter {
 
     const lanes: UsageLane[] = []
     const limits = Array.isArray(utilization.limits) ? utilization.limits : []
-    // Two limits that name their model alike, or not at all, still need an id each: `reached` is looked up by it.
-    const seen = new Map<string, number>()
+    const distinct = distinctLaneIds()
     for (const [index, limit] of limits.entries()) {
-      const base = idFor(limit, index), nth = (seen.get(base) ?? 0) + 1
-      seen.set(base, nth)
+      const id = distinct(idFor(limit, index))
       if (typeof limit.percent !== 'number' || !Number.isFinite(limit.percent)) continue
       const scope = scopeOf(limit)
       // "Not active" is not "does not apply": a real account with Fable at 97% marked its own weekly inactive at 96%,
       // and that is what stops all work (2026-12-24). So the account's own limits always count. A model's inactive one
-      // is a figure and decides nothing (`UsageLane.inactive`), and an unused model's is no reading at all.
+      // is a figure and decides nothing (`UsageLane.inactive`), and an unused model's is not shown beside others.
       const inactive = limit.is_active === false && scope !== null
-      if (inactive && limit.percent === 0) continue
       lanes.push({
-        id: nth === 1 ? base : `${base}-${nth}`,
+        id,
         label: labelFor(limit.kind, limit.group),
         usedPercent: limit.percent,
         windowMinutes: windowFor(limit.group, limit.kind),
@@ -243,9 +240,9 @@ export class ClaudeFileMeter implements UsageMeter {
       })
     }
 
-    // Figures of models that are not in use are no reading of the account. A spend limit it says was reached is one.
+    // A spend limit it says was reached is an answer of its own, whatever figures are beside it.
     const stopped = extra?.spend_limit_reached === true
-    if (!lanes.some(laneDecides) && !stopped) return null
+    if (lanes.length === 0 && !stopped) return null
 
     const account = file.oauthAccount?.emailAddress?.trim() || null
     const credits =
@@ -262,7 +259,7 @@ export class ClaudeFileMeter implements UsageMeter {
         file.oauthAccount?.organizationRateLimitTier,
         file.oauthAccount?.organizationType,
       ),
-      lanes,
+      lanes: lanesWorthKeeping(lanes),
       credits,
       reached: stopped ? 'spend_limit_reached' : hitLimitOf(lanes),
       // A Claude Code plan is always the rolling windows above; extra usage
