@@ -68,7 +68,7 @@ export { FaceBadge } from './ui/icon-tile'
 export { BrandMark, HarnessMark, type Brand, type BrandMarkProps } from '../components/BrandIcons'
 export {
   AddToTurnIcon, AgentIcon, AlertIcon, ArchiveIcon, ArrowLeftIcon, ArrowRightIcon, BellIcon, BranchIcon, BrainIcon, CaretIcon, CheckIcon, ChevronIcon,
-  ClockIcon, CommitIcon, CopyIcon, CrossIcon, DesktopIcon, DiffIcon, ExtensionIcon, FileIcon, FlowIcon, FolderIcon, GlobeIcon, ImageIcon, InfoIcon, LockIcon,
+  ClockIcon, CommitIcon, CopyIcon, CrossIcon, DesktopIcon, DiffIcon, ExtensionIcon, FileIcon, FlowIcon, FolderIcon, GlobeIcon, ImageIcon, InfoIcon, LocalIcon, LockIcon,
   MobileIcon, MoreIcon, PanelRightIcon, PencilIcon, PinIcon, PlusIcon, QueueIcon, RetryIcon, SearchIcon, SendIcon, SessionIcon, SettingsIcon, ShieldIcon,
   SidebarIcon, SignOutIcon, StopIcon, SubagentIcon, TeamIcon, TerminalIcon, ThemeSystemIcon, TodoDoneIcon, ToolIcon, UnpinIcon, UsageIcon, UserIcon,
 } from '../components/Icons'
