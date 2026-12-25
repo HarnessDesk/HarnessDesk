@@ -295,7 +295,7 @@ test('a task from an assistant starts carefully, counts against the day, and is 
 
 
 
-// Codex did not keep a name given once its first turn was running, so the list showed the whole brief (2026-12-24).
+// A name that reaches Codex as the first turn begins can be refused, and the list then shows the whole brief (2026-12-25).
 test('a task from an assistant has its name before its work begins, and one with no name of its own takes its first line', async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })

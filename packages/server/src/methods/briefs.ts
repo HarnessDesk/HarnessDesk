@@ -130,9 +130,9 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
   const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
-  // A new task is named before its work begins: Codex 0.173 did not keep a name given to a conversation already at work, and
-  // the list showed the whole brief instead (2026-12-24). For an assistant a name that does not stick refuses nothing, and one
-  // that does not answer holds nothing up: the agent was asked before the work, so it still gets the name first.
+  // A new task is named before its work begins: Codex 0.173 now and then refuses a name that reaches it as the first turn
+  // begins, and the task is then left with its opening words (2026-12-25). For an assistant a name that does not stick refuses
+  // nothing, and one that does not answer holds nothing up: the agent was asked before the work, so it still gets the name first.
   if (!assistant) await name()
   else if (!previous) await within(name, undefined, NAME_MS)
   const check = async (live: AgentSession) => {
