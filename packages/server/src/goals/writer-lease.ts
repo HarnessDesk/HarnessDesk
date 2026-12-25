@@ -131,8 +131,8 @@ const ended = async (
   if (dead(owner.pid)) return 'free'
   const { space, boot, tick, localDisk: ownersDisk } = owner.start ?? {}
   const here = await startOf(process.pid)
-  if (!here || space !== here.space || typeof boot !== 'string' || !/^[\da-f-]{36}$/.test(boot) ||
-    typeof tick !== 'string' || !/^\d+$/.test(tick)) return false
+  if (!here || space !== here.space || typeof boot !== 'string' || !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(boot) ||
+    typeof tick !== 'string' || !/^[1-9]\d*$/.test(tick)) return false
   // Two machines made from one image can have the same id, and their boots differ while both run. So another boot is an
   // earlier one only where both had this lock on a disk of their own: one that is local here can be shared from here.
   if (boot !== here.boot) return ownersDisk === true && await localDisk() && 'another'

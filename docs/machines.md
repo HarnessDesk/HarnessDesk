@@ -98,7 +98,7 @@ harnessdesk-host phone pair
 ```
 
 That reaches it from the same network. A server you rent is usually on its provider's own
-network, and your phone cannot reach the address in its code: go on to
+network, and then your phone cannot reach the address in its code: go on to
 [your HarnessDesk account](#from-anywhere-else) before you pair.
 
 `phone pair` draws a code in the terminal. Scan it with the HarnessDesk app,
@@ -222,13 +222,16 @@ Look at what is running first: stopping the host ends its work. The unit starts
 the host once, when the machine starts. It does not bring back a host that you
 stopped or that failed later.
 
-**After a power cut it starts again by itself** on Linux, when its data directory is on
-the machine's own disk (ext4, XFS, Btrfs, ZFS or F2FS). Anywhere else, or when the power
-went while the host was starting, the lock that it left can keep it down.
+**After a power cut it starts again by itself** on Linux, as a rule, when its data
+directory is on the machine's own disk (ext4, XFS, Btrfs, ZFS or F2FS). Anywhere else, or
+when the power went while the host was starting, the lock that it left can keep it down.
 `harnessdesk-host start` then says "The host did not start", and the host's log,
 `~/.harnessdesk-host/logs/host.ndjson`, says "Another desk holds this state directory",
-"The desk writer lock is unreadable" or "Desk writer recovery is already held". If
-`harnessdesk-host status` says that no host is running, move `desk-writer.lock`, and
+"The desk writer lock is unreadable" or "Desk writer recovery is already held".
+
+First make sure that no host runs with this data directory, or two of them would write
+the same data: `pgrep -af managed-serve` prints nothing, the desktop app is closed, and no
+other machine or container shares the directory. Then move `desk-writer.lock`, and
 `desk-writer-recovery` if it is there, out of the data directory and start the host again.
 
 ## Replace it with a newer version
