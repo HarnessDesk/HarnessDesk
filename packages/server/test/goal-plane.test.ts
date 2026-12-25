@@ -521,6 +521,32 @@ test('the current Run ending makes its Team need a person, while continued histo
   }
 })
 
+test('a card left by a Run that a newer Run continues does not keep its Team from finishing (#2953)', async () => {
+  for (const state of ['stalled', 'stopped'] as const) {
+    const proof = await rig()
+    const document = proof.store.read('g1')
+    const card = (id: number, state: string) => ({ ...document.board.intents[0]!, id, state, role: 'writer', claim: null }) as typeof document.board.intents[number]
+    await proof.store.save({ ...document, goal: { ...document.goal, revision: 1, origin: { kind: 'flow', run: 'old' } },
+      board: { ...document.board, intents: [card(1, 'open'), card(2, 'done')] } }, 0)
+    const flow = { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }] } }
+    const round = (cards: number[]) => [{ n: 1, role: 'writer', cards, seats: [], evidence: [], state: 'closed', cause: 'seed' }]
+    const old = { version: 2, id: 'old', goal: 'g1', state, startedAt: 1, rounds: round([1]), document: flow,
+      end: state === 'stalled' ? { kind: 'stalled' } : { kind: 'stopped', by: 'person' } } as unknown as FlowExecution
+    const next = { ...old, id: 'next', continues: 'old', state: 'settled', startedAt: 2, rounds: round([2]), end: { kind: 'complete' } } as unknown as FlowExecution
+    proof.port.executions = () => [old]
+    assert.equal((await proof.plane.view('g1')).activity, state === 'stalled' ? 'needs-you' : 'working')
+    proof.port.executions = () => [old, next]
+    const view = await proof.plane.view('g1')
+    assert.equal(view.activity, 'ready-to-wrap', state)
+    assert.deepEqual(view.board.intents.map((one) => [one.id, one.state]), [[1, 'open'], [2, 'done']], 'it is still there for Wrap to list')
+    // The Run that goes on is still held to its own cards.
+    proof.port.executions = () => [old, { ...next, rounds: [] }]
+    await proof.store.save({ ...proof.store.read('g1'), goal: { ...proof.store.read('g1').goal, revision: 2 },
+      board: { ...document.board, intents: [card(1, 'open'), card(2, 'open')] } }, 1)
+    assert.equal((await proof.plane.view('g1')).activity, 'working')
+  }
+})
+
 /*
  * A finished card must stay finished whatever its run is doing now: the
  * placement rule #996 shared between the board and this Goal's own activity

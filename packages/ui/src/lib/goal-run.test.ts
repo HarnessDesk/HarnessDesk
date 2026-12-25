@@ -29,6 +29,15 @@ describe('goalRunOf — one rule for the room header and the Findings pane (#890
     expect(goalRunOf('g1', goal, cache(run('run-other', 'settled'), run('run-old', 'stopped')))?.id).toBe('run-old')
   })
 
+  it('never one a newer Run continues, whatever state it was left in (#2953)', () => {
+    const goal = view({ origin: { kind: 'flow', run: 'run-old' } as never })
+    const again = (id: string, continues: string, state: FlowExecution['state']) => ({ ...run(id, state), continues }) as FlowExecution
+    for (const left of ['stalled', 'stopped'] as const) {
+      expect(goalRunOf('g1', goal, cache(run('run-old', left), again('run-2', 'run-old', 'settled')))?.id).toBe('run-2')
+      expect(goalRunOf('g1', goal, cache(run('run-old', left), again('run-2', 'run-old', 'stalled'), again('run-3', 'run-2', 'settled')))?.id).toBe('run-3')
+    }
+  })
+
   it('never an older run standing in for a named one not loaded yet', () => {
     const goal = view({ reservation: { run: 'run-new' } })
     expect(goalRunOf('g1', goal, cache(run('run-old', 'stopped')))).toBeNull()

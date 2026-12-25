@@ -45,4 +45,7 @@ it('finds the decision a Team’s live Needs you row waits on: its Run’s open 
   // A Run that ended waits on nobody, and a Team with no Run read yet has nothing to open.
   expect(waitingDecisionOf('goal-1', { teams, flowExecutions: new Map([['run-1', execution('settled')]]) })).toBeNull()
   expect(waitingDecisionOf('goal-1', { teams, flowExecutions: new Map() })).toBeNull()
+  // Nor does one a newer Run continues, whatever it was still asking (#2953).
+  const next: FlowExecution = { ...execution('running'), id: 'run-2', continues: 'run-1', rounds: [] }
+  expect(waitingDecisionOf('goal-1', { teams, flowExecutions: new Map([['run-1', execution('stalled')], ['run-2', next]]) })).toBeNull()
 })

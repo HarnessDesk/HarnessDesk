@@ -44,7 +44,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  // card shows its first sentence, so that sentence carries the ask.
  const attention=():string=>{
   if(fromRun && execution?.state==='stopped' && runStopper(end)?.who==='person'){
-   const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned').length
+   const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned' && !input.leftBehind?.has(card.id)).length
    const note=execution.reason && !/^(?:You|The person) stopped this (?:Run|flow)\b/i.test(execution.reason)?` Your note: ${execution.reason}`:''
    return `Open the Team to run it again, or wrap it when you are done.${left?` ${left} unfinished ${left===1?'task is':'tasks are'} kept.`:''}${note}`
   }

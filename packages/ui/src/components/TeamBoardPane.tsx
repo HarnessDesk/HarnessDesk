@@ -664,10 +664,10 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
             ])}
             searchText={intent => {
               const copy = jobCopy(intent, room, snapshot)
-              const stranded = strandedFor(intent, now, attached)
               const placement = placed.get(intent.id)
+              const stranded = placement?.column === 'aside' ? null : strandedFor(intent, now, attached)
               const reason = stranded !== null ? strandedCopy(intent, room, snapshot, stranded).listed
-                : placement?.column === 'needs' ? placement.why : null
+                : placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
               const outcome = intent.state === 'done' && !reason ? shownOutcome(intent) : null
@@ -934,7 +934,7 @@ const IntentCard = ({
   const session = assignee
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))
     : null
-  const stranded = strandedFor(intent, now, attached)
+  const stranded = role?.continued ? null : strandedFor(intent, now, attached)
   const strandedWords = stranded !== null ? strandedCopy(intent, room, snapshot, stranded) : null
   const holderCeiling = intent.claim
     ? seatCeilingOf(session?.settings, snapshot.flowRuns.get(room) ?? [], intent.claim.runtime, intent.claim.sessionId)
@@ -962,7 +962,8 @@ const IntentCard = ({
        has nothing to "Answer", but the person still needs a way to finish the
        card, so this falls back to "Mark done" rather than leaving the menu
        with no finishing verb at all. */
-    ...(role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
+    ...(role?.continued ? [] // Nothing reads an answer to a Run that a newer Run continues.
+      : role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
       : role?.kind === 'person' && role.unchanged && intent.state !== 'done' && intent.state !== 'abandoned'
         ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
@@ -1025,7 +1026,7 @@ const IntentCard = ({
             : []),
         ]
 
-  const primary = intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
+  const primary = role?.continued ? undefined : intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
       ? role.review || role.unchanged ? verbs.find(one => one.review || one.answer) : { label: 'Answer…', answer: true as const }
@@ -1085,9 +1086,9 @@ const IntentCard = ({
     : checksNow.every(one => chipOf(one).outcome === 'passed') ? 'Passed' : 'Not passed'
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null))
+  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null))
   const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent)!) : null
-  const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
+  const needsOwner = !host && !role?.continued && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
     : assignee && intent.state === 'blocked' && intent.blockedBy === 'hand' ? 'Stopped by' : null
@@ -1098,6 +1099,7 @@ const IntentCard = ({
   const face = assignee ? <IconTile variant="bare" shape="face" size="navigation">{mark}</IconTile> : null
   /* The card in columns: what it asks of a person, the answer it left, its age and the part it plays. */
   const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? placement.why : null)
+  const left = placement?.column === 'aside' && placement.why ? sentence(placement.why) : null
   const answer = !asks && intent.outcome ? stepName(shownOutcome(intent)!) : null
   const age = describeAge(now - intent.updatedAt)
   const summary = evidenceSummary(evidence, intent.state === 'done')
@@ -1261,9 +1263,9 @@ const IntentCard = ({
          before it. */
       standing={
         <StateMark state={placement?.column === 'working' ? 'working' : 'quiet'}
-          details={answer ? [age] : []}
+          details={left || answer ? [age] : []}
           title={`Last changed ${new Date(intent.updatedAt).toLocaleString()}`}>
-          {answer ?? age}
+          {left ?? answer ?? age}
         </StateMark>
       }
       meta={summary || intent.files.length > 0 || waitsOn || intent.handoff ? (

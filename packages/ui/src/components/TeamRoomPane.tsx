@@ -9,6 +9,7 @@ import { InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
 
 import {
+  cardsLeftBehind,
   checkoutWait,
   endedOnPersonAnswer,
   flowStepOf,
@@ -1067,7 +1068,8 @@ export const TeamRoomPane = ({
   // list does not ask it a second time.
   // A claim nobody is working on says why and offers its card, never only "Review the Board": the peer list is the
   // host's own test for it, and before that answers only a cause the window can see counts (`lib/stranded.ts`).
-  const stranded = goal?.activity === 'needs-you' && team ? strandedCards(team.intents, Date.now(), {
+  const leftBehind = cardsLeftBehind(runs)
+  const stranded = goal?.activity === 'needs-you' && team ? strandedCards(team.intents.filter(card => !leftBehind.has(card.id)), Date.now(), {
     runtimes: snapshot.runtimes, readiness: info => readinessOfRuntime(info, snapshot),
     seats: [...goal.members, ...(goal.pastMembers ?? [])],
   }, peers ? claim => peers.some(peer => peer.here && peer.runtime === claim.runtime && peer.sessionId === claim.sessionId) : null) : []

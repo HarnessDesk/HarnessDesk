@@ -311,8 +311,9 @@ export class GoalPlane {
     // A person's own answer that no rule follows is their decision, already made (endedOnPersonAnswer).
     const endingNeedsYou = (current?.end?.kind === 'unrouted' && !endedOnPersonAnswer(current)) || current?.end?.kind === 'budget' || current?.end?.kind === 'stalled' ||
       (current?.state === 'stopped' && current.end?.kind === 'stopped' && current.end.by === 'desk')
-    const placements = board.intents.map((intent) => {
-      const step = flowStepOf(intent, run, executions)
+    const steps = board.intents.map((intent) => flowStepOf(intent, run, executions))
+    const placements = board.intents.map((intent, index) => {
+      const step = steps[index] ?? null
       return placeCard({
         intent,
         evidence: evidenceForCard(intent, board.intents, evidence, run, executions),
@@ -335,7 +336,8 @@ export class GoalPlane {
       needsYou: endingNeedsYou || personNeedsYou || Boolean(checkoutWait(current) ?? pullRequestWait(current)),
       busy,
       liveFlow,
-      cards: board.intents,
+      // A card a newer Run left behind is history: it does not keep the Team from finishing.
+      cards: board.intents.filter((_, index) => !steps[index]?.continued),
       dependencies,
     })
     // A reservation may name a successor that has no execution yet. Its
