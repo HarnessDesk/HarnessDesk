@@ -104,10 +104,20 @@ desk and not only in the page:
 
 - **Once.** An approval, a Flow step and a request of the Lead's worker are
   allowed once or declined. What would stand for longer is chosen at the computer.
-- **A key.** A start and a message carry one, so a page that lost its link and
-  asks again does it once ([phone-actions.md](phone-actions.md)).
+- **A key.** A start, a message, words for a turn, a stop and a check run again
+  carry one, a string of the key's own form (`PHONE_START_KEY`), so a page that
+  lost its link and asks again does it once ([phone-actions.md](phone-actions.md)).
+- **Permissions at a start.** A session starts on what it would open on by
+  itself or on something more careful, by the rule a running session's
+  permissions are changed by (`phonePermissionValues`). A wider choice, or one
+  that has another agent approve, is refused before anything is made. The page
+  is offered only the choices it may pick (`startDefaults.permissions`).
+- **Declining with a reason.** The reason goes to the agent as a message, so it
+  needs Start work as well as Answer. With Answer alone a request is declined
+  without one, and `capabilities.denyWithReason` is false.
 - **What it was shown.** One of the Lead's cards is decided only as the page was
   offered it: that card, at that revision. A plan that repeats by itself, a
+  plan that asks for more money or rounds than the goal has now, a
   result that is published by accepting it, a change of the Lead's permissions
   or limits, and a card that cannot be read whole say `atDesk` and are decided
   at the computer.
@@ -115,8 +125,10 @@ desk and not only in the page:
   `startedBy.via` is `browser`, with the browser's name. The phones' switch for
   saved Flows says nothing about a browser: its own row does.
 
-Turning a switch off holds for the next call, and for a Team that is still being
-prepared. The open page is told at once (`may` in `workspace/read` and its
+Turning a switch off holds for the next call, and for one the desk is still
+getting ready: whether the browser may start work is asked again right before a
+session is made, a message is sent, a check is run again or a Run is started or
+stopped, and a browser that was removed meanwhile may not. The open page is told at once (`may` in `workspace/read` and its
 event), and draws only what is granted. Every call of a browser's that starts or
 answers something is written to the desk's log, with the browser and the call
 and nothing of what it said.
@@ -129,7 +141,14 @@ could read conversations agreed to less: it keeps the four calls and the one
 topic it had (`BROWSER_SURFACE`: `workspace/read`, `workspace/team/run/read`,
 `workspace/team/changes` and `phone/unpair`; `workspace`), whatever is turned on
 beside it. Its row in Settings offers **Allow** for reading conversations, with
-today's words, and the two switches once that is done.
+today's words, and the two switches once that is done. Agreeing gives reading
+and nothing else: Start work and Answer are off after it, whatever the record
+carried from before.
+
+A browser's row changes one thing at a time (`phone/device/update` with `turn`
+or `agree`), and the desk changes that against what it holds. A window that read
+the row earlier cannot put back what another one took away, and a whole list of
+grants for a browser is refused.
 
 ### What a browser is sent
 
@@ -145,7 +164,14 @@ is left out, and an answer that cannot be read at all is refused. So:
   money: no cost, balance or spend;
 - a request for approval is there with its command and reason whole, or not at
   all, and the same goes for a Flow's preview and for a plan of the Lead's;
-- the Lead's memory, rules, settings and limits are not sent;
+- the Lead's memory, rules, settings and money limits are not sent; a plan says
+  its rounds. What the desk writes to its Lead when a saved task's time comes
+  names those limits, so a browser is sent one line of it, the task's title;
+- a refusal names an account by its agent, as above, whatever the person typed
+  for it; every sentence that says why goes through one place
+  (`browserRefusalWords`);
+- an answer the desk keeps under a key is cut to its named fields when it is
+  answered again, as it was the first time;
 - an answer about one thing the person opened, whose type is made for a phone
   field by field and names no account (a change, a finding, a background task, a
   plugin card), is passed on as the phone has it.
@@ -304,10 +330,15 @@ code that is not accepted, and what is paired stays as it is.
   it can never load a browser as a phone. When such a build rewrites the file
   it drops `others`: a downgrade forgets browsers and assistants. A forgotten
   one is refused as not paired.
-- **A Run an assistant or a browser started** says so (`startedBy.via` is
-  `assistant` or `browser`). A build from before that word cannot read it, so after a downgrade it
-  holds back the Team of such a Run instead of carrying it on. The Run itself
-  is kept, and reads again on a build that knows it.
+- **A Run a browser started** says so (`startedBy.via` is `browser`), and is
+  kept in words an older build reads: the file has a phone's stamp with
+  `device: browser` beside it, a field v0.8.0-beta.4 passes over. After a
+  downgrade that build carries the Run on and calls it a phone's; read here
+  again it is a browser's.
+- **A Run an assistant started** says `assistant`. A build from before that word
+  cannot read it, so after a downgrade it holds back the Team of such a Run
+  instead of carrying it on. The Run itself is kept, and reads again on a build
+  that knows it.
 - **A kind this build does not know** is written back as the JSON it was. It
   gets no access and no row, is not counted, and is not told it is unpaired,
   which would have it delete a key that is still good on the build that made

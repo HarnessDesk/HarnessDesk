@@ -31,6 +31,13 @@ may do, each to something it is already shown. The code is
   however many came after it; of answered keys the newest 40 a phone are
   kept. The file never holds the words. A new session and a message carry a key
   when the device sends one: a browser always does, a phone from before does not.
+  A new session's key is freed by a refusal from before the session was made;
+  once one may have been made, the key stays taken and no second is.
+- **The file is not guessed at.** Only a file that is not there is an empty one.
+  While it cannot be read, or a key cannot be written down, nothing is done
+  under a key, the phone is told so (`failed`), and the next use tries again. A
+  damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
+  deleted, with one line in the log; the keys that can be read in it still hold.
 
 ## The six
 

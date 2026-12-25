@@ -11610,5 +11610,6 @@ stays at the computer. A browser let in under the older words keeps what they
 said until it is allowed again.
 
 Rejected: granting a browser the phone's defaults as it pairs; one switch for
-both, since starting and approving together is the whole of it; and leaving the
-limits to the page.
+both, since starting and approving together is the whole of it; leaving the
+limits to the page; and changing a browser's grants as a whole list, since a
+window that read the list earlier would put back what another took away.
