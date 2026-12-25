@@ -98,10 +98,13 @@ export class LeadManager {
    * change when it is between the key and an agent, which the Lead's own process has to start again for.
    */
   async choose({ use, next }: LeadAgentChoose, restart: (apply: () => Promise<void>) => Promise<void> = apply => apply()): Promise<void> {
-    // Who takes over when it runs out is read at each request: nothing under way changes.
+    // Who takes over when it runs out is read as one is opened. One that already stands in gives way, or it would go on for
+    // as long as its conversation does; the one they chose to run it stays.
     if (next) {
       if (next.kind === 'agent' && !this.options.runtimes().some(runtime => String(runtime.info.id) === next.agent)) throw refusal('lead-agent-missing')
       await this.#write(file => ({ ...file, next }))
+      const live = this.transport.agent ?? this.transport.opening, { use: runs } = await this.#read()
+      if (live === null ? this.transport.choosing : runs.kind !== 'agent' || runs.agent !== live) this.transport.retire()
     }
     if (!use) { this.options.changed?.(); return }
     if (use.kind === 'agent' && !this.options.runtimes().some(runtime => String(runtime.info.id) === use.agent)) throw refusal('lead-agent-missing')
