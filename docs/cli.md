@@ -43,7 +43,7 @@ Use `harnessdesk --help` to list commands and `harnessdesk <command> --help` for
 
 ## Flags every command takes
 
-- `--home DIR`: The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`.
+- `--home DIR`: The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`, or `~/.harnessdesk-host` for the command a background host installs.
 - `--json`: Print JSON on stdout instead of text: one object for a command, one object per line for a stream. Errors still go to stderr.
 - `--trace-wire`: Write every message sent to and received from the desk to stderr, one JSON object per line. For finding out what a command did; not a stable format.
 

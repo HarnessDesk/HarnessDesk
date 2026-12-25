@@ -62,7 +62,8 @@ if [ -z "$node" ]; then
   echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
   exit 69
 fi
-${setup}exec "$node" "$archive/${program}" "$@"
+# Node 22 calls its own SQLite experimental at every start, which reads like a fault here.
+${setup}exec "$node" --disable-warning=ExperimentalWarning "$archive/${program}" "$@"
 `
 
 const hostLauncher = launcher('packages/server/dist/src/bin.js')

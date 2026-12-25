@@ -1403,8 +1403,13 @@ test('start model precedence is route, ordinary option, legacy option, then prof
 test('the install command names the package manager that put this Codex here', async () => {
   const { installCommandFor } = await import('../src/runtime.js')
   assert.equal(installCommandFor('/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js'), 'npm i -g @openai/codex')
-  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex'), 'brew install codex')
-  assert.equal(installCommandFor(null), 'brew install codex')
+  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex', 'darwin'), 'brew install codex')
+  assert.equal(installCommandFor(null, 'darwin'), 'brew install codex')
+  // Homebrew is the exception on a Linux server, and is not there at all on Windows.
+  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex', 'linux'), 'brew install codex')
+  assert.equal(installCommandFor('/usr/local/bin/codex-nowhere', 'linux'), 'npm i -g @openai/codex')
+  assert.equal(installCommandFor(null, 'linux'), 'npm i -g @openai/codex')
+  assert.equal(installCommandFor(null, 'win32'), 'npm i -g @openai/codex')
 })
 
 test('a Codex that could not read its catalogue says so on the model option', async () => {

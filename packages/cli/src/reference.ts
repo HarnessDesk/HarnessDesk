@@ -51,7 +51,7 @@ export const GLOBAL_OPTIONS: readonly OptionDoc[] = [
     flag: '--home',
     value: 'DIR',
     description:
-      'The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`.',
+      'The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`, or `~/.harnessdesk-host` for the command a background host installs.',
   },
   {
     flag: '--json',

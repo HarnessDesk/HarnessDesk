@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -1325,4 +1326,15 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
   assert.equal(await answer.exit, changed ? 4 : 0, answer.output().stderr)
   if (changed) assert.match(answer.output().stderr, /refused.*committed changes/)
   else assert.deepEqual((await flowRig.settled(d, run.id)).end, { kind: 'complete' })
+})
+
+test('a reader that stops early, as `| head` does, ends the command without a stack trace', async t => {
+  const child = spawn(process.execPath, [bin, '--help'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  t.after(() => { child.kill() })
+  // Gone before the command has started, so its first write already finds nobody.
+  child.stdout.destroy()
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr += String(chunk) })
+  const [code] = await once(child, 'close') as [number | null]
+  assert.deepEqual([code, stderr], [0, ''])
 })

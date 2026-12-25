@@ -122,7 +122,7 @@ const commandFixture = async (t, name) => {
   }
   const { bin, files } = JSON.parse(await readFile(new URL('../packages/cli/package.json', import.meta.url), 'utf8'))
   await put('packages/server/package.json', JSON.stringify({ name: '@harnessdesk/server', type: 'module', files: ['dist'] }))
-  await put('packages/server/dist/src/bin.js', 'console.log("host")')
+  await put('packages/server/dist/src/bin.js', 'process.emitWarning("SQLite", "ExperimentalWarning"); console.log("host")')
   // The real command's entry and published files, so moving either fails here and not on a person's server.
   await put('packages/cli/package.json', JSON.stringify({ name: '@harnessdesk/cli', type: 'module', files, bin }))
   await put(join('packages/cli', bin.harnessdesk), 'console.log(JSON.stringify([process.env.HARNESSDESK_HOME, ...process.argv.slice(2)]))')
@@ -145,7 +145,9 @@ test('the archive installs the harnessdesk command beside the host, and it talks
   // The host keeps a home of its own. Without this the command would look for the app's and find no desk.
   assert.deepEqual(ask({}), [join(home, '.harnessdesk-host'), 'sessions', '--json'])
   assert.deepEqual(ask({ HARNESSDESK_HOME: '/srv/desk' }), ['/srv/desk', 'sessions', '--json'])
-  assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), 'host\n')
+  // Node's note about its own SQLite reads like a fault at every start, so neither program prints it.
+  const host = spawnSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' })
+  assert.deepEqual([host.stdout, host.stderr], ['host\n', ''])
   // Installing the same archive again changes nothing and still succeeds.
   install()
   assert.equal(await readlink(command), join(dest, 'bin/harnessdesk'))

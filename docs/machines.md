@@ -52,8 +52,8 @@ sh ./harnessdesk-host/install.sh
 
 If your shell does not find `harnessdesk-host` by its name alone, sign in again or
 use the full path. Use your own version and target in the archive name. `status` prints JSON
-with the version, protocol version, port and private launch token. Keep
-that output private. `stop` shuts down the host and its work. The default
+with the version, protocol version, port, private launch token and whether the host is
+unlocked. Keep that output private. `stop` shuts down the host and its work. The default
 host data directory is `~/.harnessdesk-host`. If you set
 `HARNESSDESK_HOME`, set it consistently for every launcher command and use a
 dedicated directory. To move to a newer archive later, see

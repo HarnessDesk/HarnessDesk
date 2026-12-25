@@ -266,18 +266,21 @@ const PRESENTATION = {
 /**
  * The install command that matches how *this* Codex got here, so the update
  * advisory names the package manager that can actually replace it: an npm
- * global install lives under `node_modules/@openai/codex`, anything else is
- * assumed to be Homebrew's. Unknown stays the documented default.
+ * global install lives under `node_modules/@openai/codex` and Homebrew's under
+ * `Cellar`. Anything else, and none at all, gets the usual one of the system:
+ * Homebrew on a Mac, npm where a machine seldom has Homebrew.
  */
-export const installCommandFor = (path: string | null | undefined): string => {
-  if (!path) return 'brew install codex'
+export const installCommandFor = (path: string | null | undefined, platform: NodeJS.Platform = process.platform): string => {
+  const usual = platform === 'darwin' ? 'brew install codex' : 'npm i -g @openai/codex'
+  if (!path) return usual
   let real = path
   try {
     real = realpathSync(path) // `/opt/homebrew/bin/codex` is npm's symlink as often as brew's binary
   } catch {
     // A path that no longer resolves is judged by its spelling.
   }
-  return /node_modules\/@openai\/codex\//.test(real) ? 'npm i -g @openai/codex' : 'brew install codex'
+  if (/node_modules\/@openai\/codex\//.test(real)) return 'npm i -g @openai/codex'
+  return /\/Cellar\//.test(real) ? 'brew install codex' : usual
 }
 
 type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; refused?: boolean; handle?: AgentSession }
