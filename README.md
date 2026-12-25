@@ -92,7 +92,16 @@ See [what each plan has left](docs/usage-dashboard.md). Then [change agent and k
 
 ## Say yes from your phone <sup>Beta</sup>
 
-Answer what waits, see whether a change is ready, or start a saved Flow. The iPhone app is in testing. [From your phone&nbsp;→](docs/getting-started.md#from-your-phone)
+Answer what waits, see whether a change is ready, or start a Flow. The iPhone app is in testing. [How it works&nbsp;→](docs/getting-started.md#from-your-phone)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark) and (min-width: 641px)" srcset="docs/images/app/readme-phone-dark.webp" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app/readme-phone-narrow-dark.webp" />
+    <source media="(max-width: 640px)" srcset="docs/images/app/readme-phone-narrow-light.webp" />
+    <img src="docs/images/app/readme-phone-light.webp" width="100%" alt="HarnessDesk on an iPhone. Codex asks to run pnpm test, with Deny and Allow once. Beside it, the same change is ready: checks passed, Claude Code approved it, and the merge waits for you at your computer. Last, a sheet that asks whether to start a Team, with who writes and who reviews." />
+  </picture>
+</p>
 
 ## Start from the assistant you already use <sup>Beta</sup>
 
