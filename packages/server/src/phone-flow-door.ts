@@ -540,7 +540,11 @@ export class PhoneFlowDoor {
       // If the answer's write is lost the key stays claimed for that Run, and the next call asks the stop again.
       // A Run this key found stopped was not stopped by it, unless the key is an earlier try of its own; and one that
       // ended by itself while it was being asked was not stopped at all.
-      return settle(runs.of(run)?.state !== 'ended' && (before === 'running' || again) ? 'stopped' : 'not-running')
+      const result = runs.of(run)?.state !== 'ended' && (before === 'running' || again) ? 'stopped' : 'not-running'
+      // Somebody else stopped it while this key was being written, and the key does not say so. Its answer is written
+      // down before it is given: a later call would read the bare key as this one's own stop and say otherwise.
+      if (result === 'not-running' && runs.of(run)?.state !== 'ended' && !held && named.state === 'running') await starts.stopped(device.id, key, result)
+      return settle(result)
     })()
     this.#stopping.set(slot, { team, run, done })
     try { return { state: await done } } finally { this.#stopping.delete(slot) }

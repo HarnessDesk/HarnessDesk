@@ -97,6 +97,7 @@ export class PhoneActs {
   constructor(private readonly path: string, private readonly now: () => number = Date.now, private readonly warn: (line: string) => void = () => {}) {}
 
   /** Reads the file once. A read that fails leaves nothing in hand and throws, so the next use reads it again. */
+  #setAside = false
   #load(): Promise<void> {
     if (this.#acts) return Promise.resolve()
     return this.#loading ??= (async () => {
@@ -116,7 +117,9 @@ export class PhoneActs {
       // What of a damaged file can be read still holds, on the disk as here: the next start of the desk reads it there.
       // A file that cannot be set aside is not written over either.
       if (!whole) {
-        await copyFile(this.path, `${this.path}.damaged-${this.now()}-${randomUUID().slice(0, 8)}`)
+        // Once: a disk that takes the copy and not the new file would collect one for every request.
+        if (!this.#setAside) await copyFile(this.path, `${this.path}.damaged-${this.now()}-${randomUUID().slice(0, 8)}`)
+        this.#setAside = true
         await this.#put(acts)
         this.warn('the record of keyed requests was damaged; it was set aside and a new one begun')
       }

@@ -331,9 +331,14 @@ export type AccountNames = readonly { readonly typed: string; readonly agent: st
 const SHORTEST_CUT = 4
 const LONGEST_SCRUBBED = 400
 const LETTER = /[\p{L}\p{N}]/u
+/** What a name must have some of. One made of marks alone ("-") would stand all over a sentence. */
+const NAMING = /[\p{L}\p{N}\p{Extended_Pictographic}]/u
 /** The words the desk's own sentences are made of. An account called one of them names nobody, and replacing it would spoil the sentence. */
 const PLAIN_WORDS: ReadonlySet<string> = new Set((
-  'a an and are as at be been before but by can cannot could did do does for from had has have here if in into is it its later may message more new no not nothing now of off on once one only open or other out ' +
+  'a again already an and another answer answered any approval are as at available be been before being but by change changed check checks choice choices choose chosen code confirm confirmed created conversation desk ended failed ' +
+  'file files finish finished first folder found free full goes going kind know left level list look made make means message messages mode model models moved must name named need needs next offered original permission photo photos ' +
+  'press project question read ready reason refresh refused request run running say sending sign signed step take taken taking their thing time under wait waiting what work working wrong yet ' +
+  'by can cannot could did do does for from had has have here if in into is it its later may message more new no not nothing now of off on once one only open or other out ' +
   'over read reply run same see send sent session set should so start started still stop stopped team than that the then there these they this to too try turn turned until up use used was were what when where which ' +
   'while will with work you your account agent browser check command computer flow phone settings'
 ).split(' '))
@@ -344,7 +349,7 @@ const PLAIN_WORDS: ReadonlySet<string> = new Set((
  */
 const withoutAccounts = (text: string, names: AccountNames): string => {
   const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
-    .filter(({ name }) => LETTER.test(name) && !PLAIN_WORDS.has(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)
+    .filter(({ name }) => NAMING.test(name) && !PLAIN_WORDS.has(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)
   if (spelled.length === 0) return text
   /** How much of the sentence from here on is this name, or 0. */
   const standsAt = (at: number, name: string): number => {
@@ -358,6 +363,9 @@ const withoutAccounts = (text: string, names: AccountNames): string => {
   for (let at = 0; at < text.length;) {
     const inside = at > 0 && LETTER.test(text[at - 1]!) && LETTER.test(text[at]!)
     let found = 0, by = ''
+    // An agent's own name that is there already stays whole: an account's may be the first word of it.
+    const given = inside ? undefined : names.find(({ agent }) => text.startsWith(agent, at) && !LETTER.test(text[at + agent.length] ?? ''))?.agent
+    if (given !== undefined) { made += given; at += given.length; continue }
     if (!inside) for (const { name, agent } of spelled) { const length = standsAt(at, name); if (length > found) { found = length; by = agent } }
     if (found) { made += by; at += found } else { made += text[at]; at++ }
   }

@@ -1480,6 +1480,31 @@ test('a Run that had stopped before a key was taken is not said to have been sto
   } finally { await d.done() }
 })
 
+test('a Run somebody else stops while a stop’s key is being written gets one answer from that key', async () => {
+  const d = await door()
+  try {
+    // Run 1 of the Team, which has gone on to a later one.
+    const later = teamRun()
+    d.state.team = { ...later, facts: { ...later.facts, execution: { ...later.facts.execution, id: 'run-2' } } }
+    d.state.runState['run-1'] = 'running'
+    const phone = await d.pair(), stop = () => phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })
+    const { claimStop, stopped } = PhoneStarts.prototype
+    PhoneStarts.prototype.claimStop = async function (...args) { const claim = await claimStop.apply(this, args); d.state.runState['run-1'] = 'stopped'; return claim }
+    PhoneStarts.prototype.stopped = async () => { throw new Error('the disk is full') }
+    // It was not this key's doing, and that cannot be written down: nothing is said that a later call would take back.
+    try { assert.equal((await stop()).ok, false) } finally { Object.assign(PhoneStarts.prototype, { claimStop, stopped }) }
+    const answer = (await stop()).result
+    assert.deepEqual((await stop()).result, answer)
+    // Where it can be, that is the key's answer from then on.
+    d.state.runState['run-1'] = 'running'
+    PhoneStarts.prototype.claimStop = async function (...args) { const claim = await claimStop.apply(this, args); d.state.runState['run-1'] = 'stopped'; return claim }
+    const other = () => phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(2) })
+    try { assert.deepEqual((await other()).result, { state: 'not-running' }) } finally { PhoneStarts.prototype.claimStop = claimStop }
+    assert.deepEqual((await other()).result, { state: 'not-running' })
+    phone.close()
+  } finally { await d.done() }
+})
+
 test('with the record lost and set again, a stop reaches only the Run it names: two keys for one Run, and a later Run untouched', async () => {
   const first = await door()
   let phoneKey: PhoneSim['key'], deskPub: string

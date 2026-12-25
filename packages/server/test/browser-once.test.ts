@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, NoModelsAvailableError, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { approvalId, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
@@ -61,10 +61,10 @@ const rig = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
       if (state.createFails === 'before') throw new Error('the folder is not there')
       began?.()
       state.created++
-      // The agent's own answer to the request, before a session was there and after.
-      if (state.createFails === 'refused') throw Object.assign(new Error('Authentication required'), { code: -32000 })
-      if (state.createFails === 'no models') throw new NoModelsAvailableError('Agent A')
-      if (state.createFails === 'refused later') { began?.made?.(); throw Object.assign(new Error('Authentication required'), { code: -32000 }) }
+      // The agent's own answer: to the request that opens the session (its adapter says so), and to a later one.
+      if (state.createFails === 'refused') throw refusedToOpen(Object.assign(new Error('Authentication required'), { code: -32000 }))
+      if (state.createFails === 'no models') throw refusedToOpen(new NoModelsAvailableError('Agent A'))
+      if (state.createFails === 'refused later') throw Object.assign(new Error('That effort is not offered'), { code: -32602 })
       if (state.createFails === 'after') throw new Error('the link to the agent dropped')
       return { id: 'new-1' } as never
     },
@@ -104,7 +104,7 @@ test('a start that may have made its session keeps its key and never makes a sec
   assert.equal(state.created, 1)
 })
 
-test('a start the agent itself refused says why and frees its key; one refused once the session was there keeps it', async t => {
+test('a start the agent itself refused says why and frees its key; one that refused only what came next keeps it', async t => {
   const { work, state } = await rig(t)
   const start = (n: number) => work.sessionStart({ text: 'Fix the importer', key: key(n), ...BROWSER })
   state.createFails = 'no models'
@@ -254,6 +254,16 @@ test('a damaged file of keys is set aside, never deleted, and a new one begun wi
     assert.ok(JSON.parse(await readFile(path, 'utf8')).acts.some((act: { key: string }) => act.key === key(2)))
     if (n === 3) assert.deepEqual(await acts.once('browser-1', key(1), 'steer', SESSION, added), { problem: NOT_SETTLED, code: 'keyUsed' }, 'a row that can be read still holds')
   }
+})
+
+test('a damaged file that cannot be replaced is copied once, not for every request', async t => {
+  const dir = await scratch(t), path = join(dir, 'phone-acts.json'), acts = new PhoneActs(path)
+  await writeFile(path, '7')
+  await mkdir(`${path}.tmp`)
+  for (const n of [1, 2, 3]) assert.ok('code' in await acts.once('browser-1', key(n), 'steer', SESSION, added))
+  assert.equal((await readdir(dir)).filter(name => name.includes('.damaged-')).length, 1)
+  await rm(`${path}.tmp`, { recursive: true })
+  assert.deepEqual(await acts.once('browser-1', key(1), 'steer', SESSION, added), { state: 'added' })
 })
 
 test('a key that cannot be written down does nothing, says so plainly, and is free', async t => {

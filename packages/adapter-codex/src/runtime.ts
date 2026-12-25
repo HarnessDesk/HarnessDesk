@@ -56,6 +56,7 @@ import {
   type Session,
   type SessionId,
   type SessionStatus,
+  refusedToOpen,
   type SessionOptions,
   type SessionSummary,
   type SkillInfo,
@@ -1412,7 +1413,7 @@ export class CodexRuntime implements AgentRuntime {
       ...(options.ephemeral ? { ephemeral: true } : {}),
       ...this.#developerInstructions(),
       ...start,
-    })
+    }).catch((error: unknown) => { throw refusedToOpen(error) })
     const session = await this.#register(response.thread, stateFromStartResponse(response), projection, {
       created: true,
       route: options.route ?? null,

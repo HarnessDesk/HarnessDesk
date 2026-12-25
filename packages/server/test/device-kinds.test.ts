@@ -236,7 +236,7 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached },
     assistantProjects: () => ({ offered: ['acme-app'], of: (folder: string) => folder === '/work/acme-app' ? 'acme-app' : null }),
-    accountNames: () => [{ typed: 'Private Client', agent: 'Agent A 2' }, { typed: 'Private', agent: 'Agent B 2' }],
+    accountNames: () => [{ typed: 'Private Client', agent: 'Agent A 2' }, { typed: 'Private', agent: 'Agent B 2' }, { typed: '🦊', agent: 'Agent C 2' }, { typed: 'first', agent: 'Agent D 2' }, { typed: 'Agent A', agent: 'Agent A 3' }],
   }
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
@@ -617,6 +617,10 @@ test('a refusal that names an account by the name typed for it reaches a browser
     ['Reopen this conversation at the desk to continue with "Private Client".', 'Reopen this conversation at the desk to continue with "Agent A 2".'],
     ['Sign in again on the computer to go on with Private Cl…', 'Sign in again on the computer to go on with Agent A 2'],
     ['Privately, this phone cannot do that.', 'Privately, this browser cannot do that.'],
+    // A name of one mark, one that is a word of the desk's own sentences, and one that begins an agent's name.
+    ['🦊 has no models available.', 'Agent C 2 has no models available.'],
+    ['The session was created, but its first message did not start.', 'The session was created, but its first message did not start.'],
+    ['Agent A 2 is signed out, and Agent A is not.', 'Agent A 2 is signed out, and Agent A 3 is not.'],
   ] as const) {
     answers['workspace/session/send'] = new Error(thrown)
     assert.equal((await sim.request('workspace/session/send', { id: 'agent-a:s1', text: 'Hello', key: KEY })).error.message, said)

@@ -13325,9 +13325,10 @@ export class Host {
         timer = setTimeout(() => resolve(null), ACCOUNT_NAME_DEADLINE_MS)
       })
       const status = await Promise.race([asked, deadline])
-      const label = status?.accounts[0]?.label?.trim()
+      const account = status?.accounts[0], label = account?.label?.trim()
       if (label) {
-        this.#accountLabels.set(runtime, label)
+        // A key's or a cloud's label is the same words for everybody, and names nobody.
+        if (!account!.anonymous && !SHARED_SIGN_INS.has(label)) this.#accountLabels.set(runtime, label)
         return label
       }
     } catch {
@@ -19351,6 +19352,9 @@ export class Host {
  * gets either way.
  */
 const ACCOUNT_NAME_DEADLINE_MS = 2_000
+
+/** What an agent says of a sign-in that is no person's: the same words for everybody, and so nobody's name. */
+const SHARED_SIGN_INS: ReadonlySet<string> = new Set(['API key', 'ChatGPT account', 'Amazon Bedrock', 'Google Cloud'])
 
 /**
  * One conversation, as a key — the protocol's own `sessionKey`, which is what

@@ -54,6 +54,7 @@ import {
   type CeilingLevel,
   NO_CAPABILITIES,
   NoModelsAvailableError,
+  refusedToOpen,
   noModelsAvailableMessage,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
@@ -4235,16 +4236,16 @@ export class AcpRuntime implements AgentRuntime {
         // Only the agent's own reply carries a code; a timeout or a lost connection says nothing about the open.
         if (track && error instanceof AcpError && error.code !== undefined) track.refused = true
         if (method === 'session/new' && error instanceof AcpError && error.code === -32601) {
-          throw new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code)
+          throw refusedToOpen(new AcpError(`${this.#name} is missing the ACP session/new method. Select an ACP agent version that can open conversations.`, error.code))
         }
         // An empty or unready model catalogue is the account's state, said in product words with a code a
         // surface can act on; the agent's own "Internal error" is read, never shown.
         if (method === 'session/new' && isNoModelsRefusal(error)) {
           this.#config.logger?.info?.('the agent has no models available', { agent: this.#config.id, error: describeAcp(error) })
           this.#noteNoModels(true)
-          throw new NoModelsAvailableError(this.#name)
+          throw refusedToOpen(new NoModelsAvailableError(this.#name))
         }
-        throw error
+        throw method === 'session/new' ? refusedToOpen(error) : error
       }
     }
     // The peer can persist a fork before answering; its worker must outlive

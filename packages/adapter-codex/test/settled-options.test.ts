@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import type { CodexProtocol } from '@harnessdesk/codex'
-import type { AgentEvent, AgentSession } from '@harnessdesk/protocol'
+import { openedNone, type AgentEvent, type AgentSession } from '@harnessdesk/protocol'
 
 import { CodexRuntime } from '../src/index.js'
 import type { CodexSession } from '../src/session.js'
@@ -252,4 +252,14 @@ test('an ordinary model pick beside a profile is kept', async (t) => {
   const { runtime } = await codex(t, {}, undefined, home)
   const session = await runtime.createSession({ cwd: '/w', options: { codexProfile: 'sol', model: 'gpt-6.3-sol' } })
   assert.equal(modelOf(session), 'gpt-6.3-sol')
+})
+
+test('a refused thread is told from a refused setting of a thread already there', async (t) => {
+  const { runtime, events } = await codex(t, {})
+  const failure = (options: Record<string, string>) => runtime.createSession({ cwd: '/w', options }).then(() => assert.fail('it opened'), (error: unknown) => error)
+  const opened = () => events.filter((event) => event.type === 'session/started').length
+  assert.equal(openedNone(await failure({ permissions: 'nowhere' })), true)
+  assert.equal(opened(), 0)
+  assert.equal(openedNone(await failure({ mode: 'nowhere' })), false)
+  assert.equal(opened(), 1)
 })
