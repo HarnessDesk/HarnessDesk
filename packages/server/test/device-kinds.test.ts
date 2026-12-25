@@ -160,13 +160,13 @@ const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
 /** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
 const RUN_PAGE = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you', reason: 'Waiting for an answer', laterField: 'later-value',
+  state: 'needs-you', reason: 'later-value', laterField: 'later-value',
   needs: [
     { kind: 'approval', title: 'Run the tests', detail: 'pnpm test', session: 'agent-a:s1', request: 'approval-7', risk: 'high', laterField: 'later-value' },
-    { kind: 'desk', title: 'Merge the change' },
+    { kind: 'desk', title: 'Merge the change', detail: 'later-value' },
   ],
   steps: [
-    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'later-value · fixture-model', runs: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
     { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
   plan: {
@@ -182,7 +182,7 @@ const RUN_PAGE = {
 }
 const RUN_PAGE_FOR_A_BROWSER = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review' }, startedBy: 'phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you', reason: 'Waiting for an answer',
+  state: 'needs-you',
   needs: [{ kind: 'approval', title: 'Run the tests', detail: 'pnpm test', risk: 'high' }, { kind: 'desk', title: 'Merge the change' }],
   steps: [
     { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
@@ -422,7 +422,7 @@ test('a browser’s run page is cut by name, whatever it is handed', () => {
   // A value of the wrong kind is not passed on as it is: a word it does not know, a list that is not one, a row it cannot read.
   const odd = browserTeamRun({ ...RUN_PAGE, startedBy: 'someone', landing: { open: true }, reason: 7, needs: 'none', steps: [null, { n: 'one' }, RUN_PAGE.steps[0]], checks: [{ name: 'verify' }], reviews: [RUN_PAGE.reviews[0], 'approve'],
     subject: { commit: 7, branch: ['x'], candidates: 'two' } })
-  assert.deepEqual([odd.startedBy, odd.landing, odd.reason, odd.needs, odd.steps.length, odd.checks, odd.reviews.length, odd.subject], ['other', 'not-ready', undefined, [], 1, [], 1, { commit: null, candidates: 0 }])
+  assert.deepEqual([odd.startedBy, odd.landing, 'reason' in odd, odd.needs, odd.steps.length, odd.checks, odd.reviews.length, odd.subject], ['other', 'not-ready', false, [], 1, [], 1, { commit: null, candidates: 0 }])
   // What is no run page at all is refused, never sent on as it came.
   for (const not of [null, 'a page', [], { run: 'r', team: 't' }, { run: 'r', team: 't', state: 'made-up' }, { team: 't', state: 'running' }]) assert.throws(() => browserTeamRun(not), /cannot be shown/)
   // Only that call's answer is cut this way; the work's rows have their own cut, and a change is content the person asked to read.
@@ -1265,7 +1265,7 @@ test('a browser drops invalid plan indexes without renumbering steps', () => {
 })
 
 test('a browser is told the agent, never the name of the account it runs on', () => {
-  const work = { name: 'Agent A Jane Doe', agent: 'Agent A', model: 'Model One', brand: 'agentmark' }, home = { ...work, name: 'Agent A home' }
+  const work = { name: 'Agent A Jane Doe', agent: 'Agent A', model: 'Jane Doe · Model One', runs: 'Model One', brand: 'agentmark' }, home = { ...work, name: 'Agent A home' }
   const teamOf = (...seats: unknown[]) => browserWorkSnapshot({ items: [{ id: 'team', kind: 'team', phase: 'running', updatedAt: 1, team: { workers: seats.map(seat => ({ seat })) } }] }).items[0]?.team?.agents
   assert.deepEqual(teamOf(work, home), [{ name: 'Agent A', brand: 'agentmark' }], 'two accounts of one agent are one entry')
   // A row that says only the account's name is an agent, and no more.

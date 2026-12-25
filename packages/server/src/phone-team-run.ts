@@ -273,6 +273,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     for (const id of round.cards) {
       const card = cardOf.get(id)
       if (!card || card.state === 'done' || card.state === 'abandoned') continue
+      // A plugin's step waits for the person while its question is open, and works on its own the rest of the time.
+      if (kind === 'host' && !facts.consents?.has(id)) continue
       desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: 'This step is decided at the computer.' })
     }
   }

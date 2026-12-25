@@ -294,7 +294,7 @@ The Team's item in the snapshot carries the same derivation in a light form
 each step of the Flow stands), for the most recently changed Teams, so the list
 never says more than the page.
 
-`path` follows the rule the desk's own Teams board follows: a step is read from
+`path` follows the rule the desk's own page for a Team follows: a step is read from
 its latest round, and is `waiting` only while it waits for the person: a
 request that is open, a card its seat blocked by hand with a reason, or waiting
 replies that were held. The page carries `path` too, and each opened step says

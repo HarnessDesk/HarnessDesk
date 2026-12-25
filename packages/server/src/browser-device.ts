@@ -98,7 +98,7 @@ const rows = <T>(value: unknown, row: (one: Record<string, unknown>) => T | null
   Array.isArray(value) ? value.flatMap(one => { const from = record(one), made = from ? row(from) : null; return made ? [made] : [] }) : []
 const label = (value: unknown): PhoneAgentLabel | null => {
   const from = record(value)
-  return from ? { name: agentName(from), ...optional('model', words(from['model'], 120)), ...optional('brand', words(from['brand'], 32)) } : null
+  return from ? { name: agentName(from), ...optional('model', words(from['runs'], 120)), ...optional('brand', words(from['brand'], 32)) } : null
 }
 
 const stepIndex = (value: unknown, length: number): number | undefined =>
@@ -139,10 +139,10 @@ export const browserTeamRun = (page: unknown): BrowserTeamRun => {
     run, team, flow: { name: words(record(from['flow'])?.['name'], 200) },
     startedBy: oneOf(from['startedBy'], ['phone', 'desk', 'other'] as const) ?? 'other',
     ...optional('startedAt', number(from['startedAt'])), ...optional('endedAt', number(from['endedAt'])),
-    state, ...optional('reason', words(from['reason'], 600)),
+    state,
     needs: rows<BrowserRunNeed>(from['needs'], need => {
       const kind = oneOf(need['kind'], ['approval', 'question', 'desk'] as const)
-      return kind ? { kind, title: words(need['title'], 300), ...optional('detail', words(need['detail'], 2000)), ...optional('risk', oneOf(need['risk'], ['low', 'high'] as const) ?? undefined) } : null
+      return kind ? { kind, title: words(need['title'], 300), ...optional('detail', kind === 'desk' ? '' : words(need['detail'], 2000)), ...optional('risk', oneOf(need['risk'], ['low', 'high'] as const) ?? undefined) } : null
     }),
     ...optional('plan', plan),
     steps: rows<PhoneRunStep>(from['steps'], step => {

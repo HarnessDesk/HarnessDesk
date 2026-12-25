@@ -18494,9 +18494,11 @@ export class Host {
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
       const known = this.#runtimes.get(seat.session.runtime), name = known ? this.#infoOf(known).presentation.name : 'Agent'
       // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs. A
-      // name someone typed for an account may hold the same mark, so it is taken off whole where it is known.
-      const model = seat.seatLabel.startsWith(`${name} · `) ? seat.seatLabel.slice(name.length + 3) : seat.seatLabel.split(' · ').slice(1).join(' · ')
-      return { name, agent: this.#agentOf(seat.session.runtime), ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+      // name someone typed for an account may hold the same mark, and may have been another one then, so `runs` is
+      // said only of an agent whose name nobody types.
+      const model = seat.seatLabel === name ? '' : seat.seatLabel.startsWith(`${name} · `) ? seat.seatLabel.slice(name.length + 3) : seat.seatLabel.split(' · ').slice(1).join(' · ')
+      const runs = known && !this.options.accounts?.slotOf(known.info)?.asksName && seat.seatLabel.startsWith(`${name} · `) ? model : ''
+      return { name, agent: this.#agentOf(seat.session.runtime), ...(model ? { model } : {}), ...(runs ? { runs } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
     }
     const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
     // The seats that wait for the person with no request open, as the window's own roster reads them: a card blocked by

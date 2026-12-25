@@ -346,18 +346,18 @@ test('a phone’s Run page and list say the agent beside its account, and which 
   const second = runtimeId('fake-2')
   const account = new FakeRuntime({ id: second })
   // The name the person gave this account, as an agent's own account rows carry it.
-  Object.assign(account.info, { presentation: { ...account.info.presentation, name: 'Fake Jane Doe' } })
+  Object.assign(account.info, { presentation: { ...account.info.presentation, name: 'Fake · Jane Doe' } })
   const { host, project } = await desk(t, { prefer: 'fake-2', runtime: account,
-    accounts: { canAdd: () => false, slotOf: (info: RuntimeInfo) => ({ agent: runtimeId('fake'), home: null, removable: info.id === second }) } as unknown as AccountFactory })
+    accounts: { canAdd: () => false, slotOf: (info: RuntimeInfo) => ({ agent: runtimeId('fake'), home: null, removable: info.id === second, asksName: info.id === second }) } as unknown as AccountFactory })
   const flow = flowNamed(await host.call('workspace/team/flows', { project, ...ASSISTANT }))
   await host.call('workspace/team/preview', { project, flow: flow.id, goal: 'Fix it', revision: flow.revision, key: 'key-00001', ...ASSISTANT })
   const started = await host.call('workspace/team/start', { project, flow: flow.id, goal: 'Fix it', key: 'key-00001', ...ASSISTANT })
   assert.ok(started.run, JSON.stringify(started))
   const read = () => host.call('workspace/team/run/read', { id: started.id })
   const page = await read(), agent = page.steps[0]?.agent
-  assert.deepEqual([agent?.name, agent?.agent], ['Fake Jane Doe', 'Fake Runtime'])
+  assert.deepEqual([agent?.name, agent?.agent, agent?.runs], ['Fake · Jane Doe', 'Fake Runtime', undefined])
   const row = async () => (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
-  assert.deepEqual((await row())?.team?.workers.map(worker => [worker.seat.name, worker.seat.agent]), [['Fake Jane Doe', 'Fake Runtime']])
+  assert.deepEqual((await row())?.team?.workers.map(worker => [worker.seat.name, worker.seat.agent]), [['Fake · Jane Doe', 'Fake Runtime']])
   for (const sent of [browserResult('workspace/team/run/read', page), browserResult('workspace/read', await host.call('workspace/read', {}))]) assert.doesNotMatch(JSON.stringify(sent), /Jane/)
   assert.equal(page.path?.[0]?.state, 'working')
   // Its seat blocks the card by hand and asks nothing: the step waits for the person, as it does on the desk.

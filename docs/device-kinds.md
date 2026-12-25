@@ -97,7 +97,7 @@ its Flow, at most 40, where `state` is `done`, `working`, `waiting` (for the
 person: a request, a card its seat blocked by hand with a reason, or waiting
 replies that were held), `blocked` (it waits for evidence, or stands in a
 stalled Run), `stopped` or `future`. It is derived on the host by the
-rule the desk's own Teams board follows.
+rule the desk's own page for a Team follows.
 
 Nothing else of the phone's snapshot reaches a browser: not usage, the Lead's
 board, its autonomy table or memory, models, the agents this desk has, plugin
@@ -107,8 +107,11 @@ and a repeat that changes nothing for that browser is not sent.
 
 A Team's run page (`workspace/team/run/read`) is cut the same way
 (`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
-without the name of whoever started the Run (`startedByName`), with the agent
-itself where the phone reads the name of its account, and without
+without the name of whoever started the Run (`startedByName`), without the
+desk's own sentence for why it stopped or stalled (`reason`, and the `detail`
+of what waits at the desk), which can name accounts, with the agent
+itself where the phone reads the name of its account and its model only where
+no such name can be in it (`runs`), and without
 each need's `session` and `request`, the ids the answer calls take and a
 browser can never make. Its `plan` is the Flow the Run follows, so that a page
 can draw the steps that have not opened yet: `steps` (`{ name, kind, count }`,

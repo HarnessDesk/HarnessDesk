@@ -48,10 +48,11 @@ const sink = new RegExp([
   // Strings read as HTML.
   String.raw`\b(?:innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|DOMParser|parseFromString|setHTMLUnsafe|parseHTMLUnsafe|srcdoc|srcDoc)\b`,
   String.raw`\bdocument\s*\.\s*write(?:ln)?\b`,
-  String.raw`\bdangerouslySetInnerHTML(?:['"]\s*\]?)?\s*[:=]`,
+  // The property under any spelling; only the name in quotes is let by, as a type leaves it out of its properties.
+  String.raw`(?<!['"])\bdangerouslySetInnerHTML\b|\bdangerouslySetInnerHTML['"]\s*\]?\s*[:=]`,
   // Styles that are not in a stylesheet of ours.
-  String.raw`<style\b|\b(?:createElement|createElementNS)\s*\([^)]*['"\u0060]style['"\u0060]`,
-  String.raw`\bsetAttribute(?:NS)?\s*\([^)]*['"\u0060]style['"\u0060]`,
+  String.raw`<style\b|\b(?:createElement|createElementNS)\s*\([^)]*['"\u0060][sS][tT][yY][lL][eE]['"\u0060]`,
+  String.raw`\bsetAttribute(?:NS)?\s*\([^)]*['"\u0060][sS][tT][yY][lL][eE]['"\u0060]`,
   String.raw`\bnew\s+CSSStyleSheet\b|\badoptedStyleSheets\b|\binsertRule\b`,
 ].join('|'))
 
@@ -124,6 +125,8 @@ test('the web graph rejects HTML string writes and injected styles', () => {
     '<iframe srcDoc={markup} />',
     'document.adoptedStyleSheets = [sheet]',
     'sheet.insertRule(rule)',
+    'const Html = ({ dangerouslySetInnerHTML }: Props) => <div {...{ dangerouslySetInnerHTML }} />',
+    "document.head.append(document.createElement('STYLE'))",
   ]) assert.match(source, sink)
   assert.doesNotMatch("type Props = Omit<ElementProps, 'dangerouslySetInnerHTML'>", sink)
 })

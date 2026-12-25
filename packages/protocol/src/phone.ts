@@ -403,6 +403,8 @@ export interface PhoneAgentLabel {
    */
   readonly agent?: string
   readonly model?: string
+  /** `model` again, on a Team's seats, where nothing of an account's name can be in it. A browser is sent this as the model. */
+  readonly runs?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -1259,14 +1261,16 @@ export interface BrowserWorkSnapshot {
 export interface BrowserRunNeed {
   readonly kind: PhoneRunNeed['kind']
   readonly title: string
+  /** What is asked, on an approval or a question. Never on what waits at the desk, whose words are the desk's own. */
   readonly detail?: string
   readonly risk?: 'low' | 'high'
 }
 
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
- * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
- * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
+ * in, as the rows are: the phone's page without the name of whoever started the Run, without the desk's own sentence
+ * for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which only
+ * the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
 export interface BrowserTeamRun {
@@ -1277,7 +1281,6 @@ export interface BrowserTeamRun {
   readonly startedAt?: number
   readonly endedAt?: number
   readonly state: PhoneRunState
-  readonly reason?: string
   readonly needs: readonly BrowserRunNeed[]
   /** Bounded display data for the whole Flow, shared with phones. Absent on older desks. */
   readonly plan?: PhoneRunPlan

@@ -760,13 +760,14 @@ test('a plugin step waits for the person only while its question is open', () =>
     const flow = run.document.format === 'agents' ? run.document.flow : null
     assert.ok(flow)
     const asked = { ...run, document: { ...run.document, flow: { ...flow, roles: [{ id: 'ask', kind: 'consent', consent: { plugin: 'p', action: 'a', for: 'b' } }] } } } as unknown as FlowExecution
-    return phoneTeamRun({ ...atReferee([]), execution: asked, cards: [card(1, 'ask', 'open')], ...more })?.path?.[0]?.state
+    const page = phoneTeamRun({ ...atReferee([]), execution: asked, cards: [card(1, 'ask', 'open')], ...more })
+    return [page?.path?.[0]?.state, page?.state, page?.needs.length]
   }
-  assert.equal(at({}, { consents: new Set([1]) }), 'waiting')
-  assert.equal(at({}), 'working', 'it was asked, and nothing asks now')
-  assert.equal(at({}, { consents: new Set([2]) }), 'working', 'another step’s question')
-  assert.equal(at({ state: 'stalled' }), 'blocked')
-  assert.equal(at({ state: 'stopped' }), 'stopped')
+  assert.deepEqual(at({}, { consents: new Set([1]) }), ['waiting', 'needs-you', 1])
+  assert.deepEqual(at({}), ['working', 'running', 0], 'it was asked, and nothing asks now')
+  assert.deepEqual(at({}, { consents: new Set([2]) }), ['working', 'running', 0], 'another step’s question')
+  assert.equal(at({ state: 'stalled' })[0], 'blocked')
+  assert.equal(at({ state: 'stopped' })[0], 'stopped')
 })
 
 test('the plan omits unnamed rules, names multiplicity only above one, and is all-or-nothing at its limits', () => {
