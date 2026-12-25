@@ -90,10 +90,13 @@ projection, built by naming what goes in (`browserWorkSnapshot`):
 
 `agents` is what the row's marks are drawn from: `{ name, brand }` for each
 different agent in the Team, in seat order and at most eight, where `brand` is
-the key of a mark and is left out when there is none. A Team that has no Run
+the key of a mark and is left out when there is none. `name` is the agent, not
+the account it runs on, so two accounts of one agent are one entry. A Team that has no Run
 has them too. `path` is the Team's progress: `{ name, state }` for each step of
 its Flow, at most 40, where `state` is `done`, `working`, `waiting` (for the
-person), `blocked`, `stopped` or `future`. It is derived on the host by the
+person: a request, a card its seat blocked by hand with a reason, or waiting
+replies that were held), `blocked` (it waits for evidence, or stands in a
+stalled Run), `stopped` or `future`. It is derived on the host by the
 rule the desk's own Teams board follows.
 
 Nothing else of the phone's snapshot reaches a browser: not usage, the Lead's
@@ -104,7 +107,8 @@ and a repeat that changes nothing for that browser is not sent.
 
 A Team's run page (`workspace/team/run/read`) is cut the same way
 (`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
-without the name of whoever started the Run (`startedByName`) and without
+without the name of whoever started the Run (`startedByName`), with the agent
+itself where the phone reads the name of its account, and without
 each need's `session` and `request`, the ids the answer calls take and a
 browser can never make. Its `plan` is the Flow the Run follows, so that a page
 can draw the steps that have not opened yet: `steps` (`{ name, kind, count }`,

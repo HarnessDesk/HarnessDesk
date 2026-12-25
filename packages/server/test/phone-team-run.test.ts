@@ -739,6 +739,10 @@ test('a step is read from its latest round, as the desk’s own drawing reads it
   assert.equal(stands(again), 'working')
   assert.equal(stands({ ...again, waiting: new Set(['seat-writer']) }), 'waiting', 'its seat asks the person')
   assert.equal(stands({ ...again, waiting: new Set(['seat-reviewer']) }), 'working', 'another seat’s question is not this step’s')
+  // Its card blocked by hand, which stalls the Run: still a step that waits for the person.
+  const byHand = { ...again, execution: { ...again.execution, state: 'stalled' as const }, cards: [...again.cards.slice(0, 3), { ...card(4, 'writer', 'open'), state: 'blocked' as const, blockedBy: 'hand' as const, blockedReason: 'Which key do I use?' }] }
+  assert.equal(stands({ ...byHand, waiting: new Set(['seat-writer']) }), 'waiting')
+  assert.equal(stands(byHand), 'blocked')
   // A check run again after its round closed is at work, though the round is not open.
   const checking = { execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed')],
     { operations: [{ id: 'check-1', kind: 'check', card: 2, state: 'started' } as unknown as FlowExecution['operations'][number]] }), cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'open')] }
@@ -748,6 +752,21 @@ test('a step is read from its latest round, as the desk’s own drawing reads it
   assert.equal(stands({ execution: execution([two]), cards: [card(1, 'writer', 'done', 'committed'), card(2, 'writer', 'open')] }), 'working')
   assert.equal(stands({ execution: execution([two], { state: 'stalled' }), cards: [card(1, 'writer', 'done', 'committed'), card(2, 'writer', 'open')] }), 'blocked')
   assert.equal(stands({ execution: execution([round(1, 'referee', 'running')]), cards: [card(1, 'referee', 'open')] }, 3), 'waiting')
+})
+
+test('a plugin step waits for the person only while its question is open', () => {
+  const at = (over: Partial<FlowExecution>, more: Partial<PhoneRunFacts> = {}) => {
+    const run = execution([round(1, 'ask', 'running')], { steps: [{ phase: 'started', role: 'ask', card: 1, kind: 'consent', operation: 'op-1', run: 'flow-run-1', consentId: 'c1' }] as unknown as FlowExecution['steps'], ...over })
+    const flow = run.document.format === 'agents' ? run.document.flow : null
+    assert.ok(flow)
+    const asked = { ...run, document: { ...run.document, flow: { ...flow, roles: [{ id: 'ask', kind: 'consent', consent: { plugin: 'p', action: 'a', for: 'b' } }] } } } as unknown as FlowExecution
+    return phoneTeamRun({ ...atReferee([]), execution: asked, cards: [card(1, 'ask', 'open')], ...more })?.path?.[0]?.state
+  }
+  assert.equal(at({}, { consents: new Set([1]) }), 'waiting')
+  assert.equal(at({}), 'working', 'it was asked, and nothing asks now')
+  assert.equal(at({}, { consents: new Set([2]) }), 'working', 'another step’s question')
+  assert.equal(at({ state: 'stalled' }), 'blocked')
+  assert.equal(at({ state: 'stopped' }), 'stopped')
 })
 
 test('the plan omits unnamed rules, names multiplicity only above one, and is all-or-nothing at its limits', () => {

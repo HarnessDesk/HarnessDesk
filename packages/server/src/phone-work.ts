@@ -130,7 +130,8 @@ export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platfo
 
 /** What the host gathers of a Team's latest Flow run, for `phoneTeamRun` to read. */
 export interface PhoneTeamRunSource {
-  readonly facts: Omit<PhoneRunFacts, 'asks' | 'waiting'>
+  /** `waiting` holds the seats that wait for the person with no request open; those that ask are added here. */
+  readonly facts: Omit<PhoneRunFacts, 'asks'>
   /** The Team's open seats: the seat's id, its conversation, and the name it is listed under. */
   readonly seats: readonly { readonly id: string; readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
   /** The writing seat's conversation, when the Run's change is in exactly one checkout. */
@@ -1194,10 +1195,10 @@ export class PhoneWork {
     return needs.slice(0, RUN_ASKS)
   }
 
-  /** The seats that hold an approval or a question now, answerable from a phone or not. */
+  /** The seats that wait for the person now: an approval or a question, answerable from a phone or not, and what the host says. */
   #waiting(source: PhoneTeamRunSource): ReadonlySet<string> {
-    return new Set(source.seats.filter(seat => this.#ports.isSeat?.(seat.runtime, seat.session) === true &&
-      this.#ports.live(seat.runtime, seat.session).pending.length > 0).map(seat => seat.id))
+    return new Set([...source.facts.waiting ?? [], ...source.seats.filter(seat => this.#ports.isSeat?.(seat.runtime, seat.session) === true &&
+      this.#ports.live(seat.runtime, seat.session).pending.length > 0).map(seat => seat.id)])
   }
 
   /** `brief`: for the snapshot, which may take a git read or an evidence read made a moment ago; a page reads fresh. */

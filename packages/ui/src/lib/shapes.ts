@@ -205,7 +205,6 @@ export const withGraphPositions = (policy: FlowPolicy, positions: Readonly<Recor
   return { ...policy, layout: { ...layout, positions } }
 }
 
-/** Stable, deterministic rows — the view default used until a person actually moves a node; never written on its own. */
 // -------------------------------------------------------------- front door
 
 /**

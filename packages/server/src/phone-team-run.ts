@@ -48,8 +48,10 @@ export interface PhoneRunFacts {
    * it cannot.
    */
   readonly asks: readonly PhoneRunNeed[]
-  /** The ids of the seats those asks come from, so the step such a seat works on reads as waiting. */
+  /** The ids of the seats that wait for the person, whether they asked or not, so the step such a seat works on reads as waiting. */
   readonly waiting?: ReadonlySet<string>
+  /** The cards of plugin steps whose question to the person is open now. That one was once asked says nothing of now. */
+  readonly consents?: ReadonlySet<number>
 }
 
 const STEPS = 40
@@ -168,9 +170,8 @@ const pathOf = (policy: FlowPolicy, facts: PhoneRunFacts): PhoneRunPathStep[] =>
       const events = (execution.steps ?? []).filter(event => event.role === role.id && latest.cards.includes(event.card))
       const last = events.findLast(event => event.phase === 'terminal')
       if (last?.phase === 'terminal') return last.output.outcome === 'yes' || last.output.outcome === 'succeeded' ? 'done' : 'stopped'
-      if (ended) return 'stopped'
-      if (!running) return 'blocked'
-      return role.kind === 'consent' && latest.state !== 'closed' && events.some(event => event.phase === 'started') ? 'waiting' : 'working'
+      if (latest.cards.some(id => facts.consents?.has(id))) return 'waiting'
+      return ended ? 'stopped' : running ? 'working' : 'blocked'
     }
     // A check run again works on a card whose round had closed.
     const round = role.kind === 'check' ? visits.findLast(one => one.cards.some(id => checking.has(id))) ?? latest : latest

@@ -97,6 +97,8 @@ export interface PhoneWorkspacePorts {
   readonly stopped?: (runtime: RuntimeId, id: SessionId) => boolean
   /** The agent's presentation name, from the runtime's own `presentation`; null for an agent this host does not know. */
   readonly seatName: (runtime: RuntimeId) => string | null
+  /** The agent itself, whichever of its accounts this is; sent beside the name so a browser can be told that and no more. */
+  readonly agentName?: (runtime: RuntimeId) => string
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. Checked here before it is sent. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this agent moves deleted conversations to the Trash. */
@@ -665,7 +667,7 @@ export class PhoneWorkspace {
         ...(member.readable !== false ? { session: `${member.session.runtime}:${member.session.id}` } : {}),
         ...(member.intervals ? { intervals: member.intervals } : {}),
         id: member.seat, title: scrub(member.title, 80) || 'Seat',
-        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
+        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(member.session.runtime) } : {}), ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
         status, ...(idle ? { idle: true as const } : {}),
         cost: micros(member.cost ?? 0),
       }

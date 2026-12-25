@@ -44,7 +44,19 @@ function sourceEdges(file, source) {
   return edges
 }
 
-const sink = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|DOMParser|parseFromString|setHTMLUnsafe|parseHTMLUnsafe)\b|\bdangerouslySetInnerHTML(?:['"]\s*\]?)?\s*[:=]|<style\b|\b(?:createElement|createElementNS)\s*\([^)]*['"]style['"]|\bnew\s+CSSStyleSheet\b/
+const sink = new RegExp([
+  // Strings read as HTML.
+  String.raw`\b(?:innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|DOMParser|parseFromString|setHTMLUnsafe|parseHTMLUnsafe|srcdoc|srcDoc)\b`,
+  String.raw`\bdocument\s*\.\s*write(?:ln)?\b`,
+  String.raw`\bdangerouslySetInnerHTML(?:['"]\s*\]?)?\s*[:=]`,
+  // Styles that are not in a stylesheet of ours.
+  String.raw`<style\b|\b(?:createElement|createElementNS)\s*\([^)]*['"\u0060]style['"\u0060]`,
+  String.raw`\bsetAttribute(?:NS)?\s*\([^)]*['"\u0060]style['"\u0060]`,
+  String.raw`\bnew\s+CSSStyleSheet\b|\badoptedStyleSheets\b|\binsertRule\b`,
+].join('|'))
+
+// The packages the entry may reach. Another one is looked at first: does it write HTML or bring its own styles?
+const packages = /^(?:@base-ui\/react|@lobehub\/icons-static-svg|@xyflow\/react|class-variance-authority|clsx|lucide-react|motion\/react|react|react-dom|tailwind-merge)(?:\/|$)/
 
 function localTarget(file, specifier) {
   const target = specifier.startsWith('@/') ? `${ui}/${specifier.slice(2)}`
@@ -58,7 +70,7 @@ function localTarget(file, specifier) {
   return found
 }
 
-function walk({ types, lazy }) {
+function walk({ types, lazy, read = file => fs.readFileSync(path.join(root, file), 'utf8') }) {
   const reached = new Set()
   const problems = new Set()
   function visit(file, parents) {
@@ -67,13 +79,13 @@ function walk({ types, lazy }) {
     const chain = [...parents, file]
     if (/\/(?:state\/store(?:\/|\.)|design\/index\.|editor\/|(?:markdown|toasts?)\.)/i.test(file)) problems.add(chain.join(' → '))
     if (!/\.(?:[cm]?[jt]sx?|css)$/.test(file)) return
-    const source = fs.readFileSync(path.join(root, file), 'utf8')
+    const source = read(file)
     const match = sink.exec(source)
     if (match) problems.add(`${chain.join(' → ')} uses ${match[0]}`)
     for (const edge of sourceEdges(file, source)) {
       if ((!types && edge.type) || (!lazy && edge.lazy)) continue
       const { specifier } = edge
-      if (/^(?:@harnessdesk\/(?:protocol|client)|@codemirror|marked|dompurify|sonner|react-markdown)(?:\/|$)/.test(specifier)) {
+      if (!/^(?:\.|@\/)/.test(specifier) && !packages.test(specifier)) {
         problems.add([...chain, specifier].join(' → '))
       }
       const own = localTarget(file, specifier)
@@ -104,6 +116,26 @@ test('the web graph rejects HTML string writes and injected styles', () => {
     "const parser = new DOMParser()",
     "const css = document.createElement('style')",
     "<style>{rules}</style>",
+    'range.createContextualFragment(markup)',
+    'document.createElement(`style`)',
+    "document.createElementNS(namespace, 'style')",
+    "node.setAttribute('style', rules)",
+    'document.write(markup)',
+    '<iframe srcDoc={markup} />',
+    'document.adoptedStyleSheets = [sheet]',
+    'sheet.insertRule(rule)',
   ]) assert.match(source, sink)
   assert.doesNotMatch("type Props = Omit<ElementProps, 'dangerouslySetInnerHTML'>", sink)
+})
+
+test('one bad line anywhere the web entry reaches is found, with the way to it', () => {
+  const file = `${ui}/lib/bundled-svg.ts`
+  const clean = name => fs.readFileSync(path.join(root, name), 'utf8')
+  for (const [line, word] of [['range.createContextualFragment(text)', 'createContextualFragment'], ['document.body.append(document.createElement(`style`))', 'style']]) {
+    const { problems } = walk({ types: false, lazy: true, read: name => name === file ? `${clean(name)}\n${line}\n` : clean(name) })
+    assert.equal(problems.size, 1, line)
+    assert.match([...problems][0], new RegExp(`${entry}.* → ${file} uses .*${word}`))
+  }
+  const { problems } = walk({ types: false, lazy: true, read: name => name === file ? `import { marked } from 'marked'\n${clean(name)}` : clean(name) })
+  assert.match([...problems].join(), /bundled-svg\.ts → marked$/)
 })

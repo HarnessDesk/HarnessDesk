@@ -27,15 +27,21 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const words = (value: unknown, limit: number): string => typeof value === 'string' ? value.slice(0, limit) : ''
 
+/**
+ * An agent as a browser is told it. `name` can be one a person gave an account, so it is never read: a row that says
+ * only that is an agent and no more.
+ */
+const agentName = (from: Record<string, unknown>): string => words(from['agent'], 120) || 'Agent'
+
 const teamAgents = (workers: unknown) => {
   if (!Array.isArray(workers)) return undefined
   const agents: { name: string; brand?: string }[] = []
   const seen = new Set<string>()
   for (const worker of workers) {
     const seat = record(record(worker)?.['seat'])
-    const name = words(seat?.['name'], 120)
-    if (!name) continue
-    const key = seat?.['brand']
+    if (!seat) continue
+    const name = agentName(seat)
+    const key = seat['brand']
     const brand = typeof key === 'string' && RUNTIME_BRAND_KEY.test(key) ? key : undefined
     const identity = JSON.stringify([name, brand])
     if (seen.has(identity)) continue
@@ -91,8 +97,8 @@ const oneOf = <T extends string>(value: unknown, known: readonly T[]): T | null 
 const rows = <T>(value: unknown, row: (one: Record<string, unknown>) => T | null): T[] =>
   Array.isArray(value) ? value.flatMap(one => { const from = record(one), made = from ? row(from) : null; return made ? [made] : [] }) : []
 const label = (value: unknown): PhoneAgentLabel | null => {
-  const from = record(value), name = words(from?.['name'], 120)
-  return from && name ? { name, ...optional('model', words(from['model'], 120)), ...optional('brand', words(from['brand'], 32)) } : null
+  const from = record(value)
+  return from ? { name: agentName(from), ...optional('model', words(from['model'], 120)), ...optional('brand', words(from['brand'], 32)) } : null
 }
 
 const stepIndex = (value: unknown, length: number): number | undefined =>

@@ -90,7 +90,7 @@ const snapshotOf = (over: { usage?: number; title?: string } = {}) => ({
     { id: 'goal-1', kind: 'team', title: over.title ?? 'Fix the reconnect banner', project: 'acme-app', stage: 'working', stageReason: 'running', phase: 'running', line: 'Building', updatedAt: 40,
       by: 'Dex', cost: { micros: 1200 }, unread: true,
       team: { stage: 'build', startedAt: 1, reviewers: 1, spent: { micros: 1200 }, roomId: 'room-1', waiting: 'writer is waiting for your approval.',
-        workers: [{ id: 'seat-1', session: 'agent-a:s1', title: 'writer', seat: { name: 'Agent A', model: 'worker-only-model', brand: 'agentmark' }, status: 'waiting', cost: { micros: 1200 } }],
+        workers: [{ id: 'seat-1', session: 'agent-a:s1', title: 'writer', seat: { name: 'later-value', agent: 'Agent A', model: 'worker-only-model', brand: 'agentmark' }, status: 'waiting', cost: { micros: 1200 } }],
         run: { id: 'flow-run-1', state: 'needs-you', needs: 1, fromPhone: true, path: [{ name: 'Build', state: 'waiting', laterField: 'later-value' }] } } },
     { id: 'agent-a:s9', kind: 'session', title: 'Tidy the settings page', project: 'acme-app', archived: true, stage: 'idle', stageReason: 'idle', phase: 'done', line: 'Archived', updatedAt: 30,
       agent: { name: 'Agent A', model: 'Model One' }, fromPhone: true, canDelete: true, cost: { micros: 9 } },
@@ -166,7 +166,7 @@ const RUN_PAGE = {
     { kind: 'desk', title: 'Merge the change' },
   ],
   steps: [
-    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'later-value', agent: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
     { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
   plan: {
@@ -177,7 +177,7 @@ const RUN_PAGE = {
   },
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1, laterField: 'later-value' },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000, laterField: 'later-value' }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
-  reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
+  reviews: [{ role: 'review', reviewer: { name: 'later-value', agent: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
   landing: 'waiting-for-you',
 }
 const RUN_PAGE_FOR_A_BROWSER = {
@@ -1234,7 +1234,7 @@ test('the account’s list of what it links here reaches the window with what th
 
 test('a Team without a Run still lists just its first eight distinct agent labels in seat order', () => {
   const workers = Array.from({ length: 10 }, (_, i) => ({
-    seat: { name: `Agent ${i}`, model: 'private-model', brand: i === 0 ? 'Invalid-Key' : 'agentmark' },
+    seat: { name: 'private-account', agent: `Agent ${i}`, model: 'private-model', brand: i === 0 ? 'Invalid-Key' : 'agentmark' },
     title: 'private-title', status: 'private-status', cost: 'private-cost', session: 'private-session',
   }))
   const snapshot = browserWorkSnapshot({ items: [
@@ -1262,4 +1262,18 @@ test('a browser drops invalid plan indexes without renumbering steps', () => {
     { ...plan, steps: Array(41).fill(plan.steps[0]) },
     { ...plan, links: Array(121).fill(plan.links[0]) },
   ]) assert.equal(browserTeamRun({ ...RUN_PAGE, plan: invalid }).plan, undefined)
+})
+
+test('a browser is told the agent, never the name of the account it runs on', () => {
+  const work = { name: 'Agent A Jane Doe', agent: 'Agent A', model: 'Model One', brand: 'agentmark' }, home = { ...work, name: 'Agent A home' }
+  const teamOf = (...seats: unknown[]) => browserWorkSnapshot({ items: [{ id: 'team', kind: 'team', phase: 'running', updatedAt: 1, team: { workers: seats.map(seat => ({ seat })) } }] }).items[0]?.team?.agents
+  assert.deepEqual(teamOf(work, home), [{ name: 'Agent A', brand: 'agentmark' }], 'two accounts of one agent are one entry')
+  // A row that says only the account's name is an agent, and no more.
+  assert.deepEqual(teamOf({ name: 'Jane Doe', brand: 'agentmark' }), [{ name: 'Agent', brand: 'agentmark' }])
+  const page = browserTeamRun({ ...RUN_PAGE,
+    steps: [{ ...RUN_PAGE.steps[0], agent: work }, { ...RUN_PAGE.steps[0], agent: { name: 'Jane Doe' } }],
+    reviews: [{ ...RUN_PAGE.reviews[0], reviewer: home }] })
+  assert.deepEqual(page.steps.map(step => step.agent), [{ name: 'Agent A', model: 'Model One', brand: 'agentmark' }, { name: 'Agent' }])
+  assert.deepEqual(page.reviews[0]?.reviewer, { name: 'Agent A', model: 'Model One', brand: 'agentmark' })
+  assert.doesNotMatch(JSON.stringify([page, teamOf(work, home)]), /Jane|home/)
 })

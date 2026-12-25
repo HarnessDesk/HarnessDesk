@@ -397,6 +397,11 @@ export interface PhoneMoney {
 /** Who ran it, as the desk presents the agent; `model` only where the desk knows it. */
 export interface PhoneAgentLabel {
   readonly name: string
+  /**
+   * The agent itself, on a Team's seats, steps and reviews, where `name` is the name of the account it runs on and may
+   * be one the person typed. A browser is sent this as the name. Left out elsewhere and by an older desk.
+   */
+  readonly agent?: string
   readonly model?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
@@ -1500,7 +1505,8 @@ export type PhoneRunState = 'running' | 'needs-you' | 'checks-failed' | 'changes
 
 /**
  * One step's recorded progress in the order the Flow declares its steps, as the desk's Teams board reads it. `waiting`
- * is a step that waits for the person; `blocked` one that waits for evidence or stands in a stalled Run.
+ * is a step that waits for the person: a question, a card its seat blocked by hand with a reason, or waiting replies that
+ * were held. `blocked` is one that waits for evidence or stands in a stalled Run.
  */
 export interface PhoneRunPathStep {
   readonly name: string

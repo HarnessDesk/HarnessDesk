@@ -5,10 +5,12 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { ASSISTANT_PLACES, type FlowExecution, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
+import { ASSISTANT_PLACES, runtimeId, type FlowExecution, type PhoneDeviceKind, type PhoneTier, type RuntimeInfo } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE, assistantError, assistantParams, assistantResult, type AssistantDesk } from '../src/assistant-device.js'
 import { AssistantStarts } from '../src/assistant-starts.js'
+import { browserResult } from '../src/browser-device.js'
 import { GoalPlane } from '../src/goals/plane.js'
+import type { AccountFactory } from '../src/host.js'
 import { Host, StateStore } from '../src/index.js'
 import { localDay, McpStarts } from '../src/mcp-starts.js'
 import { PhoneFlowDoor } from '../src/phone-flow-door.js'
@@ -268,14 +270,15 @@ const FLOW = [
 const ASSISTANT = { phone: 'assistant-device-1', device: { id: 'phone:assistant-device-1', label: 'Example Assistant' } }
 const PHONE = { phone: 'phone-device-1', device: { id: 'phone:phone-device-1', label: 'Jane’s phone' } }
 
-const desk = async (t: TestContext) => {
+const desk = async (t: TestContext, agent: { readonly runtime?: FakeRuntime; readonly accounts?: AccountFactory; readonly prefer?: string } = {}) => {
   const stateDir = tempDir('hd-assistant-device-state-')
-  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-assistant-device-builtins-'), catalogRefreshMs: 0 })
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-assistant-device-builtins-'), catalogRefreshMs: 0, ...(agent.accounts ? { accounts: agent.accounts } : {}) })
   host.register(new FakeRuntime())
+  if (agent.runtime) host.register(agent.runtime)
   await host.start()
   t.after(() => host.dispose())
   await mkdir(join(stateDir, 'agents', 'implementer'), { recursive: true })
-  await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'), '---\nname: Implementer\nceiling: edit\nanswers: [committed]\nprefer: [fake]\n---\nDo the work.\n', 'utf8')
+  await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'), `---\nname: Implementer\nceiling: edit\nanswers: [committed]\nprefer: [${agent.prefer ?? 'fake'}]\n---\nDo the work.\n`, 'utf8')
   const work = tempDir('hd-assistant-device-repo-')
   await git(work, 'init', '-q', '-b', 'main')
   await mkdir(join(work, '.harnessdesk', 'flows'), { recursive: true })
@@ -337,6 +340,31 @@ test('an assistant starts a saved Flow by its own permission and the assistants�
   assert.equal((await host.call('workspace/team/start', { ...asked, key: 'key-00002', ...ASSISTANT })).code, 'off')
   assert.equal((await host.call('flow/executions', { active: false })).length, 1)
   assert.equal((await host.call('app/mcpStarts/get', {})).remaining, before.remaining - 1)
+})
+
+test('a phone’s Run page and list say the agent beside its account, and which seat waits with no request open', async t => {
+  const second = runtimeId('fake-2')
+  const account = new FakeRuntime({ id: second })
+  // The name the person gave this account, as an agent's own account rows carry it.
+  Object.assign(account.info, { presentation: { ...account.info.presentation, name: 'Fake Jane Doe' } })
+  const { host, project } = await desk(t, { prefer: 'fake-2', runtime: account,
+    accounts: { canAdd: () => false, slotOf: (info: RuntimeInfo) => ({ agent: runtimeId('fake'), home: null, removable: info.id === second }) } as unknown as AccountFactory })
+  const flow = flowNamed(await host.call('workspace/team/flows', { project, ...ASSISTANT }))
+  await host.call('workspace/team/preview', { project, flow: flow.id, goal: 'Fix it', revision: flow.revision, key: 'key-00001', ...ASSISTANT })
+  const started = await host.call('workspace/team/start', { project, flow: flow.id, goal: 'Fix it', key: 'key-00001', ...ASSISTANT })
+  assert.ok(started.run, JSON.stringify(started))
+  const read = () => host.call('workspace/team/run/read', { id: started.id })
+  const page = await read(), agent = page.steps[0]?.agent
+  assert.deepEqual([agent?.name, agent?.agent], ['Fake Jane Doe', 'Fake Runtime'])
+  const row = async () => (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
+  assert.deepEqual((await row())?.team?.workers.map(worker => [worker.seat.name, worker.seat.agent]), [['Fake Jane Doe', 'Fake Runtime']])
+  for (const sent of [browserResult('workspace/team/run/read', page), browserResult('workspace/read', await host.call('workspace/read', {}))]) assert.doesNotMatch(JSON.stringify(sent), /Jane/)
+  assert.equal(page.path?.[0]?.state, 'working')
+  // Its seat blocks the card by hand and asks nothing: the step waits for the person, as it does on the desk.
+  const run = await host.call('flow/execution', { run: started.run }) as FlowExecution
+  const card = run.rounds[0]!.cards[0]!
+  await host.call('team/intent', { room: started.id, id: card, action: 'block', reason: 'Which key do I use?' })
+  assert.equal((await read()).path?.[0]?.state, 'waiting')
 })
 
 test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {

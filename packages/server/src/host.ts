@@ -1,4 +1,4 @@
-import { pendingFlowCards } from '@harnessdesk/client/views'
+import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
@@ -215,6 +215,7 @@ import {
   type SecretReload,
   type SeatId,
   type SeatRecord,
+  type TeamSignal,
   type SeatArchived,
   type SeatLeft,
   type PublicationItem,
@@ -18150,6 +18151,7 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? this.#infoOf(known).presentation.name : null
       },
+      agentName: runtime => this.#agentOf(runtime),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
@@ -18490,23 +18492,41 @@ export class Host {
     }
     const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
-      const known = this.#runtimes.get(seat.session.runtime)
-      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
-      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
-      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+      const known = this.#runtimes.get(seat.session.runtime), name = known ? this.#infoOf(known).presentation.name : 'Agent'
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs. A
+      // name someone typed for an account may hold the same mark, so it is taken off whole where it is known.
+      const model = seat.seatLabel.startsWith(`${name} · `) ? seat.seatLabel.slice(name.length + 3) : seat.seatLabel.split(' · ').slice(1).join(' · ')
+      return { name, agent: this.#agentOf(seat.session.runtime), ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
     }
     const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
+    // The seats that wait for the person with no request open, as the window's own roster reads them: a card blocked by
+    // hand, waiting replies that were held, a stop that asks where the work goes next, an agent that is not added. A
+    // conversation seated twice is one seat, the open one or else the last.
+    const roster = new Map<string, SeatRecord>()
+    for (const record of this.#evidence.seats.all()) {
+      if (record.board !== team || record.restored) continue
+      const at = `${record.session.runtime}\0${record.session.sessionId}`
+      if (record.closed === null || roster.get(at)?.closed !== null) roster.set(at, record)
+    }
+    const asked = new Set(this.#carryOn.list().filter(one => one.state === 'asked').map(one => `${one.runtime}\0${one.sessionId}`))
+    const waiting = new Set([
+      ...seatsBlockedByHand(board.intents, { seats: [...roster.values()].map(record => ({ record })), operations: execution.operations,
+        signals: board.channel?.filter((one): one is TeamSignal => one.kind === 'signal') }),
+      ...[...roster].filter(([at, { session, closed }]) => asked.has(at) || (closed === null && !this.#runtimes.has(runtimeId(session.runtime))) ||
+        this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.queue.status === 'paused').map(([, seat]) => String(seat.id)),
+    ])
     return {
       facts: {
         execution, cards: board.intents, records, subject,
         // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),
+        waiting, consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
       seats: members.map(seat => ({
         id: seat.id, runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
-        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? this.#agentOf(seat.session.runtime),
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
     }
@@ -18600,6 +18620,16 @@ export class Host {
     if (required ?? (account && !account.unchecked && !account.accounts.length &&
       !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))) return true
     return required !== false && this.#usageService.cached(id)?.error?.needsSignIn === true
+  }
+
+  /**
+   * The agent a runtime is, whichever of its accounts it runs on. An account may carry a name a person typed for it,
+   * which can say whose it is, so what must not name an account is given this and never the runtime's own name.
+   */
+  #agentOf(runtime: string): string {
+    const known = this.#runtimes.get(runtimeId(runtime))
+    const agent = known && this.#runtimes.get(this.options.accounts?.slotOf(known.info)?.agent ?? known.info.id)
+    return agent ? agent.info.presentation.name : 'Agent'
   }
 
   /**

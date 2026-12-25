@@ -481,7 +481,9 @@ Flow run: the Run id, the Flow's name, the name of the phone that started it,
 each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status and commit
 (nothing a check printed: that stays in the desk's evidence),
 each reviewing seat's agent, verdict word and commit, the writing checkout's
-current commit and branch name, and what the Run waits on (a seat's request,
+current commit and branch name, the name and state of each step of the Flow,
+the Flow's steps with what leads to what (names, kinds, counts and answer
+words), and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as
 it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
 in any of it. The notification for a Team that needs its person is the
