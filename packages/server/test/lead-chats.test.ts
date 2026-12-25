@@ -346,7 +346,7 @@ test('an automatic named start meters the resolved runtime at admission and agai
   let defaultUsed = 100, targetUsed = 20
   const now = 100_000
   const pacing = pacingPort({
-    startableAgents: () => ['desk-default', 'target'], infoOf: id => ({ presentation: { name: id } }),
+    startableAgents: () => ['desk-default', 'target'], infoOf: id => ({ presentation: { name: id } }), accountNumber: () => null,
     preferences: () => ({}), defaultRuntime: () => 'desk-default', now: () => now,
     usage: id => ({ runtime: runtimeId(id), account: null, plan: null,
       lanes: [{ id: 'week', label: 'Week', usedPercent: id === 'target' ? targetUsed : defaultUsed, windowMinutes: 10080, resetsAt: now + 5000 }],

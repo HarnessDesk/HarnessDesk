@@ -5630,6 +5630,7 @@ export class Host {
     const pacing = pacingPort({
         startableAgents: () => this.#phoneWorkView().startableAgents().map(String),
         infoOf: id => { const known = this.#runtimes.get(runtimeId(id)); return known ? this.#infoOf(known) : undefined },
+        accountNumber: id => this.#accountNumber(id),
         defaultRuntime: () => {
           const preferred = this.#state.state.preferences['activeRuntime']
           return ((typeof preferred === 'string' ? this.#runtimes.get(runtimeId(preferred)) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null
@@ -8369,8 +8370,7 @@ export class Host {
         const runtime = runtimeOf(id)
         if (!runtime) return null
         const info = this.#infoOf(runtime), agent = agentOf(runtime)
-        const siblings = [...this.#runtimes.values()].filter(one => agentOf(one) === agent)
-        const account = info.slot?.gateway?.name ?? (siblings.length > 1 ? `account ${siblings.indexOf(runtime) + 1}` : undefined)
+        const nth = this.#accountNumber(id), account = info.slot?.gateway?.name ?? (nth === null ? undefined : `account ${nth}`)
         return {
           id, agent, name: info.presentation.name, ...(account ? { account } : {}),
           sessionStore: runtime.sessionStore ?? null, ownSessions: info.slot?.ownSessions === true, gateway: info.slot?.gateway !== undefined,
@@ -18532,6 +18532,7 @@ export class Host {
       },
       agentName: runtime => this.#agentNamed(runtime),
       agentChoice: runtime => this.#agentChoice(runtime),
+      accountNumber: (runtime, shown) => this.#accountNumber(runtime, shown),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
@@ -19131,11 +19132,22 @@ export class Host {
     return agent ? agent.info.presentation.name : 'Agent'
   }
 
+  /**
+   * The number that tells an agent's account from its others, and the one place that decides it: its place among them
+   * in the desk's own order. Signing out or in, a reading that fails and a switch in Usage leave it alone; only
+   * removing an account moves it, for the ones after. Null where `shown`, the name a place gives each account, is one
+   * no other on this desk has there, so it needs no number.
+   */
+  #accountNumber(runtime: string, shown: (runtime: RuntimeId) => string = id => this.#agentNamed(id)): number | null {
+    const id = runtimeId(runtime), all = [...this.#runtimes.values()].map(one => one.info.id)
+    if (!all.includes(id) || !all.some(one => one !== id && shown(one) === shown(id))) return null
+    return all.filter(one => this.#agentNamed(one) === this.#agentNamed(id)).indexOf(id) + 1
+  }
+
   /** `#agentNamed`, with a number from the second of the agent's accounts on: "Codex", "Codex 2". */
   #agentChoice(runtime: string): string {
-    const name = this.#agentNamed(runtime)
-    const nth = [...this.#runtimes.values()].map(one => String(one.info.id)).filter(id => this.#agentNamed(id) === name).indexOf(String(runtime))
-    return nth > 0 ? `${name} ${nth + 1}` : name
+    const name = this.#agentNamed(runtime), nth = this.#accountNumber(runtime)
+    return nth !== null && nth > 1 ? `${name} ${nth}` : name
   }
 
   /**
@@ -19152,21 +19164,16 @@ export class Host {
 
   /**
    * An agent's name for a phone that signs agents in, with a number where the agent has several accounts: never whose
-   * account it is. Accounts that all show the agent's own name have the numbers Usage gives them (`seatRows`), so the
-   * two pages mean the same account by the same number; one Usage does not list comes after those it does. An account
-   * may carry a name a person typed for it, and nothing tells that name from one the desk gave: Usage has no number for
-   * such an account, and its place on the desk is told instead.
+   * account it is. An account may carry a name a person typed for it, and nothing tells that name from one the desk
+   * gave, so an account that could have been named says its agent and its number, whatever it is called.
    */
   #nameWithoutAccount(info: RuntimeInfo): string {
-    const accounts = this.options.accounts, slot = accounts?.slotOf(info), name = info.presentation.name
+    const accounts = this.options.accounts, slot = accounts?.slotOf(info)
     // Its own record cannot be read, and the name it carries is still the one typed for it.
     if (!slot && accounts?.isAccountRow?.(info)) return 'Agent'
-    if (!slot || (slot.asksName && !slot.removable)) return name
-    const own = [...this.#runtimes.values()].map(one => one.info).filter(one => accounts?.slotOf(one)?.agent === slot.agent).map(one => one.id)
-    if (slot.asksName) return `${this.#agentNamed(info.id)} (account ${own.indexOf(info.id) + 1})`
-    if (own.length < 2) return name
-    const listed = this.#trackedUsage(this.#cachedUsage()).map(report => report.runtime).filter(id => this.#runtimes.get(id)?.info.presentation.name === name)
-    return `${name} (account ${[...new Set([...listed, ...own])].indexOf(info.id) + 1})`
+    if (!slot || (slot.asksName && !slot.removable)) return info.presentation.name
+    const name = slot.asksName ? this.#agentNamed(info.id) : info.presentation.name, nth = this.#accountNumber(info.id)
+    return nth === null ? name : `${name} (account ${nth})`
   }
 
   /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
@@ -19317,6 +19324,7 @@ export class Host {
       },
       agentName: runtime => this.#agentNamed(runtime),
       agentChoice: runtime => this.#agentChoice(runtime),
+      accountNumber: (runtime, shown) => this.#accountNumber(runtime, shown),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
