@@ -504,8 +504,20 @@ export class Flows implements TeamFlows {
 
   async personCardDetails(goal: string, card: number) {
     if (!this.#team.hasRoom(goal)) return null
-    const intent = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    const readIntent = () => this.#team.stateFor(goal).intents.find(one => one.id === card)
+    let intent = readIntent()
+    let step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+    const role = intent?.role
+    if (!step && role) {
+      const owner = this.#executions?.ownsCard(goal, card)
+      if (owner?.document.format === 'agents' && owner.document.flow.roles.some(one => one.id === role && one.kind === 'person')) {
+        // The board shows a card a moment before its Run has saved it. Only a person's card waits:
+        // an agent's round keeps the Run busy until its Seats are open.
+        await this.cardContinuation(owner.id)
+        intent = readIntent()
+        step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
+      }
+    }
     if (!intent || step?.kind !== 'person') return null
     const pullRequests = await this.#executions?.pullRequestsForCard(goal, card) ?? []
     const attempts = step.unchanged && step.run && intent.state === 'open'
@@ -514,7 +526,7 @@ export class Flows implements TeamFlows {
     const outcomes = attempts ? step.review || !recommended
       ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
       : recommended.outcomes : step.outcomes
-    const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
+    const current = readIntent()
     return { ...(intent.detail ? { detail: intent.detail } : {}), outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
   }
