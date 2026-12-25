@@ -1836,7 +1836,9 @@ that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
-Ready or the reason it cannot run. Below it, the
+Ready or the reason it cannot run. A runtime installed from a terminal is found
+when the person comes back to the window, here and on every page that calls it
+**Not installed**, without a restart. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. Last, while the draft

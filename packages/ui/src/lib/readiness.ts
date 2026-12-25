@@ -299,6 +299,15 @@ const BLOCKING: Readonly<Record<Readiness, boolean>> = {
  */
 export const isBlocking = (state: Readiness): boolean => BLOCKING[state]
 
+/**
+ * Whether what stops a runtime is what its page sends a person to a terminal
+ * for: a program that is missing, will not answer, or is too old. Those are
+ * asked again when the person comes back; one that failed for a reason of its
+ * own is not, since coming back changes nothing about it.
+ */
+export const canBeFixedInATerminal = (health: RuntimeHealth | null | undefined): boolean =>
+  health?.state === 'unavailable' && (health.reason === 'notInstalled' || health.reason === 'unreadable' || health.reason === 'versionTooOld')
+
 /** What a window's snapshot holds for `readinessOfRuntime`: the same fields its other callers assemble by hand. */
 export interface RuntimeReadinessView {
   readonly healthByRuntime: Readonly<Record<string, RuntimeHealth | null | undefined>>

@@ -849,6 +849,11 @@ export interface HostOptions {
    * and would not answer, in milliseconds; `[]` makes none. See `RETRY_DELAYS_MS`.
    */
   readonly retryDelaysMs?: readonly number[]
+  /**
+   * Reads the PATH again and makes it this process's own, for a person who has
+   * just installed something. Absent, the PATH stays as it is.
+   */
+  readonly refreshPath?: () => Promise<unknown>
   /** How long a runtime can remain unused before its process is stopped. */
   readonly idleStopMs?: number
   /** How long a finished Seat stays quiet before its live handle is released. */
@@ -1160,6 +1165,9 @@ export class Host {
   #idleReaper: ReturnType<typeof setInterval> | null = null
   /** The asks still to come after a program that would not answer: see `#scheduleRetries`. */
   readonly #retryTimers: ReturnType<typeof setTimeout>[] = []
+  /** The two halves of a look made when the person comes back (`#lookAgain`), each at most once at a time. */
+  #readingPath: Promise<void> | null = null
+  #lookingAgain: Promise<void> | null = null
   readonly #subscriptions: Unsubscribe[] = []
   /** Kept apart from `#subscriptions` so one runtime can be dropped alone. */
   readonly #runtimeSubscriptions = new Map<string, Unsubscribe[]>()
@@ -4350,6 +4358,27 @@ export class Host {
     await this.#askAgain(['notInstalled', 'unreadable'], 'the PATH changed after it was first asked')
   }
 
+  /**
+   * The person is back at the window. A page that says "not installed" sends
+   * them to a terminal, and nothing on this machine says when they are done
+   * there; coming back is the one sign of it.
+   *
+   * The PATH is read again first, since an installer may have written a new
+   * folder into the shell's own files. Then each runtime without a program it
+   * could run is asked, quietly (`canRunProgram`): one that is still missing
+   * shows nothing, however often the person comes and goes. Two returns at once
+   * are one look.
+   */
+  async #lookAgain(): Promise<void> {
+    if (this.#disposed) return
+    await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.()).then(() => {}, (error: unknown) => {
+      this.#logger.warn('reading the PATH again failed', { error: error instanceof Error ? error.message : String(error) })
+    }).finally(() => { this.#readingPath = null }))
+    this.#lookingAgain ??= this.#askAgain(['notInstalled', 'unreadable', 'versionTooOld'], 'the person came back to the window', true).catch((error: unknown) => {
+      this.#logger.warn('asking an agent again failed', { error: error instanceof Error ? error.message : String(error) })
+    }).finally(() => { this.#lookingAgain = null })
+  }
+
   #discoverProgram(runtime: AgentRuntime): Promise<void> {
     const id = String(runtime.info.id)
     const existing = this.#discoveringRuntimes.get(id)
@@ -4391,7 +4420,7 @@ export class Host {
     }
   }
 
-  async #askAgain(reasons: readonly UnavailableReason[], why: string): Promise<void> {
+  async #askAgain(reasons: readonly UnavailableReason[], why: string, onlyIfFound = false): Promise<void> {
     await Promise.all([...this.#runtimes.values()].map(async (runtime) => {
       const id = String(runtime.info.id)
       // Discovery can still answer about the PATH before this look, just like a start.
@@ -4403,8 +4432,16 @@ export class Host {
       if (this.#startingRuntimes.has(id)) await this.#startOne(runtime)
       // Still going after the deadline: left alone. Asking joins it, so there is nothing to ask.
       if (this.#disposed || this.#startingRuntimes.has(id)) return
-      const health = runtime.health()
-      if (health.state !== 'unavailable' || !reasons.includes(health.reason)) return
+      const waiting = (): boolean => {
+        const health = runtime.health()
+        return health.state === 'unavailable' && reasons.includes(health.reason)
+      }
+      if (!waiting()) return
+      if (onlyIfFound && runtime.canRunProgram) {
+        const found = await runtime.canRunProgram().catch(() => false)
+        // The look takes a moment: another start, or a removal, may have settled it meanwhile.
+        if (!found || this.#disposed || this.#runtimes.get(id) !== runtime || !waiting()) return
+      }
       this.#logger.info('asking an agent again', { runtime: id, why })
       if (this.#discoveryOnlyRuntimes.has(id) && runtime.discoverProgram) await this.#discoverProgram(runtime)
       else await this.#startOne(runtime)
@@ -8837,6 +8874,7 @@ export class Host {
           return this.#recycleRuntime(runtime)
         },
         warm: (runtime) => this.#warmRuntime(runtime),
+        lookAgain: () => this.#lookAgain(),
         ensureStarted: (runtime) => this.#ensureStarted(runtime),
         prepareIntent: async runtime => {
           if (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)) || this.#directRuntimeStarts.has(String(runtime.info.id))) await this.#startOne(runtime)

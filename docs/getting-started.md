@@ -479,7 +479,9 @@ the `PATH` HarnessDesk was started with. Run `codex --version` in a terminal to
 see the same words. HarnessDesk keeps asking in the background for several
 seconds after it opens, and again once the `PATH` your login shell builds has
 arrived, so a machine that was busy or a `PATH` still arriving clears by
-itself; choose Codex again to try once more. Empty output is retried too.
+itself. It also looks each time you come back to its window, so a Codex you
+repaired or installed in a terminal is found without a restart. Empty output is
+retried too.
 Nonempty output that is not a version, or a non-executable copy, is reported
 without scheduled retries.
 

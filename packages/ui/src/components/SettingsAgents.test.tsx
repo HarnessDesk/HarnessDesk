@@ -86,6 +86,7 @@ const mount = async (
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     agentCatalog,
+    lookAgain: vi.fn(async () => {}),
     addAgent,
     addAgentTelling: async (request: unknown) => {
       const added = await addAgent(request)
@@ -185,6 +186,23 @@ it.each([true, false])('says a runtime works without its program only when this 
   await mount([{ ...CATALOG[0]!, requires: { command: 'one', found: false, carried } }])
   const row = [...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Agent One'))!
   expect(row.textContent!.includes('Works without one installed')).toBe(carried)
+})
+
+it('reads this Mac again when the person comes back from the terminal, and keeps the list when it cannot', async () => {
+  const missing = { ...CATALOG[0]!, available: false, reason: 'one is not installed on this machine.', requires: { command: 'one', found: false, installCommand: 'npm install -g one' } }
+  const { store, agentCatalog } = await mount([missing])
+  expect(button('Install required')).toBeTruthy()
+
+  // A read that failed answers an empty list, which is no news about this Mac.
+  agentCatalog.mockResolvedValueOnce([])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Install required')).toBeTruthy()
+
+  agentCatalog.mockResolvedValue([CATALOG[0]!])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(store.lookAgain).toHaveBeenCalledTimes(2)
+  expect(button('Install required')).toBeUndefined()
+  expect(button('Add')?.disabled).toBe(false)
 })
 
 it('a template that cannot be added has no live button', async () => {

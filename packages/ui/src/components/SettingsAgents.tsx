@@ -54,6 +54,7 @@ import { accountHasCompletedTurn } from '../lib/account-turn-proof'
 import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
+import { onWindowReturn } from '../lib/window-return'
 import { withCount } from '../lib/with-count'
 import { Prose } from './Prose'
 import { trackedUsage, useFirstNote } from '@harnessdesk/protocol'
@@ -88,6 +89,7 @@ import {
   CardViewport,
   Chip,
   CodeText,
+  InlineCommand,
   Field,
   FormStack,
   Input,
@@ -1406,6 +1408,20 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     }
   }, [destinationActive, store])
 
+  // The page sends the person to a terminal and says to come back: coming back reads this Mac again.
+  // What is listed stays until the new answer is in, and through one that could not be read.
+  useEffect(() => {
+    if (!destinationActive) return
+    let cancelled = false
+    const off = onWindowReturn(() => {
+      void store.lookAgain().then(() => {
+        void store.agentCatalog().then((loaded) => { if (!cancelled && loaded.length > 0) setTemplates(loaded) })
+        void store.acpRegistry().then((loaded) => { if (!cancelled && !loaded.unavailable) setRegistry(loaded) })
+      })
+    })
+    return () => { cancelled = true; off() }
+  }, [destinationActive, store])
+
   /* A failed read is asked again in place: the sheet goes back to its reading
      state and the row that said why is replaced by the answer. */
   const retryRegistry = async (): Promise<void> => {
@@ -1535,9 +1551,10 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
                   {template.requires?.installCommand && (
                     <>
                       {' '}
-                      To install the command-line app, run{' '}
-                      <CodeText>{template.requires.installCommand}</CodeText>, then
-                      return here to add it to HarnessDesk.
+                      To install it, run{' '}
+                      <InlineCommand text={template.requires.installCommand}
+                        onCopyError={() => store.notice('warning', 'Could not copy to the clipboard.')} />{' '}
+                      then return here.
                     </>
                   )}
                 </>
