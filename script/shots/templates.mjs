@@ -338,7 +338,11 @@ try {
         rig.git('merge-base', '--is-ancestor', diffs[0].fact.to, 'main')
         const referee = handoff.view.board.intents.find(one => one.role === 'referee')
         await page.getByRole('button', { name: `What to do with #${referee.id}`, exact: true }).click()
-        await page.getByRole('menuitem', { name: 'Answer merged', exact: true }).click()
+        // The Board asks the step's question, with what is still open, before it takes the word.
+        await page.getByRole('menuitem', { name: 'Answer…', exact: true }).click()
+        const question = page.getByRole('dialog')
+        await question.getByRole('radiogroup', { name: 'Answer', exact: true }).getByRole('radio', { name: /^merged/i }).click()
+        await question.getByRole('button', { name: 'Record answer', exact: true }).click()
         await observe((cards, execution) => execution.state === 'settled' && cards.every(one => one.state === 'done'), 'contest completed')
         await tab('Overview')
         await completedSeats(2)
