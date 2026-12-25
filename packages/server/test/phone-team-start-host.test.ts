@@ -417,8 +417,8 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     ['the phone removed', () => setPaired(null), /no longer allowed/],
     // Removed and paired again while its start was under way, with the same rights: that is another pairing.
     ['the phone removed and paired again', () => setPaired(2), /no longer allowed/],
-    // Mobile being turned off: the phone is still in the list while what is under way ends.
-    ['Mobile turned off', () => setEnabled(false), /no longer allowed/],
+    // Mobile being turned off: the phone is still in the list, and still allowed, so what is said is that the computer closed.
+    ['Mobile turned off', () => setEnabled(false), /closed its connections before this start finished\. Nothing was started\./],
     ['starting turned off', () => allow(false), /is off on this computer/],
     // Held as a browser by then, with Run still on its row: only a phone starts through the phone's door.
     ['the device no longer a phone', () => setKind('browser'), /no longer allowed/],
