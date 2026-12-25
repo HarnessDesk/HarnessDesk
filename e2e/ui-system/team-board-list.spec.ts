@@ -183,7 +183,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(note).toHaveCSS('-webkit-line-clamp', '2')
       const noteHeight = await note.evaluate(el => ({ height: el.getBoundingClientRect().height, line: parseFloat(getComputedStyle(el).lineHeight) }))
       expect(noteHeight.height).toBeLessThanOrEqual(noteHeight.line * 2 + 1)
-      await expect(pane.locator('[data-job="2"]')).toContainText('stopped')
+      await expect(pane.locator('[data-job="2"]')).toContainText('Stopped')
       expect(textReasons(await page.evaluate(COLLECT))).toEqual([])
       if (process.env.HD_BOARD_LIST_FRAMES && width !== 560) await pane.screenshot({ path: `${process.env.HD_BOARD_LIST_FRAMES}/list-${width}-${theme}.png` })
     })

@@ -64,7 +64,7 @@
 
 .model {
   min-width: 0;
-  flex: 0 2 auto;
+  flex: 0 1000 auto; /* desk: 2 → 1000, the model gives way whole before the name loses a letter */
 }
 
 .state {

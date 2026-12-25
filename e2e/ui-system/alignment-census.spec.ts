@@ -33,39 +33,29 @@ test('sparse compact below ListRow centres its heading within the minimum height
 
 for (const theme of ['light', 'dark'] as const) {
 
-  for (const [item0, shape] of (['comparison', 'fix-and-review']).entries()) test(`New Team graph seats keep aligned role headers and full-width controls in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
+  for (const [item0, shape] of (['comparison', 'fix-and-review']).entries()) test(`New Team steps keep their pickers in one column above the drawing in ${theme} [item ${[item0].join('-')}]`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/design.html?view=team-start`)
     await page.getByRole('button', { name: shape === 'comparison' ? 'Side by side' : 'Write and review', exact: true }).click()
     const dialog = page.getByRole('dialog').last()
     await expect(dialog.getByLabel(shape === 'comparison' ? 'What should both try?' : 'What should they do?')).toBeVisible()
-    const seats = dialog.locator('section[aria-label="Who does what"] [data-slot="team-role-seat"]')
+    const seats = dialog.locator('section[aria-label="Who does what"] [data-slot="fieldset"] [data-slot="row"]')
     await expect(seats).toHaveCount(2)
+    const edges: { left: number; right: number }[] = []
     for (const seat of await seats.all()) {
       await expect(seat).toBeVisible()
-      const mark = seat.locator('[data-slot="team-role-mark"]')
-      const header = mark.locator('..')
-      const title = header.locator('[data-slot="text"][data-role="row"]')
-      // The card names its agent; the picker is Who does what's row above the drawing.
-      const control = seat.locator(':scope > div.w-full')
-      await expect(control).toBeVisible()
-      await expect(seat.getByRole('button')).toHaveCount(0)
-      const seatBox = (await seat.boundingBox())!
-      const headerBox = (await header.boundingBox())!
-      const markBox = (await mark.boundingBox())!
-      const titleBox = (await title.boundingBox())!
-      const controlBox = (await control.boundingBox())!
-      // Graph seats stack their complete header, instructions and control.
-      // Measure that real anatomy: one shared width, and a centred identity
-      // line, rather than the retired settings row's side-by-side centre.
-      expect(Math.abs(markBox.y + markBox.height / 2 - titleBox.y - titleBox.height / 2)).toBeLessThanOrEqual(1.5)
-      for (const box of [headerBox, controlBox]) {
-        expect(Math.abs(box.x - seatBox.x)).toBeLessThanOrEqual(1)
-        expect(Math.abs(box.x + box.width - seatBox.x - seatBox.width)).toBeLessThanOrEqual(1)
-      }
-      expect(controlBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height)
-      expect(controlBox.y + controlBox.height).toBeLessThanOrEqual(seatBox.y + seatBox.height + 1)
+      const title = (await seat.locator('[data-slot="row-title"]').locator('..').boundingBox())!
+      const control = seat.locator('[data-slot="row-ctl"]')
+      await expect(control.getByRole('button', { name: /^Configure / })).toHaveCount(1)
+      const box = (await control.boundingBox())!
+      expect(Math.abs(title.y + title.height / 2 - box.y - box.height / 2)).toBeLessThanOrEqual(1.5)
+      edges.push({ left: box.x, right: box.x + box.width })
     }
+    // Both pickers stand in one column, and the drawing under them holds steps, never a second set of pickers.
+    expect(Math.abs(edges[0]!.right - edges[1]!.right)).toBeLessThanOrEqual(1)
+    const drawing = dialog.locator('[data-slot="flow-drawing"]')
+    await expect(drawing.locator('[data-slot="flow-step"]').first()).toBeVisible()
+    await expect(drawing.getByRole('button')).toHaveCount(0)
     if (shape === 'comparison') {
       const details = dialog.locator('[data-flow-details]')
       const judge = details.locator('[data-slot="row"]').filter({ has: page.getByRole('button', { name: 'Configure Judge', exact: true, includeHidden: true }) })

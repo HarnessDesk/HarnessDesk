@@ -7,6 +7,7 @@ import { openExternal } from '../lib/desktop'
 import { checkoutWait, type FindingRoundPublication, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
+import { runStateWord } from '../lib/run-state'
 import type { SeatRow } from '../lib/team-overview'
 export interface InspectorSeat {
   id: string
@@ -20,6 +21,8 @@ export interface RunInspectorProps {
   home?: string | null
   teamState?: GoalState | undefined
   input: RunTimelineInput
+  /** The Team waits on the person for something this Run's record does not keep, such as a Seat's usage limit. */
+  waiting?: boolean
   selectedRow: string | null
   /** Select another recorded card in the same step without dispatching work. */
   onSelect?: (row: string) => void
@@ -108,7 +111,7 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
@@ -237,7 +240,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
     </>
   } else {
     if (inspectionOnly) return null
-    return <RunSummary input={input} selectedRow={null} seats={seats} faces={faces} faceTints={faceTints} pullRequest={pullRequest} flowFile={flowFile} />
+    return <RunSummary input={input} waiting={waiting} selectedRow={null} seats={seats} faces={faces} faceTints={faceTints} pullRequest={pullRequest} flowFile={flowFile} />
   }
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
     <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
@@ -281,11 +284,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, s
 const HEAD_STATUS = 20
 
 /** The Run's summary keeps recorded facts and states an unknown cost explicitly. */
-const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution } = input
   const checkout = checkoutWait(execution)
   const reason = checkout?.summary ?? execution.reason
-  const rows = runTimeline(input).rows
+  const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
   const limit = budget ? Math.max(budget.rounds, extra ? extra.after + (extra.count ?? 1) : 0) : null
@@ -329,7 +332,7 @@ const RunSummary = ({ input, seats, faces, faceTints, pullRequest, flowFile }: R
             </span></SummaryItem>}
             {diff?.kind === 'diff' && <SummaryItem label="Changes"><ChangeStats added={diff.added} removed={diff.removed} /></SummaryItem>}
           </SummaryList></ToolSection>}
-        <ToolSection label="Run" fold value={checkout ? 'Needs you' : { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' }[execution.state]} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
+        <ToolSection label="Run" fold value={checkout ? 'Needs you' : runStateWord(execution, waiting || header.needsYou || rows.some(one => one.attention))} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
             <SummaryItem label="Flow">{sanitizeText(execution.document.flow.name)}{execution.revision ? ` · ${sanitizeText(execution.revision)}` : ''}</SummaryItem>
             {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}

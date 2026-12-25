@@ -192,7 +192,7 @@ export {
   type TurnWorkState,
 } from './patterns/TurnWork'
 export { PaneColumn, PaneTabsRow, ReadingMeasure, useComposerHeightVar, type PaneColumnProps, type PaneColumnInset } from './patterns/PaneColumn'
-export { ComposerTrack, type ComposerTrackName } from './patterns/ComposerTrack'
+export { ComposerFact, ComposerTrack, type ComposerTrackName } from './patterns/ComposerTrack'
 export {
   ApprovalChoiceHint,
   ApprovalCode,

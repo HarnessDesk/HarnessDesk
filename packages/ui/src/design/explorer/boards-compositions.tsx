@@ -226,6 +226,7 @@ import {
   GroupLine,
   PanelBody,
   PanelFilter,
+  PanelFilterBar,
   PanelFooter,
   PanelFrame,
   PanelRow,
@@ -1048,6 +1049,12 @@ const ToolPaneBoard = () => {
             </PanelBody>
             <PanelFooter left="2 changes" right="Running" />
           </PanelFrame>
+        </Case>
+        <Case label="filter bar — over a list">
+          <PanelFilterBar filter={<PanelFilter value={filter} placeholder="Filter jobs" onChange={setFilter} />}
+            end={<Button variant="ghost" size="icon-sm" aria-label="View"><MoreIcon /></Button>}>
+            <Text role="meta">All 5</Text>
+          </PanelFilterBar>
         </Case>
         <Case label="panel blocks">
           <Section variant="panel" className="w-full">

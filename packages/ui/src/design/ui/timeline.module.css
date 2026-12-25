@@ -144,16 +144,60 @@
   }
 }
 
-/* desk: 12 → 20, the drawing's flat Run state dot; other timelines retain their register. */
-.flat > .indicator { width: var(--hd-space-5); height: var(--hd-space-5); inset-inline-start: calc(var(--hd-space-5) / 2); }
-.flat > .rail { inset-inline-start: calc((var(--hd-space-5) - var(--hd-border-width)) / 2); background: var(--hd-border); }
-.flat[data-state="done"] > .indicator { background: var(--hd-secondary-foreground); border-color: var(--hd-secondary-foreground); }
-.flat { padding-block-end: var(--hd-space-4); }
+/* A step of a Run wears StateMark's marks on the rail: a check, a turning ring,
+   an orange or a red dot. desk: a filled 20px disc → a 20px place holding the
+   12px mark, the same one the steps above it wear. */
+.timeline > .item.flat > .indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hd-space-5);
+  height: var(--hd-space-5);
+  inset-inline-start: calc(var(--hd-space-5) / 2);
+  border: 0;
+  color: var(--hd-muted-foreground);
+  animation: none;
+}
+.flat[data-state="pending"] > .indicator::before {
+  content: "";
+  width: var(--hd-space-2);
+  height: var(--hd-space-2);
+  border: var(--hd-border-width) solid var(--hd-border-emphasis);
+  border-radius: var(--hd-radius-full);
+}
+/* The words stand on the content's edge, so the ground of a hovered or chosen
+   step reaches past them, as a recent-activity row's does. The item is that
+   much wider, so the ground stays inside it. */
+.flat {
+  margin-inline-end: calc(-1 * var(--hd-space-2));
+  padding-block-end: var(--hd-space-4);
+  padding-inline-end: var(--hd-space-2);
+}
+.flat .summary::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--hd-space-1-5)) calc(-1 * var(--hd-space-2));
+  z-index: -1;
+  border-radius: var(--hd-radius-sm);
+}
+.flat .summary,
+.flat .summary:has(button):hover { background: transparent; }
+.flat .summary:has(button):hover::before { background: var(--hd-hover); }
+.flat .selected::before,
+.flat .selected:has(button):hover::before { background: var(--hd-selected); }
+/* On the chosen ground an amber state word reads 3.97:1; there it takes the
+   page's ink, and the mark on the rail keeps the tone. */
+.flat .selected .actions [data-slot="chip"] { color: var(--hd-foreground); }
 
 /* Flat steps own only their outgoing segment. Group labels and a group's last
    step have no rail; the segment starts after the 20px dot and its 2px gap. */
 .timeline:has(> .flat) > .section > .rail { display: none; }
-.item.flat > .rail {
+/* A group's label starts where its steps' marks do. desk: 8 → 0 */
+.timeline:has(> .flat) > .section [data-slot="inspector-group"] { padding-inline-start: 0; }
+/* Named through the list: the build folds the "done" rules above into one
+   :is(), which takes the strongest of them and beat a shorter name here. */
+.timeline > .item.flat > .rail {
+  background: var(--hd-border);
   inset-inline-start: calc(var(--hd-space-5) / 2 - var(--hd-border-width));
   top: calc(var(--hd-space-5) + var(--hd-space-0-5));
   bottom: 0;

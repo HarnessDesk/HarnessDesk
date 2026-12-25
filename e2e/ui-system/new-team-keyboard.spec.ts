@@ -30,7 +30,7 @@ test('Tab after a seat menu closes on Escape reaches the next setting, not the d
 test('Tab from the last seat passes over the plan drawing', async ({ page }) => {
   await page.goto('/preview.html?race-entry=form&theme=light')
   const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
-  await expect(dialog.locator('[data-slot="flow-canvas"] .react-flow__node').first()).toBeVisible()
+  await expect(dialog.locator('[data-slot="flow-drawing"] [data-slot="flow-step"]').first()).toBeVisible()
   await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).focus()
   const stops: string[] = []
   for (let i = 0; i < 12; i++) {
@@ -46,10 +46,10 @@ test('Tab from the last seat passes over the plan drawing', async ({ page }) => 
   expect(stops).toContain('Start Team')
   expect(stops).toContain('Cancel')
   expect(stops.indexOf('Cancel')).toBeLessThan(stops.indexOf('Start Team'))
-  // Both attempts' lines fit their step: the second one's agent was cut off, behind a scroll.
-  const clipped = await dialog.locator('[data-slot="team-role-configuration"]').evaluateAll(steps =>
-    steps.filter(step => step.scrollHeight > step.clientHeight).map(step => step.getAttribute('aria-label')))
-  expect(clipped).toEqual([])
+  // Every step of the drawing is whole: its words fit its card.
+  const steps = dialog.locator('[data-slot="flow-drawing"] [data-slot="flow-step-surface"]')
+  await expect(steps).toHaveCount(2)
+  expect(await steps.evaluateAll(cards => cards.filter(card => card.scrollHeight > card.clientHeight + 1).map(card => card.textContent))).toEqual([])
 })
 
 /* A seat's Runtime menu opened 160px past the dialog's right edge (UX round 12-15). */
@@ -96,17 +96,20 @@ test('New Team tab order follows its footer from left to right', async ({ page }
   expect((await cancel.boundingBox())!.x).toBeLessThan((await start.boundingBox())!.x)
 })
 
-test('the planned race reserves attribution below its cards', async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 672 })
-  await page.goto('/preview.html?race-entry=form&theme=dark')
-  const canvas = page.locator('[data-slot="flow-canvas"]')
-  const referee = canvas.locator('[data-step="referee"]')
-  const credit = canvas.locator('.react-flow__attribution')
-  await expect(referee).toContainText('Planned decision')
-  await expect(credit).toBeVisible()
-  await expect.poll(() => canvas.evaluate(node => {
-    const attribution = node.querySelector('.react-flow__attribution')!.getBoundingClientRect()
-    const drawing = node.querySelector('.react-flow__renderer')!.getBoundingClientRect()
-    return attribution.top >= drawing.bottom - 1 && attribution.bottom <= node.getBoundingClientRect().bottom + 1
-  })).toBe(true)
+test('the planned race is drawn whole, with no canvas controls', async ({ page }) => {
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 672 })
+    await page.goto('/preview.html?race-entry=form&theme=dark')
+    const drawing = page.locator('[data-slot="flow-drawing"]')
+    await expect(drawing.locator('[data-step="referee"]')).toContainText('Planned decision')
+    await expect(page.getByRole('dialog').locator('[data-slot="flow-canvas"]')).toHaveCount(0)
+    const cut = await drawing.evaluate(node => {
+      const frame = node.getBoundingClientRect()
+      return [...node.querySelectorAll('[data-slot="flow-step"]')].filter(step => {
+        const box = step.getBoundingClientRect()
+        return box.left < frame.left - 1 || box.right > frame.right + 1 || box.top < frame.top - 1 || box.bottom > frame.bottom + 1
+      }).map(step => step.getAttribute('data-step'))
+    })
+    expect(cut, `steps cut off at ${width}px`).toEqual([])
+  }
 })

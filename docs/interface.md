@@ -593,8 +593,9 @@ Choosing **No folder** clears a prior choice without losing the draft.
 New Team opens the shared dialog with its task, searchable Flow picker, roles
 and optional Done when. Runtime, model and effort use the shared choice menus.
 The automatic runtime supplies its models immediately; changing a model or
-effort makes that seat explicit. Escape closes an open picker before the
-dialog. Just a Team opens a shared board without fixed steps. Its card stays
+effort makes that seat explicit. **How it runs** is the same drawing the Team
+opens with, whole and without canvas controls, and each step's pickers stand in
+one column above it. Escape closes an open picker before the dialog. Just a Team opens a shared board without fixed steps. Its card stays
 in the first position while the project’s Flows load, so the same click still
 chooses it when the catalogue arrives.
 **Most used** appears only for Flows that have actually been started on this
@@ -3365,7 +3366,7 @@ effort controls. **Judge · optional** defaults to **You**, and an agent judge
 may also run either attempt. This is the same form and full dry run as New Team.
 A Goal a flow opened shows its own status strip
 beside the ordinary Goal header — Running, Waiting for evidence, Waiting for
-a person, Interrupted, Stopped or Settled — and an interrupted check's own
+a person, Interrupted, Stopped or Done — and an interrupted check's own
 **Review and run again…** action, which asks for a fresh confirmation
 (showing the original command, unchanged) before spending anything a second
 time. Nothing here names a runtime by brand; every word comes from what the

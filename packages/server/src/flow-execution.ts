@@ -5196,7 +5196,7 @@ export class FlowExecutions {
     const operation = run.operations.find((one) => one.key === key)
     if (role?.kind !== 'check' || !operation || !['finished', 'uncertain'].includes(operation.state)) throw new Error('This check is not waiting to be run again.')
     if (run.intake?.dispatchHeld) throw new Error(DISPATCH_HELD)
-    if (run.state === 'settled' || run.state === 'stopped') throw new Error(`This run is ${run.state}. Start a new run to run this check again.`)
+    if (run.state === 'settled' || run.state === 'stopped') throw new Error(`This run is ${run.state === 'settled' ? 'done' : run.state}. Start a new run to run this check again.`)
     if (!['running', 'stalled'].includes(run.state)) throw new Error('This flow run cannot run a check.')
     this.#port.assertCheckCleanup?.(run.goal, card)
     const mutable = this.#port.canDispatch(run.goal)

@@ -16,6 +16,7 @@ import { runPublication } from '../lib/review-publication'
 import { stepName } from '../lib/flow-model'
 import { comparisonProgress } from '../lib/team-run-words'
 import { runReasonWords } from '../lib/run-reason'
+import { RUN_WORDS } from '../lib/run-state'
 import { AgentIcon, ChevronIcon } from './Icons'
 import { NeedsYouRow } from './NeedsYouRow'
 import { formatDuration } from '../lib/duration'
@@ -44,7 +45,6 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
     </Text>
   </span>
 )
-const runWords = { running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const
 
 export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
@@ -178,8 +178,8 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
               <div className="flex flex-wrap items-center gap-2">
                 <span>{onRun ? <Button variant="link" size="inline-link" onClick={onRun}><Text role="subject">{words(runName)}</Text></Button> : <Text role="subject">{words(runName)}</Text>}</span>
                 {!statusLine && (runNeedsYou || run.needsYou || run.state === 'stalled' || run.state === 'running'
-                  ? <Chip variant="quiet" tone={runNeedsYou || run.needsYou || run.state === 'stalled' ? 'warning' : evidenceWait ? 'neutral' : 'info'}>{runNeedsYou || run.needsYou ? 'Needs you' : evidenceWait ? 'Waiting' : runWords[run.state]}</Chip>
-                  : <Text role="meta">{run.state === 'stopped' && [...stoppedCards.values()].some(row => row.status === 'Stopping') ? 'Stopping' : runWords[run.state]}</Text>)}
+                  ? <Chip variant="quiet" tone={runNeedsYou || run.needsYou || run.state === 'stalled' ? 'warning' : evidenceWait ? 'neutral' : 'info'}>{runNeedsYou || run.needsYou ? 'Needs you' : evidenceWait ? 'Waiting' : RUN_WORDS[run.state]}</Chip>
+                  : <Text role="meta">{run.state === 'stopped' && [...stoppedCards.values()].some(row => row.status === 'Stopping') ? 'Stopping' : RUN_WORDS[run.state]}</Text>)}
                 {statusLine && evidenceWait && !findingsWait && !runNeedsYou && !run.needsYou && <Chip variant="quiet" tone="neutral">Waiting</Chip>}
                 {publication && <Chip variant="quiet" tone={publication.tone}>{publication.label}</Chip>}
               </div>

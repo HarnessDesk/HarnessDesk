@@ -4,6 +4,7 @@ import { Button, Chip, CodeText, Dialog, FormStack, InlineParts, Table, TableBod
 import { useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
 import { wordOf } from '../lib/agents'
+import { RUN_WORDS } from '../lib/run-state'
 import { currentRunEnd } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
 import { formatDuration } from '../lib/duration'
@@ -81,10 +82,10 @@ const Pair = ({ label, before, after, changed = false }: { label: string; before
 const readWords = (value: SourceRead) => value === 'reading' ? 'Reading saved inputs…' : 'Saved inputs unavailable'
 const valueOf = (source: SourceRead, key: string) => typeof source === 'string' ? readWords(source)
   : Object.hasOwn(source.vars, key) ? source.vars[key] || '(empty)' : 'Not set'
-const stateOf = (run: FlowExecution) => run.end?.kind === 'complete' ? 'Completed'
+const stateOf = (run: FlowExecution) => run.end?.kind === 'complete' ? RUN_WORDS.settled
   : endedOnPersonAnswer(run) ? 'Stopped at your answer'
   : run.end?.kind === 'unrouted' || run.end?.kind === 'budget' ? 'Needs you'
-  : ({ running: 'Running', settled: 'Settled', stopped: 'Stopped', stalled: 'Needs you' } as const)[run.state]
+  : RUN_WORDS[run.state]
 const baseOf = (run: FlowExecution) => run.base
   ? [run.base.remote, run.base.branch ?? 'Default branch', run.base.at].join(' · ') : 'Not recorded'
 

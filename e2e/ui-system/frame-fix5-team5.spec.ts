@@ -41,10 +41,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('button', { name: 'Model for Writes', exact: true })).toHaveCount(0)
     const writerBounds = await writes.boundingBox()
     const reviewerBounds = await reviews.boundingBox()
-    // Who does what's rows hold the pickers; the drawing's cards name the agent.
-    const card = (role: string) => page.locator('.react-flow__node').filter({ has: page.locator('[data-slot="team-role-seat"]').filter({ hasText: role }) })
-    const writerCard = await card('Writes').boundingBox()
-    const reviewerCard = await card('Reviews').boundingBox()
+    // Who does what's rows hold the pickers; the drawing below them shows the steps.
+    const step = (id: string) => page.locator(`[data-slot="flow-drawing"] [data-slot="flow-step"][data-step="${id}"]`)
+    const writerCard = await step('writer').boundingBox()
+    const reviewerCard = await step('reviewer').boundingBox()
     expect(writerBounds).not.toBeNull()
     expect(reviewerBounds).not.toBeNull()
     expect(writerCard).not.toBeNull()
@@ -58,9 +58,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(Math.abs(writerBounds!.height - reviewerBounds!.height)).toBeLessThanOrEqual(1)
     const roles = page.getByRole('region', { name: 'Who does what' })
     for (const reason of ['Runtime 2 is not added to HarnessDesk', 'Runtime 3 is signed out']) {
-      const issue = roles.getByRole('img', { name: reason, exact: true })
-      await expect(issue).toBeVisible()
-      await expect(issue).toHaveAttribute('title', reason)
+      await expect(roles.locator('[data-slot="row-desc"]').filter({ hasText: reason })).toBeVisible()
     }
   })
 

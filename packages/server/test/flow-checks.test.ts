@@ -604,8 +604,8 @@ for (const ended of ['settled', 'stopped'] as const) test(`a ${ended} run refuse
   /* The window shows this sentence beside a disabled control without asking; it is the host's, word for word. */
   const operation = before.operations.find((one) => one.kind === 'check' && one.card === card.id)!
   await assert.rejects(rig.flows.previewCheck(run.id, card.id), { message: checkRetryRefusal(ended, operation.state) })
-  await assert.rejects(rig.flows.previewCheck(run.id, card.id), /run.*(?:stopped|settled).*Start a new run/i)
-  await assert.rejects(rig.flows.retryCheck(run.id, card.id), /run.*(?:stopped|settled).*Start a new run/i)
+  await assert.rejects(rig.flows.previewCheck(run.id, card.id), /run is (?:stopped|done)\. Start a new run/i)
+  await assert.rejects(rig.flows.retryCheck(run.id, card.id), /run is (?:stopped|done)\. Start a new run/i)
   await rig.flows.flush()
   assert.equal(checks(rig.events).length, count)
   assert.deepEqual(rig.board(run.goal).intents, board)

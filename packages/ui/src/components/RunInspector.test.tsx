@@ -146,6 +146,24 @@ it('does not strip an instruction-shaped paragraph that is not the last one', ()
     expect(view.container.textContent).toContain('Then say what you changed.')
   } finally { view.close() }
 })
+it.each([
+  ['a Run no rule continues', 'running', { state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'unclear' } }, 'Needs you'],
+  ['a Run at its round limit', 'running', { state: 'stopped', end: { kind: 'budget', budget: 'rounds', limit: 3 } }, 'Needs you'],
+  ['a finished Run', 'running', { state: 'settled', end: { kind: 'complete' } }, 'Done'],
+  ['a Run waiting for your answer', 'person', {}, 'Needs you'],
+  ['a Run at work', 'running', {}, 'Running'],
+] as const)('gives %s the word the other Team pages use', (_, scene, patch, word) => {
+  const fixture = runFixture(scene)
+  const view = render({ input: { ...fixture, execution: { ...fixture.execution, ...patch } as typeof fixture.execution } })
+  try {
+    const run = [...view.container.querySelectorAll('[data-slot="tool-section"]')].find(one => /^Run/.test(one.textContent ?? ''))
+    expect(run?.textContent?.startsWith(`Run${word}`)).toBe(true)
+  } finally { view.close() }
+})
+it('says Needs you when only the Team knows what waits', () => {
+  const view = render({ input: runFixture('running'), waiting: true })
+  try { expect(view.container.textContent).toContain('RunNeeds you') } finally { view.close() }
+})
 it('shows that a checkout waits for you and how to proceed in Run Details', () => {
   const fixture = runFixture('running')
   const view = render({ input: { ...fixture, execution: {
@@ -417,7 +435,7 @@ it('puts Run again… last in a check’s inspector, enabled while the Run and t
 })
 
 it.each([
-  { name: 'settled Run', patch: { state: 'settled' as const }, reason: 'This run is settled. Start a new run to run this check again.' },
+  { name: 'settled Run', patch: { state: 'settled' as const }, reason: 'This run is done. Start a new run to run this check again.' },
   { name: 'stopped Run', patch: { state: 'stopped' as const, operation: 'uncertain' as const }, reason: 'This run is stopped. Start a new run to run this check again.' },
   { name: 'check still running', patch: { operation: 'started' as const }, reason: 'This check is not waiting to be run again.' },
 ])('keeps the host’s reason and only an actionable refused control for a $name', ({ patch, reason }) => {

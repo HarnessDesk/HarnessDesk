@@ -233,6 +233,20 @@ const PanelFilter = ({
   />
 )
 
+/**
+ * The line over a list: its filter, the states to narrow it by, and its menu
+ * at the end. Short of room, the states and the menu move under the filter
+ * together, so the menu is never left on a line of its own.
+ */
+const PanelFilterBar = ({ filter, end, children }: { filter: ReactNode; end?: ReactNode; children?: ReactNode }) => (
+  <div data-slot="panel-filter-bar" className="flex flex-wrap items-center gap-(--hd-space-2)">
+    <div className="min-w-0 basis-48">{filter}</div>
+    <div className="flex min-w-0 flex-auto items-center gap-(--hd-space-2)">
+      {children}
+      {end && <div className="ms-auto shrink-0">{end}</div>}
+    </div>
+  </div>
+)
 
 export {
   Counts,
@@ -240,6 +254,7 @@ export {
   PanelBody,
   PanelEmpty,
   PanelFilter,
+  PanelFilterBar,
   PanelFooter,
   PanelFrame,
   PanelRow,

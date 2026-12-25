@@ -1219,7 +1219,7 @@ it('retires Start during a policy edit and ignores an older refused render', asy
   act(() => rowFor('Check').click())
   await settle()
   expect(button('Start Team').disabled).toBe(false)
-  const command = (): HTMLInputElement => { const label = [...document.querySelectorAll('label')].find(one => one.textContent === 'Check · verify')!; return document.getElementById(label.htmlFor) as HTMLInputElement }
+  const command = (): HTMLInputElement => { const label = [...document.querySelectorAll('label')].find(one => one.textContent === 'Check · Verify')!; return document.getElementById(label.htmlFor) as HTMLInputElement }
   const edit = (value: string): void => {
     const field = command()
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)

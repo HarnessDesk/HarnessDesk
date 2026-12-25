@@ -43,7 +43,7 @@ const render = async (store: AppStore, child: ReactNode): Promise<void> => {
 }
 
 for (const state of ['stopped', 'settled']) it(`the consent dialog explains a ${state} refusal, keeps its answer disabled and never starts a check`, async () => {
-  const text = `This run is ${state}. Start a new run to run this check again.`
+  const text = `This run is ${state === 'settled' ? 'done' : state}. Start a new run to run this check again.`
   const { store, retryFlowCheck } = storeWith({ ...CONSENT, token: null, commands: [], problems: [{ level: 'error', at: 'run', text }] })
   await render(store, <RetryCheck run="run-1" card={3} onClose={() => {}} />)
   expect(document.body.textContent).toContain(text)
@@ -105,7 +105,7 @@ it('a check that cannot run again keeps its control, disabled, with the reason o
   expect(document.body.textContent).not.toContain('Run this check again?')
 })
 
-for (const reason of ['This run is settled. Start a new run to run this check again.', 'This Team is wrapped']) {
+for (const reason of ['This run is done. Start a new run to run this check again.', 'This Team is wrapped']) {
   it(`keeps the terminal refusal without a retry act: ${reason}`, async () => {
     const { store, previewFlowRetry } = storeWith(CONSENT)
     await render(store, <RunAgain run="run-1" card={3} refusal={reason} terminal />)
@@ -132,7 +132,7 @@ for (const state of ['settled', 'stopped']) for (const focused of ['opener', 'co
     await settle()
     const confirm = button('Run again')!
     if (focused === 'confirm') act(() => confirm.focus())
-    const reason = `This run is ${state}. Start a new run to run this check again.`
+    const reason = `This run is ${state === 'settled' ? 'done' : state}. Start a new run to run this check again.`
     await render(store, <RunAgain run="run-1" card={3} refusal={reason} terminal />)
     const dialog = document.body.querySelector('[role="alertdialog"]')!
     expect(dialog).not.toBeNull()
