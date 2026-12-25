@@ -176,7 +176,8 @@ it('a signal is the light register of a transcript item, and keeps the face colu
   // The spine: an empty cell as wide as a message's face, so a signal's
   // sentence starts on the same line as a message's name.
   expect(signal.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
-  expect(signal.firstElementChild?.textContent).toBe('')
+  // Nothing to read in it: the zero-width character only gives the dot its line.
+  expect(signal.firstElementChild?.textContent).toBe('\u200b')
 
   // The same register as a grouped message — one line, not a card — and a
   // step lighter than a message that opens with its sender.

@@ -94,10 +94,11 @@ it('checks that cannot be read say so, in the host’s words', async () => {
 
 it('keeps every state in the trailing reading, with attention tones only for changed and refused checks', async () => {
   await mount(async () => PREVIEW_CHECKS)
-  const rows = [...container.querySelectorAll('[data-slot="list-row"]')]
+  const rows = [...container.querySelectorAll('[data-slot="row"]')]
   expect(rows).toHaveLength(4)
   expect(rows.map(row => row.lastElementChild?.textContent)).toEqual(['Approved', 'Changed', 'Not approved', 'Not offered'])
   expect(rows.map(row => row.querySelector('[data-slot="chip"]')?.getAttribute('data-tone') ?? null)).toEqual([null, 'warning', null, 'danger'])
-  expect(rows.every(row => row.querySelector('[data-slot="list-row-title"]')?.querySelector('[data-slot="chip"]') === null)).toBe(true)
-  expect(rows[3]?.querySelector('[data-slot="list-row-subtitle"]')?.hasAttribute('data-wrap-subtitle')).toBe(true)
+  expect(rows.every(row => row.querySelector('[data-slot="row-title"]')?.querySelector('[data-slot="chip"]') === null)).toBe(true)
+  // The list stands in the page's own card, as every other section's does.
+  expect(rows.every(row => row.closest('[data-slot="rows"]') !== null)).toBe(true)
 })

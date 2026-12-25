@@ -784,7 +784,7 @@
     "radius": 8
   },
   "control/toggle-group/variant/chips": {
-    "h": 26,
+    "h": 28,
     "text": 14,
     "weight": "400",
     "line": 20,
