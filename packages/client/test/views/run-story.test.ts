@@ -31,6 +31,11 @@ describe('runStory', () => {
     assert.equal(endedOnPersonAnswer(execution), true)
     assert.deepEqual(runStory({ execution }), { state: 'stopped', from: 'run', title: 'You answered disagree',
       detail: 'The Run stopped at your answer on Align, so Build was not reached. Wrap the Team, or Run again with a changed task.' })
+    // An approval that merged nothing is told as the approval it was, though `merged` is what is recorded.
+    const merged = { ...execution, end: { kind: 'unrouted', card: 2, outcome: 'merged' } } as FlowExecution
+    const answer = (receipt: object) => runStory({ execution: merged, cards: [{ id: 2, role: 'align', title: 'Approve', state: 'done', outcome: 'merged', handoff: JSON.stringify({ comparisonMerge: receipt }) }] }).title
+    assert.equal(answer({ already: true }), 'You answered approved')
+    assert.equal(answer({}), 'You answered merged')
     assert.equal(runNeedsAttention(execution, false), false)
     assert.equal(endedOnPersonAnswer(alignment({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'disagree' } })), false)
   })

@@ -4,7 +4,7 @@ import type { Intent } from '@harnessdesk/protocol'
  * Whether a person's `merged` answer merged nothing: the Team worked on the branch the change belongs on, so it was
  * there already. The desk writes that in the answer's receipt when it checks the branch.
  */
-export const approvedInPlace = (card: Pick<Intent, 'state' | 'outcome' | 'handoff'> | null | undefined): boolean => {
+export const approvedInPlace = (card: Partial<Pick<Intent, 'state' | 'outcome' | 'handoff'>> | null | undefined): boolean => {
   if (card?.state !== 'done' || card.outcome !== 'merged' || !card.handoff) return false
   try {
     const value = JSON.parse(card.handoff) as { comparisonMerge?: { already?: unknown } } | null

@@ -1,4 +1,5 @@
 import { checkoutWait, pullRequestWait, endedOnPersonAnswer, type FlowExecution, type Intent } from '@harnessdesk/protocol'
+import { approvedInPlace } from './answer-words.js'
 import { waitingForFindings } from './run-attention.js'
 import type { ReviewPublication } from './review-publication.js'
 import { runStopper, stoppedTitle } from './run-stopper.js'
@@ -26,7 +27,7 @@ export interface RunStory {
 export interface RunStoryInput {
   readonly execution: FlowExecution
   /** The Run's cards, so the step that answered can be named by its card. */
-  readonly cards?: readonly Pick<Intent, 'id' | 'role' | 'title'>[]
+  readonly cards?: readonly (Pick<Intent, 'id' | 'role' | 'title'> & Partial<Pick<Intent, 'state' | 'outcome' | 'handoff'>>)[]
   /** This Run's review publication, once it has been read. */
   readonly publication?: ReviewPublication | null
   /** Why the Run's findings wait on a person, as the host said it. */
@@ -75,7 +76,7 @@ export function runStory(input: RunStoryInput): RunStory {
     const why = execution.reason?.split(' — ').slice(1).join(' — ').trim()
     // The person's own answer stopped it: their decision, told as one, with nothing left for them to answer.
     if (endedOnPersonAnswer(execution)) {
-      return { state: 'stopped', from: 'run', title: `You answered ${outcome}`,
+      return { state: 'stopped', from: 'run', title: `You answered ${approvedInPlace(card) ? 'approved' : outcome}`,
         detail: `The Run stopped at your answer on ${step}${missed.length ? `, so ${list(missed)} ${missed.length === 1 ? 'was' : 'were'} not reached` : ''}. Wrap the Team, or Run again with a changed task.` }
     }
     return { state: 'needs-you', from: 'run', title: `${step} answered ${outcome}`,
