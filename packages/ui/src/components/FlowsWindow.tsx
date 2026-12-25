@@ -3,7 +3,7 @@ import type { FlowEntry, FlowOrigin } from '@harnessdesk/protocol'
 import { ActionError, Banner, BannerAction, Button, Dialog, EmptyState, Field, FlowCard, FlowCardGrid, FlowExample, MenuItem, NativeSelect, Note, Page, SectionHead, PageOptions, Row, Rows, ToolFold } from '../design'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
-import { runsForPolicy, useFlowCatalogue, useFlowRunCoverage } from '../lib/flow-catalogue'
+import { flowProjectRoots, runsForPolicy, useFlowCatalogue, useFlowRunCoverage } from '../lib/flow-catalogue'
 import { flowModel } from '../lib/flow-model'
 import { folderName } from '../lib/projects'
 import { acceptsContext, FrontDoor } from './FrontDoor'
@@ -50,6 +50,8 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
   useEffect(() => { if (!active) { setNewTeam(null); setSelected(null); setStartFlow(null); setTriggersOpen(false); setTriggerRoot(null) } }, [active])
   const projectRoot = roots.find(root => root === origin) ?? roots[0] ?? null
   const selectedRoot = loading ? null : projectRoot
+  // A new project needn't wait for every other folder's Flows to load.
+  const triggerRoots = triggersOpen && loading ? flowProjectRoots(snapshot) : roots
   const currentTriggerRoot = triggerRoot ?? projectRoot
   useEffect(() => { if (triggersOpen && !triggerRoot && projectRoot) setTriggerRoot(projectRoot) }, [triggersOpen, triggerRoot, projectRoot])
   const triggerUnavailable = !!currentTriggerRoot && !loading && !roots.includes(currentTriggerRoot)
@@ -100,7 +102,7 @@ export const FlowsWindow = ({ onOpen, onNew, onChooseFolder }: {
     {active && newTeam && <FrontDoor context={{ kind: 'project', root: newTeam }} initialPlain startBlocked={startBlocked(newTeam)} reopenInPlace onClose={() => setNewTeam(null)} onStarted={execution => { setNewTeam(null); store.openGoal(execution.goal) }} />}
     {active && triggersOpen && <Dialog title="Triggers" size="lg" onClose={() => setTriggersOpen(false)} footer={<Button variant="default" onClick={() => setTriggersOpen(false)}>Close</Button>}>
       {currentTriggerRoot && <>
-        <Field label="Project">{control => <NativeSelect {...control} value={currentTriggerRoot} onChange={event => setTriggerRoot(event.target.value)}>{!roots.includes(currentTriggerRoot) && <option value={currentTriggerRoot}>{projectName(currentTriggerRoot)} (unavailable)</option>}{roots.map(root => <option key={root} value={root}>{projectName(root)}</option>)}</NativeSelect>}</Field>
+        <Field label="Project">{control => <NativeSelect {...control} value={currentTriggerRoot} onChange={event => setTriggerRoot(event.target.value)}>{!triggerRoots.includes(currentTriggerRoot) && <option value={currentTriggerRoot}>{projectName(currentTriggerRoot)} (unavailable)</option>}{triggerRoots.map(root => <option key={root} value={root}>{projectName(root)}</option>)}</NativeSelect>}</Field>
         {triggerUnavailable && <Note tone="warn">This project folder is unavailable. Close Triggers to return to Flows.</Note>}
         <ProjectTriggers key={currentTriggerRoot} root={currentTriggerRoot} />
       </>}
