@@ -205,7 +205,7 @@ export interface FlowOperation {
  */
 export const checkRetryRefusal = (run: FlowExecution['state'], operation: FlowOperation['state'] | null): string | null => {
   if (operation !== 'finished' && operation !== 'uncertain') return 'This check is not waiting to be run again.'
-  return run === 'settled' || run === 'stopped' ? `This run is ${run}. Start a new run to run this check again.` : null
+  return run === 'settled' || run === 'stopped' ? `This run is ${run === 'settled' ? 'done' : run}. Start a new run to run this check again.` : null
 }
 
 /**

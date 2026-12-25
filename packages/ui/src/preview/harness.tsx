@@ -1900,7 +1900,7 @@ class PreviewStore {
     seats: [],
     commands: [],
     guards: [],
-    problems: [{ level: 'error', at: 'run', text: 'This run is settled. Start a new run to run this check again.' }],
+    problems: [{ level: 'error', at: 'run', text: 'This run is done. Start a new run to run this check again.' }],
   } : {
     ...FIX_PREVIEW,
     token: 'preview-retry-token',

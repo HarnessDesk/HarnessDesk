@@ -89,7 +89,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'End Run', exact: true, includeHidden: true }).evaluate((node: HTMLButtonElement) => node.click())
       if (focused === 'opener') await frame(page, `consent-${surface}-${theme}`)
       await expect(dialog).toBeVisible()
-      await expect(dialog).toContainText('This run is settled. Start a new run to run this check again.')
+      await expect(dialog).toContainText('This run is done. Start a new run to run this check again.')
       await expect(dialog.getByRole('button', { name: 'Run again', exact: true })).toBeDisabled()
       await expect(dialog.getByRole('button', { name: 'Keep', exact: true })).toBeFocused()
       if (focused === 'opener') await page.keyboard.press('Escape')

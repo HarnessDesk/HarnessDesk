@@ -174,7 +174,7 @@ test('a check is refused a retry in the host’s own sentence by what its run an
   // A finished or interrupted check on a run that has ended asks for a new run instead.
   for (const run of ['settled', 'stopped'] as const) {
     for (const operation of ['finished', 'uncertain'] as const) {
-      assert.equal(checkRetryRefusal(run, operation), `This run is ${run}. Start a new run to run this check again.`)
+      assert.equal(checkRetryRefusal(run, operation), `This run is ${run === 'settled' ? 'done' : run}. Start a new run to run this check again.`)
     }
   }
   // Neither says no, so the host is asked: it alone sees a checkout that moved, cleanup pending, or a held or wrapped Team.

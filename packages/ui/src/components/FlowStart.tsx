@@ -3,11 +3,11 @@ import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNo
 
 import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
-import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, FlowRoleConfiguration, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
+import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
-import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, teamPlanCardHeight, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
+import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords, raceRoleId } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
 import { withoutRepeatedNames } from '../lib/options'
@@ -60,23 +60,21 @@ export interface FlowStartProps {
 
 /**
  * The Team form's "Who does what" while its agents are still being checked:
- * the same drawing, from the same defaults and at the card height the finished
- * form gives it, with each step saying it is choosing. Before this the dialog showed two short "…" rows and
+ * the same drawing, from the same defaults, with each row saying it is
+ * choosing. Before this the dialog showed two short "…" rows and
  * then grew into the drawing once the check finished, so the whole dialog
  * jumped under the pointer (blind test round 16).
  */
 export const TeamPlanPending = ({ policy }: { readonly policy: FlowPolicy }) => {
   const model = flowModel(policy)
   const agents = model.steps.filter(step => step.kind === 'agent')
-  const pending = new Map(agents.map(step => [step.id,
-    <Text key={step.id} role="meta">Choosing an agent…</Text>]))
   // The rows the form will hold, each still choosing, so the drawing below them keeps its place when they fill in.
   const rows = agents.flatMap(step => Array.from({ length: Math.max(1, step.count) }, (_, index) => seatLabel(policy, step.id, index)))
   return <section aria-label="Who does what" aria-busy="true" className={styles.flow}>
     {rows.length > 0 && <Fieldset legend="Who does what"><Rows>
       {rows.map((title, index) => <Row key={`${title}-${index}`} mark={<AgentIcon size={16} />} title={title} control={<Text role="meta">Choosing an agent…</Text>} />)}
     </Rows></Fieldset>}
-    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={pending} cardHeight={teamPlanCardHeight(Math.max(...model.steps.map(step => step.count)))} listPlacement="summary" showControls title="How it runs" inert />
+    <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} listPlacement="summary" title="How it runs" inert />
   </section>
 }
 
@@ -916,14 +914,14 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
     const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
+    // Whose instructions the seat reads, beside the step's name as the Judge row says it.
+    const instructions = previewAgentName(preview, seat, roster)
     return {
       key: `${role.id}-${seat.index}`,
       title: label,
+      instructions,
       mark,
-      instructions: instructionName(seat),
-      badge: repeatsInReviewLoop ? <Chip tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
-      // The drawing names the agent; the row above it is where it is changed.
-      control: <TeamSeatControls {...controls} display onChange={() => {}} />,
+      badge: repeatsInReviewLoop ? <Chip variant="quiet" tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
       picker: <div className={styles.roleControls}>
         <TeamSeatControls flowRole={role.id} {...controls} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
         {alternative && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => chooseSeat(seat, { runtime: alternative.id })}>Use {alternative.presentation.name}</Button>}
@@ -967,34 +965,29 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     preview.seats.filter(seat => seat.role === step.id).flatMap(seat => {
       const content = seatContent(seat)
       return content ? [content] : []
-    }))
-  const roleContent = new Map(model.steps.filter(step => step.kind === 'agent').map(step => [step.id,
-    <FlowRoleConfiguration label={`${step.name} agents`} seats={preview.seats.filter(seat => seat.role === step.id).flatMap(seat => {
-      const content = seatContent(seat)
-      return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
-      key: 'judge-pending', title: 'Judge', mark: <AgentIcon size={16} />, instructions: 'Reading agents…', badge: undefined,
-      control: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />, picker: null, problem: null,
-    }] : [])} />,
-  ]))
-  const mostSeats = Math.max(1, ...model.steps.map(step => preview.seats.filter(seat => seat.role === step.id).length))
-  // The same measure the pending plan is drawn at, so the drawing keeps its height when the form replaces it.
-  const cardHeight = teamPlanCardHeight(mostSeats)
+      key: 'judge-pending', title: 'Judge', instructions: null, mark: <AgentIcon size={16} />, badge: undefined, problem: null,
+      picker: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
+    }] : []))
   return <div className={styles.flow}>
     <FlowHostPreview preview={preview} />
     {hasJudge && <Note>Each attempt must commit its file changes locally before it can finish.</Note>}
     <section aria-label="Who does what" className={styles.flow}>
       {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
-        {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker}
-          titleChip={sameRace && one.key === sameRaceKey ? <Chip tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : undefined} />)}
+        {assignments.map(one => <Row key={one.key} mark={one.mark} desc={one.problem ?? undefined} control={one.picker}
+          title={<span className={styles.roleTitle}>
+            {one.title}
+            {one.instructions && <Text as="span" role="meta">{one.instructions}</Text>}
+            {sameRace && one.key === sameRaceKey ? <Chip variant="quiet" tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : one.badge}
+          </span>} />)}
       </Rows></Fieldset>}
       {validation}
-      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} stepContent={roleContent} cardHeight={cardHeight} listPlacement="summary" showControls tabStops={false} title="How it runs" />
+      <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} listPlacement="summary" tabStops={false} title="How it runs" />
       <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
     </section>
-    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={`Check · ${role.id}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
+    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={stepName(role.id) === 'Check' ? 'Check' : `Check · ${stepName(role.id)}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
     <FlowInputFields flow={{ ...flow, inputs: flow.inputs.filter(input => input.id !== primary && !boundInputValues(flow).has(input.id)) }} scope="team-start" vars={vars} disabled={formDisabled} onChange={onVar} onReadingChange={onReadingChange} />
     {done}
     <div className={styles.flow}>

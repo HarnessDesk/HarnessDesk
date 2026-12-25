@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { endedOnPersonAnswer, type FindingRunView, type FlowExecution, type TriggerGoalStatus, type TriggerPreferences, type TriggerView } from '@harnessdesk/protocol'
+import { type FindingRunView, type FlowExecution, type TriggerGoalStatus, type TriggerPreferences, type TriggerView } from '@harnessdesk/protocol'
 import { ActionError, Button, Chip, EmptyState, StateMark, Menu, MenuLabel, MenuToggle, SummaryItem, SummaryList, PanelFilter, PanelFooter, PaneColumn, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { elapsedSince } from '../lib/clock'
 import { formatMeterUsd, originSubject, triggerGroupingWords } from '../lib/intake'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { runOrigin } from '../lib/run-origin'
+import { runStateWord } from '../lib/run-state'
 import { formatAge } from '../lib/usage'
 import type { FindingsListState } from '../lib/findings'
 import { usePane, useSnapshot, useStore } from '../state/context'
@@ -79,11 +80,8 @@ export const teamTriggerLabel = (status: TriggerGoalStatus | null, view: Trigger
   return compact ? 'Trigger' : 'Project trigger'
 }
 
-const stateOf = (run: FlowExecution) => endedOnPersonAnswer(run) ? 'Stopped' : run.state === 'stalled' || run.end?.kind === 'budget' || run.end?.kind === 'unrouted'
-  ? 'Needs you' : run.state === 'settled' ? 'Settled' : run.state === 'stopped' ? 'Stopped' : 'Running'
-
 /** The Team's recorded Runs; opening one retains this page and its filters. */
-export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger, problem, onOpen, onEdit, onRunVisibility, active }: {
+export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger, problem, onOpen, onEdit, onRunVisibility, waiting, active }: {
   runs: readonly FlowExecution[]
   findings: ReadonlyMap<string, FindingRunView>
   ledger: FindingsListState | undefined
@@ -95,8 +93,11 @@ export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger,
   onOpen: (run: string) => void
   onEdit: () => void
   onRunVisibility: (run: string, visible: boolean) => void
+  /** The Run that waits on the person, as the page says it: a Run's own record stays "running" while it waits. */
+  waiting?: string | undefined
   active: boolean
 }) => {
+  const stateOf = (run: FlowExecution) => runStateWord(run, run.id === waiting)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('All')
   const [now, setNow] = useState(Date.now)
@@ -177,7 +178,7 @@ export const TeamRuns = ({ runs, findings, ledger, origin, triggerTeam, trigger,
     view: { narrowed: filter !== 'All' || query.trim() !== '', content: close => <Menu close={close}>
       <MenuLabel>Filter Runs</MenuLabel>
       <PanelFilter value={query} placeholder="Filter Runs" onChange={setQuery} />
-      {['All', 'Running', 'Needs you', 'Settled', 'Stopped'].map(state => <MenuToggle key={state}
+      {['All', 'Running', 'Needs you', 'Done', 'Stopped'].map(state => <MenuToggle key={state}
         label={state} checked={filter === state} value={state === 'All' ? runs.length : runs.filter(run => stateOf(run) === state).length}
         onChange={() => { setFilter(state); close() }} />)}
     </Menu> },

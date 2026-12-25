@@ -93,30 +93,17 @@ test('Flow selection keeps the dialog, footer and configuration on their reading
     expect(row.right).toBeCloseTo(rows[0]!.right, 0)
   }
   await page.keyboard.press('Escape')
-  const heading = dialog.getByText('How it runs', { exact: true })
-  const zoom = dialog.getByRole('button', { name: 'Zoom in', exact: true })
-  await expect(zoom).toBeVisible()
-  const centerY = async (node: typeof zoom) => { const bounds = (await node.boundingBox())!; return bounds.y + bounds.height / 2 }
-  expect(await centerY(heading)).toBeCloseTo(await centerY(zoom), 0)
-  const labels = dialog.locator('[data-slot="flow-route-label"]')
-  expect(await labels.count()).toBeGreaterThan(0)
-  for (const label of await labels.all()) {
-    expect(await label.evaluate(node => {
-      const words = node.lastElementChild!
-      const box = node.getBoundingClientRect()
-      const canvas = node.closest('.react-flow')!.getBoundingClientRect()
-      const lines = node.closest('.react-flow')!.querySelectorAll<SVGPathElement>('[data-slot="flow-edge"] path.react-flow__edge-path')
-      const crosses = [...lines].some(line => {
-        const transform = line.getScreenCTM()!
-        for (let at = 0; at <= line.getTotalLength(); at += 2) {
-          const point = line.getPointAtLength(at).matrixTransform(transform)
-          if (point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom) return true
-        }
-        return false
-      })
-      return !crosses && words.scrollHeight <= words.clientHeight + 1 && box.left >= canvas.left - 1 && box.right <= canvas.right + 1 && box.top >= canvas.top - 1
-    })).toBe(true)
-  }
+  // The drawing is the Team page's own: whole, and with no canvas controls to press.
+  const drawing = dialog.getByRole('group', { name: 'How it runs', exact: true })
+  await expect(drawing).toBeVisible()
+  await expect(drawing.getByRole('button')).toHaveCount(0)
+  expect(await drawing.evaluate(node => {
+    const frame = node.getBoundingClientRect()
+    return [...node.querySelectorAll('[data-slot="flow-step"]')].every(step => {
+      const box = step.getBoundingClientRect()
+      return box.left >= frame.left - 1 && box.right <= frame.right + 1 && box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1
+    })
+  })).toBe(true)
   await dialog.getByRole('button', { name: 'Details', exact: true }).click()
   const repeat = dialog.getByRole('button', { name: 'Every time…', exact: true })
   await expect(repeat).toBeVisible()
@@ -195,10 +182,10 @@ test('fits light, dark and a narrow width with no clipped row', async ({ page })
       expect(overflow, `front door at ${width}px, ${colorScheme}`).toBeLessThanOrEqual(1)
       const task = await page.getByLabel('What should they do?').boundingBox()
       const selected = await page.getByRole('region', { name: 'Selected Flow' }).boundingBox()
-      // The drawing's cards name each step's agent; Who does what's rows change it.
-      const card = (role: string) => dialog.locator('.react-flow__node').filter({ has: page.locator('[data-slot="team-role-seat"]').filter({ hasText: role }) })
-      const writes = await card('Writes').boundingBox()
-      const reviews = await card('Reviews').boundingBox()
+      // The drawing shows the steps; Who does what's rows above it name and change each one's agent.
+      const step = (id: string) => dialog.locator(`[data-slot="flow-drawing"] [data-slot="flow-step"][data-step="${id}"]`)
+      const writes = await step('writer').boundingBox()
+      const reviews = await step('reviewer').boundingBox()
       expect(task).not.toBeNull()
       expect(selected).not.toBeNull()
       expect(writes).not.toBeNull()
@@ -207,7 +194,7 @@ test('fits light, dark and a narrow width with no clipped row', async ({ page })
       expect(Math.abs(task!.width - selected!.width)).toBeLessThanOrEqual(1)
       expect(Math.abs(writes!.y - reviews!.y)).toBeLessThanOrEqual(1)
       expect(Math.abs(writes!.width - reviews!.width)).toBeLessThanOrEqual(1)
-      // Role cards share one graph row, and every role's row above the drawing
+      // The steps share one row of the drawing, and every role's row above the drawing
       // remains keyboard reachable and opens its own configuration.
       for (const role of ['Writes', 'Reviews']) {
         await page.getByRole('button', { name: `Configure ${role}`, exact: true }).press('Enter')

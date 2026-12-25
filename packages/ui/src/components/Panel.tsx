@@ -10,6 +10,7 @@ export {
   PanelBody,
   PanelEmpty,
   PanelFilter,
+  PanelFilterBar,
   PanelFooter,
   PanelFrame,
   PanelRow,

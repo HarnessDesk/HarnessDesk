@@ -107,9 +107,9 @@ for (const theme of ['light', 'dark'] as const) {
     }
     for (const [scene, state] of [['check-refused', 'settled'], ['check-stopped', 'stopped']] as const) {
       const refused = page.locator(`#run-inspector-${scene} [data-slot="run-inspector"]`)
-      await expect(refused).toContainText(`This run is ${state}. Start a new run to run this check again.`)
+      await expect(refused).toContainText(`This run is ${state === 'settled' ? 'done' : state}. Start a new run to run this check again.`)
       await expect(refused.getByRole('button', { name: 'Run again…' })).toHaveCount(0)
-      await expect(refused.locator('[data-slot="text"]', { hasText: `This run is ${state}.` }).first()).toBeVisible()
+      await expect(refused.locator('[data-slot="text"]', { hasText: `This run is ${state === 'settled' ? 'done' : state}.` }).first()).toBeVisible()
       await frame(page.locator(`#run-inspector-${scene}`), `inspector-${state}`, theme)
     }
     const running = page.locator('#run-inspector-check-running [data-slot="run-inspector"]')
@@ -185,7 +185,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(dialog).toBeVisible()
       const confirm = dialog.getByRole('button', { name: 'Run again', exact: true })
       if (refused) {
-        await expect(dialog).toContainText('This run is settled. Start a new run to run this check again.')
+        await expect(dialog).toContainText('This run is done. Start a new run to run this check again.')
         await expect(confirm).toBeDisabled()
       } else {
         await expect(dialog).toContainText('pnpm')

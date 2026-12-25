@@ -40,10 +40,14 @@ const LEVEL_WORD: Readonly<Record<CeilingLevel, string>> = { read: 'Read', edit:
  */
 export const ceilingWords = (level: CeilingLevel): string => LEVEL_WORD[level]
 
-/** A seat's effective ceiling and whether its runtime holds it. */
-export const seatCeilingWords = (ceiling: SeatCeiling): string => {
+/**
+ * A seat's effective ceiling and whether its runtime holds it. `compact` is
+ * for a line it shares with a seat's name: "Edit · asked" still says it is
+ * only asked, and the surface keeps the whole sentence on hover.
+ */
+export const seatCeilingWords = (ceiling: SeatCeiling, compact = false): string => {
   const level = ceiling.level === 'read' ? 'Read only' : LEVEL_WORD[ceiling.level]
-  return ceiling.hold === 'held' ? level : `${level} · asked, not enforced`
+  return ceiling.hold === 'held' ? level : `${level} · ${compact ? 'asked' : 'asked, not enforced'}`
 }
 
 /** What a ceiling tells a seat, for a title: the rule, and that nothing holds it to the rule. */

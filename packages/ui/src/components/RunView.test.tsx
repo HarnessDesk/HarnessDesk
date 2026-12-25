@@ -567,7 +567,7 @@ it.each(['settled', 'stopped'] as const)('keeps the timeline consent mounted whe
     expect(dialog).not.toBeNull()
     await render(true)
     expect(document.querySelector('[role="alertdialog"]')).toBe(dialog)
-    expect(dialog.textContent).toContain(`This run is ${state}. Start a new run to run this check again.`)
+    expect(dialog.textContent).toContain(`This run is ${state === 'settled' ? 'done' : state}. Start a new run to run this check again.`)
     const confirm = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Run again')!
     expect(confirm.disabled).toBe(true)
     await act(async () => confirm.click())

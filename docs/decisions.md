@@ -11580,3 +11580,33 @@ Run's graph shrank to fit its pane, so a long Flow was read at 60%.
   with no tile behind it; faces keep their tile where the face is the subject.
 - **The Receipt opens on its own words.** What finished is the page's first
   paragraph, not a card with a heading over it.
+
+## Eight things a walk through the whole app found — 2026-12-24
+
+A walk through every page of a packed build, in both themes, with scripted
+agents. Each piece had passed on its own board; what was left showed only where
+two pieces met.
+
+- **New Team draws its Flow the way the Team page does.** The dialog kept the old
+  editing canvas, which cut the drawing at both sides and left half a frame of
+  nothing under it. Rejected: fitting that canvas to the dialog, which shrinks a
+  long Flow past reading. The pickers are a list above the drawing, so a card
+  holds a name and never a form.
+- **A Run's state has one word on every page.** Run history said *Running* while
+  the panel said *Needs you*, and *Settled* where the rest of the app says
+  *Done*. The words live in `lib/run-state.ts`, and a Run that waits on the
+  person says so wherever it is listed.
+- **A choice of one is a fact, not a control.** An agent with a single mode drew a
+  grey chip in one place and a menu's shape in another. It is now the mark and
+  the word its menu would have, with no chevron (`ComposerFact`).
+- **In a narrow head the name outlasts the rest.** Split chat cut names to two
+  letters to keep a permission in full. The permission is said in two words there
+  and whole on hover, and the model gives way before the name does.
+- **The full record wears the marks the rest of the page wears.** It had its own
+  glyphs, a tag for each kind and a grey plate that touched the words. The kind is
+  now a word on the second line, and the plate stands 8px clear of the text.
+- **The line over a list wraps as one thing.** The jobs list left its menu alone on
+  a second line. The filter, the states and the menu are one shared part now
+  (`PanelFilterBar`), where the states and the menu move together.
+- **A person never reads a wire word.** *landed*, *writer* and their kin are
+  spelled as names wherever a step, a role or an answer is shown.

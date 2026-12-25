@@ -357,7 +357,7 @@ describe('a check run again', () => {
     const refusal = (execution: FlowExecution) => rows({ execution, cards: [card({ state: 'done' })] }).find(row => row.kind === 'check')!.retryRefusal
     assert.equal(refusal(gate({ operations: [finished] })), null)
     assert.equal(refusal(gate({ state: 'stalled', operations: [{ ...finished, state: 'uncertain' }] })), null)
-    assert.equal(refusal(gate({ state: 'settled', operations: [finished] })), 'This run is settled. Start a new run to run this check again.')
+    assert.equal(refusal(gate({ state: 'settled', operations: [finished] })), 'This run is done. Start a new run to run this check again.')
     assert.equal(refusal(gate({ state: 'stopped', operations: [{ ...finished, state: 'uncertain' }] })), 'This run is stopped. Start a new run to run this check again.')
     assert.equal(refusal(gate({ operations: [{ ...finished, state: 'started' }] })), 'This check is not waiting to be run again.')
     assert.equal(refusal(gate()), 'This check is not waiting to be run again.')

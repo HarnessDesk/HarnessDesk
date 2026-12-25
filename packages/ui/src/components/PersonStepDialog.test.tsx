@@ -116,7 +116,8 @@ it('names an attempt by the model it ran on when its seat asked for none', async
 it('names each attempt by the model it ran on, shows more of each answer and the chosen one whole', async () => {
   const r = await rig(undefined, 'merged', false, REFS, true, true)
   const rows = () => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]
-  const titleOf = (row: HTMLElement) => row.querySelector('[data-slot="row-desc"]') ? row.textContent!.slice(0, row.textContent!.indexOf(row.querySelector('[data-slot="row-desc"]')!.textContent!)) : row.textContent
+  // The title is what stands before the answer in the row.
+  const titleOf = (row: HTMLElement) => row.textContent!.split(row.querySelector('[data-attempt-answer]')!.textContent!)[0]
   const titled = (label: string) => rows().find(one => titleOf(one)?.startsWith(label))!
   expect(titleOf(titled('Attempt A'))).toBe('Attempt A · Alpha Large')
   expect(titleOf(titled('Attempt B'))).toBe('Attempt B · Alpha Small')
