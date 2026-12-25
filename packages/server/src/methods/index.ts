@@ -6,7 +6,9 @@ import { carryOnMethods } from './carry-on.js'
 import { consentMethods } from './consent.js'
 import { leadMethods } from './lead.js'
 import { phoneMethods } from './phone.js'
+import { assistantMethods } from './assistants.js'
 import { phoneCardMethods } from './phone-cards.js'
+import { phoneSignInMethods } from './phone-signin.js'
 import { phoneWorkspaceMethods } from './phone-workspace.js'
 import { screenMethods } from './screen.js'
 import type { HostMethodName, HostParams, HostResult } from '@harnessdesk/protocol'
@@ -76,7 +78,9 @@ export const hostMethods: HostMethodTable = {
   ...leadMethods,
   ...consentMethods,
   ...phoneMethods,
+  ...assistantMethods,
   ...phoneCardMethods,
+  ...phoneSignInMethods,
   ...phoneWorkspaceMethods,
   ...screenMethods,
   ...appMethods,
@@ -122,6 +126,7 @@ export const hostMethods: HostMethodTable = {
  * that, so it is checked at run time, once.
  */
 export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
+  assistantMethods,
   computerMethods,
   simulatorMethods,
   clientMethods,
@@ -129,6 +134,7 @@ export const methodDomains: readonly Readonly<Partial<HostMethodTable>>[] = [
   consentMethods,
   phoneMethods,
   phoneCardMethods,
+  phoneSignInMethods,
   phoneWorkspaceMethods,
   screenMethods,
   appMethods,

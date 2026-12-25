@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 import { runtimeId, type AgentRuntime, type RuntimeHealth } from '@harnessdesk/protocol'
 
@@ -294,6 +295,62 @@ test('an overdue empty successful version probe is retried by the host schedule'
   assert.match(first.message, /did not answer within 10 seconds/)
   await until(() => runtime.health().state === 'ready', 'the empty probe was never retried')
   assert.equal((await readFile(count, 'utf8')).trim().split('\n').length, 2)
+})
+
+const acpPeer = new URL('../../../adapter-acp/dist/test/fixtures/fake-acp-agent.mjs', import.meta.url)
+
+/** The PATH this process looks programs up on, put back when the test ends. */
+const usePath = (t: TestContext, ...folders: string[]): void => {
+  const before = process.env['PATH']
+  t.after(() => { process.env['PATH'] = before })
+  process.env['PATH'] = folders.join(':')
+}
+
+/**
+ * An app opened from Finder has the system's short PATH until the shell's
+ * lands. An agent installed with npm is then found, at the path its row names,
+ * and cannot run: its first line asks `env` for a `node` that only the longer
+ * PATH has. It is installed and nothing is wrong with it.
+ */
+test('an ACP agent whose interpreter is only on the later PATH is ready after the look', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-late-interpreter-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const shellOnly = join(dir, 'shell-only')
+  await mkdir(shellOnly)
+  await writeFile(join(shellOnly, 'hd-late-node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 })
+  const cli = join(dir, 'late-agent')
+  await writeFile(cli, `#!/usr/bin/env hd-late-node\nimport(${JSON.stringify(acpPeer.href)})\n`, { mode: 0o755 })
+  usePath(t, '/usr/bin', '/bin')
+  const runtime = new AcpRuntime({ id: 'late-agent', name: 'Late Agent', command: cli })
+  // No schedule: only the look that follows the PATH may answer here.
+  const host = await desk(t, { retryDelaysMs: [] }, runtime)
+  const first = runtime.health()
+  assert.ok(first.state === 'unavailable', 'nothing on the first PATH can run it')
+  assert.notEqual(first.reason, 'notInstalled', 'its file is there')
+
+  process.env['PATH'] = `${process.env['PATH']}:${shellOnly}`
+  await host.retryProgramLookup()
+
+  assert.deepEqual(runtime.health(), { state: 'ready' })
+})
+
+test('an ACP agent that fails for reasons of its own is started once', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-broken-agent-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cli = join(dir, 'broken-agent')
+  const starts = join(dir, 'starts')
+  await writeFile(cli, `#!/bin/sh\necho start >> '${starts}'\nexit 91\n`, { mode: 0o755 })
+  usePath(t, '/usr/bin', '/bin')
+  const runtime = new AcpRuntime({ id: 'broken-agent', name: 'Broken Agent', command: cli })
+  const host = await desk(t, { retryDelaysMs: [5, 5] }, runtime)
+  const first = runtime.health()
+  assert.equal(first.state === 'unavailable' && first.reason, 'spawnFailed')
+
+  process.env['PATH'] = `${process.env['PATH']}:${dir}`
+  await host.retryProgramLookup()
+  await pause(200)
+
+  assert.equal((await readFile(starts, 'utf8')).trim().split('\n').length, 1, 'neither the PATH nor the schedule could change it')
 })
 
 /**

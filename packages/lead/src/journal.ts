@@ -8,7 +8,7 @@ import { compareLeadPolicyAuthority, sameLeadPolicyValues, decideLeadPermission,
 import { prepareLeadJournalData, mergeLeadJournalSecurity, type LeadJournalSecurity } from './journal-security.js'
 import type { LeadPersistencePort } from './ports.js'
 import { isLeadPlanRenewal, hasUncertainLeadChatEffect, isLeadCancellation, canReportLeadChatEffect, leadDecisionRevisionMatches, reduceLeadRecord, replayLeadJournal, fenceLeadWorkerDispatch, hasPendingLeadPlan, leadRequestFenced, leadWorkerDispatchBlockedByOpenPr, assertPlanApprovable, leadGoalSpendCap, type LeadState } from './state.js'
-import { leadBudgetProjection, type LeadBudgetLedger } from './budget.js'
+import { leadBudgetWorkHeld, leadBudgetProjection, type LeadBudgetLedger } from './budget.js'
 import { parseLeadMemoryCore, type LeadMemoryCore } from './memory.js'
 import { leadChatNamings, leadChatHandleOf, leadChatHandleText, leadChatBaseValid, leadChatIdShaped, LEAD_CHAT_HANDLES, type LeadChatNaming } from './chat-handles.js'
 
@@ -550,7 +550,9 @@ export class LeadJournal {
     if (this.#state.phase === phase && this.#state.managementReason === reason) return
     await this.#append({ type: 'management', phase, reason })
   }) }
-  resume(expectedRevision?: number, unanswered = false, committed?: () => void): Promise<void> { return this.#queue(async () => {
+  /** `still` is asked once every earlier write is in: when it says no, another decision came first and nothing is written. */
+  resume(expectedRevision?: number, unanswered = false, committed?: () => void, still?: (state: LeadState) => boolean): Promise<void> { return this.#queue(async () => {
+    if (still && !still(this.#state)) return
     this.#expectRevision(expectedRevision)
     if (this.#state.cards.some(card => card.type === 'plan' && !this.#state.decidedCards.includes(`${card.id}:${card.revision}`)))
       throw Object.assign(new Error('lead-plan-pending'), { wireCode: 'lead-plan-pending' })
@@ -886,10 +888,11 @@ export class LeadJournal {
       await this.#append({ type: 'card-decision', decision, expiresAt }, committed)
     }, stopEffects)
   }
-  /** Caller must await durable admission before sending a paid request or opening a round. */
-  updateBudget(event: LeadBudgetEvent, stopEffects?: () => Promise<void>): Promise<LeadBudgetLedger> {
+  /** Caller must await durable admission before sending a paid request or opening a round. `goal` is for a write that
+   * waited on something slow: once another goal has begun, it is not that one's and nothing is written. */
+  updateBudget(event: LeadBudgetEvent, stopEffects?: () => Promise<void>, goal?: string): Promise<LeadBudgetLedger> {
     return this.#budgetWrite(async () => {
-      await this.#append({ type: 'budget', event })
+      if (goal === undefined || this.#state.budget?.logicalGoalId === goal) await this.#append({ type: 'budget', event })
       return structuredClone(this.#state.budget!)
     }, stopEffects)
   }
@@ -1001,18 +1004,18 @@ export class LeadJournal {
         policyRevision: this.#state.policy?.revision ?? null, projectPolicyRevision: capturedContext?.projectPolicy?.revision ?? null, contractRevision: this.#state.contract?.revision ?? null })
       const approved = this.#state.contract && this.#state.consent ? { contract: this.#state.contract, consent: this.#state.consent,
         runIds: this.#state.runs.map(run => run.runId), teamIds: this.#state.teams } : null
-      let budget: LeadBudgetState | null = null
+      let budget: LeadBudgetState | null = null, budgetWorkHeld = true
       try { if (this.#state.budget && capturedContext) {
         budget = leadBudgetProjection(this.#state.budget, capturedContext.now)
         const unbound = this.#state.runs.some(run => !this.#state.budget!.executionIds.includes(run.runId)) ||
           this.#state.steps.some(step => ['admitted', 'uncertain'].includes(step.state) && !this.#state.runs.some(run =>
             run.correlationId === step.attemptId && this.#state.budget!.executionIds.includes(run.runId)))
-        if (unbound) budget = { ...budget, spend: 'unknown' }
+        budgetWorkHeld = unbound || leadBudgetWorkHeld(this.#state.budget, capturedContext.now)
       } } catch { /* Invalid time cannot manufacture headroom. */ }
       // No context, no clock: NaN fails every expiry comparison closed.
       const now = capturedContext === null ? Number.NaN : this.#state.budget ? Math.max(capturedContext.now, this.#state.budget.now) : capturedContext.now
       let decision = capturedContext === null ? refusal('invalid-input', 'Invalid permission context')
-        : decideLeadPermission(request, { ...capturedContext, budget, now,
+        : decideLeadPermission(request, { ...capturedContext, budget, budgetWorkHeld, now,
           desk: this.#state.policy ?? capturedContext.desk, approved })
       const step = this.#state.steps.find(step => step.id === stepId)
       const cancellation = isLeadCancellation(method, action)

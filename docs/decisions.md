@@ -6682,6 +6682,8 @@ A conversation that reached its usage limit used to stop where it was. The usage
 
 ## An MCP client starts work only when you let it — 2026-11-11
 
+*Superseded in part on 2026-12-23: the switch is gone, and each assistant is asked about by name. See [An assistant is allowed once, by name](#an-assistant-is-allowed-once-by-name--2026-12-23). The daily number, the refund, saved flows only and the stamp stand.*
+
 `harnessdesk mcp` serves the command table to any MCP client, so an agent can read the desk, wait on a run and read cards. Starting work spends, and the person deciding to let an agent spend is not the agent. A client that says hello with `surface: 'mcp'` may start a flow only when Let MCP clients start work is on in Settings › Permissions › MCP clients, and then up to a number of starts a day (5 unless changed, from 1 to 50).
 
 - **Consent, not security.** The surface is stated by the client, so the switch is a person's consent for well-behaved clients, not a lock: the socket's file permissions stay the authority, as they are for the command line. Rejected: treating the stated surface as an identity (anything that can open the socket can say it is the command line).
@@ -7417,6 +7419,13 @@ Rejected: a third outcome on the person step in the Flow file (`review-again` be
 - **The layout is a design-system block.** `ConversationEmptySection` holds a title with its sentence, a list at the copy measure, and the examples, so the screen supplies words and rows, not layout.
 
 Rejected: a three-step checklist in the pane (Option B: a fixed sequence for something most people finish in one click, and a "Hide it" control to keep), and a one-time dialog that picks the runtime before the pane (Option C: a modal in front of the first thing a person sees, and a choice the composer's runtime menu already offers). Also not done: a runtime that comes with the app (none does today), and a reset time on an out-of-quota row (only the draft's runtime's window is read).
+
+Revised 2026-12-23, after walking the published app on a Mac made to look new, with no runtime on it. The welcome opened on a red **Not working** for a runtime that was only not installed, said the same install sentence twice (in the row and above the composer) with its backticks showing, and offered nothing to press except a question, "Another runtime program on this Mac?", that such a person can only answer no.
+
+- **Not installed is a state of its own.** `readinessOf` answers `missing` for `notInstalled` health, in the neutral tone; `broken` is for a program that is there and fails. An ACP agent whose program was found and would not start used to report `notInstalled` too, so the adapter now says `spawnFailed`, as `RuntimeHealth` always asked, with the way to see why instead of a way to install it. One failure is told apart: a program whose own interpreter was not found (`#!/usr/bin/env node` on the short PATH an app opened from Finder starts with), which `env` and a shell answer with exit 127. That is `unreadable`, as it already was for Codex, so the look that follows the shell's PATH asks again and the agent comes up. Rejected: asking every `spawnFailed` again, which would start a program that fails for reasons of its own over and over.
+- **A runtime that can be added without its program is offered first.** Something does come with the app now: the host says a template's program was not found and that this build carries a copy of it for this computer (`requires.carried`, the same lookup sign-in uses). `available` alone is not asked, because it only says that the bridge is here and does not insist on the program: a build without a copy for this computer answers that too, and **Nothing to install** would be untrue there. Settings › Runtimes says a runtime works without its program on the same answer. `useInstalledAgents` returns those as `included`, apart from `offers`, because every list of `offers` says installed on this Mac. They show only while nothing can take the task. The page reads the host's answer; it names no runtime.
+- **The page says it once.** `agent:health` gives way to a draft's page as `agent:signin` already did. A conversation with turns to show keeps its notice.
+- **The last line says where it leads**, and opens the Add page itself rather than the list one press before it.
 
 ## A saved project command is a terminal command — 2026-11-22
 
@@ -9562,7 +9571,10 @@ the relay being turned on reads nothing, since turning it on followed a read
 (Mobile on, a sign-in, Reachable turned on). The service
 refuses a push because the phone is not linked to this desk. A paired phone
 the last read did not name asks about alerts or signs in through the relay, as
-before. Reasons that arrive before a read starts share it, and one that
+before. This desk holds a browser or an assistant that the list has not named
+since it paired or the desk signed in: its link may have ended while Mobile was
+off or while it was being let in, and one read that succeeds, asked after it
+paired, settles it. Reasons that arrive before a read starts share it, and one that
 arrives while a read is under way gets the next, so a burst of them, such as
 every phone let go at once, costs one or two reads rather than one each. Reads
 for what the relay or the service said (a phone revoked, this desk refused, a
@@ -10797,6 +10809,93 @@ machine idle it stays on a hosted one.
 - **Rejected:** sixteen or more shards on hosted machines alone. Two runs would
   then wait for each other, and the split would cost more than it saves.
 
+## A machine with no keychain asks for a passphrase, and stays locked without it — 2026-12-23
+
+A background host can now sign in to a HarnessDesk account and keep API keys,
+and both need encrypted storage. The desktop has the system keychain. A server
+usually has none that is open, and the rule that secrets are never kept under
+file permissions alone does not bend because a machine has no screen.
+
+So the key is made from a passphrase its person types at
+`harnessdesk-host start --unlock`, and lives in the host's memory only. The disk
+holds a salt and a check value. A host started without it is locked: it seals
+nothing, opens nothing and replaces nothing, and what needs the storage says how
+to unlock. Everything that does not need it works, phones on the same network
+included.
+
+The cost is one typed line at each unlocked start. It protects what is on the
+disk, not against a program of the same user while the host runs, and the page
+says so.
+
+- **Rejected:** falling back to a file only its owner can read. That is what the
+  rule exists to refuse.
+- **Rejected:** a credential the service manager opens at boot. The machine could
+  then unlock itself, which is convenient, and so could any program of the same
+  user that asks for it. After a restart a person types the passphrase again.
+- **Rejected as the default:** the Linux desktop keyring. A machine reached over
+  SSH rarely runs one, and one that runs is often locked, so the answer would
+  depend on how the person happened to log in.
+
+## A background host starts with its machine only when asked, and locked — 2026-12-24
+
+A machine that restarts at night should not wait for its person to notice, so
+`harnessdesk-host service on` writes one systemd unit that starts the host. The
+passphrase decision above stays: the unit holds none and names no place to find
+one. What comes back is what a locked host can do.
+
+- **It never starts or stops a host itself.** A host that is running unlocked
+  could not be brought back without its person, so turning this on, off or on
+  again leaves it alone.
+- **A unit of the person's own, not of the machine.** It needs no administrator
+  to write and runs as them. Running while they are signed out is a setting of the
+  whole account, so turning it on is said, and turning the host's unit off leaves
+  it. Where it takes an administrator, nothing is changed and the one line to run
+  is shown.
+- **It runs the installed command, never an archive's own path,** so a newer
+  archive that takes its place is what starts next.
+- **Rejected:** turning it on at install. A program that starts by itself on
+  somebody's server is theirs to ask for.
+- **Rejected:** starting a host that failed again and again. It would come back
+  locked, and look well while the phone away from its network cannot reach it.
+
+## A newer host replaces a stopped one, from beside it — 2026-12-24
+
+An archive is unpacked in a folder of its own, and `install.sh --replace` moves
+the two commands to it. It refuses while a host holds the data directory, because
+stopping a host ends its work and that is the person's step. It asks the host's
+lock rather than the host: one that is starting or stopping does not answer.
+
+- **Going back needs a copy made first.** An older build may refuse data a newer
+  one has changed. The installer says so before the new host has started, while a copy
+  is still worth making, and gives the command. It does not make the copy itself:
+  the directory can be large and holds everything the host knows.
+- **Rejected:** a command that downloads and installs by itself. Nobody publishes
+  these archives yet, so there is nothing to check one against.
+- **Rejected:** replacing without `--replace`. Unpacking a second archive to look
+  at it should not change which one runs.
+
+## Signing an agent in from a phone is a permission of its own — 2026-12-23
+
+A machine with no screen still needs its agents signed in, and a phone has the
+browser it lacks. The agent's own sign-in runs on the machine; the phone opens the
+vendor's page and carries a code. Nothing is copied between machines.
+
+It changes which account does the work and who pays for it, for everyone who uses
+that machine. So it is a fifth permission, `signIn`, that no phone has by default
+and no other permission implies, for the list as well as the action.
+
+- **The link dropping does not end a sign-in.** Opening the vendor's page is what
+  sends the phone's app to the background. Removing the phone, taking the
+  permission back or turning Mobile off does end it.
+- **Only ways a phone can finish are offered.** An adapter says so for a page
+  (`AuthMethod.anyDevice`); a page that ends at an address on the computer itself
+  is never sent.
+- **Rejected:** copying a sign-in from the person's own computer. Vendors tie a
+  sign-in to where it was made, and a copy is a second secret to lose.
+- **Rejected:** letting a phone store an API key, sign an agent out or replace a
+  working sign-in. Each can be done on the machine, and a lost phone should not be
+  able to.
+
 ## The relay says since when a desk has been away — 2026-12-23
 
 A phone or a page asked about a computer that was off could say only "offline".
@@ -10827,6 +10926,525 @@ already share.
   Rejected: the service keeping a request until the desk comes back (the desk
   gives no preview while it is off, so the person would agree to nothing they
   could read, and a start hours later is unattended in all but name).
+
+## An assistant is allowed once, by name — 2026-12-23
+
+A person asks their assistant to use HarnessDesk, and the first thing it met was
+a refusal naming a switch three pages deep. Now the first call opens one page,
+**Allow this assistant?**, and the answer is kept for that assistant and listed
+in Settings › Permissions › Assistants. Three permissions, in the words the page
+uses: Read, Start work and Change settings. Reading asks too, which it did not
+before.
+
+- **One place to allow, not two.** Let MCP clients start work is removed. A
+  person who had it on is asked once; nothing carries over silently, since the
+  switch was never about one assistant.
+- **The name is a claim, and the page says so.** Every program the person runs
+  reaches the same private socket and can give any name, so the answer is
+  consent and a record, not a lock. Rejected: a key given to each assistant (the
+  same programs can read the file it is in), and leaving the sentence out
+  (the page would then vouch for something nobody checked).
+- **A no is remembered.** An assistant that could ask again would ask until the
+  answer was yes. One more page appears only for a permission it was never asked
+  about; after that, Settings is where it changes.
+- **What the call needs is marked, never ticked.** Start work and Change settings
+  begin off, whatever the assistant asked for.
+- **Never, for any assistant:** answering an agent's request or a card addressed
+  to the person. The `answer` tier is not given to one even while command-line
+  clients hold it, so `card_answer` is no longer a tool.
+- **Being let in is not being let do everything.** With Read allowed the
+  connection opens, and the one request that needs more is refused. Rejected:
+  refusing the connection, which would hide the desk over a tick the person left
+  off on purpose.
+- **Not let in learns nothing.** Until the person answers, a connection gets the
+  protocol and the version, and no list, count or notice. The calls made for
+  assistants need a stored answer, so one that leaves out what it is does not
+  reach them as a command line.
+- **It works where the person has a project open.** Folders are compared as real
+  paths, so a link that leads out of a project is out of it. Adding a folder is a
+  page the person answers, and the home folder and the whole disk are never one.
+  Rejected: any folder on the computer once Start work is ticked, which the page
+  did not say; and letting the assistant's `open` add one, which would have left
+  the limit empty.
+- **The person's own chats are left out of Read.** An assistant reads the
+  conversations of tasks and Teams. What it reads goes to its provider, so what a
+  person said to an agent themselves is not handed on by a tick about work.
+- **Twenty starts a day, not five.** A task and each further turn count as one,
+  and five ended a single small job. The number is on the page beside Start work.
+  One the person already chose stays.
+- **Only `connect` opens the app.** Any other call says no desk is running and
+  points there, so an app the person quit does not come back because an
+  assistant was polling a run. It opens only the app it ships inside, with the
+  person's own basic environment and none of the assistant's.
+- **A question that grows is a new question.** A page that comes to ask for more
+  gets a new id, so a press meant for the narrower one is refused rather than
+  applied to words the person had not read.
+- **Allowed is asked again where it matters.** Opening an agent takes seconds, and
+  the person may take a permission away or close the project meanwhile. So a start
+  checks both again right before the agent is opened, the Team is kept or the
+  message is sent, and a plugin's tool right before it runs, after any check of
+  another plugin. When the answer is no, the start's count is given back, a
+  conversation opened for a message that was never sent is removed unless the
+  person has begun to write in it, and the project is not opened again. What has
+  already been sent is stopped by the person, not by this.
+- **A tick is one permission.** Read is needed for the rest, so taking it away
+  takes all of it. Allowing Start work later does not bring Read back: a page that
+  was open before Read was taken away would have done that unseen.
+- **The desk's own agents are refused.** An agent HarnessDesk runs can load the
+  same package as the person's assistant, and would start work from inside work.
+  The connection states its process, and the desk walks up from it to the agents
+  it started. This stops an accident, not a program that lies about itself, and a
+  terminal the person opened under an agent is still the person's.
+- **A host with no window says so at once.** Nobody could press Allow there, so
+  the call does not wait: it names the command the person runs on that computer
+  (`harnessdesk-host assistants`), which asks the same questions in the same
+  words. It asks only at a terminal, and the assistant is told to leave it to the
+  person. That is a request, not a lock: a program of the same user can open a
+  terminal too. Rejected: taking a connected browser as proof that somebody is
+  looking.
+- **A scripted host says it once.** `HARNESSDESK_ASSISTANTS=1` allows every
+  assistant. A host with no window ignores it and says so in its log: it starts
+  with a shell's own settings, and nobody would see that everyone is allowed.
+  `HARNESSDESK_MCP_MAY_START=1` allowed starts only, does nothing now, and is
+  named in the log where it is still set.
+
+## An assistant sets how an agent works, not what it may do — 2026-12-23
+
+An allowed assistant reads the agents, changes what new work on one starts with,
+starts an ordinary task and reads its changes. Each of those could carry more
+access in with it, so the line is drawn once and used by all of them.
+
+- **Three kinds of setting are an assistant's:** the model, how hard it thinks
+  and its speed. A permission can only be moved toward asking more, by the same
+  rule a phone is held to (`phonePermissionValues`). Any other kind is the
+  person's, including one nobody has placed yet: a setting HarnessDesk cannot
+  name says nothing about what it widens. A choice marked with a risk, or one the
+  app would confirm first, is refused with the reason.
+- **What was agreed is what is read back.** Each value is put to the agent, and
+  its answer is what is saved. If a permitted change moves another control onto a
+  wider choice, as a model tied to its own approval mode can, the whole change is
+  refused. One call's changes are made together or not at all.
+- **A task starts as a phone's does.** `run_start` never takes full access, leaves
+  out a saved choice that never asks, and checks the conversation it opened. A
+  follow-up to a conversation the person has since given more access is refused:
+  that access was given to the person's own work.
+- **Each start and each further turn counts** against Starts a day, since both
+  spend.
+- **Signing in is a page, not a method.** With Change settings the assistant asks
+  for the app's own sign-in page and learns only that it was asked for. No account name or address
+  is in what it reads.
+- **The terminal reads all of this and changes none of it.** A command line has no
+  page to be allowed on, so `agent set` is refused there.
+- **The Lead has none of these methods.** It has its own tools for work, and it
+  proposes a setting rather than making one.
+
+## An assistant uses a plugin's tool only where nobody has to be asked — 2026-12-23
+
+A plugin's tool normally runs inside a conversation, and that is where its limits
+and the person's answers live. An assistant's call belongs to no conversation, so
+the gate every tool passes had no limit to hold it to.
+
+- **What HarnessDesk ships with: reading tools only,** and only from the plugins
+  that need a folder and nothing else (Git, files, search, web). The rest look at
+  a conversation, a device or a page an agent opened.
+- **What the person installed: its own tools,** under what the person agreed to
+  when they installed it. Two grants take a plugin out of this: starting agents,
+  which would pass by Starts a day, and acting on pull requests, which can merge.
+- **A tool that asks first is refused, not queued.** The same answer is given
+  when a check another plugin runs would ask. The refusal says to start a task,
+  because a task has a page to ask on. Rejected for now: a page for each tool
+  call, which would put a second kind of approval in front of the person for work
+  a task already does.
+- **It runs in a project the person opened,** the one named or the one the window
+  shows, and is held to that folder like any other call.
+- **Using a tool is not a start.** Starts a day counts work that spends an agent's
+  plan.
+- **On and off, but never a check off.** A plugin that looks at what agents do
+  before they do it can be turned on by an assistant and only turned off by the
+  person.
+- **Installing is a page,** and asking for it needs Change settings. The source is
+  filled in and nothing is read until the person continues, so an assistant
+  cannot make the app fetch an address by asking.
+- **What a shipped tool reads is screened.** A project folder holds credentials
+  beside the code. A file that is one is refused, and a line or a change that
+  looks like one is left out and counted. A plugin the person installed is not
+  screened: it answers under what the person agreed to.
+- **The library is names.** Skills and tool servers belong to the agents and live
+  all over the person's home folder, and a server's settings are where its keys
+  are. An assistant reads what is there and which agents have it; the words of a
+  skill only when the library lists that skill in an open project, and a server's
+  settings never. An entry's one-line description is left out too: it comes from
+  whichever copy the library read first, which can be one in the home folder.
+- **The terminal lists plugins and uses none.** It has no page to be allowed on.
+
+## A phone acts on what it is shown, through the desk's own calls — 2026-12-23
+
+A paired phone could read the work and answer it, and for six ordinary things
+it still sent the person back to the desk: adding a word to a running turn,
+sending a waiting reply now, stopping a forgotten task, marking a session
+unread, reading a review's findings, running a failed check again, and telling
+the Lead's worker something. The owner opened the six (`docs/phone-actions.md`).
+
+- **No new way to do any of them.** Each is the call the window already uses,
+  reached behind the phone's own lookup of the session or Team, with its
+  answer cut for a phone. A second implementation would be a second thing to
+  keep right.
+- **A phone's version is never the stronger one.** The window's "send now"
+  stops a turn for an agent that cannot take words; a phone's leaves the reply
+  waiting. Added words join the turn in flight or go nowhere, so a phone never
+  starts a turn by adding to one.
+- **Once means once, across a restart.** The relay keeps no buffer, so a phone
+  that hears nothing asks again. A key the phone made is written down before
+  the action and its answer after. A key left without an answer says "look
+  before sending again": saying "failed" would have the words sent twice.
+- **A stop names the task that was listed.** An agent can use an id again. The
+  list hands out a token made from what identifies each task, and a stop whose
+  token no longer fits is refused.
+- **A check runs again only after its command was shown.** The look is the
+  desk's own retry preview, and its token stays at the desk under the phone's
+  key. A phone names a check and never sends a command.
+- **Rejected:** a switch of its own for these, as the door to a saved Flow
+  has. That door starts new work; these act on work the person already has in
+  front of them, at the tier its nearest neighbour already needs.
+- **Rejected:** findings a phone can decide. Reading is what is wanted before
+  a merge; deciding changes what a round may close on, and stays at the desk.
+
+## A phone starts a saved Flow through a door of its own — 2026-12-23
+
+A paired phone could ask this computer for a plan and nothing more. Work that
+needed a Flow waited for the person to be back at the desk. The MCP door
+already starts a saved Flow carefully, and it was the model: off until the
+person turns it on, a count with a refund, attended work, a new Team, and only
+the text a catalogue holds.
+
+The phone gets the same care through its own door (`docs/phone-team.md`), not
+by passing through that one.
+
+- **Its own switch, count and stamp.** Who started a Run is a fact people act
+  on. A phone start recorded as an MCP start would be a false one, and one
+  counter for two doors would let either use up the other's day. The Run says
+  `via: 'phone'`, with the device the link proved.
+- **The phone names a Flow and sends a goal.** It sends no Flow text, seats or
+  commands, and the validators refuse the fields. The host reads the saved
+  text, previews it as the window does, and keeps the token under the device
+  and the request's key.
+- **One request, one Run, decided at admission.** The relay keeps no buffer, so
+  a phone that hears nothing must be able to send again safely. The key is
+  written as starting, and the day's count taken, in one step before anything
+  starts; a Run carries the request it was started by, so a desk that stopped
+  between the two can still say which it was. A refusal before admission leaves
+  the key free, so a Flow edited since the preview is looked at again under the
+  same draft. The Run's own stamp is the last word: a key the desk holds no
+  record of, on a Run that carries it, answers with that Run. A key forgotten
+  after its two days may be used again, so the stamp is read newest first and
+  only among Runs started since the key was admitted.
+- **A record that cannot be read closes the door.** `phone-starts.json` holds
+  the person's choice, the day's count and the keys that were used. A file
+  that is there and cannot be read whole says none of the three, so it is not
+  treated as a new desk's missing file: the door reads as off whatever the
+  launch default says, nothing is admitted or written over it, and the person
+  setting the switch is what starts a new record, with the damaged bytes
+  copied beside it and the day's count taken from the Runs themselves. The
+  new record replaces the file in one step and the record counts as good only
+  once that succeeded: a moment with no file would read, after a restart, as
+  a desk that never kept one. One key that cannot be read is enough, and so
+  is a saved choice that is neither yes nor no, because a key the desk has
+  lost is a request it could start twice and a choice it cannot read is not a
+  choice never made.
+- **A stop names its Run.** The call carries the id of the Run the person was
+  looking at, and the door stops that Run and no other. A stop that said only
+  the Team had to be tied to a Run by what the desk remembered of its key, and
+  each way that memory could be lost (the key forgotten, the record damaged
+  and set again, a second key for the same Run) was a way for an old stop to
+  reach a later Run. Named, it cannot: with nothing remembered at all, the
+  same call still reaches only that Run, and finds it ended. The key is
+  still written down with its Run before anything is stopped, kept for its
+  two days and never dropped early to make room; past 200 a phone is refused
+  another, a key that cannot be written stops nothing, and a key the desk
+  still has that stops a Run never starts one. The Run is looked at again
+  once the key is written: one that ended by itself is not told to stop. And
+  a key is answered only after the stop has returned: a Run that reads
+  stopped is asked again, by a new key as by one sent again, so what an
+  earlier stop still owed is closed and not reported as done.
+- **Rejected:** a second place to keep stop keys, so that a record damaged
+  and set again would still know them. Since a stop names its Run, a lost key
+  can do nothing to another Run; what it loses is only that the key reads as
+  new. A second store would be a second record to damage.
+- **Rejected:** writing the stopping request on the Run, to answer for a key
+  the desk had lost. It was built and taken out: it kept one request for each
+  Run, so a second key for the same Run was lost again.
+- **A key lives its two days, no less and no more.** Past them it is not
+  found, whether or not the file was written since. Inside them it is never
+  dropped to make room: a start that failed keeps its key and gives its place
+  in the day back, so the day's count does not bound them, and a phone that
+  holds 400 is refused a new one, as stops are.
+- **The Flow that starts is the entry the person looked at.** The catalogue's
+  entry and its text are read together, at the listing, the preview and the
+  start. The start checks the entry's layer and its rules again, not only the
+  text: another entry with the same text under the same id is another Flow.
+- **Only a Flow that keeps out of the project's own checkout.** A Flow's Goal
+  shares the project's checkout unless a role says `isolate`, and a check with
+  no writer before it, or with a `cwd`, runs there. The person may have that
+  checkout open with work of their own, and they are not there to see it
+  change. The door offers only a Flow whose writers work apart, whose checks
+  each follow a writer on every route that reaches them, and whose checks name
+  no folder; the preview refuses any seat the engine would still open there,
+  and reads the writers again from the seating with the engine's own test, so
+  a step that may write and is seated to review counts as none. A Flow that
+  begins by reading is still offered while its checks come after a writer:
+  the rule is about where a check runs, not about what comes first. The engine holds the same line where a
+  check runs: in a Run a phone started, a check with no writer's checkout and
+  no `base` is refused, and the Run stalls and says why. The door's rule is
+  read from the Flow before it starts; the engine's is read from what the Run
+  actually did, so neither depends on the other being complete.
+- **A result is read from records, and the page says which commit.** A phone
+  shows less than a desk, so what it shows must not need checking against a
+  transcript. A check counts by its recorded exit status and a review by its
+  recorded verdict, each only for the commit the change is on now. An approval
+  is the plain word, never whatever word a Flow routes on; and a Run that
+  stopped with a round unanswered is not ready, however much was recorded
+  before it stopped. A person's step that ended the Run without merging it is
+  a decision already made, so the Run is not ready either. And the three
+  facts are not enough while the Flow still has work of its own to do. Ready
+  was first written as what is left when nothing speaks against it, and each
+  case found was taken away: a person's answer the Flow did not list as an
+  ending, a round opened with no card yet, an answer that sent the change
+  back. It is now said in two cases and in no other: the Run is running and
+  the person's step is really open, with an answer that lands the change, or
+  the engine settled the Run after an answered round that was not theirs,
+  on a last word of an agent's that says the work was finished, or that the
+  Flow lists as an ending and that does not refuse.
+  Only the step that ended the Run can decline it: an earlier answer the
+  Flow went on from declines nothing. A Run that was stopped or stalled is
+  never ready: it did not end by itself, and what it still owed cannot be
+  told from outside. A table in the tests gives the word for every state,
+  kind of last round, card and next step.
+- **Rejected:** reading the Flow's rules to say whether a Run that was cut
+  short had only the person's step left. It was built and taken out. The
+  reading had to follow the engine's routing in a second place, and each
+  round found an ending it did not know: a card abandoned behind a rule with
+  no condition, a consent answered no, a job that failed. Saying stopped for
+  a stopped Run is true, and costs the person one look at the desk.
+- **Rejected:** requiring a verdict from every role the Flow declares
+  independent. A Flow with a second reader on one branch only would never
+  read ready on the other.
+- **What a check printed stays on the desk.** A phone reads whether a check
+  passed, its exit status, its commit and its command; the output is in the
+  desk's own evidence and on the Run's page in the window. Output is the one
+  text here that neither the person nor the Flow's author wrote, and each way
+  of cleaning it for a phone left a way through: a value cut from its name,
+  a secret over two lines, a shape no pattern knew. A check's command is
+  still offered only when it reaches the phone exactly as it will run, by the
+  phone's own text cleaning and by the desk's credential screen together. A
+  Flow's id is a file's name, so a Flow whose name would not be sent whole is
+  not listed.
+- **A secret's value is read whole or to the end of its line.** The cleaning
+  named the shapes of a value and hid what matched; a quoted cookie, a scheme
+  word before a credential and a quote that never closed each got past a
+  shape. It is turned round: two shapes are read whole (a string in quotes
+  that closes, a plain run), each only where it ends its line or stops at a
+  separator, and everything else takes the rest of its line. A line loses its
+  end more often than before, on a phone and in a search hit, and that is the
+  price.
+- **Rejected:** forcing every seat of a phone start into its own checkout,
+  whatever the Flow says. A reviewer must read the writer's commit, which the
+  engine arranges from the Flow's own roles; a second rule beside it would be a
+  second place to get that wrong.
+- **Rejected:** letting the same key retry after a failed start. The answer a
+  key got would then depend on when it was asked.
+- **Rejected:** a `readOnly` refusal code. The link refuses a phone without the
+  tier before the host sees the call, so the host has nothing to answer.
+- **Not yet:** merging from a phone. The merge stays at the desk.
+
+## A removed phone is told in the desk's own words — 2026-12-23
+
+Removing a phone at the desk closed its open session with code 4423 and said
+nothing else. Nearby that is enough: the socket is the desk's own, so the code
+is the desk's word, and the phone says "This phone was removed". Through the
+relay it is not. A relay closes a phone's socket with codes of its own, and a
+phone that took 4423 from that route as the desk's word would be taking the
+relay's. So it could only say that it was no longer linked, and it went on
+trying a computer that would never answer it again.
+
+- **The desk says it before it closes.** A session that is signed in gets the
+  sealed `error` message with `reason: 'removed'`, the same message a removed
+  phone already gets when it signs in again, and then the close with 4423. The
+  message is end to end, so no route can say it for the desk.
+- **Nothing else is sent from that moment.** What was waiting its turn to go
+  to that phone is dropped, and nothing more is taken for it, so the words
+  are the next thing it reads: a removed phone is not served for the second
+  the close may take.
+- **The close never waits on the words for long.** They go behind the one
+  frame that may already be on its way for at most a second, and are not
+  weighed against the send budget. A phone that cannot take them is still
+  closed as removed.
+- **The account's unlink comes after, and waits for the socket to end.** The
+  unlink makes the relay end the phone's socket itself, with its own close and
+  no words. Sent as soon as the desk's words were written, it could overtake
+  them: a test with an account that unlinks at once showed the phone hearing
+  the relay's close first. So `revoke` returns only when the phone's socket is
+  known to have ended, by the socket's own end nearby and by the relay's
+  `gone` through the relay, which the relay already sends for a socket the
+  desk closed. It waits two seconds at most; a relay that never says it, or a
+  phone that never answers the close, does not hold the removal.
+- **Rejected:** a fixed pause before the unlink. It guesses how long a line
+  takes, and is too long on a good one and too short on a bad one.
+- **It is not a refusal.** The desk's own removal is not recorded in the list
+  of sign-ins it refused; that list is for phones that came and were turned
+  away.
+- **Rejected:** a new message for it. The phone already reads this one, and a
+  second way to say the same thing is a second thing to keep in step with the
+  app.
+
+## The desk comes back within seconds of its relay, and still backs off when turned away — 2026-12-23
+
+After each failed try the desk waited a random part of a ceiling that doubled
+to five minutes, whatever the failure was. Measured after a one-minute relay
+outage: 8 of 20 desks took more than 30 seconds to return, the longest 102. A
+person who walks back to a phone finds the computer missing for no reason they
+can see.
+
+- **Two waits, by what the failure says.** A relay that is away (no answer, a
+  timeout, a 5xx, a socket that had lasted and dropped, a room that never says
+  `ready`) is tried again within 15 seconds at most. A desk that was heard and
+  turned away (a 4xx at the door, a close for what the desk itself sent, the
+  one retry after a refused token) keeps the five-minute ceiling: coming back
+  sooner changes nothing, and it would only send the same thing again.
+- **A socket that did not last keeps climbing.** Let in and dropped again
+  within half a minute is a desk on a bad line. Each round has the relay tell
+  every waiting phone that the computer is here and then away, so at a short
+  ceiling the computer would flicker for everyone watching.
+- **The long wait counts only what was held off.** One count of failures for
+  both waits meant an outage raised the long ceiling too: after a minute away,
+  the first drop of a link that had just returned waited up to five minutes
+  (measured: 68 of 80 returns over 30 seconds). A try that failed because the
+  relay was away says nothing about a relay that turns the desk away. So the
+  long ceiling doubles with held-off tries alone, from one second; a desk on
+  a bad line still climbs it, and one drop after an outage does not start at
+  the top. The short wait and what the desk shows as unreachable still count
+  every failed try.
+- **A wait that is asked for is obeyed.** The relay itself never sends
+  `Retry-After`; the network in front of it can. It is obeyed up to five
+  minutes, over a random wait that would have been shorter. The account
+  service counts tries by the minute, so told it has had too many, the desk
+  waits that minute out.
+- **Fifteen seconds was agreed with the relay's side.** A try is two requests,
+  each desk has a room of its own, and the relay has no rate limit and no
+  database: N desks returning inside 15 seconds is ordinary traffic for it.
+- **The account's trouble is not the relay's.** When the account cannot give
+  the desk its credentials, the long wait stays. A short one would have every
+  desk asking the account every few seconds while it is down.
+- **A computer that is offline is not an account that is down.** The desk's
+  account token lasts an hour, so an outage of the computer's own network can
+  end with the token run out, and the first thing the desk then needs is the
+  account. Its request cannot leave the computer, and that counted as the
+  account's trouble: measured after a ten-minute outage, 36 of 40 desks took
+  over 30 seconds to return. A request that failed before it could reach any
+  server (no name, no route, nobody listening, no connection in time) asked
+  nobody, so it is tried again within the 15 seconds of a relay that is away
+  and does not raise the long wait. A request that may have been sent and got
+  no answer (a reset, the request's own ten-second limit) waits at most 20
+  seconds: the account may be busy or waking, so it is not asked every few
+  seconds, but nobody said no, and five minutes away after one slow answer
+  is five minutes nobody asked for. It was a minute at first; measured with
+  the internet out behind a working router for ten minutes, 13 of 40 desks
+  then took over 30 seconds to return, and that case is an ordinary one.
+  Twenty seconds asks a silent account more often for each desk (about 1.7
+  times, by a simulation of the waits), and most of those requests never
+  leave a computer whose internet is what is out. Those tries are counted by themselves
+  and start over when the account answers: counted with the tries that were
+  turned away, ten silent minutes left the first dropped socket after the
+  return waiting up to five minutes (measured: 35 of 40 over 30 seconds).
+  Anything the account answered keeps the long wait, or the time the answer
+  asked for when that is longer.
+- **Still random.** The wait is a random part of the ceiling, so the desks of
+  one relay spread over those 15 seconds when it returns.
+- **Rejected:** one shorter ceiling for everything. It fixes the return and
+  makes a refused desk a nuisance.
+- **Rejected:** starting the wait over as soon as the relay answers anything.
+  A relay that answers no is not back.
+
+## A paired device has a kind, and the button decides it — 2026-12-23
+
+Everything that paired was a phone: one table of calls, and the person's
+default grants. A web page that follows a Team's work has to pair too, and it
+must not get a phone's reach. Its page is served by the account's site, so its
+promise is weaker than an app's.
+
+A device now has a kind (`docs/device-kinds.md`). The first two are a phone and
+a browser that only reads.
+
+- **The button decides, not the device.** The kind is kept beside the code's
+  one-time secret and written on the device when it pairs. A device may say
+  what it is, and that can only get it refused: the claim is compared after the
+  secret matches and before the code is spent, so a wrong device costs the
+  right one nothing. A kind taken from the device's own word would be a grant
+  the device gives itself.
+- **A grant is not enough.** A browser holds `read`, and many of a phone's
+  calls are reads: a conversation, the Lead's thread, the dashboard. So each
+  kind has a table of its own, chosen per call, and a ceiling no caller and no
+  restored file passes.
+- **A browser is sent what is named.** Its view of the work is built field by
+  field, never by taking the phone's snapshot and leaving things out. A field
+  added to the snapshot later reaches no browser by being forgotten.
+- **Phones stay in the list an older build reads.** A build from before kinds
+  takes every entry of `devices` for a phone. Other devices are in a second
+  list, which such a build never reads and drops when it rewrites the file. A
+  downgrade forgets browsers. It can never promote one.
+- **A browser lives by its account link.** It has no way in but the relay, and
+  the desk holds it to that: on this network a browser's link pairs nothing
+  and a paired browser does not sign in. So the desk drops it when the account
+  ends its link or this computer signs out, however the desk comes to hear of
+  either. A phone keeps its pairing on this network, as before.
+- **Pairing again cannot change a kind.** A device already paired as one kind
+  that shows a code of another is refused before the code is spent. Otherwise
+  a phone handed a browser's link would lose its grants at one press of Allow,
+  and a browser's key on a phone's code would become a phone.
+- **Rejected:** one live code per kind. Two codes on screen at once is a
+  second thing to explain, and the page already says "replaced".
+- **Rejected:** recording a wrong claim for the person. It is a page or an app
+  opened on the wrong link, the code names its kind, and the code still works.
+- **Rejected:** telling a device of an unknown kind it is not paired. It would
+  delete a key that is still good on the build that made it.
+
+## An assistant elsewhere is a paired device, and one list holds both — 2026-12-23
+
+An assistant on this computer is a program that speaks to the desk's own socket.
+One used on the web, or in an app of its own, runs on another company's servers.
+It needs a way in from outside, and it cannot keep a key: the account's service
+keeps one for it and can read what passes.
+
+- **It is a third kind of device, not a second door.** Pairing, the one-time
+  code, the ceiling, removal and the account link were already right for a
+  browser that only reads. A grant kept anywhere else would be a second answer
+  to "what may it do".
+- **The person sees one list.** Settings › Permissions › Assistants shows both,
+  with the same page, ticks, words and daily number. A chip says which came
+  through the account. Two places to look is how one gets forgotten.
+- **The same name opens nothing.** A program's name is what it says of itself.
+  An answer given to one on this computer does not cover one from the account.
+- **It is told four kinds of words.** Project names, Flow names, a Team's goal
+  and a Run's state. The answers are built from that list and the page the
+  person allows it on says it, in the same words as the data boundaries. A test
+  compares the list with what is sent, so a wider answer has to be a decision.
+- **What a Run waits for is a number.** The question itself can hold a command
+  or code, so it is read on the desk or the phone.
+- **Start work is a tick on its own page**, off, and not the phones' switch. It
+  covers saved Flows only, and its starts come out of the assistants' one number.
+- **Rejected:** using a browser's kind with one more grant. The ceiling would
+  then rest on who asked, and a browser would be one mistake from starting work.
+- **Rejected:** a match code on both screens. The person has just pasted a
+  one-time code into a page signed in to their own account, and a second one
+  would prove the same thing.
+- **Rejected:** a switch for all of them. Each is allowed, changed and removed by
+  itself, and none is there until the person makes a code.
+- **The row waits for the account to say it can.** `GET /v1/desk/account` says
+  `assistants: true` where the service makes these codes, and Settings shows
+  **Connect an assistant** only then. A build that carries the row can ship before
+  the service does, and a desk signed in to a service that has it shows it with
+  no switch. Rejected: a greyed row, or one that says "not available yet". It
+  would tell everyone about something nobody can use.
+- **Not yet:** allowing an assistant from the phone, and stopping a Run from one.
 
 ## A dialog is one sheet, and its second button has one look — 2026-12-23
 
@@ -10886,6 +11504,44 @@ buttons passed an icon size of their own, so the same square held 11, 12, 13, 14
   action in that slot, which made Refresh the loudest thing on the Dashboard.
 - **One × and one ⋯ for each kind of place.** A bar's are 28 and ink; a row's are
   24 and grey, because a list of cards should not be a column of dark dots.
+
+## The Lead shows limits and leaves costs to Usage — 2026-12-23
+
+A person deciding whether to approve a plan or accept a result needs the work
+and its evidence. An amount beside each reply or result reads as a bill for
+that reply, and the person has no decision to make about it there. Dashboard
+and Usage are where the desk reports cost.
+
+- **The person sets a spending limit.** It starts Off. A set limit earns an
+  allowance in the plan and Limits rail, a notice at 80%, and a stop at the
+  limit. An unreadable worker cost holds work when the desk needs it to
+  enforce that limit.
+- **Work with the limit Off can continue when a worker's cost is unreadable.**
+  The desk still records the costs it can verify. Reviews, checks and the
+  person's decision still govern acceptance and publication. The round
+  allowance, deadline, project withdrawal and the person's Stop still apply.
+- **Unresolved effects still hold work.** An incomplete record, an overflowing
+  ledger or a Lead request with an uncertain outcome still holds or stops the
+  goal. A start that may already have created a run blocks the next start
+  until the desk can reconcile it. Sending another could create duplicate work.
+- **A failure sentence says what happened and what to do.** It no longer says
+  what the try cost, which the 2026-12-10 entry on failed requests had it do.
+  The ledger counts each try as before.
+- **A limit set while workers run is checked at once.** Whether it is set in
+  Settings, in the goal's Limits or with a card, the desk starts reading their
+  cost as it is saved, so a cost it cannot read stops the goal then, not at
+  the next reading. Nothing waits for that reading, the person's Stop least
+  of all.
+- **Turning the limit Off releases what only the limit held.** A thread that
+  waited because a cost was unreadable goes on, and a message left unanswered
+  keeps its Resume, since saving a setting should not itself send a model
+  request. A goal already stopped at a limit stays stopped, and its line keeps
+  saying the limit stopped it.
+- **An older desk may not open what this one writes.** With the limit Off the
+  ledger can record a round while a cost is unreadable, which an older desk's
+  replay refuses. Journals are read forward only, as the 2026-11-11 entry on
+  reminder wakes decided. Rejected: marking such records so an older desk
+  could read them (its strict parser refuses keys it does not know either).
 
 ## Team pages say each state one way — 2026-12-23
 

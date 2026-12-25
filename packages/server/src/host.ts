@@ -12,7 +12,7 @@ import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE } from '@harnessdesk/protocol'
+import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
@@ -46,6 +46,7 @@ import { PendingConsent } from './consent/pending.js'
 import { ConsentGate } from './consent/gate.js'
 import { PhoneCards } from './phone-cards.js'
 import { PhoneNotes } from './phone-notes.js'
+import { PhoneSignIns } from './phone-signin.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
@@ -53,14 +54,14 @@ import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead
 import { createLeadDigestObserver } from './lead/digest-observer.js'
 import { teamLeadStage } from './work-stage.js'
 import { loadLeadProjectPolicy } from './lead/project-policy.js'
-import { LeadControls, leadRefusal } from './lead/controls.js'
+import { LeadControls, leadRefusal, steerFirstSeat } from './lead/controls.js'
 import type { LeadContextStore } from './lead/context-store.js'
 import { LeadMemoryStore } from './lead/memory.js'
 import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './lead/memory-search.js'
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults } from './phone-work.js'
+import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -73,7 +74,9 @@ import { SessionWorktrees } from './session-worktrees.js'
 import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
+import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
+import { readProcessParents, startedByAgent } from './own-agents.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -84,7 +87,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { BrowserAccess, BrowserIdentity, BrowserSettings } from '@harnessdesk/cordis-host'
@@ -92,6 +95,7 @@ import { GatewaySupervisor } from '@harnessdesk/responses-gateway'
 
 import {
   brandForRuntime,
+  brandKeyField,
   browserProfileStorageName,
   sessionBrowserProfile,
   browserProfileSession,
@@ -204,6 +208,7 @@ import {
   type ContributionId,
   type CommandContribution,
   type ScopeQuery,
+  type ToolResult,
   type WorkspaceAdmission,
   type GoalSeatRequest,
   type GoalReceipt,
@@ -241,7 +246,7 @@ import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
 import { isManagedChatFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
-import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
+import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, leadBudgetWorkHeld, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
 import { LeadSupervisor, leadFailureCode, type LeadRuntime } from '@harnessdesk/lead/supervisor'
 import { LeadPlanner, leadQuietAt, leadDueTask } from './lead/planner.js'
@@ -267,14 +272,23 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
+import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
+import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
+import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
+import { PhoneActs, steerRejection } from './phone-acts.js'
+import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
+import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
+import type { AssistantProjects } from './assistant-device.js'
+import { AssistantStarts } from './assistant-starts.js'
+import { PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
 const BROWSER_NO_CONVERSATION =
   'Browser tools act only for an agent in a conversation, and this call does not belong to one, so it was not run.'
 import { CatalogRefresher } from './catalog-refresher.js'
-import { isProgramFailure, RuntimeCache, type CachedRuntime } from './runtime-cache.js'
+import { isProgramFailure, RuntimeCache, saysNeither, type CachedRuntime } from './runtime-cache.js'
 import {
   Ledger,
   defaultCorpora,
@@ -290,6 +304,7 @@ import { PlanStore } from './usage/plan-store.js'
 import { suggestionFor } from './usage/plan-prices.js'
 import { planOverlay } from './usage/plan-merge.js'
 import { CredentialBroker, plainCipher, type CredentialCipher } from './credentials.js'
+import { accountCipher } from './host-key.js'
 import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
@@ -310,7 +325,7 @@ import type { Logger } from './log.js'
 import { SessionRegistry, judgedSettings, seatedSession, seatedSettings, type SessionRecord } from './registry.js'
 import { SendLaterAlarm } from './send-later.js'
 import { RootsJudge } from './roots-judge.js'
-import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity } from './state.js'
+import { savedWorkspaceBinding, savedWorkspaceFolder, StateStore, type ShellProjectIdentity, type WorkspaceRecord } from './state.js'
 import { ProposedApiSwitch } from './proposed-api.js'
 import { PluginReloadSwitch } from './plugin-reload.js'
 import { captureShellProject, isShellProjectIdentity, shellProjectUnchanged } from './shell-project.js'
@@ -407,6 +422,8 @@ import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './worksp
 import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
+import { ASKS_IN_A_TASK } from './client-plugins.js'
+import { startAssistantBrief } from './methods/briefs.js'
 import { seatAgent } from './methods/agents.js'
 import { managedResumeAttempt } from './managed-resume-attempt.js'
 import { OpenUnavailableError, type OpenAuthority } from './open-coordinator.js'
@@ -414,6 +431,9 @@ import { ownedResumePreparation } from './session-resume.js'
 
 /** Preferences that are a choice about this machine: a backup neither carries nor restores them. */
 const MACHINE_PREFERENCES: ReadonlySet<string> = new Set([ProposedApiSwitch.PREFERENCE, PluginReloadSwitch.PREFERENCE, PLUGIN_INDEX_PREFERENCE])
+
+/** What a backup leaves alone on a background host besides: its person opens it to phones on the machine itself, never by restoring a file. */
+const REACH_PREFERENCES: ReadonlySet<string> = new Set(['accountReachable'])
 
 /** The values an effort control has carried; a legacy pick on a vanished control with one is not a model. */
 const LEGACY_EFFORT_WORDS: ReadonlySet<string> = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
@@ -612,6 +632,8 @@ export class PreviewFileTooLargeError extends Error {
 }
 
 const START_TIMEOUT_MS = 15_000
+/** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
+const ASSISTANT_TOOL_MS = 5 * 60_000
 /**
  * The waits, in order, between the asks that follow a first ask whose program
  * was there and would not answer — a launcher that has not yet found its
@@ -723,6 +745,8 @@ export interface HostOptions {
   /** This computer's apps on a paired phone; the phone link attaches to it while Mobile is on. */
   readonly phoneScreen?: import('./phone-screen.js').PhoneScreen
   readonly simulator?: HostContext['simulator']
+  /** A host with no window of its own: what would open a page is answered in a terminal instead. */
+  readonly noWindow?: boolean
   /** Global logical UTF-8 budget for retained transcript recovery descriptors. */
   readonly transcriptDescriptorBudgetBytes?: number
   /** Inject the same gateway for isolated local-remote rigs. */
@@ -730,7 +754,8 @@ export interface HostOptions {
   /** Launch default only; an explicit saved feature choice takes precedence. */
   readonly leadEnabled?: boolean
   readonly mobileEnabled?: boolean
-  readonly mobileUnavailable?: boolean
+  /** A background host, with no window of its own. Restoring a backup never changes who can reach it. */
+  readonly headlessMachine?: boolean
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
@@ -1005,7 +1030,7 @@ const READ_REST_MS = 60_000
 const READ_HELD_MAX = 3
 const LIVE_RUNTIME_METHODS = new Set<PropertyKey>([
   'createSession', 'resumeSession', 'forkSession', 'readSession', 'sourceOf', 'searchSessions', 'archiveSession',
-  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'cancelLogin', 'submitLoginCode',
+  'deleteSession', 'setOption', 'setSkillEnabled', 'login', 'submitLoginCode',
   'logout', 'refreshCatalog', 'checkInstallation', 'listHooks',
 ])
 const CACHED_RUNTIME_READ_METHODS = new Set<PropertyKey>([
@@ -1212,6 +1237,13 @@ export class Host {
    * tidy): disposal waits for them, so nothing writes into a home after the host has let it go. */
   readonly #leadMemoryWork = new Set<Promise<unknown>>()
   #phoneLink: import('./phone-link.js').PhoneLinkControl | null = null
+  /** What each paired device is, as the saved device list had it when the phone link last was not running; null until first read. */
+  #savedDeviceKinds: DeviceKinds | null = null
+  #savedDeviceKindsRead: Promise<void> | null = null
+  /** The kinds the window was last sent with the account's list, so a pairing or a removal sends the list again once. */
+  #sentDeviceKinds: string | null = null
+  /** Account statuses waiting to go to the window behind one that is still reading the saved device list: they keep their order. */
+  #accountQueue: Promise<void> | null = null
   #phoneWorkspace: PhoneWorkspace | null = null
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
@@ -1221,8 +1253,16 @@ export class Host {
   readonly #credentials: CredentialBroker
   readonly #gateways: GatewaySupervisor
   readonly #audit: AuditLog
-  /** Whether MCP clients may start work, and today's count (`client-starts.json`). */
+  /** The starts assistants have had today, and the most a day may have (`client-starts.json`). */
   readonly #mcpStarts: McpStarts
+  /** The assistants the person lets use this desk, and the ones asking (`assistants.json`). The client door admits against it. */
+  readonly assistants: Assistants
+  /** Whether a paired phone may start a saved Flow, today's count, and the keys phones sent. */
+  readonly #phoneStarts: PhoneStarts
+  /** The starts of assistants connected through the account: their own permission, the assistants' one count. */
+  readonly #assistantStarts: AssistantStarts
+  /** The keys of a paired phone's once-only actions, kept across a restart (docs/phone-actions.md). */
+  readonly #phoneActs: PhoneActs
   /** Which sites an agent's browser tools may act on, as the person answered (`browser-sites.json`). */
   readonly #browserSites: BrowserAccessGate
   /** Sidebar metadata; the transcript store continues to own conversation bodies. */
@@ -1453,6 +1493,8 @@ export class Host {
   readonly #handleLives = new WeakMap<AgentSession, AbortController>()
   readonly #phoneCards: PhoneCards
   readonly #phoneNotes: PhoneNotes
+  /** This computer's agents, signed in from a paired phone (`phone-signin.ts`). */
+  readonly #phoneSignIns = this.#phoneSignInService()
   /** What each open conversation was told a plugin change did not bring it (`plugin-tools-notice.ts`). */
   readonly #pluginToolsTold = new PluginToolsTold()
   /** The look at open conversations a burst of plugin changes is waiting on. */
@@ -1598,7 +1640,7 @@ export class Host {
         if (state.problem) { this.#leadReady = false; this.#leadLifetime?.seal() }
         this.#push({ method: 'app/features/changed', params: state })
         void this.#intake.followingChanged().catch(() => {})
-      }, undefined, options.mobileUnavailable ? { mobile: 'Mobile is not available on this machine.' } : {})
+      })
     this.#leadEnabled = !this.#features.read().problem && this.#features.read().lead
     this.#unsubscribeChatRoots = this.#state.onChatRootsChanged(snapshot => {
       this.#push({ method: 'chats/rootsChanged', params: snapshot })
@@ -1643,10 +1685,10 @@ export class Host {
       }),
     })
     this.#harnessDeskAccount = new HarnessDeskAccount({
-      state: this.#state, cipher: options.credentialCipher, cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
+      state: this.#state, cipher: accountCipher(options.credentialCipher), cloudUrl: options.accountCloudUrl, staySignedInAt: options.accountStayCloudUrl, deskName: options.deskName,
       openExternal: options.accountOpenExternal,
       changed: (status) => {
-        this.#push({ method: 'account/changed', params: { status } })
+        this.#sendAccount(status)
         if (this.#phoneLink) this.#push({ method: 'phone/changed', params: this.#phoneLink.state() })
       },
     })
@@ -1672,6 +1714,15 @@ export class Host {
     })
     this.#audit = new AuditLog(join(this.#state.directory, 'audit.ndjson'))
     this.#mcpStarts = new McpStarts(join(this.#state.directory, 'client-starts.json'))
+    this.assistants = new Assistants({
+      path: join(this.#state.directory, 'assistants.json'),
+      noWindow: options.noWindow === true,
+      record: (event, name, may, where) => this.recordClientAudit({ kind: `assistant/${event}`, client: name, statedPid: null, surface: 'mcp', where, ...(may ? { may } : {}) }),
+    })
+    this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
+    this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
+    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'))
+    this.#assistantStarts = new AssistantStarts(join(this.#state.directory, 'assistant-starts.json'), this.#mcpStarts, device => this.#deviceMayRun(device))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
       path: join(this.#state.directory, 'browser-sites.json'),
@@ -2327,8 +2378,8 @@ export class Host {
       release: (goal, seat) => this.#goals.release(goal, seat as SeatId),
       canDispatch: (goal) => this.#goals.canDispatch(goal),
       createGoal: async (input) => {
-        const { at, expectedFolder, ...goal } = input
-        return (await this.#goals.create(goal, { at, expectedFolder })).goal
+        const { at, expectedFolder, stillAllowed, ...goal } = input
+        return (await this.#goals.create(goal, { at, expectedFolder, stillAllowed })).goal
       },
       // A front-door run's empty Goal, reserved in the Goal queue against the revision its preview saw.
       reserveGoal: async (input) => { await this.#goals.reserveEmptyFlowGoal(input) },
@@ -3647,7 +3698,7 @@ export class Host {
           if (!isAccount) return read
           return async () => {
             const answer = await accountReads.read(() => read() as ReturnType<AgentRuntime['getAccount']>, key === 'getAccountForPolling')
-            if (this.#accountReads.get(id) === accountReads && !answer.unchecked) {
+            if (this.#accountReads.get(id) === accountReads && !saysNeither(answer)) {
               const required = !answer.accounts.length && !!(answer.signInMethods.length || answer.refusal)
               if (this.#signInRequired.get(id) !== required || this.#runtimeCache.get(id).account?.accounts.length !== answer.accounts.length) {
                 this.#phoneWorkspace?.invalidateUsage()
@@ -3662,6 +3713,9 @@ export class Host {
         if (key === 'accountIdentitySnapshot') {
           return () => this.#withRuntimeRead(target, () => Reflect.apply(member, target, []) as Promise<{ key: string; generation: number } | null>)
         }
+        // Ending a sign-in starts nothing. Its command can outlive the agent that started it, and is stopped whether or not
+        // that agent would come up again; a flow that lived in the agent ended with it.
+        if (key === 'cancelLogin') return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => Reflect.apply(member, target, args) as unknown)
         if (LIVE_RUNTIME_METHODS.has(key)) {
           return (...args: unknown[]) => this.#withRuntimeActivity(target, async () => {
             if (key !== 'listHooks' && typeof args[0] === 'string') await this.#restingSessions.get(sessionKey(id, args[0]))
@@ -3798,6 +3852,7 @@ export class Host {
     const runtime = this.#runtimes.get(id)
     if (!runtime) return
     this.options.installs?.forget?.(String(id))
+    this.#phoneSignIns.agentRemoved(id)
     this.#invalidateDelegations(id)
     this.#settleHeld(id)
     this.#expireApprovals(id)
@@ -4008,6 +4063,7 @@ export class Host {
     // Restore the captured grant before a plugin can start a job in the open project.
     const shellIdentity = this.#state.state.workspaces[0]?.shellIdentity
     this.#shellProject = isShellProjectIdentity(shellIdentity) ? shellIdentity.project : shellFolder ?? null
+    this.#shellOpened = shellFolder ?? null
     /* Plugins get the same project back: the window shows it as open without opening it again. Not awaited: a volume
        that does not answer must not hold the agents, and an explicit open meanwhile wins. */
     void this.#restorePluginWorkspace().catch((error: unknown) => this.#logger.warn('could not point plugins at the last project', { error: String(error) }))
@@ -4533,6 +4589,8 @@ export class Host {
 
   #runtimeIsIdle(id: RuntimeId, includeReads = true): boolean {
     if ((this.#runtimeActivity.get(String(id)) ?? 0) > 0) return false
+    // A person is on the vendor's page, and the sign-in would go with the agent. It ends by itself (`SIGN_IN_WAIT_MS`).
+    if (this.#phoneSignIns.holds(id)) return false
     if (includeReads && (this.#runtimeReads.get(String(id)) ?? 0) > 0) return false
     if (this.registry.all().some((record) => record.runtime === id && (
       record.live !== null || record.running.size > 0 || record.approvals.size > 0 ||
@@ -4968,6 +5026,7 @@ export class Host {
     this.#flows.dispose()
     const jobsGone = this.#jobs.dispose()
     this.#phoneNotes.close()
+    this.#phoneSignIns.close()
     this.options.computer?.engine.dispose()
     try { this.#consultAuthority?.close() } catch { this.#consultAuthorityFailed = true }
     const featuresClosed = this.#features.close()
@@ -4990,6 +5049,7 @@ export class Host {
     for (const reads of this.#accountReads.values()) reads.dispose()
     this.#accountReads.clear()
     this.#seatActivities.dispose()
+    const assistantsClosed = this.assistants.dispose()
     if (this.#idleReaper !== null) clearInterval(this.#idleReaper)
     this.#idleReaper = null
     for (const timer of this.#retryTimers.splice(0)) clearTimeout(timer)
@@ -5106,6 +5166,7 @@ export class Host {
     await this.#storage.close()
     await this.#sessionWorktrees.settled()
     await this.#walkthroughs.settled()
+    await assistantsClosed
     this.#sessionIndex.close()
     await this.#gateways.dispose()
     this.#usage?.dispose()
@@ -5605,9 +5666,10 @@ export class Host {
           const edits = items.filter(item => item.type === 'fileChange' && item.status === 'completed')
           const lastEditAt = edits.length ? Math.max(...edits.map(item => item.completedAt ?? item.startedAt ?? 0)) : null
           const checks = !blocked && session ? await readChecks(session.cwd) : null
+          const currentBudget = journal.state.budget!, now = Date.now()
           const input: LeadSecondLookInput = { stop: { logicalGoalId: ledger.logicalGoalId, runId, stopId: blocked ? stopId : leadDoneStopId(round.n), kind: blocked ? 'blocked' : 'done', said,
-            at: blocked?.updatedAt ?? Date.now(), ...(blocker ? { blocker } : {}) }, now: Date.now(), approved: authorized(),
-            budget: leadBudgetProjection(journal.state.budget!, Date.now()), seen: journal.state.secondLooks.map(look => look.stopKey), runningWorker: !!record?.running.size,
+            at: blocked?.updatedAt ?? Date.now(), ...(blocker ? { blocker } : {}) }, now, approved: authorized(),
+            budget: leadBudgetProjection(currentBudget, now), budgetWorkHeld: leadBudgetWorkHeld(currentBudget, now), seen: journal.state.secondLooks.map(look => look.stopKey), runningWorker: !!record?.running.size,
             ...(observation ? { observedBlocker: observation } : {}),
             ...(checks && session ? { evidence: { complete: session.itemsLoaded && checks.problems.length === 0 && !checks.uncommitted && lastEditAt !== 0,
               lastEditAt, requiredChecks: checks.checks.map(check => ({ name: check.run, runs: items.flatMap(item => item.type === 'command' && item.command === check.run && item.status !== 'inProgress' && item.completedAt !== undefined ? [{ at: item.completedAt }] : []) })) } } : {}) }
@@ -5616,8 +5678,8 @@ export class Host {
           if (!authorized()) return
           if (decision.action === 'restart') await this.#flows.restartLeadStopped(runId, decision.key)
           else {
-            await journal.secondLookAttempt(runId, decision.key, Date.now())
-            if (!authorized()) return
+            await this.#leadBudgets.claimSecondLook(journal, runId, decision.key)
+            if (!authorized() || leadBudgetWorkHeld(journal.state.budget, Date.now())) return
             await this.call('turn/steer', { runtime: runtimeId(seat!.session.runtime), sessionId: makeSessionId(seat!.session.sessionId),
               input: [{ type: 'text', text: `From the desk: ${decision.message}` }], relayed: true })
           }
@@ -5738,7 +5800,7 @@ export class Host {
         last.state !== 'running' || !last.cards.length || !last.cards.every(id => this.#team.stateFor(op.teamId).intents.some(card => card.id === id && card.state === 'open'))) return null
       const evidence = await decisionEvidence(op.runId), budget = leadBudgetProjection(journal.state.budget!, Date.now())
       const result = evaluateLeadAcceptance(contract, evidence, { now: Date.now(), freshnessMs: 60_000, revision: journal.state.seq })
-      if (result.status !== 'reviewed' || !leadHandbackTerminal(op) && evidence.revision === op.head || budget.spend !== 'known' || use === 'card' && budget.reservedUsdMicros) return null
+      if (result.status !== 'reviewed' || !leadHandbackTerminal(op) && evidence.revision === op.head || leadBudgetWorkHeld(journal.state.budget, Date.now()) || use === 'card' && budget.reservedUsdMicros) return null
       const old = journal.state.cards.find(card => card.id === `result-${contract.revision}`)
       const card = { version: 1 as const, id: `result-${contract.revision}`, revision: (old?.revision ?? 0) + 1, type: 'result' as const,
         contractDigest: contract.digest, outcome: 'reviewed' as const, summary: leadResultSummary('CI passed. Fresh checks and independent review are ready for your decision.', result.assertions), assertions: result.assertions, budget }
@@ -5904,13 +5966,17 @@ export class Host {
       steerWorker: async text => {
         const board = journal.state.runs.at(-1)?.teamId
         if (!board) return false
-        for (const seat of this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed)) {
-          try {
-            await this.call('turn/steer', { runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
-            return true
-          } catch { /* Not in a turn, or gone: try the next seat. */ }
-        }
-        return false
+        const address = (seat: { readonly session: { readonly runtime: string; readonly sessionId: string } }) => ({ runtime: seat.session.runtime as RuntimeId, sessionId: makeSessionId(seat.session.sessionId) })
+        return steerFirstSeat(this.#evidence.seats.all().filter(seat => seat.board === board && !seat.closed), {
+          // Refused or failed here, the words never left the desk: the seat is gone, wrapped, or cannot be opened.
+          reach: async seat => { this.#assertDispatchable(address(seat)); await this.#live(address(seat)) },
+          send: async seat => {
+            await this.call('turn/steer', { ...address(seat), input: [{ type: 'text', text: `From the person, through the Lead: ${text}` }], relayed: true })
+          },
+          // Not in a turn, or the agent's own refusal: the next seat is tried. A timeout, a dropped link or an agent
+          // that exited does not say whether the words went, and no other seat is handed them.
+          sentNothing: error => steerRejection(error) !== null,
+        })
       },
       performAction: input => personActions.perform(input),
       revokeApproval: input => personActions.revoke(input),
@@ -6244,6 +6310,52 @@ export class Host {
       ? [...CLIENT_TIERS_GRANTED_BY_DEFAULT, 'answer'] : CLIENT_TIERS_GRANTED_BY_DEFAULT
   }
 
+  /** What an assistant's greeting says about itself: what it may do here, and how many starts today has left. */
+  async assistantHello(name: string): Promise<NonNullable<HostResult<'client/hello'>['assistant']>> {
+    const { remaining, dailyStarts } = await this.#mcpStarts.view()
+    return { may: this.assistants.may(name), starts: { remaining, daily: dailyStarts } }
+  }
+
+  /** Refuses an agent this desk started that has loaded an assistant's package of its own: it works on a task, and hands out none. */
+  async refuseOwnAgent(pid: number | null): Promise<void> {
+    const agents = [...this.#runtimes.values()].flatMap(runtime => runtime.resourceProcessIds?.() ?? [])
+    if (pid === null || agents.length === 0) return
+    // Without the table nothing is known, and this is a guard against an accident: nobody is kept out on a guess.
+    const table = await readProcessParents().catch(() => null)
+    if (table !== null && startedByAgent(table, pid, agents)) {
+      throw Object.assign(new Error('This is one of HarnessDesk’s own agents, at work on a task. It uses the tools of its task, not these.'), { wireCode: 'assistantOwnAgent' })
+    }
+  }
+
+  /** The projects an assistant may work in, under the path it knows each by. */
+  #assistantProjects() {
+    const home = canonicalPath(homedir())
+    const kept = (path: string): boolean => !samePath(path, home) && !samePath(path, parse(path).root)
+    // Where the folder was when the person opened it. One without that record counts by its own spelling, so a link is
+    // not followed to a place to work; where it leads is looked at all the same, since that can be the home folder.
+    // A project only a backup listed is nobody's place to work until the person opens it here.
+    return new Map(this.#state.state.workspaces.filter(one => !one.fromBackup && !isManagedChatFolder(this.#state, one.path))
+      .map(one => [savedWorkspaceFolder(one) ?? one.path, one] as const)
+      .filter(([path]) => kept(path) && kept(canonicalPath(path))))
+  }
+
+  /** Where an assistant may work and what it may read, as the desk stands now. */
+  readonly assistantGround: AssistantGround = {
+    projects: () => [...this.#assistantProjects().keys()],
+    workWith: session => [...new Set([
+      ...this.clientScopeViews().flatMap(view => view.members.map(seat => seat.session)),
+      ...this.#sessionIndex.listBriefs(),
+    ].filter(one => String(one.sessionId) === session).map(one => String(one.runtime)))],
+    isTeamSeat: seat => this.clientScopeViews().some(view => view.members.some(one => String(one.id) === seat)),
+    taskFolders: run => this.#sessionIndex.listBriefs().filter(one => one.run === run).flatMap(one => {
+      // A task that tests a commit works in a checkout the desk made for it. Any other checkout is a folder the person opens and closes.
+      const source = this.#sessionIndex.testCheckout(one.runtime, one.sessionId)?.source
+      return source === undefined ? [one.cwd] : [one.cwd, source]
+    }),
+    show: page => { this.assistants.show(page) },
+    answersIn: () => this.assistants.answersIn,
+  }
+
   /** The client's name is stated attribution, not authority. The door's live
    * action tier is checked again here; wire params cannot spoof provenance. */
   async clientIntent(params: HostParams<'team/intent'>, client: string, surface?: 'mcp'): Promise<HostResult<'team/intent'>> {
@@ -6282,34 +6394,52 @@ export class Host {
    * from. The origin is the host's: the door passes what the connection
    * stated, and no wire param can carry or change it.
    */
-  clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp'): Promise<FlowExecution> {
-    return startGoal(this.#context, params, { via, client })
+  clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp', stillAllowed?: () => void): Promise<FlowExecution> {
+    return startGoal(this.#context, params, { via, client }, stillAllowed)
   }
 
   /**
-   * A flow start from an MCP client. Off until the person turns it on, then
-   * counted against today's number; a start that fails is refunded. It never
-   * raises a ceiling: only attended work, and only a Flow saved where the
-   * catalogue finds it, so every grant a run from MCP holds is one the person
-   * saved. Seat overrides carry no ceiling, so they cannot raise one.
+   * A flow start from an assistant the person lets start work (the door holds
+   * it to that), counted against today's number; a start that fails is
+   * refunded. It never raises a ceiling: only attended work, and only a Flow
+   * saved where the catalogue finds it, so every grant such a run holds is one
+   * the person saved. Seat overrides carry no ceiling, so they cannot raise one.
    */
-  async clientStart(params: HostParams<'flow/start-goal'>, client: string): Promise<FlowExecution> {
-    const admission = await this.#mcpStarts.admit()
-    if (!admission.ok) throw Object.assign(new Error(admission.detail), { wireCode: admission.code })
-    try {
+  clientStart(params: HostParams<'flow/start-goal'>, client: string, stillAllowed: () => void): Promise<FlowExecution> {
+    return this.#countedStart(async () => {
       if (params.attended === false) {
-        throw Object.assign(new Error('An MCP client starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
+        throw Object.assign(new Error('An assistant starts attended work only, so a ceiling a seat cannot hold asks you. Start unattended work in the app.'), { wireCode: 'mcpUnattended' })
       }
       // A front-door Goal is the window's to reuse, and Run again continues an
       // earlier Run in its Team and checkout: both are work on an existing Team.
       if (params.goal !== undefined || (params.continues !== undefined && params.continues !== null)) {
-        throw Object.assign(new Error('An MCP client cannot start work on an existing Team.'), { wireCode: 'refused' })
+        throw Object.assign(new Error('An assistant cannot start work on an existing Team.'), { wireCode: 'refused' })
       }
       if (!await this.#savedFlowSource(params.root, params.source)) {
-        throw Object.assign(new Error('Start a Flow saved in this project; an MCP client cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
+        throw Object.assign(new Error('Start a Flow saved in this project; an assistant cannot start an edited copy.'), { wireCode: 'mcpUnsavedFlow' })
       }
-      return await this.clientFlowStart(params, client, 'mcp')
-    } catch (error) {
+      return this.clientFlowStart(params, client, 'mcp', holdFlow(this.assistantGround, params.root, stillAllowed))
+    })
+  }
+
+  /** A task from an assistant, or a further turn of one: each is agent work, so each counts against today's number. */
+  clientBriefStart(params: HostParams<'brief/start'>, stillAllowed: () => void): Promise<HostResult<'brief/start'>> {
+    return this.#countedStart(async () => startAssistantBrief(this.#context, params, await holdTask(this.assistantGround, params, stillAllowed)))
+  }
+
+  /** An open project, as an assistant that asks to open it has it: what the person has in front, and their list, stay as they are. */
+  async clientProject(path: string): Promise<HostResult<'workspace/open'>> {
+    const project = this.#assistantProjects().get(path)
+    if (!project) throw Object.assign(new Error('That project was just closed in HarnessDesk.'), { wireCode: 'folderNotOpen' })
+    return this.#projectView(project, path, await gitService.status(path))
+  }
+
+  /** Holds one of today's starts while the work opens, and gives it back when it does not. */
+  async #countedStart<T>(start: () => Promise<T>): Promise<T> {
+    const admission = await this.#mcpStarts.admit()
+    if (!admission.ok) throw Object.assign(new Error(admission.detail), { wireCode: admission.code })
+    try { return await start() }
+    catch (error) {
       await this.#mcpStarts.refund(admission.ticket)
       throw error
     }
@@ -6459,7 +6589,10 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal): Promise<HostResult<M>> {
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, stillAllowed?: () => void): Promise<HostResult<M>> {
+    if (stillAllowed) return this.#call(method, params, {
+      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { stillAllowed, projects: this.assistantGround.projects },
+    })
     if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
       const target = params as { runtime: RuntimeId; sessionId: SessionId }
@@ -6531,7 +6664,8 @@ export class Host {
     // The person writing there starts the job-notice wake cap again; a relayed steer is not their words.
     if ((method === 'turn/send' || method === 'turn/queue' || (method === 'turn/steer' && (params as { readonly relayed?: unknown }).relayed !== true)) &&
         typeof address?.runtime === 'string' && typeof address.sessionId === 'string') this.#jobNotices.personSent(address.runtime, address.sessionId)
-    if (method === 'workspace/session/send') {
+    // A phone's reply, and the words it adds to a running turn, are the person's own as much as the window's are.
+    if (method === 'workspace/session/send' || method === 'workspace/session/steer') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
       if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
@@ -6897,6 +7031,8 @@ export class Host {
   /** The last project opened by the host, never a runtime-reported session directory. */
   #shellProject: string | null = null
   #shellCheckoutRoot: string | null = null
+  /** The project the person has open, as a real path: it can be a folder inside a checkout. Known from the start, before plugins are told. */
+  #shellOpened: string | null = null
   /** The folder plugins were told is open: where a command that belongs to no conversation runs. */
   #pluginFolder: { readonly path: string; readonly real: string } | null = null
 
@@ -6932,9 +7068,10 @@ export class Host {
     return captureShellProject(real)
   }
 
-  async #admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void> {
+  async #admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void> {
     if (expected) await readWorkspaceFolder(folder, expected)
     const shellIdentity = await this.#teamProjectIdentity(folder)
+    if (already) return
     const described = await captureWorkspace(folder, expected)
     await this.#state.touchWorkspace({ ...described, lastOpenedAt: Date.now(), shellIdentity })
     this.#boardRoots.clear()
@@ -7085,6 +7222,50 @@ export class Host {
     const inFallback = ordinaryCwd !== undefined && realRoot !== undefined &&
       (samePath(ordinaryCwd, realRoot) || ordinaryCwd.startsWith(`${realRoot}${sep}`))
     return { root: cwd, enterCheckout: (source === 'own' || inFallback) && !samePath(cwd, this.#shellCheckoutRoot ?? '') }
+  }
+
+  /** One plugin tool, used by an assistant: in a project the person opened, and ended when the assistant goes or after `ASSISTANT_TOOL_MS`. */
+  async #runAssistantTool(tool: ContributionId, args: unknown, { project, signal: caller, repository, stillAllowed }: Parameters<HostContext['runAssistantTool']>[2]): Promise<{ result: ToolResult; project: string | null }> {
+    const opened = project ?? this.#shellOpened
+    const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'folderNotOpen' }) }
+    let withdrawn: unknown
+    const still = (): void => { try { stillAllowed?.() } catch (error) { withdrawn = error; throw error } }
+    const place = async (): Promise<{ root: string; enterCheckout: boolean } | undefined> => {
+      const identity = await this.#admitShellProject(opened, opened ?? undefined)
+      if (!identity) return undefined
+      const root = await this.#worktrees.shellRoot(identity.project, opened ?? undefined, identity.gitCommonDir, identity.checkoutRoot)
+      // A folder opened inside a repository is the project, and the rest of the repository is not.
+      const folder = await realpath(opened!)
+      const open = (path: string) => projectHolding(path, this.assistantGround.projects()) !== null
+      if (!open(folder)) return undefined
+      if (repository && !open(root)) return refused('The person opened one folder of a repository, and Git answers for all of it. Start a task there and ask its agent.')
+      const within = repository ? root : folder
+      return { root: within, enterCheckout: !samePath(within, this.#shellOpened ?? '') }
+    }
+    // What the assistant may do is asked at each look at the folder: here, after the checks other plugins make, and last by the
+    // plugin's own host, right before the tool runs.
+    const admit = async () => { const found = await place(); still(); return found }
+    const admitted = await admit()
+    // With none named, what the window has in front may be a chat's own folder, which is not a project either.
+    if (opened && !admitted) return refused(project === undefined
+      ? 'The window has no project in front. Name the one to work in, from projects.' : 'That folder is not a project open in HarnessDesk. projects lists the ones that are.')
+    const signal = AbortSignal.any([...(caller ? [caller] : []), AbortSignal.timeout(ASSISTANT_TOOL_MS)])
+    const ended = new Promise<ToolResult>(resolve => {
+      const end = () => resolve({ ok: false, error: 'The tool did not answer in time.' })
+      if (signal.aborted) end()
+      else signal.addEventListener('abort', end, { once: true })
+    })
+    const answer = new GatedRegistry(this.#requireExtensions(), () => null, {
+      // `off` is how the registry is told the reason is to be read out rather than put as the person's own no.
+      consent: () => ({ decide: async () => ({ answer: 'no', mode: 'off', reason: ASKS_IN_A_TASK }) }),
+      signalFor: () => signal,
+      live: () => true,
+      workspace: admit,
+      refusal: this.hookApproval.refusal,
+    }).invokeTool(tool, args, admitted ? { workspaceRoot: admitted.root } : {})
+    const result = await Promise.race([answer, ended])
+    if (!result.ok && withdrawn !== undefined) throw withdrawn
+    return { result, project: admitted?.root ?? null }
   }
 
   readonly #contextSuggestion = new AsyncLocalStorage<{
@@ -8171,8 +8352,19 @@ export class Host {
       logger: this.#logger,
       credentials: this.#credentials,
       harnessDeskAccount: this.#harnessDeskAccount,
+      accountForWindow: status => this.accountForWindow(status),
       audit: this.#audit,
       mcpStarts: this.#mcpStarts,
+      assistants: this.assistants,
+      phoneStarts: {
+        view: () => this.#phoneStarts.view(),
+        // The switch moves what the phone's snapshot says it may do, and no desk event says so: the link builds it again.
+        set: async (revision, patch) => {
+          const view = await this.#phoneStarts.set(revision, patch)
+          this.#phoneLink?.refresh()
+          return view
+        },
+      },
       browserSites: this.#browserSites,
       transcripts: this.#transcripts,
       archive: this.#archive,
@@ -8389,7 +8581,7 @@ export class Host {
       features: this.#features,
       phone: {
         state: () => this.#phoneLink?.state() ?? phoneLinkOff,
-        pairing: () => this.#requirePhoneLink().pairing(),
+        pairing: kind => this.#requirePhoneLink().pairing(kind),
         allow: (id, tiers) => this.#requirePhoneLink().allow(id, tiers),
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
@@ -8401,6 +8593,7 @@ export class Host {
       commands: this.#commands,
       phoneCards: this.#phoneCards,
       phoneNotes: this.#phoneNotes,
+      phoneSignIns: this.#phoneSignIns,
       leadWakesRead: async () => (await this.#leadWindow()).readWakes(),
       leadChatControl: {
         reset: () => this.#resetChatControl(),
@@ -8604,6 +8797,7 @@ export class Host {
       },
       mcpConnectionTests: () => this.#mcpConnectionTests ??= new McpConnectionTests(this.options.libraryHome !== undefined ? { home: this.options.libraryHome } : {}),
       extensions: () => this.#requireExtensions(),
+      runAssistantTool: (tool, args, options) => this.#runAssistantTool(tool, args, options),
       proposedApi: this.#proposedApi,
       pluginReload: this.#pluginReload,
       suggestContext: (id, query, scope) => this.#suggestContext(id, query, scope),
@@ -8814,7 +9008,7 @@ export class Host {
         readFolder: readWorkspaceFolder,
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
-        admitTeamProject: (folder, expected) => this.#admitTeamProject(folder, expected),
+        admitTeamProject: (...given) => this.#admitTeamProject(...given),
         open: (path, expected) => this.#openWorkspace(path, expected),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
@@ -9663,6 +9857,8 @@ export class Host {
       }
       featureChoices = payload['choices']
     }
+    const headless = this.options.headlessMachine === true
+    if (headless) featureChoices = featureChoices.lead === undefined ? {} : { lead: featureChoices.lead }
     for (const feature of ['lead', 'mobile'] as const) {
       const enabled = featureChoices[feature]
       if (enabled !== undefined) await this.#features.set(feature, enabled)
@@ -9700,7 +9896,7 @@ export class Host {
     let preferences = featurePreferences
     const patch = Object.fromEntries(Object.entries(
       typeof file.preferences === 'object' && file.preferences !== null ? file.preferences : {},
-    ).filter(([key]) => !MACHINE_PREFERENCES.has(key)))
+    ).filter(([key]) => !MACHINE_PREFERENCES.has(key) && !(headless && REACH_PREFERENCES.has(key))))
     if (Object.keys(patch).length > 0) {
       await this.#state.setPreferences(patch)
       if ('browserPrefs' in patch) this.#applyBrowserSettings()
@@ -10148,6 +10344,7 @@ export class Host {
     if (this.#disposed || this.#state.state.workspaces[0] !== latest) return
     this.#shellProject = identity.project
     this.#shellCheckoutRoot = identity.checkoutRoot
+    this.#shellOpened = folder.path
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
@@ -10187,15 +10384,20 @@ export class Host {
     // kernel has to learn about the change at the same moment the host does.
     this.#shellProject = shellIdentity.project
     this.#shellCheckoutRoot = shellIdentity.checkoutRoot
+    this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
     this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()
+    return this.#projectView(record, realPath, git)
+  }
+
+  async #projectView(record: WorkspaceRecord, realPath: string, git: Awaited<ReturnType<typeof gitService.status>>): Promise<HostResult<'workspace/open'>> {
     return {
       ...record,
-      name: described.name || basename(described.path),
+      name: record.name || basename(record.path),
       git: git ? { branch: git.branch, sha: git.headSha } : null,
       // Which project this folder is, so the session list can put a worktree
       // opened as a workspace under the project it is a checkout of.
@@ -16464,10 +16666,12 @@ export class Host {
           this.#logger.warn('the limits of a conversation could not be held again after its turn ended', { runtime: String(runtime), session: String(event.sessionId), error: describeError(error) }))
       }
     }
+    if (event.type === 'account/loginCompleted') outgoing = this.#phoneSignIns.forOthers(runtime, event)
     const bodyEvent = event.type === 'session/started' || event.type.startsWith('turn/') || event.type.startsWith('item/') || event.type === 'notice' || event.type === 'error'
     if (record?.transcriptIncomplete && bodyEvent) this.#invalidateTranscriptCache(record)
     else this.#push({ method: 'event', params: { runtime, event: outgoing, ...(record ? { transcriptFence: { epoch: this.#transcriptEpoch, generation: record.bodyGeneration, revision: record.bodyRevision } } : {}) } })
     if (record && !record.transcriptIncomplete && event.type !== 'item/delta') this.#saveRecoveredTranscript(record)
+    if (event.type === 'account/loginCompleted' || event.type === 'account/loginAwaitsCode' || event.type === 'account/changed') this.#phoneSignIns.observe(runtime, event)
     // A sign-in that landed on an identity another account already holds did
     // not add an account. Checked after the event has gone out, so the screen
     // that started the flow sees it succeed — which it did — before the row it
@@ -18249,22 +18453,230 @@ export class Host {
     await this.#goals.wrap(team, preview.stamp, choices).catch(short)
   }
 
+  /**
+   * What the desk recorded of a Team's latest Flow run, for the phone's reading of it: the Run, its board, every fact
+   * as written, and the commit its change is on now. That commit is read from git in the checkout of the latest
+   * writing round's Seat, so a check or a review of an earlier commit can be told from one of this one. It is no
+   * commit at all until that Seat has committed something (its checkout still stands where it was cut), while tracked
+   * work there is uncommitted, and with several writing checkouts (a comparison).
+   *
+   * `brief` is for the snapshot, which asks this of several Teams at once and again whenever the desk moves: the git
+   * read and the evidence file are then taken from a read made in the last second or two. The page asks fresh.
+   */
+  async #phoneTeamRun(team: string, brief = false): Promise<PhoneTeamRunSource | null> {
+    // The Run first, from memory: a Team with none of the current format costs nothing more.
+    const execution = this.#flows.executionsFor(team).at(-1)
+    if (!execution || execution.document.format !== 'agents') return null
+    let board: ReturnType<Team['stateFor']>
+    try {
+      if (this.#goalStore.standing(team as import('@harnessdesk/protocol').GoalId) === undefined) return null
+      board = this.#team.stateFor(team)
+    } catch { return null }
+    const policy = execution.document.flow
+    const writing = new Set(policy.roles.flatMap(role => role.kind === 'agent' && role.grant !== 'read' ? [role.id] : []))
+    const round = execution.rounds.findLast(one => writing.has(one.role))
+    const writers = (round?.seats ?? []).flatMap(id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? [seat] : [] })
+    const checkouts = [...new Map(writers.map(seat => [seat.checkout.cwd, seat])).values()]
+    let subject: PhoneTeamRunSource['facts']['subject'] = { commit: null, branch: null, candidates: checkouts.length }
+    const writer = checkouts.length === 1 ? checkouts[0]! : null
+    if (writer) {
+      const revision = await this.#phoneBrief(`head:${writer.checkout.cwd}`, brief, () => revisionOf(writer.checkout.cwd).catch(() => null))
+      if (revision) {
+        // The checkout as its Seat found it holds nothing of the Run's yet: a check or a review of that commit is of
+        // the project as it was, not of a change. Tracked work not yet committed is on no commit either.
+        const untouched = writers.every(seat => seat.checkout.head === revision.head)
+        subject = { commit: untouched || (revision.trackedDirty ?? revision.dirty) ? null : revision.head, branch: revision.branch ?? null, candidates: 1 }
+      }
+    }
+    const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
+    const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
+      const known = this.#runtimes.get(seat.session.runtime)
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
+      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
+      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+    }
+    const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
+    return {
+      facts: {
+        execution, cards: board.intents, records, subject,
+        // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
+        // started is somebody else's, never "started at this computer".
+        lead: this.#flows.isLeadManaged(execution.id),
+        seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
+      },
+      seats: members.map(seat => ({
+        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+      })),
+      writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
+    }
+  }
+
+  /** Reads made for the phone's snapshot in the last moments, by what was read. In memory only. */
+  readonly #phoneBriefs = new Map<string, { readonly at: number; readonly value: Promise<unknown> }>()
+
+  /**
+   * A read for the phone: fresh for a page, and for a snapshot the one made within the last two seconds when there is
+   * one. A fresh read replaces what was kept, so a snapshot built after a page read is never older than the page.
+   */
+  #phoneBrief<T>(key: string, brief: boolean, read: () => Promise<T>): Promise<T> {
+    const now = Date.now(), held = this.#phoneBriefs.get(key)
+    if (brief && held && now - held.at < 2_000) return held.value as Promise<T>
+    const value = read()
+    this.#phoneBriefs.set(key, { at: now, value })
+    if (this.#phoneBriefs.size > 256) for (const [one, entry] of this.#phoneBriefs) if (now - entry.at >= 2_000) this.#phoneBriefs.delete(one)
+    return value
+  }
+
+  /** The projects an assistant connected through the account is told of, by name. */
+  assistantProjects(): AssistantProjects { return this.#phoneWorkView().assistantProjects() }
+
+  /**
+   * Whether a device is paired now and may run things: `run` on its own row, and for an assistant Read beside it. With
+   * Mobile off none may, and a link that is being turned off is off already.
+   */
+  #deviceMayRun(device: string): boolean {
+    const link = this.#phoneLink?.state()
+    return link?.enabled === true && link.devices.some(one => one.id === device && one.tiers.includes('run') &&
+      (one.kind !== 'assistant' || one.tiers.includes('read')))
+  }
+
+  /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */
+  #pairingOf(device: string): number | null {
+    return this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt ?? null
+  }
+
+  /**
+   * Asked until the moment a paired device's Flow becomes a Team, one check for every kind that may start one. The
+   * device is still of the kind this door is for, still paired under the pairing it asked with, and still may run
+   * things. For a phone the person's one switch is still on; an assistant's own permission is on its row, and the
+   * project it named is still open, as for one on this computer (`clientStart`). Preparing a start can take a while,
+   * and the person may change any of these meanwhile.
+   */
+  #heldStart(via: 'phone' | 'assistant', device: string, pairing: number | null, root: string): () => void {
+    const still = () => {
+      const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if ((row?.kind ?? 'phone') !== via || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
+        throw Object.assign(new Error(`This ${via} is no longer allowed to start work on this computer.`), via === 'assistant' ? { wireCode: 'assistantNotAllowed' } : {})
+      }
+      if (via === 'phone' && !this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
+    }
+    if (via === 'phone') return still
+    return () => {
+      // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
+      const open = this.#state.state.workspaces.find(one => samePath(one.path, root))
+      holdFlow(this.assistantGround, (open && savedWorkspaceFolder(open)) ?? root, still)()
+    }
+  }
+
+  /**
+   * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
+   * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
+   */
+  #flowDoorFor(via: 'phone' | 'assistant', starts: FlowDoorStarts): PhoneFlowDoor {
+    return new PhoneFlowDoor({
+      via, starts,
+      now: () => Date.now(),
+      deskName: () => this.#phoneLink?.state().deskName ?? '',
+      catalog: root => this.#flows.catalogWithSource(root),
+      // Attended work with the Flow's own seats: a paired device sends no seat choice, and no ceiling a seat cannot hold is waived.
+      preview: (root, source, vars) => this.#flowPreviews.preview(root, source, vars, undefined, undefined, { attended: true }),
+      start: (request, startedBy, pairing) => startGoal(this.#context, { ...request, attended: true }, startedBy, this.#heldStart(via, startedBy.client, pairing, request.root)),
+      runOfRequest: (device, key, since) => this.#flows.startedFromDevice(via, device, key, since),
+      // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
+      paired: device => this.#deviceMayRun(device),
+      pairing: device => this.#pairingOf(device),
+      brand: runtime => {
+        const known = this.#runtimes.get(runtime)
+        return known ? brandForRuntime(this.#infoOf(known)) : null
+      },
+    })
+  }
+
+  /** Whether this agent wants a sign-in, from its latest account read or a usage read its service refused. */
+  #needsSignIn(id: RuntimeId): boolean {
+    const account = this.#runtimeCache.get(String(id)).account
+    const required = this.#signInRequired.get(id)
+    if (required ?? (account && !account.unchecked && !account.accounts.length &&
+      !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))) return true
+    return required !== false && this.#usageService.cached(id)?.error?.needsSignIn === true
+  }
+
+  /**
+   * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
+   * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
+   * accounts this is.
+   */
+  #nameWithoutAccount(info: RuntimeInfo): string {
+    const slot = this.options.accounts?.slotOf(info)
+    if (!slot?.removable || !slot.asksName) return info.presentation.name
+    const original = this.#runtimes.get(slot.agent)
+    const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
+    const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
+    return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
+  }
+
+  /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
+  #phoneSignInService(): PhoneSignIns {
+    return new PhoneSignIns({
+      runtimes: () => this.#disposed ? [] : [...this.#runtimes.values()].map(runtime => {
+        const info = this.#infoOf(runtime)
+        const health = runtime.health()
+        const command = info.presentation.signIn?.command ?? info.install?.signIn?.terminal
+        return {
+          runtime: info.id, name: this.#nameWithoutAccount(info), ...brandKeyField(brandForRuntime(info)),
+          tracked: info.capabilities.account !== false, drivable: !!runtime.login && !!runtime.cancelLogin,
+          unavailable: health.state === 'unavailable' && health.reason !== 'unknown', resting: health.state === 'idle',
+          ...(command ? { command } : {}),
+        }
+      }),
+      account: runtime => this.call('runtime/account', { runtime }),
+      needsSignIn: runtime => this.#needsSignIn(runtime),
+      ensureStarted: async runtime => {
+        const target = this.#runtimes.get(runtime)
+        if (target) await this.#ensureStarted(target)
+      },
+      login: async (runtime, method, check) => {
+        const target = this.#runtime({ runtime })
+        const start = await startLogin(this.#context, target, method, check)
+        // Ended where it was started: another agent may answer to this id by then.
+        return { start, stop: async () => target.cancelLogin?.(start.loginId) }
+      },
+      submitCode: async (runtime, loginId, code, check) => {
+        const target = this.#runtime({ runtime })
+        if (!target.submitLoginCode) throw new Error('This sign-in does not take a pasted code.')
+        // Here for an adapter that does not look itself, and again where one hands the code over.
+        await this.#ensureStarted(target)
+        check()
+        await target.submitLoginCode(loginId, code, check)
+      },
+      log: (message, fields) => this.#logger.info(message, fields),
+    })
+  }
+
   /** The phone's snapshot, conversation and approval answers, built on first use over the same planes. */
   #phoneWorkView(): PhoneWork {
     // Phone snapshots have their own lifetime, but each Lead-backed projection
     // must join the current Lead owner before touching it and stay until done.
     const readLead = async <T>(read: () => Promise<T>): Promise<T | null> => await this.#leadLifetime?.run(read) ?? null
     const agentProblem = (id: RuntimeId) => {
-      const account = this.#runtimeCache.get(String(id)).account
-      const requiresLogin = this.#signInRequired.get(id) ?? (account && !account.unchecked && !account.accounts.length &&
-        !!(account.signInMethods.length || account.signInFlows?.length || account.refusal))
-      if (requiresLogin || (this.#signInRequired.get(id) !== false && this.#usageService.cached(id)?.error?.needsSignIn)) return 'Sign in on the computer.'
+      if (this.#needsSignIn(id)) return 'Sign in on the computer.'
       const health = this.#runtimes.get(id)?.health()
       if (!health || (health.state === 'unavailable' && health.reason !== 'unknown')) return 'Unavailable on the computer.'
       return modelsUnavailable(id)
     }
     const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
-    return this.#phoneWork ??= new PhoneWork({
+    if (this.#phoneWork) return this.#phoneWork
+    const assistantDoor = this.#flowDoorFor('assistant', this.#assistantStarts)
+    const projectRoots = () => {
+      const roots = deskPhoneProjectRoots(this.#state)
+      const opened = new Set(roots.map(root => worktreePathKey(root)))
+      return roots.filter(root => {
+        const repo = this.#sessionIndex.repo(root)?.repo
+        return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
+      })
+    }
+    return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
       checkAccount: async runtime => {
@@ -18275,6 +18687,31 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
+      flowDoor: this.#flowDoorFor('phone', this.#phoneStarts),
+      flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
+      teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
+      // The person's own stop, as the window's is: the Run records who stopped it and why.
+      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
+      acts: this.#phoneActs,
+      steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
+      steerTurn: async ({ runtime, sessionId, text }) => {
+        // Refused here, the words never left the desk.
+        try {
+          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
+          this.#assertDispatchable({ runtime, sessionId })
+        } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
+        this.#noteReach({ runtime, sessionId })
+        // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
+        try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
+          // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
+          const known = steerRejection(error)
+          if (known) return known
+          throw error
+        }
+        return 'added'
+      },
+      runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),
       transcripts: this.#transcripts,
       noticeRequest: pushId => this.#mobileService?.noticeRequest(pushId) ?? null,
@@ -18369,15 +18806,19 @@ export class Host {
         const selected = typeof preferred === 'string' ? this.#runtimes.get(preferred)?.info.id : undefined
         return selected && !ready.includes(selected) ? [...ready, selected] : ready
       },
-      projectRoots: () => {
-        const roots = deskPhoneProjectRoots(this.#state)
-        const opened = new Set(roots.map(root => worktreePathKey(root)))
-        return roots.filter(root => {
-          const repo = this.#sessionIndex.repo(root)?.repo
-          return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
+      projectRoots,
+      projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
+      // What `holdFlow` would let one start in, and no more. A folder whose repository is the whole home folder goes by
+      // its own name: the home folder's is the person's.
+      assistantProjects: () => {
+        const home = canonicalPath(homedir()), may = new Set([...this.#assistantProjects().values()].map(one => one.path))
+        return projectRoots().filter(root => may.has(root)).map(root => {
+          const repo = this.#sessionIndex.repo(root)?.repo?.root
+          const at = canonicalPath(root), whole = repo === undefined ? at : canonicalPath(repo)
+          return samePath(whole, home) ? { root, name: folderName(root) ?? '', places: [at] }
+            : { root, name: folderName(repo ?? root) ?? '', places: [at, whole] }
         })
       },
-      projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
       canDelete: runtime => this.#runtimes.get(runtime)?.info.capabilities.deleteHistory === 'trash',
       canInterrupt: runtime => this.#runtimes.get(runtime)?.info.capabilities.interrupt === true,
       models: async runtime => {
@@ -18453,6 +18894,31 @@ export class Host {
           if (!this.#queueBusy(record)) void this.#drain(record)
           return
         }
+        if (params.action === 'now') {
+          // One waiting reply, now. Idle, it goes first. Mid-turn it joins the turn where the agent takes words. A
+          // phone's "now" never stops a turn to make room, which is what the window's does for an agent that cannot.
+          if (params.reply === undefined) return
+          const reply = record.queue.messages.find(message => message.id === params.reply)
+          // Gone or already going: nothing to send, and no error.
+          if (!reply || reply.state === 'sending') return
+          const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
+          const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
+          // Every refusal comes before the queue is touched: a reply that is refused keeps its place and its time.
+          if (record.running.size > 0 || this.#sendingNow.has(recordKey(record))) {
+            // A reply held for a conversation the Lead manages waits for its own admission, and is never pushed into
+            // the turn that is running. That is the reason, whatever the agent can take.
+            if (this.registry.queuedAdmission(record, reply.id)) {
+              const lead = !!this.#leadOwnsWorker?.(params.runtime, params.sessionId, false)
+              throw Object.assign(new Error(lead ? 'The Lead is managing this conversation. This reply goes when the turn ends.' : 'This reply waits for the turn to end before it is sent.'), lead ? { wireCode: 'leadHolds' } : {})
+            }
+            if (!steer) refused()
+          }
+          this.#assertDispatchable(params)
+          this.#noteReach(params)
+          effectStarted?.()
+          await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+          return
+        }
         effectStarted?.()
         if (params.reply === undefined) this.registry.clearQueue(record)
         else {
@@ -18491,18 +18957,67 @@ export class Host {
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
 
+  /** What each paired device is, when it is known without waiting: from the phone link while it runs, else from the saved list once read. */
+  #deviceKinds(): DeviceKinds | null {
+    return this.#phoneLink ? deviceKindsOf(this.#phoneLink.state().devices) : this.#savedDeviceKinds
+  }
+
+  /**
+   * The account's status as the window is sent it. The account's list of what it links here names phones and browsers
+   * alike and says of none which it is; this computer's own device list does, so each linked device is given its kind
+   * here. While the phone link is off the kinds come from the saved list, read once.
+   */
+  async accountForWindow(status: HarnessDeskAccountStatus): Promise<HarnessDeskAccountStatus> {
+    if (status.phones.length === 0) return status
+    if (!this.#phoneLink && !this.#savedDeviceKinds) {
+      await (this.#savedDeviceKindsRead ??= savedDeviceKinds(this.#state.directory).then(kinds => { this.#savedDeviceKinds ??= kinds }))
+    }
+    const kinds = this.#deviceKinds() ?? new Map()
+    this.#sentDeviceKinds = JSON.stringify([...kinds])
+    return withDeviceKinds(status, kinds)
+  }
+
+  /** Sends the account's status to the window, in the order the account said them. */
+  #sendAccount(status: HarnessDeskAccountStatus): void {
+    const kinds = this.#deviceKinds()
+    if (!this.#accountQueue && (kinds || status.phones.length === 0)) {
+      if (kinds && status.phones.length > 0) this.#sentDeviceKinds = JSON.stringify([...kinds])
+      this.#push({ method: 'account/changed', params: { status: withDeviceKinds(status, kinds ?? new Map()) } })
+      return
+    }
+    // The saved device list is still being read, the one time it is: this status, and any said meanwhile, wait for it.
+    const queued: Promise<void> = (this.#accountQueue ?? Promise.resolve())
+      .then(async () => { const seen = await this.accountForWindow(status); if (!this.#disposed) this.#push({ method: 'account/changed', params: { status: seen } }) })
+      .catch(() => {})
+      .then(() => { if (this.#accountQueue === queued) this.#accountQueue = null })
+    this.#accountQueue = queued
+  }
+
+  /** A device paired or removed changes what the account's list should call its entries: the window is sent it again. */
+  #deviceKindsMoved(): void {
+    const kinds = this.#deviceKinds()
+    if (!kinds || this.#sentDeviceKinds === null || JSON.stringify([...kinds]) === this.#sentDeviceKinds) return
+    void this.#harnessDeskAccount.status().then(status => { if (!this.#disposed && status.phones.length > 0) this.#sendAccount(status) }, () => {})
+  }
+
   attachPhoneLink(control: import('./phone-link.js').PhoneLinkControl): () => void {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
-    const unsubscribe = control.onChange(() => this.#push({ method: 'phone/changed', params: control.state() }))
+    this.assistants.follow(control)
+    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
+    const detachSignIns = this.#phoneSignIns.attach(control.signIns)
     return () => {
       unsubscribe()
       detachScreen?.()
+      detachSignIns()
       if (this.#phoneLink !== control) return
+      // What the link held is what the saved list holds: kept, so the account's list reads the same with Mobile off.
+      try { this.#savedDeviceKinds = deviceKindsOf(control.state().devices) } catch { /* the link is gone; the saved list is read when next needed */ }
       this.#phoneLink = null
       this.#phoneUnsubscribe = null
+      this.assistants.follow(null)
       this.#push({ method: 'phone/changed', params: phoneLinkOff })
     }
   }

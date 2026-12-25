@@ -36,7 +36,7 @@ const MOBILE_KEYWORDS: readonly string[] = [
   'feature', 'features', 'enable mobile', 'disable mobile', 'enable phone', 'disable phone',
   'enabling mobile', 'disabling mobile', 'enabling phone', 'disabling phone', 'turn on mobile', 'turn off mobile',
   'nearby phone', 'nearby mobile', 'phone', 'pair', 'pairing', 'qr', 'code', 'mobile', 'devices', 'allow', 'remove',
-  'linked phones', 'reachable', 'relay', 'account', 'iphone', 'connect a phone', 'add a phone', 'use apps', 'this computer\'s apps',
+  'linked phones', 'linked devices', 'browser', 'reachable', 'relay', 'account', 'iphone', 'connect a phone', 'add a phone', 'use apps', 'this computer\'s apps',
 ]
 export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, interval?: import('../lib/host-clock').HostTimeInterval | null): readonly SettingsNavGroup[] => {
   const accountCount = snapshot.runtimes.reduce((n, info) => n + (snapshot.accountsByRuntime[info.id]?.accounts.length ?? 0), 0)
@@ -68,7 +68,7 @@ export const settingsGroups = (snapshot: AppSnapshot, runtime: RuntimeInfo, inte
       { id: 'storage', label: 'Storage', icon: <ResourceIcon size={16} />, keywords: ['storage', 'disk', 'space', 'clean up', 'worktrees', 'cache'] },
     ] },
     { label: 'Access', entries: [
-      { id: 'permissions', label: 'Permissions', icon: <ShieldIcon size={16} />, keywords: ['git', 'push', 'pull request', 'gateway', 'record', 'approve', 'approval', 'sandbox', 'rules', 'deny', 'allow', 'commands', 'file changes', 'network', 'ceiling', 'ceilings', 'held', 'asked', 'clients', 'command-line', 'answer'] },
+      { id: 'permissions', label: 'Permissions', icon: <ShieldIcon size={16} />, keywords: ['git', 'push', 'pull request', 'gateway', 'record', 'approve', 'approval', 'sandbox', 'rules', 'deny', 'allow', 'commands', 'file changes', 'network', 'ceiling', 'ceilings', 'held', 'asked', 'clients', 'command-line', 'answer', 'assistant', 'assistants', ...(snapshot.harnessDeskAccount?.assistants ? ['connect an assistant'] : []), 'starts a day'] },
       { id: 'computer', label: 'Computer use', icon: <CanvasHandIcon size={16} />, keywords: ['mac', 'native apps', 'accessibility', 'screen recording', 'allow', 'deny', 'permissions', 'computer', 'desktop', 'stop'] },
       { id: 'simulator', label: 'Simulator', icon: <ModelIcon size={16} />, keywords: ['ios', 'iphone', 'ipad', 'xcode', 'devices', 'default simulator', 'boot', 'runtime'] },
       { id: 'browser', label: 'Browser', icon: <GlobeIcon size={16} />, keywords: ['pane', 'chrome', 'links', 'window', 'profile', 'cookies', 'logins', 'saved sign-ins', 'password', 'one-time code', 'browsing data'] },

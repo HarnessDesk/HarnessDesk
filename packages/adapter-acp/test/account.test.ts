@@ -68,19 +68,40 @@ test('the registry account commands become the account surface', async () => {
 
 test('signed out is an empty list, not an error — even when status exits 1', async () => {
   /* Each CLI the way it answers, measured (review, round 15): `claude auth status` prints its record and exits 1,
-     so the probe's rejection is what answers for it; `cursor-agent status` prints `Not logged in` and exits 0, so
-     the words do. */
+     and the record is read all the same; `cursor-agent status` prints `Not logged in` and exits 0. */
   for (const style of ['json', 'text']) {
     const runtime = make({ FAKE_CLI_STYLE: style, FAKE_CLI_STATE: 'out' })
     await runtime.start()
     try {
       const status = await runtime.getAccount()
       assert.deepEqual(status.accounts, [], style)
+      assert.equal(status.unasked, undefined, 'the agent said so itself')
       assert.equal(status.signInMethods.length, 1, 'sign-in is still offered')
     } finally {
       await runtime.dispose()
     }
   }
+})
+
+test('a status command that fails, or says neither, is no proof that nobody is signed in', async () => {
+  const says = (out: string, code: number) =>
+    new CliAccount({ status: { command: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(out)}); process.exitCode = ${code}`] }, login: { command: 'unused' } }, 'fake-acp' as never, () => {})
+  for (const [out, code, unasked] of [
+    ['', 1, true], ['could not read the keychain', 1, true], ['{"error":"offline"}', 1, true], ['', 0, true], ['{"error":"offline"}', 0, true],
+    // A failure that names somebody is not believed either way.
+    ['{"loggedIn":true,"email":"dev@example.com"}', 1, true],
+    // Words about the asking are not words about the sign-in.
+    ['Could not determine whether you are logged in', 1, true], ["Couldn't confirm that you are signed in", 1, true],
+    ['Could not get logged in user details', 1, true], ['Could not get signed in account', 1, true], ['You have not been logged in', 1, undefined],
+    ['Not logged in as dev@example.com. Logged in as jane@example.com.', 1, true], ['Not logged in as:\tdev@example.com. Logged in as:\tjane@example.com.', 1, true],
+    ['Not signed in to work. Personal: jane@example.com', 1, true], ['Not signed in.\nSigned in\nas Jane Doe', 1, true], ['Not signed in. Last logged in as dev@example.com.', 1, true], ['Could not check if you are logged out', 1, true],
+    ['You are not currently logged in.', 1, undefined], ["You aren't signed in", 0, undefined], ['You were logged out', 1, undefined],
+    ['{"loggedIn":false}', 1, undefined], ['Not logged in', 0, undefined], ['Not logged in', 1, undefined], ['{"isAuthenticated":false}', 1, undefined],
+  ] as const) {
+    const status = await says(out, code).status()
+    assert.deepEqual([status.accounts, status.unasked], [[], unasked], `${out} ${code}`)
+  }
+  assert.equal((await says('{"loggedIn":true,"email":"dev@example.com"}', 0).status()).unasked, undefined)
 })
 
 test('an account with no status command keeps its browser methods', async () => {
@@ -2148,6 +2169,24 @@ test('a session refusal begun during a failed sign-out remains visible after it 
   } finally { releaseLogout(); releaseOpen(); await runtime.dispose() }
 })
 
+test('a sign-in that may no longer start reaches neither the agent nor its command', async (t) => {
+  const logins = t.mock.method(CliAccount.prototype, 'login')
+  const runtime = statusIsRecord(() => null, {}, { login: { command: FAKE_CLI, args: ['login'] } })
+  const events: AgentEvent[] = []
+  runtime.subscribe((event) => events.push(event))
+  await runtime.start()
+  const requests = t.mock.method(runtime.connection, 'request')
+  const no = () => { throw new Error('Not any more.') }
+  try {
+    for (const method of ['acp:device', 'cli-browser']) await assert.rejects(runtime.login(method, no), { message: 'Not any more.' })
+    assert.deepEqual([requests.mock.calls.filter((call) => call.arguments[0] === 'authenticate').length, logins.mock.callCount()], [0, 0])
+    assert.deepEqual(events.filter((event) => event.type === 'account/loginCompleted'), [], 'and no sign-in is said to have ended')
+    let told = 0
+    await runtime.login('acp:device', () => { told++ })
+    assert.deepEqual([told, requests.mock.calls.filter((call) => call.arguments[0] === 'authenticate').length], [1, 1])
+  } finally { await runtime.dispose() }
+})
+
 test('a sign-in begun before a failed sign-out can still establish sign-in', async (t) => {
   let releaseLogout!: () => void
   const logoutHeld = new Promise<void>((resolve) => { releaseLogout = resolve })
@@ -3874,9 +3913,20 @@ test('a session refusal outranks the last CLI status until a fresh status or ses
     const refused = await runtime.getAccount()
     assert.deepEqual(refused.accounts, [])
     assert.equal(refused.refusal, 'Authentication required.')
+    assert.equal(refused.unasked, true, 'the agent itself was not asked, and may still list an account')
     assert.ok(refused.signInMethods.some(method => method.id === 'cli-browser'))
+    // A command that cannot say takes nothing back, however often it is asked.
+    const unsure = t.mock.method(CliAccount.prototype, 'status', async () => ({ accounts: [], signInMethods: [], unasked: true }))
+    for (let reads = 0; reads < 2; reads++) {
+      const still = await runtime.getAccount()
+      assert.deepEqual([still.accounts, still.refusal, still.unasked], [[], 'Authentication required.', true])
+    }
+    assert.equal(unsure.mock.callCount(), 2)
+    unsure.mock.restore()
     const probe = t.mock.method(CliAccount.prototype, 'status')
-    assert.equal((await runtime.getAccount()).accounts.length, 1, 'a subsequent status answer can restore sign-in')
+    const asked = await runtime.getAccount()
+    assert.equal(asked.accounts.length, 1, 'a subsequent status answer can restore sign-in')
+    assert.equal(asked.unasked, undefined)
     assert.equal(probe.mock.callCount(), 1, 'the status answer that restored sign-in is returned to its caller')
     assert.equal((await runtime.getAccount()).refusal, undefined)
     runtime.refusedForSignIn(new Error('Authentication required. Sign in again.'))

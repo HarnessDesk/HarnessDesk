@@ -1177,20 +1177,21 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
 
 /** Files that hold credentials wherever they are: a checkout has the person's own beside what an agent wrote. */
 const CREDENTIAL_PATH = /(^|\/)([^/]*\.env|\.env[^/]*|\.ssh|\.aws|\.kube|\.docker|\.gnupg|\.npmrc|\.netrc|\.pgpass|\.htpasswd)(\/|$)/i
-const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
+export const holdsCredentials = (path: string): boolean => CREDENTIAL_PATH.test(path) || namesSecret(path)
 /** Longer than this, a hunk is left out rather than searched for a secret. */
 const SCREENED_HUNK = 256 * 1024
 /** A patch without the hunks that may hold a secret, judged on its heading and lines as written: scrubbed ones hide only what they know. */
-const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
+export const withoutSecretHunks = (diff: string, hasSecret: (text: string) => boolean): string =>
   diff.split(/^(?=@@ )/m).filter(part => !part.startsWith('@@ ') ||
     (part.length <= SCREENED_HUNK && !hasSecret(part.split('\n').map((line, at) => at === 0 ? line.replace(/^@@.*?@@ ?/, '') : line.slice(1)).join('\n')))).join('')
 
 /**
  * A session's change read from its checkout, drawn and bounded as a turn's own change is. Every file is listed, but
  * no line of one that holds credentials, or of a hunk with a secret in it, is sent: unlike a turn's change, this one
- * has files no agent ever reported.
+ * has files no agent ever reported. `inFile` judges a hunk by the file it is of, where a kind of file is read more closely.
  */
-export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean): PhoneSessionChanges => {
+export const checkoutChanges = (files: readonly { readonly path: string; readonly diff: string }[], cwd: string, hasSecret: (text: string) => boolean, budget = THREAD_BYTES,
+  inFile: (path: string) => (text: string) => boolean = () => hasSecret): PhoneSessionChanges => {
   let truncated = false
   // A file Git lists twice (one that became a link) is one entry, so each entry is screened by its own path.
   const byPath = new Map<string, string>()
@@ -1200,11 +1201,11 @@ export const checkoutChanges = (files: readonly { readonly path: string; readonl
   const counts = mergeChanges(each.map(({ path, diff }) => update(path, diff)), cwd)
   const all = changesWithHunks(each.map(({ path, diff }) => {
     const from = movedFrom(diff)
-    const kept = holdsCredentials(path) || (from && holdsCredentials(from)) ? '' : withoutSecretHunks(diff, hasSecret)
+    const kept = holdsCredentials(path) || (from && holdsCredentials(from)) ? '' : withoutSecretHunks(diff, inFile(path))
     if (kept.length < diff.length) truncated = true
     return update(path, kept)
   }), cwd, () => { truncated = true }).map((file, index) => ({ ...file, ...counts[index]! }))
-  const fitted = fitChanges({ type: 'changes', id: '', files: all }, THREAD_BYTES)
+  const fitted = fitChanges({ type: 'changes', id: '', files: all }, budget)
   const shown = fitted?.type === 'changes' ? fitted.files : []
   const lines = (list: readonly PhoneWorkFileChange[]) => list.reduce((sum, file) => sum + file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0), 0)
   return { files: shown, ...(truncated || shown.length < all.length || lines(shown) < lines(all) ? { truncated: true } : {}) }

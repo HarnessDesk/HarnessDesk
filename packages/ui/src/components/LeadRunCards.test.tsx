@@ -30,11 +30,11 @@ it('renders the host second look facts safely with no approval control', () => {
   expect(decide).not.toHaveBeenCalled()
 })
 
-it('shows the known 80% figure and applies a person limit raise directly', async () => {
+it('shows the 80% notice without the spend total and applies a person limit raise directly', async () => {
   const { box, raise, decide } = mount({ version: 1, id: '80-1', revision: 1, type: 'allowance-warning', contractDigest: leadContract.digest,
     logicalGoalId: 'goal-1', usdMicros: 4000000, caps: { usdMicros: 5000000, rounds: 4 } })
-  expect(box.textContent).toContain('At 80%')
-  expect(box.textContent).toContain('$4.00 of $5.00')
+  expect(box.textContent).toContain('At 80% of the spending limit')
+  expect(box.textContent).not.toContain('$4.00')
   expect(box.textContent).toContain('At $5.00 the goal stops')
   expect(box.textContent).not.toContain('as before')
   expect(box.querySelector('[data-lead-decision]')).toBeNull()
@@ -51,10 +51,10 @@ it('shows the known 80% figure and applies a person limit raise directly', async
   expect(decide).not.toHaveBeenCalled()
 })
 
-it('shows the current raised cap on both allowance warning lines', () => {
+it('shows the current raised cap on the allowance warning', () => {
   const { box } = mount({ version: 1, id: '80-1', revision: 1, type: 'allowance-warning', contractDigest: leadContract.digest,
     logicalGoalId: 'goal-1', usdMicros: 4000000, caps: { usdMicros: 5000000, rounds: 4 } }, undefined, { usdMicros: 8000000, rounds: 4 })
-  expect(box.textContent).toContain('$4.00 of $8.00')
+  expect(box.textContent).not.toContain('$4.00')
   expect(box.textContent).toContain('At $8.00 the goal stops')
   expect(box.textContent).not.toContain('$5.00')
   expect(box.textContent).not.toContain('as before')
@@ -64,6 +64,6 @@ it.each([true, false])('hides Raise limit for a finished or previous goal (finis
   const { box } = mount({ version: 1, id: '80-1', revision: 1, type: 'allowance-warning', contractDigest: leadContract.digest,
     logicalGoalId: 'goal-1', usdMicros: 4000000, caps: { usdMicros: 5000000, rounds: 4 } }, undefined, { usdMicros: 8000000, rounds: 4 }, goalClosed, goalClosed ? 'goal-1' : 'goal-2')
   expect(box.textContent).not.toContain('Raise limit…')
-  expect(box.textContent).toContain('At 80%')
-  if (!goalClosed) expect(box.textContent).toContain('$4.00 of $5.00')
+  expect(box.textContent).toContain('At 80% of the spending limit')
+  if (!goalClosed) expect(box.textContent).toContain('At $5.00 the goal stops')
 })

@@ -59,8 +59,9 @@ import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-histo
 import { answerEscape } from '../lib/overlays'
 import { deskContextContent, opensEnvelope, splitContext, wrapContext } from '../lib/context-envelope'
 import { CARRY_LABEL } from '../lib/handoff'
+import { plainWords } from '../lib/health'
 import { brandOf } from '../lib/identity'
-import { READINESS_LABEL } from '../lib/readiness'
+import { READINESS_LABEL, unavailableReadiness } from '../lib/readiness'
 import { PLAN_EDIT_SOURCE, planEditNote } from '../lib/plan-edits'
 import { sessionPlan } from '../lib/todos'
 import { cycle, detectTrigger, stripTrigger } from '../lib/triggers'
@@ -1187,11 +1188,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // Drafts keep their typing prompt. Runtime readiness earns a short fact
   // on the toolbar, with the full reason and remediation on Send.
   const draftReadiness = !session && !awaitingConversation
-    ? health?.state === 'unavailable' ? 'broken'
+    ? health?.state === 'unavailable' ? unavailableReadiness(health)
       : health?.state === 'starting' ? 'starting' : null
     : null
-  const readinessTitle = draftReadiness === 'broken' && health?.state === 'unavailable'
-    ? [health.message, health.remediation].filter(Boolean).join(' ')
+  const readinessTitle = draftReadiness && health?.state === 'unavailable'
+    ? plainWords([health.message, health.remediation].filter(Boolean).join(' '))
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
   const sendTitle = readinessTitle ?? noModels ?? (awaitingConversation
     ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
@@ -1432,7 +1433,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           <ModeControl />
           <ComposerTrack name="extension" contentSized={Boolean(draftReadiness)}>
             <Slot name="composer.action" />
-            {draftReadiness && (draftReadiness === 'broken' ? (
+            {draftReadiness && (draftReadiness !== 'starting' ? (
               <Button type="button" variant="ghost" size="content" title={readinessTitle} aria-label="Open runtime Settings"
                 onClick={() => store.askSettings('runtimes', String(runtime.id))}>
                 <Chip state={draftReadiness}>{READINESS_LABEL[draftReadiness]}</Chip>

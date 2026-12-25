@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { ConfigOption, ModelInfo, RuntimeObservations, SkillInfo } from '@harnessdesk/protocol'
+import type { AccountStatus, ConfigOption, ModelInfo, RuntimeObservations, SkillInfo } from '@harnessdesk/protocol'
 
 export interface RuntimeStartCost {
   readonly readyMs: number
@@ -22,6 +22,10 @@ export interface CachedRuntime extends RuntimeObservations {
   readonly wouldNotStart?: ProgramFailure
 }
 
+/** An agent that has not said whether it is signed in, and was not refused for want of it either. */
+export const saysNeither = (status: Pick<AccountStatus, 'unchecked' | 'unasked' | 'refusal'>): boolean =>
+  status.unchecked === true || (status.unasked === true && !status.refusal)
+
 /** Copy display vocabulary explicitly: arbitrary adapter fields never reach disk. */
 const accountDisplay = (account: NonNullable<RuntimeObservations['account']>): NonNullable<RuntimeObservations['account']> => ({
   accounts: account.accounts.map(entry => ({
@@ -35,7 +39,8 @@ const accountDisplay = (account: NonNullable<RuntimeObservations['account']>): N
   signInMethods: [],
   signInFlows: [...new Set(account.signInFlows ?? account.signInMethods.map(method => method.flow))]
     .filter(flow => ['browser', 'deviceCode', 'external', 'apiKey'].includes(flow)),
-  ...(account.unchecked === true ? { unchecked: true } : {}),
+  // An agent that could not say is not one that said nobody is signed in, and its words are not kept to tell them apart.
+  ...(saysNeither(account) ? { unchecked: true } : {}),
 })
 const modelsDisplay = (models: readonly ModelInfo[]): readonly ModelInfo[] => models.map(entry => ({
   id: entry.id, displayName: entry.displayName, supportsImages: entry.supportsImages,

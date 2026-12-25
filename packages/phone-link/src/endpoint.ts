@@ -5,7 +5,7 @@ import {
   idFromPub, utf8, verifyEd25519, type Session,
 } from '@harnessdesk/crypto'
 import type { DeskIdentity } from './identity.js'
-import { PHONE_TIERS, type Device, type DeviceRegistry, type PhoneTier } from './registry.js'
+import { DeviceKindConflict, cappedTiers, kindOf, tiersOnAllow, type Device, type DeviceKind, type DeviceRegistry, type PhoneTier } from './registry.js'
 import type { EventRing, RingEvent } from './ring.js'
 import { PHONE_SEND_BYTES, PHONE_SEND_FRAMES, SendBudget } from './send-budget.js'
 
@@ -17,10 +17,28 @@ export interface PhonePolicy {
   readonly defaultTiers: readonly PhoneTier[]
 }
 
+/**
+ * What a device that is not a phone may ask for and hear. A tier is not enough to hold a kind to less: each kind has a
+ * table of its own, and a call outside it is not on its surface, whatever tiers the device holds.
+ */
+export interface DeviceSurface {
+  readonly methods: Readonly<Record<string, PhoneTier>>
+  readonly topics: Readonly<Record<string, PhoneTier>>
+  /**
+   * An event's payload as this kind is sent it. The ring holds one payload per event, the phone's, so a narrower
+   * kind's is cut from it for each connection as it is sent and again on resume. Absent: the payload as it is.
+   */
+  readonly event?: (topic: string, data: unknown) => unknown
+}
+
 export interface Enrollment {
   readonly name: string
   readonly devicePub: string
   readonly deviceId: string
+  /** What the code it showed pairs, from the desk's own record of that code: never what the device said of itself. */
+  readonly kind: DeviceKind
+  /** The pairing code it showed, by `PairingCode.id`. */
+  readonly code: string
 }
 
 export interface EndpointDeps {
@@ -28,6 +46,8 @@ export interface EndpointDeps {
   readonly registry: DeviceRegistry
   readonly ring: EventRing
   readonly policy: PhonePolicy
+  /** The table of each kind that is not a phone. A kind with none here can ask for nothing and hears nothing. */
+  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
   /** Runs one allowed request. Throws `PhoneCallError` to give the phone a code. */
   call(method: string, params: unknown, device: Device): Promise<unknown>
   /** Asks the person at the desk. Resolves the tiers granted, or null when the answer is no. */
@@ -35,12 +55,19 @@ export interface EndpointDeps {
   now(): number
   readonly handshakeMs?: number
   readonly authMs?: number
+  /** How long a removal waits for its words to go out, and then for the phone's socket to end (`removed`). */
+  readonly removedMs?: { readonly say?: number; readonly gone?: number }
   readonly maxInFlight?: number
   /**
    * Set for a phone on the relay: the device the account linked to this desk. A phone that proves a different key is
    * refused, so an account link is never a way in for a key the account did not name.
    */
   readonly expectDevice?: string
+  /**
+   * True for a connection on this network. Only a phone comes in that way: every other kind's one way in is the
+   * account's relay, so ending its account link ends its reading.
+   */
+  readonly nearby?: boolean
   /** What this desk runs on, told to a phone as it signs in or pairs. Left out on a platform the phone has no word for. */
   readonly platform?: DeskPlatform
   onFailure?(reason: string): void
@@ -64,6 +91,12 @@ export interface EndpointTransport {
   pressure?(): number
   /** The largest sealed frame this transport carries without closing; 1 MiB when absent. */
   maxFrameBytes?(): number
+  /**
+   * Asked after `close`: resolves once the far end is known to have gone. Nearby that is the socket's own end;
+   * through the relay it is the relay's word that the phone's socket ended, which comes after the phone was sent
+   * what the desk had sent it. A transport without it is taken as gone the moment it is closed.
+   */
+  gone?(): Promise<void>
 }
 
 /** The media lane's own budget, apart from the JSON lane's: frames being sealed, and what the transport may hold. */
@@ -82,6 +115,13 @@ export class PhoneCallError extends Error {
 
 type Stage = 'hello' | 'auth' | 'open' | 'closed'
 
+/** How long a removed phone's last words may wait behind what is already on its way out, before its socket closes anyway. */
+const SAY_REMOVED_MS = 1_000
+/** How long a removal waits to hear that the phone's socket has ended, before what follows it goes ahead anyway. */
+const REMOVED_GONE_MS = 2_000
+/** What a message is replaced with when it may not be sent any more, and nothing is to be said about it. */
+const UNSENT = Symbol('unsent')
+
 /**
  * One phone's encrypted session with this desk, the same over the LAN socket and the relay.
  * The first frame is the handshake, the first message inside it proves who the phone is, and nothing else is
@@ -93,6 +133,8 @@ export class PhoneEndpoint {
   #device: Device | null = null
   #queue: Promise<void> = Promise.resolve()
   #outbound: Promise<void> = Promise.resolve()
+  /** Set the moment this phone is removed: nothing more is taken for it or sent to it but the words that say so. */
+  #removed = false
   #timer: ReturnType<typeof setTimeout> | null = null
   #liveFrom = 0
   readonly #requests = new Set<Promise<void>>()
@@ -100,6 +142,8 @@ export class PhoneEndpoint {
   #queuedFrames = 0
   #queuedBytes = 0
   #confirming = false
+  /** What this connection was last sent on each topic that is cut for its kind, so a repeat that changes nothing for it is not sent. */
+  readonly #said = new Map<string, string>()
   readonly #sendBudget = new SendBudget(PHONE_SEND_BYTES, PHONE_SEND_FRAMES)
   readonly #mediaBudget = new SendBudget(MEDIA_IN_FLIGHT_BYTES, MEDIA_IN_FLIGHT_FRAMES)
 
@@ -127,7 +171,7 @@ export class PhoneEndpoint {
 
   /** A new event for this phone, if it is signed in and allowed to hear the topic. */
   deliver(event: RingEvent): void {
-    if (this.#stage !== 'open' || event.seq <= this.#liveFrom) return
+    if (this.#stage !== 'open' || this.#removed || event.seq <= this.#liveFrom) return
     this.#sendEvent(event)
   }
 
@@ -141,7 +185,7 @@ export class PhoneEndpoint {
   sendMedia(body: Uint8Array): boolean {
     const session = this.#session
     const pressure = this.transport.pressure
-    if (this.#stage !== 'open' || !session || !pressure) return false
+    if (this.#stage !== 'open' || this.#removed || !session || !pressure) return false
     const limit = Math.min(this.transport.maxFrameBytes?.() ?? DEFAULT_MAX_FRAME, DEFAULT_MAX_FRAME)
     if (body.byteLength + SEALED_OVERHEAD > limit) return false
     if (pressure.call(this.transport) + body.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return false
@@ -149,7 +193,7 @@ export class PhoneEndpoint {
     // Copied now: the caller may reuse its buffer before this frame's turn.
     const plain = new Uint8Array(body)
     this.#outbound = this.#outbound.then(async () => {
-      if (this.closed) return
+      if (this.closed || this.#removed) return
       // Checked again in the frame's turn, before it takes a counter: what went ahead of it may still be waiting.
       if (pressure.call(this.transport) + plain.byteLength + SEALED_OVERHEAD > MEDIA_PRESSURE_LIMIT) return
       const frame = await session.seal(plain, KIND_MEDIA)
@@ -160,8 +204,50 @@ export class PhoneEndpoint {
     return true
   }
 
-  /** End the session with a code the phone understands (4423: this phone was removed). */
+  /** End the session with a code the device understands. */
   kick(code: number, reason: string): void { this.#close(code, reason) }
+
+  /**
+   * End the session of a device the desk removed. It is told first, in the desk's own sealed words (the message a
+   * removed device gets when it signs in again), and then the socket closes with the same code, 4423. A close code
+   * alone is only as good as the route it came by: a relay closes a phone's socket with codes of its own, so a phone
+   * that came through one cannot take 4423 for the desk's word, and could only say that it is no longer linked.
+   *
+   * The words go behind whatever is already on its way to the phone, for at most `SAY_REMOVED_MS`. The close does not
+   * wait longer, and it comes with or without them. They are not weighed against the send budget: a phone that is
+   * owed too much to take one more message is still closed as removed, not as sent too much.
+   *
+   * It then waits, for at most `REMOVED_GONE_MS`, until the phone's socket is known to have ended. What follows a
+   * removal is the account's unlink, which makes the relay end that socket itself, with its own close and no words:
+   * sent too soon it can overtake the desk's. Waiting for the end is what keeps the order, on any line.
+   */
+  async removed(): Promise<void> {
+    if (this.closed) return
+    // From here on it is served nothing: what was waiting its turn to go is dropped in that turn, before it takes a
+    // counter, so the words below are the next thing the phone reads and nothing of the desk's follows a removal.
+    this.#removed = true
+    const session = this.#session
+    const reason = this.#device && kindOf(this.#device) !== 'phone' ? 'this device was removed' : 'this phone was removed'
+    const within = async (work: Promise<void>, ms: number): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); timer.unref() })])
+      clearTimeout(timer)
+    }
+    if (this.#stage === 'open' && session) {
+      const plain = utf8(JSON.stringify({ t: 'error', code: CloseCode.REVOKED, message: reason, reason: 'removed' }))
+      const said = this.#outbound.then(async () => {
+        if (this.closed) return
+        const frame = await session.seal(plain)
+        if (!this.closed) this.transport.send(frame)
+      }).catch(() => {})
+      this.#outbound = said
+      await within(said, this.deps.removedMs?.say ?? SAY_REMOVED_MS)
+    }
+    if (this.closed) return
+    this.#close(CloseCode.REVOKED, reason)
+    const gone = this.transport.gone?.()
+    if (gone) await within(gone.catch(() => {}), this.deps.removedMs?.gone ?? REMOVED_GONE_MS)
+  }
 
   async idle(): Promise<void> { await this.#queue; await Promise.allSettled([...this.#requests]); await this.#outbound }
 
@@ -171,11 +257,13 @@ export class PhoneEndpoint {
   }
 
   async #take(frame: Uint8Array): Promise<void> {
-    if (this.#stage === 'closed') return
+    // Nothing more is taken from a removed device while its last words go out. The same key may be let in again
+    // meanwhile, on a connection of its own, and a request that came in here must not run as that one's.
+    if (this.closed || this.#removed) return
     if (this.#stage === 'hello') return this.#hello(frame)
     const session = this.#session!
     const message = await session.openJson(frame as Uint8Array<ArrayBuffer>)
-    if (this.closed) return
+    if (this.closed || this.#removed) return
     if (this.#stage === 'auth') return this.#first(message)
     return this.#message(message)
   }
@@ -198,17 +286,32 @@ export class PhoneEndpoint {
     if (parsed.data.t === 'auth') {
       const id = parsed.data.dev
       if (!this.#expected(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this phone was removed', 'removed')
+      // The list keeps a removed device's id and not its kind.
+      if (registry.isRevoked(id)) return this.#refuse(CloseCode.REVOKED, 'this device was removed', 'removed')
       const device = registry.get(id)
+      // Kept in the file by a newer build, of a kind this one does not know: not let in, and not told it is unpaired,
+      // which would have it delete a key that is still good on the build that made it.
+      if (!device && registry.isUnknownKind(id)) return this.#refuse(CloseCode.UNAUTHORIZED, 'this device needs a newer HarnessDesk on the computer')
       if (!device) return this.#refuse(CloseCode.UNAUTHORIZED, 'unknown phone', 'not-paired')
       const proven = await verifyEd25519(fromB64u(device.pub), fromB64u(parsed.data.sig), handshakeDeviceMessage(th))
       if (!proven) return this.#refuse(CloseCode.UNAUTHORIZED, 'bad signature', 'unknown-key')
+      const wrongWay = (one: Device) => this.deps.nearby === true && kindOf(one) !== 'phone'
+      // Not told it is unpaired: its key is still good the way it is meant to come in.
+      const turnAway = () => this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
+      if (wrongWay(device)) return turnAway()
       await registry.touch(id, this.deps.now())
       if (this.closed) return
-      this.#device = registry.get(id)
+      const now = registry.get(id)
+      // Removed while it was signing in, when there was no open session yet for the removal to tell: the answer it
+      // would have had a moment later.
+      if (!now) return this.#refuse(CloseCode.REVOKED, 'this device was removed', 'removed')
+      // Let in again meanwhile, it is what the desk holds now, whose key is the one proven above: its kind, its tiers
+      // and its push key are that pairing's, as they would be had it signed in a moment later.
+      if (wrongWay(now)) return turnAway()
+      this.#device = now
       this.#signedIn()
       // The push key rides every sign-in too, so a phone paired before it kept one, or one that lost it, has it again.
-      await this.#send({ t: 'auth.ok', pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
+      await this.#send({ t: 'auth.ok', ...(this.#hears(now) ? { pushKey: now.pushKey, kid: now.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(now) })
       return
     }
     const devicePub = fromB64u(parsed.data.devicePub)
@@ -219,33 +322,67 @@ export class PhoneEndpoint {
     if (this.closed) return
     // Checked before the code is spent, so a wrong key on the relay leaves the code for the right phone.
     if (!this.#expected(deviceId)) return this.#refuse(CloseCode.UNAUTHORIZED, 'not the phone this account linked')
-    if (!registry.takeOffer(parsed.data.secret, this.deps.now())) {
+    // What the device says it is can only get it refused: compared after the secret matches and before the code is
+    // spent, so the code stays good for the right device. The person is not asked and nothing is recorded for them:
+    // the code names its kind, and the app or page that read it says which it is for. The same answer meets a code
+    // that is not a phone's shown on this network, and a device already paired here as another kind.
+    const taken = registry.redeemOffer(parsed.data.secret, this.deps.now(), parsed.data.kind, { device: deviceId, ...(this.deps.nearby ? { nearby: true } : {}) })
+    if (taken === 'wrong-kind') return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
+    if (taken === null) {
       // Used, expired, replaced and never-issued codes read alike to the phone; the desk's own notice tells them apart.
       // A code the desk never issued records no name: the caller chose it and has shown nothing the desk can vouch for.
       const why = registry.whyNotOffered(parsed.data.secret)
       return this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', why === 'used' ? 'code-used' : why === 'unknown' ? 'code-unknown' : 'code-expired', why === 'unknown' ? null : parsed.data.name)
     }
     this.deps.onCodeUsed?.()
-    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most phones it allows', 'desk-full', parsed.data.name)
+    if (registry.full) return this.#refuse(CloseCode.UNAUTHORIZED, 'this desk has the most devices it allows', 'desk-full', parsed.data.name)
+    const kind = taken.kind
     // Waiting here is the point: the phone has shown a valid code, and a person decides whether it is theirs.
     this.#disarm()
     this.#confirming = true
-    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId })
+    const tiers = await this.deps.confirm({ name: parsed.data.name, devicePub: parsed.data.devicePub, deviceId, kind, code: taken.id })
     this.#confirming = false
     if (this.closed) return
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
     const pushKey = generatePushKey()
+    // What the person granted, held to what this kind may ever have.
     const device: Device = {
-      id: deviceId, pub: parsed.data.devicePub, name: parsed.data.name,
-      tiers: PHONE_TIERS.filter(tier => tiers.includes(tier)), pushKey: b64u(pushKey), kid: 1,
+      id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
+      tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
     }
-    await registry.add(device)
-    if (this.closed) return
+    try { await registry.add(device) } catch (error) {
+      if (!(error instanceof DeviceKindConflict)) throw error
+      // Let in as another kind while the person decided: the answer a code of the wrong kind gets, and nothing changes.
+      if (!this.closed) await this.#refuse(CloseCode.UNAUTHORIZED, 'pairing code not accepted', undefined, null, 'code-rejected')
+      return
+    }
+    // Paired from here on, also when its connection went while it was written: it can sign in again, and whoever keeps
+    // the devices' account links has to hear of it now.
     this.deps.onPaired?.(device)
+    if (this.closed) return
     this.#device = device
     this.#signedIn()
-    await this.#send({ t: 'enroll.ok', deviceId, pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq })
+    await this.#send({ t: 'enroll.ok', deviceId, ...(this.#hears(device) ? { pushKey: device.pushKey, kid: device.kid, ...this.#platform(), epoch: ring.epoch, seq: ring.seq } : {}), ...this.#held(device) })
+  }
+
+  /** What the desk holds this device as, said to it as it signs in or pairs: its kind, and the tiers it has. */
+  #held(device: Device): { kind: DeviceKind; tiers: PhoneTier[] } {
+    return { kind: kindOf(device), tiers: cappedTiers(kindOf(device), device.tiers) }
+  }
+
+  /** The table this device is held to: the phone's for a phone, its kind's own otherwise, and none for a kind with no table. */
+  #surface(device: Device): { readonly methods: Readonly<Record<string, PhoneTier>>; readonly topics: Readonly<Record<string, PhoneTier>>; readonly event?: DeviceSurface['event'] } | undefined {
+    return kindOf(device) === 'phone' ? this.deps.policy : this.deps.surfaces?.[kindOf(device)]
+  }
+
+  /**
+   * Whether events ever reach this device. One whose table names no topic (an assistant) is told its kind and what it
+   * may do as it comes in, and no more: not the key its notifications would be sealed with, not what this desk runs
+   * on, and not how many events there have been, which would say how busy the computer is.
+   */
+  #hears(device: Device): boolean {
+    return kindOf(device) === 'phone' || Object.keys(this.#surface(device)?.topics ?? {}).length > 0
   }
 
   #platform(): { platform?: DeskPlatform } { return this.deps.platform ? { platform: this.deps.platform } : {} }
@@ -265,7 +402,8 @@ export class PhoneEndpoint {
     const parsed = PhoneToDesk.safeParse(raw)
     if (!parsed.success) return this.#close(CloseCode.BAD_FRAME, 'unrecognised message')
     const message = parsed.data
-    if (message.t === 'resume') return this.#resume(message.epoch, message.after)
+    // A device that hears nothing has nothing to resume, and its asking is not a message this desk knows.
+    if (message.t === 'resume' && this.#hears(this.#device!)) return this.#resume(message.epoch, message.after)
     if (message.t !== 'req') return this.#close(CloseCode.BAD_FRAME, 'unexpected message')
     // Answer in the background: a slow call must not hold up the next frame, or a heartbeat.
     if (this.#inFlight >= (this.deps.maxInFlight ?? 32)) {
@@ -278,19 +416,32 @@ export class PhoneEndpoint {
   }
 
   async #request(id: string, method: string, params: unknown): Promise<void> {
-    const refuse = (code: string, text: string) => this.#send({ t: 'res', id, ok: false, error: { code, message: text } })
+    const refusal = (code: string, text: string) => ({ t: 'res', id, ok: false, error: { code, message: text } })
+    const refuse = (code: string, text: string) => this.#send(refusal(code, text))
+    const called = kindOf(this.#device!) === 'phone' ? 'This phone' : 'This device'
     const device = this.deps.registry.get(this.#device!.id)
     // A removal that landed while the request waited wins.
-    if (!device) return void refuse('revoked', 'This phone was removed.')
-    const tier = Object.hasOwn(this.deps.policy.methods, method) ? this.deps.policy.methods[method] : undefined
-    if (tier === undefined) return void refuse('notOnPhoneSurface', 'That is not something a phone can ask for.')
-    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', 'This phone was not allowed to do that.')
+    if (!device) return void refuse('revoked', `${called} was removed.`)
+    // Chosen per call from the device as the registry holds it now, and before anything of the request is read.
+    const surface = this.#surface(device)
+    const tier = surface && Object.hasOwn(surface.methods, method) ? surface.methods[method] : undefined
+    if (tier === undefined) return void refuse('notOnPhoneSurface', kindOf(device) === 'phone' ? 'That is not something a phone can ask for.' : 'That is not something this device can ask for.')
+    if (!device.tiers.includes(tier)) return void refuse('tierNotGranted', `${called} was not allowed to do that.`)
+    // The person may remove the device, or take back what it may read, while the call runs or while its answer waits
+    // behind others to be sent: the answer goes to neither. What a call did rather than read is done by then, and is
+    // said to a device that may still do anything here. A sign-in's answer carries a page and a code, and one about
+    // the screen names what is open there: those are read too.
+    const withheld = () => {
+      const now = this.deps.registry.get(device.id)
+      if (!now) return refusal('revoked', `${called} was removed.`)
+      return (tier === 'run' || tier === 'answer' ? now.tiers.length > 0 : now.tiers.includes(tier)) ? null : refusal('tierNotGranted', `${called} was not allowed to do that.`)
+    }
     try {
       const result = await this.deps.call(method, params, device)
-      await this.#send({ t: 'res', id, ok: true, result: result ?? null })
+      await this.#send({ t: 'res', id, ok: true, result: result ?? null }, withheld)
     } catch (error) {
       const code = error instanceof PhoneCallError ? error.code : typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'methodFailed'
-      await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } })
+      await this.#send({ t: 'res', id, ok: false, error: { code, message: String(error instanceof Error ? error.message : error).slice(0, 500) } }, withheld)
     }
   }
 
@@ -306,20 +457,40 @@ export class PhoneEndpoint {
   #sendEvent(event: RingEvent): void {
     const device = this.#device && this.deps.registry.get(this.#device.id)
     if (!device) return
-    const tier = Object.hasOwn(this.deps.policy.topics, event.topic) ? this.deps.policy.topics[event.topic] : undefined
+    const surface = this.#surface(device)
+    const tier = surface && Object.hasOwn(surface.topics, event.topic) ? surface.topics[event.topic] : undefined
     if (tier === undefined || !device.tiers.includes(tier)) return
-    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data: event.data })
+    let data = event.data
+    if (surface?.event) {
+      // Cut for this kind from the one payload the ring holds, here and on resume alike. What it cuts to is all this
+      // connection is ever sent, and a repeat that changes nothing for it is dropped.
+      data = surface.event(event.topic, event.data)
+      if (data === undefined) return
+      const said = JSON.stringify(data)
+      if (this.#said.get(event.topic) === said) return
+      this.#said.set(event.topic, said)
+    }
+    // What it may hear can be taken back while the event waits behind others to be sent.
+    void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data }, () => {
+      if (this.deps.registry.get(device.id)?.tiers.includes(tier)) return null
+      // Not said, so the same words are news again once it may hear them.
+      this.#said.delete(event.topic)
+      return UNSENT
+    })
   }
 
-  async #send(message: unknown): Promise<void> {
+  /** `instead`: asked as the message's turn comes, right before it is sealed; what it answers is sent in its place, and for `UNSENT` nothing is. */
+  async #send(message: unknown, instead?: () => unknown): Promise<void> {
     const session = this.#session
-    if (this.closed || !session) return
+    if (this.closed || this.#removed || !session) return
     try {
       const plain = utf8(JSON.stringify(message))
       if (!this.#sendBudget.take(plain.byteLength)) return this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       const send = this.#outbound.then(async () => {
-        if (this.closed) return
-        const frame = await session.seal(plain)
+        if (this.closed || this.#removed) return
+        const other = instead?.() ?? null
+        if (other === UNSENT) return
+        const frame = await session.seal(other === null ? plain : utf8(JSON.stringify(other)))
         if (!this.closed && this.transport.send(frame) === false) this.#close(CloseCode.RATE_LIMITED, 'too much to send')
       }).catch(error => this.#fail(error)).finally(() => this.#sendBudget.release(plain.byteLength))
       this.#outbound = send
@@ -327,10 +498,11 @@ export class PhoneEndpoint {
     } catch (error) { this.#fail(error) }
   }
 
-  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null): Promise<void> {
+  /** `tell`: the reason said to the device where nothing is recorded for the person at the desk (`why` is what records). */
+  async #refuse(code: number, reason: string, why?: PhoneRefusalReason, name: string | null = null, tell?: RefusalReason): Promise<void> {
     this.deps.onFailure?.(reason)
     if (why) this.deps.onRefused?.({ reason: why, name })
-    const toPhone: RefusalReason | undefined = why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined
+    const toPhone: RefusalReason | undefined = tell ?? (why === 'not-paired' || why === 'removed' ? why : why === 'code-used' || why === 'code-expired' || why === 'code-unknown' ? 'code-rejected' : undefined)
     await this.#send({ t: 'error', code, message: reason, ...(toPhone ? { reason: toPhone } : {}) })
     this.#close(code, reason)
   }

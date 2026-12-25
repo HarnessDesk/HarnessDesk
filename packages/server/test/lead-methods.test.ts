@@ -833,13 +833,13 @@ test('a rate limit given up on carries the wait the model service asked for to t
   await s.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
   const wait = await s.controls.readThread()
   assert.deepEqual(wait.failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit', retryAt: 600_100,
-    detail: 'The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped and nothing was spent. Try again after that.' })
+    detail: 'The model service is limiting requests and asked for a wait of about 10 minutes, so Dex stopped. Try again after that.' })
   assert.equal(wait.wayOut, 'resume')
   // Without a stated wait the sentence still says what happened and what to do.
   const plain = await rig({ configured: true })
   await plain.journal.setManagementPhase('waiting-for-user', 'lead-request-rate-limited')
   assert.deepEqual((await plain.controls.readThread()).failure, { reason: 'lead-request-rate-limited', cause: 'rate-limit',
-    detail: 'The model service is limiting requests, and Dex stopped retrying, so nothing was spent. Try again in a few minutes.' })
+    detail: 'The model service is limiting requests, and Dex stopped retrying. Try again in a few minutes.' })
 })
 
 test('a goal that stalled with nothing started projects its own wait reason and offers Resume', async () => {
@@ -957,6 +957,30 @@ test('multi-run result retry finishes a matching partial save with the same Lead
   assert.deepEqual(Object.values(g.intents).map(i => i.state), ['done', 'done'])
   assert.equal(g.answers(), 2); assert.ok(g.journal.state.decidedCards.includes('result:1'))
 })
+for (const usdMicros of [LEAD_LIMITS.maxUsdMicros, contract.caps.usdMicros]) test(`person accepts unreadable worker spend only without a limit (${usdMicros})`, async t => {
+  const g = await gateRig()
+  t.after(() => g.controls.close())
+  if (usdMicros !== contract.caps.usdMicros) {
+    const raise = await g.journal.changeBudgetCaps({ ...contract.caps, usdMicros }, { id: 'off', revision: 1 }, 100)
+    await g.journal.decideCard({ version: 1, cardId: raise!.id, cardType: 'budget-change', expectedRevision: raise!.revision, contractDigest: raise!.contractDigest, choice: 'approve' })
+  }
+  await g.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'team-1', executionId: 'run-1' })
+  const card = { ...g.card, budget: leadBudgetProjection(g.journal.state.budget!, 100) }
+  assert.equal(card.budget.spend, 'unknown')
+  await g.journal.offerCard(card)
+  const accept = () => g.journal.decideCard(g.click, null, undefined, () => g.answerLeadResult(g.options, card, g.click, g.c))
+  if (usdMicros !== LEAD_LIMITS.maxUsdMicros) {
+    await assert.rejects(accept(), code('lead-gate-changed'))
+    assert.equal(g.answers(), 0)
+    return
+  }
+  await g.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 2, source: 'worker-samples',
+    sourceIds: ['synthetic'], goalId: 'team-1', executionIds: ['run-1'], quality: 'partial', usdMicros: 10 })
+  await accept()
+  assert.equal(g.answers(), 1)
+  assert.equal(g.journal.state.phase, 'accepted')
+})
+
 test('a partial gate with the opposite outcome refuses retry', async () => {
   const g = await gateRig(true)
   g.intents['team-1']!.state = 'done'; g.intents['team-1']!.outcome = 'declined'
@@ -2049,6 +2073,76 @@ test('a Lead request re-reads worker spend first, and a refusal over unknown spe
   assert.equal(read.waitReason, 'lead-budget-unknown')
 })
 
+test('turning the limit Off releases a thread held only by an unreadable cost, and sends nothing itself', async () => {
+  const s = await rig({ configured: true, service: { async send(value: unknown) { s.sends.push(value); return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    const sent = s.sends.length
+    assert.equal((await s.call('lead/thread/read')).waitReason, 'lead-budget-unknown')
+    // Another limit still needs the cost, so the thread still waits.
+    await s.controls.setSpendLimit({ usdMicros: 90_000, expectedRevision: s.journal.state.seq })
+    assert.equal((await s.call('lead/thread/read')).waitReason, 'lead-budget-unknown')
+    const read = await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await s.controls.idle()
+    assert.equal(s.journal.state.phase, 'running')
+    assert.equal(read.waitReason, null)
+    assert.equal(read.wayOut, 'resume', 'the unanswered message keeps its Resume')
+    assert.equal(s.sends.length, sent, 'saving the setting asks the model nothing')
+  } finally { s.controls.close() }
+})
+
+test('turning the limit Off does not end a wait for another reason that lands while the setting is saved', async () => {
+  const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    assert.equal(s.journal.state.managementReason, 'lead-budget-unknown')
+    const save = s.journal.setSpendLimit.bind(s.journal)
+    // The Lead's process ends again just after the setting is stored, and before the thread is let go on.
+    let exited: Promise<void> | undefined
+    s.journal.setSpendLimit = async (...args) => { await save(...args); exited = s.journal.setManagementPhase('waiting-for-user', 'lead-child-exited-again') }
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await exited
+    assert.equal(s.journal.state.phase, 'waiting-for-user')
+    assert.equal(s.journal.state.managementReason, 'lead-child-exited-again')
+  } finally { s.controls.close() }
+})
+
+test('turning the limit Off also releases a wait for the cost that lands while the setting is being saved', async () => {
+  const s = await rig({ configured: true })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    const save = s.journal.setSpendLimit.bind(s.journal), append = s.storage.append
+    // As slow as a disk, so the wait is still being written when the setting has been.
+    s.storage.append = async record => { await new Promise(resolve => setTimeout(resolve, 5)); await append(record) }
+    // A request refused under the old limit records its wait right behind the setting.
+    let waited: Promise<void> | undefined
+    s.journal.setSpendLimit = async (...args) => { const saving = save(...args); waited = s.journal.setManagementPhase('waiting-for-user', 'lead-budget-unknown'); await saving }
+    assert.equal(s.journal.state.managementReason, null)
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    await waited
+    assert.equal(s.journal.state.managementReason, null)
+    assert.notEqual(s.journal.state.phase, 'waiting-for-user')
+  } finally { s.controls.close() }
+})
+
+test('turning the limit Off keeps a thread that a request with no known outcome still holds', async () => {
+  const s = await rig({ configured: true, service: { async send() { return { status: 'refused', reason: 'lead-management-paused' } } } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'reserve', now: 100, requestId: 'request-1', inputTokens: 1, maxOutputTokens: 1,
+      inputUsdMicrosPerMillion: 1000000, outputUsdMicrosPerMillion: 1000000, cacheReadUsdMicrosPerMillion: 1000000, cacheWriteUsdMicrosPerMillion: 1000000 })
+    await s.journal.updateBudget({ version: 1, type: 'uncertain', now: 100, requestId: 'request-1' })
+    await s.call('lead/thread/send', { idempotencyKey: 'send-1', text: 'Re-plan it' })
+    await s.controls.idle()
+    const read = await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    assert.equal(read.waitReason, 'lead-budget-unknown')
+    assert.equal(s.journal.state.phase, 'waiting-for-user')
+  } finally { s.controls.close() }
+})
+
 test('result decisions re-read every declared check before completing a person gate', async () => {
   const repo = await makeRepo('lead-result-required-')
   await mkdir(join(repo.dir, '.harnessdesk'))
@@ -2097,6 +2191,44 @@ test('a steer reaches the running worker without a restart, and one no worker ta
   await assert.rejects(s.controls.steer({ text: 'And add a test.' }), code('lead-steer-unavailable'))
   assert.equal((await s.controls.readThread()).steers.length, 1)
   s.controls.close()
+  // A worker that may have taken the words is not "no worker took them": the steer fails without that refusal's
+  // name, or any refusal's, and nothing is listed as said. A failure known to have sent nothing is refused as before.
+  const { LeadSteerUnsure } = await import(new URL('../src/lead/controls.js', import.meta.url).href)
+  let fails: Error = new LeadSteerUnsure()
+  const u = await rig({ controls: { steerWorker: async () => { throw fails } } })
+  await u.journal.offerCard(plan); await u.journal.decideCard(planClick, 1000000)
+  await assert.rejects(u.controls.steer({ text: 'Keep the public API unchanged.' }), (error: any) => error instanceof LeadSteerUnsure && error.wireCode === undefined)
+  assert.equal(((await u.controls.readThread()).steers ?? []).length, 0)
+  fails = new Error('the board could not be read')
+  await assert.rejects(u.controls.steer({ text: 'Keep the public API unchanged.' }), code('lead-steer-unavailable'))
+  u.controls.close()
+})
+
+test('words for the worker go to the first seat that takes them, and never to a second seat on a guess', async () => {
+  const { LeadSteerUnsure, steerFirstSeat } = await import(new URL('../src/lead/controls.js', import.meta.url).href)
+  const refusal = Object.assign(new Error('no running turn'), { known: true })
+  const walk = async (seats: Record<string, 'takes' | 'gone' | 'refuses' | 'unsure'>) => {
+    const asked: string[] = []
+    const outcome = await steerFirstSeat(Object.keys(seats), {
+      reach: async (seat: string) => { if (seats[seat] === 'gone') throw new Error('Open this conversation again before sending a message.') },
+      send: async (seat: string) => { asked.push(seat); if (seats[seat] === 'refuses') throw refusal; if (seats[seat] === 'unsure') throw new Error('request timed out') },
+      sentNothing: (error: unknown) => (error as { known?: boolean }).known === true,
+    }).then((taken: boolean) => taken, (error: unknown) => error)
+    return { asked, outcome }
+  }
+  // Unsure on the first seat: the walk stops there. The second seat is never asked, and the answer is not "nobody took them".
+  const unsure = await walk({ first: 'unsure', second: 'takes' })
+  assert.deepEqual(unsure.asked, ['first'])
+  assert.ok(unsure.outcome instanceof LeadSteerUnsure)
+  // Refused by the first seat, in a way known to have sent nothing: the second takes them.
+  assert.deepEqual(await walk({ first: 'refuses', second: 'takes' }), { asked: ['first', 'second'], outcome: true })
+  // A seat that cannot be reached at all was never sent anything.
+  assert.deepEqual(await walk({ first: 'gone', second: 'takes' }), { asked: ['second'], outcome: true })
+  // Nobody took them, and that is known.
+  assert.deepEqual(await walk({ first: 'refuses', second: 'gone', third: 'refuses' }), { asked: ['first', 'third'], outcome: false })
+  assert.deepEqual(await walk({}), { asked: [], outcome: false })
+  // Taken by the first: nobody else is asked.
+  assert.deepEqual(await walk({ first: 'takes', second: 'takes' }), { asked: ['first'], outcome: true })
 })
 
 test('follow preferences persist without credentials or permission widening and reject combined authority writes', async () => {
@@ -2577,6 +2709,21 @@ test('a stop kept once the thread moves on says what stopped and carries the sto
   const shown = (await s.controls.readThread()).thread.messages
   assert.equal(shown.find((message: any) => message.id === kept!.id)?.at, 2_000)
   assert.equal(shown.find((message: any) => message.role === 'user')?.at, 900_000)
+})
+
+test('a goal stopped at its limit is still kept as that once the limit is Off', async () => {
+  const s = await rig({ configured: true, controls: { readRequestInFlight: () => false } })
+  try {
+    await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+    await s.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 1, source: 'worker-samples', sourceIds: ['sample-1'],
+      goalId: 'goal-1', executionIds: ['run-1'], quality: 'known', usdMicros: 100_000 })
+    assert.equal(s.journal.state.budget!.stop?.reason, 'budget')
+    await s.journal.runStopEffects(async () => {})
+    await s.controls.setSpendLimit({ usdMicros: null, expectedRevision: s.journal.state.seq })
+    assert.equal(s.journal.state.budget!.caps.usdMicros, LEAD_LIMITS.maxUsdMicros)
+    await s.controls.send({ idempotencyKey: 'next', text: 'Start the next one' })
+    assert.ok(s.journal.state.messages.some(message => message.role === 'system' && message.text === 'Stopped at the spending limit.'))
+  } finally { s.controls.close() }
 })
 
 test('a failure line kept by a Resume that did not go through is not written again by the next one', async () => {

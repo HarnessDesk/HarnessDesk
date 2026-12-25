@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setGitRunnerForTest } from '../src/git-actions.js'
 import { EvidencePlane } from '../src/evidence/plane.js'
-import { board, claimed, comparison, cwdOf, desk, E2E, execution, git, settled, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
+import { asked, board, claimed, comparison, cwdOf, desk, E2E, execution, git, settled, start, TASK, write } from './fixtures/flow-host-evidence.js'
 
 const waiting = async (t: TestContext, answer = 'merged') => {
   const d = await desk(t)
@@ -17,7 +17,7 @@ const waiting = async (t: TestContext, answer = 'merged') => {
   const run = await start(d, source, TASK)
   const [writer] = await claimed(d, run.goal, 'competitor', 1)
   await write(d, writer!, 'chosen attempt')
-  const card = await whenChanged(d, async () => (await board(d, run.goal)).find(one => one.role === 'referee' && one.state === 'open') ?? null, 'the person referee')
+  const card = await asked(d, run, 'referee')
   const [candidate] = await d.host.call('flow/review/candidates', { run: run.id, card: card.id })
   const params = { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: await git(d.root, 'branch', '--show-current'), merge: true }
   return { d, run, card, candidate: candidate!, writer: writer!, params }

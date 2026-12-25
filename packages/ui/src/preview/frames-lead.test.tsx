@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { CLI_ONLY_METHODS, CLIENT_METHODS, LEAD_OWN_CALLS, LEAD_TOOLS } from '@harnessdesk/protocol'
+import { CLI_ONLY_METHODS, CLIENT_METHODS, LEAD_OWN_CALLS, LEAD_TOOLS, NOT_FOR_LEAD_METHODS } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { previewStore } from './harness'
 import { LeadSettingsSection } from '../components/LeadSettings'
@@ -119,7 +119,7 @@ it('keeps an unavailable saved permission rule visible, editable and removable',
 })
 
 it('keeps permission labels for every non-CLI client method', () => {
-  const methods = Object.keys(CLIENT_METHODS).filter(method => !Object.hasOwn(CLI_ONLY_METHODS, method))
+  const methods = Object.keys(CLIENT_METHODS).filter(method => !Object.hasOwn(CLI_ONLY_METHODS, method) && !Object.hasOwn(NOT_FOR_LEAD_METHODS, method))
   expect(Object.keys(PERMISSION_LABELS).sort()).toEqual(methods.sort())
 })
 

@@ -12,6 +12,7 @@ import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, ios
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
 import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
+import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
 import { builtinPlugins } from '@harnessdesk/plugins'
 
@@ -288,6 +289,13 @@ export const createDefaultHost = (
     ...options.developerTools,
     log: (message) => logger.child('developer-tools').info(message),
   })
+
+  if (process.env['HARNESSDESK_MCP_MAY_START'] === '1') {
+    logger.warn('HARNESSDESK_MCP_MAY_START no longer does anything. A scripted host allows every assistant with HARNESSDESK_ASSISTANTS=1.')
+  }
+  if (!native && process.env['HARNESSDESK_ASSISTANTS'] === '1') {
+    logger.warn(`HARNESSDESK_ASSISTANTS does nothing on a host with no window. The person allows each assistant with: ${ASSISTANTS_COMMAND}.`)
+  }
 
   // Before any runtime exists: the app opened from the Dock has launchd's
   // PATH, which names nothing the person installed, and a runtime built
@@ -854,9 +862,10 @@ export const createDefaultHost = (
       defaultDevice,
       showFrame: udid => iosEngine.frame(udid),
       tapFrame: (udid, x, y, frameId) => iosEngine.tapFrame(udid, x, y, frameId),
-    } } : { mobileUnavailable: true }),
+    } } : {}),
     leadEnabled: options.leadEnabled === true,
     mobileEnabled: options.mobileEnabled === true,
+    headlessMachine: options.headlessMachine === true,
     ...(options.phoneLink ? { phoneLink: options.phoneLink } : {}),
     ...(options.leadMessagesTransport ? { leadMessagesTransport: options.leadMessagesTransport } : {}),
     ...(options.leadRuntimes ? { leadRuntimes: options.leadRuntimes } : {}),
@@ -870,6 +879,7 @@ export const createDefaultHost = (
     proposedApi,
     pluginReload,
     startToolGateway: () => gateway.start(),
+    noWindow: !native,
     ...(updates ? { updates } : {}),
     // Minutes between re-asking each agent what it offers; 0 turns the timer
     // off. Cursor adds models server-side; this is how a long-open window
@@ -877,8 +887,8 @@ export const createDefaultHost = (
     ...(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES'] !== undefined
       ? { catalogRefreshMs: Math.max(0, Number(process.env['HARNESSDESK_CATALOG_REFRESH_MINUTES']) || 0) * 60_000 }
       : {}),
-    ...(native ? (options.credentialCipher ? { credentialCipher: options.credentialCipher } : {})
-      : { credentialCipher: unavailableCipher }),
+    // A machine with no desktop never falls back to clear bytes: without a cipher of its own it stores nothing.
+    ...(options.credentialCipher ? { credentialCipher: options.credentialCipher } : native ? {} : { credentialCipher: unavailableCipher }),
     ...(options.accountOpenExternal ? { accountOpenExternal: options.accountOpenExternal } : {}),
     ...(options.accountCloudUrl ? { accountCloudUrl: options.accountCloudUrl } : {}),
     ...(options.accountStayCloudUrl ? { accountStayCloudUrl: options.accountStayCloudUrl } : {}),

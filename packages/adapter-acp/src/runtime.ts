@@ -1881,7 +1881,7 @@ export class AcpRuntime implements AgentRuntime {
           // really not there: a runner that ran and failed (a package it could
           // not fetch, an agent that crashed) is not missing, and the generic
           // failure says so. The clean exit above has its own remediation.
-          : this.#spawnedFailure(message),
+          : this.#spawnedFailure(message, error),
       )
       throw error
     }
@@ -2680,7 +2680,8 @@ export class AcpRuntime implements AgentRuntime {
         : await this.#account.status()
       if (!this.#currentAuthWorld(authGeneration)) return null
       if (!pendingSignOut) this.#statusObservation = refusalGeneration
-      if (!freshRefusal && this.#accountConfig?.status && (!this.isUnifiedGrok || status.accounts.length > 0) && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
+      // A command that could not say leaves the refusal standing.
+      if (!freshRefusal && !status.unasked && this.#accountConfig?.status && (!this.isUnifiedGrok || status.accounts.length > 0) && this.#refusalGeneration === refusalGeneration && this.#signIn === beforeStatus && beforeStatus.state === 'required') {
         confirmSignIn()
       }
       // An interactive-only CLI has no safe status probe. In that case the
@@ -2695,6 +2696,7 @@ export class AcpRuntime implements AgentRuntime {
         signInMethods: methods(status.signInMethods, observed.signInMethods),
         ...(observed.refusal ? { refusal: observed.refusal } : {}),
         ...(accounts.length === 0 && (observed.unchecked || status.unchecked) ? { unchecked: true } : {}),
+        ...(accounts.length === 0 && (freshRefusal || status.unasked) ? { unasked: true } : {}),
       }
     }
     const observed = await this.#observedAccount(keyAccounts.length > 0, background)
@@ -2792,15 +2794,20 @@ export class AcpRuntime implements AgentRuntime {
 
   loginRequiresStart(method: string): boolean { return method.startsWith(ACP_METHOD) }
 
-  async login(method: string): Promise<LoginStart> {
+  async login(method: string, beforeStart?: () => void): Promise<LoginStart> {
     const commands = this.#config.accountDependsOnLaunch ? await this.#resolveAccountAction() : this.#accountCommands()
     if (this.isUnifiedGrok && method.startsWith(ACP_METHOD) && !this.#declaredMethods().some(one => one.id === method)) {
       throw new Error('The agent has not advertised this sign-in method.')
     }
-    if (method.startsWith(ACP_METHOD)) return this.#authenticateOverAcp(method.slice(ACP_METHOD.length))
+    if (method.startsWith(ACP_METHOD)) {
+      beforeStart?.()
+      return this.#authenticateOverAcp(method.slice(ACP_METHOD.length))
+    }
     if (!commands.login) throw new Error(`${this.#name} declares no sign-in command.`)
     const generation = this.#authGeneration
     let started: string | undefined
+    // After the lookup above, and the command is spawned in this same turn.
+    beforeStart?.()
     try {
       return await this.#cliAccount.login((id) => { started = id; this.#cliLoginGenerations.set(id, generation) }, commands.login)
     } catch (error) {
@@ -2888,8 +2895,9 @@ export class AcpRuntime implements AgentRuntime {
    * takes no input once sent, so only a flow the account commands started can
    * take one — and only when its login spec declared the prompt.
    */
-  async submitLoginCode(loginId: string, code: string): Promise<void> {
+  async submitLoginCode(loginId: string, code: string, beforeSubmit?: () => void): Promise<void> {
     if (this.#acpLogins.has(loginId) || !this.#account) throw new Error('This sign-in does not take a pasted code.')
+    beforeSubmit?.()
     await this.#account.submitCode(loginId, code)
   }
 
@@ -5160,7 +5168,7 @@ export class AcpRuntime implements AgentRuntime {
     for (const listener of this.#healthListeners) listener(health)
   }
 
-  #programFailure(message: string): RuntimeHealth {
+  #programFailure(message: string): Extract<RuntimeHealth, { state: 'unavailable' }> {
     return {
       state: 'unavailable',
       reason: 'notInstalled',
@@ -5171,12 +5179,34 @@ export class AcpRuntime implements AgentRuntime {
     }
   }
 
-  /** The start path's not-installed failure, runner-aware only when the spawned command is not on PATH. */
-  #spawnedFailure(message: string): RuntimeHealth {
+  /**
+   * The start path's failure. A command that is on PATH was there and would not start, which is never
+   * `notInstalled`, and installing it is not the advice; one that is not is missing, and the answer names its
+   * runner when it has one.
+   *
+   * A program that is there can still need one that is not: `#!/usr/bin/env node`, on the short PATH an app opened
+   * from Finder has until the shell's lands. `env` and every shell exit 127 for that, so it is `unreadable`, which the
+   * host asks about again; any other failure is the program's own and `spawnFailed`, which it does not.
+   */
+  #spawnedFailure(message: string, error: unknown): RuntimeHealth {
     const launch = this.#launch && !('blocked' in this.#launch) ? this.#launch : null
     const command = launch?.command ?? this.#config.command
     const env = { ...process.env, ...this.#programEnvironment(launch) }
-    return whichOnPath(command, { env }) ? this.#programFailure(message) : this.#missingProgramFailure(command, message)
+    if (!whichOnPath(command, { env })) return this.#missingProgramFailure(command, message)
+    // Not "select it again": that restarts one that crashed, not one that never came up. The next open always asks.
+    // A bridge runs on the app's own program, which is not a command a person can run to see why.
+    const run = command === process.execPath ? null : /\s/.test(command) ? `"${command}"` : command
+    const look = (what: string): string => run
+      ? `Run \`${run}\` in a terminal to see ${what}, then restart HarnessDesk.`
+      : 'Restart HarnessDesk to try again.'
+    return error instanceof AcpError && error.exitCode === COMMAND_NOT_FOUND
+      ? {
+          state: 'unavailable',
+          reason: 'unreadable',
+          message: `${this.#name} is installed, but a program it needs to start was not found (exit code ${COMMAND_NOT_FOUND}).`,
+          remediation: look('which one'),
+        }
+      : { state: 'unavailable', reason: 'spawnFailed', message, remediation: look('why') }
   }
 
   /**
@@ -5691,6 +5721,8 @@ const PACKAGE_RUNNERS: Readonly<Record<string, string>> = {
   npx: 'Node.js',
   uvx: 'uv',
 }
+/** What `env` and every shell exit with when the program they were asked to run is not on the PATH. */
+const COMMAND_NOT_FOUND = 127
 /** Said when the key an agent was told to use is taken away (`#authenticateWithStoredKey`). */
 const KEY_REMOVED = 'Its key was removed. Sign in again, or store a key.'
 

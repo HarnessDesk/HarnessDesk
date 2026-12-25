@@ -2,7 +2,8 @@ import type { FlowExecution } from './flow-policy.js'
 import type { GoalId } from './goal.js'
 import type { HostMethodName } from './wire.js'
 
-export type ClientTier = 'read' | 'run' | 'answer'
+/** `settings` changes what is set up here, or brings up a page to change it. Only an assistant the person allowed holds it; the command line does not. */
+export type ClientTier = 'read' | 'run' | 'answer' | 'settings'
 export type ClientTopic = 'runs' | 'cards' | 'teams' | 'waiting' | 'notices' | 'seats' | 'reviews' | 'chats'
 
 /** Classified private methods: available only on a host-policy client door.
@@ -37,11 +38,34 @@ export const PRIVATE_CLIENT_METHODS = {
   'consent/policy/propose': 'read',
 } as const satisfies Partial<Record<HostMethodName, ClientTier>>
 
-export const CLI_ONLY_METHODS = {
+/** Methods only an assistant the person allowed may call: a plugin's own powers go to one they answered for by name, not to whatever runs a command. */
+export const ASSISTANT_ONLY_METHODS = { 'client/plugin/use': 'run' } as const satisfies Readonly<Record<string, ClientTier>>
+
+/** What the command line and an allowed assistant reach and the Lead does not: it starts, reads and stops its work
+ * through its own tools, and it never changes what the person set. */
+export const NOT_FOR_LEAD_METHODS = {
   'brief/start': 'run',
   'brief/read': 'read',
   'brief/list': 'read',
   'brief/stop': 'run',
+  'brief/changes': 'read',
+  'client/agents': 'read',
+  'client/agent': 'read',
+  'client/agent/set': 'settings',
+  // Opens HarnessDesk's own sign-in page for the person. Nothing about the sign-in passes through here, but a page that
+  // changes what is set up comes up only for one allowed to change settings.
+  'client/agent/signIn': 'settings',
+  'client/projects': 'read',
+  'client/plugins': 'read',
+  'client/plugin': 'read',
+  // Work the desk does at the assistant's word: it reaches what the person let the plugin reach.
+  'client/plugin/use': 'run',
+  'client/plugin/set': 'settings',
+  // Opens HarnessDesk's own install page for the person, who installs or does not.
+  'client/plugin/install': 'settings',
+} as const satisfies Partial<Record<HostMethodName, ClientTier>>
+
+export const CLI_ONLY_METHODS = {
   'flow/person-card': 'read',
   // `harnessdesk plugin dev`'s reload of a plugin the person installed from a folder. A person's command, so no MCP
   // client or Lead reaches it, and the host answers it only while Reload from the command line is on.
@@ -54,6 +78,7 @@ export const CLI_ONLY_METHODS = {
 export const CLIENT_METHODS = {
   ...PRIVATE_CLIENT_METHODS,
   ...CLI_ONLY_METHODS,
+  ...NOT_FOR_LEAD_METHODS,
   'client/hello': 'read',
   'client/subscribe': 'read',
   'session/loadout': 'read',
@@ -99,6 +124,9 @@ export function clientTierFor(method: string, params?: unknown): ClientTier | nu
   return CLIENT_METHODS[method as keyof typeof CLIENT_METHODS]
 }
 
+/** The Lead reads and runs, whatever other tiers the surface comes to have: it never answers for the person or changes their settings. */
+export const isLeadTier = (tier: ClientTier | null): tier is 'read' | 'run' => tier === 'read' || tier === 'run'
+
 export type ClientMethodName = keyof typeof CLIENT_METHODS
 /** The local user's private socket is the authority to spend. Tiers restrict
  * verbs, not that user's processes; no caller-supplied pid proves a Seat.
@@ -107,25 +135,25 @@ export const CLIENT_TIERS_GRANTED_BY_DEFAULT: readonly ClientTier[] = ['read', '
 export const CLIENT_PROTOCOL = 1
 
 /**
- * Whether an MCP client may start work on this desk, and how much of today's
- * allowance it has used. Host-owned state, set only from the window: no method
- * on the client surface reads or changes it. The day is the desk's local
- * calendar day; `remaining` is what is left of it.
+ * How many starts assistants may make a day on this desk, together, and how
+ * much of today's number is used. Whether one may start work at all is its own
+ * permission (`assistants.ts`). Host-owned state, set only from the window: no
+ * method on the client surface reads or changes it. The day is the desk's
+ * local calendar day; `remaining` is what is left of it.
  */
 export interface McpStartsView {
   readonly version: 1
   readonly revision: number
-  readonly mayStart: boolean
   readonly dailyStarts: number
   /** The local day `started` counts, as `YYYY-MM-DD`. */
   readonly day: string
   readonly started: number
   readonly remaining: number
-  /** `environment`: a scripted desk set `HARNESSDESK_MCP_MAY_START=1`, and the switch cannot turn it off. */
-  readonly source: 'stored' | 'environment'
 }
 
-/** The most starts a day an MCP client can be allowed. */
+/** The starts a day assistants share until the person chooses a number. */
+export const MCP_DAILY_STARTS_DEFAULT = 20
+/** The most starts a day assistants can be allowed. */
 export const MCP_DAILY_STARTS_MAX = 50
 
 export interface FlowExecutionSummary {

@@ -30,6 +30,7 @@
     "@harnessdesk/protocol": "workspace:*",
     "@harnessdesk/responses-gateway": "workspace:*",
     "@lezer/markdown": "^1.7.2",
+    "uqr": "^0.1.3",
     "ws": "^8.23.0",
     "@harnessdesk/contract": "workspace:*",
     "@harnessdesk/crypto": "workspace:*"

@@ -109,6 +109,32 @@ const UNREACHED = {
     'the paired iOS app submits structured answers from ConversationReply.swift outside the scanned directories',
   'workspace/team/start':
     'the paired iOS app starts a Team from WorkStore.swift outside the scanned directories',
+  'workspace/team/flows':
+    'likewise — a paired phone lists the saved Flows it can start in a project; the window reads flow/catalog',
+  'workspace/team/preview':
+    'likewise — a paired phone asks what starting a saved Flow would do, and the host keeps the token; the window previews with flow/preview',
+  'workspace/team/receipt':
+    'likewise — a paired phone asks what became of a start whose answer never arrived; the window starts with flow/start-goal and holds the answer',
+  'workspace/team/run/read':
+    'likewise — a paired phone reads a Team\u2019s Run, its checks and its reviews through this projection; the window reads flow/execution and the evidence itself',
+  'workspace/team/changes':
+    'likewise — a paired phone reads the writing seat\u2019s change; the window opens Review on the seat',
+  'workspace/team/stop':
+    'likewise — a paired phone stops a Team\u2019s Run under its own key; the window stops with flow/execution/stop',
+  'workspace/session/steer':
+    'For a paired phone: adds the person’s words to the turn that is running, once per key (docs/phone-actions.md). The window has `turn/steer`.',
+  'workspace/session/unread':
+    'For a paired phone: the opposite of `workspace/session/opened`. The window has `session/markUnread`.',
+  'workspace/session/tasks':
+    'For a paired phone: a session’s background tasks by name, with no output. The window has `tasks/list`.',
+  'workspace/session/task/stop':
+    'For a paired phone: stops the one task that was listed. The window has `tasks/stop`.',
+  'workspace/team/findings':
+    'For a paired phone: a review’s findings, to read. The window has `finding/list`.',
+  'workspace/team/check/preview':
+    'For a paired phone: what running a check of the Team’s Run again would do, held under the phone’s key. The window has `flow/preview`.',
+  'workspace/team/check/retry':
+    'For a paired phone: runs the looked-at check again, once per key. The window has `flow/check/retry`.',
   'workspace/team/wrap':
     'likewise — the native phone wraps a Team whose Lead result the person accepted; the window wraps through goal/preview and goal/wrap',
   'team/rooms':
@@ -129,6 +155,14 @@ const UNREACHED = {
     'likewise — the native phone reads the notes plugins sent it and its own mutes; the desk has no list of notes',
   'phone/cards/mute':
     'likewise — a phone mutes a plugin\'s notes for itself only; the window sends no notes to mute',
+  'phone/signin/list':
+    'the native phone lists which agents need a sign-in (docs/phone-sign-in.md); the window reads each agent\'s account through runtime/account',
+  'phone/signin/start':
+    'likewise — a phone the person allowed starts an agent\'s own sign-in here; the window calls runtime/login, which this calls',
+  'phone/signin/code':
+    'likewise — the phone hands back the code the vendor\'s page showed; the window calls runtime/login/code',
+  'phone/signin/cancel':
+    'likewise — the phone ends the sign-in it started; the window calls runtime/login/cancel',
   'screen/windows':
     'likewise — a paired phone with Use apps lists the desk\'s windows here (docs/phone-screen.md); the window reaches only screen/state, the switch and an id-less screen/stop',
   'screen/apps':

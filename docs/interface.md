@@ -857,7 +857,7 @@ truncate; full identity remains on hover. A second word distinguishes names
 that collide: the runtime across runtimes, or the domain within one runtime.
 With **Hide account addresses** on (Settings › General), names stand in for
 addresses everywhere, hover included.
-Not working and Sign in needed remain visible on the current account. **Add an
+Not working, Not installed and Sign in needed remain visible on the current account. **Add an
 account** and **Manage runtimes** live at the bottom of the picker.
 
 **Usage** opens a separate level with the current report's account identity,
@@ -991,6 +991,12 @@ signed in. Account relay access still needs **Reachable from your phone**.
 **Enable Mobile** is the one way on. Turned on from this page with no phone
 paired yet, it shows the pairing code at once, which is the step a phone's
 instructions name; with a phone already paired, it only brings that phone back.
+**Get the phone app** stands under it whether Mobile is on or off, because the
+app has to be on the phone before a ten-minute code is any use. The row says the
+app is in testing and not in the App Store yet, shows the short address to open
+on the phone, and copies it. That address is a page on harnessdesk.app rather
+than a store link, so what it answers can change without a new HarnessDesk; it
+is written once, as `PHONE_APP_URL` in `PhoneApp.tsx`.
 With Mobile on, Show code displays a QR code that works once for
 ten minutes; New code creates another. Scan it from a phone on the same network,
 or, while Reachable from your phone is on, from anywhere: the row says which,
@@ -1022,6 +1028,36 @@ confirmation, disconnects the device and requires a new pairing to return;
 removing the last phone also turns **Use this computer's apps from a phone**
 off, and the confirmation says so while that switch is on. This
 local pairing requires no account link.
+
+**Add a browser** holds one row, **Browser link**, with **Show link**
+([device kinds](device-kinds.md)). It needs this computer signed in with
+Reachable from your phone on, and says so while it is not; when that
+connection has stopped on this computer it says that instead. The link works
+once, for ten minutes, and is pasted on the HarnessDesk website; it has no code
+to scan. One code is live at a time: a browser's link replaces a phone's code
+and the other way round. A browser that shows the link is asked about in the
+same dialog, titled **Allow this browser?**, which says it can read and cannot
+start, answer or stop anything. A paired browser is listed under **Browsers**,
+marked **Read only**, with **Remove**; the section is absent while there is
+none. A browser never appears among the phones' Use apps switches. The
+account's own list below it is **Linked phones** while it holds only phones.
+Once it holds a browser it is **Linked devices**, each row says Phone, Browser
+or Device, and the account menu counts it under the same name.
+
+**Start work from a phone** holds one switch, **Let paired phones start a
+saved Flow**, off until turned on and kept across launches ([starting a saved
+Flow from a phone](phone-team.md)). Its description says what a start does (a
+new Team, its writers in a checkout of their own); once on it also says how
+many of the day's starts are left. Turning it off refuses the next start at
+once and leaves running Teams as they are.
+
+**Sign agents in from a phone** lists each paired phone with its own switch
+(**Let Jane’s iPhone sign agents in**), off until turned on; allowing a phone
+to pair never turns it on. One line above them says what it changes: the
+account an agent works as here, for everyone who uses the computer
+([signing agents in from your phone](phone-sign-in.md)). Turning it off ends a
+sign-in that phone has open. A browser or an assistant never has the switch,
+and the section is absent while no phone is paired.
 
 **This computer's apps** holds one switch, **Use this computer's apps from a
 phone**, off until turned on and kept across launches ([phone
@@ -1773,7 +1809,8 @@ Customize’s **Declared by** filter selects Agent roles, while **Loaded by**,
 **Install for**, and **Which runtimes load it** describe runtimes.
 
 While a draft’s runtime starts, its composer row shows **Starting**;
-an unavailable runtime shows an **Unavailable** chip that opens its page in
+a runtime that is not on this Mac shows a neutral **Not installed** chip, and
+one that is there and fails a red **Not working** chip; either opens its page in
 Settings › Runtimes. Send stays disabled and its hover title explains why,
 including **Choose a working installation in Settings** after a failed version
 check. Ready drafts omit the readiness chip and keep the same typing prompt.
@@ -1793,17 +1830,23 @@ another client or a history source.
 Until a conversation on this desk, archived ones included, has finished a
 turn, a new draft opens on a welcome instead: **Welcome to HarnessDesk**, one line on what the desk is
 for, and a list of runtimes. Each runtime on the desk shows its state and its
-one next move (Sign in, or Use for a ready one that is not the draft's); the
+one next move (Sign in, Use for a ready one that is not the draft's, or for one
+that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
 Ready or the reason it cannot run. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
-README**) that fill the text box without sending. While no runtime can run, the
+README**) that fill the text box without sending. Last, while the draft
+defaults to a new worktree, **Changes go to a separate copy, a new worktree,
+until you merge them.**: under everything else, so choosing a folder moves
+nothing on the page. While no runtime can run, the
 folder and examples give way to a line naming what would fix that, and Add
-reads **Add and use**; with no runtime on the desk and none installed, that
-line offers **Add a runtime…**. The welcome replaces the sign-in, plan-window and
+reads **Add and use**. On a Mac with no runtime installed, one that this
+build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
+under the list is **See every runtime you can add, and how to install it: Add a
+runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
 unavailable panes described below until the desk has worked, and it never
 appears before the desk's conversation index has answered.
 
@@ -1851,8 +1894,12 @@ An ACP browser sign-in that has not answered after five minutes stops waiting
 and returns to its sign-in choices. The desk says the agent may still finish;
 that wait ending does not sign the agent out or cancel its own browser request.
 
+Opened for one runtime, the sign-in window ends when the account is there: its
+title becomes **Signed in to** the runtime and **Done** closes it, the one
+filled button of its footer.
+
 A runtime that can hold more than one account offers **Add another account**
-once signed in. Antigravity asks for a name first; an empty one gives
+once signed in, beside Done. Antigravity asks for a name first; an empty one gives
 “Antigravity 2”, “Antigravity 3” and so on. Each account is its own row over a
 folder of its own, keeps its own conversations, and is removed on its own:
 removal asks it to sign out and moves its folder to the Trash.
@@ -2475,6 +2522,87 @@ as an explicit decision. The same section is focused when a seating refusal's
 fix opens Settings; Approvals and Rules remain beside it and do not
 auto-answer held peer actions.
 
+**Allow this assistant?** An assistant on this computer reaches the desk through
+`harnessdesk mcp`. The first time one calls, whatever page is open, one dialog
+asks (`AssistantAsk`, mounted beside the phone's), and the window comes forward
+once for it. It gives the name the program calls itself, in code type, and says
+that HarnessDesk can't check it. **Where** says it is only on this computer, with
+no account. It is text, not a choice: the way the assistant came decides it (one
+that came through the account is below). **What it may do** has three ticks: Read, on and not to be taken off here; Start work and Change
+settings, off, with **Asked for** beside what the call needs. Read says what it
+covers, that the person's own chats are not in it, and that what is read goes to
+the assistant's provider; Start work says it is held to the projects open here
+and shows **Up to 20 a day** in a chip. A line says what no tick gives. The words
+are one table (`ASSISTANT_PLACES`), so the page, Settings and a host's
+terminal cannot differ. Escape is Don't allow, a click outside does nothing, and
+no control is focused. One question shows at a time, after a phone's.
+
+- **Already allowed:** no page.
+- **Not allowed:** no page again. The assistant is told where you can change it.
+- **Allowed, and a later call needs more:** the page once more, titled **Allow
+  this assistant to do more?**, with what it has ticked and fixed. Allow stays
+  disabled until something more is ticked.
+- **HarnessDesk was closed:** the assistant's `connect` opens it, and the page is
+  there when the window is.
+- **Not answered:** the call gives up after 40 seconds and says so. The page
+  stays for ten minutes, and the next call finds the answer.
+- **An agent this desk runs:** no page. It is told to use the desk's own tools.
+- **A host with no window:** the call doesn't wait. It is told that the person
+  answers on that computer, in a terminal, with `harnessdesk-host assistants`,
+  which asks the same three questions and also lists and removes. A browser
+  connected to that host shows the page as well.
+- **Connected through the account:** the same page, with its own words. It says
+  to allow it only if you are connecting it now. **Where** says from anywhere,
+  through your account; **Who can read it** says that this is not end-to-end
+  encrypted and names what passes; and there are two ticks, Read and Start work.
+  Settings › Mobile asks nothing about it.
+
+**Settings › Permissions › Assistants** lists everyone who has asked: the name,
+a chip with what it may do or **Not allowed**, an **Account** chip on one that
+came through the account, and when it was last used.
+**Change** opens the ticks it was asked with, where Read can be taken away too, and that
+takes the rest with it. **Remove** disconnects it now; one on this computer asks
+again next time, one from the account needs a new pairing code, and work it
+started goes on.
+
+**Connect an assistant** is for one used on the web or in an app of its own. The
+row is there only while this computer is signed in to an account service that
+says it makes such codes; otherwise nothing on the page names that way in, greyed
+or not, unless one that came through the account is already listed: the section's
+first line then still says so. **Connect** makes a one-time code, which the
+dialog shows on one line with **Copy code**, how long it is good for, and what to
+do with it. The dialog gives way to the page above when the code is used, and
+offers **New code** when it expires or is replaced; a code that could not be made
+says why in the row, or in the dialog when **New code** was asked for there. While
+Mobile or Reachable from your phone is off, the row names what is off, its button
+opens Settings › Mobile, and a dialog that was open is gone for good, as its code is.
+
+Under them, **Starts a day** (1, 3, 5, 10, 20 or 50;
+20 unless changed) is one number for all assistants together, counted from local
+midnight, and its row says how many are used; a start that fails is not counted.
+All of it is host state (`assistants/*`, `app/mcpStarts/*`), checked on every
+call, so a change applies to an assistant already connected. There is no other
+switch that allows one. `HARNESSDESK_ASSISTANTS=1` allows every assistant on a
+scripted desk, and the section says so; a host with no window ignores it. A run started this way carries an **MCP**
+chip before its title in a Team's Runs, whose hover title names the client.
+
+With **Change settings**, an assistant's change to an agent shows at once where
+the person would make it: the composer of a new session and Settings › Runtimes
+read the same saved values (`runtime/defaultsChanged`). When an assistant asks
+for an agent's sign-in, the app comes forward with **Sign in** open on that
+agent, once (`useAssistantPage`); if no window was open, it opens there within
+ten minutes. A task it starts is an ordinary conversation in the sidebar.
+**Add this folder as a project?** opens the same way when an assistant asks for a
+folder outside the open projects (`AssistantProject`). It shows the folder's full
+path and what adding it allows. **Add project** is the only way in: an assistant
+works in the projects open here and adds none by itself. The question stays until
+the person answers it, and it is for the folder that was there when it was
+asked: another one put in its place since is not added.
+Asked to install a plugin, the app opens **Install a plugin** the same way, with
+the source filled in and a line saying an assistant asked. Nothing is read until
+Continue, and the person installs it or not. A plugin an assistant turns on or
+off changes in Settings › Plugins at once.
+
 **Settings › Permissions › Local clients** has one switch, **Let command-line
 clients answer for me**, off by default. Its hover title includes other local
 clients. The per-desk preference `clientsMayAnswer` grants the `answer` tier
@@ -2483,16 +2611,6 @@ turning it off revokes answering for clients already connected.
 For a scripted desk, `HARNESSDESK_CLIENTS_MAY_ANSWER=1` also grants that tier,
 regardless of the stored switch. The switch shows and changes the stored
 preference; disabling it does not remove that environment override.
-
-Beneath it, **MCP clients** has **Let MCP clients start work**, off by default,
-and **Starts a day** (1, 3, 5, 10, 20 or 50; 5 unless changed). While the switch
-is on, its row says how many of the day's starts are used, counted from local
-midnight; a start that fails is not counted. Both are host state
-(`app/mcpStarts/get` and `app/mcpStarts/set`, saved against a revision), so a
-second window or a client already connected sees the change on its next call.
-`HARNESSDESK_MCP_MAY_START=1` grants starts for a scripted desk and locks the
-switch, whose hover title names it. A run started this way carries an **MCP**
-chip before its title in a Team's Runs, whose hover title names the client.
 
 **Runtimes** lists every registered runtime with its accounts beneath it.
 Its Process cost section lists runtimes holding processes, with process count and
@@ -3756,7 +3874,7 @@ Lead is one ongoing conversation. Questions, explanations and clarifications rec
 
 While an ordinary reply is in flight the composer offers Stop reply. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
 
-After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, a setting was applied, or money was spent; when nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead.
+After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, or a setting was applied. When nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead. A scheduled morning brief also needs activity to report. A recap opens whenever the person asks for one.
 
 If a chat start or send loses its response after the effect may have begun, Lead waits with `lead-chat-effect-uncertain`. The notice says to inspect that chat on the desk and offers **Start new request**, using the existing person Stop action. Resume is unavailable. Sending before that acknowledgement returns specific feedback and leaves the draft intact. After successful Stop, the next separately typed person message starts a fresh logical goal; the original operation remains uncertain in the journal and is never replayed. Flow recovery, cleanup and allowance fences still apply.
 
@@ -3793,11 +3911,7 @@ the plan or a question waits on the person), **Workers** (the roles the running
 step seats, in the plan card's words — Write, Review — never a runtime; before
 the run starts, every role the plan seats; while the goal waits or after it
 stops, no card, since the projection does not say which step it is on) and
-**Spend**. **Work** brings items that need attention forward. Before a goal, one Goal line says what the rail will hold and what
-comes first: "Send a goal." or, with no folder open, "Open a folder, then send a
-goal." Spend says Up to the dollar cap before a
-goal, then the known total against it with Lead, Workers and Rounds facts;
-unconfirmed worker spend reads Not confirmed and draws no meter. Its pencil opens
+**Limits**. **Work** brings items that need attention forward. Before a goal, the Goal line says "Send a goal." or, with no folder open, "Open a folder, then send a goal." Limits shows the round allowance and the spending limit when one is set. Its pencil opens
 the limits popover: tightening applies at once, raising asks on a card in the
 conversation. The plan's decision stays in the conversation; the rail only reads
 it back, and before approval it reads the latest plan card, the one the
@@ -3814,10 +3928,10 @@ kept or applied.
 
 Decision details are assistant Markdown in journal order, without card borders,
 inset rows, revision labels or internal identifiers. Plans show LeadPlanFlow, an ordered flow diagram of steps and responsible roles
-ending in Approve to start, acceptance checks, the allowance and folder,
-and the separate-approval boundary for publishing, merging and deleting. Results
-show qualified check, review, findings and changes status, reasons and separately
-attributed Lead and reported worker spend. Unknown values remain unknown.
+ending in Approve to start, acceptance checks, the round allowance, any spending
+limit, the folder, and the separate-approval boundary for publishing, merging and
+deleting. Results show the checks, review, findings, and changes. Dashboard and
+Usage show the spending figures.
 
 A Lead reply links the Teams and chats it acted on, from the references the host
 attached to it. A reply that carries none links, at most three, the Teams and
@@ -3833,11 +3947,11 @@ that wakes nothing leave no row. The thread follows its
 end while the reader is there, including when the browser moves the content down
 itself; only scrolling up stops it.
 
-A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs, state, reason and known spend and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead, including any recorded desk call that is still finishing after a reply. Settings tasks without an approved contract still ask for a plan approval each time.
+A plan for recurring work carries a Repeats chip and a How it repeats block: its local timetable, that a slot is skipped while the previous run waits, and that an asleep desk makes one run when it wakes. The allowance is per run. Approve covers the stored contract for future runs; publishing, merging and deleting still ask on each run. A changed project, policy, seat, review independence or Flow source returns a plan card with the reason. Each run has its own result and acceptance. Plan and result Runs links open Settings › Lead, where each task's Runs view shows its next slot and last 12 runs with their times, states, reasons and rounds. Pause silently skips slots until Resume. Stop retains the history. Run once now requires an idle Lead, including any recorded desk call that is still finishing after a reply. Settings tasks without an approved contract still ask for a plan approval each time.
 
 A host intervention on a worker stop shows one Second look entry with Said, Found and Did facts. A proven cleared issue or pull request can resume the existing run within its allowance; missing fresh check evidence can produce one steer asking the worker to show output. Such output remains advisory: required checks still need the person's own Run check action. Unchanged or unprovable claims reach the person as before.
 
-Known attributed spend at 80% shows one At 80% entry, its dollar total and cap in warning ink, and the unchanged stop threshold. Raise limit… opens the shared Dialog with dollar and round fields and applies the person's increase directly. A raised dollar cap can produce a new warning on reaching its own 80%; uncertain spend never produces a figure. Increasing a stopped goal's limits leaves it stopped. The Lead receives a desk message to finish only what the approved plan needs and list extra review asks in the result.
+With a spending limit set, known attributed spend at 80% shows one At 80% of the spending limit entry and the stop threshold. Raise limit… opens the shared Dialog with dollar and round fields and applies the person's increase directly. A raised dollar cap can produce a new warning on reaching its own 80%. Increasing a stopped goal's limits leaves it stopped. The Lead receives a desk message to finish only what the approved plan needs and list extra review asks in the result.
 
 Second look and At 80% entries stay in the bounded read-only thread history when the next goal begins. Raise limit… is available only for the current goal before acceptance or decline, including while stopped. Scheduled origins show a short local run time rather than internal identifiers.
 
@@ -3909,16 +4023,12 @@ this computer can't read, a keychain that did not release the key (unlock the
 computer and try again; Resume stays), a key the model service refused, a request it refused,
 a conversation too long, a model service error, a rate limit the Lead gave up on
 (with the wait the service asked for, when it named one), no connection, or no
-answer in time. Each sentence says what the try cost: nothing was sent or spent,
-or, for a model service error, a timeout or an interrupted request, the cost is
-unknown and its full estimate counts toward the spending limit. The
+answer in time. If a model service error, timeout or interruption leaves a request's cost unknown, the desk records its full estimate. The
 three key causes offer **Open Lead settings** and no Resume, because Resume would
 fail the same way; a message or a Resume sent while the desk has no key it can
 read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
 request waits to be sent again, the live line reads **Waiting 20 seconds for the
-model service, then trying again**. The wake ledger shows Cost unknown only for a
-request whose cost is unknown; one that was never sent, or that the model service
-refused before running it, had no model turn and shows no cost. Nothing retries a
+model service, then trying again**. The wake ledger shows what woke the Lead and how it responded. Nothing retries a
 failed request on its own: each further try is the person's Resume or message.
 
 The plan notice for a reviewer the desk can't confirm as independent says so in

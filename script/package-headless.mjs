@@ -34,7 +34,8 @@ const runtimeFiles = (root, source) => {
   return true
 }
 
-const launcher = `#!/bin/sh
+/** One launcher per program in the archive: `program` is its entry, `setup` what it needs first. */
+const launcher = (program, setup = '') => `#!/bin/sh
 set -eu
 entry=$0
 while [ -L "$entry" ]; do
@@ -53,32 +54,116 @@ if [ "$platform" != "$(cat "$archive/target")" ]; then
   exit 69
 fi
 # An SSH command often misses the PATH a version manager sets in an interactive
-# shell, so the installer records the Node it ran with.
-node=
-if [ -f "$archive/node-path" ]; then node=$(cat "$archive/node-path"); fi
+# shell, so the installer records the Node it ran with. While it installs it names the one it is trying.
+node=\${HARNESSDESK_INSTALL_NODE:-}
+if [ -z "$node" ] && [ -f "$archive/node-path" ]; then node=$(cat "$archive/node-path"); fi
 if [ ! -x "$node" ]; then node=$(command -v node || true); fi
 if [ -z "$node" ]; then
   echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2
   exit 69
 fi
-exec "$node" "$archive/packages/server/dist/src/bin.js" "$@"
+${setup}exec "$node" "$archive/${program}" "$@"
 `
 
+const hostLauncher = launcher('packages/server/dist/src/bin.js')
+// The background host keeps a home of its own, and the command alone would look for the desktop app's.
+const commandLauncher = launcher('packages/cli/dist/src/bin.js', 'export HARNESSDESK_HOME="${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}"\n')
+
+/**
+ * Puts the archive's two programs on the person's own PATH. Another archive's place is taken only with --replace and
+ * only while its host is stopped: stopping ends the work it runs, so that stays the person's own step. The archive that
+ * was replaced is left where it is. It may not open data the newer one has since changed, so the way back is a copy of
+ * the data directory from before the newer one first ran, and the person is told while that is still possible.
+ */
 const install = `#!/bin/sh
 set -eu
+replace=
+case "$#:\${1:-}" in
+  0:) ;;
+  1:--replace) replace=yes ;;
+  *) echo "Usage: install.sh [--replace]" >&2; exit 2 ;;
+esac
 archive=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 launcher=$archive/bin/harnessdesk-host
-rm -f "$archive/node-path"
+# The Node recorded before stays recorded until this shell's has run both programs: this archive may be the one in use,
+# and it starts with that Node after a restart too. A shell with no Node installs with the recorded one.
+HARNESSDESK_INSTALL_NODE=$(node -p process.execPath 2>/dev/null || true)
+export HARNESSDESK_INSTALL_NODE
 "$launcher" --help >/dev/null
-node -p process.execPath > "$archive/node-path"
-mkdir -p "$HOME/.local/bin"
-link=$HOME/.local/bin/harnessdesk-host
-if [ -L "$link" ] && [ "$(readlink "$link")" = "$launcher" ]; then
-  echo "Host launcher is already installed."
-  exit 0
+for part in bin/harnessdesk packages/cli/dist/src/bin.js packages/server/host-version packages/ui/dist/index.html; do
+  if [ ! -f "$archive/$part" ]; then echo "This archive is not complete: $part is missing. Unpack it again." >&2; exit 1; fi
+done
+"$archive/bin/harnessdesk" --help >/dev/null
+if [ -n "$HARNESSDESK_INSTALL_NODE" ]; then
+  echo "$HARNESSDESK_INSTALL_NODE" > "$archive/node-path.$$"
+  mv -f "$archive/node-path.$$" "$archive/node-path"
 fi
-ln -s "$launcher" "$link"
-echo "Host launcher installed. Run $link start."
+unset HARNESSDESK_INSTALL_NODE
+link=$HOME/.local/bin/harnessdesk-host
+command=$HOME/.local/bin/harnessdesk
+data=\${HARNESSDESK_HOME:-$HOME/.harnessdesk-host}
+data=$(CDPATH='' cd -- "$data" 2>/dev/null && pwd || echo "$data")
+version_of() { cat "$1/packages/server/host-version" 2>/dev/null || echo "(archive removed)"; }
+
+current=
+if [ -L "$link" ]; then current=$(readlink "$link"); fi
+other=
+if [ "$current" != "$launcher" ] && { [ -e "$link" ] || [ -L "$link" ]; }; then
+  case "$current" in /*/bin/harnessdesk-host) other=\${current%/bin/harnessdesk-host} ;; esac
+  if [ -z "$other" ] || { [ -e "$current" ] && [ ! -f "$other/packages/server/host-version" ]; }; then
+    echo "$link is not a HarnessDesk host launcher, so nothing was changed." >&2
+    exit 1
+  fi
+  if [ -z "$replace" ]; then
+    echo "Host $(version_of "$other") is installed from $other. Nothing was changed." >&2
+    echo "To use $(version_of "$archive") instead, stop that host, then run: sh \\"$archive/install.sh\\" --replace" >&2
+    exit 1
+  fi
+  # The unit names its own data directory, and this shell may not.
+  unit=\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/harnessdesk-host.service
+  own=
+  if [ -f "$unit" ]; then own=$(sed -n 's/^Environment="HARNESSDESK_HOME=\\(.*\\)"$/\\1/p' "$unit"); fi
+  if [ -n "$own" ] && [ "$own" != "$data" ]; then
+    echo "The host that starts by itself keeps its data in $own, not in $data. Nothing was changed." >&2
+    echo "Run: HARNESSDESK_HOME=\\"$own\\" sh \\"$archive/install.sh\\" --replace" >&2
+    exit 1
+  fi
+  if ! HARNESSDESK_HOME=$data "$launcher" __can-start; then
+    echo "Nothing was changed. If a host is running, wait until its work is done, run \\"$link stop\\", then this again." >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "$HOME/.local/bin"
+if [ -n "$other" ]; then
+  # Both new links are made before either is renamed into place, so what stops one leaves the old pair whole.
+  ln -s "$launcher" "$link.$$"
+  if [ -L "$command" ] && [ "$(readlink "$command")" = "$other/bin/harnessdesk" ]; then
+    ln -s "$archive/bin/harnessdesk" "$command.$$" || { rm -f "$link.$$"; exit 1; }
+    mv -f "$command.$$" "$command"
+  fi
+  mv -f "$link.$$" "$link"
+fi
+if [ -L "$command" ] && [ "$(readlink "$command")" = "$archive/bin/harnessdesk" ]; then :
+elif [ -e "$command" ] || [ -L "$command" ]; then
+  echo "$command is already there and was left alone. This host's own is $archive/bin/harnessdesk."
+else ln -s "$archive/bin/harnessdesk" "$command"
+fi
+if [ "$current" = "$launcher" ]; then
+  echo "Host launcher is already installed."
+elif [ -n "$other" ]; then
+  echo "Host $(version_of "$other") was replaced with $(version_of "$archive"). Start it the way you started the old one."
+  echo "Only $data was checked for a running host. If yours keeps its data elsewhere, stop it with HARNESSDESK_HOME set to that directory, and start this one the same way."
+  if [ -d "$other" ]; then echo "The old one is still in $other, but it may not open your data once the new one has started."; fi
+  if [ -d "$data" ]; then
+    copy="$data.before-$(version_of "$archive")-$(date +%Y%m%d-%H%M%S)"
+    echo "To be able to go back, copy the data directory before you start:"
+    echo "  mkdir -m 700 \\"$copy\\" && cp -Rp \\"$data/.\\" \\"$copy\\""
+  fi
+else
+  ln -s "$launcher" "$link"
+  echo "Host launcher installed. Run $link start."
+fi
 `
 
 /** Assemble the installed production graph without fetching or running dependency scripts. */
@@ -119,6 +204,8 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   }
 
   await stage(server)
+  // The harnessdesk command: how a person on the machine, or an assistant there, asks this host.
+  await stage(await realpath(join(root, 'packages/cli')))
   // The agent bridges are not host dependencies; the host runs them by path.
   for (const bridge of bridges) {
     const source = join(root, 'packages', bridge)
@@ -128,7 +215,8 @@ export const stageHeadless = async ({ root, destination, version, target }) => {
   if (!(await stat(join(ui, 'index.html')).then(file => file.isFile(), () => false))) throw new Error('Build the host interface first.')
   await cp(ui, join(destination, 'packages/ui/dist'), { recursive: true })
   await mkdir(join(destination, 'bin'))
-  await writeFile(join(destination, 'bin/harnessdesk-host'), launcher, { mode: 0o755 })
+  await writeFile(join(destination, 'bin/harnessdesk-host'), hostLauncher, { mode: 0o755 })
+  await writeFile(join(destination, 'bin/harnessdesk'), commandLauncher, { mode: 0o755 })
   await writeFile(join(destination, 'install.sh'), install, { mode: 0o755 })
   await writeFile(join(destination, 'packages/server/host-version'), version + '\n')
   await writeFile(join(destination, 'target'), target + '\n')

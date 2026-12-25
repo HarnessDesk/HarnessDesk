@@ -130,7 +130,7 @@ const TEMPLATES: readonly AgentTemplate[] = [
     bridge: 'cursor-acp',
     account: {
       status: { command: 'cursor-agent', args: ['status'] },
-      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' } },
+      login: { command: 'cursor-agent', args: ['login'], env: { NO_OPEN_BROWSER: '1' }, anyDevice: true },
       logout: { command: 'cursor-agent', args: ['logout'] },
     },
     executable: { command: 'cursor-agent', env: 'CURSOR_ACP_COMMAND' },
@@ -700,6 +700,7 @@ export class AgentDirectory {
         const registered = live.has(template.key) || this.options.store.has(template.key)
         const bridgeMissing = !unified && template.bridge !== undefined && bundledBridgePath(template.bridge) === null
         const cliPath = copy?.path ?? (template.requires ? await which(template.requires.command) : null)
+        const known = knownAgent(template.key)
         const cliMissing =
           template.requires !== undefined && template.requires.cliRequired && cliPath === null
         const reason = bridgeMissing
@@ -722,6 +723,7 @@ export class AgentDirectory {
                 requires: {
                   command: template.requires.command,
                   found: cliPath !== null,
+                  carried: known !== undefined && this.options.installs?.carriesCopyOf(known) === true,
                   ...(template.requires.installCommand
                     ? { installCommand: template.requires.installCommand }
                     : {}),

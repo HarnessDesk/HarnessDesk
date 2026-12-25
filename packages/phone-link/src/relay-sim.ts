@@ -19,6 +19,8 @@ export class RelaySim {
   /** What the desk told the room to do with a phone. */
   readonly closes: { conn: number; code: number }[] = []
   answerPings = true
+  /** Whether the desk is told when a phone's socket has ended; off for a relay that leaves a desk waiting for the word. */
+  saysGone = true
   maxPhones = 8
   maxFrame = 1_048_576
   /** Ends each desk socket right after `ready`, as a relay that keeps failing just past admission would. */
@@ -26,6 +28,12 @@ export class RelaySim {
   /** Admits each desk socket and answers its pings but never says `ready`, as a room stuck half way would. */
   withholdReady = false
   down = false
+  /** Answers the challenge and the desk's upgrade with this status while set: a relay that hears the desk and says no. */
+  answers: number | null = null
+  /** Lets each desk socket go right after `ready` with this close code. */
+  closeAfterReady: number | null = null
+  /** Sent as `Retry-After` with every refusal over HTTP while set, as the network in front of a relay may. */
+  retryAfter: string | null = null
   #desk: WebSocket | null = null
   #phones = new Map<number, WebSocket>()
   /** The device each phone connection signed in as. */
@@ -43,13 +51,16 @@ export class RelaySim {
     if (typeof address !== 'object' || address === null) throw new Error('no port')
     const relay = new RelaySim(server, `ws://127.0.0.1:${address.port}`, deskId)
     server.on('request', (request, response) => {
-      if (relay.down) return void response.writeHead(503).end()
+      const asked = relay.retryAfter === null ? {} : { 'retry-after': relay.retryAfter }
+      if (relay.down) return void response.writeHead(503, asked).end()
+      if (relay.answers !== null) return void response.writeHead(relay.answers, asked).end()
       if (request.url === '/v1/challenge') return void response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ challenge: CHALLENGE, expiresAt: 0 }))
       response.writeHead(404).end()
     })
     server.on('upgrade', (request, socket, head) => {
-      const refuse = (status: number) => { socket.end(`HTTP/1.1 ${status} No\r\nconnection: close\r\n\r\n`) }
+      const refuse = (status: number) => { socket.end(`HTTP/1.1 ${status} No\r\n${relay.retryAfter === null ? '' : `retry-after: ${relay.retryAfter}\r\n`}connection: close\r\n\r\n`) }
       if (relay.down) return refuse(503)
+      if (relay.answers !== null) return refuse(relay.answers)
       const bearer = (request.headers.authorization ?? '').replace(/^Bearer /, '')
       if (request.url === `/v1/desk/${relay.deskId}`) {
         if (!relay.tokens.has(bearer) || request.headers[RelayHeaders.challenge] !== CHALLENGE) return refuse(401)
@@ -81,6 +92,7 @@ export class RelaySim {
     }
     if (!this.withholdReady) ws.send(JSON.stringify({ t: 'ready', maxPhones: this.maxPhones, maxFrame: this.maxFrame }))
     if (this.dropAfterReady) setTimeout(() => ws.close(CloseCode.UNAVAILABLE, 'unavailable'), 5)
+    if (this.closeAfterReady !== null) { const code = this.closeAfterReady; setTimeout(() => ws.close(code, 'let go'), 5) }
     ws.on('message', (data, isBinary) => {
       const bytes = data as Buffer
       if (!isBinary) {
@@ -119,7 +131,7 @@ export class RelaySim {
       this.#devices.delete(conn)
       if (this.#phones.get(conn) !== ws) return
       this.#phones.delete(conn)
-      if (desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code }))
+      if (this.saysGone && desk.readyState === desk.OPEN) desk.send(JSON.stringify({ t: 'gone', conn, code }))
     })
   }
 

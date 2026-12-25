@@ -59,6 +59,7 @@ import { CeilingsSection } from './SettingsCeilings'
 import { QuestionWaitSection } from './SettingsQuestionWait'
 import { CarryOnSection } from './SettingsCarryOn'
 import { JobWakeSection } from './SettingsJobWake'
+import { AssistantsSection } from './Assistants'
 import { ClientAnswersSection } from './SettingsClientAnswers'
 import { SavedSignIns } from './SettingsSignIns'
 import { BrowserSitesSection } from './SettingsBrowserSites'
@@ -619,6 +620,7 @@ const PermissionsSection = ({ focus = null }: { readonly focus?: string | null }
       <JobWakeSection />
       <GitWriteSettings />
 
+      <AssistantsSection />
       <ClientAnswersSection />
 
       {groups.length > 0 && (
@@ -1351,11 +1353,12 @@ export const PrivacyRows = () => {
 }
 
 /**
- * Export and restore, side by side, with the two promises that make them
- * safe to press. Export never includes credentials — they live in the OS
- * keystore and would not decrypt elsewhere. Restore only adds: agents
- * already registered and conversations with a newer local copy are left
- * alone, and the sentence under the row afterwards counts what happened.
+ * Export and restore, side by side, with what a person needs to know before
+ * pressing either. Export never includes credentials — they live in the OS
+ * keystore and would not decrypt elsewhere. Restore adds what is missing:
+ * agents already registered and conversations with a newer local copy are
+ * left alone. Preferences are the exception, they take the file's values, so
+ * the row says so first and counts what happened afterwards.
  */
 export const BackupRows = () => {
   const store = useStore()
@@ -1411,7 +1414,7 @@ export const BackupRows = () => {
       />
       <Row
         title="Restore from a backup"
-        desc={outcome ?? 'Adds what the file holds. Nothing here is replaced or deleted.'}
+        desc={outcome ?? 'Adds the runtimes, Agents and conversations that are not here yet. Your preferences on this Mac are replaced by the ones in the file.'}
         control={
           <FileButton
             label={busy === 'restore' ? 'Restoring…' : 'Restore…'}
@@ -1593,7 +1596,7 @@ export const Settings = ({ route, onRoute, onSignIn }: {
     {section === 'computer' && <ComputerSettingsSection />}
     {section === 'simulator' && <SimulatorSettingsSection />}
     {section === 'lead' && <LeadSettingsSection focus={focus} nonce={nonce} />}
-    {section === 'phone' && <><PageExplanation>Pair a phone with this desk. The phone app is still in testing and is not in the App Store yet.</PageExplanation><PhoneSettingsSection /></>}
+    {section === 'phone' && <><PageExplanation>Pair a phone with this desk, and work from it.</PageExplanation><PhoneSettingsSection /></>}
     {section === 'machines' && <MachinesSettings />}
   </Page>
 }

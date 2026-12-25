@@ -43,6 +43,23 @@ it('E7 install and confirm use shared Dialog slots with no title icon and footer
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 
+it('a source somebody else filled in is read only when the person goes on', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const request = vi.fn(async () => ({ id: 'sample', name: 'Sample plugin', permissions: ['Read workspace files'], alreadyInstalled: false, manifestDigest: 'a'.repeat(64) }))
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn() } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin suggested="@acme/word-count" reason="An assistant asked." onClose={vi.fn()} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[data-slot="dialog-head"]')!.textContent).toContain('Install a plugin')
+    expect(dialog.textContent).toContain('An assistant asked.')
+    expect(dialog.querySelector('input')!.value).toBe('@acme/word-count')
+    expect(request).not.toHaveBeenCalled()
+    await act(async () => [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Continue')!.click())
+    expect(request).toHaveBeenCalledWith('plugin/inspect', { specifier: '@acme/word-count' })
+  } finally { await act(async () => root.unmount()); box.remove() }
+})
+
 it('updating from source reads the new manifest first and installs only what was shown', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box), close = vi.fn(), notice = vi.fn()

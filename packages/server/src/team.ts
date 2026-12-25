@@ -1640,6 +1640,10 @@ export class Team {
       (!context?.trim() || context.trim() === intent.handoff)
     ) return
     const person = this.#flows?.personCard?.(board.id, intent) ?? null
+    // Setting a question aside answers it, and an assistant never answers for the person.
+    if (clientSurface === 'mcp' && person !== null) {
+      throw Object.assign(new Error('This card is the person’s to answer. Ask them to answer it in HarnessDesk.'), { wireCode: 'refused' })
+    }
     // Decide and mutate before the first await: every window and socket shares
     // this referee. A loser cannot replace the winner's context or signal.
     if ((action === 'done' || action === 'abandon') && (client !== undefined || person !== null) &&

@@ -5,11 +5,11 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { deskPlatform, PhoneEndpoint, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { deskPlatform, PhoneEndpoint, type DeviceSurface, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
-import { DeviceRegistry, PHONE_TIERS, type Device, type PhoneTier } from './registry.js'
+import { DeviceRegistry, kindOf, tiersOnAllow, type Device, type DeviceKind, type PhoneTier } from './registry.js'
 import type { RelayAttachment } from './relay.js'
 import { EventRing } from './ring.js'
 
@@ -18,6 +18,8 @@ export interface PhoneLinkOptions {
   readonly dir: string
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
+  /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
+  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
   readonly host?: string
   /** 0 picks a free port. */
@@ -30,6 +32,8 @@ export interface PhoneLinkOptions {
   /** How long "Allow this phone?" waits for a person before it counts as no. */
   readonly confirmTimeoutMs?: number
   readonly maxSockets?: number
+  /** How long removing a phone waits for its words to go out and for its socket to end; the endpoint's own by default. */
+  readonly removedMs?: { readonly say?: number; readonly gone?: number }
   readonly log?: (message: string, fields?: Record<string, unknown>) => void
   /** Node's name for the platform this desk runs on, told to phones as a word they have; `process.platform` by default. */
   readonly platform?: string
@@ -109,7 +113,7 @@ export class PhoneLinkService {
   /** When each endpoint signed in, in order, so the latest connection of a phone is the one it is reached on. */
   readonly #signedIn = new Map<PhoneEndpoint, number>()
   #signIns = 0
-  readonly #pending = new Map<string, PendingEnrollment & { settle(tiers: readonly PhoneTier[] | null): void }>()
+  readonly #pending = new Map<string, PendingEnrollment & { readonly endpoint: PhoneEndpoint; settle(tiers: readonly PhoneTier[] | null): void }>()
   readonly #listeners = new Set<(change: PhoneLinkChange) => void>()
   readonly #failures = new Map<string, { count: number; resetAt: number }>()
   #refusals: PhoneRefusal[] = []
@@ -145,7 +149,8 @@ export class PhoneLinkService {
       ? await listen(last).catch(() => listen(0)) : await listen(options.port ?? 0)
     const address = wss.address()
     if (typeof address !== 'object' || address === null) throw new Error('The phone link did not bind to a port.')
-    if (!options.port && address.port !== last) {
+    // A chosen port is kept as well: a desk opened next without one stays where its phones look for it.
+    if (address.port !== last) {
       try {
         const temporary = `${saved}.${process.pid}.${randomUUID()}.tmp`
         await writeFile(temporary, JSON.stringify({ port: address.port }), { mode: 0o600 })
@@ -172,7 +177,7 @@ export class PhoneLinkService {
   }
 
   devices(): readonly Device[] { return this.registry.list() }
-  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, ...request }) => request) }
+  pending(): readonly PendingEnrollment[] { return [...this.#pending.values()].map(({ settle: _settle, endpoint: _endpoint, ...request }) => request) }
   /** Connections the desk turned away in the last ten minutes, newest first (at most five). Gone once a phone pairs. */
   refusals(): readonly PhoneRefusal[] {
     const now = this.#now()
@@ -232,19 +237,28 @@ export class PhoneLinkService {
    * offer it also carries a one-time invite, so a phone away from this network can pair through the relay; the phone
    * still has to show the code's secret, and the person still answers "Allow this phone?".
    */
-  createPairingCode(ttlSeconds = 600, account?: AccountOffer): PairingCode {
+  createPairingCode(ttlSeconds = 600, account?: AccountOffer, kind: DeviceKind = 'phone'): PairingCode {
+    // Only a phone has a way in but the relay: any other kind's code is made only with the account's invite, and names no address here.
+    if (kind !== 'phone' && !account) throw new Error('A code for a device that is not a phone needs the account’s invite.')
     // The desk holds the secret no longer than the code says, so a code past the invite's end is refused here too.
     const now = this.#now()
     const deadline = account ? Math.min(now + ttlSeconds * 1000, account.expiresAt) : now + ttlSeconds * 1000
-    const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now)
+    const issued = this.registry.issueOffer(Math.max(0, Math.floor(deadline / 1000) * 1000 - now), now, kind)
     const expiresAt = issued.expiresAt
     if (issued.replaced > 0) this.#changed('codes')
+    // The kind is written on every code, a phone's included: a code with none comes from a desk older than kinds.
+    // An assistant's code is read by the service that holds its key, which is told no computer's name.
     const offer: PairingOffer = {
-      v: 1, deskPub: this.identity.pub, name: this.name.slice(0, 80) || 'Desk', enroll: b64u(issued.secret),
+      v: 1, kind, deskPub: this.identity.pub, name: (kind === 'assistant' ? '' : this.name.slice(0, 80)) || 'Desk', enroll: b64u(issued.secret),
       ...(account ? { invite: account.invite, api: account.api, relay: account.relay } : {}),
-      lan: this.lanAddresses(), exp: Math.floor(expiresAt / 1000),
+      ...(kind === 'phone' ? { lan: this.lanAddresses() } : {}), exp: Math.floor(expiresAt / 1000),
     }
     return { id: issued.id, url: encodePairingOffer(offer), offer, expiresAt }
+  }
+
+  /** The way in through the account was closed: a code for a device that has no other pairs nothing from now on. */
+  retireAccountCodes(): void {
+    if (this.registry.retireOffers(kind => kind !== 'phone')) this.#changed('codes')
   }
 
   /**
@@ -314,9 +328,13 @@ export class PhoneLinkService {
     }
   }
 
-  /** Answer "Allow this phone?". An id that is no longer waiting is ignored. */
-  allow(id: string, tiers: readonly PhoneTier[] = this.options.policy.defaultTiers): boolean {
-    return this.#settle(id, PHONE_TIERS.filter(tier => tiers.includes(tier)))
+  /**
+   * Answer "Allow this phone?". An id that is no longer waiting is ignored. The person's defaults are a phone's alone:
+   * a device of another kind is let in to read, with what was ticked beside it as far as its kind goes.
+   */
+  allow(id: string, tiers?: readonly PhoneTier[]): boolean {
+    const kind = this.#pending.get(id)?.kind ?? 'phone'
+    return this.#settle(id, tiersOnAllow(kind, tiers ?? (kind === 'phone' ? this.options.policy.defaultTiers : [])))
   }
   deny(id: string): boolean { return this.#settle(id, null) }
 
@@ -326,12 +344,17 @@ export class PhoneLinkService {
     return device !== null
   }
 
-  /** Forget a phone and end its sessions now. */
+  /**
+   * Forget a phone and end its sessions now. Each is told that it was removed before its socket closes, and this
+   * returns once they were: what the caller does next (the account's own unlink, which ends the phone's way through
+   * the relay) then comes after the desk's words, never before them.
+   */
   async revoke(deviceId: string): Promise<boolean> {
     const device = await this.registry.revoke(deviceId, this.#now())
     if (!device) return false
-    for (const endpoint of this.#endpoints) if (endpoint.device?.id === deviceId) endpoint.kick(CloseCode.REVOKED, 'this phone was removed')
+    const told = Promise.all([...this.#endpoints].filter(endpoint => endpoint.device?.id === deviceId).map(endpoint => endpoint.removed()))
     this.#changed('devices')
+    await told
     return true
   }
 
@@ -346,9 +369,14 @@ export class PhoneLinkService {
    * somebody is there to read it.
    */
   listening(topic: string): boolean {
-    const tier = Object.hasOwn(this.options.policy.topics, topic) ? this.options.policy.topics[topic] : undefined
-    if (tier === undefined) return false
-    return [...this.#endpoints].some(endpoint => endpoint.device !== null && endpoint.open && (this.registry.get(endpoint.device.id)?.tiers.includes(tier) ?? false))
+    return [...this.#endpoints].some(endpoint => {
+      const device = endpoint.device !== null && endpoint.open ? this.registry.get(endpoint.device.id) : null
+      if (!device) return false
+      // Each kind hears its own table's topics.
+      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : this.options.surfaces?.[kindOf(device)]?.topics
+      const tier = topics && Object.hasOwn(topics, topic) ? topics[topic] : undefined
+      return tier !== undefined && device.tiers.includes(tier)
+    })
   }
 
   /**
@@ -390,6 +418,7 @@ export class PhoneLinkService {
       },
       close: (code, reason) => { try { socket.close(code, reason) } catch { socket.terminate() } },
       pressure: () => socket.bufferedAmount,
+      gone: () => new Promise<void>(resolve => { if (socket.readyState === socket.CLOSED) resolve(); else socket.once('close', () => resolve()) }),
     }, 'nearby')
     this.#sockets.set(endpoint, socket)
     socket.on('message', (data, isBinary) => {
@@ -405,11 +434,16 @@ export class PhoneLinkService {
   #endpoint(remote: string, transport: EndpointTransport, route: PhoneRoute, expectDevice?: string): PhoneEndpoint {
     const endpoint: PhoneEndpoint = new PhoneEndpoint({
       identity: this.identity, registry: this.registry, ring: this.ring, policy: this.options.policy,
-      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }),
+      ...(this.options.surfaces ? { surfaces: this.options.surfaces } : {}),
+      call: this.options.call, now: () => this.#now(), ...(expectDevice === undefined ? {} : { expectDevice }), ...(route === 'nearby' ? { nearby: true } : {}),
+      ...(this.options.removedMs ? { removedMs: this.options.removedMs } : {}),
       ...this.#platform(),
-      confirm: enrollment => this.#ask(enrollment),
+      confirm: enrollment => this.#ask(enrollment, endpoint),
       onCodeUsed: () => this.#changed('codes'),
-      onPaired: () => { if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') } },
+      onPaired: () => {
+        if (this.#refusals.length > 0) { this.#refusals = []; this.#dropped = []; this.#armRefusals(); this.#changed('refusals') }
+        this.#changed('devices')
+      },
       onRefused: ({ reason, name }) => this.recordRefusal(reason, name),
       onFailure: reason => { this.#noteFailure(remote); this.options.log?.('phone link refused', { reason, route }) },
       onAuthenticated: device => {
@@ -428,6 +462,8 @@ export class PhoneLinkService {
     if (!this.#endpoints.delete(endpoint)) return
     const signedIn = endpoint.device !== null
     endpoint.dispose()
+    // One that left before it was answered cannot be let in any more: it is not left on the page to be allowed in vain.
+    for (const [id, request] of this.#pending) if (request.endpoint === endpoint) this.#settle(id, null)
     const draining = endpoint.idle()
     this.#draining.add(draining)
     void draining.finally(() => this.#draining.delete(draining)).catch(() => {})
@@ -460,13 +496,13 @@ export class PhoneLinkService {
     } else current.count++
   }
 
-  #ask(enrollment: Enrollment): Promise<readonly PhoneTier[] | null> {
+  #ask(enrollment: Enrollment, endpoint: PhoneEndpoint): Promise<readonly PhoneTier[] | null> {
     const id = randomUUID()
     return new Promise(resolve => {
       const timer = setTimeout(() => this.#settle(id, null), this.options.confirmTimeoutMs ?? 120_000)
       timer.unref()
       this.#pending.set(id, {
-        ...enrollment, id, requestedAt: this.#now(),
+        ...enrollment, id, requestedAt: this.#now(), endpoint,
         settle: tiers => { clearTimeout(timer); resolve(tiers) },
       })
       this.#changed('pending')

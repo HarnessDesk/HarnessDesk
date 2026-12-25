@@ -36,7 +36,7 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   1: 'The desk answered with an error not covered below, or the command failed for another reason.',
   2: 'An ambiguous Team prefix or conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`.',
   3: 'No desk: none is running for this home.',
-  4: 'Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
+  4: 'Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, something the person has not allowed this assistant, or a start with none left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
   5: 'A wait ended on a person card, a question, a tool approval or evidence needing attention.',
   6: 'Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs.',
   7: 'The run stopped, failed or stalled.',
@@ -69,6 +69,14 @@ export const GLOBAL_OPTIONS: readonly OptionDoc[] = [
 export const TEAM_ARGUMENT: ArgumentDoc = {
   name: 'team',
   description: 'A Team id, a short id from `harnessdesk teams`, or an unambiguous prefix of its id or title.',
+}
+export const AGENT_ARGUMENT: ArgumentDoc = {
+  name: 'agent',
+  description: 'The agent’s id, as `harnessdesk agents` lists it.',
+}
+export const PLUGIN_ARGUMENT: ArgumentDoc = {
+  name: 'plugin',
+  description: 'The plugin’s id, as `harnessdesk plugins` lists it.',
 }
 export const RUN_ARGUMENT: ArgumentDoc = {
   name: 'run',

@@ -47,26 +47,26 @@ describe('desk identity', () => {
 describe('device registry', () => {
   test('a pairing secret works once, and only before it expires', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
-    const { secret, expiresAt } = registry.issueOffer(1000, 10)
+    const { id, secret, expiresAt } = registry.issueOffer(1000, 10)
     const text = b64u(secret)
-    assert.equal(registry.takeOffer('x'.repeat(22), 20), false)
-    assert.equal(registry.takeOffer(text, 20), true)
-    assert.equal(registry.takeOffer(text, 21), false)
+    assert.equal(registry.takeOffer('x'.repeat(22), 20), null)
+    assert.equal(registry.takeOffer(text, 20), id)
+    assert.equal(registry.takeOffer(text, 21), null)
     const late = registry.issueOffer(1000, 10)
-    assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), expiresAt + 1), null)
   })
 
   test('a used code is remembered by its id, never its secret, and only the latest few are kept', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
     // A wrong secret and an expired code spend nothing.
     const late = registry.issueOffer(5, 10)
-    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), late.expiresAt + 1), null)
     const first = registry.issueOffer(1000, 10)
     assert.notEqual(first.id, b64u(first.secret))
     assert.deepEqual(registry.usedOffers, [])
     registry.takeOffer('x'.repeat(22), 20)
     assert.deepEqual(registry.usedOffers, [])
-    assert.equal(registry.takeOffer(b64u(first.secret), 20), true)
+    assert.equal(registry.takeOffer(b64u(first.secret), 20), first.id)
     assert.deepEqual(registry.usedOffers, [first.id])
     // A new code retires the live one, so each is used before the next is made.
     const more = Array.from({ length: USED_OFFERS_KEPT }, () => { const offer = registry.issueOffer(1000, 30); registry.takeOffer(b64u(offer.secret), 40); return offer })
@@ -84,7 +84,7 @@ describe('device registry', () => {
     const second = registry.issueOffer(1000, 20)
     assert.equal(second.replaced, 1)
     assert.deepEqual(registry.replacedOffers, [first.id])
-    assert.equal(registry.takeOffer(b64u(first.secret), 30), false)
+    assert.equal(registry.takeOffer(b64u(first.secret), 30), null)
     assert.equal(registry.liveOffers, 1)
     // A code that already ran out is not "replaced": it expired.
     const third = registry.issueOffer(5, 40)
@@ -92,14 +92,14 @@ describe('device registry', () => {
     assert.equal(third.replaced, 1)
     assert.equal(fourth.replaced, 0)
     assert.deepEqual(registry.replacedOffers, [first.id, second.id])
-    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), true)
+    assert.equal(registry.takeOffer(b64u(fourth.secret), 110), fourth.id)
     assert.deepEqual(registry.usedOffers, [fourth.id])
     // Only the latest few are kept.
     const many = Array.from({ length: USED_OFFERS_KEPT + 2 }, () => registry.issueOffer(1000, 200))
     assert.deepEqual(registry.replacedOffers, many.slice(0, -1).slice(-USED_OFFERS_KEPT).map(offer => offer.id))
     const late = registry.issueOffer(5, 300)
     registry.issueOffer(1000, 400)
-    assert.equal(registry.takeOffer(b64u(late.secret), 301), false)
+    assert.equal(registry.takeOffer(b64u(late.secret), 301), null)
   })
 
   test('remembers devices and removals across a restart, and refuses a file it cannot read', async () => {
@@ -120,7 +120,7 @@ describe('device registry', () => {
   test('holds at eight phones', async () => {
     const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
     for (let i = 0; i < 8; i++) await registry.add({ id: String(i).repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null })
-    await assert.rejects(registry.add({ id: 'z'.repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }), /most phones/)
+    await assert.rejects(registry.add({ id: 'z'.repeat(22), pub: 'p', name: 'n', tiers: [], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null }), /most devices/)
   })
 })
 
@@ -704,6 +704,34 @@ describe('the LAN link', () => {
     back.close()
   })
 
+  test('a removed phone is told once, and only the phone that was removed; one still signing in is closed as before', async () => {
+    await start()
+    const first = await pair()
+    await allowNext()
+    await first.next(m => m.t === 'enroll.ok')
+    const other = await pair('Second phone')
+    await allowNext()
+    await other.next(m => m.t === 'enroll.ok')
+    // The same phone on a second connection, and one that has only said hello: neither is forgotten.
+    const second = await PhoneSim.create(first.key)
+    await second.open(service.port, service.deskPub)
+    await second.auth()
+    await second.next(m => m.t === 'auth.ok')
+    assert.ok(await service.revoke(first.id))
+    for (const one of [first, second]) {
+      assert.equal((await one.closedWith()).code, 4423)
+      assert.equal(one.inbox.filter(m => m.t === 'error').length, 1)
+      assert.equal((await one.next(m => m.t === 'error')).reason, 'removed')
+    }
+    // The other phone hears nothing of it and goes on working.
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(other.closed, null)
+    assert.equal(other.inbox.some(m => m.t === 'error'), false)
+    // Removing it again has nobody left to tell.
+    assert.equal(await service.revoke(first.id), false)
+    other.close()
+  })
+
   test('removing a phone ends its live session at once and it is told so when it returns', async () => {
     await start()
     const phone = await pair()
@@ -711,6 +739,9 @@ describe('the LAN link', () => {
     await phone.next(m => m.t === 'enroll.ok')
     assert.ok(await service.revoke(phone.id))
     assert.equal((await phone.closedWith()).code, 4423)
+    // It was told in the desk's own sealed words before the socket closed: a close code alone could be anybody's.
+    assert.deepEqual(await phone.next(m => m.t === 'error'), { t: 'error', code: 4423, message: 'this phone was removed', reason: 'removed' })
+    assert.deepEqual(service.refusals(), [], 'the desk removing a phone is not a sign-in it refused')
     const back = await PhoneSim.create(phone.key)
     await back.open(service.port, service.deskPub)
     await back.auth()

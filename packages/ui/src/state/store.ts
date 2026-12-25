@@ -19,6 +19,7 @@ import { canIsolateDraft, keepsWorkspacePlace } from '../lib/draft-isolation'
 import { automaticWorktreeName, messageText } from '../lib/worktree-branch'
 import { browserProfileSession, namingOpeningOf, isBrowserProfile, sessionBrowserProfile, recommendedOptionValues, refuseOptionValue, sessionModel, supersededUsageNotices, USAGE_CROSSING_KIND } from '@harnessdesk/protocol'
 import { createLeadState } from './lead'
+import { createAssistantsState } from './assistants'
 import { createPhoneState } from './phone'
 import { createSeatCarryOnState } from './seat-carry-on'
 import { readDiffPrefs } from '../editor'
@@ -1012,7 +1013,7 @@ export class AppStore {
     return this.#writePreference({ clientsMayAnswer: value }, 'Letting local clients answer for you')
   }
 
-  /** Whether MCP clients may start work on this desk, and how many starts today has left. `null` when the desk cannot say. */
+  /** How many starts assistants may make a day, and how many today has left. `null` when the desk cannot say. */
   async loadMcpStarts(): Promise<McpStartsView | null> {
     try {
       return await this.transport.request('app/mcpStarts/get', {})
@@ -1021,12 +1022,12 @@ export class AppStore {
     }
   }
 
-  /** Changes the MCP start switch or the daily number, from the revision last read. `null` when it was not saved, with a notice saying why. */
-  async setMcpStarts(revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number }): Promise<McpStartsView | null> {
+  /** Changes the daily number, from the revision last read. `null` when it was not saved, with a notice saying why. */
+  async setMcpStarts(revision: number, dailyStarts: number): Promise<McpStartsView | null> {
     try {
-      return await this.transport.request('app/mcpStarts/set', { revision, ...patch })
+      return await this.transport.request('app/mcpStarts/set', { revision, dailyStarts })
     } catch (error) {
-      this.resultNotice('error', `Letting MCP clients start work could not be saved. ${describe(error)}`)
+      this.resultNotice('error', `Starts a day could not be saved. ${describe(error)}`)
       return null
     }
   }
@@ -1149,6 +1150,8 @@ export class AppStore {
   hostTime(): HostTimeInterval | null { return this.#hostClock.read() }
   readonly lead: ReturnType<typeof createLeadState>
   readonly phone: ReturnType<typeof createPhoneState>
+  /** The assistants the person lets use this desk, and any asking now. */
+  readonly assistants: ReturnType<typeof createAssistantsState>
   /** Carry-on questions of Team and Flow seats, answered from the Team's `limit` notice. */
   readonly seatCarryOn: ReturnType<typeof createSeatCarryOnState>
   #featureRevision = 0
@@ -2058,6 +2061,17 @@ export class AppStore {
         if (notification.method === 'app/features/changed') { ++this.#featureRevision; this.#applyFeatures(notification.params) }
         if (this.#snapshot.leadAvailable) this.lead.changed(notification)
         if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
+        this.assistants.changed(notification)
+        if (notification.method === 'runtime/defaultsChanged') {
+          const { runtime, values } = notification.params
+          // A read already on its way was asked about the values these replace.
+          this.#nextDraftRevision(runtime)
+          this.#draftsByRuntime = { ...this.#draftsByRuntime, [runtime]: values }
+          if (this.#snapshot.activeRuntime === runtime) {
+            this.#patch({ draftValues: values })
+            void this.loadDraftOptions()
+          } else void this.newSessionDefaultsFor(runtime).catch(() => {})
+        }
         this.seatCarryOn.changed(notification)
         if (notification.method === 'provenance/changed') {
           const { project, revision, health } = notification.params
@@ -2529,6 +2543,7 @@ export class AppStore {
           this.#patch({ status, features: null, leadAvailable: false, captureHealth: new Map(), provenanceRevision: new Map() })
           this.lead.reset()
           this.phone.reset()
+          this.assistants.reset()
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
@@ -2547,6 +2562,8 @@ export class AppStore {
             }).catch(() => {})
           }
           if (previous !== 'open') void this.loadCaptureHealth().catch(() => {})
+          // An assistant that opened HarnessDesk may already be asking when the window first connects.
+          if (previous !== 'open') void this.assistants.refresh().catch(() => {})
           // Chat and seat questions alike: a seat already waiting on a person, or one a dropped link took away, comes back.
           if (previous !== 'open') void this.loadCarryOn()
           // A Flow's approval answered or withdrawn while the link was down.
@@ -2561,6 +2578,7 @@ export class AppStore {
     this.#hostClock = new HostClockController(() => this.transport.request('host/clock', {}), () => this.#patch({}))
     this.lead = createLeadState(this.transport, () => this.#snapshot.leadAvailable)
     this.phone = createPhoneState(this.transport)
+    this.assistants = createAssistantsState(this.transport)
     this.phone.subscribe(() => { const phoneLink = this.#snapshot.features?.mobile === true && !this.#snapshot.features.problem; if (phoneLink !== this.#snapshot.phoneLink) this.#patch({ phoneLink }) })
     this.seatCarryOn = createSeatCarryOnState(this.transport)
     this.seatCarryOn.subscribe(() => this.#patch({ seatCarryOn: this.seatCarryOn.state, seatMoves: this.seatCarryOn.moves }))
@@ -11829,14 +11847,15 @@ export class AppStore {
   /**
    * Opens a project on the host again without changing the page, as a terminal's explicit choice does: a form open
    * over another destination (a Flow's start in Flows) keeps what the person typed. The host's own scope goes back to
-   * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it.
+   * the page's workspace afterwards. The page's own project is opened as `openWorkspace` opens it. With
+   * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
-  async reopenWorkspaceInPlace(path: string): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return this.openWorkspace(path)
+  async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, expectedFolder) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
-      await this.transport.request('workspace/open', { path })
+      await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
       return true
     } catch (error) {
       this.resultNotice('error', describe(error))

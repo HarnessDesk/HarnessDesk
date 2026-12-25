@@ -506,7 +506,7 @@ const StateBoard = () => (
       </Case>
     </div>
     <p className={styles.rule}>
-      Readiness keeps its seven states and dot. A toned chip judges any other compact fact; a tinted
+      Readiness keeps its eight states and dot. A toned chip judges any other compact fact; a tinted
       chip identifies one. The emphatic brand form marks the current item. Stale crosses out what is
       no longer current, while unknown says the fact cannot be determined. Pull requests and checks
       take their label and tone from one <code>stateTone</code> map.
@@ -700,6 +700,13 @@ const RowBoard = () => {
           checked={picked}
           onCheckedChange={(next) => setPicked(next === true)}
           label={<Text role="navigation">Install for Codex</Text>}
+        />
+        <Checkbox
+          data-catalog-case="checkbox-hint"
+          checked={picked}
+          onCheckedChange={(next) => setPicked(next === true)}
+          label="Start work"
+          hint="Tasks and saved Flows. This can use your agents’ plans."
         />
 
         <SectionHead level="label"

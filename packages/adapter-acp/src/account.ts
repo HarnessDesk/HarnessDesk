@@ -57,6 +57,13 @@ export interface AcpLoginSpec extends AcpCommandSpec {
    * and asks again (`account/loginAwaitsCode` with `refused`).
    */
   readonly pasteCodeRejected?: string
+  /**
+   * The printed page can be opened on another device and the command still
+   * finishes, because it waits on its vendor rather than on a callback to its
+   * own machine. Said by whoever declares the command, from the vendor's own
+   * documentation; a command that takes a pasted code says it by that.
+   */
+  readonly anyDevice?: boolean
 }
 
 export interface AcpAccountCommands {
@@ -72,7 +79,7 @@ export interface AcpAccountCommands {
 export const cliSignInMethods = (login: AcpLoginSpec | undefined): AccountStatus['signInMethods'] =>
   !login ? [] : login.deviceCode
     ? [{ id: 'cli-device', label: 'Sign in with a device code', flow: 'deviceCode' }]
-    : [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser' }]
+    : [{ id: 'cli-browser', label: 'Sign in in your browser', flow: 'browser', ...(login.anyDevice || login.pasteCode?.trim() ? { anyDevice: true } : {}) }]
 
 /** A machine-readable account query is allowed to answer "unknown". Never infer a plan from the provider. */
 const jsonAccount = (output: string): AccountStatus['accounts'][number] | null | undefined => {
@@ -149,7 +156,7 @@ export class CliAccount {
       let unnamed: AccountStatus['accounts'][number] | undefined
       for (const query of [commands.status, commands.statusFallback]) {
         try {
-          const account = jsonAccount(await this.#run(query, true))
+          const account = jsonAccount(await this.#run(query, out => jsonAccount(out) === null))
           if (account === null) return { accounts: [], signInMethods: methods }
           if (account?.email) return { accounts: [account], signInMethods: methods }
           unnamed ??= account
@@ -160,20 +167,16 @@ export class CliAccount {
       if (unnamed) return { accounts: [unnamed], signInMethods: methods }
       return { accounts: [], signInMethods: methods, unchecked: true }
     }
-    try {
-      const stdout = await this.#run(commands.status)
-      const parsed = parseStatus(stdout)
-      return { accounts: parsed ? [parsed] : [], signInMethods: methods }
-    } catch (error) {
-      // A status probe that fails is "signed out" with the reason logged, not
-      // a broken settings page. `claude auth status` exits 1 when nobody is
-      // signed in, and the record it prints then goes with the exit, so this
-      // is what answers for it; `cursor-agent status` exits 0 and prints `Not
-      // logged in`, which is read (both measured with an empty HOME, review,
-      // round fifteen).
-      this.log?.('account status probe failed', { error: String(error) })
-      return { accounts: [], signInMethods: methods }
-    }
+    let said = ''
+    // `claude auth status` exits 1 when nobody is signed in and prints a record
+    // that says so; `cursor-agent status` exits 0 and prints `Not logged in`
+    // (both measured with an empty HOME, review, round fifteen).
+    try { said = await this.#run(commands.status, saysSignedOut) }
+    catch (error) { this.log?.('account status probe failed', { error: String(error) }) }
+    // A status probe that fails lists nobody, with the reason logged, and is
+    // not a broken settings page. It is no proof that nobody is signed in.
+    const account = parseStatus(said)
+    return { accounts: account ? [account] : [], signInMethods: methods, ...(account || saysSignedOut(said) ? {} : { unasked: true }) }
   }
 
   async login(onStarted?: (loginId: string) => void, spec = this.#commands.login): Promise<LoginStart> {
@@ -509,14 +512,15 @@ export class CliAccount {
     this.emit({ type: 'account/changed', runtime: this.runtime })
   }
 
-  #run(spec: AcpCommandSpec, allowSignedOutStatus = false): Promise<string> {
+  /** What the command printed. One that fails rejects, unless what it printed is an `answer` all the same. */
+  #run(spec: AcpCommandSpec, answer?: (stdout: string) => boolean): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         spec.command,
         [...(spec.args ?? [])],
         { timeout: 20_000, env: { ...process.env, ...spec.env } },
         (error, stdout, stderr) => {
-          if (error && !(allowSignedOutStatus && jsonAccount(stdout) === null)) {
+          if (error && !answer?.(stdout)) {
             reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))
           } else resolve(stdout)
         },
@@ -772,6 +776,18 @@ const SIGNED_OUT = new RegExp(
 )
 
 /**
+ * The same, where it has to be proof: the negation is right before the verb,
+ * or a word of time or `been` apart from it. "Could not determine whether you
+ * are logged in" and "Could not get logged in user" deny the asking, not the
+ * sign-in, and a phone's sign-in would replace what may be there.
+ */
+const SIGNED_OUT_PLAINLY = new RegExp(
+  `${ADVICE}${NEGATION}(?:[ \\t]+(?:yet|ever|currently|already|actually|really|been)){0,2}[ \\t]+(?:logged|signed) in\\b` +
+    `|${ADVICE}(?<!\\b(?:last|previously|formerly)[ \\t]+)(?<!${DENIED})\\b(?:logged|signed) out\\b`,
+  'i',
+)
+
+/**
  * A sentence saying who is signed in now: not "last", "previously" or "was"
  * signed in. Here the marker may sit across a line break, where the
  * sign-out's may not: a wrapped "You were\nlogged in as …" is one sentence,
@@ -779,6 +795,9 @@ const SIGNED_OUT = new RegExp(
  * fifteen).
  */
 const SIGNED_IN = /(?<!\b(?:last|previously|formerly|was|were)\s+)\b(?:logged|signed) in as[: ]+(\S+)/i
+
+/** Prose that names anybody, however it is spaced and whatever it says of them. */
+const NAMES_SOMEBODY = /@|\b(?:logged|signed)\s+in\s+as\b/i
 
 /** One account from whatever the status command printed, or null for signed out. */
 export const parseStatus = (
@@ -807,6 +826,14 @@ export const parseStatus = (
   // One that names nobody is no answer: `Logged in as ""` was an account with no name (review, round seven).
   if (identity !== '') return { kind: 'cli', label: identity, ...(identity.includes('@') ? { email: identity } : {}) }
   return emailOnly !== null ? fromRecord(emailOnly) : null
+}
+
+/** Whether a status command said that nobody is signed in, and did not only leave out who is. */
+const saysSignedOut = (stdout: string): boolean => {
+  if (jsonAccount(stdout) === null) return true
+  const { status, prose } = statusRecords(stdout.trim())
+  // Prose that names anybody, if only to deny it, does not prove that nobody is signed in: it is the whole answer that has to be plain.
+  return status !== null ? fromRecord(status) === null : SIGNED_OUT_PLAINLY.test(prose) && !NAMES_SOMEBODY.test(prose)
 }
 
 /** An account from a status record, or null when it says signed out or says nothing. */

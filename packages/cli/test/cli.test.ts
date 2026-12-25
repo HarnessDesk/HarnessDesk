@@ -94,7 +94,7 @@ test('root help reports an output failure through the normal error boundary', as
 })
 
 test('the executable command table covers exactly the public client surface', () => {
-  assert.deepEqual(COMMANDS.map(command => command.name), ['desks', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(COMMANDS.map(command => command.name), ['connect', 'desks', 'agents', 'agent show', 'agent set', 'agent sign-in', 'projects', 'plugins', 'plugin tools', 'plugin use', 'plugin set', 'plugin install', 'status', 'teams', 'runs', 'watch', 'open', 'flows', 'flow preview', 'flow start', 'session show', 'run start', 'run show', 'run changes', 'run stop', 'run wait', 'library list', 'library show', 'card show', 'card handoff', 'card answer', 'card abandon', 'waiting', 'record', 'plugin inspect', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   const methods = new Set<string>(COMMANDS.flatMap(command => [...command.methods]))
   for (const command of COMMANDS) for (const method of command.methods) { const tier = clientTierFor(method, 'action' in command ? { action: command.action } : undefined); assert.ok(tier === 'read' || tier === command.tier, `${command.name}: ${method}`) }
   for (const method of methods) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
@@ -119,6 +119,18 @@ test('library command arguments and option ownership are strict', () => {
   ]) assert.throws(() => parseArgs(args), /usage/i, args.join(' '))
 })
 
+test('a plugin’s tool takes one JSON object, and a plugin is on or off', () => {
+  assert.deepEqual(parseArgs(['plugin', 'use', 'files', 'read_file', '--arguments', '{"path":"a b"}', '--project', '.']), {
+    command: 'plugin use', target: 'files', tool: 'read_file', arguments: '{"path":"a b"}', project: '.',
+  })
+  assert.deepEqual(parseArgs(['plugin', 'set', 'files', 'off']), { command: 'plugin set', target: 'files', state: 'off' })
+  for (const args of [
+    ['plugin', 'tools'], ['plugin', 'use', 'files'], ['plugin', 'use', 'files', 'read_file', 'extra'], ['plugin', 'install'],
+    ...['[1]', 'null', '"path"', '{path}'].map(text => ['plugin', 'use', 'files', 'read_file', '--arguments', text]),
+    ['plugin', 'set', 'files'], ['plugin', 'set', 'files', 'maybe'], ['plugins', '--arguments', '{}'],
+  ]) assert.throws(() => parseArgs(args), /usage/i, args.join(' '))
+})
+
 test('human text removes C0/C1, CSI, OSC hyperlinks and clipboard, and DCS payloads', () => {
   assert.equal(sanitizeHuman('hi\x1b[31mred\x1b[0m\n\r\t\0\x7f\x85!'), 'hired!')
   assert.equal(sanitizeHuman('\x1b]8;;https://example.com\x1b\\title\x1b]8;;\x1b\\'), 'title')
@@ -137,7 +149,7 @@ test('arguments permit global flags around a command and validate scopes and com
 })
 
 test('exit codes preserve client boundary and compatibility refusals', () => {
-  for (const [code, expected] of [['noDesk', 3], ['unsafeDirectory', 4], ['unsafeSocket', 4], ['unsafePointer', 4], ['tierNotGranted', 4], ['notOnClientSurface', 4], ['helloFirst', 4], ['badRequest', 4], ['incompatible', 6], ['deskTooOld', 6], ['deadline', 1], ['methodFailed', 1]] as const) {
+  for (const [code, expected] of [['noDesk', 3], ['unsafeDirectory', 4], ['unsafeSocket', 4], ['unsafePointer', 4], ['tierNotGranted', 4], ['assistantWaiting', 4], ['assistantNotAllowed', 4], ['assistantsBusy', 4], ['notOnClientSurface', 4], ['helloFirst', 4], ['badRequest', 4], ['incompatible', 6], ['deskTooOld', 6], ['deadline', 1], ['methodFailed', 1]] as const) {
     assert.equal(errorExit(new WireCallError(code, 'demo')), expected, code)
   }
   assert.equal(errorExit(new Error('error')), 1)
@@ -183,13 +195,13 @@ const keyOf = (flag: string) => FLAG_KEYS[flag]
 /** A command's options as the reference types them: the literal table narrows a flag with no value to a type without the field. */
 const optionsOf = (command: (typeof COMMANDS)[number]): readonly OptionDoc[] => command.options
 const placeholders = (usage: string) => [...usage.matchAll(/<([a-z]+)>/g)].map(hit => hit[1]!)
-/** The flags in a usage line, and whether each is required: outside every `[…]`. */
+/** The flags in a usage line, and whether each is required: outside every `[…]`, and the first of each `(… | …)`, where one is. */
 const usageFlags = (usage: string) => {
-  const required = new Set([...usage.replace(/\[[^\]]*\]/g, ' ').matchAll(/(--[a-z-]+)/g)].map(hit => hit[1]!))
+  const required = new Set([...usage.replace(/\[[^\]]*\]/g, ' ').replace(/\(([^|)]*)\|[^)]*\)/g, '$1').matchAll(/(--[a-z-]+)/g)].map(hit => hit[1]!))
   return [...usage.matchAll(/(--[a-z-]+)/g)].map(hit => ({ flag: hit[1]!, required: required.has(hit[1]!) }))
 }
-const SAMPLE_ARGUMENT: Readonly<Record<string, string>> = { team: 'team-1', card: '1', outcome: 'shipped', run: 'run-1', flow: 'review-pr', path: '.' }
-const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'FILE' ? 'brief.md' : value === 'read|write|full' ? 'read' : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'NAME=VALUE' ? 'a=b' : 'x'
+const SAMPLE_ARGUMENT: Readonly<Record<string, string>> = { team: 'team-1', card: '1', outcome: 'shipped', run: 'run-1', flow: 'review-pr', path: '.', state: 'on' }
+const SAMPLE_VALUE = (value: string | undefined) => value === undefined ? undefined : value === 'FILE' ? 'brief.md' : value === 'read|write|full' ? 'read' : value === 'SECONDS' ? '5' : value === 'settled' ? 'settled' : value === 'PATH|-' ? '-' : value === 'skill|mcp' ? 'skill' : value.startsWith('ROLE=') ? 'writer=fake/high' : value === 'JSON' ? '{}' : value === 'NAME=VALUE' || value === 'OPTION=VALUE' ? 'a=b' : 'x'
 
 test('every command is described for the reference, and says how it can end', () => {
   for (const command of COMMANDS) {
@@ -199,7 +211,7 @@ test('every command is described for the reference, and says how it can end', ()
     assert.ok(command.json.length > 10, `${command.name}: its --json shape`)
     assert.ok(Object.hasOwn(command.exits, 0), `${command.name}: what exit 0 means`)
     for (const code of Object.keys(command.exits)) assert.ok(Object.hasOwn(EXIT_CODES, code), `${command.name}: exit ${code} is a code the command line has`)
-    assert.ok(['read', 'run', 'answer'].includes(command.tier), `${command.name}: its tier`)
+    assert.ok(['read', 'run', 'answer', 'settings'].includes(command.tier), `${command.name}: its tier`)
   }
 })
 
@@ -246,7 +258,9 @@ test('the usage line of every command, and each option it documents, is accepted
       const extra = [option.flag, ...(value === undefined ? [] : [value])]
       // `--until` is meaningless without the run it ends on.
       const needs = option.flag === '--until' ? ['--run', 'run-1'] : option.flag === '--commit' ? ['--mode', 'read'] : command.name === 'run start' && option.flag === '--timeout' ? ['--wait'] : []
-      const args = [...words, ...given, ...required.filter((flag, index) => flag !== option.flag && required[index - 1] !== option.flag), ...needs, ...extra]
+      // The other of two alternatives stands in for the first.
+      const replaces = option.flag === '--task' ? '--brief' : option.flag
+      const args = [...words, ...given, ...required.filter((flag, index) => flag !== replaces && required[index - 1] !== replaces), ...needs, ...extra]
       assert.equal(parseArgs(args).command, command.name, `${command.name}: ${option.flag} is accepted`)
     }
     // And what usage calls required really is: leaving it out is a usage error.

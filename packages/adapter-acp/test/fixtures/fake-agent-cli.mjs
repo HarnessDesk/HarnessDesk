@@ -19,15 +19,31 @@
  *                                      `paste-callback` finishes by itself,
  *                                      as the browser's own callback does
  *   FAKE_CLI_CODE   <code>            — the code `paste` accepts
+ *   FAKE_CLI_KEEP   <path>            — keep the sign-in in this file instead:
+ *                                       `login` that succeeds writes it,
+ *                                       `status` is `in` while it is there and
+ *                                       `logout` removes it. A file that holds
+ *                                       `unsure` makes `status` fail without
+ *                                       saying either
+ *   FAKE_CLI_LOGINS <path>            — a file each `login` adds a line to, so
+ *                                       a test can tell how many were started
  *   FAKE_CLI_TOUCH  <path>            — a file `logout` writes, so a test can
  *                                       tell that this CLI ran and not ACP
  */
-import { writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const [verb] = process.argv.slice(2)
 const style = process.env.FAKE_CLI_STYLE ?? 'json'
-const state = process.env.FAKE_CLI_STATE ?? 'in'
+const keep = process.env.FAKE_CLI_KEEP
+const state = keep ? (existsSync(keep) ? 'in' : 'out') : process.env.FAKE_CLI_STATE ?? 'in'
+const signedIn = () => { if (keep) writeFileSync(keep, 'in') }
+if (verb === 'login' && process.env.FAKE_CLI_LOGINS) appendFileSync(process.env.FAKE_CLI_LOGINS, 'login\n')
+
+if (verb === 'status' && keep && state === 'in' && readFileSync(keep, 'utf8') === 'unsure') {
+  process.stdout.write('Could not get logged in user details\n')
+  process.exit(1)
+}
 
 if (verb === 'status') {
   /* Signed out, each the way its CLI answers, measured with an empty HOME
@@ -79,6 +95,7 @@ if (verb === 'login' && (process.env.FAKE_CLI_LOGIN ?? '').startsWith('paste')) 
       return
     }
     if (line.trim() === expected) {
+      signedIn()
       process.stdout.write('Login successful.\n')
       process.exit(0)
     }
@@ -105,11 +122,13 @@ if (verb === 'login' && (process.env.FAKE_CLI_LOGIN ?? '').startsWith('paste')) 
         process.stderr.write('the browser flow was refused\n')
         process.exit(1)
       }
+      signedIn()
       process.stdout.write('Signed in as tester@example.com\n')
       process.exit(0)
     }, 250)
   }
 } else if (verb === 'logout') {
+  if (keep) rmSync(keep, { force: true })
   if (process.env.FAKE_CLI_TOUCH) writeFileSync(process.env.FAKE_CLI_TOUCH, 'out')
   process.stdout.write('Signed out.\n')
   process.exit(0)

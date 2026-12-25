@@ -28,11 +28,12 @@ A desk is one running HarnessDesk, found by the folder it keeps its state in. `-
 
 ## What a command is allowed to do
 
-Each command needs one of three tiers, and the desk grants it or refuses it.
+Each command needs one of four tiers, and the desk grants it or refuses it.
 
 - **read** reads, and subscribes to changes. It changes nothing. Granted by default.
 - **run** spends, or takes work away: it opens a project, starts a brief or flow, stops a run or abandons a card. Granted by default.
 - **answer** speaks as you on a step a flow addressed to a person. **Off by default.** Turn it on with Settings › Permissions › Let command-line clients answer for me; a desk started by a script can set `HARNESSDESK_CLIENTS_MAY_ANSWER=1` in its environment instead. Without it, `card answer` exits 4 and prints `tierNotGranted`.
+- **settings** changes what new work on an agent starts with. Never granted to the command line: you change settings in the app. An assistant has it where you allowed **Change settings**.
 
 Tiers are not a lock against code running as you. Starting a flow runs agents, and an agent runs commands, so `run` is close to running code as you, and anything that can open the desk's socket can use it. What the tiers do is keep the desk's human checks for a human: an answer to a person's card is accepted only where you allowed it, and shows on the Team's channel as given from the command line.
 
@@ -56,7 +57,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | 1 | The desk answered with an error not covered below, or the command failed for another reason. |
 | 2 | An ambiguous Team prefix or conversation id, or usage: an unknown command or flag, a missing argument, or a spend without a terminal and without `--yes`. |
 | 3 | No desk: none is running for this home. |
-| 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, or a start from an MCP client the person has not allowed or with no starts left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
+| 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, something the person has not allowed this assistant, or a start with none left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
 | 5 | A wait ended on a person card, a question, a tool approval or evidence needing attention. |
 | 6 | Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs. |
 | 7 | The run stopped, failed or stalled. |
@@ -68,7 +69,18 @@ Every command ends with one of these. A command's own section lists the codes th
 
 | Command | What it does | Tier |
 | --- | --- | --- |
+| [`connect`](#harnessdesk-connect) | Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. | read |
 | [`desks`](#harnessdesk-desks) | Lists the desks running for you: the folder each keeps its state in, its version and when it started. | read |
+| [`agents`](#harnessdesk-agents) | Lists the agents on this desk and whether each is installed and signed in. | read |
+| [`agent show`](#harnessdesk-agent-show) | Shows one agent with the models and options new work on it starts with. | read |
+| [`agent set`](#harnessdesk-agent-set) | Changes what new work on an agent starts with: its model, how hard it thinks, its speed. | settings |
+| [`agent sign-in`](#harnessdesk-agent-sign-in) | Opens the sign-in page for an agent in the app. | settings |
+| [`projects`](#harnessdesk-projects) | Lists the projects open on this desk, the most recently used first. | read |
+| [`plugins`](#harnessdesk-plugins) | Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use. | read |
+| [`plugin tools`](#harnessdesk-plugin-tools) | Shows one plugin with every tool it offers and what each takes. | read |
+| [`plugin use`](#harnessdesk-plugin-use) | Uses one tool of a plugin and prints what it answers. | run |
+| [`plugin set`](#harnessdesk-plugin-set) | Turns a plugin on or off, for every conversation on this desk. | settings |
+| [`plugin install`](#harnessdesk-plugin-install) | Opens the page that installs a plugin, with the source filled in. | settings |
 | [`status`](#harnessdesk-status) | Shows one desk at a glance: its agents, and each Team with a run in flight. | read |
 | [`teams`](#harnessdesk-teams) | Lists the desk's Teams: each one's id, what it is doing or its state, and its sentence. | read |
 | [`runs`](#harnessdesk-runs) | Lists runs, newest first: each run's id, Team, state, flow, round and the reason it is not running. | read |
@@ -80,6 +92,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`session show`](#harnessdesk-session-show) | Shows the skills, servers, memory files and agents this conversation's agent reported. | read |
 | [`run start`](#harnessdesk-run-start) | Starts one agent on a brief in an ordinary conversation. | run |
 | [`run show`](#harnessdesk-run-show) | Shows the result of a brief or the timeline of a flow. | read |
+| [`run changes`](#harnessdesk-run-changes) | Shows what changed in a brief's folder since its conversation began, as a diff. | read |
 | [`run stop`](#harnessdesk-run-stop) | Stops a flow or interrupts a brief started from the command line. | run |
 | [`run wait`](#harnessdesk-run-wait) | Waits for a run to end and says how it ended in its exit code. | read |
 | [`library list`](#harnessdesk-library-list) | Lists every skill and MCP server the desk can see, and how many agents load each one. | read |
@@ -95,6 +108,30 @@ Every command ends with one of these. A command's own section lists the codes th
 | [`plugin check`](#harnessdesk-plugin-check) | Says what to change in a plugin folder before it installs. | none |
 | [`plugin pack`](#harnessdesk-plugin-pack) | Packs a plugin that passes `plugin check` into a tarball, and proves it. | none |
 | [`plugin dev`](#harnessdesk-plugin-dev) | Checks a plugin folder on every save and has the desk reload it. | run |
+
+### `harnessdesk connect`
+
+```
+harnessdesk connect [--start] [--settings]
+```
+
+Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.
+
+Needs the **read** tier.
+
+**Flags**
+
+- `--start`: From an assistant: also ask to start work.
+- `--settings`: From an assistant: also ask to change settings.
+
+**With `--json`**
+
+A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).
+
+**Exit codes**
+
+- `0`: The desk is running.
+- `3`: HarnessDesk is not running and could not be opened, or is still opening.
 
 ### `harnessdesk desks`
 
@@ -113,6 +150,232 @@ A single object, `{ "desks": [...] }`, with one entry for each running desk: `pr
 **Exit codes**
 
 - `0`: Done. With no desk running it says so and still exits 0.
+
+### `harnessdesk agents`
+
+```
+harnessdesk agents
+```
+
+Lists the agents on this desk and whether each is installed and signed in. It also gives an agent's plan, how much of it is used, and the model new work starts on. It starts no agent, so one that has not run yet reads idle.
+
+Needs the **read** tier.
+
+**With `--json`**
+
+A single object, `{ "agents": [...] }`. Each has `id`, `name`, `state` (`ready`, `idle`, `starting` or `unavailable`), `signedIn` (`yes`, `no`, `notNeeded` or `unknown`), `plan`, `usage` (`label`, `usedPercent` and `resetsAt` of each limit) and `model`. One that cannot be used also has `problem`. The account itself is never named.
+
+**Exit codes**
+
+- `0`: Done.
+
+### `harnessdesk agent show`
+
+```
+harnessdesk agent show <agent>
+```
+
+Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<agent>`: The agent’s id, as `harnessdesk agents` lists it.
+
+**With `--json`**
+
+The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: There is no such agent on this desk.
+
+### `harnessdesk agent set`
+
+```
+harnessdesk agent set <agent> --set OPTION=VALUE
+```
+
+Changes what new work on an agent starts with: its model, how hard it thinks, its speed. For an assistant you allowed to change settings; from a terminal it is always refused, because you change settings in the app. What an agent may do without asking can only be made more careful here. Every change in one call is made, or none is.
+
+Needs the **settings** tier.
+
+**Arguments**
+
+- `<agent>`: The agent’s id, as `harnessdesk agents` lists it.
+
+**Flags**
+
+- `--set OPTION=VALUE`: An option’s `id` and the value it should have, as `agent show` lists them. Repeat it for more.
+
+**With `--json`**
+
+What `agent show` prints, after the change.
+
+**Exit codes**
+
+- `0`: Changed.
+- `4`: Refused: from a terminal, no such agent or option, a value it does not offer, or one that is yours to choose.
+
+### `harnessdesk agent sign-in`
+
+```
+harnessdesk agent sign-in <agent>
+```
+
+Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command. For an assistant you allowed to change settings; from a terminal it is always refused.
+
+Needs the **settings** tier.
+
+**Arguments**
+
+- `<agent>`: The agent’s id, as `harnessdesk agents` lists it.
+
+**With `--json`**
+
+`{ "opened": true }`. It says the page was asked for, not that anybody signed in: read `agents` for that.
+
+**Exit codes**
+
+- `0`: The app is opening the page.
+- `4`: Refused: from a terminal, or no such agent on this desk.
+
+### `harnessdesk projects`
+
+```
+harnessdesk projects
+```
+
+Lists the projects open on this desk, the most recently used first. Use `open` to add a folder.
+
+Needs the **read** tier.
+
+**With `--json`**
+
+A single object, `{ "projects": [...] }`. Each has `path`, `name` and `lastOpenedAt`.
+
+**Exit codes**
+
+- `0`: Done.
+
+### `harnessdesk plugins`
+
+```
+harnessdesk plugins
+```
+
+Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use.
+
+Needs the **read** tier.
+
+**With `--json`**
+
+A single object, `{ "plugins": [...] }`. Each has `id`, `name`, `description`, `version`, `source` (`builtin` ships with HarnessDesk), `enabled`, `state`, `problem` when it is not running, and `tools`, the number an assistant can use itself. What is stored in a plugin’s settings is never shown.
+
+**Exit codes**
+
+- `0`: Done.
+
+### `harnessdesk plugin tools`
+
+```
+harnessdesk plugin tools <plugin>
+```
+
+Shows one plugin with every tool it offers and what each takes.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+
+**With `--json`**
+
+The plugin as `plugins` lists it, with `tools`: each has `name`, `description` and `inputSchema`. `refused` on a tool says why it cannot be used from here.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: There is no such plugin on this desk.
+
+### `harnessdesk plugin use`
+
+```
+harnessdesk plugin use <plugin> <tool> [--arguments JSON] [--project PATH]
+```
+
+Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, any tool that asks you first, and any plugin that uses other plugins’ tools, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.
+
+Needs the **run** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+- `<tool>`: The tool’s `name`, as `plugin tools` lists it.
+
+**Flags**
+
+- `--arguments JSON`: What the tool takes, as one JSON object that matches its `inputSchema`. Left out, it is given nothing.
+- `--project PATH`: The project to work in. It has to be open on this desk: see `projects`.
+
+**With `--json`**
+
+A single object: `plugin`, `tool`, `project` (where it ran, or null) and `text`. `images` counts pictures it answered with, which are left out, and `truncated` is true when the text was longer.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: Refused: from a terminal, or a tool only an agent may use. Or the tool failed: the message says which.
+
+### `harnessdesk plugin set`
+
+```
+harnessdesk plugin set <plugin> <state>
+```
+
+Turns a plugin on or off, for every conversation on this desk. For an assistant you allowed to change settings; from a terminal it is always refused, because you do this in the app. A plugin that checks what agents do before they do it can be turned on here but not off.
+
+Needs the **settings** tier.
+
+**Arguments**
+
+- `<plugin>`: The plugin’s id, as `harnessdesk plugins` lists it.
+- `<state>`: `on` or `off`.
+
+**With `--json`**
+
+What `plugin tools` prints, after the change.
+
+**Exit codes**
+
+- `0`: Changed.
+- `4`: Refused: from a terminal, no such plugin, or one that is yours to turn off.
+
+### `harnessdesk plugin install`
+
+```
+harnessdesk plugin install <source>
+```
+
+Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on. For an assistant you allowed to change settings; from a terminal it is always refused.
+
+Needs the **settings** tier.
+
+**Arguments**
+
+- `<source>`: An npm package, a Git address, or a folder on this computer.
+
+**With `--json`**
+
+`{ "opened": true }`. It says the page was asked for, not that anything was installed: read `plugins` for that.
+
+**Exit codes**
+
+- `0`: The app is opening the page.
+- `4`: Refused: from a terminal.
 
 ### `harnessdesk status`
 
@@ -229,7 +492,7 @@ With `--raw` the desk's own notifications are printed between `hello` and `end` 
 harnessdesk open <path>
 ```
 
-Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name.
+Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name. From an assistant, a folder outside the open projects is not opened: HarnessDesk asks you to add it, and the assistant calls again once you have.
 
 Needs the **run** tier.
 
@@ -244,6 +507,7 @@ The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Gi
 **Exit codes**
 
 - `0`: Opened.
+- `4`: From an assistant: HarnessDesk is asking you to add the folder, or it cannot be a project.
 
 ### `harnessdesk flows`
 
@@ -369,7 +633,7 @@ A single object, `{ "session", "runtime", "seat", "epochs": [...] }`. Each versi
 ### `harnessdesk run start`
 
 ```
-harnessdesk run start --brief FILE [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]
+harnessdesk run start (--brief FILE | --task TEXT) [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]
 ```
 
 Starts one agent on a brief in an ordinary conversation. The desk can run it with the window closed. On a terminal you confirm before work starts. Save the run id for `run show`, `run wait` or another turn.
@@ -379,6 +643,7 @@ Needs the **run** tier.
 **Flags**
 
 - `--brief FILE`: Read the message from this local text file.
+- `--task TEXT`: Give the message itself, for one short enough to type. Use this or `--brief`.
 - `--continue RUN`: Send another turn to an idle conversation started here. It keeps its seat, folder, permission mode and commit. Each turn gets its own run id.
 - `--seat RUNTIME[=MODEL][/EFFORT][+thinking]`: One seat in the same format as a seat in `flow start`, without the role. Defaults to your selected agent and model.
 - `--cwd DIR`: Open this folder on the desk. Defaults to the current directory.
@@ -428,6 +693,29 @@ For a brief, the `run start --wait` result with `outcome` null while running. Fo
 **Exit codes**
 
 - `0`: Done.
+
+### `harnessdesk run changes`
+
+```
+harnessdesk run changes <run>
+```
+
+Shows what changed in a brief's folder since its conversation began, as a diff. Committed and uncommitted changes are both in it. A long one is cut, and a file that may hold a secret is named without its text.
+
+Needs the **read** tier.
+
+**Arguments**
+
+- `<run>`: The id from `run start`. A flow’s changes are in its Team.
+
+**With `--json`**
+
+A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) and `truncated` when some of it is left out.
+
+**Exit codes**
+
+- `0`: Done.
+- `4`: There is no such brief, or its folder is not in Git.
 
 ### `harnessdesk run stop`
 
@@ -851,45 +1139,58 @@ harnessdesk card answer TEAM 4 merged
 
 ## Using it from an agent (MCP)
 
-`harnessdesk mcp` serves these commands to an agent as an MCP server, over standard input and output. Add it to an MCP client once:
+`harnessdesk mcp` serves these commands to an agent as an MCP server, over standard input and output. Add it to an MCP client once, for every project:
 
 ```sh
-claude mcp add harnessdesk -- harnessdesk mcp
+claude mcp add --scope user harnessdesk -- harnessdesk mcp
 ```
 
-Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call, and a call made while no desk is running says so.
+Any other MCP client takes the same server as `command: harnessdesk` and `args: [mcp]`. Add `--home DIR` to the arguments to serve a desk other than the default one. The server keeps nothing between calls: each call finds the desk, does its work and disconnects, so a desk that restarts is found again on the next call. `connect` opens HarnessDesk when it is not running; every other tool says that no desk is running and points to it. Only the command line inside the app can open it, and only on macOS.
 
-Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default. Run tools on this surface work with flows.
+Each command listed below is one tool. Its schema describes the available arguments. Tools return JSON by default.
 
-| Tool | Command | Tier |
+| Tool | Command | Needs |
 | --- | --- | --- |
-| `desks` | [`desks`](#harnessdesk-desks) | read |
-| `status` | [`status`](#harnessdesk-status) | read |
-| `teams` | [`teams`](#harnessdesk-teams) | read |
-| `runs` | [`runs`](#harnessdesk-runs) | read |
-| `open` | [`open`](#harnessdesk-open) | run |
-| `flows` | [`flows`](#harnessdesk-flows) | read |
-| `flow_preview` | [`flow preview`](#harnessdesk-flow-preview) | read |
-| `flow_start` | [`flow start`](#harnessdesk-flow-start) | run |
-| `session_show` | [`session show`](#harnessdesk-session-show) | read |
-| `run_show` | [`run show`](#harnessdesk-run-show) | read |
-| `run_stop` | [`run stop`](#harnessdesk-run-stop) | run |
-| `run_wait` | [`run wait`](#harnessdesk-run-wait) | read |
-| `library_list` | [`library list`](#harnessdesk-library-list) | read |
-| `library_show` | [`library show`](#harnessdesk-library-show) | read |
-| `card_show` | [`card show`](#harnessdesk-card-show) | read |
-| `card_handoff` | [`card handoff`](#harnessdesk-card-handoff) | read |
-| `card_answer` | [`card answer`](#harnessdesk-card-answer) | answer |
-| `card_abandon` | [`card abandon`](#harnessdesk-card-abandon) | run |
-| `waiting` | [`waiting`](#harnessdesk-waiting) | read |
-| `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | read |
+| `connect` | [`connect`](#harnessdesk-connect) | Read |
+| `agents` | [`agents`](#harnessdesk-agents) | Read |
+| `agent_show` | [`agent show`](#harnessdesk-agent-show) | Read |
+| `agent_set` | [`agent set`](#harnessdesk-agent-set) | Change settings |
+| `agent_sign_in` | [`agent sign-in`](#harnessdesk-agent-sign-in) | Change settings |
+| `projects` | [`projects`](#harnessdesk-projects) | Read |
+| `plugins` | [`plugins`](#harnessdesk-plugins) | Read |
+| `plugin_tools` | [`plugin tools`](#harnessdesk-plugin-tools) | Read |
+| `plugin_use` | [`plugin use`](#harnessdesk-plugin-use) | Start work |
+| `plugin_set` | [`plugin set`](#harnessdesk-plugin-set) | Change settings |
+| `plugin_install` | [`plugin install`](#harnessdesk-plugin-install) | Change settings |
+| `status` | [`status`](#harnessdesk-status) | Read |
+| `teams` | [`teams`](#harnessdesk-teams) | Read |
+| `runs` | [`runs`](#harnessdesk-runs) | Read |
+| `open` | [`open`](#harnessdesk-open) | Start work |
+| `flows` | [`flows`](#harnessdesk-flows) | Read |
+| `flow_preview` | [`flow preview`](#harnessdesk-flow-preview) | Read |
+| `flow_start` | [`flow start`](#harnessdesk-flow-start) | Start work |
+| `session_show` | [`session show`](#harnessdesk-session-show) | Read |
+| `run_start` | [`run start`](#harnessdesk-run-start) | Start work |
+| `run_show` | [`run show`](#harnessdesk-run-show) | Read |
+| `run_changes` | [`run changes`](#harnessdesk-run-changes) | Read |
+| `run_stop` | [`run stop`](#harnessdesk-run-stop) | Start work |
+| `run_wait` | [`run wait`](#harnessdesk-run-wait) | Read |
+| `library_list` | [`library list`](#harnessdesk-library-list) | Read |
+| `library_show` | [`library show`](#harnessdesk-library-show) | Read |
+| `card_show` | [`card show`](#harnessdesk-card-show) | Read |
+| `card_handoff` | [`card handoff`](#harnessdesk-card-handoff) | Read |
+| `card_abandon` | [`card abandon`](#harnessdesk-card-abandon) | Start work |
+| `waiting` | [`waiting`](#harnessdesk-waiting) | Read |
+| `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | Read |
 
-- **Starting work is off until you turn it on.** A tool that starts a flow is refused, with `mcpStartsOff`, until **Let MCP clients start work** is on in Settings › Permissions › MCP clients. Then it counts against a number of starts a day that you choose there, 5 unless you change it, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an MCP client cannot pass `--unattended`. Runs started this way carry an **MCP** chip in the app. A desk started by a script can set `HARNESSDESK_MCP_MAY_START=1` in its environment instead of the switch.
-- **Answers.** `card_answer` speaks as you, so it needs the same **answer** tier as the command line, which is off by default. The Team's channel shows the answer as given from an MCP client, with the name the client gave.
+- **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again; until you allow it, an assistant learns only that a desk is here. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A host with no window answers `assistantNoWindow` at once, and you allow the assistant on that computer, in a terminal, with `harnessdesk-host assistants` (and the host's own `HARNESSDESK_HOME`, where it has one). An agent the desk itself runs is refused with `assistantOwnAgent`; it has the desk's own tools. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking; a host with no window ignores it.
+- **Your projects, not your chats.** An assistant works in the projects open on the desk, and reads the conversations of tasks and Teams, never your own. A folder outside them is refused with `folderNotOpen`, and so is a link that leads out of one. `open` with such a folder asks you to add it as a project; your home folder and the whole disk cannot be one.
+- **Starts a day.** Work an assistant starts counts against one number for all of them, 20 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. A task it starts opens with your agent's ordinary permissions or read-only, never with full access, and every further message to it counts as a start. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Flow runs started this way carry an **MCP** chip in the app.
 - **Waiting.** `run_wait` waits 600 seconds when no timeout is given, and at most 3600. A wait that runs out is an answer, not an error: call it again. A client that asks for progress hears from it every 15 seconds and whenever the run changes state, and a client that cancels the call ends the wait.
-- **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: mcpStartsOff: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
+- **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: assistantNotAllowed: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.
+- **No `desks` tool:** it greets every desk running here, and each would ask the person; an assistant uses the one its server was given.
 - **No `watch` tool:** it streams forever; use run_wait or status.
-- **No `run start` tool:** it starts an ordinary conversation with local permission choices.
+- **No `card answer` tool:** it speaks as the person, which an assistant never does; the person answers at the desk.
 - **No `record` tool:** it reads through a method only the command line is offered; plugins read the record through the `runRecord` proposal.
 - **No `plugin new` tool:** it writes a folder on the person's machine; plugin work is done at the command line.
 - **No `plugin check` tool:** it reads a folder on the person's machine; plugin work is done at the command line.

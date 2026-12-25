@@ -10,9 +10,10 @@ export type PhonePendingConsent =
 
 /**
  * What a paired phone may do. `answer` is the verb that settles a decision for the person. `screen` uses this
- * computer's apps from the phone; it is never a default tier, and the person grants it per phone at the desk.
+ * computer's apps from the phone, and `signIn` signs its agents in to their own accounts; neither is ever a default
+ * tier, and the person grants each per phone at the desk.
  */
-export type PhoneTier = 'read' | 'run' | 'answer' | 'screen'
+export type PhoneTier = 'read' | 'run' | 'answer' | 'screen' | 'signIn'
 
 /** How a phone reaches the desk now: on the same network, or through the account's relay. */
 export type PhoneRoute = 'nearby' | 'account'
@@ -24,8 +25,17 @@ export type PhoneRoute = 'nearby' | 'account'
  */
 export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable' | 'replaced' | 'refused'
 
+/**
+ * What a paired device is: a phone, a browser that only reads, or an assistant that reaches this computer through the
+ * account. Fixed by the button the person pressed at the desk to make its code, and never changed after. Absent on a
+ * row means a phone, as every device paired before kinds is.
+ */
+export type PhoneDeviceKind = 'phone' | 'browser' | 'assistant'
+
 export interface PhoneDeviceView {
   readonly id: string
+  /** Absent for a phone. */
+  readonly kind?: PhoneDeviceKind
   readonly name: string
   readonly tiers: readonly PhoneTier[]
   readonly createdAt: number
@@ -42,9 +52,13 @@ export interface PhoneDeviceView {
 /** A phone that showed a valid pairing code and is waiting for the person at the desk. */
 export interface PhonePendingView {
   readonly id: string
+  /** What the code it showed pairs, from the desk's own record of that code. Absent for a phone. */
+  readonly kind?: PhoneDeviceKind
   readonly name: string
   readonly deviceId: string
   readonly requestedAt: number
+  /** The code it showed, by `PhonePairing.id`: which phone is behind which code. Absent from an older desk. */
+  readonly code?: string
 }
 
 export interface PhoneLinkState {
@@ -94,6 +108,8 @@ export interface PhoneRefusalView {
 export interface PhonePairing {
   /** Names this code in `PhoneLinkState.usedCodes` and `replacedCodes`. It is not the code's secret and pairs nothing. */
   readonly id: string
+  /** What this code pairs. Absent for a phone's. */
+  readonly kind?: PhoneDeviceKind
   /** The `harnessdesk://pair?c=…` link the code carries. */
   readonly url: string
   /** Epoch milliseconds. */
@@ -434,6 +450,12 @@ export interface PhoneWorkTeam {
   readonly canWrap?: true
   /** A seat of this Team waits on an approval the Lead puts to the person as its own card; the phone lists it there, once. */
   readonly relayed?: true
+  /**
+   * The Team's latest Flow run in its light form: the Run ID the desk shows, the state `workspace/team/run/read`
+   * derives (the same derivation, so the list and the page agree), how many things wait on the person, and whether a
+   * phone started it. Left out for a Team with no run of the current Flow format, and by a desk older than the field.
+   */
+  readonly run?: PhoneTeamRunLight
 }
 
 export interface PhoneWorkItem {
@@ -681,6 +703,27 @@ export interface PhoneWorkUsage {
 export interface PhoneWorkCapabilities {
   readonly startSession: boolean
   readonly startTeam: boolean
+  /**
+   * A paired phone can start a saved Flow as a Team run (`workspace/team/flows`, `preview`, `start` with a key). True
+   * while the person's switch in Settings › Mobile is on; false while it is off, and the phone offers the plan path
+   * only. Absent on a desk older than the door.
+   */
+  readonly startFlow?: boolean
+  /**
+   * A phone's later actions on what it is shown (docs/phone-actions.md), one flag for each. All are absent on a desk
+   * older than them, which answers none of the calls. `steer`: `workspace/session/steer`. `queueNow`:
+   * `workspace/session/queue` with `now`, which a desk with only `queue` refuses. `tasks`: `workspace/session/tasks`
+   * and `task/stop`. `markUnread`: `workspace/session/unread`. `findings`: `workspace/team/findings`. `checkRetry`:
+   * `workspace/team/check/preview` and `retry`. `leadSteer`: `lead/steer` with a key. A flag says the desk answers the
+   * call; whether one agent takes words mid-turn, or one check can run again, is in that call's own answer.
+   */
+  readonly steer?: boolean
+  readonly queueNow?: boolean
+  readonly tasks?: boolean
+  readonly markUnread?: boolean
+  readonly findings?: boolean
+  readonly checkRetry?: boolean
+  readonly leadSteer?: boolean
   readonly reply: boolean
   readonly stop: boolean
   readonly rename?: boolean
@@ -1167,6 +1210,370 @@ export type PhoneLeadSettingsProposal = import('./lead-autonomy.js').LeadSetting
  * the person's stops (and ones the desk did not see) count toward the two; the Lead's own stops do not.
  */
 export type PhoneLeadWorkStop = import('./lead-work.js').LeadWorkStop
+
+// ---------------------------------------------------------------- what a browser is told of the work
+
+/**
+ * One row of the work as a paired browser reads it. Built by naming what goes in: nothing else of a work item reaches
+ * a browser, whatever a later change adds to the phone's.
+ */
+export interface BrowserWorkItem {
+  readonly id: string
+  readonly kind: 'session' | 'team'
+  readonly title: string
+  readonly project?: string
+  readonly archived?: boolean
+  readonly phase: PhoneWorkPhase
+  readonly line: string
+  readonly updatedAt: number
+  /** A Team's latest Flow run in its light form, without who started it. */
+  readonly team?: { readonly run?: { readonly id: string; readonly state: PhoneRunState; readonly needs: number } }
+}
+
+/**
+ * The work as a paired browser reads it: the desk's name and its rows. Not the phone's snapshot, which also carries
+ * usage, the Lead's board, autonomy and memory, models, agents and plugin jobs. It answers a browser's `workspace/read`
+ * and is what its `workspace` event carries.
+ */
+export interface BrowserWorkSnapshot {
+  readonly deskName: string
+  readonly items: readonly BrowserWorkItem[]
+}
+
+/** One thing a Run waits on its person for, as a browser reads it: what it is, without the ids an answer would take. */
+export interface BrowserRunNeed {
+  readonly kind: PhoneRunNeed['kind']
+  readonly title: string
+  readonly detail?: string
+  readonly risk?: 'low' | 'high'
+}
+
+/**
+ * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
+ * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
+ * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
+ * later reaches no browser unless it is added here.
+ */
+export interface BrowserTeamRun {
+  readonly run: string
+  readonly team: string
+  readonly flow: { readonly name: string }
+  readonly startedBy: PhoneTeamRun['startedBy']
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly state: PhoneRunState
+  readonly reason?: string
+  readonly needs: readonly BrowserRunNeed[]
+  readonly steps: readonly PhoneRunStep[]
+  readonly subject: PhoneTeamRun['subject']
+  readonly checks: readonly PhoneRunCheck[]
+  readonly reviews: readonly PhoneRunReview[]
+  readonly landing: PhoneTeamRun['landing']
+}
+
+// ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
+
+/**
+ * Why the desk will not list, preview or start a Flow for a phone, as a code the phone acts on. It rides a result
+ * beside `problem`, the sentence to show. A device without the tier never reaches the host: the link answers it with
+ * its own error, `tierNotGranted`.
+ */
+export type PhoneStartRefusal =
+  /** The person's switch in Settings › Mobile is off. */
+  | 'off'
+  /** No single open project has that name now. */
+  | 'projectGone'
+  /** No saved Flow has that id in the project now. */
+  | 'flowGone'
+  /** The saved text is not the revision the phone named: list and preview again. */
+  | 'flowChanged'
+  /** A phone cannot start this Flow: the old format, an error in the file, or an input a phone cannot fill. */
+  | 'notStartable'
+  /** A seat cannot be opened on this desk now; `problem` names it. */
+  | 'agentUnavailable'
+  /** No live preview for this key and these exact inputs (never taken, expired, or the inputs differ): preview again. */
+  | 'previewGone'
+  /**
+   * The key already started, failed to start, or is still starting a Run: ask `workspace/team/receipt`, which says
+   * which. Only a receipt of `failed` frees the person to start again, under a new key.
+   */
+  | 'keyUsed'
+  /** Today's starts from phones are used. */
+  | 'limitReached'
+  /** Anything else; `problem` says what the desk said. */
+  | 'failed'
+export const PHONE_START_REFUSALS = ['off', 'projectGone', 'flowGone', 'flowChanged', 'notStartable', 'agentUnavailable', 'previewGone', 'keyUsed', 'limitReached', 'failed'] as const satisfies readonly PhoneStartRefusal[]
+
+/** The most starts a day phones can be allowed, and what a desk allows until the person says otherwise. */
+export const PHONE_DAILY_STARTS_MAX = 50
+export const PHONE_DAILY_STARTS_DEFAULT = 10
+/** A start's key: a UUID fits. The phone makes one per draft and sends it with the preview and the start. */
+export const PHONE_START_KEY = /^[A-Za-z0-9._:-]{8,64}$/
+/** The longest goal a Flow start carries, as the window's own start holds it. */
+export const PHONE_FLOW_GOAL_CHARS = 2000
+
+/**
+ * Why the desk would not do one of a phone's later actions (docs/phone-actions.md): adding to a turn, stopping a task,
+ * running a check again. As a start's refusal, it arrives as a result beside `problem`, the sentence to show.
+ */
+export type PhoneActRefusal =
+  /** No turn is running in this session now. */
+  | 'notRunning'
+  /** This agent cannot take words while it works. */
+  | 'cannotSteer'
+  /** The Lead is managing this conversation. */
+  | 'leadHolds'
+  /** The task under that id is not the one that was listed. */
+  | 'taskChanged'
+  /** This agent cannot stop that task. */
+  | 'cannotStop'
+  /** This Team's Run has no check by that name. */
+  | 'noCheck'
+  /** The check is running, or the desk says it is not waiting to be run again; `problem` says which. */
+  | 'checkBusy'
+  /** The check's command cannot be shown whole on a phone. */
+  | 'commandHidden'
+  /** No live look under this key, or the checkout moved since. */
+  | 'previewGone'
+  /** This key was already used, or what it did is not settled: look before sending again. */
+  | 'keyUsed'
+  /** Anything else; `problem` says what the desk said. */
+  | 'failed'
+
+export interface PhoneActProblem { readonly problem: string; readonly code: PhoneActRefusal }
+
+/** Words added to a running turn: joined it, or refused with nothing sent. */
+export type PhoneSteerResult = { readonly state: 'added' } | PhoneActProblem
+
+/** One background task of a session, as a phone lists it: named, never with its output. */
+export interface PhoneTask {
+  readonly id: string
+  /** Names this task as listed here, so a stop cannot reach another task that later took the id. */
+  readonly token: string
+  readonly label: string
+  readonly kind: 'command' | 'agent' | 'server' | 'job' | 'other'
+  readonly state: 'running' | 'completed' | 'failed' | 'stopped'
+  readonly command?: string
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly summary?: string
+  readonly canStop: boolean
+}
+export interface PhoneTasksResult { readonly tasks: readonly PhoneTask[]; readonly more: number }
+export type PhoneTaskStopResult = { readonly state: 'stopped' | 'gone' } | PhoneActProblem
+
+/** One finding of a review, for reading: cut to these fields, and deciding it stays at the desk. */
+export interface PhoneFinding {
+  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read, taken by no call. */
+  readonly id: string
+  readonly title: string
+  readonly body: string
+  readonly category: 'ordinary' | 'regression' | 'security'
+  readonly blocking: boolean
+  readonly state: 'open' | 'repaired' | 'withdrawn'
+  readonly confirmed: boolean
+  readonly round: number
+  readonly file?: string
+  readonly line?: number
+  readonly problem?: string
+}
+export interface PhoneFindingsResult {
+  readonly run: string | null
+  readonly open: number | null
+  readonly blocking: number | null
+  /** A review round is still out: its findings stay unseen until it closes, and the list is empty. */
+  readonly sealed: boolean
+  readonly findings: readonly PhoneFinding[]
+  readonly more: number
+  readonly problem?: string
+}
+
+/** What running a check again would do, shown before it is done. */
+export type PhoneCheckPreview =
+  | { readonly key: string; readonly check: string; readonly command: string; readonly commit: string; readonly timeout: number; readonly expiresAt: number }
+  | ({ readonly key: string } & PhoneActProblem)
+export type PhoneCheckRetryResult =
+  | { readonly key: string; readonly state: 'started'; readonly run: string }
+  | ({ readonly key: string } & PhoneActProblem)
+
+/**
+ * Whether a paired phone may start a saved Flow on this desk, and how many starts phones have had today. Host-owned,
+ * set only from the window (Settings › Mobile): no phone method reads or changes it. Off until the person turns it on.
+ */
+export interface PhoneStartsView {
+  readonly version: 1
+  readonly revision: number
+  readonly mayStart: boolean
+  readonly dailyStarts: number
+  /** The local day `started` counts, as `YYYY-MM-DD`. */
+  readonly day: string
+  readonly started: number
+  readonly remaining: number
+}
+
+/** One agent role of a Flow, as a phone lists it. `agent` only in a preview: the list weighs no seat. */
+export interface PhoneFlowSeat {
+  /** The role's id in the Flow. */
+  readonly role: string
+  /** `writer` may edit; `reviewer` only reads; `other` is anything else (a role that may publish or merge). */
+  readonly kind: 'writer' | 'reviewer' | 'other'
+  /** The Flow declares this role independent of a role that writes. */
+  readonly independent?: true
+  /** The ceiling the Flow gives the role. */
+  readonly grant?: 'read' | 'edit' | 'publish' | 'merge'
+  /** The agent that would be seated, as the snapshot labels agents. */
+  readonly agent?: PhoneAgentLabel
+}
+
+/** A saved Flow a phone can start in one project. */
+export interface PhoneFlowChoice {
+  /** The catalogue id. */
+  readonly id: string
+  /** Twelve hex characters: a digest of the saved text. Any edit changes it. */
+  readonly revision: string
+  readonly name: string
+  readonly summary?: string
+  readonly seats: readonly PhoneFlowSeat[]
+  /** The names of the Flow's command checks, in the file's order. */
+  readonly checks: readonly string[]
+  /** The names of its person steps (a merge decision, an acceptance): these wait at the desk. */
+  readonly person: readonly string[]
+}
+
+/** A refusal the person can act on, beside whatever identifies the call (`key`, or `id: ''` for a start). */
+export interface PhoneStartRefused {
+  readonly problem: string
+  readonly code: PhoneStartRefusal
+}
+
+export type PhoneFlowsResult =
+  | { readonly flows: readonly PhoneFlowChoice[] }
+  | ({ readonly flows: readonly never[] } & PhoneStartRefused)
+
+/** What starting this Flow now would do, spending nothing. The desk holds the token that redeems it, never the phone. */
+export interface PhoneFlowPreview {
+  readonly key: string
+  /** Epoch milliseconds; ten minutes after the preview. */
+  readonly expiresAt: number
+  /** The desk's name, as `deskName` in the snapshot. */
+  readonly machine: string
+  readonly project: string
+  /** The goal as the Run will carry it. */
+  readonly goal: string
+  readonly flow: { readonly id: string; readonly revision: string; readonly name: string }
+  readonly seats: readonly PhoneFlowSeat[]
+  /** Each command exactly as it will run. */
+  readonly checks: readonly { readonly name: string; readonly command: string }[]
+  readonly person: readonly string[]
+  /** The Flow's own loop limit. */
+  readonly budget: { readonly rounds: number; readonly withoutProgress: number }
+  /** Today's phone starts left, this one not yet counted. */
+  readonly startsLeft: number
+  /** What the person agrees to, one sentence each. */
+  readonly notes: readonly string[]
+}
+
+export type PhoneFlowPreviewResult = PhoneFlowPreview | ({ readonly key: string } & PhoneStartRefused)
+
+/** What became of a key: for a start whose answer never arrived. */
+export interface PhoneStartReceipt {
+  readonly state: 'unknown' | 'previewed' | 'starting' | 'started' | 'failed'
+  readonly id?: string
+  readonly run?: string
+  readonly problem?: string
+  readonly code?: PhoneStartRefusal
+}
+
+export type PhoneRunState = 'running' | 'needs-you' | 'checks-failed' | 'changes-requested' | 'ready' | 'stopped' | 'done'
+
+export interface PhoneTeamRunLight {
+  /** The Run ID. */
+  readonly id: string
+  readonly state: PhoneRunState
+  /** How many things wait on the person. */
+  readonly needs: number
+  readonly fromPhone?: true
+}
+
+/** One thing a Run waits on its person for. `desk`: a decision a phone cannot take today. */
+export interface PhoneRunNeed {
+  readonly kind: 'approval' | 'question' | 'desk'
+  readonly title: string
+  readonly detail?: string
+  /** The seat's conversation, `"<agent>:<session>"`: what the thread and the answer calls take. */
+  readonly session?: string
+  /** The id `workspace/approval/decide` (an approval) or `workspace/question/answer` (a question) takes. */
+  readonly request?: string
+  /** An approval, as a push says it: `high` is read in the thread before it is answered. */
+  readonly risk?: 'low' | 'high'
+}
+
+/** One round the Run opened. A Run's later steps depend on answers, so none is listed ahead. */
+export interface PhoneRunStep {
+  readonly n: number
+  readonly role: string
+  readonly kind: 'agent' | 'check' | 'person' | 'host'
+  readonly state: 'running' | 'waiting' | 'done' | 'stopped'
+  /** The word the step answered with, once it has. */
+  readonly outcome?: string
+  readonly agent?: PhoneAgentLabel
+}
+
+/** A check of the Flow and the latest result the desk recorded for it. */
+export interface PhoneRunCheck {
+  readonly name: string
+  readonly command: string
+  /**
+   * `passed`: exit 0, not timed out, on a clean checkout the desk proved stayed on one commit, and that commit is the
+   * Run's subject. A result for another commit is `stale`; any other result for the subject is `failed`.
+   */
+  readonly state: 'not-run' | 'running' | 'passed' | 'failed' | 'stale'
+  readonly exit: number | null
+  readonly timedOut?: true
+  /** The Flow's own word for this result. */
+  readonly outcome?: string
+  readonly commit: string | null
+  readonly at?: number
+}
+
+/** The latest review each reviewing seat recorded, with the commit it read. */
+export interface PhoneRunReview {
+  readonly role: string
+  readonly reviewer: PhoneAgentLabel
+  readonly independent: boolean
+  /** The recorded word, as the Flow names it. */
+  readonly verdict: string
+  readonly approves: boolean
+  readonly commit: string
+  readonly at: number
+  /** It read a commit that is not the Run's subject. */
+  readonly stale: boolean
+}
+
+/**
+ * A Team's latest Flow run as a phone reads it. Every state here is derived by the host from what it recorded: a
+ * check's exit status and commit, a review's verdict and commit, the head of the writing seat's checkout. Never from
+ * a transcript.
+ */
+export interface PhoneTeamRun {
+  readonly run: string
+  readonly team: string
+  readonly flow: { readonly name: string }
+  /** `other`: a command line, an MCP client, an assistant, a trigger or the Lead. */
+  readonly startedBy: 'phone' | 'desk' | 'other'
+  readonly startedByName?: string
+  readonly startedAt?: number
+  readonly endedAt?: number
+  readonly state: PhoneRunState
+  readonly reason?: string
+  readonly needs: readonly PhoneRunNeed[]
+  readonly steps: readonly PhoneRunStep[]
+  /** The commit the Run's change is on now. Null before a writer commits, while uncommitted work remains, or with several candidates. */
+  readonly subject: { readonly commit: string | null; readonly branch?: string; readonly candidates: number }
+  readonly checks: readonly PhoneRunCheck[]
+  readonly reviews: readonly PhoneRunReview[]
+  readonly landing: 'not-ready' | 'waiting-for-you' | 'landed'
+}
 
 /**
  * The values a phone may set on one of a session's permission controls: only ever as careful as now, or more.

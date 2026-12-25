@@ -310,6 +310,20 @@ export class EvidencePlane {
   }
 
   /**
+   * Every fact attributable to a Goal, as written and in the order written,
+   * judged against nothing: no look at any branch and no git read beyond
+   * finding the project. For a reader that compares each fact's own commit
+   * with one it read itself. Refuses a Goal the desk does not have.
+   */
+  async recordsForGoal(goal: string): Promise<readonly EvidenceRecord[]> {
+    const board = this.#port.board(goal)
+    if (!board) throw new Error(`There is no room ${goal} on this desk.`)
+    const project = await projectOf(board.cwd ?? board.root, board.root)
+    const { lines } = await this.store.read(project, 'evidence')
+    return factsOfGoal(goal, this.seats.all(), lines.flatMap((line) => (line.type === 'evidence' ? [line.record] : [])))
+  }
+
+  /**
    * Every fact attributable to a Goal, in the order they were appended, each
    * carrying its own freshly computed freshness. Unlike `board()`, this is
    * never folded to one winner per card and kind: a flow's evidence guard

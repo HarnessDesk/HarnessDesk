@@ -1,10 +1,22 @@
 import { join } from 'node:path'
 
 import { applyLibrary, planLibrary, readDefinition } from '@harnessdesk/agent-inventory'
-import { runtimeId } from '@harnessdesk/protocol'
+import { runtimeId, type HostParams } from '@harnessdesk/protocol'
 
+import { openSkill, screenDefinition, screenLibrary } from '../assistant-screen.js'
 import { assertAbsoluteCwd } from '../workspace.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
+
+/**
+ * Whether the library lists a skill under this name and place. That a file is
+ * in an open project is not enough for an assistant to read it as one, since
+ * an agent's settings, with whatever key they hold, are kept beside its skills.
+ */
+const listedSkill = async (ctx: HostContext, { kind, name, path, cwd }: HostParams<'library/definition'>): Promise<boolean> => {
+  if (kind !== 'skill') return false
+  const { entries } = await ctx.libraryUpdates().read(await ctx.runtimes.inventory(), cwd === undefined ? {} : { cwd })
+  return entries.some(entry => entry.kind === 'skill' && entry.name === name && entry.copies.some(copy => copy.path === path))
+}
 
 /**
  * One library, every agent: the skills and MCP servers on the machine, which
@@ -25,22 +37,23 @@ export const libraryMethods = {
 
   'library/read': async (ctx, params) => {
     assertAbsoluteCwd(params)
-    return ctx.libraryUpdates().read(await ctx.runtimes.inventory(), params)
+    const library = await ctx.libraryUpdates().read(await ctx.runtimes.inventory(), params)
+    return ctx.assistant ? screenLibrary(library, ctx.assistant.projects()) : library
   },
 
   'library/definition': async (ctx, params) => {
     assertAbsoluteCwd(params)
+    const profiles = (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? [])
+    // Where the file is comes last, with nothing to wait for before it is read: a project can close, and a link change, while the library is.
+    if (ctx.assistant && !(await listedSkill(ctx, params) && openSkill(params.path, ctx.assistant.projects()))) return null
     // Synchronous and small: one file and a bounded directory listing.
     // It is not worth a worker, and the sheet that asked for it wants it
     // in the same frame it opened in.
-    return readDefinition(
+    const definition = readDefinition(
       { kind: params.kind, name: params.name, path: params.path },
-      {
-        home: ctx.libraryUpdates().home,
-        cwd: params.cwd,
-        profiles: (await ctx.runtimes.inventory()).flatMap(agent => agent.inventoryProfile ?? []),
-      },
+      { home: ctx.libraryUpdates().home, cwd: params.cwd, profiles },
     )
+    return ctx.assistant && definition ? screenDefinition(definition) : definition
   },
 
   'library/plan': async (ctx, params) => {

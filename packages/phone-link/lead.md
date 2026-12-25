@@ -22,6 +22,7 @@ question included) and `more` past the list, so a count matches what is listed.
 | `lead/context/use` | `read` | `{}` | `LeadContextUse`: `{version: 1, windowTokens, usedTokens, percent, lastSummaryAt, lastSummaryAge?, compacting, full?}` (`lastSummaryAge` is how long ago in the desk's words, "2h ago"), the figure the Lead reads about itself |
 | `lead/repeat/control` | `run` | `taskId`, `action` | updated `LeadSchedule` |
 | `lead/budget/raise` | `answer` | `logicalGoalId`, `caps`, `expectedRevision` | `LeadWindowProjection` |
+| `lead/steer` | `run` | `text`, `key` | `LeadWindowProjection` |
 | `lead/spendLimit/set` | `answer` | `usdMicros`, `expectedRevision` | `LeadWindowProjection` |
 
 The phone never gets `lead/settings/update`, which also carries permissions and the provider key; the spending limit is the one setting it can change.
@@ -115,7 +116,7 @@ and job progress arrives separately.
 `workspace/read.pluginJobs` still lists up to two queued or running jobs
 with the remainder in `more`. A row may include `flow: {run, team?, role, card}`.
 These are identifiers only. A missing Team gives no navigation target.
-`workspace/team/start` still accepts only `flow: 'plan'`.
+`workspace/team/start` with `flow: 'plan'` and no `key` starts a plan, as before. With any other `flow` it starts a saved Flow as a Team run and needs the `key` of a `workspace/team/preview`; `docs/phone-team.md` in the desktop repository has the calls and their rules.
 
 ## Read schedule and run history
 
@@ -362,7 +363,7 @@ When the Lead's own request could not be made, or failed, the window carries `fa
   "wayOut": "resume",
   "failure": {
     "reason": "lead-request-rate-limited",
-    "detail": "The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped and nothing was spent. Try again after that.",
+    "detail": "The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped. Try again after that.",
     "cause": "rate-limit",
     "retryAt": 1765312345000
   }
@@ -372,7 +373,7 @@ When the Lead's own request could not be made, or failed, the window carries `fa
 | Field | Values | Meaning |
 | --- | --- | --- |
 | `failure.reason` | a `lead-request-…` code, the same as `waitReason` | The cause, as a code. Never shown. |
-| `failure.detail` | one sentence, at most 400 characters | The desk's words for the cause, what the try cost and what to do. Show it as it is. |
+| `failure.detail` | one sentence, at most 400 characters | The desk's words for the cause and what to do. Show it as it is. |
 | `failure.cause` | `auth`, `network`, `provider`, `timeout`, `rate-limit`, `request`; optional | The kind of cause, for an icon or a short word. Absent when the reason has none. |
 | `failure.fix` | `model-key`; optional | The person must enter the model key in Settings › Lead on the computer before another try can work. `wayOut` is then `null`: offer no Resume. |
 | `failure.retryAt` | milliseconds since 1970; optional | With `lead-request-rate-limited` only: when the wait the model service asked for ends. `detail` already says how long. |
@@ -405,7 +406,7 @@ When the person turns Mobile off on the computer, a phone connected on the same 
 
 ## Set or turn off the spending limit
 
-The spending limit is the person's standing dollar cap for each goal, and it is Off on a new desk. Off means no dollar cap: the goal still stops at its round cap, when the person stops it, on unknown or overflowing spend, and on the desk's own safety stops. Request:
+The spending limit is the person's standing dollar cap for each goal, and it is Off on a new desk. With the limit Off, unreadable worker cost does not hold work. The round cap, deadline, the person's Stop and the desk's safety stops still apply. Overflowing or incomplete accounting and unresolved effects still hold or stop work. Request:
 
 ```json
 {
@@ -419,7 +420,7 @@ The spending limit is the person's standing dollar cap for each goal, and it is 
 
 `usdMicros` is `null` for Off or an integer from 1 to 999,999,999,999 USD micros (exactly 1,000,000,000,000 is how Off reads in caps); nothing else is accepted, and the params are closed. `expectedRevision` is the last window projection revision; a stale one returns `lead-revision-stale`, and a refused change returns `lead-operation-refused`. It is a standing setting: it applies to the goal in hand and to every later goal. Off never lifts a figure the person approved on a plan card or a repeat; a set limit still caps one. A goal with the limit Off still stops at the desk's $1,000,000 safety ceiling. Like a raise, it is the person's own decision: it applies to the goal in hand at once without an approval card, never changes rounds or permissions, and never clears a stop. A limit set below what the goal has already spent stops it. Plans the Lead drafts are capped at the limit, and a plan drafted while Off carries no dollar cap of its own.
 
-The result is a `LeadWindowProjection`. `settings.spendLimitUsdMicros` is the standing limit, `null` when Off; it is absent only on a desk that has not recorded the setting yet, where `settings.caps` is the guide. Wherever `caps.usdMicros` is exactly 1,000,000,000,000 (the portable ceiling) in the settings, the thread budget or a plan contract, there is no limit: render it as “No spending limit”, never as a figure, and show no progress toward it. No allowance warning is sent while the limit is Off.
+The result is a `LeadWindowProjection`. `settings.spendLimitUsdMicros` is the standing limit, `null` when Off; it is absent only on a desk that has not recorded the setting yet, where `settings.caps` is the guide. Wherever `caps.usdMicros` is exactly 1,000,000,000,000 (the portable ceiling) in the settings, the thread budget or a plan contract, there is no limit: show nothing about money for it, neither a figure nor progress toward one. No allowance warning is sent while the limit is Off.
 
 ## New thread cards
 
@@ -463,7 +464,7 @@ At 80%:
 }
 ```
 
-Render At 80%, the observed dollar total and cap in warning tone, “At $5.00 the goal stops”, and Raise limit…. The figure was known at observation time; do not infer current spend from it. The thread's budget now includes its current `logicalGoalId`. Use its caps only for a matching warning. Hide Raise limit after acceptance or decline, or when the warning belongs to a different goal; keep it for a stopped current goal. Open a local person dialog for dollars, rounds or both, using the current projection's caps as the starting values. Submit `lead/budget/raise` with this `logicalGoalId` and the latest projection revision. A finished or different goal returns `lead-thread-closed`; a stale revision also refuses the change.
+The host writes this only for a goal with a spending limit. The computer shows “At 80% of the spending limit”, “At $5.00 the goal stops” and Raise limit…, without the observed total; a phone leaves the entry out. A client that does offer the raise follows these rules. The thread's budget now includes its current `logicalGoalId`. Use its caps only for a matching warning. Hide Raise limit after acceptance or decline, or when the warning belongs to a different goal; keep it for a stopped current goal. Open a local person dialog for dollars, rounds or both, using the current projection's caps as the starting values. Submit `lead/budget/raise` with this `logicalGoalId` and the latest projection revision. A finished or different goal returns `lead-thread-closed`; a stale revision also refuses the change.
 
 Second-look and allowance-warning cards from earlier goals remain in `thread.decisions`, with their original `position` and **no `choice` field**. Other entries still require their existing person choice. Render these informational entries read-only in journal order. The history shares the existing newest-64 and byte limits. For example:
 
@@ -771,7 +772,7 @@ The host builds one digest for a device that has been away, and keeps what each 
 {"version":1,"digest":{"version":1,"id":"away-1767200000000-1767210800000","kind":"away","from":1767200000000,"to":1767210800000,"items":[{"kind":"waiting","id":"work-4","title":"Rename the status column","fact":"An approval waits for you"},{"kind":"done","id":"work-1","title":"Update the onboarding copy"}],"more":0,"spentUsdMicros":1200000},"asks":[{"id":"message-4","status":"answered","answer":{"option":"Start it","by":"iPhone","at":1767209000000}},{"id":"message-7","status":"expired","expiresAt":1767205000000}],"brief":{"enabled":false,"at":"07:30"}}
 ```
 
-Draw the digest card at the top of the Lead thread when `digest` is not null: its items in the order Needs you, Stopped or stuck, Done, a `more` note when `more > 0`, the spend, and the optional `summary` above them. Dismissing sends `lead/presence/dismiss` with the card's `id`; the same digest stays on the desktop. `kind` is `away`, `recap` or `brief` (the title is While you were away, What happened or Morning brief).
+Draw the digest card at the top of the Lead thread when `digest` is not null: its items in the order Needs you, Stopped or stuck, Done, a `more` note when `more > 0`, and the optional `summary` above them. `spentUsdMicros` and `summaryUsdMicros` stay in the answer for a client's own use; the card does not show them. Dismissing sends `lead/presence/dismiss` with the card's `id`; the same digest stays on the desktop. `kind` is `away`, `recap` or `brief` (the title is While you were away, What happened or Morning brief).
 
 While the app is open, read `lead/presence/read` with `active: true` about every 30 seconds (and when the app returns to the front), so the desk never offers back what the phone watched; a read made while the app is in the background sends `active: false`. The `presence` topic (read tier) carries `{"v":1}` and no text whenever an ask was answered or expired elsewhere or a brief arrived: read the view again when it comes. It also comes when the Lead is turned off on the desk (or a feature problem stops it); the read is then refused with `lead-unavailable`, which is how the phone learns the Lead is off. Turning the Lead on sends the Lead itself on the `lead` topic, the same projection `lead/thread/read` answers, so a phone that last heard the Lead was off shows it again without asking. A question whose `expiresAt` has passed offers no answer from that moment, even before the next read.
 

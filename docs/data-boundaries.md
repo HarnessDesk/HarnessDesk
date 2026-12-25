@@ -111,7 +111,9 @@ backup import can replace it. Explicit Lead and Mobile choices live in
 travel only when the person exports a backup: the optional `features` sidecar
 contains acknowledged partial booleans, never launch defaults, pending intents,
 repair markers, provider keys or phone identities. Unknown or transitioning
-choices are omitted. Import validates the sidecar before any writes and applies
+choices are omitted. A background host leaves its own Mobile choice, and whether
+its account can be reached, as they are when a backup is restored onto it.
+Import validates the sidecar before any writes and applies
 choices through the live host lifecycle, so restoring an explicit On may open
 the corresponding lane below. Feature controls are desktop-only; phones and
 agent tools cannot change them. Local phone access adds a
@@ -132,10 +134,27 @@ then goes to that agent's vendor (see [Vendor clouds](#vendor-clouds--already-ha
 this is on by default and is turned off with **Use other agents too** in
 Settings › Permissions.
 
-`harnessdesk mcp` speaks only to the MCP client that started it, over standard
+`harnessdesk mcp` speaks only to the assistant that started it, over standard
 input and output, and to the desk's local socket. It makes no network request.
-The number of starts MCP clients have made today is kept in
-`client-starts.json` in the desk's state folder.
+What you allow is what it can hand that assistant, and what an assistant reads
+goes to that assistant's provider: agents and their models, the projects open on
+the desk, plugins, tasks and Teams with their results and code changes. Your own
+chats are not in it, and neither is any folder outside those projects: a task's
+changes are shown for the project that is open, not for the rest of its
+repository or for another worktree of it. It also reads the names of the skills
+and tool servers your agents have, wherever they are kept; what a skill says or
+is for is shown only for one in an open project, and how a tool server is
+started is not shown at all. What HarnessDesk's own plugins read for an
+assistant, what a task changed and what a skill says leave out files, lines and
+changes that look like they hold a password, a key or a token; a plugin you
+installed answers for itself. With Start work, that includes what a plugin's
+tool answers, and the tool may use the network as far as you let that plugin.
+Which assistants you have answered, and what each may do, is kept in
+`assistants.json` in the desk's state folder: the name each gave, your answer,
+and when it was last used. How many times they started work today is in
+`client-starts.json` beside it. Neither file holds a key, and a backup carries
+neither, so a restored desk asks again. A count file that cannot be read is kept
+beside the new one under a `.corrupt-` name, and no more work starts that day.
 
 **Retention:** yours. Deleting the folder deletes it.
 
@@ -310,6 +329,10 @@ removing a saved machine or quitting closes the connection.
 
 Settings › Mobile › Enable Mobile enables a LAN WebSocket listener.
 `HARNESSDESK_PHONE_LINK=1` is only the default for a desk with no explicit choice.
+A background host has no window, so `harnessdesk-host phone on` enables the same
+listener and `harnessdesk-host phone pair` shows the code and asks its person
+before a phone is let in. Those commands reach the host over loopback with the
+launch token from its owner-only state file, and draw the code locally.
 Settings › Mobile
 issues a code containing the desk's public key, local endpoints and an
 enrollment secret that works once for ten minutes. The phone proves its key;
@@ -409,7 +432,57 @@ has an opaque runtime id, the adapter's own scrubbed name and that agent's
 model list; none carries a path or account. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
-agents; its model and effort are checked against that agent's own catalogue. It can also send to the Lead, stop or resume
+agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
+(`docs/phone-actions.md`). With Run it sends words to add to a running turn or
+to the Lead's worker, each with a key it made; the desk keeps, for 48 hours in
+`phone-acts.json` in its state directory, each such key with the device id
+that sent it, what it was for and its short answer, and never the words. With
+Read it is sent a session's background tasks (each one's id, label, kind,
+state, command line, times and a one-line summary, never its output) and a
+review's findings (each one's title, text of at most 1,200 characters,
+category, state, round, and a repository-relative file and line). With Run it
+is sent, before a check is run again, that check's exact command and the commit
+it would run at; a command that names a home folder or holds what reads as a
+key is not sent and not run from a phone. The Lead's timetable reaches a phone
+with each project's name in place of its folder's path.
+A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
+with **Show link** and reaching this computer through the account's relay only.
+It is granted reading and nothing else, and is sent less than a phone: the
+desk's name and, for each row of the work, its id, whether it is a session or
+a Team, its title, project name, archived mark, phase, one status line, when
+it last changed, and a Team's run id, state and count of things waiting. It
+can also read one Team's run, cut by name too (without the name of whoever
+started it and without the ids a phone's answers take), and that Team's change
+as a phone reads it, and remove itself. It is sent no usage, no Lead board, memory or autonomy, no
+models or agents, no seat, cost or plugin job, and no notification. The desk
+tells a device its kind and grants as it pairs or signs in. A pairing code
+says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
+off), a phone with Run can start a Flow saved in an open project as a Team run
+(`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
+revision, a goal of at most 2,000 characters and a key it made; never Flow
+text, seats or commands. It is sent, for the Flows it can start, each one's id,
+name, summary, role names with their ceilings, check names and person steps;
+and for a preview the desk's name, the agent and model each seat would get,
+each check's command as the Flow file has it (a Flow whose command names a
+home folder or holds what reads as a key, a cookie header or another
+credential is not offered to a phone, and neither is one whose file name is an
+address or key-shaped), the Flow's
+loop limit and the starts left today. The desk keeps the switch, the day's count and, for 48
+hours, each key with the device id that sent it and its outcome (the Team and
+Run ids, or the refusal's sentence; for a stop, the Team and the Run it stops) in `phone-starts.json` in its state
+directory; the goal's text is not kept there. A `phone-starts.json` the desk
+cannot read is left as it is and, once the person sets the switch again, kept
+beside the new one as `phone-starts.json.damaged-<hash>`. A Run started this way records
+the phone's device id and name. With Read, a phone can read a Team's latest
+Flow run: the Run id, the Flow's name, the name of the phone that started it,
+each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status and commit
+(nothing a check printed: that stays in the desk's evidence),
+each reviewing seat's agent, verdict word and commit, the writing checkout's
+current commit and branch name, and what the Run waits on (a seat's request,
+by the id the phone's answer takes). It can read the writing seat's change as
+it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
+in any of it. The notification for a Team that needs its person is the
+Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
 checks. Approval decisions require Answer, as does setting or turning off the
 Lead's spending limit; the phone never changes the Lead's other settings,
@@ -454,6 +527,33 @@ may add Run, role, card and optional Team ids. They carry no project path,
 full log or artifact bytes. See the [wire contract](../packages/phone-link/lead.md#flow-questions-and-jobs).
 
 The same plugins can send the person a note (`ctx.notify`, the `notify` proposal; `docs/phone-cards.md`). A note is its plugin's manifest id and name, a title of one line (at most 120 characters, scrubbed as card text is), the name of one of the plugin's cards or none, when it was sent, and for a summary how many notes it stands for. The desk sends at most three of a plugin's notes an hour and folds the rest into one summary when the hour is up. It keeps the newest 50 notes in memory only and drops a plugin's notes when the plugin stops or is removed. With Read, a phone reads its notes (`phone/cards/notes`, named with the calling phone the same way as `phone/alerts/read`) and mutes or unmutes a plugin for itself (`phone/cards/mute`); the desk keeps each phone's mutes, the phone's device id and the plugin ids it muted, in `phone-cards/mutes.json` in its home, and drops a phone's entry when the phone is removed. When a note is sent or goes, or a mute changes, the desk sends the topic `notes` (read tier) with `{ v: 1 }` and nothing else. A note is pushed to each account-linked phone that has not muted its plugin, sealed like the desk's other pushes (see the account section). The workspace snapshot also carries up to two of the desk's running or queued plugin jobs as Live Activity rows, from plugins allowed **Show cards on your phone**: each job's plugin id and name, its id, its title (scrubbed, at most 80 characters), queued or running, how far along it is in hundredths, and its progress message (scrubbed, at most 40 characters), with a count of the rest.
+
+### Signing agents in from a phone
+
+Off for every phone until its person allows it for that phone, in Settings ›
+Mobile or with `harnessdesk-host phone sign-ins <id> on`. It is a permission of its own,
+`signIn`, and no default or other permission includes it.
+
+A phone with it receives, over its end-to-end encrypted session, each agent's id,
+name and brand, whether it is signed in, the ways a phone can finish, and for the
+rest the command to run on the computer. It never receives an account name,
+address or plan. The phone that starts a sign-in, and only that phone, also
+receives the vendor's page and the code to type, and may send back the code the
+page showed. Other phones with the permission hear that the agent is busy. The
+topic `signIns` carries `{ v: 1 }` and nothing else.
+
+The agent's own tool on this computer makes the sign-in and talks to its vendor
+as it does for any other sign-in. The phone's browser opens the vendor's page
+directly. What the sign-in makes stays where the agent keeps it on this computer
+and is never sent to a phone or to another computer. This path adds no request of
+HarnessDesk's own; an agent signed in from a phone is then used as one signed in
+at the desk is.
+
+The page and the code are kept in memory until the sign-in ends, at most fifteen
+minutes, and how it ended for ten more. They are in no file, log or notification.
+The host log records when a phone sign-in started and ended, with the phone's
+device id, the agent, the way and the outcome. The full contract is
+[phone-sign-in.md](phone-sign-in.md).
 
 ### Optional phone use of this computer's apps
 
@@ -1020,10 +1120,19 @@ and reads account name, email, picture URL and linked-phone metadata. The
 host fetches the picture over HTTPS without browser cookies or a referrer,
 accepting only a bounded raster image at a public address. It passes image
 data to the renderer; the renderer keeps its local-only image policy. No prompt, file, transcript,
-agent credential or project path is sent through this lane; a push to a linked phone travels sealed, as described
+agent credential or project path is sent through this lane (the names, goals and states an assistant you connect may
+read are the one thing apart: [below](#an-assistant-connected-through-your-account--only-after-you-make-its-code-and-press-allow)); a push to a linked phone travels sealed, as described
 below, and the service cannot read it.
 
-The desktop host's complete account request inventory is below. Paths are
+The desk key, session and cached account data are sealed on this computer: by the
+system keystore for the desktop, and for a background host by a key made from the
+passphrase its person types at `harnessdesk-host start --unlock`. That key and the
+passphrase stay in the host's memory and are sent nowhere; `host-key.json` in the
+host's data directory holds a salt and a check value. A background host started
+without the passphrase makes no account request at all. `harnessdesk-host account …`
+asks for the same operations as Settings › Account and adds none.
+
+The host's complete account request inventory is below. Paths are
 relative to that origin. JSON requests carry
 `Content-Type: application/json`; authenticated rows carry the renewable desk
 token as `Authorization: Bearer …`. Host JSON requests have a ten-second deadline; picture downloads have a
@@ -1037,15 +1146,15 @@ never become the desktop's desk token.
 | Browser opens `GET /link#code=…` | Verification URL with the short code in its fragment; the fragment is not part of the HTTP request | After creating the pending request, or choosing Open page again; the person approves the named desk in the browser. The page says when approving reuses this computer's earlier record, and lists the account's other computers with the same name, with the day each was added, for the person to remove in the same approval. **Copy link** puts the same URL on the desk's clipboard, for a browser on another device; on Linux the desk hands it to `xdg-open`, which runs locally and sends nothing itself |
 | `POST /v1/desk-link/poll` | The pending request's poll secret | While approval is pending, at the service's interval clamped to 1–30 seconds; also during best-effort unfinished-sign-in cleanup on Cancel or startup |
 | `POST /v1/desk/session` | Desk public key, challenge and signature proving the desk key; the record secret, so a record approved before the desk kept one is given its hash; for a record an approval reused, that record's id (`deskId`), which the signature covers | After approval or whenever the saved desk session has at most 60 seconds left; it follows a new challenge. A refusal signs this desk out here, as a refused account read does |
-| `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in, and within a second of turning Mobile on, or of turning Reachable from your phone on while Mobile runs. Never on a timer: while Mobile runs, the desk reads it again only when something says its list of linked phones may have moved — the relay lets a connected phone go because the account ended its link or names a phone whose link the account ended, connected or not (one read for a phone however many ways the relay says it, and none for a phone the list no longer names), the relay refuses this desk, the relay comes back after a drop such as the computer sleeping, or first connects more than a minute after it was turned on (reads for a return are at least ten minutes apart: a return sooner is read once when the ten minutes end, unless another read came first, and a wait for it ends with sign-out, or with Reachable or Mobile turned off), the service refuses a push because the phone is not linked to this desk or no longer accepts this desk's session, or a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above). Reasons that arrive before a read starts share it. Reads for what the relay or the service said (a phone revoked, this desk refused, a push refused) are at least a minute apart however often it is said: one asked for sooner is read once when the minute ends, unless another read came first. A failed read is tried again while Mobile is on, or until a restored sign-in first reaches the service: after 30 seconds, then twice as long each time up to 15 minutes, starting over once a read succeeds; turning Mobile off lets a retry already waiting be the last |
+| `GET /v1/desk/account` | Desk bearer token; no body | After approval, on restoring an existing sign-in, and within a second of turning Mobile on, or of turning Reachable from your phone on while Mobile runs. Never on a timer: while Mobile runs, the desk reads it again only when something says its list of linked phones may have moved — the relay lets a connected phone go because the account ended its link or names a phone whose link the account ended, connected or not (one read for a phone however many ways the relay says it, and none for a phone the list no longer names), the relay refuses this desk, the relay comes back after a drop such as the computer sleeping, or first connects more than a minute after it was turned on (reads for a return are at least ten minutes apart: a return sooner is read once when the ten minutes end, unless another read came first, and a wait for it ends with sign-out, or with Reachable or Mobile turned off), the service refuses a push because the phone is not linked to this desk or no longer accepts this desk's session, or a paired phone the last read did not name asks whether alerts reach it or signs in through the relay (at most once in five seconds for one phone; `phone/alerts/read` above), or this desk holds a browser or an assistant that no read has named since it paired or since the desk signed in, or one whose link the account ended as it was being let in (one read that succeeds, asked after it paired, settles it). Reasons that arrive before a read starts share it. Reads for what the relay or the service said (a phone revoked, this desk refused, a push refused) are at least a minute apart however often it is said: one asked for sooner is read once when the minute ends, unless another read came first. A failed read is tried again while Mobile is on, or until a restored sign-in first reaches the service: after 30 seconds, then twice as long each time up to 15 minutes, starting over once a read succeeds; turning Mobile off lets a retry already waiting be the last |
 | Picture `GET` to the returned HTTPS picture URL | Raster accept header; no cookies, credentials or referrer | When account metadata names a picture not already cached; the host validates the public address and bounded image before supplying local image data |
 | `POST /v1/account/profile` | Desk bearer token and exactly `{nickname: string \| null}`; no account target or provider fields | When Display name Save is confirmed; blank editor values reset with null. Updated id/nickname/provider metadata is cached only in this origin’s encrypted account file |
 | `POST /v1/desk/rename` | Desk bearer token and new desk name | When Rename is confirmed while signed in; a signed-out rename only saves locally |
 | `POST /v1/links/revoke` | Desk bearer token, desk id and phone device id | When Unlink is confirmed in Settings › Mobile; followed by an account refresh |
 | `POST /v1/desks/revoke` | Desk bearer token and this desk's id | On ordinary sign-out, or best-effort cleanup of an approved but unfinished sign-in; local-only sign-out makes no account request |
 | `POST /v1/account/delete` | Desk bearer token and an empty JSON object | After confirming Delete account; session renewal may first obtain a challenge and session |
-| `POST /v1/invites` | Desk bearer token and an empty JSON object | When Show code or New code is chosen in Settings › Mobile while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
-| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
+| `POST /v1/invites` | Desk bearer token and an empty JSON object; for a browser's link, `{ "kind": "browser" }`, and for an assistant's code, `{ "kind": "assistant" }` | When Show code or New code is chosen in Settings › Mobile, or Connect or New code for an assistant in Settings › Permissions, while signed in, Reachable from your phone is on and the phone link runs; the one-time invite goes into the pairing code only |
+| `POST /v1/links/revoke` (queued) | As above | After a phone the account linked is removed in Settings › Mobile, or an assistant in Settings › Permissions; while the account cannot be reached, the device id waits in `relay-unlinks.json`, in the phone link's folder under the HarnessDesk home, and is sent once it can |
 | `POST /v1/push/send` | Desk bearer token; the phone's device id, its push key's number (`kid`), a 12-byte nonce, the sealed push, priority `high`, and a collapse tag (22 characters of a SHA-256 hash of the item's Inbox id, or of the note's id) | When something newly needs you in the Inbox, a Team's Run finishes with completion alerts enabled, or a plugin allowed **Show cards on your phone** sends a note. With Reachable from your phone on and Mobile running, the signed-in desk sends one request per account-linked phone paired here with Read. An Inbox item already waiting when pushing began is skipped, as is one that returns within ten minutes, unless you answered it in between: a conversation whose last open request you answered is pushed again when it asks for something new. The desk sends at most 30 a minute and 12 a minute per phone, and notes at most 6 a minute counted apart from those, so a note never holds back an ask; it holds off for a minute after the service says too many, and leaves an unregistered phone alone for ten minutes. A push refused with 401, the service no longer accepting this desk's session, also holds pushes for a minute and has the account read, which signs the desk out here if the read is refused too. A failure is logged and dropped |
 
 New room user actors may record the host-known account id and the nickname or provider display name at the initiating action. Email addresses, credentials and pictures never enter an actor. Historical user actors without recorded identity remain anonymous; later sign-ins never relabel them. This stamp reads current host metadata synchronously and makes no account request.
@@ -1179,11 +1288,91 @@ on this Mac are unaffected.
 Agent accounts and all local work stay available. Turning Reachable from your
 phone off closes the relay connection.
 
+### An assistant connected through your account — only after you make its code and press Allow
+
+Unlike your phone, an assistant is not end-to-end encrypted. HarnessDesk’s
+service and the assistant’s company can read what passes: the names of your
+projects and Flows, each Team’s goal, and the state of each Run. HarnessDesk
+keeps none of it and writes none of it to a log. What the assistant’s company
+keeps is up to that company. Your conversations, code, commands, check output
+and file paths are never sent.
+
+An assistant on another company's servers cannot hold a device's key, so
+HarnessDesk's service holds one for it. The session between that service and
+this computer is still encrypted, and the relay between them reads nothing.
+This computer makes every answer for an assistant from a list of its own, field
+by field, before anything is encrypted. Beside the words above an answer carries
+ids, times, counts and yes or no. The whole list is in
+[Device kinds](device-kinds.md#an-assistant), and a test fails when an answer
+and that list differ. An assistant hears no event and gets no notification.
+
+With **Start work** it can start a saved Flow in a project open here, and the
+goal it sends for that passes the same way. Its code names no computer, and
+Settings offers one only while the account service says, in its answer to
+`GET /v1/desk/account`, that it makes them. Until it does, nothing connects this
+way.
+
+**Retention:** the service keeps that the connection exists: which assistant, the
+ids of its device and of this computer, its device key sealed with the
+assistant's own token, and times. This computer keeps the assistant's entry, with
+the name it gave and what you allowed, in `phone-devices.json` beside your
+phones; the keys of its start requests and what became of each in
+`assistant-starts.json`; and its share of the day's starts in
+`client-starts.json`. The audit log keeps what each asked, what you decided and
+which name it was. The connection ends when you remove it in Settings ›
+Permissions, when the account ends its link, or when this computer signs out.
+
 ## Account transport boundary
 
 Signing in does not enable hosted execution or work synchronization, and opens
 no relay connection until Reachable from your phone is turned on. Local phone
 pairing and agent/provider connections have their own boundaries above.
+
+## Planned, not built yet: a sealed list of recent Runs
+
+**The app does not do this today.** It has no switch for it and sends nothing,
+and our service has no place to keep it. Only the format exists, in
+`packages/crypto/src/page.ts`, and nothing uses it. This section says what the
+list will be allowed to hold, before anyone builds the rest.
+
+**What it is for:** reading on your phone how the last Runs went while the
+computer is off. It will be off until you turn it on, with a switch of its own,
+and will need a signed-in HarnessDesk account with Reachable from your phone on.
+
+**What it will hold:** the format's version, the time it was made and, for at
+most 50 Runs that ended or changed in the 30 days before that: the Run's id,
+title (at most 80 characters) and project name (at most 60, never its path); its
+state, start and end; why it ended, from a fixed list of reasons; how many checks
+passed, failed or did not run; how many reviews approved or asked for changes;
+and whether it waits on you. A title is free text and holds whatever was typed
+into it. Nothing else will be in it: no conversation, code, diff, output, file
+name, path, branch, account, cost or model name.
+
+| Request | What it will carry | When |
+| --- | --- | --- |
+| Write the list | The desk's token and the sealed list | When a Run ends or its state changes, at most every five minutes; at once after a phone is paired or removed |
+| Read the list, from a phone | An authorization for that phone, that computer and that account, checked against the live link | When the phone shows a computer that is not connected |
+| Delete the list | The desk's token | When the switch is turned off, repeated until the service confirms |
+
+**Who will be able to open it:** only phones paired with that computer, allowed to
+read there and linked to the same account. The computer will seal each list under
+a new key, seal that key separately for each of those phones, and sign the whole.
+Our service will hold no key that opens it, and cannot recover it for you: the
+original is on your computer. A browser or an assistant will never be given a key.
+
+**What our service will see:** which computer has a list and which account it
+belongs to; which phones it is for, with a key number for each; the format's
+version and a counter, so how many lists were made; which of four padded sizes it
+is; and when it is written, read and deleted, and from which address. The service
+could hold back a new list, so the phone will always show when the list was made.
+
+**Retention:** one list per computer, replaced each time. It will be deleted when
+you turn the switch off, remove the computer or delete the account. 30 days after
+it was written it will no longer be served, and then it will be deleted, so a Run
+on it can be up to 60 days old. Signing out everywhere will not delete it, but
+your phones cannot fetch it until they sign in again. The computer will say it is
+deleted only when the service answers that there is none. A phone you removed can
+still open the lists made for it before that.
 
 ## Local provenance
 

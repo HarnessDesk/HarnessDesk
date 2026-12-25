@@ -1,6 +1,8 @@
 import { createLeadState } from '../state/lead'
 import { sessionBranchesFixture } from './session-branches-fixture'
 import { GITHUB_SOURCE, githubFile, githubPlan } from './library-github-fixture'
+import { createAssistantsState } from '../state/assistants'
+import { answerAssistants } from './assistants-fixture'
 import { createPhoneState } from '../state/phone'
 import { FRAME } from '../design/frame'
 import { DOCUMENT_DIFF } from './run-shapes-fixture'
@@ -1013,10 +1015,22 @@ class PreviewStore {
     return { enabled, available: reason === undefined, ...(reason ? { reason } : {}), permissions, session: enabled ? session : null }
   }
 
+  /** Whether a paired phone may start a saved Flow, as the fixture desk holds it: off, as a new desk is. */
+  phoneStarts: import('@harnessdesk/protocol').PhoneStartsView = { version: 1, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+
   /** The desk's answer to a phone-link or screen method, from what a frame put there; undefined for any other method. */
   answerPhone(method: string, params?: unknown): unknown {
     if (method === 'phone/state') return this.phone.state
-    if (method === 'phone/pairing') return { id: `preview-${++this.#pairingSerial}`, url: 'harnessdesk://pair?c=preview', expiresAt: Date.now() + 600_000, addresses: [], away: false }
+    if (method === 'phone/starts/get') return this.phoneStarts
+    if (method === 'phone/starts/set') {
+      const { mayStart } = params as { mayStart?: boolean }
+      this.phoneStarts = { ...this.phoneStarts, revision: this.phoneStarts.revision + 1, ...(mayStart === undefined ? {} : { mayStart }) }
+      return this.phoneStarts
+    }
+    if (method === 'phone/pairing') {
+      const kind = (params as { kind?: 'browser' | 'assistant' } | undefined)?.kind
+      return { id: `preview-${++this.#pairingSerial}`, ...(kind ? { kind } : {}), url: `harnessdesk://pair?c=preview${kind === 'assistant' ? 'Preview'.repeat(68) : ''}`, expiresAt: Date.now() + 600_000, addresses: [], away: kind !== undefined }
+    }
     if (method === 'screen/state') return this.screenState
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
@@ -1030,6 +1044,10 @@ class PreviewStore {
   /** The phone link, answered from what a frame puts there with `phone.changed`. */
   readonly phone: ReturnType<typeof createPhoneState> = createPhoneState({
     request: async (method: string, params?: unknown) => (this.answerPhone(method, params) ?? this.phone.state) as never,
+  })
+  /** The assistants, answered as the host would from what a frame puts there with `assistants.changed`. */
+  readonly assistants: ReturnType<typeof createAssistantsState> = createAssistantsState({
+    request: async (method: string, params?: unknown) => answerAssistants(this.assistants.state, method, params) as never,
   })
   #snapshot: AppSnapshot
   #teamFrameSerial = 0
@@ -1842,14 +1860,11 @@ class PreviewStore {
   loadClientsMayAnswer = async (): Promise<boolean> => this.clientsMayAnswer
   setClientsMayAnswer = async (value: boolean): Promise<boolean> => { this.clientsMayAnswer = value; return true }
   private mcpStarts: import('@harnessdesk/protocol').McpStartsView = {
-    version: 1, revision: 0, mayStart: false, dailyStarts: 5, day: '2026-11-11', started: 0, remaining: 5, source: 'stored',
+    version: 1, revision: 0, dailyStarts: 20, day: '2026-11-11', started: 0, remaining: 20,
   }
   loadMcpStarts = async (): Promise<import('@harnessdesk/protocol').McpStartsView> => this.mcpStarts
-  setMcpStarts = async (
-    _revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number },
-  ): Promise<import('@harnessdesk/protocol').McpStartsView> => {
-    const dailyStarts = patch.dailyStarts ?? this.mcpStarts.dailyStarts
-    this.mcpStarts = { ...this.mcpStarts, ...patch, revision: this.mcpStarts.revision + 1, remaining: Math.max(0, dailyStarts - this.mcpStarts.started) }
+  setMcpStarts = async (_revision: number, dailyStarts: number): Promise<import('@harnessdesk/protocol').McpStartsView> => {
+    this.mcpStarts = { ...this.mcpStarts, dailyStarts, revision: this.mcpStarts.revision + 1, remaining: Math.max(0, dailyStarts - this.mcpStarts.started) }
     return this.mcpStarts
   }
   loadQuestionWait = async (): Promise<'5m'> => '5m'

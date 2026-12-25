@@ -1,5 +1,5 @@
 import type { LeadState } from '@harnessdesk/lead'
-import { LEAD_AUTONOMY_LABELS, LEAD_DIGEST_GROUP_LABELS, LEAD_PRESENCE_LIMITS, LEAD_RULE_TITLES, leadDigestGroup, capLeadPushText, formatLeadDollars, leadMessageAsk, quoteLeadWorkText, leadDigestPushParts, leadDigestPushText, parseLeadBriefSettings, parseLeadDigest, parseLeadPresenceView, parseStoredLeadDigest, isLeadDigestRefId,
+import { LEAD_AUTONOMY_LABELS, LEAD_DIGEST_GROUP_LABELS, LEAD_PRESENCE_LIMITS, LEAD_RULE_TITLES, leadDigestGroup, capLeadPushText, leadMessageAsk, quoteLeadWorkText, leadDigestPushParts, leadDigestPushText, parseLeadBriefSettings, parseLeadDigest, parseLeadPresenceView, parseStoredLeadDigest, isLeadDigestRefId,
   type LeadAsk, type LeadAskState, type LeadProactive, type LeadBriefSettings, type LeadBriefUpdate, type LeadDeviceRef, type LeadDigest, type LeadDigestItem,
   type LeadDigestKind, type LeadDigestRef, type LeadPresenceView, type LeadWorkBoard, type LeadWorkCard,
   type LeadAutonomyChange, type LeadAutonomyMode, type LeadDeskSummary, type LeadMemoryEntry } from '@harnessdesk/protocol'
@@ -541,11 +541,14 @@ export class LeadPresenceStore {
   }
   #view(mark: Mark | undefined): LeadPresenceView {
     const brief = this.#stored.briefDigest
-    const showBrief = brief && mark && mark.briefDone !== brief.id && this.#stored.briefDone !== brief.id && this.ports.now() - brief.to < BRIEF_LIFE_MS ? brief : null
+    const showBrief = brief && (brief.items.length || brief.more) && mark && mark.briefDone !== brief.id && this.#stored.briefDone !== brief.id && this.ports.now() - brief.to < BRIEF_LIFE_MS ? brief : null
     // A digest inside the span the person dismissed on any device holds nothing they have not seen.
     const covered = (digest: LeadDigest) => (this.#stored.seen ?? []).some(span => digest.from >= span.from && digest.to <= span.at)
-    const pending = mark?.pending && !covered(mark.pending) ? mark.pending : null
-    return parseLeadPresenceView({ version: 1, digest: showBrief ?? pending, asks: this.#askStates(), brief: this.#stored.brief })
+    const held = mark?.pending
+    const pending = held && (held.kind === 'recap' || held.items.length || held.more) && !covered(held) ? held : null
+    // A recap the person just asked for comes before a brief they have not dismissed; the brief returns once it is dismissed.
+    const asked = pending?.kind === 'recap' && showBrief && pending.to >= showBrief.to
+    return parseLeadPresenceView({ version: 1, digest: asked ? pending : showBrief ?? pending, asks: this.#askStates(), brief: this.#stored.brief })
   }
 
   /**
@@ -611,7 +614,7 @@ export class LeadPresenceStore {
       // The digest read in step one may have been dismissed (or replaced) while the paragraph was fetched: it stays so.
       if (mark.pending?.id !== plan.replaces) return this.#view(mark)
       const digest = this.#finish(plan, result)
-      if (plan.kind === 'recap' || digest.items.length || digest.more || digest.spentUsdMicros > 0) {
+      if (plan.kind === 'recap' || digest.items.length || digest.more) {
         mark.pending = digest
         if (plan.end) mark.pendingEnd = plan.end; else delete mark.pendingEnd
         if (plan.baseline) mark.last = plan.baseline
@@ -700,17 +703,15 @@ export class LeadPresenceStore {
     return this.#write(async () => {
       const away = this.#stored.away, now = this.ports.now()
       if (!away || now < away.to || now - away.to > LEAD_AWAY_NOTE_MS) return undefined
-      // The away card a device still holds for this absence is what the person reads: the note gives its window, items
-      // and spend, so the Lead's figures are the card's (#2147). A card that began before another device last looked, or
+      // The note uses the window and items from the away card the person still sees. A card that began before another device last looked, or
       // one from an earlier absence, is not this one; once dismissed, the desk's own span stands in. A mark moves at most
       // twice a minute, so a minute's slack.
-      const card = Object.values(this.#stored.devices).flatMap(mark => mark.pending?.kind === 'away' && mark.pending.from >= away.from - 60_000 && mark.pending.to >= away.to - 60_000 && mark.pending.to <= now ? [mark.pending] : [])
+      const card = Object.values(this.#stored.devices).flatMap(mark => mark.pending?.kind === 'away' && (mark.pending.items.length || mark.pending.more) && mark.pending.from >= away.from - 60_000 && mark.pending.to >= away.to - 60_000 && mark.pending.to <= now ? [mark.pending] : [])
         .reduce<LeadDigest | undefined>((best, one) => !best || one.to > best.to ? one : best, undefined)
       const from = card?.from ?? away.from, to = card?.to ?? away.to
       // A ledger item is dated; a decision card is not, so it counts only when it waited by the revision at the return.
       const found = card ? card.items : (await this.#items(away.from, away.revision, away.until ?? away.revision, away.to)).filter(entry => entry.at === undefined || entry.at <= away.to)
       const shown = found.slice(0, LEAD_PRESENCE_LIMITS.items), more = card ? card.more : found.length - shown.length
-      const spent = card ? card.spentUsdMicros : this.#spentBetween(away.from, away.to), dollars = formatLeadDollars(spent)
       // A reminder is told below, with when it fired and the work item it is about; every other item by its group's name.
       // The reminders are the list's own reminder rows (#2187): the card's when there is one, so a reminder cleared from
       // the board since, or a board that cannot be read now, never changes what the note says the card shows; one the
@@ -724,8 +725,7 @@ export class LeadPresenceStore {
         : fired.length ? 'In that span nothing else finished, stopped or came to need them, nothing was kept in memory and no setting changed. '
         : 'In that span nothing finished, stopped or came to need them, no reminder fired, nothing was kept in memory and no setting changed. '
       const reminded = fired.length ? `Reminders that fired in that span:\n${fired.join('\n')}\n` : ''
-      const said = card ? `${dollars} was spent in that span. That window, those items and that spend are what the person's away card shows: say them as given here. `
-        : lines.length || fired.length || spent > 0 ? `${dollars} was spent in it. ` : 'Nothing was spent, so no away digest was shown. '
+      const said = card ? 'The person’s away card shows this window and these items. ' : lines.length || fired.length ? '' : 'There was nothing new, so no away digest was shown. '
       const linked = ledger.some(entry => entry.ref && entry.ref.kind !== 'pr' && entry.ref.kind !== 'card')
         || reminders.some(entry => entry.ref?.kind === 'work' || entry.ref?.kind === 'team' || entry.ref?.kind === 'chat')
       // The desk does not know a device's time zone: its times are the desk's, and named so.
@@ -960,8 +960,7 @@ export class LeadPresenceStore {
       this.#stored.briefSpent = this.ports.spent()
       this.#stored.briefRevision = this.ports.revision()
       this.#stored.briefDay = step.today
-      // A brief with nothing a push counts (an empty one, or only notes kept and settings applied) waits on every
-      // device and pushes nothing: "Nothing new." on a lock screen is noise.
+      // An empty brief advances the baseline without opening a card. Notes and settings can open a card without a push.
       const text = leadDigestPushText(digest, this.ports.name())
       if (leadDigestPushParts(digest).length) this.ports.push?.({ digest: digest.id, phone: capLeadPushText('phone', text), window: capLeadPushText('window', text) })
       this.ports.changed?.()

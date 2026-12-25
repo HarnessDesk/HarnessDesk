@@ -297,6 +297,54 @@ test("a bridge whose required CLI the host rejected is not reported as simply mi
   assert.doesNotMatch(message, /could not be found/)
 })
 
+test('a program that is there and will not start is not called missing', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await folder(t)
+  const cli = join(dir, 'hd-fake-agent')
+  await writeFile(cli, '#!/bin/sh\nexit 91\n', { mode: 0o755 })
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake Agent', command: cli, installCommand: 'install-fake-agent' })
+  t.after(() => runtime.dispose())
+
+  await assert.rejects(runtime.start())
+
+  const health = runtime.health()
+  assert.equal(health.state === 'unavailable' && health.reason, 'spawnFailed')
+  assert.match(health.state === 'unavailable' ? health.message : '', /did not answer the ACP handshake/)
+  // Installing it is not what it needs: it is there.
+  assert.equal(health.state === 'unavailable' && health.remediation, `Run \`${cli}\` in a terminal to see why, then restart HarnessDesk.`)
+})
+
+test('a program that is there and needs one that is not may answer a later ask', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await folder(t)
+  const cli = join(dir, 'hd fake agent')
+  await writeFile(cli, '#!/usr/bin/env hd-missing-interpreter\n', { mode: 0o755 })
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake Agent', command: cli, installCommand: 'install-fake-agent' })
+  t.after(() => runtime.dispose())
+
+  await assert.rejects(runtime.start())
+
+  assert.deepEqual(runtime.health(), {
+    state: 'unavailable',
+    reason: 'unreadable',
+    message: 'Fake Agent is installed, but a program it needs to start was not found (exit code 127).',
+    remediation: `Run \`"${cli}"\` in a terminal to see which one, then restart HarnessDesk.`,
+  })
+})
+
+test("a bridge that will not start does not send anyone to a terminal", async (t) => {
+  const dir = await folder(t)
+  const bridge = join(dir, 'bridge.mjs')
+  await writeFile(bridge, 'process.exit(91)\n')
+  // As the host starts a bridge it ships: on this process's own program, which is no command of a person's.
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake Agent', command: process.execPath, args: [bridge], installCommand: 'install-fake-agent' })
+  t.after(() => runtime.dispose())
+
+  await assert.rejects(runtime.start())
+
+  const health = runtime.health()
+  assert.equal(health.state === 'unavailable' && health.reason, 'spawnFailed')
+  assert.equal(health.state === 'unavailable' && health.remediation, 'Restart HarnessDesk to try again.')
+})
+
 test("a package-runner row whose runner is missing names the runner, not the agent's install command", async (t) => {
   const dir = await folder(t)
   const runtime = new AcpRuntime({

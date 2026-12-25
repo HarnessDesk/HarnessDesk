@@ -107,6 +107,7 @@ import { measuredSessionFolder, missingSessionFolder, sessionFolderRecord } from
 import { FolderGone } from './FolderGone'
 import { FrontDoor } from './FrontDoor'
 import { ConversationReview } from './ConversationReview'
+import { Prose } from './Prose'
 import { SetupDesk } from './SetupDesk'
 import { FirstRunWelcome } from './FirstRunWelcome'
 import { TurnTail } from './TurnTail'
@@ -270,7 +271,7 @@ const ConversationEmpty = ({
   if (session && unavailableSessionMessage) {
     return (
       <ConversationEmptyState height={height}>
-        <EmptyBody>{unavailableSessionMessage}</EmptyBody>
+        <EmptyBody><Prose text={unavailableSessionMessage} /></EmptyBody>
       </ConversationEmptyState>
     )
   }
@@ -297,11 +298,8 @@ const ConversationEmpty = ({
     // user is standing when they need to know what else would work.
     return (
       <ConversationEmptyState height={height}>
-        <EmptyTitle>{words.name} isn’t available</EmptyTitle>
-        <EmptyBody>
-          {health.message}
-          {health.remediation ? ` ${health.remediation}` : ''}
-        </EmptyBody>
+        <EmptyTitle>{words.name} {health.reason === 'notInstalled' ? 'isn’t installed' : 'isn’t available'}</EmptyTitle>
+        {/* Why, and what to do about it, is on its row in the survey. */}
         <SetupDesk onSignIn={onSignIn} onOpenRuntimes={onOpenRuntimes} />
         {installedOffer}
       </ConversationEmptyState>
@@ -315,12 +313,14 @@ const ConversationEmpty = ({
   if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
     const driveable = account.signInMethods.some((method) => method.flow !== 'external')
     const external = account.signInMethods.find((method) => method.flow === 'external')
+    // A sign-in is the runtime's own; a pasted key is the one thing kept here.
+    const takesKey = account.signInMethods.some((method) => method.flow === 'apiKey')
     return (
       <ConversationEmptyState height={height}>
         <EmptyTitle>Sign in to {words.name}</EmptyTitle>
         <EmptyBody>
-          HarnessDesk uses your existing {words.name} installation and never stores your
-          credentials.
+          HarnessDesk uses your existing {words.name} installation, and your sign-in stays with it.
+          {takesKey ? ' A key you paste is kept by HarnessDesk on this Mac.' : ''}
         </EmptyBody>
         {driveable ? (
           /* This pane's agent, by name: an empty member column on another

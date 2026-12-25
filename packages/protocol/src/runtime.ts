@@ -140,6 +140,14 @@ export interface AuthMethod {
    * and the value never reaches the renderer again.
    */
   readonly flow: 'browser' | 'deviceCode' | 'external' | 'apiKey'
+  /**
+   * `browser` only: the page can be opened on another device than the one the
+   * agent runs on, and the sign-in still finishes — the command waits on its
+   * vendor, or takes a code the page shows. Absent when the page hands its
+   * result to an address on the agent's own machine, and when nobody has
+   * established which it is. A `deviceCode` flow is always this.
+   */
+  readonly anyDevice?: boolean
   /** `apiKey` only: where the user gets one. */
   readonly helpUrl?: string
   /** `apiKey` only: what the field is called, e.g. "DeepSeek API key". */
@@ -173,6 +181,15 @@ export interface AccountStatus {
    * declared; they are its offer, not a verdict.
    */
   readonly unchecked?: boolean
+  /**
+   * True when nobody is listed and the agent did not say so itself. Either a
+   * conversation was refused for want of a sign-in and the agent has not been
+   * asked since, or the command that says who is signed in failed or said
+   * neither. Its own record may still name an account; the next read asks it.
+   * For anything that would replace a sign-in, this is no proof that there is
+   * none.
+   */
+  readonly unasked?: boolean
 }
 
 /**
@@ -1393,8 +1410,13 @@ export interface AgentRuntime {
    * Starts one of the methods `getAccount` declared. The outcome arrives as an
    * `account/loginCompleted` event, never as the return value: a browser flow
    * finishes in another application, and polling for it is what this avoids.
+   *
+   * `beforeStart` is given by a caller whose right to ask can end meanwhile. An
+   * implementation calls it once, after everything it waits for and with nothing
+   * between it and the sign-in reaching the agent; when it throws, nothing is
+   * started and the error is the answer.
    */
-  login?(method: string): Promise<LoginStart>
+  login?(method: string, beforeStart?: () => void): Promise<LoginStart>
   /** A method delivered to the running agent requires the host to wake it first. */
   loginRequiresStart?(method: string): boolean
   /** Abandons a sign-in in progress. Unknown ids are not an error. */
@@ -1405,8 +1427,10 @@ export interface AgentRuntime {
    * delivered, not once it is accepted: that is the flow's
    * `account/loginCompleted`. The code is a secret — an implementation never
    * logs, keeps or repeats it, and no error it throws contains it.
+   * `beforeSubmit` is `login`'s `beforeStart` for the code: called once, right
+   * before the flow is given it, and when it throws the flow is not.
    */
-  submitLoginCode?(loginId: string, code: string): Promise<void>
+  submitLoginCode?(loginId: string, code: string, beforeSubmit?: () => void): Promise<void>
   logout?(): Promise<void>
   /**
    * The account's quota windows. `refresh` is the desk asking for a current reading because the one it holds is out of

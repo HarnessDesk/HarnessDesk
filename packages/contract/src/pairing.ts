@@ -1,8 +1,18 @@
 import { z } from 'zod'
 import { Name, PublicKey, Secret16, UnixSeconds } from './ids.js'
 
+/**
+ * What a paired device is. The desk fixes it when the person makes the code, and writes it on every code it makes,
+ * `phone` included: a code with no kind comes from a desk older than kinds. A device's own word for itself
+ * (`EnrollMessage.kind`) can only get it refused.
+ */
+export const DeviceKind = z.enum(['phone', 'browser', 'assistant'])
+export type DeviceKind = z.infer<typeof DeviceKind>
+
 export const PairingOffer = z.object({
   v: z.literal(1),
+  /** The kind this code pairs. Absent on a code from a desk older than kinds, which pairs everything as a phone. */
+  kind: DeviceKind.optional(),
   deskPub: PublicKey,
   name: Name,
   /** Known only to the QR holder and the desk. Never sent to the cloud. */

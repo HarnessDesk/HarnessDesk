@@ -13,7 +13,7 @@ export type { LeadState, LeadStepState, LeadAttemptState, LeadChatEffects, LeadC
 export type { LeadJournalSecurity } from './journal-security.js'
 export { leadCheckpoint, parseLeadCheckpoint } from './checkpoint.js'
 export type { LeadJournalCheckpoint } from './checkpoint.js'
-export { leadRoundId, reduceLeadBudget, leadBudgetProjection, parseLeadBudgetLedger } from './budget.js'
+export { leadRoundId, reduceLeadBudget, leadBudgetProjection, leadBudgetRoundHeld, leadBudgetWorkHeld, parseLeadBudgetLedger } from './budget.js'
 export type { LeadBudgetLedger } from './budget.js'
 export { createLeadMessages, parseLeadMessagesBody, parseLeadContextTurns, leadHistory, LEAD_HISTORY_TURNS, LEAD_HISTORY_BYTES, LEAD_MESSAGES_DEFAULTS } from './messages.js'
 export { leadRateLimitWait, leadRetryAfterMs } from './messages.js'

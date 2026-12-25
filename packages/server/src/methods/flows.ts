@@ -292,9 +292,15 @@ export { validateFlow }
  * all, so there is nothing here to trust but what the token itself froze —
  * then hands the frozen policy to `Flows`, which mints the run and its
  * Goal together. `startedBy` is the client door's, stamped by the host for a
- * start that came through it; no wire param carries it.
+ * start that came through it; no wire param carries it. `stillAllowed` is
+ * theirs too: the start is made only for as long as the person lets that device
+ * or that assistant. An assistant, on this computer or through the account,
+ * works in a project already open; a phone is the person's own, and its start
+ * opens the project as the window's does.
  */
-export async function startGoal(ctx: HostContext, params: HostParams<'flow/start-goal'>, startedBy?: NonNullable<FlowExecution['startedBy']>): Promise<FlowExecution> {
+export async function startGoal(
+  ctx: HostContext, params: HostParams<'flow/start-goal'>, startedBy?: NonNullable<FlowExecution['startedBy']>, stillAllowed?: () => void,
+): Promise<FlowExecution> {
   if (ctx.flowPreviews.retryTarget(params.token)) throw Object.assign(new Error(CHANGED_PREVIEW), { wireCode: 'refused' })
   const redeemed = await ctx.flowPreviews.redeem(params.token, params.root, params.source, params.vars ?? {}, { seats: params.seats, attended: params.attended, continues: params.continues })
   if (!redeemed) throw Object.assign(new Error(CHANGED_PREVIEW), { wireCode: 'refused' })
@@ -307,12 +313,14 @@ export async function startGoal(ctx: HostContext, params: HostParams<'flow/start
     if (!ctx.leadStarts) throw new Error('lead-guard-unavailable')
     await ctx.leadStarts.validateStart(redeemed.lead)
   }
-  await ctx.workspaces.admitTeamProject(params.root, params.expectedFolder)
+  await ctx.workspaces.admitTeamProject(params.root, params.expectedFolder, ...(stillAllowed && startedBy?.via !== 'phone' ? [true] as const : []))
+  stillAllowed?.()
   const root = params.expectedFolder?.path ?? params.root
   const contextRoot = bound?.target.context.root
   const cwd = contextRoot === params.root ? root : contextRoot ?? redeemed.continuation?.cwd
   return ctx.flows.startGoal({
     root,
+    ...(stillAllowed ? { stillAllowed } : {}),
     ...(params.expectedFolder ? { expectedFolder: params.expectedFolder } : {}),
     sentence: params.sentence,
     ...(params.returnAfterCreate && bound && !redeemed.lead && !bound.goal && !params.continues ? { returnAfterCreate: true } : {}),

@@ -1,17 +1,27 @@
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, terminalText, toolCallVerb, turnWasStopped, turnId, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, turnWasStopped, turnId, wireCodeOf, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
+import { projectHolding, type AssistantStart } from '../assistant-door.js'
+import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
+import { standsWide } from '../client-agents.js'
+import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
+import { checkoutChanges } from '../phone-thread.js'
 import { assertAbsoluteCwd } from '../workspace.js'
 import { phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
-import { createConversation, sessionMethods } from './sessions.js'
+import { createConversation, removeConversation, sessionMethods } from './sessions.js'
 import { sendTurn, stopAsPerson } from './turns.js'
+import { sessionCheckout } from './walkthrough.js'
+
+/** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
+const CHANGES_BYTES = 96 * 1024
 
 function refused(message: string): never {
   throw Object.assign(new Error(message), { wireCode: 'refused' })
@@ -32,24 +42,37 @@ function lookup(ctx: HostContext, run: string, continuing = false) {
   return { ...found, ...(test ? { commit: test.hash } : {}) }
 }
 
-async function start(ctx: HostContext, params: HostParams<'brief/start'>): Promise<BriefRun> {
+/**
+ * `assistant` is work an assistant hands out, away from the person: never full
+ * access, and as careful as a conversation a phone starts, whatever the person
+ * saved for their own. Its check is made right before the conversation opens,
+ * once it has, and as the brief is sent: an agent can take a minute to get that
+ * far. A conversation opened for a brief that is then not sent is removed.
+ */
+async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> {
   assertAbsoluteCwd(params)
   if (params.commit !== undefined && params.mode !== 'read') refused('--commit requires --mode read.')
   if (params.continue && (params.cwd || params.seat || params.commit)) refused('A follow-up keeps its folder, seat and commit.')
   const previous = params.continue ? lookup(ctx, params.continue, true) : undefined
   if (previous && params.mode && previous.mode !== params.mode) refused('A follow-up keeps its permission mode.')
   const mode = previous?.mode ?? params.mode ?? 'write'
+  if (assistant && mode === 'full') refused(previous
+    ? 'This task has full access, so the person continues it in HarnessDesk.' : 'An assistant cannot start work with full access. The person can, in HarnessDesk.')
   const preferences = ctx.state.state.preferences
   const selected = previous?.runtime ?? params.seat?.runtime ?? preferences['activeRuntime']
   const agent = typeof selected === 'string' ? ctx.runtimes.get(selected) : ctx.runtimes.all()[0]
   if (!agent) refused('Choose an available agent on this desk.')
   await ctx.runtimes.ensureStarted(agent)
   const runtime = agent.info.id
-  const settings = controls(ctx.runtimes.infoOf(agent), mode)
+  // Ordinary work needs no control held: the start below leaves every one on a choice that widens nothing, and `verify` reads it back.
+  const ordinary = assistant !== undefined && mode === 'write'
+  const settings = ordinary ? [] : controls(ctx.runtimes.infoOf(agent), mode)
   const run = `brief-${randomUUID()}`
   const holds = (live: AgentSession) => settings.every(({ option, value }) => findOption(live.options(), option)?.currentValue === value)
   function verify(live: AgentSession) {
     if (!holds(live)) refused(`This conversation no longer holds --mode ${mode}. Start a new run.`)
+    if (ordinary && standsWide(live.options())) refused(previous
+      ? 'The person gave this conversation more access, so they continue it in HarnessDesk.' : 'This agent would start with more access than an assistant may give it. The person can start it in HarnessDesk.')
     if (params.seat) {
       const mismatch = openedOtherwise(params.seat, runningOf(live.options(), live.settings()))
       if (mismatch) refused(mismatch)
@@ -64,7 +87,9 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>): Promi
     receipt = { run, runtime, sessionId, mode, ...(commit ? { commit } : {}) }
   } else {
     if (!params.cwd) refused('Choose a folder for the brief.')
-    const { path: cwd } = await ctx.workspaces.open(params.cwd)
+    // An assistant's folder is in a project already open, and working there opens no other.
+    const folder = assistant?.folder
+    const cwd = folder?.path ?? (await ctx.workspaces.open(params.cwd)).path
     const seat = params.seat
     if (seat?.model) {
       const models = await agent.listModels().catch(() => [])
@@ -79,9 +104,9 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>): Promi
       ...(seat?.thinking !== undefined ? { thinking: seat.thinking } : {}),
       ...Object.fromEntries(settings.map(setting => [setting.option, setting.value])) }
     const session = await createConversation(ctx, {
-      runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}),
+      runtime, ...(folder ? { expectedFolder: folder } : {}), ...(params.commit ? { mode: 'test', commit: params.commit } : {}),
       options: { cwd, model, options, ...(mode === 'read' ? { requestedCeiling: 'read', workspaceRoots: [] } : {}) },
-    }, undefined, undefined, async live => {
+    }, assistant?.stillAllowed, undefined, async live => {
       if (seat) await ctx.seats.applyPicks(live, seat)
       if (model && runningOf(live.options(), live.settings()).model !== model)
         refused('The agent could not open the selected model.')
@@ -90,21 +115,40 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>): Promi
         if (problem) refused(`Cannot hold --mode ${mode}. ${problem}`)
       }
       verify(live)
+      assistant?.stillAllowed()
       ctx.briefs.beginBrief({ run, runtime, sessionId: live.id, mode })
     })
     receipt = { run, runtime, sessionId: session.id, mode, ...(session.testCommit ? { commit: session.testCommit.hash } : {}) }
   }
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
-  if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title })
+  const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
+  if (!assistant) await name()
   const check = async (live: AgentSession) => {
     const record = ctx.sessions.record(at)
     if (record.running.size || record.approvals.size || record.queue.messages.length) refused('Wait for this conversation to become idle.')
     verify(live)
   }
-  const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] }, check)
+  let sent = false
+  const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] },
+    assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check)
+    .catch(async (error: unknown) => {
+      // Unless the person has begun to use it: then it is theirs.
+      const unused = () => {
+        const record = ctx.registry.get(runtime, receipt.sessionId)
+        return !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
+      }
+      if (assistant && !previous && !sent) {
+        const removed = await removeConversation(ctx, at, unused).catch(() => null)
+        // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
+        if (removed && ctx.sessionWorktrees.test(runtime, receipt.sessionId)) await ctx.sessionWorktrees.cleanup(runtime, receipt.sessionId).catch(() => {})
+      }
+      throw error
+    })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)
+  // The work is under way, so a name that does not stick is no reason to say it is not.
+  if (assistant) await name().catch(() => {})
   return receipt
 }
 
@@ -168,11 +212,43 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
   })
 }
 
+async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): Promise<ClientRunChanges> {
+  const { run, runtime, sessionId } = lookup(ctx, params.run)
+  const session = ctx.registry.get(runtime, sessionId)?.session ?? await ctx.transcripts.recover(runtime, sessionId)
+  const checkout = session && await sessionCheckout(ctx, { runtime, sessionId }, session)
+  if (!session || !checkout) return refused('HarnessDesk has no change to show for this task. Its folder may not be in Git.')
+  const projects = ctx.assistant?.projects()
+  // Git answers for the whole of a repository, and the person may have opened one folder of it.
+  const open = (path: string) => !projects || projectHolding(resolve(checkout.repository, path), projects) !== null
+  const files = checkout.files.filter(file => open(file.path) && open(movedFrom(file.diff) ?? file.path))
+  const shown = projects ? checkoutChanges(files, session.cwd, holdsSecret, CHANGES_BYTES, path => text => holdsSecret(text, settingsFile(path)))
+    : checkoutChanges(files, session.cwd, leadContainsSecret, CHANGES_BYTES)
+  const sign = { context: ' ', add: '+', remove: '-' } as const
+  return {
+    run,
+    files: shown.files.map(({ path, added, removed, hunks }) => ({
+      path, added, removed, diff: hunks.map(hunk => [hunk.header, ...hunk.lines.map(line => sign[line.kind] + line.text)].join('\n')).join('\n'),
+    })),
+    ...(shown.truncated || files.length < checkout.files.length ? { truncated: true as const } : {}),
+  }
+}
+
+/** Said in their own code, so an assistant knows it is the person it has to ask. */
+const THE_PERSONS: ReadonlySet<string | null> = new Set(['assistantNotAllowed', 'folderNotOpen'])
+const started = async (ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> => {
+  try { return await start(ctx, params, assistant) }
+  catch (error) {
+    if (assistant && THE_PERSONS.has(wireCodeOf(error))) throw error
+    return refused(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/** A task an assistant hands out. The caller has counted it against the day's starts. */
+export const startAssistantBrief = (ctx: HostContext, params: HostParams<'brief/start'>, held: AssistantStart): Promise<BriefRun> => started(ctx, params, held)
+
 export const briefMethods = {
-  'brief/start': async (ctx, params) => {
-    try { return await start(ctx, params) }
-    catch (error) { return refused(error instanceof Error ? error.message : String(error)) }
-  },
+  'brief/start': (ctx, params) => started(ctx, params),
+  'brief/changes': changes,
   'brief/list': (ctx, params) => ctx.briefs.listBriefs().flatMap((row): BriefRunSummary[] => {
     if (params.project && !sameCanonicalPath(params.project, row.cwd) && !sameCanonicalPath(params.project, row.project)) return []
     const record = ctx.registry.get(row.runtime, row.sessionId)

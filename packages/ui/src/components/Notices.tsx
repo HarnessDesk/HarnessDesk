@@ -2,6 +2,7 @@ import { describeHostReport } from '../lib/usage'
 import { effectiveWindowMode } from '../editor'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RuntimeMark } from './BrandIcons'
+import { Prose } from './Prose'
 
 import type { RuntimeId, Session } from '@harnessdesk/protocol'
 
@@ -28,6 +29,7 @@ import {
   type NoticeMessage,
   type NoticeTone,
 } from '../design'
+import { plainWords } from '../lib/health'
 import { homeRelativeText, shortPath } from '../lib/paths'
 import { describeLimits, hostLimits } from '../lib/limits'
 import { composerPaceVisible } from '../lib/composer-usage'
@@ -186,6 +188,15 @@ const bodyShowsSignIn = (standing: Standing | null, conversation: boolean, key: 
       !session.turns.some(turn => !isNoticeTurn(turn)) &&
       !(session.itemsLoaded && session.updatedAt > session.createdAt)))
 
+/**
+ * A draft's page already says why its runtime cannot start and how to put it
+ * right, on that runtime's own row, so the same sentence above the composer
+ * was one screen saying one thing twice. A conversation that has turns to show
+ * instead keeps its notice.
+ */
+const draftShowsHealth = (standing: Standing | null, conversation: boolean, key: string | null): boolean =>
+  conversation && !key && standing?.identity.kind === 'agent:health'
+
 /** The incident states in which carry-on, not the banner, answers for the conversation. */
 const CARRY_ON_LIVE: ReadonlySet<CarryOnState> = new Set<CarryOnState>(['deciding', 'asked', 'waiting-reset', 'sending'])
 
@@ -308,7 +319,7 @@ const useStanding = (): Standing | null => {
         lifetime: 'occurrence',
         tone: 'danger',
         title: health.message,
-        ...(health.remediation ? { body: health.remediation } : {}),
+        ...(health.remediation ? { body: <Prose text={health.remediation} />, inboxBody: plainWords(health.remediation) } : {}),
       }
     }
     if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
@@ -745,7 +756,8 @@ export const ComposerNotices = () => {
     : focused && (standing ? focusedComposerVisible(snapshot.workbench, snapshot.windowWidth) : false)
   const session = sessionKeyOfPane ? snapshot.sessions.get(sessionKeyOfPane) : null
   const signInOnPage = bodyShowsSignIn(standing, pane?.view.kind === 'conversation', sessionKeyOfPane, session)
-  const showStanding = selectedStanding && outlet === 'composer' && standing !== null && !signInOnPage
+  const healthOnPage = draftShowsHealth(standing, pane?.view.kind === 'conversation', sessionKeyOfPane)
+  const showStanding = selectedStanding && outlet === 'composer' && standing !== null && !signInOnPage && !healthOnPage
   const room = pane?.view.kind === 'room' ? pane.view.room : null
   const members = room !== null ? (snapshot.teams.get(room)?.members ?? []) : null
   const asking = registry ? snapshot.agentNotices.filter((notice) => {
@@ -832,10 +844,10 @@ export const NoticeStripOutlet = ({
   // Editor replaces the main conversation; only its open Conversation tool can own sign-in.
   const conversationBodyVisible = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) !== 'editor' ||
     (rightPanelDrawn(snapshot.workbench) && subject !== null && snapshot.workbench.frameTools[subject]?.tool === 'conversation')
-  const signInOnPage = bodyShowsSignIn(standing,
-    conversationBodyVisible && (pane?.view.kind === 'conversation' || Boolean(fallbackPane?.view.kind === 'conversation' && currentDestination.kind === 'work' && currentDestination.view.kind === 'conversation')),
-    conversationSessionKey, session)
-  if (standing && !bodyShowsStandingHealth && !signInOnPage) {
+  const conversationOnPage = conversationBodyVisible && (pane?.view.kind === 'conversation' || Boolean(fallbackPane?.view.kind === 'conversation' && currentDestination.kind === 'work' && currentDestination.view.kind === 'conversation'))
+  const signInOnPage = bodyShowsSignIn(standing, conversationOnPage, conversationSessionKey, session)
+  const healthOnPage = draftShowsHealth(standing, conversationOnPage, conversationSessionKey)
+  if (standing && !bodyShowsStandingHealth && !signInOnPage && !healthOnPage) {
     if (standingOutlet(snapshot, standing, registry?.mounts ?? [], registry !== null) === 'strip') {
       messages.push(standing.message)
       dismissals.set(standing.message.id, standing.dismiss)

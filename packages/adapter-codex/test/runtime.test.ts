@@ -369,6 +369,21 @@ test('device-code sign-in carries the code and where to enter it', async (t) => 
   assert.match(started.url, /device/)
 })
 
+test('a sign-in that may no longer start is not sent to the server', async (t) => {
+  const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut', FAKE_CODEX_LOGIN: 'succeed' })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  await assert.rejects(runtime.login('chatgpt', () => { throw new Error('Not any more.') }), { message: 'Not any more.' })
+
+  // Any login the server had been sent would finish by itself, and count.
+  let told = 0
+  const started = await runtime.login('chatgpt', () => { told++ })
+  await tape.until((events) => loginEvents(events).length > 0)
+  assert.deepEqual([told, loginEvents(tape.events).map((event) => event.loginId)], [1, [started.loginId]])
+  assert.match(started.loginId, /1$/, 'the first login this server was sent')
+})
+
 test('cancelling a sign-in ends it as a failed completion, not silence', async (t) => {
   const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut' })
   t.after(() => runtime.dispose())
@@ -425,6 +440,14 @@ test('starting a second sign-in supersedes the first, and stale cancels are harm
   // The live one is still cancellable.
   await runtime.cancelLogin(second.loginId)
   await tape.until((events) => loginEvents(events).some((event) => event.loginId === second.loginId))
+})
+
+test('a sign-in ended with the server that ran it, so cancelling it then is no error', async () => {
+  const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut' })
+  await runtime.start()
+  const started = await runtime.login('chatgpt')
+  await runtime.dispose()
+  await runtime.cancelLogin(started.loginId)
 })
 
 /*

@@ -1,4 +1,5 @@
 import { concat, copyBytes, readU64be, sha256, u64be, utf8, fromUtf8, type Bytes } from './bytes.js'
+import { hkdf } from './kdf.js'
 import { ephemeralFromSeed, generateEphemeral, idBytesFromPub, verifyEd25519, type EphemeralKey, type SigningIdentity } from './keys.js'
 import { handshakeDeskMessage } from './proofs.js'
 import { randomBytes } from './bytes.js'
@@ -39,16 +40,11 @@ async function ephemeralFor(opts?: HandshakeOptions): Promise<{ eph: EphemeralKe
 const transcriptHash = (deskIdBytes: Bytes, hello: Bytes, readyUnsigned: Bytes): Promise<Bytes> =>
   sha256(utf8('hd-e2ee-1\0'), deskIdBytes, hello, readyUnsigned)
 
-async function hkdf(sharedSecret: Bytes, salt: Bytes, info: string, bytes: number): Promise<Bytes> {
-  const key = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveBits'])
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: utf8(info) }, key, bytes * 8))
-}
-
 async function deriveSession(role: 'phone' | 'desk', shared: Bytes, th: Bytes): Promise<Session> {
   const [kP2D, kD2P, sid] = await Promise.all([
-    hkdf(shared, th, 'hd-e2ee-1 p2d', 32),
-    hkdf(shared, th, 'hd-e2ee-1 d2p', 32),
-    hkdf(shared, th, 'hd-e2ee-1 sid', 8),
+    hkdf(shared, th, utf8('hd-e2ee-1 p2d'), 32),
+    hkdf(shared, th, utf8('hd-e2ee-1 d2p'), 32),
+    hkdf(shared, th, utf8('hd-e2ee-1 sid'), 8),
   ])
   const importKey = (raw: Bytes) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt'])
   const [p2d, d2p] = await Promise.all([importKey(kP2D), importKey(kD2P)])

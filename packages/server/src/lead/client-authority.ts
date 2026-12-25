@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import { LEAD_MEMORY_OPEN, isLeadCancellation } from '@harnessdesk/lead'
-import { clientTierFor, type ClientTier, type HostParams } from '@harnessdesk/protocol'
+import { clientTierFor, isLeadTier, type ClientTier, type HostParams } from '@harnessdesk/protocol'
 import { openClientDoor, type ClientConnectionPolicy, type ClientDoor, type ClientDoorOptions } from '../client-door.js'
 import type { Host } from '../host.js'
 
@@ -74,8 +74,9 @@ export const createLeadClientAuthority = async (options: LeadClientAuthorityOpti
     preview: options.admission?.preview,
     authorize: async request => {
       try {
-        if (clientTierFor(request.method, request.params) === 'answer') return 'tierNotGranted'
-        if (clientTierFor(request.method, request.params) === 'run' && options.awaitsPlan?.() === true &&
+        const tier = clientTierFor(request.method, request.params)
+        if (tier !== null && !isLeadTier(tier)) return 'tierNotGranted'
+        if (tier === 'run' && options.awaitsPlan?.() === true &&
           !isLeadCancellation(request.method, typeof (request.params as { action?: unknown } | undefined)?.action === 'string' ? (request.params as { action: string }).action : null))
           return 'leadPlanNotApproved'
         if (WORKER_BOUND.has(request.method) && leadCarriesMemory(request.params, options.memoryLines?.() ?? [])) return 'leadMemoryToWorker'

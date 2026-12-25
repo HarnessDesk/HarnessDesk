@@ -2553,14 +2553,22 @@ Until the desk has finished a turn, a new draft's empty pane is the
 of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
 measure with one `Row` per runtime (face, readiness `Chip` beside the name,
 one small secondary control: Sign in, Use or Add), the folder as a meta line
-with a **Change** link or one outline **Choose folder…** button, and three
-small secondary example buttons under a meta label. The draft's runtime is
+with a **Change** link or one outline **Choose folder…** button, three
+small secondary example buttons under a meta label, and last, while the draft
+defaults to a new worktree, one meta line saying where the changes go. The draft's runtime is
 marked by an emphatic **Selected** chip beside its readiness chip, not by a
-second line (its hover names any runtime out of quota); only a broken
-runtime's error and an offer's **Installed on this Mac.** earn one. While
+second line (its hover names any runtime out of quota); only what a runtime
+that cannot start needs earns one. One that is not installed carries a neutral
+**Not installed** chip and the way to install it, each command as an
+`InlineCommand`, `CodeText` with its own `CopyButton` on the same line; red **Not
+working** is for a runtime that is there and fails, whose line says what went
+wrong first. `RuntimeSetup.tsx` draws both, here and in the survey the empty
+pane shows. The page is the one place that says it: a draft draws no notice
+above the composer for a runtime the page already explains. While
 nothing can run, the folder and examples give way to one meta line naming the
-moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), and Add
-reads **Add and use**. The sidebar has no global empty-state text. Projects retains its heading and
+moves (**Sign in to Alpha, or add Beta, and the desk is ready.**), Add
+reads **Add and use**, and a runtime this build carries a copy of leads the
+ones that are not installed, marked **Nothing to install**. The sidebar has no global empty-state text. Projects retains its heading and
 controls with zero or more projects; a project earns its own empty row. Draft Details shows facts: **Not chosen** or the folder name
 with a full-path title, a known branch, and a plan only when one exists; no
 context row stands there before usage is known. Unknown permission and branch prose earns no row in a draft.
@@ -2726,7 +2734,7 @@ rest; Ready and No folder open stay in the status popover. The chosen name
 occupies the title slot and composer placeholder.
 In a Lead turn, the face's vertical centre meets the centre of the first block's first line box, including paragraphs, bold labels, lists, headings and cards; the working row keeps that same alignment.
 The tools slot holds the rail toggle (`PageRailToggle`) and the settings glyph opening Settings › Lead;
-the rail is LeadDetails, and the allowance lives on its Spend card, not under the composer.
+the rail is LeadDetails, and its Limits section shows rounds and any spending limit.
 Active goals outside terminal predecessor waits use ComposerTrack name="send":
 Stop occupies the session's composer corner, with Send inboard when a message is typed.
 
@@ -2735,7 +2743,7 @@ Timeline diagram with one node per step, responsible role words, decorative
 connectors and a final Approve to start node. Acceptance checks, allowance/folder
 meta and the separate-approval fine print follow the diagram. Long labels wrap;
 accessible reading order includes each step once. Its result
-uses compact qualified statuses, reason prose and separately attributed spend.
+uses compact qualified statuses and reason prose.
 No internal ids or revision facts render. Decisions use the canonical docked
 ApprovalDialog and its keyboard policy, pending states, proceed actions and
 focusable surface. The thread retains a one-word decided state. Window revision
@@ -2744,9 +2752,9 @@ Automatic plan arrivals never move composer focus; explicit navigation focuses
 the dock. A visible decision has no duplicate plan banner. When its plan is absent,
 the dock states that a decision is needed without offering an action.
 
-Recurring plans add a neutral Repeats chip, a How it repeats block and a per-run allowance. Runs on recurring plans/results opens the existing Settings › Lead list. A task's Runs view composes Row, Rows, Text and Button for its next slot, bounded history and Pause, Resume, Stop and Run once now controls; an Approved once chip distinguishes saved approval from a legacy scheduled request. History reasons wrap and unknown spend is omitted.
+Recurring plans add a neutral Repeats chip, a How it repeats block and a per-run allowance. Runs on recurring plans/results opens the existing Settings › Lead list. A task's Runs view composes Row, Rows, Text and Button for its next slot, bounded history and Pause, Resume, Stop and Run once now controls; an Approved once chip distinguishes saved approval from a legacy scheduled request. History rows show the run time and rounds, and reasons wrap.
 
-Second look is informational LeadContract prose with three host-supplied facts, Said, Found and Did. At 80% is another informational entry, using the warning Text tone for the known dollar total and cap. Neither enters the approval dock. Raise limit… uses the canonical Dialog with Row/Input fields and a direct Apply action. It changes caps under the person's authority without an approval card, and explains that a stopped goal stays stopped. Preview scenes repeating-plan, settings-runs, second-look and allowance-warning cover both themes.
+Second look is informational LeadContract prose with three host-supplied facts, Said, Found and Did. At 80% is another informational entry, showing the threshold for a goal with a spending limit. Neither enters the approval dock. Raise limit… uses the canonical Dialog with Row/Input fields and a direct Apply action. It changes caps under the person's authority without an approval card, and explains that a stopped goal stays stopped. Preview scenes repeating-plan, settings-runs, second-look and allowance-warning cover both themes.
 Refusal, Resume and renewal banners share ComposerNoticeStack with the decision
 controls, using the session's gap above the composer. Renewal's banner states
 only the earlier expiry time, once. An idle dock has
@@ -2765,7 +2773,7 @@ has started ("Step 1 of 2 · Repair the parser · 1 run", "no runs yet" before t
 Both come from the window's `progress` and `requestInFlight`, which the host reads from
 the journal. After the person's Stop, which makes no stopped card, the settled form says
 "This goal was stopped."; a stop the person did not make names its reason in the same line
-("…at its round allowance", "…because HarnessDesk couldn't confirm what the workers spent"). The line is absent while a plan, a result or a wait is for the
+("…at its round allowance", "…because HarnessDesk could not verify that it could continue"). The line is absent while a plan, a result or a wait is for the
 person to answer, beside a card that already says the Lead stopped, and when the window
 cannot trust its projection. Frames `planning`, `running` and `stopped` show it in
 both themes. A plan card says what a step's seats do in role words ("write, then

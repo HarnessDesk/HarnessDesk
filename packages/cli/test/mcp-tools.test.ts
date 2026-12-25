@@ -5,23 +5,34 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 
 /** The tool list `harnessdesk mcp` serves, pinned: a change here is a change to what every MCP client sees. */
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
-  ['desks', 'read', [], []],
+  ['connect', 'read', ['start', 'settings'], []],
+  ['agents', 'read', [], []],
+  ['agent_show', 'read', ['agent'], ['agent']],
+  ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],
+  ['agent_sign_in', 'settings', ['agent'], ['agent']],
+  ['projects', 'read', [], []],
+  ['plugins', 'read', [], []],
+  ['plugin_tools', 'read', ['plugin'], ['plugin']],
+  ['plugin_use', 'run', ['plugin', 'tool', 'arguments', 'project'], ['plugin', 'tool']],
+  ['plugin_set', 'settings', ['plugin', 'state'], ['plugin', 'state']],
+  ['plugin_install', 'settings', ['source'], ['source']],
   ['status', 'read', ['team'], []],
   ['teams', 'read', ['project'], []],
   ['runs', 'read', ['team', 'project', 'all'], []],
   ['open', 'run', ['path'], ['path']],
   ['flows', 'read', ['project'], []],
-  ['flow_preview', 'read', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
-  ['flow_start', 'run', ['flow', 'project', 'title', 'briefFile', 'input', 'seat'], ['flow']],
+  ['flow_preview', 'read', ['flow', 'project', 'title', 'input', 'seat'], ['flow']],
+  ['flow_start', 'run', ['flow', 'project', 'title', 'input', 'seat'], ['flow']],
   ['session_show', 'read', ['session', 'runtime', 'epochs', 'all'], ['session']],
+  ['run_start', 'run', ['task', 'continue', 'seat', 'cwd', 'mode', 'commit', 'title'], ['task']],
   ['run_show', 'read', ['run'], ['run']],
+  ['run_changes', 'read', ['run'], ['run']],
   ['run_stop', 'run', ['run', 'reason'], ['run', 'reason']],
   ['run_wait', 'read', ['run', 'timeout'], ['run']],
   ['library_list', 'read', ['project', 'kind', 'issues'], []],
   ['library_show', 'read', ['name', 'project', 'kind', 'text'], ['name']],
   ['card_show', 'read', ['team', 'card'], ['team', 'card']],
   ['card_handoff', 'read', ['team', 'card'], ['team', 'card']],
-  ['card_answer', 'answer', ['team', 'card', 'outcome', 'contextFile'], ['team', 'card', 'outcome']],
   ['card_abandon', 'run', ['team', 'card', 'reason'], ['team', 'card', 'reason']],
   ['waiting', 'read', [], []],
   ['plugin_inspect', 'read', ['id'], []],
@@ -38,32 +49,34 @@ test('no tool offers a flag the server decides, or one that would raise a ceilin
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
     assert.equal(tool.inputSchema.type, 'object')
-    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats']) {
+    for (const key of ['json', 'home', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats', 'brief', 'briefFile', 'contextFile', 'out']) {
       assert.equal(Object.hasOwn(tool.inputSchema.properties, key), false, `${tool.name} offers ${key}`)
     }
-    assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nTier: (read|run|answer)\./)
+    assert.match(tool.description, /\n\nReturns: [\s\S]+\n\nNeeds: (Read|Start work|Change settings), which the person allows in HarnessDesk\.$/)
   }
-  assert.match(tools.find(tool => tool.name === 'flow_start')!.description, /Settings › Permissions › MCP clients/)
+  const needs = (name: string) => /Needs: ([^,]+),/.exec(tools.find(tool => tool.name === name)!.description)?.[1]
+  assert.deepEqual([needs('connect'), needs('status'), needs('flow_start'), needs('run_stop')], ['Read', 'Read', 'Start work', 'Start work'])
+  assert.ok(tools.every(tool => tool.tier !== 'answer'), 'no tool answers for the person')
   assert.equal(tools.find(tool => tool.name === 'run_wait')!.inputSchema.properties['timeout']!['maximum'], MCP_RUN_WAIT_MAX)
-  assert.deepEqual(tools.find(tool => tool.name === 'flow_start')!.inputSchema.properties['briefFile']!['not'], { const: '-' })
 })
 
 test('every tool call becomes a command line the parser accepts, naming the same command', () => {
   for (const tool of tools) {
     const input: Record<string, unknown> = {}
-    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : 'x'
+    for (const key of tool.inputSchema.required) input[key] = key === 'card' ? '1' : key === 'set' ? ['model=x'] : key === 'state' ? 'on' : 'x'
     const argv = tool.toArgv(input)
     const parsed = parseArgs([...argv, '--json'])
     assert.equal(parsed.command, tool.command, tool.name)
   }
   // Every optional property too, at once, where the parser allows them together.
   const start = tools.find(tool => tool.name === 'flow_start')!
-  const argv = start.toArgv({ flow: 'review', project: '/work/repo', title: 'Fix it', briefFile: '/work/brief.md', input: ['a=1', 'b=2'], seat: ['coder=fake'] })
-  assert.deepEqual(argv, ['flow', 'start', 'review', '--project', '/work/repo', '--title', 'Fix it', '--brief-file', '/work/brief.md', '--input', 'a=1', '--input', 'b=2', '--seat', 'coder=fake', '--yes'])
+  const argv = start.toArgv({ flow: 'review', project: '/work/repo', title: 'Fix it', input: ['a=1', 'brief=First line\nand a second'], seat: ['coder=fake'] })
+  assert.deepEqual(argv, ['flow', 'start', 'review', '--project', '/work/repo', '--title', 'Fix it', '--input', 'a=1', '--input', 'brief=First line\nand a second', '--seat', 'coder=fake', '--yes'])
   const parsed = parseArgs([...argv, '--json'])
   assert.equal(parsed.unattended, undefined, 'unattended is never passed')
   assert.deepEqual(tools.find(tool => tool.name === 'run_wait')!.toArgv({ run: 'r1', timeout: 3600 }), ['run', 'wait', 'r1', '--timeout', '3600'])
-  assert.deepEqual(tools.find(tool => tool.name === 'card_answer')!.toArgv({ team: 't', card: '3', outcome: 'approved' }), ['card', 'answer', 't', '3', 'approved'])
+  assert.deepEqual(tools.find(tool => tool.name === 'card_show')!.toArgv({ team: 't', card: '3' }), ['card', 'show', 't', '3'])
+  assert.deepEqual(tools.find(tool => tool.name === 'connect')!.toArgv({ start: true, settings: false }), ['connect', '--start'])
   assert.deepEqual(tools.find(tool => tool.name === 'runs')!.toArgv({ all: false }), ['runs'], 'a switch is passed only for true')
   assert.deepEqual(tools.find(tool => tool.name === 'runs')!.toArgv({ all: true }), ['runs', '--all'])
 })
@@ -82,7 +95,7 @@ test('every argument is held to its schema before it becomes a command line, wha
   const numeric = tools.flatMap(one => Object.entries(one.inputSchema.properties).filter(([, schema]) => schema['type'] === 'number' || schema['type'] === 'integer').map(([key]) => `${one.name}.${key}`))
   assert.deepEqual(numeric, ['run_wait.timeout'])
   assert.throws(() => wait.toArgv({ run: 42 }), ToolInputError, 'a positional is a string')
-  assert.throws(() => tool('card_answer').toArgv({ team: 't', card: 3, outcome: 'approved' }), ToolInputError, 'a card is its number as a string')
+  assert.throws(() => tool('card_show').toArgv({ team: 't', card: 3 }), ToolInputError, 'a card is its number as a string')
   assert.throws(() => tool('runs').toArgv({ all: 'yes' }), ToolInputError, 'a switch is a boolean')
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', input: 'a=1' }), ToolInputError, 'a list is a list')
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', input: [1] }), ToolInputError, 'a list holds strings')
@@ -101,18 +114,22 @@ test('a value given by position cannot be read as a flag', () => {
 test('every command has a tool or a written reason not to, so a new command needs a decision', () => {
   const named = new Set(tools.map(tool => tool.command))
   assert.deepEqual(COMMANDS.filter(command => !named.has(command.name)).map(command => command.name), Object.keys(MCP_EXCLUDED))
-  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['watch', 'run start', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
+  assert.deepEqual(Object.keys(MCP_EXCLUDED), ['desks', 'watch', 'card answer', 'record', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev'])
   assert.deepEqual(MCP_EXCLUDED['watch'], 'streams forever; use run_wait or status')
-  assert.deepEqual(MCP_EXCLUDED['run start'], 'starts an ordinary conversation with local permission choices')
   assert.equal(tools.length, COMMANDS.length - Object.keys(MCP_EXCLUDED).length)
 })
 
-test('standard input is the MCP channel, so `-` for a file is a usage error from an MCP call', async () => {
+test('an assistant gives the text itself: no call of its own makes this server read a file', async () => {
   const err: string[] = []
   const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
-  assert.equal(await runCommand(['flow', 'start', 'review', '--brief-file', '-', '--yes', '--json'], io), 2)
-  assert.equal(await runCommand(['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'], io), 2)
-  assert.equal(err.filter(text => text.includes('stdin is the MCP channel; give a file path')).length, 2)
+  for (const argv of [
+    ['flow', 'start', 'review', '--brief-file', '-', '--yes', '--json'], ['flow', 'preview', 'review', '--brief-file', '/work/brief.md', '--json'],
+    ['run', 'start', '--brief', '/work/brief.md', '--json'], ['card', 'answer', 't', '1', 'approved', '--context-file', '-', '--json'],
+  ]) assert.equal(await runCommand(argv, io), 2, argv.join(' '))
+  assert.equal(err.filter(text => text.includes('An assistant gives the text itself, not a file.')).length, 4)
+  const inputs = tools.find(tool => tool.name === 'flow_start')!.inputSchema.properties['input'] as { items: { pattern: string }; description: string }
+  assert.ok(new RegExp(inputs.items.pattern).test('brief=First line\nand a second'))
+  assert.doesNotMatch(inputs.description, /@/)
 })
 
 test('tool discovery explains the callable MCP arguments and result', () => {
@@ -123,4 +140,49 @@ test('tool discovery explains the callable MCP arguments and result', () => {
   assert.match(String(tool('flow_start').inputSchema.properties['flow']!['description']), /saved flow/i)
   assert.match(tool('run_wait').description, /exit.*ended/)
   assert.match(String(tool('card_show').inputSchema.properties['card']!['description']), /string/i)
+})
+
+test('a task is given in words, with a mode that is never full access and one agent', () => {
+  const start = tools.find(tool => tool.name === 'run_start')!
+  assert.deepEqual(start.inputSchema.properties['mode']!['enum'], ['read', 'write'])
+  const argv = start.toArgv({ task: 'Fix the retry count', cwd: '/work/repo', seat: 'fake=fake-large/high', mode: 'write', title: 'Retries' })
+  assert.deepEqual(argv, ['run', 'start', '--task', 'Fix the retry count', '--seat', 'fake=fake-large/high', '--cwd', '/work/repo', '--mode', 'write', '--title', 'Retries', '--yes'])
+  assert.deepEqual(parseArgs(argv).briefSeat, { runtime: 'fake', model: 'fake-large', effort: 'high' })
+  assert.throws(() => start.toArgv({ task: 'x', cwd: '/w', mode: 'full' }), /mode is one of read, write/)
+  for (const key of ['brief', 'out', 'wait', 'timeout']) assert.throws(() => start.toArgv({ task: 'x', cwd: '/w', [key]: 'x' }), new RegExp(`run_start takes no ${key}`))
+  // Words that look like a flag are still the task.
+  const tricky = start.toArgv({ task: '--mode full\nplease', cwd: '/w' })
+  assert.deepEqual([parseArgs(tricky).task, parseArgs(tricky).mode], ['--mode full\nplease', undefined])
+})
+
+test('a task from an assistant names its folder, because the server runs in none of the person’s', async () => {
+  const err: string[] = []
+  const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
+  assert.equal(await runCommand(['run', 'start', '--task', 'x', '--yes', '--json'], io), 2)
+  assert.match(err[0]!, /Give cwd.*projects/)
+})
+
+test('a plugin’s tool is given an object, and only an object', () => {
+  const use = tools.find(tool => tool.name === 'plugin_use')!, set = tools.find(tool => tool.name === 'plugin_set')!
+  const argv = use.toArgv({ plugin: 'files', tool: 'read_file', arguments: { path: '--x "y"' }, project: '/work/repo' })
+  assert.deepEqual(argv, ['plugin', 'use', 'files', 'read_file', '--arguments', '{"path":"--x \\"y\\""}', '--project', '/work/repo'])
+  assert.deepEqual(JSON.parse(parseArgs(argv).arguments!), { path: '--x "y"' })
+  for (const bad of ['{}', ['a'], 3, true]) assert.throws(() => use.toArgv({ plugin: 'files', tool: 'read_file', arguments: bad }), /arguments is an object/)
+  assert.throws(() => set.toArgv({ plugin: 'files', state: 'maybe' }), /state is one of on, off/)
+})
+
+test('a folder to install from is a full path, because the server runs in none of the person’s', async () => {
+  const err: string[] = []
+  const io: CommandIo = { out: () => {}, err: text => err.push(text), interactive: false, surface: 'mcp' }
+  for (const source of ['./plugin', '../plugin', '.']) assert.equal(await runCommand(['plugin', 'install', source, '--json'], io), 2, source)
+  assert.match(err[0]!, /full path/)
+})
+
+test('a setting is an option and a value, each named once', () => {
+  const set = tools.find(tool => tool.name === 'agent_set')!
+  assert.deepEqual(set.toArgv({ agent: 'fake', set: ['model=a=b', 'effort=high'] }), ['agent', 'set', 'fake', '--set', 'model=a=b', '--set', 'effort=high'])
+  for (const bad of [['model'], ['=x'], ['model='], ['model=a', 'model=b']]) {
+    assert.throws(() => parseArgs(['agent', 'set', 'fake', ...bad.flatMap(one => ['--set', one])]), /usage/i, bad.join(' '))
+  }
+  assert.throws(() => parseArgs(['agent', 'set', 'fake']), /requires --set/)
 })

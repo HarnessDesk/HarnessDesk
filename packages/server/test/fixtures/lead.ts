@@ -1,5 +1,5 @@
 import { evaluateLeadAcceptance, createLeadJournal, createLeadTools, leadReviewedResultSourceFor, type LeadJournalRecord } from '@harnessdesk/lead'
-import { parseLeadAcceptanceContract, type LeadOrigin } from '@harnessdesk/protocol'
+import { parseLeadAcceptanceContract, type LeadOrigin, type LeadCaps } from '@harnessdesk/protocol'
 import type { StoredFlowExecution } from '../../src/flow-execution.js'
 import { readLeadEvidence } from '../../src/lead/assembly.js'
 import { LeadAdmission } from '../../src/lead/admission.js'
@@ -9,7 +9,7 @@ import { createLeadClientAuthority } from '../../src/lead/client-authority.js'
 import { flowMethods } from '../../src/methods/flows.js'
 import { agent, goalRig } from './flow-goal-rig.js'
 
-export const leadRig = async (t: { after(fn: () => Promise<void>): void }, revision = 'recipe-2', options: { realAcceptance?: boolean; origin?: LeadOrigin; originKey?: string } = {}) => {
+export const leadRig = async (t: { after(fn: () => Promise<void>): void }, revision = 'recipe-2', options: { realAcceptance?: boolean; caps?: LeadCaps; origin?: LeadOrigin; originKey?: string } = {}) => {
   const source = leadReviewedResultSourceFor(revision)!
   let budgets!: LeadBudgets
   const rig = await goalRig(t, { executionOptions: { lead: {
@@ -29,7 +29,7 @@ export const leadRig = async (t: { after(fn: () => Promise<void>): void }, revis
       { role: 'implement', agent: 'implementer', seat: seats.implement[0], ceiling: 'edit' },
       { role: 'review', agent: 'code-reviewer', seat: seats.review[0], ceiling: 'read' }] }],
     assertions: [{ id: 'review', kind: 'review', description: 'Independent review' }, ...(options.realAcceptance ? [
-      { id: 'checks', kind: 'check', description: 'Required checks' }, { id: 'blockers', kind: 'blocking-findings', description: 'No blockers' }] : [])], caps: { usdMicros: 100_000, rounds: 10 } })
+      { id: 'checks', kind: 'check', description: 'Required checks' }, { id: 'blockers', kind: 'blocking-findings', description: 'No blockers' }] : [])], caps: options.caps ?? { usdMicros: 100_000, rounds: 10 } })
   await journal.setPolicy({ version: 1, revision: 1, mode: 'manage', rules: [] })
   // Where the goal came from is set before any plan, as a trigger sets it.
   if (options.origin) await journal.setOrigin(options.origin, options.originKey)

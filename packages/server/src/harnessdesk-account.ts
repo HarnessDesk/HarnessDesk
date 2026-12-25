@@ -92,7 +92,24 @@ const RETRY_MAX_SECONDS = 15 * 60
 
 class CloudUnreachableError extends Error {
   readonly wireCode = 'accountCloudUnreachable'
-  constructor(message = 'HarnessDesk could not reach your account. Try again.') { super(message) }
+  /**
+   * `neverReached`: the request did not get as far as the account service, because this computer had no way to it.
+   * False when it may have been sent and nothing came back. The relay link reads it to tell a computer that is
+   * offline, which it tries again soon, from an account that is not answering, which it leaves alone for longer.
+   */
+  constructor(message = 'HarnessDesk could not reach your account. Try again.', readonly neverReached = false) { super(message) }
+}
+/** What a request fails with before any of it can have reached a server: no name, no route, nobody listening, no connection in time. */
+const BEFORE_ANY_SERVER = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'EADDRNOTAVAIL', 'UND_ERR_CONNECT_TIMEOUT'])
+/**
+ * Whether a failed fetch never reached a server. Read from the cause the runtime gives: one of the codes above, or,
+ * where several addresses were tried, every one of them. A failure that says nothing of the kind (a reset, a closed
+ * socket, the request's own time limit) may have been sent, and is not taken for this.
+ */
+const neverReachedAServer = (error: unknown): boolean => {
+  const cause = (error as { readonly cause?: unknown } | null)?.cause
+  if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(one => BEFORE_ANY_SERVER.has(String((one as { readonly code?: unknown } | null)?.code)))
+  return BEFORE_ANY_SERVER.has(String((cause as { readonly code?: unknown } | null)?.code))
 }
 class CloudError extends Error {
   constructor(readonly status: number) {
@@ -174,7 +191,14 @@ export class HarnessDeskAccount {
     const savedName = Name.safeParse(prefs['accountDeskName'])
     return { name: savedName.success ? savedName.data : (Name.safeParse(this.#options.deskName).data ?? hostname().slice(0, 80)) || 'This desk', reachable: prefs['accountReachable'] === true }
   }
-  #signedOut(error?: string): HarnessDeskAccountStatus { return { status: 'signedOut', desk: this.#desk(), phones: [], ...(error ? { error } : {}) } }
+  /**
+   * Signed out as it stands now. `held` says a sign-in is still saved here that this desk cannot use at the moment
+   * (storage it could not open, a session it has not read the account with yet), so what rests on the sign-in having
+   * ended, a paired browser's row for one, is left alone.
+   */
+  #signedOut(error?: string): HarnessDeskAccountStatus {
+    return { status: 'signedOut', desk: this.#desk(), phones: [], ...(error ? { error } : {}), ...(this.#storageBlocked || this.#secrets?.session ? { held: true as const } : {}) }
+  }
   #emit(status: HarnessDeskAccountStatus) {
     this.#snapshot = status
     if (this.#closed) return
@@ -267,13 +291,15 @@ export class HarnessDeskAccount {
         // A desk signed in before its record was kept outside the keystore keeps it now, while its key still opens.
         if (this.#identity) await this.#recordDeskId(this.#secrets.deskId ?? await idFromPub(this.#identity.pub))
         const cached = this.#secrets.cached
-        if (cached) this.#emit({ status: 'signedIn', account: this.#withPicture(cached.account), desk: this.#desk(), phones: cached.phones })
+        if (cached) this.#emit(this.#signedIn(cached))
         if (!remote) return
         const generation = this.#generation
         try { await this.#refresh(generation) }
         catch {
           if (this.#current(generation) && this.#secrets?.session) {
-            this.#emit({ ...this.#snapshot, error: 'Your account is unavailable. Retrying when connected.' })
+            // With nothing cached the desk reads as signed out for now, said afresh so it carries that the session is still held.
+            const unavailable = 'Your account is unavailable. Retrying when connected.'
+            this.#emit(this.#snapshot.status === 'signedOut' ? this.#signedOut(unavailable) : { ...this.#snapshot, error: unavailable })
             this.#retryUntilConnected = true
             this.#retryLater(generation)
           }
@@ -411,7 +437,7 @@ export class HarnessDeskAccount {
         headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-    } catch { throw new CloudUnreachableError() }
+    } catch (error) { throw new CloudUnreachableError(undefined, neverReachedAServer(error)) }
     if (!response.ok) {
       if (path === '/desk-link/start' && response.status === 429) throw new Error('Too many attempts. Try again in a few minutes.')
       throw new CloudError(response.status)
@@ -538,6 +564,10 @@ export class HarnessDeskAccount {
       ...(response.relayToken ? { relayToken: response.relayToken } : {}) }
     return session
   }
+  /** The status this desk shows for what the account answered, now or when it was last read. */
+  #signedIn({ account, phones, assistants }: NonNullable<Secrets['cached']>): HarnessDeskAccountStatus {
+    return { status: 'signedIn', account: this.#withPicture(account), desk: this.#desk(), phones, ...(assistants ? { assistants } : {}) }
+  }
   async #refresh(generation: number) {
     try {
       const session = await this.#session(generation)
@@ -560,7 +590,7 @@ export class HarnessDeskAccount {
       await this.#persist()
       if (!this.#current(generation)) return
       await this.#recordDeskId(response.desk.deskId)
-      this.#emit({ status: 'signedIn', account: this.#withPicture(response.account), desk: this.#desk(), phones: response.phones })
+      this.#emit(this.#signedIn(response))
       if (response.account.pictureUrl) void this.#loadPicture(response.account.pictureUrl, generation)
       // Nothing schedules the next read: the session is renewed when something uses it, and the phone list is read
       // again when something says it may have moved (docs/decisions.md, "The desk reads its account when something happened").
@@ -824,11 +854,22 @@ export class HarnessDeskAccount {
   }
 
   /** A one-time invite for the next pairing code. The phone redeems it with its own account, and the code still has to be allowed. */
-  createPhoneInvite(): Promise<PhoneInvite> { return this.#serialize(async () => {
+  createPhoneInvite(kind?: 'browser' | 'assistant'): Promise<PhoneInvite> { return this.#serialize(async () => {
     if (!this.#desk().reachable) throw new Error('Reachable from your phone is off.')
     const generation = this.#generation
-    const session = await this.#relaySession(generation, false)
-    const invite = this.#parse(CreateInviteResponse, await this.#request('/invites', {}, session.token))
+    let session = await this.#relaySession(generation, false)
+    // A phone's invite is asked for as it always was. A browser's and an assistant's say so, so the account links the
+    // device as what it is and gives that kind's ticket for it alone; an account service that does not take the word
+    // yet refuses the invite.
+    const ask = () => this.#request('/invites', kind ? { kind } : {}, session.token)
+    const answer = await ask().catch(async error => {
+      if (!this.#current(generation) || !(error instanceof CloudError) || error.status !== 401) throw error
+      // Refused for who is asking, not for what. The session may only be one the account no longer takes, or this desk
+      // was signed out elsewhere: renewing it says which, and a desk refused there is signed out here (`#renew`).
+      session = await this.#relaySession(generation, true)
+      return ask()
+    })
+    const invite = this.#parse(CreateInviteResponse, answer)
     if (!this.#current(generation)) throw new Error('This desk signed out.')
     return { invite: invite.token, api: this.#base.origin, relay: session.relayUrl, expiresAt: invite.expiresAt * 1000 }
   }, false) }

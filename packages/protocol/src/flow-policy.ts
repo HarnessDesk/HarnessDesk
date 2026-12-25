@@ -295,6 +295,12 @@ export type FlowExecutionEnd =
   | { readonly kind: 'budget'; readonly which: 'rounds' | 'without-progress'; readonly used: number }
   | { readonly kind: 'stalled' }
 
+/** Where a Run came from when it did not start in the window (`FlowExecution.startedBy`). */
+export type FlowStartedBy =
+  | { readonly via: 'cli' | 'mcp'; readonly client: string }
+  /** A paired device, by its id here: a phone, or an assistant connected through the account. */
+  | { readonly via: 'phone' | 'assistant'; readonly client: string; readonly name?: string; readonly request?: string }
+
 /**
  * A flow run as execution state attached to one Goal. Its membership is the
  * Goal's Seats; this holds no member list of its own.
@@ -327,12 +333,15 @@ export interface FlowExecution {
   readonly brief?: string | null
   readonly startedAt?: number
   /**
-   * Who started the run when it came through the client door: the command
-   * line, or an MCP client, and the name it stated. Stamped by the host,
-   * never taken from a request; absent on older runs and on runs started in
-   * the window, by a trigger or by the Lead.
+   * Who started the run when it came through a door other than the window:
+   * the command line or an MCP client and the name it stated, or a paired
+   * phone (`client` is the paired device's id, `name` what the phone was
+   * called then, `request` the key its start carried, so one request is one
+   * Run across a restart). Stamped by the host, never taken from a request;
+   * absent on older runs and on runs started in the window, by a trigger or
+   * by the Lead.
    */
-  readonly startedBy?: { readonly via: 'cli' | 'mcp'; readonly client: string } | null
+  readonly startedBy?: FlowStartedBy | null
   /** First departure from running, stamped once; null until then. Absent on older records. */
   readonly endedAt?: number | null
   /** Current departure from running; cleared on resume. Absent on older records. */

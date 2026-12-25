@@ -1,8 +1,9 @@
 import { readFlowHostRole } from './flow-steps.js'
 import { signInSite } from './browser-access.js'
 import { PLUGIN_SECRET_NAME, readPluginSecretValue, type PluginSecretValue } from './plugin-secrets.js'
-import { validPhonePhotos } from './phone.js'
+import { PHONE_DAILY_STARTS_MAX, PHONE_FLOW_GOAL_CHARS, PHONE_START_KEY, validPhonePhotos } from './phone.js'
 import { PHONE_CARD_BUTTON, PHONE_CARD_MEDIA_PIECE_BYTES, PHONE_CARD_NAME } from './phone-cards.js'
+import { PHONE_SIGN_IN_CODE_LIMIT } from './phone-signin.js'
 import { sendAtProblem } from './session.js'
 import { LEAD_STAGES } from './lead-stage.js'
 import { SIMULATOR_UDID } from './ios.js'
@@ -21,6 +22,7 @@ import { CARRY_ON_CHOICES, CARRY_ON_DECISIONS, CARRY_ON_PREFERENCE, type CarryOn
 import { CEILING_LEVELS } from './ceiling.js'
 import { parseGrant, type CapabilityGrant } from './grant.js'
 import { INSIGHT_GOALS_LIMIT } from './insight.js'
+import { ASSISTANT_PERMISSIONS, ASSISTANT_WAIT_MAX_MS, type AssistantPermission } from './assistants.js'
 import { MCP_DAILY_STARTS_MAX } from './client-surface.js'
 import { PLUGIN_RELOAD_PREFERENCE, PROPOSED_API_PREFERENCE } from './capability.js'
 import { PLUGIN_INDEX_PREFERENCE, isFullCommit, isPackageDigest } from './plugin-updates.js'
@@ -28,6 +30,7 @@ import type {
   ClientToHost,
   GitWorktreeCheckout,
   HostMethodName,
+  HostParams,
   WireError,
   WireNotification,
   WireRequest,
@@ -185,6 +188,26 @@ const phoneSearchLimit: Validator<number> = (value, path = '') => {
   if (!Number.isInteger(limit) || limit < 1) throw new ValidationError(path, 'expected a positive integer')
   // The desk caps what a phone may ask for; asking for more is not an error.
   return Math.min(limit, 50)
+}
+
+/** A start's key, as the phone made it: a UUID fits. */
+const phoneStartKey: Validator<string> = (value, path = '') => {
+  const key = isString(value, path)
+  if (!PHONE_START_KEY.test(key)) throw new ValidationError(path, 'expected a key of 8 to 64 letters, digits, dots, colons, dashes or underscores')
+  return key
+}
+
+/** A Flow start's goal: what the Run carries as its sentence, held to the window's own bound. */
+const phoneFlowGoal: Validator<string> = (value, path = '') => {
+  const goal = isString(value, path).trim()
+  if (!goal || goal.length > PHONE_FLOW_GOAL_CHARS) throw new ValidationError(path, `expected non-empty text up to ${PHONE_FLOW_GOAL_CHARS} characters`)
+  return goal
+}
+
+const phoneDailyStarts: Validator<number> = (value, path = '') => {
+  const number = isNumber(value, path)
+  if (!Number.isSafeInteger(number) || number < 1 || number > PHONE_DAILY_STARTS_MAX) throw new ValidationError(path, `expected a whole number from 1 to ${PHONE_DAILY_STARTS_MAX}`)
+  return number
 }
 
 /** Phone controls accept only choices that the surface actually exposes. */
@@ -565,8 +588,51 @@ const goalCitation = goalShape({
   at: goalHex([40, 64]),
 })
 
+const assistantPermission = literalUnion(...ASSISTANT_PERMISSIONS)
+const assistantId = atMost(128, isFilled)
+const assistantNeeds: Validator<readonly AssistantPermission[]> = (value, path = '') => {
+  const needs = arrayOf(assistantPermission)(value, path)
+  if (needs.length > ASSISTANT_PERMISSIONS.length || new Set(needs).size !== needs.length) throw new ValidationError(path, 'expected each permission at most once')
+  return needs
+}
+const assistantWait: Validator<number> = (value, path = '') => {
+  const ms = goalInteger(0)(value, path)
+  if (ms > ASSISTANT_WAIT_MAX_MS) throw new ValidationError(path, `expected at most ${ASSISTANT_WAIT_MAX_MS}`)
+  return ms
+}
+const assistantAllow = goalShape({ id: assistantId, allow: isBoolean, start: isBoolean, settings: isBoolean })
+const assistantDeny = goalShape({ id: assistantId, allow: isBoolean })
+/** Allowing says each choice in full: a choice left out must not read as either answer. */
+const assistantAnswer: Validator<HostParams<'assistants/answer'>> = (value, path = '') =>
+  isBoolean(isObject(value, path)['allow'], `${path}.allow`)
+    ? { ...assistantAllow(value, path), allow: true }
+    : { id: assistantDeny(value, path).id, allow: false }
+
+const clientRuntime: Validator<RuntimeId> = (value, path = '') => runtimeId(atMost(200, isFilled)(value, path))
+const clientName = atMost(200, isFilled)
+/** Named settings and their new values: at least one, and never more than an agent could declare. */
+const clientSettings: Validator<Readonly<Record<string, string | boolean>>> = (value, path = '') => {
+  const set = recordOf(optionValueValidator)(value, path)
+  const count = Object.keys(set).length
+  if (count < 1 || count > 32) throw new ValidationError(path, 'expected between 1 and 32 settings')
+  return set
+}
+
 const goalValidators = {
-  'client/hello': goalShape({ client: goalShape({ name: atMost(64, isFilled), version: atMost(64, isFilled) }), protocol: isNumber, pid: optional(isNumber), surface: optional(literalUnion('mcp')) }),
+  'client/hello': goalShape({
+    client: goalShape({ name: atMost(64, isFilled), version: atMost(64, isFilled) }), protocol: isNumber, pid: optional(isNumber),
+    surface: optional(literalUnion('mcp')), ask: optional(goalShape({ needs: assistantNeeds, waitMs: assistantWait })),
+  }),
+  'client/agents': goalShape({}),
+  'client/agent': goalShape({ runtime: clientRuntime }),
+  'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
+  'client/agent/signIn': goalShape({ runtime: clientRuntime }),
+  'client/projects': goalShape({}),
+  'client/plugins': goalShape({}),
+  'client/plugin': goalShape({ plugin: clientName }),
+  'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),
+  'client/plugin/set': goalShape({ plugin: clientName, enabled: isBoolean }),
+  'client/plugin/install': goalShape({ source: atMost(4096, isFilled) }),
   'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),
@@ -1307,7 +1373,7 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
-const phoneTier = literalUnion('read', 'run', 'answer', 'screen')
+const phoneTier = literalUnion('read', 'run', 'answer', 'screen', 'signIn')
 
 /*
  * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
@@ -1470,7 +1536,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'account/setReachable': shape({ reachable: isBoolean }),
 
   'phone/state': parseLeadEmpty,
-  'phone/pairing': parseLeadEmpty,
+  'phone/starts/get': parseLeadEmpty,
+  'phone/starts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(phoneDailyStarts) }),
+  'phone/pairing': shape({ kind: optional(literalUnion('phone', 'browser', 'assistant')) }),
   'phone/allow': shape({ id: isString, tiers: optional(arrayOf(phoneTier)) }),
   'phone/deny': shape({ id: isString }),
   'phone/revoke': shape({ device: isString }),
@@ -1493,9 +1561,21 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/cards/answer': phoneShape({ ask: phoneText(64), yes: isBoolean }),
   'phone/cards/notes': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'phone/cards/mute': phoneShape({ plugin: phoneText(128), muted: isBoolean, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/list': phoneShape({ agent: optional(phoneText(200)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/start': phoneShape({ agent: phoneText(200), way: phoneText(200), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/code': phoneShape({ id: phoneText(64), code: phoneText(PHONE_SIGN_IN_CODE_LIMIT), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'phone/signin/cancel': phoneShape({ id: phoneText(64), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/read': phoneShape({ refreshUsage: optional(isBoolean) }),
   'workspace/sessions/list': phoneShape({ archived: optional(isBoolean), cursor: optional(phoneText(2048)), limit: optional(phonePageLimit) }),
-  'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: literalUnion('plan') }),
+  'workspace/team/start': phoneShape({ goal: phoneText(4000), project: phoneText(120), flow: phoneText(128), key: optional(phoneStartKey),
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/flows': phoneShape({ project: phoneText(120), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/preview': phoneShape({ project: phoneText(120), flow: phoneText(128), revision: phoneText(64), goal: phoneFlowGoal, key: phoneStartKey,
+    device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/receipt': phoneShape({ key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
+  'workspace/team/changes': phoneShape({ id: phoneText(128) }),
+  'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
   'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
@@ -1505,11 +1585,20 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard'), reply: optional(phoneText(120)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
+    // Now is about one waiting reply, named.
+    if (params.action === 'now' && params.reply === undefined) throw new ValidationError(`${path}.reply`, 'now names the reply to send')
     return params
   },
+  'workspace/session/steer': phoneShape({ id: phoneText(300), text: phoneText(32_000), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/unread': phoneShape({ id: phoneText(300) }),
+  'workspace/session/tasks': phoneShape({ id: phoneText(300) }),
+  'workspace/session/task/stop': phoneShape({ id: phoneText(300), task: phoneText(300), token: phoneText(64) }),
+  'workspace/team/findings': phoneShape({ id: phoneText(128) }),
+  'workspace/team/check/preview': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/team/check/retry': phoneShape({ id: phoneText(128), check: phoneText(120), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/changes': phoneShape({ id: phoneText(300) }),
   'workspace/thread/photos': phoneShape({ id: phoneText(300), row: phoneText(100) }),
   'workspace/thread/read': shape({ id: isString }),
@@ -1566,7 +1655,16 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/settings/update': parseLeadSettingsUpdate,
   'lead/stop': parseLeadResume,
   'lead/resume': parseLeadResume,
-  'lead/steer': parseLeadSteerInput,
+  'lead/steer': (value, path = '') => {
+    // The window sends its words. A phone's call also carries its key, and the caller the link filled in.
+    const { key, device, phone, ...words } = isObject(value, path) as Record<string, unknown>
+    return {
+      ...parseLeadSteerInput(words, path),
+      ...(key === undefined ? {} : { key: phoneStartKey(key, `${path}.key`) }),
+      ...(device === undefined ? {} : { device: parseLeadDeviceRef(device, `${path}.device`) }),
+      ...(phone === undefined ? {} : { phone: phoneText(256)(phone, `${path}.phone`) }),
+    }
+  },
   'lead/wakes/read': parseLeadEmpty,
   'lead/repeat/control': parseLeadRepeatControl,
   'lead/budget/raise': parseLeadBudgetRaise,
@@ -1749,6 +1847,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'brief/list': goalShape({ project: optional(isFilled), active: optional(isBoolean) }),
   'brief/stop': goalShape({ run: isFilled }),
+  'brief/changes': goalShape({ run: isFilled }),
   'brief/read': goalShape({ run: isFilled, wait: optional(isBoolean), timeoutMs: optional(screenNumber(0, 2_147_483_647)) }),
   'session/loadout': shape({ session: isString, runtime: optional(isString) }),
   'session/prepare-eviction': shape({ runtime: isString, sessionId: isString, identity: atMost(64, isString) }),
@@ -2366,7 +2465,12 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
-  'app/mcpStarts/set': goalShape({ revision: goalInteger(0), mayStart: optional(isBoolean), dailyStarts: optional(mcpDailyStarts) }),
+  'app/mcpStarts/set': goalShape({ revision: goalInteger(0), dailyStarts: mcpDailyStarts }),
+  'assistants/state': goalShape({}),
+  'assistants/answer': assistantAnswer,
+  'assistants/update': goalShape({ id: assistantId, permission: assistantPermission, allowed: isBoolean }),
+  'assistants/remove': goalShape({ id: assistantId }),
+  'assistants/pageOpened': goalShape({ id: assistantId }),
   'app/signIns/list': goalShape({}),
   'app/signIns/add': goalShape({ site: signInAddress, username: atMost(320, isFilled), password: signInPassword, seed: optional(atMost(1024, isFilled)) }),
   'app/signIns/replace': goalShape({ id: atMost(128, isFilled), password: signInPassword }),

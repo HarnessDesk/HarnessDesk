@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
 
@@ -265,6 +266,16 @@ it('a used code with no new phone and no ask seen still says it was used', () =>
   const pairing = code(Date.now() + 600_000)
   const { box, render } = mount({ ...linked, pending: [] }, pairing)
   render({ ...linked, pending: [], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+})
+
+it('keeps saying a phone used the code while an assistant asks or connects, since that is answered on its own page', () => {
+  const pairing = code(Date.now() + 600_000)
+  const { box, render } = mount({ ...linked, pending: [] }, pairing)
+  render({ ...linked, pending: [], usedCodes: [pairing.id] })
+  expect(box.textContent).toContain('A phone used this code.')
+  render({ ...linked, pending: [{ id: 'a1', kind: 'assistant', name: 'Example Assistant', deviceId: 'd9', requestedAt: 1 }], usedCodes: [pairing.id] })
+  render({ ...linked, pending: [], devices: [...linked.devices, { ...linked.devices[0]!, id: 'd9', kind: 'assistant', name: 'Example Assistant' }], usedCodes: [pairing.id] })
   expect(box.textContent).toContain('A phone used this code.')
 })
 
@@ -594,7 +605,7 @@ it('words the unmatched code, the full desk and the overflow without a call to a
   expect(box.textContent).toContain('its pairing code is not one this desk can match.')
   expect(box.textContent).toContain('it could not prove it is the phone it claims to be.')
   expect(box.textContent).not.toContain('could not prove it is the phone it claims to be. Pair')
-  expect(box.textContent).toContain('this desk is already at its limit of paired phones. Remove one to add another.')
+  expect(box.textContent).toContain('this desk is already at its limit of paired devices. Remove one to add another.')
   expect(box.textContent).toContain("“Eve 'x'” tried to connect")
   expect(box.textContent).not.toMatch(/[‮​]/)
   expect(box.textContent).toContain('and 3 more')
@@ -706,6 +717,37 @@ it('with Mobile off, Enable Mobile is the one way on, and with no phone paired i
   expect([...box.querySelectorAll('button')].some(b => b.textContent === 'New code')).toBe(true)
 })
 
+// First-run walk, 2026-12-23: the page told a new person the phone app is in testing, and gave them nowhere to go for
+// it. The row stands whether Mobile is on or off, because the app is needed before a ten-minute code is.
+it.each([[false], [true]])('says where the phone app comes from, with Mobile %s, and copies that one address', async (mobile) => {
+  const writeText = vi.fn(async (_text: string) => {}); clipboard(writeText)
+  const store = previewStore({ features: { lead: false, mobile } })
+  vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, devices: [], pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
+  const box = await openPage(store)
+  expect(box.textContent).toContain('Get the phone app')
+  expect(box.textContent).toContain('not in the App Store yet')
+  // Short enough to type on the phone by hand, so it is on the row and not only behind the button.
+  expect(box.textContent).toContain(PHONE_APP_URL.replace('https://', ''))
+  const copy = box.querySelector<HTMLButtonElement>('button[aria-label="Copy the link to the phone app"]')!
+  expect(copy.textContent).toBe('Copy link')
+  await act(async () => { copy.click() })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(writeText).toHaveBeenCalledWith(PHONE_APP_URL)
+})
+it('a clipboard that refuses the phone app\u2019s link is said, not swallowed', async () => {
+  clipboard(vi.fn(async () => { throw new Error('denied') }))
+  const store = previewStore({ features: { lead: false, mobile: false } })
+  const notice = vi.fn()
+  Object.assign(store, { notice })
+  const box = await openPage(store)
+  await act(async () => { box.querySelector<HTMLButtonElement>('button[aria-label="Copy the link to the phone app"]')!.click() })
+  await act(async () => { await Promise.resolve() })
+  expect(notice).toHaveBeenCalledWith('warning', 'Could not copy to the clipboard.')
+})
+it('the phone app\u2019s address is ours, so the page behind it can change without a new HarnessDesk', () => {
+  expect(new URL(PHONE_APP_URL).origin).toBe('https://harnessdesk.app')
+})
+
 it('turning Mobile on with a phone already paired brings it back and makes no code', async () => {
   const store = previewStore({ features: { lead: false, mobile: false } })
   vi.spyOn(store.phone, 'refresh').mockImplementation(async () => { const next = { ...linked, pending: [] }; store.phone.changed({ method: 'phone/changed', params: next }); return next })
@@ -790,4 +832,255 @@ it('a device-tried notice can be closed, stays closed on a later visit, and come
   // A newer attempt is news.
   again.render({ ...refused, refusals: [...refused.refusals, { reason: 'not-paired', at: Date.now(), name: null }] })
   expect(again.box.textContent).toContain('A device tried to connect')
+})
+
+const STARTS = 'Let paired phones start a saved Flow'
+const startsOff = { version: 1 as const, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+const mountStarts = (starts: typeof startsOff | null) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), onStarts = vi.fn()
+  act(() => root.render(<PhoneSettings state={{ ...linked, pending: [] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} starts={starts} onStarts={onStarts} />))
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  return { box, onStarts }
+}
+
+it('starting a saved Flow from a phone is off until the person turns it on, and the row says what is left of the day once on', () => {
+  const off = mountStarts(startsOff)
+  const control = off.box.querySelector(`[aria-label="${STARTS}"]`)!
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(off.box.textContent).toContain('checkout of their own')
+  expect(off.box.textContent).not.toContain('starts left today')
+  toggle(STARTS, off.box)
+  expect(off.onStarts).toHaveBeenCalledWith(true)
+  const on = mountStarts({ ...startsOff, revision: 1, mayStart: true, started: 3, remaining: 7 })
+  expect(on.box.querySelector(`[aria-label="${STARTS}"]`)!.getAttribute('aria-checked')).toBe('true')
+  expect(on.box.textContent).toContain('7 of 10 starts left today.')
+  toggle(STARTS, on.box)
+  expect(on.onStarts).toHaveBeenCalledWith(false)
+  // Until the host's answer is read the row is left out: the page never shows a switch it has not read.
+  expect(mountStarts(null).box.querySelector(`[aria-label="${STARTS}"]`)).toBeNull()
+})
+
+it('the switch is saved against the revision the window read, and read again when the page comes back', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff }
+  const phone = createPhoneState({ request: (async (method: string, params: unknown) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') held = { ...held, revision: held.revision + 1, mayStart: (params as { mayStart: boolean }).mayStart }
+    return held
+  }) as never })
+  expect(phone.starts).toBeNull()
+  await phone.refreshStarts()
+  expect(phone.starts?.mayStart).toBe(false)
+  await phone.setMayStart(true)
+  expect(sent.at(-1)).toEqual({ method: 'phone/starts/set', params: { revision: 0, mayStart: true } })
+  expect(phone.starts).toMatchObject({ revision: 1, mayStart: true })
+  phone.reset()
+  expect(phone.starts).toBeNull()
+})
+
+it('a switch another window changed is read again when this one is refused, and Off still ends up off', async () => {
+  const sent: { method: string; params: unknown }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // As the window receives it: the host's own name for this refusal, on the error.
+      if (params.revision !== held.revision) throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  // Another window saves these settings, so the revision this window holds is old. The person presses Off here.
+  held = { ...held, revision: 4 }
+  await phone.setMayStart(false)
+  expect(held.mayStart).toBe(false)
+  expect(phone.starts).toMatchObject({ revision: 5, mayStart: false })
+  expect(sent.map(one => one.method)).toEqual(['phone/starts/get', 'phone/starts/set', 'phone/starts/get', 'phone/starts/set'])
+  // On is never pressed for the person. It is refused once, the page then shows what is saved, and the next press is sent against that.
+  held = { ...held, revision: 9 }
+  await expect(phone.setMayStart(true)).rejects.toThrow(/changed/)
+  expect(phone.starts).toMatchObject({ revision: 9, mayStart: false })
+  await phone.setMayStart(true)
+  expect(phone.starts).toMatchObject({ revision: 10, mayStart: true })
+  // Off asked for where another window already turned it off: read again, and nothing more to save.
+  held = { ...held, revision: 14, mayStart: false }
+  const before = sent.length
+  await phone.setMayStart(false)
+  expect(phone.starts).toMatchObject({ revision: 14, mayStart: false })
+  expect(sent.slice(before).map(one => one.method)).toEqual(['phone/starts/set', 'phone/starts/get'])
+})
+
+it('only that refusal is tried again: any other failure of the switch is shown as it is, and nothing more is sent', async () => {
+  const sent: string[] = []
+  const phone = createPhoneState({ request: (async (method: string) => {
+    sent.push(method)
+    if (method === 'phone/starts/set') throw Object.assign(new Error('The record of phone starts could not be read.'), { code: 'methodFailed' })
+    return { ...startsOff, mayStart: true, revision: 3 }
+  }) as never })
+  await phone.refreshStarts()
+  await expect(phone.setMayStart(false)).rejects.toThrow(/could not be read/)
+  expect(sent).toEqual(['phone/starts/get', 'phone/starts/set'])
+})
+
+it('an Off pressed before Mobile was turned off and on again is not sent to the Mobile that is there now', async () => {
+  const sent: { method: string; params: { revision?: number; mayStart?: boolean } }[] = []
+  let held = { ...startsOff, mayStart: true, revision: 3 }
+  let answer!: () => void
+  const pending = new Promise<void>(resolve => { answer = resolve })
+  const phone = createPhoneState({ request: (async (method: string, params: { revision?: number; mayStart?: boolean }) => {
+    sent.push({ method, params })
+    if (method === 'phone/starts/set') {
+      // The first save waits for its answer, which comes back refused as stale, after Mobile has been turned off and on.
+      if (sent.filter(one => one.method === 'phone/starts/set').length === 1) {
+        await pending
+        throw Object.assign(new Error('These phone settings changed. Read them again before saving.'), { code: 'phoneStartsStale' })
+      }
+      held = { ...held, revision: held.revision + 1, mayStart: params.mayStart! }
+    }
+    return held
+  }) as never })
+  await phone.refreshStarts()
+  const saving = phone.setMayStart(false)
+  await Promise.resolve()
+  // Mobile is turned off and on while the save is out: what the page holds belongs to the Mobile before.
+  phone.reset()
+  held = { ...held, mayStart: true, revision: 1 }
+  answer()
+  await expect(saving).rejects.toThrow()
+  expect(sent.filter(one => one.method === 'phone/starts/set')).toHaveLength(1)
+  expect(held.mayStart).toBe(true)
+  expect(phone.starts).toBeNull()
+})
+
+// ------------------------------------------------------------------ a browser: its own button, its own list, its own dialog
+
+const online: PhoneLinkState = { ...linked, relay: 'connected', pending: [] }
+const browserRow = { id: 'b1', kind: 'browser' as const, name: 'Jane Doe’s browser', tiers: ['read'] as const, createdAt: 1, lastSeenAt: null, route: 'account' as const }
+const browserLink = (expiresAt: number): PhonePairing => ({ id: 'link-1', kind: 'browser', url: 'harnessdesk://pair?c=browser', expiresAt, addresses: [], away: true })
+const buttonNamed = (box: ParentNode, name: string) => [...box.querySelectorAll('button')].find(button => button.textContent === name)
+
+it('a browser has its own button: off until the computer can be reached through the account, then a link with no code to scan', () => {
+  // Signed out or Reachable off: the row says what is missing and makes nothing.
+  const off = mount({ ...linked, pending: [] })
+  expect(off.box.textContent).toContain(BROWSER_LINK_NEEDS)
+  expect(buttonNamed(off.box, 'Show link')?.disabled).toBe(true)
+  // The relay stopped on purpose here (another copy of this desk took its place, or the account refused it): the desk
+  // would refuse the link, so the button is off, and the row does not ask for a sign-in that may already be done.
+  for (const relay of ['replaced', 'refused'] as const) {
+    const stopped = mount({ ...online, relay })
+    expect(buttonNamed(stopped.box, 'Show link')?.disabled).toBe(true)
+    expect(stopped.box.textContent).toContain(BROWSER_LINK_STOPPED)
+    expect(stopped.box.textContent).not.toContain(BROWSER_LINK_NEEDS)
+  }
+  // Still connecting, or out of reach for the moment: the desk makes the link, so the button is on.
+  for (const relay of ['connecting', 'unreachable'] as const) expect(buttonNamed(mount({ ...online, relay }).box, 'Show link')?.disabled).toBe(false)
+  // Reachable: the button makes a browser's link, and only that.
+  const on = mount(online)
+  expect(on.box.textContent).toContain(BROWSER_LINK_DESC)
+  act(() => { buttonNamed(on.box, 'Show link')!.click() })
+  expect(on.onPair).toHaveBeenCalledWith('browser')
+  act(() => { buttonNamed(on.box, 'Show code')!.click() })
+  expect(on.onPair.mock.calls.at(-1)).toEqual([])
+  // With a browser's link live: the link to paste, no code to scan, and the phone's row offers a code of its own.
+  const now = Date.now()
+  const shown = mount(online, browserLink(now + 300_000))
+  expect(shown.box.querySelector('[data-slot="browser-link"]')?.textContent).toBe('harnessdesk://pair?c=browser')
+  // The live link's own lines are a browser's: it goes on the website, and is never scanned, with a phone or at all.
+  // Nor is it pasted "in the browser", which reads as the address bar, where the link would open the app instead.
+  const browserRows = [...shown.box.querySelectorAll('[data-slot="row"]')].filter(one => /Browser link|browser-link|pair\?c=browser/.test(one.outerHTML)).map(one => one.textContent ?? '')
+  expect(browserRows).toHaveLength(2)
+  expect(browserRows[0]).toContain('Works once, on the HarnessDesk website. Expires in')
+  expect(browserRows[1]).toContain('Paste it on the HarnessDesk website')
+  for (const words of browserRows) expect(words).not.toMatch(/scan|phone|in the browser/i)
+  expect(shown.box.textContent).not.toContain('Scan it with the phone')
+  expect(shown.box.querySelector('[data-slot="pairing-link"]')).toBeNull()
+  expect(shown.box.textContent).not.toContain('Scan with the phone')
+  expect(buttonNamed(shown.box, 'New link')).toBeTruthy()
+  expect(buttonNamed(shown.box, 'Show code')).toBeTruthy()
+  // And the other way round: a phone's code live leaves the browser's row at rest.
+  const phoneCode = mount(online, code(now + 300_000))
+  expect(phoneCode.box.querySelector('[data-slot="browser-link"]')).toBeNull()
+  expect(buttonNamed(phoneCode.box, 'Show link')).toBeTruthy()
+  expect(buttonNamed(phoneCode.box, 'New code')).toBeTruthy()
+  // A link a newer code replaced, or that ended when Reachable was turned off, says that it is over on its own row.
+  const replaced = mount({ ...online, replacedCodes: ['link-1'] }, browserLink(now + 300_000))
+  expect(replaced.box.textContent).toContain('This link no longer works. Choose New link.')
+  expect(replaced.box.querySelector('[data-slot="browser-link"]')).toBeNull()
+})
+
+it('a paired browser is listed apart, as read only, and removed as a browser; a phone’s switches never list it', () => {
+  const state: PhoneLinkState = { ...online, devices: [...online.devices, browserRow] }
+  const { box, onUseApps } = mountScreen(ready, state)
+  const sections = [...box.querySelectorAll('section, [data-slot="section"]')].map(section => section.textContent ?? '')
+  expect(box.textContent).toContain('Browsers')
+  expect(box.textContent).toContain('Read only')
+  // Use apps is a phone's: the browser has no switch.
+  expect(box.querySelector('[aria-label="Let Jane Doe’s browser use apps"]')).toBeNull()
+  expect(box.querySelector('[aria-label="Let Jane Doe’s phone use apps"]')).not.toBeNull()
+  expect(onUseApps).not.toHaveBeenCalled()
+  expect(sections.length).toBeGreaterThan(0)
+  // Remove asks about a browser, in a browser's words.
+  const removes = [...box.querySelectorAll('button')].filter(button => button.textContent === 'Remove')
+  act(() => { removes.at(-1)!.click() })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Remove Jane Doe’s browser?')
+  expect(dialog.textContent).toContain('needs a new link to come back')
+  expect([...dialog.querySelectorAll('button')].map(button => button.textContent)).toContain('Remove browser')
+  // A desk with no browser has no Browsers section at all.
+  expect(mount(online).box.textContent).not.toContain('Browsers')
+})
+
+it('Allow this browser? is asked from the desk’s record of the link it made, and says a browser only reads', async () => {
+  const store = previewStore({ features: { lead: false, mobile: true } })
+  store.phone.changed({ method: 'phone/changed', params: { ...online, pending: [{ id: 'p9', kind: 'browser', name: 'Jane Doe’s browser', deviceId: 'b7c9d1e3f5a7', requestedAt: 2 }] } })
+  const allow = vi.spyOn(store.phone, 'allow').mockResolvedValue(undefined as never)
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  await act(async () => { root.render(<StoreProvider store={store}><PhoneAsk /></StoreProvider>) })
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Allow this browser?')
+  expect(dialog.textContent).toContain('Jane Doe’s browser showed this desk\'s browser link')
+  expect(dialog.textContent).toContain(BROWSER_ALLOW_WORDS)
+  expect(dialog.textContent).not.toContain(PHONE_ALLOW_WORDS)
+  expect(BROWSER_ALLOW_WORDS).toContain('cannot start, answer or stop')
+  expect(dialog.querySelector('code')!.textContent).toBe(phoneMatchCode('b7c9d1e3f5a7'))
+  await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent?.startsWith('Allow'))!.click() })
+  expect(allow).toHaveBeenCalledWith('p9')
+})
+
+it('asking for a browser’s link sends its kind, and a phone’s code sends none', async () => {
+  const sent: unknown[] = []
+  const phone = createPhoneState({ request: (async (method: string, params: unknown) => { sent.push([method, params]); return browserLink(1) }) as never })
+  await phone.pairing('browser')
+  await phone.pairing()
+  await phone.pairing('phone')
+  expect(sent).toEqual([['phone/pairing', { kind: 'browser' }], ['phone/pairing', {}], ['phone/pairing', {}]])
+})
+
+it('signing agents in is off for every phone until its own switch is turned on, and a browser never has one', () => {
+  const label = 'Let Jane Doe’s phone sign agents in'
+  const mounted = (state: PhoneLinkState) => {
+    const box = document.createElement('div'); document.body.append(box)
+    const root = createRoot(box), onSignIns = vi.fn()
+    act(() => root.render(<PhoneSettings state={state} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onSignIns={onSignIns} />))
+    clean.push(() => { act(() => root.unmount()); box.remove() })
+    return { box, onSignIns }
+  }
+  const phones = { ...linked, pending: [], devices: [...linked.devices, browserRow] }
+  const off = mounted(phones)
+  expect(off.box.querySelector(`[aria-label="${label}"]`)!.getAttribute('aria-checked')).toBe('false')
+  expect(off.box.textContent).toContain('Changes which account an agent works as here')
+  expect(off.box.querySelector('[aria-label="Let Jane Doe’s browser sign agents in"]')).toBeNull()
+  toggle(label, off.box)
+  expect(off.onSignIns).toHaveBeenCalledWith(linked.devices[0], true)
+  const held = { ...linked.devices[0]!, tiers: ['read', 'signIn'] as const }
+  const on = mounted({ ...phones, devices: [held] })
+  expect(on.box.textContent).toContain('Read, Sign agents in')
+  toggle(label, on.box)
+  expect(on.onSignIns).toHaveBeenCalledWith(held, false)
+  // With no phone paired there is nobody to allow.
+  expect(mounted({ ...phones, devices: [browserRow] }).box.textContent).not.toContain('Sign agents in')
 })

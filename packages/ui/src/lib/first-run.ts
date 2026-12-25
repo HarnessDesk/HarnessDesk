@@ -75,11 +75,22 @@ const scan = (store: AppStore) => {
 export const addInstalledTitle = (name: string): string =>
   `Add ${name} to HarnessDesk. It is already installed on this Mac, so nothing is installed; it uses its own sign-in.`
 
+/** The same hover for a runtime HarnessDesk carries a copy of: its program is not on this Mac, and does not have to be. */
+export const addIncludedTitle = (name: string): string =>
+  `Add ${name} to HarnessDesk. HarnessDesk comes with a copy of it, so there is nothing to install; it uses its own sign-in.`
+
 /**
  * Uses exactly the Add a runtime page's detection and registration: a
  * template agent the host finds on this Mac, and a public-registry agent the
  * host reports as already installed. The two answers arrive independently, so
  * a slow registry never holds back the template agents.
+ *
+ * `offers` are on this Mac. `included` are not, and can be added all the same:
+ * the host says this build carries a copy of the program for this computer.
+ * That is asked for by name, since a template can also be available without its
+ * program and without a copy, and then there is something to install. They are
+ * kept apart because every list of `offers` calls them installed on this Mac. A
+ * registry agent the host would have to download is neither.
  */
 export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[]) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
@@ -104,11 +115,16 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     return () => { cancelled = true; mounted.current = false }
   }, [store, runtimeIds])
 
-  const fromTemplates = templates.filter(template => template.available && template.requires?.found && !template.registered
+  const addable = templates.filter(template => template.available && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))
+  const fromTemplates = addable.filter(template => template.requires?.found)
+  const offerOf = (template: AgentTemplateInfo): InstalledOffer => ({
+    key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template',
+  })
+  const included: readonly InstalledOffer[] = addable.filter(template => template.requires?.found === false && template.requires.carried).map(offerOf)
   const aliases = new Set(templates.flatMap(template => template.catalogAliases ?? []))
   const offers: readonly InstalledOffer[] = [
-    ...fromTemplates.map(template => ({ key: template.key, name: template.name, ...(template.alias ? { alias: template.alias } : {}), ...(template.brand ? { brand: template.brand } : {}), source: 'template' as const })),
+    ...fromTemplates.map(offerOf),
     ...registry
       .filter(agent => agent.installed && !agent.registered && !aliases.has(agent.id)
         && !runtimes.some(runtime => runtime.id === agent.id || agent.catalogAliases?.includes(runtime.id))
@@ -126,7 +142,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     pending.current = true
     setBusy(key)
     try {
-      const offer = offers.find(offer => offer.key === key)
+      const offer = [...offers, ...included].find(offer => offer.key === key)
       const added = await store.addAgent(offer?.source === 'registry' ? { registry: { id: key } } : { template: key })
       if (added) {
         // The draft's runtime cannot run (out of its window, signed out, broken), or the desk had none at all:
@@ -169,7 +185,7 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   // An agent can still be named when its program is no longer on this Mac.
   const nameOf = (key: string) => templates.find(template => template.key === key)?.name
     ?? registry.find(agent => agent.id === key)?.name
-  return { offers, busy, checking, add, nameOf }
+  return { offers, included, busy, checking, add, nameOf }
 }
 
 /**

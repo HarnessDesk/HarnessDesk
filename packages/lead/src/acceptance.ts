@@ -11,6 +11,7 @@ export interface LeadAcceptanceEvidence {
   readonly revision: string
   readonly observedAt: number
   readonly complete: boolean
+  /** The ledger can support acceptance under the current spending policy. */
   readonly spendComplete: boolean
   readonly spend?: Extract<LeadBudgetEvent, { type: 'observe' }>
   readonly checks: readonly (Fact & { readonly assertionId: string; readonly name?: string; readonly exit: number | null; readonly timedOut: boolean; readonly dirty: boolean; readonly counted: boolean })[]

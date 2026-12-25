@@ -1,5 +1,5 @@
 import type { LeadJournalPort } from './child-ipc.js'
-import { CLIENT_METHODS, LEAD_TOOLS, clientTierFor, parseClientMessage, type LeadProject, type ClientTopic } from '@harnessdesk/protocol'
+import { CLIENT_METHODS, LEAD_TOOLS, clientTierFor, isLeadTier, parseClientMessage, type LeadProject, type ClientTopic } from '@harnessdesk/protocol'
 import type { ClientSnapshot } from '@harnessdesk/client'
 import type { LeadDispatchResult } from './journal.js'
 import type { LeadPermissionCall } from './permissions.js'
@@ -45,7 +45,7 @@ export const leadToolDefinitions = Object.entries(LEAD_TOOLS).map(([name, tool])
 export const parseLeadToolCall = (block: MessagesToolUse): LeadPermissionCall => {
   if (!Object.hasOwn(LEAD_TOOLS, block.name)) return fail()
   const tool = LEAD_TOOLS[block.name as keyof typeof LEAD_TOOLS]
-  if (!Object.hasOwn(CLIENT_METHODS, tool.method) || clientTierFor(tool.method, block.input) === 'answer') return fail()
+  if (!Object.hasOwn(CLIENT_METHODS, tool.method) || !isLeadTier(clientTierFor(tool.method, block.input))) return fail()
   const input = object(block.input, Object.keys(tool.input_schema.properties))
   const parsed = parseClientMessage({ id: 1, method: tool.method, params: input })
   return { method: tool.method, params: parsed.params } as LeadPermissionCall

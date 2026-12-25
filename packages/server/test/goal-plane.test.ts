@@ -12,21 +12,52 @@ import { goalMethods, goalViewForWire } from '../src/methods/goals.js'
 import { UNOBSERVED_LOADING_REFUSAL } from '../src/goals/assignments.js'
 import { migrateDesk } from '../src/goals/migration.js'
 import { MemoryPlane } from '../src/memory/plane.js'
-import { GoalStore } from '../src/goals/store.js'
+import { atomicJson, GoalStore } from '../src/goals/store.js'
 import { goal, intent, seat } from './fixtures/goals.js'
 import { tempDir } from './scratch.js'
 
 const exec = promisify(execFile)
+
+test('a Goal is not kept once whoever asked may no longer make it, however long it waited its turn', async () => {
+  let slowly: (() => Promise<void>) | null = null
+  const { store, plane } = await rig(undefined, undefined, undefined, async () => { await slowly?.() })
+  let allowed = true, release!: () => void, reached!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve }), held = new Promise<void>(resolve => { reached = resolve })
+  const save = store.save.bind(store)
+  store.save = async (...given) => { store.save = save; reached(); await gate; return await save(...given) }
+  const first = plane.create({ root: '/work/repo', sentence: 'First' })
+  await held
+  const second = plane.create({ root: '/work/repo', sentence: 'Second' }, { stillAllowed: () => { if (!allowed) throw new Error('Taken away.') } })
+  allowed = false
+  release()
+  await first
+  await assert.rejects(second, /Taken away/)
+  // The store has a queue of its own, which other writes are in too.
+  allowed = true
+  let freed!: () => void, writing!: () => void
+  const slow = new Promise<void>(resolve => { freed = resolve }), begun = new Promise<void>(resolve => { writing = resolve })
+  slowly = async () => { slowly = null; writing(); await slow }
+  const other = store.acknowledgeMigration()
+  await begun
+  const third = plane.create({ root: '/work/repo', sentence: 'Third' }, { stillAllowed: () => { if (!allowed) throw new Error('Taken away.') } })
+  await new Promise(resolve => setImmediate(resolve))
+  allowed = false
+  freed()
+  await other
+  await assert.rejects(third, /Taken away/)
+  assert.deepEqual(store.list().map(one => one.goal.sentence).filter(said => ['First', 'Second', 'Third'].includes(said)), ['First'])
+})
 
 /** A real `MemoryPlane`, optionally wrapping `capture` with a caller-controlled delay — this file's own stand-in for the old bare `citationCheck` injection point. */
 const rig = async (
   root = '/work/repo',
   delayCapture?: (citation: GoalCitation) => Promise<void>,
   attachmentsObserved?: GoalPlanePort['attachmentsObserved'],
+  beforeWrite?: () => Promise<void>,
 ) => {
   const home = tempDir('hd-goal-plane-')
   await migrateDesk(home, async () => {})
-  const store = new GoalStore(home)
+  const store = new GoalStore(home, async (...given) => { await beforeWrite?.(); await atomicJson(...given) })
   await store.load()
   await store.save({
     version: 1, goal: goal('g1', { root, cwd: root }),

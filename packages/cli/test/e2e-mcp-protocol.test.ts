@@ -1,7 +1,8 @@
 /**
  * `harnessdesk mcp` against a real host, over its own stdio: the handshake,
- * the tool list, reads, the start gate the host keeps (off, on, the daily
- * number, a refund, an edited Flow), answering a card, a desk that goes away
+ * the tool list, the page that asks the person, reads, starting work (not
+ * allowed, allowed, the daily number, a refund, an edited Flow), a card only
+ * the person answers, a desk that goes away
  * and comes back, a long wait's progress, cancellation and timeout, and the
  * guard that keeps a desk's own Seat from starting work through it.
  *
@@ -14,9 +15,9 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { FlowExecution, GoalView, McpStartsView } from '@harnessdesk/protocol'
-import { cleanEnv, initialize, LOADED_MACHINE_MS, mcpServer } from './mcp-server.js'
+import { allow, askedPage, cleanEnv, initialize, LOADED_MACHINE_MS, mcpServer } from './mcp-server.js'
 import { MCP_EXCLUDED, toolsOf } from '../src/mcp-tools.js'
-import { MCP_VERSIONS } from '../src/mcp.js'
+import { MCP_INSTRUCTIONS, MCP_VERSIONS } from '../src/mcp.js'
 import { COMMANDS } from '../src/cli.js'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
 const { silent, start, stop } = await import(new URL('../../../server/dist/test/fixtures/harness.js', import.meta.url).href) as typeof import('../../server/test/fixtures/harness.js')
@@ -25,8 +26,8 @@ const flowRig = await import(new URL('../../../server/dist/test/fixtures/flow-ho
 
 const REAL_HOST_TEST_MS = 4 * LOADED_MACHINE_MS
 const CLIENT = 'example-client@1.0.0'
-/** A Flow saved in the project, so the catalogue holds it: one person step. */
-const SAVED = 'version: 2\nname: MCP proof\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship it }\n'
+/** A Flow saved in the project, so the catalogue holds it: one person step, named by its one input. */
+const SAVED = 'version: 2\nname: MCP proof\ninputs: { brief: { label: What to ship, default: Ship it } }\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: "{{brief}}" }\n'
 
 /** A desk with its client door, in a private directory, and a project holding one saved Flow. */
 const personDesk = async (t: TestContext) => {
@@ -51,12 +52,12 @@ const personDesk = async (t: TestContext) => {
 }
 
 /** The desk's client audit entry a predicate names, read from its file as soon as the write lands. */
-const clientAudit = async (home: string, predicate: (entry: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> => {
+const clientAudit = async (home: string, predicate: (entry: Record<string, unknown>) => boolean, kind = 'client/call'): Promise<Record<string, unknown>> => {
   const deadline = Date.now() + LOADED_MACHINE_MS
   for (;;) {
     const lines = await readFile(join(home, 'audit.ndjson'), 'utf8').catch(() => '')
     const found = lines.split('\n').filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
-      .find(entry => entry['via'] === 'client' && entry['kind'] === 'client/call' && predicate(entry))
+      .find(entry => entry['via'] === 'client' && entry['kind'] === kind && predicate(entry))
     if (found) return found
     assert.ok(Date.now() < deadline, `no such client audit entry: ${lines.split('\n').slice(-5).join('\n')}`)
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -75,7 +76,7 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
   const server = mcpServer(t, env)
 
   const hello = await initialize(server)
-  assert.deepEqual(hello.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'harnessdesk', version: '0.1.0' } })
+  assert.deepEqual(hello.result, { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'harnessdesk', version: '0.1.0' }, instructions: MCP_INSTRUCTIONS })
   assert.equal((await server.request('resources/list')).error?.code, -32601)
   assert.deepEqual((await server.request('ping')).result, {})
   const unknown = await server.request('tools/call', { name: 'watch', arguments: {} })
@@ -83,11 +84,26 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
   assert.match(unknown.error!.message, /Unknown tool watch/)
 
   await t.test('tools/list is the generated table, nothing more', async () => {
-    const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean } }[]
-    assert.equal(listed.length, 20)
+    const listed = (await server.request('tools/list')).result.tools as { name: string; inputSchema: { additionalProperties: boolean }; annotations: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean } }[]
+    assert.equal(listed.length, 31)
     assert.deepEqual(listed.map(tool => tool.name), toolsOf(COMMANDS).map(tool => tool.name))
     assert.ok(listed.every(tool => tool.inputSchema.additionalProperties === false))
     assert.ok(!listed.some(tool => Object.hasOwn(MCP_EXCLUDED, tool.name)))
+    const hints = Object.fromEntries(listed.map(tool => [tool.name, Object.values(tool.annotations).map(Number).join('')]))
+    assert.deepEqual([hints['agents'], hints['run_wait'], hints['connect'], hints['agent_set'], hints['run_start'], hints['run_stop'], hints['plugin_use']],
+      ['100', '100', '000', '000', '011', '011', '011'])
+  })
+
+  await t.test('nothing answers until the person allows it, and the call that asked goes on', async () => {
+    const connected = server.tool('connect')
+    const ask = await askedPage(h.host)
+    assert.deepEqual([ask.name, ask.needs, ask.may], ['example-client', ['look'], null])
+    await h.host.call('assistants/answer', { id: ask.id, allow: true, start: false, settings: false })
+    const answer = await connected
+    assert.equal(answer.isError, undefined, text(answer))
+    assert.deepEqual([answer.structuredContent.opened, answer.structuredContent.may, answer.structuredContent.starts],
+      [false, { look: true, start: false, settings: false }, { remaining: 20, daily: 20 }])
+    assert.ok(Array.isArray(answer.structuredContent.agents))
   })
 
   await t.test('reads answer with their JSON as structured content', async () => {
@@ -104,23 +120,35 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
   })
 
   const offAt = Date.now()
-  await t.test('starting work is off until the person turns it on, and the audit says the call came from MCP', async () => {
+  await t.test('starting work asks once, a no is remembered, and the audit says the call came from an assistant', async () => {
+    const asking = server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent' })
+    const ask = await askedPage(h.host)
+    assert.deepEqual([ask.needs, ask.may], [['look', 'start'], { look: true, start: false, settings: false }])
+    await h.host.call('assistants/answer', { id: ask.id, allow: false })
+    assert.match(text(await asking), /^exit 4: assistantNotAllowed: /)
     const off = await server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent' })
+    assert.equal((await h.host.call('assistants/state', {})).asking.length, 0, 'not asked again')
     assert.equal(off.isError, true)
-    assert.match(text(off), /^exit 4: mcpStartsOff: /)
+    assert.match(text(off), /^exit 4: assistantNotAllowed: /)
     // Client calls are written to the desk's audit file, not the sessions' audit query; the write lands after the answer.
-    const refused = await clientAudit(r.home, entry => entry['code'] === 'mcpStartsOff' && Number(entry['at']) >= offAt)
+    const refused = await clientAudit(r.home, entry => entry['code'] === 'assistantNotAllowed' && entry['method'] === 'flow/start-goal' && Number(entry['at']) >= offAt, 'client/refused')
     assert.equal(refused['surface'], 'mcp')
     assert.equal(refused['client'], CLIENT)
     assert.equal((await starts(h.host)).started, 0)
   })
 
   let run!: FlowExecution
-  await t.test('turned on, a start is counted and the run says who started it', async () => {
+  await t.test('allowed, a start is counted and the run says who started it', async () => {
     const before = await starts(h.host)
-    await h.host.call('app/mcpStarts/set', { revision: before.revision, mayStart: true, dailyStarts: 1 })
-    const started = await server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent' })
+    await h.host.call('app/mcpStarts/set', { revision: before.revision, dailyStarts: 1 })
+    const [assistant] = (await h.host.call('assistants/state', {})).assistants
+    await h.host.call('assistants/update', { id: assistant!.id, permission: 'start', allowed: true })
+    // An input that begins like a file's name on the command line is the words it says, never what is in that file.
+    const file = join(r.directory, 'brief.md')
+    await writeFile(file, 'Read from the file')
+    const started = await server.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir, title: 'From an agent', input: [`brief=@${file}`] })
     assert.equal(started.isError, undefined, text(started))
+    assert.equal((await h.host.call('goal/read', { goal: started.structuredContent.team }) as GoalView).board.intents[0]!.title, `@${file}`)
     assert.deepEqual(Object.keys(started.structuredContent).sort(), ['run', 'team'])
     const shown = await server.tool('run_show', { run: started.structuredContent.run })
     assert.equal(shown.isError, undefined, text(shown))
@@ -138,29 +166,32 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     assert.equal((await starts(h.host)).started, 1)
   })
 
-  await t.test('an edited copy of a Flow is refused, and the refused start gives its slot back', async () => {
+  await t.test('a Flow is named, never read from a file the assistant points at, and nothing is counted', async () => {
     const before = await starts(h.host)
     await h.host.call('app/mcpStarts/set', { revision: before.revision, dailyStarts: 2 })
     const edited = join(r.directory, 'edited.yml')
     await writeFile(edited, SAVED.replace('name: MCP proof', 'name: Edited proof'))
-    const refused = await server.tool('flow_start', { flow: edited, project: r.repo.dir })
-    assert.equal(refused.isError, true)
-    assert.match(text(refused), /^exit 4: mcpUnsavedFlow: /)
+    for (const flow of [edited, `@${edited}`, './edited.yml', '-']) {
+      for (const name of ['flow_start', 'flow_preview']) {
+        // Refused by the tool's own schema, or by the command.
+        const refused = await server.request('tools/call', { name, arguments: { flow, project: r.repo.dir } })
+        assert.ok(refused.error ?? refused.result?.isError, `${name} ${flow}: ${JSON.stringify(refused)}`)
+        assert.doesNotMatch(JSON.stringify(refused), /Edited proof/, `${name} ${flow}`)
+      }
+    }
+    // A sentence that begins like a file's name on the command line is only a sentence.
+    const task = await server.tool('run_start', { seat: 'nobody', cwd: r.repo.dir, task: `@${edited}` })
+    assert.equal(task.isError, true)
+    assert.doesNotMatch(text(task), /Edited proof/)
     const after = await starts(h.host)
-    assert.equal(after.started, 1, 'the refused start was refunded')
-    assert.equal(after.remaining, 1)
+    assert.deepEqual([after.started, after.remaining], [1, 1])
   })
 
-  await t.test('answering is its own grant, and the channel names the MCP client', async () => {
+  await t.test('a card is the person\'s to answer, whatever command-line clients may do', async () => {
     const card = (await h.host.call('goal/read', { goal: run.goal }) as GoalView).board.intents[0]!
-    const off = await server.tool('card_answer', { team: run.goal, card: String(card.id), outcome: 'shipped' })
-    assert.equal(off.isError, true)
-    assert.match(text(off), /^exit 4: tierNotGranted: /)
     await h.host.call('app/state/set', { patch: { clientsMayAnswer: true } })
-    const answered = await server.tool('card_answer', { team: run.goal, card: String(card.id), outcome: 'shipped' })
-    assert.equal(answered.isError, undefined, text(answered))
-    const channel = JSON.stringify(await h.host.call('team/state', { room: run.goal }))
-    assert.ok(channel.includes(`answered from an MCP client (${CLIENT})`), channel)
+    const answered = await server.request('tools/call', { name: 'card_answer', arguments: { team: run.goal, card: String(card.id), outcome: 'shipped' } })
+    assert.match(answered.error?.message ?? '', /Unknown tool card_answer/)
   })
 
   await t.test('a version this server does not speak is answered with the latest one it does, never echoed', async () => {
@@ -187,15 +218,16 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
     assert.ok(JSON.parse(text(status)))
   })
 
-  await t.test("a desk's own Seat may read through it but never start work", async () => {
+  await t.test("a desk's own Seat that loads it is not an assistant: it reads nothing, starts nothing and asks nobody", async () => {
     const seat = mcpServer(t, { ...env, HARNESSDESK_GOAL_ID: 'x' })
     await initialize(seat)
-    const status = await seat.tool('status')
-    assert.equal(status.isError, undefined, text(status))
-    const refused = await seat.tool('flow_start', { flow: 'mcp-proof', project: r.repo.dir })
-    assert.equal(refused.isError, true)
-    assert.match(text(refused), /^exit 4: refused: .*Seats/)
+    for (const [name, input] of [['connect', {}], ['status', {}], ['flow_start', { flow: 'mcp-proof', project: r.repo.dir }]] as const) {
+      const refused = await seat.tool(name, input)
+      assert.equal(refused.isError, true, name)
+      assert.match(text(refused), /^exit 4: assistantOwnAgent: This is one of HarnessDesk’s own agents/, name)
+    }
     assert.equal((await starts(h.host)).started, 1)
+    assert.deepEqual((await h.host.call('assistants/state', {})).asking, [])
   })
 
   await t.test('a value that reads as a flag is refused before it reaches the command', async () => {
@@ -215,10 +247,9 @@ test('initialize, tools, reads, the start gate with its daily number and refund,
 test('cancelling a Flow start during preview does not send a start to the desk', { timeout: REAL_HOST_TEST_MS }, async t => {
   const r = await personDesk(t)
   const { h } = await r.up()
-  const before = await starts(h.host)
-  await h.host.call('app/mcpStarts/set', { revision: before.revision, mayStart: true })
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
   await initialize(server)
+  await allow(h.host, server, { start: true })
   let seen!: () => void
   const previewing = new Promise<void>(resolve => { seen = resolve })
   let release!: () => void
@@ -249,15 +280,41 @@ test('a desk that goes away is said plainly, and the next call finds the new one
   const first = await r.up()
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
   await initialize(server)
+  await allow(first.h.host, server)
   const up = await server.tool('status')
   assert.equal(up.isError, undefined, text(up))
+  // The harness clears a stopped desk's folder; a real desk keeps what the person answered.
+  const answered = await readFile(join(r.home, 'assistants.json'), 'utf8')
   await first.down()
   const gone = await server.tool('status')
   assert.equal(gone.isError, true)
   assert.match(text(gone), /^exit 3: noDesk: /)
+  assert.match(text(gone), /HarnessDesk is closed\. Call connect to open it\./, 'only connect opens the app, so quitting it stays quit')
+  // This copy runs outside the app, so there is no app it may open.
+  assert.match(text(await server.tool('connect')), /^exit 3: noDesk: .*Ask the person to open HarnessDesk/)
+  await mkdir(r.home, { recursive: true }); await writeFile(join(r.home, 'assistants.json'), answered, { mode: 0o600 })
   await r.up()
   const back = await server.tool('status')
   assert.equal(back.isError, undefined, text(back))
+})
+
+test('a call given up on while the person is being asked starts nothing once they allow it', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await personDesk(t)
+  const { h } = await r.up()
+  const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
+  await initialize(server)
+  const started = [t.mock.method(h.host, 'clientStart'), t.mock.method(h.host, 'clientBriefStart')]
+  const id = server.nextId()
+  server.send({ id, method: 'tools/call', params: { name: 'run_start', arguments: { task: 'Look', cwd: r.repo.dir } } })
+  const ask = await askedPage(h.host)
+  server.send({ method: 'notifications/cancelled', params: { requestId: id } })
+  await server.request('ping')
+  await h.host.call('assistants/answer', { id: ask.id, allow: true, start: true, settings: false })
+  // The same assistant's next call is let in, so the answer above has reached the desk's door.
+  assert.equal((await server.tool('projects')).isError, undefined)
+  await server.close()
+  assert.deepEqual(started.map(one => one.mock.callCount()), [0, 0])
+  assert.ok(!server.messages.some(message => message.id === id))
 })
 
 test('run_wait reports progress, can be cancelled, and ends on its timeout as an answer', { timeout: REAL_HOST_TEST_MS }, async t => {
@@ -271,6 +328,7 @@ test('run_wait reports progress, can be cancelled, and ends on its timeout as an
   await flowRig.claimed(d, run.goal, 'research', 1)
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: directory, HARNESSDESK_HOME: d.stateDir })
   await initialize(server)
+  await allow(d.host, server)
 
   const id = server.nextId()
   server.send({ id, method: 'tools/call', params: { name: 'run_wait', arguments: { run: run.id }, _meta: { progressToken: 'wait-1' } } })
@@ -305,6 +363,7 @@ test('a run_wait outlives a graceful desk restart: it reconnects to the desk fou
   await flowRig.claimed(d, run.goal, 'research', 1)
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: directory, HARNESSDESK_HOME: d.stateDir })
   await initialize(server)
+  await allow(d.host, server)
 
   const id = server.nextId()
   server.send({ id, method: 'tools/call', params: { name: 'run_wait', arguments: { run: run.id, timeout: 20 }, _meta: { progressToken: 'restart-1' } } })
@@ -358,9 +417,10 @@ test('the same handshake and refusal rule as the desk\'s own tools server', asyn
 
 test('wire tracing preserves the MCP tool error', async t => {
   const r = await personDesk(t)
-  await r.up()
+  const { h } = await r.up()
   const peer = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home, HARNESSDESK_MCP_TRACE: '1' })
   await initialize(peer)
+  await allow(h.host, peer)
   const result = await peer.tool('run_show', { run: 'missing-run' })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /exit 4: runMissing: There is no flow run missing-run/)

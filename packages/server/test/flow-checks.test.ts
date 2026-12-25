@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { checkRetryRefusal } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../src/evidence/check-attempts.js'
-import { CHECK_CWD_OUTSIDE } from '../src/flow-execution.js'
+import { CHECK_CWD_OUTSIDE, CHECK_IN_PROJECT_FROM_AWAY, SEAT_IN_PROJECT_FROM_AWAY, sourceDigest } from '../src/flow-execution.js'
 import { executionOf } from '../src/flow-recovery.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
@@ -24,6 +24,12 @@ seed: { role: author, title: Write it }
 rules:
   - { id: check, on: author, when: { every: [done] }, then: { role: gate, title: Verify } }
 `
+
+/** The two that start work away from the desk. Both are promised that it never happens in the project's own folder. */
+const AWAY = [
+  { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' },
+  { via: 'assistant', client: 'device-2', name: 'Example Assistant', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a03' },
+] as const
 
 const checks = (events: readonly string[]) => events.filter((one) => one.startsWith('check:'))
 
@@ -279,6 +285,175 @@ rules:
   assert.equal(board.intents.filter((one) => one.role === 'gate').length, 1, 'one aggregate card')
   const context = JSON.parse(rig.checkContexts[0]!) as { subjects: readonly unknown[] }
   assert.deepEqual(context.subjects, [], 'no subject exists yet to report')
+})
+
+test('a Run started away from the desk never runs a check in the project’s own folder: with no work of its own to run on, the check is refused', async (t) => {
+  const seedCheck = `
+version: 2
+name: Gate first
+roles:
+  gate: { kind: check, run: "pnpm verify", exits: { "0": pass }, otherwise: fail, timeout: 30 }
+  person: { kind: person, outcomes: [done] }
+seed: { role: gate, title: Verify }
+rules:
+  - { id: pass, on: gate, when: { every: [pass] }, then: { role: person, title: Ship it } }
+`
+  for (const startedBy of AWAY) for (const flow of [seedCheck, seedCheck.replace('timeout: 30 }', 'timeout: 30, cwd: "packages/app" }')]) {
+    const rig = await goalRig(t)
+    const run = await rig.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source: flow, sourcePath: null, compiled: rig.compile(flow, []),
+      authorization: { sourceDigest: sourceDigest(flow), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy,
+    })
+    await rig.flows.flush()
+    assert.deepEqual(checks(rig.events), [], 'no command ran')
+    assert.deepEqual(rig.checkCwds, [], 'and none in the project’s folder')
+    const execution = rig.flows.executionsFor(run.goal)[0]!
+    assert.equal(execution.startedBy?.via, startedBy.via)
+    assert.equal(execution.state, 'stalled')
+    assert.equal(execution.reason, CHECK_IN_PROJECT_FROM_AWAY)
+  }
+  // The same Flow started at the desk runs where it always has.
+  const rig = await goalRig(t)
+  await rig.start(seedCheck, [])
+  await rig.flows.flush()
+  assert.deepEqual(rig.checkCwds, ['/repo'])
+})
+
+test('a Run started away from the desk never opens a seat in the project’s own folder: a reader with no work to be handed is refused before it opens', async (t) => {
+  // An isolated writer, a rule with no `when`, a reader that shares whatever it is handed, and then the check.
+  const flow = `
+version: 2
+name: Write, look, check
+roles:
+  writer: { kind: agent, uses: writer, isolate: true, grant: edit }
+  reader: { kind: agent, uses: reader, grant: read }
+  verify: { kind: check, run: "pnpm verify", exits: { "0": pass }, otherwise: fail, timeout: 30 }
+seed: { role: writer, title: Write it }
+rules:
+  - { id: next, on: writer, then: { role: reader, title: Look at it } }
+  - { id: check, on: reader, when: { every: [done] }, then: { role: verify, title: Check it } }
+`
+  const agents = [agent('writer', ['done']), agent('reader', ['done'])]
+  const started = async (startedBy?: (typeof AWAY)[number]) => {
+    const rig = await goalRig(t)
+    const run = await rig.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source: flow, sourcePath: null, compiled: rig.compile(flow, agents),
+      authorization: { sourceDigest: sourceDigest(flow), commandDigest: sourceDigest(''), approvedAt: 1 }, ...(startedBy ? { startedBy } : {}),
+    })
+    await rig.flows.flush()
+    // The person abandons the writer's card. The rule after it has no `when`, so the Flow goes on with nothing to hand the reader.
+    const writer = rig.board(run.goal).intents.find((card) => card.role === 'writer')!
+    await rig.team.intentAction(run.goal, writer.id, 'abandon')
+    await rig.flows.flush()
+    return { rig, execution: rig.flows.executionsFor(run.goal)[0]! }
+  }
+  for (const startedBy of AWAY) {
+    const away = await started(startedBy)
+    assert.deepEqual([...away.rig.seats.values()].map((seat) => seat.checkout.cwd), ['/repo/.lanes/1'], 'only the writer was seated, in a checkout of its own')
+    assert.equal(away.execution.state, 'stalled')
+    assert.equal(away.execution.reason, SEAT_IN_PROJECT_FROM_AWAY)
+    assert.deepEqual(checks(away.rig.events), [], 'and no check ran')
+  }
+  // The same Flow started at the desk seats the reader where it always has.
+  const desk = await started()
+  assert.deepEqual([...desk.rig.seats.values()].map((seat) => seat.checkout.cwd), ['/repo/.lanes/1', '/repo'])
+})
+
+test('a start whose Team could not be made is settled then and there, not left running until a restart', async (t) => {
+  const byPhone = { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a21' } as const
+  const agents = [agent('writer', ['done'])]
+  const start = (rig: Awaited<ReturnType<typeof goalRig>>, startedBy?: typeof byPhone) => rig.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: rig.compile(CHECK_FLOW, agents),
+    authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, ...(startedBy ? { startedBy } : {}),
+  })
+  // Whoever asked may no longer start it by the time its Team is to be made: no Team, the Run stopped with that reason,
+  // and the reason is what the caller hears. Also when the project went first: what the person did is the reason to give.
+  for (const goalFails of [null, 'before'] as const) {
+    const withdrawn = await goalRig(t)
+    withdrawn.goalFails = goalFails
+    let asked = 0
+    const refusal = new Error('This phone is no longer allowed to start work on this computer.')
+    await assert.rejects(withdrawn.flows.startGoal({
+      root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: withdrawn.compile(CHECK_FLOW, agents),
+      authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy: byPhone,
+      stillAllowed: () => { asked += 1; throw refusal },
+    }), (error: unknown) => error === refusal)
+    assert.ok(asked >= 1)
+    assert.equal(withdrawn.goals.size, 0, 'no Team was made')
+    const [left] = withdrawn.executions.runs()
+    assert.deepEqual([left!.state, left!.goal, left!.reason], ['stopped', '', refusal.message])
+    assert.deepEqual(withdrawn.events.filter((one) => one.startsWith('open:')), [])
+  }
+  // And one that is still allowed is asked once, and starts.
+  const allowed = await goalRig(t)
+  let once = 0
+  const began = await allowed.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source: CHECK_FLOW, sourcePath: null, compiled: allowed.compile(CHECK_FLOW, agents),
+    authorization: { sourceDigest: sourceDigest(CHECK_FLOW), commandDigest: sourceDigest(''), approvedAt: 1 }, stillAllowed: () => { once += 1 },
+  })
+  assert.deepEqual([once, began.state, allowed.goals.size], [1, 'running', 1])
+
+  // Started at the desk and from a phone alike: the Run was journaled, its Team could not be made, and nothing else exists.
+  for (const startedBy of [undefined, byPhone]) {
+    const rig = await goalRig(t)
+    rig.goalFails = 'before'
+    await assert.rejects(start(rig, startedBy), /could not be made/)
+    const [run] = rig.executions.runs()
+    assert.ok(run)
+    assert.deepEqual([run.state, run.goal], ['stopped', ''], 'ended, with the reason, while the desk is still up')
+    assert.match(run.reason ?? '', /could not be made: the project folder moved/)
+    assert.deepEqual(run.operations.filter((one) => one.key === 'start').map((one) => one.state), ['finished'])
+    if (startedBy) assert.deepEqual(rig.flows.startedFromDevice('phone', 'device-1', byPhone.request), { id: run.id, goal: '', running: false }, 'a phone asking after its key is not told it is still starting')
+    // Its place in the day was given back, so a record put together again from the Runs does not count it.
+    assert.equal(rig.flows.phoneStartsWhere(() => true), 0)
+    // A restart finds nothing left to settle.
+    const restarted = await rig.restart()
+    assert.deepEqual(restarted.executions.runs().map((one) => [one.state, one.reason]), [[run.state, run.reason]])
+  }
+  // The Team was made and the call still failed: the Run is found by the Team that carries it, and goes on from there.
+  const rig = await goalRig(t)
+  rig.goalFails = 'after'
+  const run = await start(rig)
+  await rig.flows.flush()
+  assert.notEqual(run.goal, '')
+  assert.equal(rig.flows.executionsFor(run.goal)[0]!.state, 'running')
+  assert.deepEqual(rig.events.filter((one) => one.startsWith('open:')), ['open:seat-1'], 'its first seat opened in that Team')
+  assert.equal(rig.executions.runs().length, 1)
+
+  // Whether the Team was saved cannot be told: the start stays as it is, for the restart to settle, and is not ended as having none.
+  const doubt = await goalRig(t)
+  doubt.goalFails = 'unknown'
+  await assert.rejects(start(doubt, byPhone), /could not be flushed/)
+  const [pending] = doubt.executions.runs()
+  assert.deepEqual([pending!.state, pending!.goal], ['running', ''])
+  assert.deepEqual(doubt.flows.startedFromDevice('phone', 'device-1', byPhone.request), { id: pending!.id, goal: '', running: true })
+  doubt.goalsUnknown.clear()
+  const settled = await doubt.restart()
+  assert.deepEqual(settled.executions.runs().map((one) => one.state), ['stopped'], 'the restart looks again and settles it')
+
+  // The Team is kept but has no board yet: the Run does not read as running with no step. It stalls, and says why.
+  const bare = await goalRig(t)
+  bare.goalFails = 'unpublished'
+  const stalled = await start(bare)
+  assert.equal(stalled.goal, 'goal-with-no-board')
+  assert.equal(stalled.state, 'stalled')
+  assert.ok(stalled.reason)
+  assert.deepEqual(stalled.rounds, [])
+})
+
+test('a stored Run that carries a field this desk no longer writes is still read, and stops as any other', async (t) => {
+  const rig = await goalRig(t)
+  const run = await rig.start(CHECK_FLOW, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  // A development desk wrote the request that stopped a Run on the Run itself. Nothing reads it now.
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id))) as Record<string, unknown>
+  const older = { ...stored, stoppedBy: { via: 'phone', client: 'device-1', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a11', at: 5 } }
+  assert.equal(executionOf(older).id, run.id)
+  assert.deepEqual({ ...executionOf(older), stoppedBy: undefined }, { ...executionOf(stored), stoppedBy: undefined })
+  await rig.flows.stopRun(run.id, 'Stopped from Jane’s phone')
+  assert.equal(rig.flows.runOf(run.id)?.state, 'stopped')
+  assert.deepEqual(rig.flows.runOf(run.id), { team: run.goal, state: 'stopped' })
+  assert.equal(rig.flows.runOf('run-nowhere'), null)
 })
 
 test('a check that names an explicit cwd keeps its one aggregate card, whatever the predecessor width', async (t) => {

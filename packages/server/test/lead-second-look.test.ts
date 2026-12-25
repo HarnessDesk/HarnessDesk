@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { initialLeadState, type LeadState } from '@harnessdesk/lead'
+import { LEAD_LIMITS, type LeadCaps } from '@harnessdesk/protocol'
+import { initialLeadState, leadBudgetWorkHeld, reduceLeadBudget, type LeadState } from '@harnessdesk/lead'
 import { decideLeadSecondLook, leadDoneStopId, leadSecondLookAuthorized, leadSecondLookKey, type LeadSecondLookInput } from '../src/lead/second-look.js'
 import { sourceDigest, type FlowLeadGuard, type StoredFlowExecution } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
 const input = (over: Partial<LeadSecondLookInput> = {}): LeadSecondLookInput => ({
-  now: 3_000, approved: true, runningWorker: false, seen: [],
+  now: 3_000, approved: true, budgetWorkHeld: false, runningWorker: false, seen: [],
   stop: { logicalGoalId: 'goal-1', runId: 'run-1', stopId: 'stop-1', kind: 'blocked', said: 'Blocked on #231', at: 1_000,
     blocker: { kind: 'pull-request', repository: 'acme/acme-web', number: 231 } },
   budget: { version: 1, revision: 1, caps: { usdMicros: 3_000_000, rounds: 3 }, leadUsdMicros: 100_000,
@@ -14,6 +15,17 @@ const input = (over: Partial<LeadSecondLookInput> = {}): LeadSecondLookInput => 
   observedBlocker: { kind: 'pull-request', repository: 'acme/acme-web', number: 231, state: 'merged', observedAt: 3_000, changedAt: 2_000 },
   ...over,
 })
+
+type Reading = 'known' | 'unknown' | 'stale' | 'partial' | 'ambiguous'
+/** The hold as the ledger derives it from a worker reading of this quality, the way the host hands it over. */
+const held = (spend: Reading, caps: LeadCaps): boolean => {
+  const event = { version: 1, now: 2_000 } as const, known = spend === 'known' || spend === 'stale'
+  let ledger = reduceLeadBudget(null, { ...event, type: 'initialize', logicalGoalId: 'goal-1', caps, freshnessMs: 1_000 })
+  ledger = reduceLeadBudget(ledger, { ...event, type: 'bind', goalId: 'team-1', executionId: 'run-1' })
+  ledger = reduceLeadBudget(ledger, { ...event, type: 'observe', at: 2_000, revision: 1, source: 'worker-samples', sourceIds: ['sample-1'],
+    goalId: 'team-1', executionIds: ['run-1'], quality: known ? 'known' : spend, usdMicros: known ? 300_000 : null })
+  return leadBudgetWorkHeld(ledger, spend === 'stale' ? 3_001 : 3_000)
+}
 
 test('a named merged blocker permits a new round on the same approved run', () => {
   const decision = decideLeadSecondLook(input())!
@@ -52,9 +64,15 @@ test('restart requires approved scope and known dollar and round allowance, incl
   const base = input(), budget = base.budget
   assert.equal(decideLeadSecondLook(input({ approved: false })), null)
   for (const over of [{ roundsAdmitted: 3 }, { workerUsdMicros: 2_900_000 }, { reservedUsdMicros: 2_600_000 },
-    { spend: 'unknown' as const }, { spend: 'stale' as const }, { spend: 'partial' as const }, { spend: 'ambiguous' as const },
     { stop: { reason: 'budget' as const, revision: 1 } }])
     assert.equal(decideLeadSecondLook(input({ budget: { ...budget, ...over } })), null)
+  const caps = { ...budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros }
+  assert.equal(held('known', budget.caps), false)
+  for (const spend of ['unknown', 'stale', 'partial', 'ambiguous'] as const) {
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, spend }, budgetWorkHeld: held(spend, budget.caps) })), null, spend)
+    // Without a spending limit the ledger holds nothing for a cost it cannot read.
+    assert.equal(decideLeadSecondLook(input({ budget: { ...budget, caps, spend }, budgetWorkHeld: held(spend, caps) }))?.action, 'restart', spend)
+  }
 })
 
 const done = (): LeadSecondLookInput => {
@@ -91,7 +109,7 @@ test('incomplete or temporally impossible edit and check records do not infer mi
 test('no second look can steer past an existing budget latch or an unknown allowance', () => {
   const base = done()
   assert.equal(decideLeadSecondLook({ ...base, budget: { ...base.budget, stop: { reason: 'rounds', revision: 1 } } }), null)
-  assert.equal(decideLeadSecondLook({ ...base, budget: { ...base.budget, spend: 'unknown' } }), null)
+  assert.equal(decideLeadSecondLook({ ...base, budgetWorkHeld: held('unknown', base.budget.caps), budget: { ...base.budget, spend: 'unknown' } }), null)
 })
 
 test('said and check names are bounded plain text, never executable instructions', () => {
@@ -209,4 +227,47 @@ test('a first-round worker blocker gets a second look with the real acceptance g
   assert.equal(s.rig.executions.stored(run.id)!.state, 'running')
   assert.equal(s.journal.state.secondLooks.length, 1)
   assert.equal((await s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop))).n, 2)
+})
+
+test('a second look opens no round once the goal’s deadline has passed', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { seats: () => [...s.rig.seats.values()], delegation: () => 'none', usage: async () => ({ complete: true, samples: [] }) })
+  const first = run.rounds[0]!
+  await s.rig.team.complete(first.cards[0]!, { outcome: 'blocked', handoff: 'Blocked on #231' }, s.rig.sessionOf(first.seats[0]!))
+  await s.rig.flows.flush()
+  await s.observe(0)
+  Object.assign(s.budgets.port, { deadlinePassed: (id: string) => id === s.journal.state.budget!.logicalGoalId })
+  await assert.rejects(s.rig.executions.restartLeadStopped(run.id, leadSecondLookKey(input().stop)), /lead-round-refused/)
+  assert.equal(s.journal.state.budget!.stop?.reason, 'deadline')
+  assert.deepEqual([s.journal.state.budget!.rounds.length, s.journal.state.secondLooks.length], [1, 0])
+  const stored = s.rig.executions.stored(run.id)!
+  assert.deepEqual([stored.state, stored.rounds.length], ['settled', 1])
+})
+
+test('nor does one that only writes to the worker', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { deadlinePassed: (id: string) => id === s.journal.state.budget!.logicalGoalId })
+  await assert.rejects(s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop)), /lead-second-look-not-approved/)
+  assert.deepEqual([s.journal.state.secondLooks.length, s.journal.state.budget!.stop], [0, null])
+  // The time can run out while the claim waits to be written: it stays claimed, and nothing is said to the worker.
+  Object.assign(s.budgets.port, { deadlinePassed: () => s.journal.state.secondLooks.length > 0 })
+  await assert.rejects(s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop)), /lead-second-look-not-approved/)
+  assert.equal(s.journal.state.secondLooks.length, 1)
+})
+
+test('one inside its time is claimed once', async t => {
+  const { leadRig } = await import('./fixtures/lead.js')
+  const s = await leadRig(t, 'recipe-2', { realAcceptance: true }), run = await s.start()
+  Object.assign(s.budgets.port, { deadlinePassed: () => false })
+  await s.budgets.claimSecondLook(s.journal, run.id, leadSecondLookKey(input().stop))
+  assert.equal(s.journal.state.secondLooks.length, 1)
+})
+
+test('an uncapped second look can retry a cleared blocker despite stale worker usage', () => {
+  const base = input()
+  const candidate = { ...base, budget: { ...base.budget, caps: { ...base.budget.caps, usdMicros: LEAD_LIMITS.maxUsdMicros },
+    spend: 'stale' as const }, budgetWorkHeld: false }
+  assert.equal(decideLeadSecondLook(candidate)?.action, 'restart')
 })

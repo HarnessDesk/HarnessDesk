@@ -5,7 +5,8 @@
  * command (`mcp-tools.ts`). A tool call runs exactly the command a person
  * would type, with `--json`, through its own `CommandIo`: the output is
  * captured for the call, nothing asks on a terminal, and the desk is told the
- * call came from an MCP client, which is what it gates starting work on.
+ * call came from an assistant, whose name the person allows there before
+ * anything is read. The call that first needs a permission waits for the answer.
  *
  * The server holds no desk between calls. Each call finds the desk, connects,
  * runs and closes, as one command line does, so a desk that restarts between
@@ -16,11 +17,21 @@
  * only the protocol and the client. It is newline-delimited JSON-RPC over the
  * process's own streams, with no Node import.
  */
+import { ASSISTANT_WAIT_MAX_MS } from '@harnessdesk/protocol'
+
 import { COMMANDS, errorText, runCommand, type CommandIo } from './cli.js'
-import { MCP_RUN_WAIT_DEFAULT, ToolInputError, toolsOf, type McpTool } from './mcp-tools.js'
+import { annotationsOf, MCP_RUN_WAIT_DEFAULT, ToolInputError, toolsOf, type McpTool } from './mcp-tools.js'
 
 /** How often a long `run_wait` reports progress when the client asked for it. */
 export const MCP_PROGRESS_EVERY_MS = 15_000
+/** What a client is told about this server as a whole, beside each tool's own description. */
+export const MCP_INSTRUCTIONS = [
+  'HarnessDesk runs coding agents on this computer, for the person using it.',
+  'Call connect first. It opens HarnessDesk when it is not running, and the first time it asks the person to allow this assistant.',
+  'agents and agent_show say what is there; run_start gives one agent a task, run_wait follows it, run_show and run_changes read what it did. plugins and plugin_tools say what plugins are here, and plugin_use uses one.',
+  'Work happens in the projects that are open: projects lists them, and open asks the person to add another folder.',
+  'What the person has not allowed is refused, and only they can change that, in HarnessDesk. Do not use the command line instead. Their agents\' questions and approvals are theirs to answer there too.',
+].join(' ')
 /** What a peer that does not say who it is is called. */
 const UNNAMED = { name: 'mcp-client', version: '0' } as const
 /**
@@ -119,6 +130,8 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
       signal,
       surface: 'mcp',
       peer,
+      // The call that needs something not yet allowed is the one that asks for it, and waits for the answer.
+      ask: { needs: tool.tier === 'run' ? ['start'] : tool.tier === 'settings' ? ['settings'] : [], waitMs: ASSISTANT_WAIT_MAX_MS },
       ...(progressing ? { onProgress: (seen: string, elapsedMs: number) => { if (seen !== state) { state = seen; progress(elapsedMs) } } } : {}),
     }
     let exit: number
@@ -132,7 +145,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     if (exit !== 0) {
       // The refusal leads, so its code is the first thing read; what the command said before it follows.
       const said = err.at(-1)?.trim() || out.trim()
-      const before = err.slice(0, -1).join('').trim()
+      const before = [err.slice(0, -1).join('').trim(), exit === 3 && tool.command !== 'connect' ? 'HarnessDesk is closed. Call connect to open it.' : ''].filter(Boolean).join('\n\n')
       return { content: [{ type: 'text', text: `exit ${exit}: ${said}${before ? `\n\n${before}` : ''}` }], isError: true }
     }
     return parsed ? structured(out.trimEnd(), parsed) : { content: [{ type: 'text', text: out }] }
@@ -149,7 +162,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
         version = negotiate(params['protocolVersion'])
         const info = params['clientInfo'] && typeof params['clientInfo'] === 'object' ? params['clientInfo'] as Record<string, unknown> : {}
         peer = { name: stated(info['name'], UNNAMED.name), version: stated(info['version'], UNNAMED.version) }
-        respond(id, { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: 'harnessdesk', version: '0.1.0' } })
+        respond(id, { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: 'harnessdesk', version: '0.1.0' }, instructions: MCP_INSTRUCTIONS })
         return
       }
       case 'notifications/initialized':
@@ -163,7 +176,7 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
         respond(id, {})
         return
       case 'tools/list':
-        respond(id, { tools: [...tools.values()].map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema })) })
+        respond(id, { tools: [...tools.values()].map(tool => ({ name: tool.name, title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: annotationsOf(tool) })) })
         return
       case 'tools/call': {
         const key = JSON.stringify(id ?? null)

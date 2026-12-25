@@ -3,7 +3,8 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { runtimeId, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
-import { addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
+import { isAutomaticWorktreeDraft } from '../lib/draft-isolation'
+import { addIncludedTitle, addInstalledTitle, useInstalledAgents, type InstalledOffer } from '../lib/first-run'
 import { folderName } from '../lib/projects'
 import { isBlocking, readinessOfRuntime, type Readiness } from '../lib/readiness'
 import { useShell } from '../panels/views'
@@ -16,12 +17,20 @@ import { RuntimeMark } from './BrandIcons'
 import { chooseProjectForDraft } from './ComposerControls'
 import { FolderIcon } from './Icons'
 import { RuntimeFace } from './RuntimeFace'
+import { HealthWords, MoreRuntimes } from './RuntimeSetup'
 
 /** The pitch: what the desk is for, in the words a newcomer has before any of ours. */
 export const WELCOME_PITCH = 'Give a coding agent a task in a folder of yours, and follow its work here.'
 
 /** Three first tasks that work in any folder, so the first send needs no idea of its own. */
 export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing test', 'Add a README'] as const
+
+/**
+ * Where the first task's changes will be, while the draft goes into a worktree
+ * nobody chose. The composer's chip says "New worktree" and means nothing yet
+ * to a newcomer, who looks in the folder afterwards and finds it unchanged.
+ */
+export const WELCOME_SEPARATE_COPY = 'Changes go to a separate copy, a new worktree, until you merge them.'
 
 /**
  * How many not-yet-added programs a ready desk shows before the rest fold
@@ -33,7 +42,7 @@ export const WELCOME_EXAMPLES = ['Explain this project', 'Find and fix a failing
 export const WELCOME_OFFERS_SHOWN = 2
 
 /** An offer is not a runtime yet: its face is drawn from its key and name, as the Add a runtime page draws one. */
-const OfferFace = ({ offer }: { offer: InstalledOffer }) => {
+export const OfferFace = ({ offer }: { offer: InstalledOffer }) => {
   const runtime = { id: runtimeId(offer.key), presentation: offer }
   return <IconTile shape="face" tint={runtimeTint(runtime)}>
     <RuntimeMark runtime={runtime} size={16} />
@@ -52,8 +61,10 @@ const sentence = (parts: readonly string[]): string => {
  *
  * Everything a newcomer needs before a first send is one row or one button
  * here: each runtime on the desk with its state and its one next move (sign
- * in, use it), each runtime installed on this Mac one Add away, the folder
- * the task will run in, and three tasks to start from. It decides nothing
+ * in, use it, or the command that installs it), each runtime installed on this
+ * Mac one Add away, the folder the task will run in, and three tasks to start
+ * from. On a Mac with none installed, the ones HarnessDesk carries a copy of
+ * come first: they need no command at all. It decides nothing
  * the rest of the app does not: readiness is `readinessOfRuntime`, the offers
  * are `useInstalledAgents`, Add is the strip's Add (#2333), and an example
  * only fills the composer — sending stays the person's.
@@ -98,12 +109,9 @@ export const FirstRunWelcome = ({
       ? `${info.presentation.name} runs your tasks while ${outOfQuota.map(one => one.presentation.name).join(' and ')} ${outOfQuota.length > 1 ? 'are' : 'is'} out of quota.`
       : `${info.presentation.name} runs your tasks.`
 
-  const descOf = (info: RuntimeInfo, state: Readiness): string | undefined => {
-    if (state === 'broken') {
-      const health = snapshot.healthByRuntime[info.id]
-      return health?.state === 'unavailable' ? `${health.message}${health.remediation ? ` ${health.remediation}` : ''}` : undefined
-    }
-    return undefined
+  const descOf = (info: RuntimeInfo): ReactNode => {
+    const health = snapshot.healthByRuntime[info.id]
+    return health?.state === 'unavailable' ? <HealthWords health={health} /> : undefined
   }
 
   const controlOf = (info: RuntimeInfo, state: Readiness): ReactNode =>
@@ -122,12 +130,21 @@ export const FirstRunWelcome = ({
 
   // Rows keep the place they first had while the card is open: an Add turns
   // an offer into a runtime and reshuffles both lists, and the next click must
-  // land on the row the person was looking at. Sorted once, as rows appear.
+  // land on the row the person was looking at. Sorted once, as rows appear:
+  // each goes above the runtimes that are not installed, whose only move is a
+  // command in a terminal, and below everything else.
   const slots = useRef<string[]>([])
-  const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer }> = new Map()
+  const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer; readonly included?: boolean }> = new Map()
   for (const info of snapshot.runtimes) rows.set(info.id, { key: info.id, kind: 'runtime', info })
   for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
-  for (const key of rows.keys()) if (!slots.current.includes(key)) slots.current.push(key)
+  // Only while nothing can take the task: a ready desk has no use for one more.
+  if (!ready) for (const offer of installed.included) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer, included: true })
+  const isMissing = (key: string): boolean => states.get(runtimeId(key)) === 'missing'
+  for (const key of rows.keys()) {
+    if (slots.current.includes(key)) continue
+    const firstMissing = isMissing(key) ? -1 : slots.current.findIndex(isMissing)
+    slots.current.splice(firstMissing === -1 ? slots.current.length : firstMissing, 0, key)
+  }
   const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
   // A desk that cannot take the task yet needs every offer in view, since one
   // of them is how it gets ready. A ready one shows a few and folds the rest.
@@ -171,18 +188,20 @@ export const FirstRunWelcome = ({
                     {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
                     {checking ? <Chip state="starting" size="sm">Checking…</Chip> : <Chip state={state} size="sm" />}
                     {info.id === draftRuntime.id && !isBlocking(state) && <Chip tone="brand" emphasis size="sm" title={selectedTitle(info)}>Selected</Chip>}
-                  </>} desc={descOf(info, state)} control={controlOf(info, state)} />
+                  </>} desc={descOf(info)} control={controlOf(info, state)} />
               )
             })() : (() => {
-              const offer = row.offer
+              const { offer, included } = row
               return (
                 <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={<InlineParts>
                   <span>{offer.name}</span>
                   {offer.alias && <Chip tone="neutral" variant="quiet" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip>}
-                  <Chip tone="neutral" variant="quiet" size="sm" title="Installed on this Mac. Add to check whether it is ready.">Not added</Chip>
+                  {included
+                    ? <Chip tone="neutral" variant="quiet" size="sm" title="HarnessDesk comes with a copy of it.">Nothing to install</Chip>
+                    : <Chip tone="neutral" variant="quiet" size="sm" title="Installed on this Mac. Add to check whether it is ready.">Not added</Chip>}
                 </InlineParts>}
                   control={(
-                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={addInstalledTitle(offer.name)}
+                    <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={included ? addIncludedTitle(offer.name) : addInstalledTitle(offer.name)}
                       disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
                       {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
                     </Button>
@@ -192,9 +211,9 @@ export const FirstRunWelcome = ({
             {foldedOffers.length > 0 && (
               <Row title={`${foldedOffers.length} more installed on this Mac`}
                 desc={foldedOffers.map(offer => offer.name).join(', ')}
-                control={<Popover label="Show" aria-label="Show more installed agents" drop="up" triggerVariant={{ variant: 'ghost', size: 'sm' }}>
+                control={<Popover label="Show" aria-label="Show more installed runtimes" drop="up" triggerVariant={{ variant: 'ghost', size: 'sm' }}>
                   {close => <Menu close={close}>
-                    <MenuNote>Add to check whether an agent is ready.</MenuNote>
+                    <MenuNote>Add to check whether a runtime is ready.</MenuNote>
                     {foldedOffers.map(offer => <MenuItem key={offer.key} label={`Add ${offer.name}`}
                       title={addInstalledTitle(offer.name)} busy={installed.busy !== null}
                       onSelect={() => void installed.add(offer.key)} />)}
@@ -214,14 +233,13 @@ export const FirstRunWelcome = ({
                 ))}
               </InlineParts>
             </ConversationEmptySection>
+            {/* Last, so that choosing a folder or Local moves nothing the person was looking at. */}
+            {isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>}
           </>
         ) : moves.length > 0 ? (
           <Text as="p" role="meta" align="center">{sentence(moves)}, and the desk is ready.</Text>
         ) : (
-          <Text as="p" role="meta" align="center">
-            Another runtime program on this Mac?{' '}
-            <Button type="button" variant="link" size="inline-link" onClick={onOpenRuntimes}>Add a runtime…</Button>
-          </Text>
+          <Text as="p" role="meta" align="center"><MoreRuntimes onOpenRuntimes={onOpenRuntimes} /></Text>
         )}
       </ConversationEmptySection>
     </ConversationEmptyState>

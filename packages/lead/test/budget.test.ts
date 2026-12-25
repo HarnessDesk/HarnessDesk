@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { LEAD_LIMITS } from '@harnessdesk/protocol'
+import { applyLeadBudgetCaps } from '../src/budget.js'
 import * as lead from '../src/index.js'
 
 const api = (name: string): any => {
@@ -559,4 +561,55 @@ test('Messages reservation refuses exact round-cap equality before a provider re
   state = reduce(state, observe())
   state = reduce(state, { version: 1, type: 'round', now: 100, executionId: 'run-1', roundId: 'round-1' })
   assert.throws(() => reduce(state, reserve('past-round-cap')))
+})
+
+const unlimited = { ...init, caps: { ...init.caps, usdMicros: LEAD_LIMITS.maxUsdMicros } }
+const start = (startId: string) => ({ version: 1, type: 'start', now: 100, startId })
+const round = { version: 1, type: 'round', now: 151, executionId: 'run-1', roundId: 'round-2' }
+
+for (const quality of ['missing', 'unknown', 'partial', 'ambiguous', 'stale']) test(`uncapped work admits a round and a request with ${quality} worker spend`, () => {
+  let state = reduce(reduce(null, unlimited), bind('run-1'))
+  if (quality !== 'missing') state = reduce(state, observe(quality === 'stale' ? {} : { quality, sourceIds: [], usdMicros: null }))
+  assert.notEqual(projection(state, 151).spend, 'known')
+  const admitted = reduce(state, round)
+  assert.equal(admitted.roundsAdmitted, 1)
+  assert.equal(reduce(admitted, { ...reserve('new'), now: 151 }).stop, null)
+  const capped = applyLeadBudgetCaps(state, init.caps)
+  assert.throws(() => reduce(capped, round), /lead-budget-refused/)
+  assert.throws(() => reduce(capped, { ...reserve('new'), now: 151 }), /lead-budget-refused/)
+})
+
+test('uncapped work cannot start twice while a prior start is unresolved', () => {
+  const state = reduce(reduce(null, unlimited), start('first'))
+  assert.throws(() => reduce(state, start('second')), /lead-budget-refused/)
+})
+
+test('uncapped work preserves the fence for an uncertain request, an incomplete ledger and an overflow', () => {
+  const empty = reduce(null, unlimited)
+  const held = reduce(reduce(empty, reserve('first')), { version: 1, type: 'uncertain', now: 100, requestId: 'first' })
+  for (const state of [held, { ...empty, accountingIncomplete: true }, { ...empty, spendOverflow: true }]) {
+    assert.throws(() => reduce(state, start('new')), /lead-budget-refused/)
+    assert.throws(() => reduce(state, reserve('new')), /lead-budget-refused/)
+  }
+})
+
+test('an uncertain Lead request holds the next round of a run only under a spending limit', () => {
+  const lost = (state: unknown) => reduce(reduce(state, { ...reserve('first'), now: 100 }), { version: 1, type: 'uncertain', now: 100, requestId: 'first' })
+  const state = lost(reduce(reduce(null, unlimited), bind('run-1')))
+  assert.equal(reduce(state, round).roundsAdmitted, 1)
+  assert.throws(() => reduce(applyLeadBudgetCaps(state, init.caps), round), /lead-budget-refused/)
+  // What makes the ledger itself unsafe still holds it.
+  assert.throws(() => reduce({ ...state, accountingIncomplete: true }, round), /lead-budget-refused/)
+})
+
+test('an uncapped ledger still stops on overflow and preserves an old stop', () => {
+  const reserved = reduce(reduce(null, unlimited), { ...reserve('first'), outputUsdMicrosPerMillion: LEAD_LIMITS.maxUsdMicros })
+  const overflowed = reduce(reserved, settle('first', 1_000_001))
+  assert.equal(overflowed.spendOverflow, true)
+  assert.equal(overflowed.stop?.reason, 'budget')
+  const old = reduce(reduce(null, init), { version: 1, type: 'stop', now: 100, reason: 'unknown-spend' })
+  assert.equal(old.stop?.reason, 'unknown-spend')
+  const uncapped = applyLeadBudgetCaps(old, unlimited.caps)
+  assert.deepEqual(uncapped.stop, old.stop)
+  assert.throws(() => reduce(uncapped, start('new')), /lead-budget-refused/)
 })

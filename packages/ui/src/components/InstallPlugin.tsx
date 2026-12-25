@@ -83,10 +83,12 @@ interface Inspected {
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
 export type InstallPurpose = 'source' | 'update' | 'index'
 
-export const InstallPlugin = ({ onClose, source, purpose = 'source', projectPlugin, gitCommit, reason }: {
+export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, projectPlugin, gitCommit, reason }: {
   onClose: () => void
   /** Read at once: an installed plugin's source folder, an update's package, or an index entry (`index:<id>@<version>`). */
   source?: string
+  /** Filled in for the person to read or change, and not looked at until they go on. */
+  suggested?: string
   purpose?: InstallPurpose
   /** Started from this plugin's row of the open project: held to that plugin, and the range and build the project names for it. */
   projectPlugin?: string
@@ -98,7 +100,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', projectPlug
   const project = projectPlugin !== undefined
   const store = useStore()
   const plugins = useSnapshot().plugins
-  const [specifier, setSpecifier] = useState(source ?? '')
+  const [specifier, setSpecifier] = useState(source ?? suggested ?? '')
   const [inspected, setInspected] = useState<Inspected | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

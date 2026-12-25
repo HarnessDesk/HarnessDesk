@@ -1,5 +1,5 @@
 import {
-  CLIENT_METHODS, CLIENT_ACTION_TIERS, clientTierFor, parseClientMessage,
+  CLIENT_METHODS, CLIENT_ACTION_TIERS, clientTierFor, isLeadTier, parseClientMessage,
   parseLeadAcceptanceContract, parseLeadBudgetState, parseLeadCard, parseLeadCardDecisionFor, parseLeadPermissionPolicy,
   type LeadAcceptanceContract, type LeadBudgetState, type LeadCard, type LeadPermissionPolicy,
   type LeadPermissionRule, type LeadPlanStep, type LeadProject, type ClientMethodName, type WireRequest,
@@ -40,6 +40,8 @@ export interface LeadPermissionContext {
     readonly teamIds: readonly string[]
   } | null
   readonly budget: LeadBudgetState | null
+  /** Supplied by the trusted ledger reader. An absent verdict grants no authority. */
+  readonly budgetWorkHeld?: boolean
   readonly now: number
   /** Set before interpreting any user policy message; clear only after its result is durable. */
   readonly policyInterpretation: 'idle' | 'interpreting'
@@ -84,7 +86,7 @@ const irreversible = (method: string, action: string | null): boolean =>
 const policyDecision = (policy: LeadPermissionPolicy, method: string, action: string | null, project: string | null,
   layer: 'desk' | 'project'): LeadPermissionDecision => {
   const tier = clientTierFor(method, action === null ? {} : { action })
-  if (tier === null || tier === 'answer') return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
+  if (!isLeadTier(tier)) return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
   if (tier === 'run' && policy.mode === 'plan') return deny(`${layer} plan mode permits reads only`, 'mode')
   const matches = policy.rules.filter(rule => rule.method === method &&
     (rule.action === null || rule.action === action) && (rule.project === null || rule.project === project))
@@ -107,7 +109,7 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
   try {
     const action = actionOf(request.method, request.params)
     const tier = clientTierFor(request.method, request.params)
-    if (tier === null || tier === 'answer') return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
+    if (!isLeadTier(tier)) return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
     const desk = parseLeadPermissionPolicy(context.desk)
     const projectPolicy = context.projectPolicy === null ? null : parseLeadPermissionPolicy(context.projectPolicy)
     const contract = context.approved === null ? null : parseLeadAcceptanceContract(context.approved.contract)
@@ -161,7 +163,7 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
       if (request.method !== 'lead/chat/stop') {
         if (context.budget === null) return deny('Chat management requires known budget headroom', 'budget')
         const budget = parseLeadBudgetState(context.budget)
-        if (budget.stop !== null || budget.spend !== 'known' ||
+        if (budget.stop !== null || context.budgetWorkHeld !== false ||
           budget.leadUsdMicros + budget.workerUsdMicros + budget.reservedUsdMicros >= budget.caps.usdMicros)
           return deny('Budget is stopped, exhausted or unknown', 'budget')
       }
@@ -182,7 +184,7 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
       return deny('Plan consent is stale or differs from the approved contract', 'consent')
     if (context.budget === null) return deny('Management requires known budget headroom', 'budget')
     const budget = parseLeadBudgetState(context.budget)
-    if (budget.stop !== null || budget.spend !== 'known' ||
+    if (budget.stop !== null || context.budgetWorkHeld !== false ||
       request.method === 'flow/start-goal' && budget.roundsAdmitted >= budget.caps.rounds ||
       budget.leadUsdMicros + budget.workerUsdMicros + budget.reservedUsdMicros >= budget.caps.usdMicros)
       return deny('Budget is stopped, exhausted or unknown', 'budget')
@@ -233,7 +235,7 @@ export const decideLeadPermission = (request: LeadPermissionRequest, context: Le
     if (irreversible('', typeof attemptedAction === 'string' ? attemptedAction : null))
       return deny('Merge, publish, delete and wrap require the person', 'irreversible')
     const tier = clientTierFor(method, captured)
-    if (tier === null || tier === 'answer') return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
+    if (!isLeadTier(tier)) return deny('Method or action exceeds the Lead run ceiling', 'client-surface')
     const parsed = parseClientMessage({ id: 1, method, params: captured })
     const call = freezeSnapshot({ method, params: parsed.params } as LeadPermissionCall)
     const result = decideParsedPermission({ method, params: call.params,
@@ -266,7 +268,7 @@ export const compareLeadPolicyAuthority = (old: LeadPermissionPolicy, proposed: 
       ...rules.filter(rule => rule.method === method).flatMap(rule => rule.action === null ? [] : [rule.action])])
     for (const action of actions) {
       const tier = clientTierFor(method, action === null ? {} : { action })
-      if (tier === null || tier === 'answer' || irreversible(method, action)) continue
+      if (!isLeadTier(tier) || irreversible(method, action)) continue
       for (const projectId of projects) {
         const before = policyDecision(previous, method, action, projectId, 'desk').effect
         const after = policyDecision(next, method, action, projectId, 'desk').effect

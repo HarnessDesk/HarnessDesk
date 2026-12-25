@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { chmod, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
+import { managedHomeInUse } from '../src/managed-host.js'
 import { tempDir } from './scratch.js'
 
 const exec = promisify(execFile)
@@ -40,6 +41,25 @@ test('managed host starts detached, reports owner-only status, refuses a second 
   assert.notEqual(second.token, first.token)
   await cli('stop')
   await assert.rejects(cli('status'), { code: 3 })
+})
+
+test('a home is in use from before its host answers until after it has stopped answering', async t => {
+  const home = tempDir('hd-managed-')
+  const cli = (command: string) => exec(process.execPath, [fixture.pathname, home, command], { timeout: 15_000 })
+  t.after(async () => { await cli('stop').catch(() => {}) })
+  assert.equal(managedHomeInUse(home), false)
+  assert.deepEqual(await readdir(home), [])
+  await cli('start')
+  assert.equal(managedHomeInUse(home), true)
+  // The host is up and says nothing: no state file is what a start or a stop looks like from outside.
+  const state = join(home, 'managed-host.json')
+  const record = await readFile(state)
+  await rm(state)
+  await assert.rejects(cli('status'), { code: 3 })
+  assert.equal(managedHomeInUse(home), true)
+  await writeFile(state, record, { mode: 0o600 })
+  await cli('stop')
+  assert.equal(managedHomeInUse(home), false)
 })
 
 test('managed host ignores a stale state file and serializes concurrent starts', async t => {

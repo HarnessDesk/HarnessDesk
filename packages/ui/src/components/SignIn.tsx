@@ -17,7 +17,7 @@ import {
   registryRunSentence,
 } from '../lib/acp-registry'
 import { isDesktop, openExternal } from '../lib/desktop'
-import { accountsOnRuntime, hasCompletedTurn, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
+import { accountsOnRuntime, hasCompletedTurn, READINESS_LABEL, readinessOf, statedLimitUntil, type Readiness } from '../lib/readiness'
 import { useStatedLimitClock } from '../lib/use-stated-limit-clock'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/store'
@@ -25,6 +25,7 @@ import { SignInMode } from './SignInMode'
 import { AccountNameDialog } from './AccountNameDialog'
 import { RuntimeMark } from './BrandIcons'
 import { Prose } from './Prose'
+import { HealthWords, Remedy } from './RuntimeSetup'
 import {
   AlertIcon,
   CheckIcon,
@@ -47,6 +48,7 @@ import {
   DialogBody,
   DialogContent,
   DialogHead,
+  ModalDialogFooter,
   modalSurfaceClass,
   DialogRoot,
   Dot,
@@ -153,8 +155,8 @@ const rowFor = (info: RuntimeInfo, snapshot: AppSnapshot, now: number): Row => {
     completedTurn,
     statedLimitUntil: statedLimitUntil(snapshot.sessions, info.id, snapshot.usage, now, accountsOnRuntime(status, snapshot.usage, info.id)),
   })
-  if (state === 'broken') {
-    return { info, status: 'out', state, detail: 'Did not start', methods, pending }
+  if (state === 'broken' || state === 'missing') {
+    return { info, status: 'out', state, detail: state === 'missing' ? READINESS_LABEL.missing : 'Did not start', methods, pending }
   }
   if (account) {
     const key = account.kind === 'apiKey' || account.kind === 'externalKey'
@@ -269,6 +271,11 @@ export const SignIn = ({
      of its siblings, so moving to it stays in the same sheet. */
   const one = !roster && runtime !== undefined && rows.some((entry) => entry.info.id === runtime)
   const nextUp = rows.find((entry) => entry.status === 'out' && entry.info.id !== row?.info.id)
+  // About one runtime that holds an account, with no sign-in under way: the
+  // job is over, so the window says that and ends on Done. Beside the roster
+  // the "next one waiting" strip ends it instead.
+  const done = one && row && (row.status === 'in' || row.status === 'key') && row.state !== 'starting' && !row.pending ? row : null
+  const title = one && row ? `${done ? 'Signed in' : 'Sign in'} to ${row.info.presentation.name}` : 'Sign in'
 
   useEffect(() => {
     void store.loadAccounts()
@@ -307,7 +314,7 @@ export const SignIn = ({
                 subtitle={railLine(entry)}
                 trail={entry.pending ? (
                   <Spinner size="sm" tone="brand" aria-hidden="true" />
-                ) : entry.state === 'limit' || entry.state === 'broken' ? (
+                ) : entry.state === 'limit' || entry.state === 'broken' || entry.state === 'missing' ? (
                   <Dot state={entry.state} />
                 ) : undefined}
               />
@@ -383,7 +390,7 @@ export const SignIn = ({
             onAdded={(added) => setSelected(added)}
           />
         ) : row ? (
-          <Agent key={row.info.id} row={row} onSelect={setSelected} />
+          <Agent key={row.info.id} row={row} footed={done !== null} onSelect={setSelected} />
         ) : (
           <Note>No runtimes are registered yet.</Note>
         )}
@@ -427,13 +434,13 @@ export const SignIn = ({
         bleed
         className={one ? modalSurfaceClass('xl') : own.dialog}
         portalled={false}
-        aria-label={one && row ? `Sign in to ${row.info.presentation.name}` : 'Sign in'}
+        aria-label={title}
         showCloseButton={false}
         {...(embedded ? { initialFocus: false, finalFocus: false } : {})}
       >
         {/* The head every dialog wears: its name, one inset, the rule under
             it and the way out. Closing through it is the root's own close. */}
-        <DialogHead title={one && row ? `Sign in to ${row.info.presentation.name}` : 'Sign in'} />
+        <DialogHead title={title} />
 
         {one ? card : (
           <div className={own.split}>
@@ -442,6 +449,14 @@ export const SignIn = ({
             {card}
           </div>
         )}
+        {done ? (
+          <ModalDialogFooter actions={
+            <>
+              <Button variant="default" onClick={close}>Done</Button>
+              {canAddAnother(done) ? <AddAnotherAccount key={done.info.id} info={done.info} onAdded={setSelected} /> : null}
+            </>
+          } />
+        ) : null}
       </DialogContent>
     </DialogRoot>
   )
@@ -461,12 +476,12 @@ const isConnected = (row: Row): boolean =>
   row.status !== 'out' && row.status !== 'asking' && row.status !== 'manual' && row.status !== 'unchecked'
 
 /**
- * Signed out, as far as anyone knows. One still starting, not checked yet, or
- * that did not start is not connected either, but nothing says its sign-in is
+ * Signed out, as far as anyone knows. One still starting, not checked yet, not
+ * installed, or that did not start is not connected either, but nothing says its sign-in is
  * missing, so it waits under "Not ready", where its line says which.
  */
 const needsSignIn = (row: Row): boolean =>
-  row.state !== 'broken' && row.state !== 'starting' && (row.status === 'out' || row.status === 'manual')
+  row.state !== 'broken' && row.state !== 'missing' && row.state !== 'starting' && (row.status === 'out' || row.status === 'manual')
 
 /**
  * A rail row's second line: only what its group does not already say. Under
@@ -477,7 +492,8 @@ const needsSignIn = (row: Row): boolean =>
 const railLine = (row: Row): ReactNode => {
   if (row.pending) return <Text role="meta" tone="brand">Waiting…</Text>
   if (!isConnected(row)) {
-    if (row.state === 'broken') return <Text role="meta" tone="danger">Did not start</Text>
+    if (row.state === 'broken') return <Text role="meta" tone="danger">{row.detail}</Text>
+    if (row.state === 'missing') return <Text role="meta">{row.detail}</Text>
     if (row.state === 'starting') return <Text role="meta">{STATUS_LABEL.asking}</Text>
     return row.status === 'asking' || row.status === 'manual' || row.status === 'unchecked'
       ? <Text role="meta">{row.detail}</Text>
@@ -649,8 +665,49 @@ const MethodRow = ({ method, onChoose }: { method: AuthMethod; onChoose: () => v
   )
 }
 
+/** A second account is offered beside a sign-in, never beside a key. */
+const canAddAnother = (row: Row): boolean => row.status === 'in' && row.info.slot?.canAdd === true
+
+/**
+ * Makes another account of the same runtime and goes to it. Ordinary
+ * wherever it stands: the person came to sign in, and that is done.
+ */
+const AddAnotherAccount = ({ info, onAdded }: { info: RuntimeInfo; onAdded: (runtime: RuntimeId) => void }) => {
+  const store = useStore()
+  const [adding, setAdding] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const add = async (name?: string): Promise<void> => {
+    if (adding) return
+    setAdding(true)
+    try {
+      const added = await store.addAccount(info.id, name)
+      if (added) { setNaming(false); onAdded(added) }
+    } finally { setAdding(false) }
+  }
+  return (
+    <>
+      <Button
+        variant="secondary"
+        disabled={adding}
+        onClick={() => {
+          if (info.slot?.asksName) setNaming(true)
+          else void add()
+        }}
+      >
+        {adding ? 'Adding…' : 'Add another account'}
+      </Button>
+      {naming && <AccountNameDialog info={info} adding={adding} onAdd={add} onClose={() => setNaming(false)} />}
+    </>
+  )
+}
+
 /** The selected agent: who it is, what state it is in, and the way in. */
-const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => void }) => {
+const Agent = ({ row, footed, onSelect }: {
+  row: Row
+  /** The window's footer holds "Add another account", so the card does not. */
+  footed: boolean
+  onSelect: (runtime: RuntimeId) => void
+}) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const { info } = row
@@ -664,8 +721,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
   const health = snapshot.healthByRuntime[info.id] ?? (info.id === snapshot.activeRuntime ? snapshot.health : null)
   const broken = health?.state === 'unavailable' ? health : null
   const account = status?.accounts[0]
-  const [adding, setAdding] = useState(false)
-  const [namingAccount, setNamingAccount] = useState(false)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
   const requestRemove = () => info.slot?.forgetUnknown ? setConfirmingRemove(true) : void store.removeAccount(info.id)
   const removalConfirmation = confirmingRemove ? (
@@ -674,14 +729,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
       Removes this account from HarnessDesk. Its agent or system credentials may remain. Conversations stay with the runtime.
     </ConfirmDialog>
   ) : null
-  const addAccount = async (name?: string): Promise<void> => {
-    if (adding) return
-    setAdding(true)
-    try {
-      const added = await store.addAccount(info.id, name)
-      if (added) { setNamingAccount(false); onSelect(added) }
-    } finally { setAdding(false) }
-  }
   const driveable = row.methods.filter((method) => method.flow !== 'external')
   const external = row.methods.filter((method) => method.flow === 'external')
   // The ways in that are a press come first, as rows. A key is a field, and
@@ -717,16 +764,22 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
   if (broken) return (
     <>
       <CardHead mark={<RuntimeMark runtime={info} size={20} />} name={info.presentation.name}>
-        Did not start.
+        {row.state === 'missing' ? `${READINESS_LABEL.missing}.` : 'Did not start.'}
       </CardHead>
       <div className={own.stack}>
-        <StatusSummary
-          tone="danger"
-          icon={<AlertIcon size={16} />}
-          title={`${info.presentation.name} did not start`}
-          description={broken.message}
-        />
-        {broken.remediation ? <Note className={own.noteFlush}>{broken.remediation}</Note> : null}
+        {row.state === 'missing' ? (
+          <Note className={own.noteFlush}><HealthWords health={broken} /></Note>
+        ) : (
+          <>
+            <StatusSummary
+              tone="danger"
+              icon={<AlertIcon size={16} />}
+              title={`${info.presentation.name} did not start`}
+              description={broken.message}
+            />
+            {broken.remediation ? <Note className={own.noteFlush}><Remedy text={broken.remediation} /></Note> : null}
+          </>
+        )}
         {info.slot?.removable ? (
           <div className={own.actions}>
             <Button variant="ghost" onClick={requestRemove}>
@@ -793,20 +846,7 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
           </Rows>
           <SignOut
               runtime={info.id}
-              lead={
-                info.slot?.canAdd ? (
-                  <Button
-                    variant="default"
-                    disabled={adding}
-                    onClick={() => {
-                      if (info.slot?.asksName) setNamingAccount(true)
-                      else void addAccount()
-                    }}
-                  >
-                    {adding ? 'Adding…' : 'Add another account'}
-                  </Button>
-                ) : null
-              }
+              lead={canAddAnother(row) && !footed ? <AddAnotherAccount info={info} onAdded={onSelect} /> : null}
             />
           <CredentialHome info={info} label="Credential" />
         </div>
@@ -889,8 +929,6 @@ const Agent = ({ row, onSelect }: { row: Row; onSelect: (runtime: RuntimeId) => 
           sign-in worked.
         </FinePrint>
       ) : null}
-      {namingAccount && <AccountNameDialog info={info} adding={adding}
-        onAdd={addAccount} onClose={() => setNamingAccount(false)} />}
       {removalConfirmation}
     </>
   )

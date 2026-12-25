@@ -158,6 +158,17 @@ const closePane = async (ctx: HostContext, params: { runtime: RuntimeId; session
   return closeSession(ctx, address)
 }
 
+/** Takes a conversation off the lists, until it is brought back. Null when it stays, because it is no longer `unused` once its folder has been read. */
+export const removeConversation = async (ctx: HostContext, { runtime, sessionId }: { runtime: RuntimeId; sessionId: SessionId }, unused?: () => boolean): Promise<HostResult<'session/remove'> | null> => {
+  const remembered = await ctx.sessionWorktrees.remember(runtime, sessionId, true).then(() => true, () => false)
+  if (unused?.() === false) return null
+  await closeSession(ctx, { runtime, sessionId })
+  await ctx.transcripts.flushSession(runtime, sessionId)
+  const result = ctx.sessionIndex.setRemoved(runtime, sessionId, true)
+  ctx.push({ method: 'session/removed', params: { runtime, sessionId, deleted: false } })
+  return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
+}
+
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
 export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
   check()
@@ -546,14 +557,7 @@ export const sessionMethods = {
   'session/remove': async (ctx, params) => {
     const runtime = ctx.runtimes.resolve(params)
     const id = makeSessionId(params.sessionId)
-    if (params.removed) {
-      const remembered = await ctx.sessionWorktrees.remember(runtime.info.id, id, true).then(() => true, () => false)
-      await closeSession(ctx, { runtime: runtime.info.id, sessionId: id })
-      await ctx.transcripts.flushSession(runtime.info.id, id)
-      const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, true)
-      ctx.push({ method: 'session/removed', params: { runtime: runtime.info.id, sessionId: id, deleted: false } })
-      return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
-    }
+    if (params.removed) return (await removeConversation(ctx, { runtime: runtime.info.id, sessionId: id }))!
     const result = ctx.sessionIndex.setRemoved(runtime.info.id, id, false)
     await ctx.sessionWorktrees.prepare(runtime.info.id, id)
     return result

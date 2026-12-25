@@ -1,10 +1,13 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { PhoneRelayState } from '@harnessdesk/protocol'
 import { ActionError, Banner, BannerAction, Button, Chip, CodeText, ConfirmDialog, CopyButton, Dialog, PersonFace, Input, Note, NoticeHost, Row, RowAction, Rows, RowValue, Section, SectionHead, Spinner, Switch } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import { shownDeskName } from '../lib/accounts'
 import { formatAge } from '../lib/usage'
-import { MobileIcon } from './Icons'
+import { LINKED_WORD, linkedKind, linkedTitle, onlyPhones, type LinkedKind } from '../lib/linked-devices'
+import { AgentIcon, GlobeIcon, MobileIcon, ResponsiveIcon } from './Icons'
+
+const LINKED_MARK: Readonly<Record<LinkedKind, ReactNode>> = { phone: <MobileIcon size={16} />, browser: <GlobeIcon size={16} />, assistant: <AgentIcon size={16} />, device: <ResponsiveIcon size={16} /> }
 
 /** Account actions always return the host's current state; no credentials enter the renderer. */
 export const useHarnessDeskAccountAction = () => {
@@ -178,7 +181,7 @@ const DeskNameEditor = ({ name, save, onClose }: { readonly name: string; readon
 export const HarnessDeskMobileSection = () => {
   const store = useStore(), { harnessDeskAccount: status, phoneLink, features } = useSnapshot()
   const { busy, error, run } = useHarnessDeskAccountAction()
-  const [unlink, setUnlink] = useState<{ deviceId: string; name: string } | null>(null)
+  const [unlink, setUnlink] = useState<{ deviceId: string; name: string; kind: LinkedKind } | null>(null)
   const relay = useSyncExternalStore(store.phone.subscribe, () => store.phone.state.relay)
   if (status?.status !== 'signedIn') return <Section title="Away from this network"><Rows><Row title="Sign in to HarnessDesk"
     desc="Use your account to reach this desk from another network."
@@ -194,16 +197,20 @@ export const HarnessDeskMobileSection = () => {
         ? 'Mobile is stopped until feature settings are repaired. Your saved reachability choice is kept.'
         : 'Turn on Mobile to make this desk reachable. Your saved reachability choice is kept.'}</Note>}
     </Section>
-    <Section title="Linked phones"><Rows>{status.phones.map(phone => <Row key={phone.deviceId} mark={<MobileIcon size={16} />} title={phone.name}
+    {/* The account links phones, browsers and assistants alike. While the list holds only phones it reads as it always has; once
+        it holds anything else it is a list of devices, and each row says in a word what it is. A device this computer
+        has no record of is a device: never called a phone. */}
+    <Section title={linkedTitle(status.phones)}><Rows>{status.phones.map(phone => { const kind = linkedKind(phone); return <Row key={phone.deviceId} mark={LINKED_MARK[kind]} title={phone.name}
+      titleChip={onlyPhones(status.phones) ? undefined : <Chip tone="neutral">{LINKED_WORD[kind]}</Chip>}
       desc={phone.lastSeenAt === null ? 'Last seen unavailable' : `Last seen ${formatAge(phone.lastSeenAt * 1000, Date.now())}`}
-      control={<Button variant="outline" disabled={busy} onClick={() => setUnlink(phone)}>Unlink</Button>} />)}</Rows>
+      control={<Button variant="outline" disabled={busy} onClick={() => setUnlink({ deviceId: phone.deviceId, name: phone.name, kind })}>Unlink</Button>} /> })}</Rows>
       {status.phones.length === 0 && <Note>No phones linked yet.</Note>}
       <Note>Sign in on your phone with the same account to add another.</Note>
     </Section>
     {error && <ActionError>{error}</ActionError>}
     {unlink && <ConfirmDialog title={`Unlink ${unlink.name}?`} confirmLabel="Unlink" cancelLabel="Keep linked" tone="destructive" busy={busy}
       onCancel={() => setUnlink(null)} onConfirm={() => void run(() => store.unlinkHarnessDeskPhone(unlink.deviceId)).then(done => { if (done) setUnlink(null) })}>
-      This phone will lose access to this desk.{error && <ActionError>{error}</ActionError>}
+      This {unlink.kind} will lose access to this desk.{error && <ActionError>{error}</ActionError>}
     </ConfirmDialog>}
   </>
 }

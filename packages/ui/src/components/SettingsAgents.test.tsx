@@ -181,6 +181,12 @@ it('keeps a row\'s sentence as it was when it is added, so nothing under it move
   expect(sentence()).toBe(before)
 })
 
+it.each([true, false])('says a runtime works without its program only when this build carries a copy (%s)', async (carried) => {
+  await mount([{ ...CATALOG[0]!, requires: { command: 'one', found: false, carried } }])
+  const row = [...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Agent One'))!
+  expect(row.textContent!.includes('Works without one installed')).toBe(carried)
+})
+
 it('a template that cannot be added has no live button', async () => {
   await mount()
   expect(button('Install required')?.disabled).toBe(true)

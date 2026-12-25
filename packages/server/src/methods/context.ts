@@ -2,6 +2,7 @@ import type { OpenAuthority } from '../open-coordinator.js'
 import type { DispatchAdmission } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
+import type { Assistants } from '../assistants.js'
 import type { McpStarts } from '../mcp-starts.js'
 import type { BrowserAccessGate } from '../browser-access.js'
 import type { ConfigOption, ConversationLoadouts } from '@harnessdesk/protocol'
@@ -151,10 +152,23 @@ export interface HostContext {
   readonly state: StateStore
   readonly logger: Logger
   readonly harnessDeskAccount: HarnessDeskAccount
+  /**
+   * The account's status as the window is sent it: each device the account links here with what this computer's own
+   * device list holds it as, a phone or a browser. The account's list does not say, and a device this computer has no
+   * record of gets no kind.
+   */
+  accountForWindow(status: import('@harnessdesk/protocol').HarnessDeskAccountStatus): Promise<import('@harnessdesk/protocol').HarnessDeskAccountStatus>
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
-  /** Whether MCP clients may start work, and today's count. The window sets it; the client door admits against it. */
+  /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown'>
+  /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
+  /** Whether a paired phone may start a saved Flow, and today's count. The window sets it; the phone's door admits against it. */
+  readonly phoneStarts: {
+    view(): Promise<import('@harnessdesk/protocol').PhoneStartsView>
+    set(revision: number, patch: { readonly mayStart?: boolean; readonly dailyStarts?: number }): Promise<import('@harnessdesk/protocol').PhoneStartsView>
+  }
   /** Settings › Browser › Sites: the local default and the standing rules. */
   readonly browserSites: Pick<BrowserAccessGate, 'view' | 'change'>
   readonly loadouts: {
@@ -180,6 +194,8 @@ export interface HostContext {
   }
   readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn'>
   readonly clientSignal?: AbortSignal
+  /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
+  readonly assistant?: import('../assistant-door.js').AssistantRequest
   observe(listener: (event: WireNotification) => void): () => void
   readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'removeSimulator'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
@@ -221,15 +237,17 @@ export interface HostContext {
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
-  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'notes'>
+  readonly phone: Omit<import('../phone-link.js').PhoneLinkControl, 'onChange' | 'screen' | 'signIns' | 'notes' | 'refresh'>
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
   readonly phoneNotes: Pick<import('../phone-notes.js').PhoneNotes, 'notes' | 'mute'>
+  /** This computer's agents, signed in from a paired phone through their own sign-in (`phone-signin.ts`). */
+  readonly phoneSignIns: Pick<import('../phone-signin.js').PhoneSignIns, 'list' | 'start' | 'code' | 'cancel'>
   /** Person-owned controls, reachable from the window only. */
   readonly leadChatControl: {
     reset(): Promise<import('@harnessdesk/protocol').LeadChatControlList>
@@ -455,6 +473,13 @@ export interface HostContext {
 
   /** The extension kernel, or a refusal that names the build. */
   extensions(): ExtensionHost
+  /**
+   * Runs a plugin's tool for an assistant, in the open project named or the one the window has open. The call belongs
+   * to no conversation, so nothing in it can ask the person: a plugin that would ask refuses it instead.
+   */
+  runAssistantTool(tool: ContributionId, args: unknown, options: { readonly project?: string; readonly signal?: AbortSignal; readonly repository?: boolean; readonly stillAllowed?: () => void }): Promise<{
+    readonly result: import('@harnessdesk/protocol').ToolResult; readonly project: string | null
+  }>
   /** Allow proposed APIs (Customize › Plugins): whether plugins that name proposed APIs may run. */
   readonly proposedApi: Pick<import('../proposed-api.js').ProposedApiSwitch, 'read' | 'set'>
   /** Reload from the command line (Customize › Plugins): whether `plugin/reload` answers. */
@@ -793,8 +818,11 @@ export interface HostContext {
      * resolved. A relative one is refused.
      */
     confineRoom(folder: string): Promise<void>
-    /** Captures shell authority only for the project explicitly selected by the person's Team start. */
-    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding): Promise<void>
+    /**
+     * Captures shell authority only for the project explicitly selected by the person's Team start. `already` is a
+     * project that has to be open as it is: looked at the same way, with nothing in the person's list changed.
+     */
+    admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
     open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
     /**

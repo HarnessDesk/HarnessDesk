@@ -15,12 +15,21 @@ local connection and needs no account link.
   desk key, pending approval, desk token and cached profile in a sealed file
   per service origin, excluded from backups. Account sign-in requires encrypted
   storage. The host fetches bounded raster pictures and supplies local image
-  data to the renderer.
-- **Local phone.** `HARNESSDESK_PHONE_LINK=1` starts the LAN listener.
-  Settings › Phone shows a code to scan on the same network; the desktop must
-  allow the phone. The local desk key and paired-device registry live under
+  data to the renderer. A background host has no keystore. It seals the same
+  files under a passphrase its person types at `harnessdesk-host start --unlock`,
+  and refuses account sign-in when it was started without one.
+- **Local phone.** Settings › Mobile starts the LAN listener and shows a code
+  to scan on the same network; the desktop must allow the phone. It is off until
+  it is turned on, and `HARNESSDESK_PHONE_LINK=1` sets that default for a desk
+  with no explicit choice. A background host does the same from its command line
+  (`harnessdesk-host phone …`), where its person allows the phone. The local desk key and paired-device registry live under
   `phone-link/`, independently of the account identity. Removing a phone ends
   its connection and requires a new pairing.
+- **Signing agents in from a phone.** A paired phone given that permission can
+  start an agent's own sign-in on this computer, open the vendor's page and
+  carry the code. The agent keeps the result where it always does. No sign-in is
+  copied between computers. [phone-sign-in.md](phone-sign-in.md) lists the
+  agents it works for.
 - **Lead.** `HARNESSDESK_LEAD=1` enables the optional planning conversation.
   Its child needs a runtime whose permission model blocks the network; the
   desktop app carries one, and a standalone host needs Node 26. A host keeps its journal
@@ -96,8 +105,11 @@ live, and `node script/check-claims.mjs` fails when a doc says otherwise.
 | Account host service | `packages/server/src/harnessdesk-account.ts`, exposed to the renderer through `account/*` |
 | Account pictures | `packages/server/src/account-picture.ts` |
 | Desktop encryption and external browser | `packages/desktop/electron/main.mjs` |
+| Background host encryption | `packages/server/src/host-key.ts` |
+| Background host commands for phones and the account | `packages/server/src/managed-commands.ts` |
 | LAN phone transport and registry | `packages/phone-link` and `packages/server/src/phone-link.ts` |
 | Account relay link and sealed push | `packages/phone-link/src/relay.ts`, `packages/server/src/phone-link.ts` and `packages/server/src/phone-push.ts` |
+| Signing agents in from a phone | `packages/server/src/phone-signin.ts` |
 | Lead child and host integration | `packages/lead` and `packages/server/src/lead` |
 | Publication gateway | `packages/server/src/git-gateway` |
 | Shared schemas and cryptography | `packages/contract` and `packages/crypto` |

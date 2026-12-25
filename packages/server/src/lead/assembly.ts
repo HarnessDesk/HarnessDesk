@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { LEAD_LIMITS, type GoalView, type FlowPreview, type LeadAcceptanceContract, type LeadPermissionPolicy, type LeadProject, type Sha } from '@harnessdesk/protocol'
-import { createLeadJournal, leadBudgetProjection, leadDraftCaps, LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, LEAD_SEATS_PER_ROLE, parseLeadSeatChoices,
+import { createLeadJournal, leadBudgetWorkHeld, leadDraftCaps, LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, LEAD_SEATS_PER_ROLE, parseLeadSeatChoices,
   type LeadAcceptanceEvidence, type LeadJournal, type LeadState, type LeadPermissionCall, type LeadResolvedTool, type LeadSeatChoices, type MessagesPrice } from '@harnessdesk/lead'
 import { readChecksAt } from '../evidence/checks-file.js'
 import { atomicJson } from '../goals/store.js'
@@ -141,7 +141,7 @@ export const readLeadEvidence = async (journal: Pick<LeadJournal, 'state'>, runI
   // stale facts so the evaluator can distinguish them from absent facts.
   const complete = !findings.embargoed
   return { project, runId, contractDigest: contract.digest, revision, observedAt, complete,
-    spendComplete: leadBudgetProjection(state.budget, observedAt).spend === 'known', checks, reviews: reviewFacts,
+    spendComplete: !leadBudgetWorkHeld(state.budget, observedAt), checks, reviews: reviewFacts,
     findingsComplete: !findings.embargoed, findings: findings.blocking ? [{ id: `${runId}:blocking`, revision, blocking: true, resolved: false }] : [], diffs: [] }
 }
 

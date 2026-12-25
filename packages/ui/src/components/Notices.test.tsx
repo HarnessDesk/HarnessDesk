@@ -922,8 +922,42 @@ it('does not write the composer registry when a pane scope object changes for an
   expect(registryWrites - writesAfterMount).toBe(0)
 })
 
+describe('a runtime that cannot start, on a draft', () => {
+  const health: RuntimeHealth = {
+    state: 'unavailable', reason: 'notInstalled',
+    message: 'Agent A is not installed on this machine.', remediation: 'Install it with `npm i -g a`.',
+  }
+  const draw = (view: { kind: 'conversation'; session: null } | { kind: 'activity' }) => {
+    const store = makeStore({ health, ...(view.kind === 'activity' ? { workbench: workbenchFocusedOn('p1', view) } : {}) })
+    act(() => root.render(
+      <StoreProvider store={store}>
+        <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>
+          <NoticeStripOutlet host area="main" />
+          {view.kind === 'conversation' && (
+            <PaneProvider scope={{ paneId: 'p1' as never, view, sessionKey: null }}><ComposerNotices /></PaneProvider>
+          )}
+        </ShellProvider>
+      </StoreProvider>,
+    ))
+    return [...container.querySelectorAll('[data-slot="composer-notice"], [data-slot="notice-strip"]')]
+  }
+
+  it('is left to the page, whose row says it', () => {
+    expect(draw({ kind: 'conversation', session: null })).toHaveLength(0)
+  })
+
+  it('is still said where no page of its own does, with its command as code', () => {
+    const [strip, ...more] = draw({ kind: 'activity' })
+    expect(more).toHaveLength(0)
+    expect(strip?.textContent).toContain('Agent A is not installed on this machine.')
+    expect(strip?.querySelector('code')?.textContent).toBe('npm i -g a')
+    expect(strip?.textContent).not.toContain('`')
+  })
+})
+
 it('does not count a hidden composer and strip outlet as visible mounts', () => {
-  const store = makeStore({ health: { state: 'unavailable', reason: 'notInstalled', message: 'Agent unavailable' } })
+  const spent = racing('a')
+  const store = makeStore({ usage: [{ ...spent, lanes: spent.lanes.map(lane => ({ ...lane, usedPercent: 100 })) }] })
   act(() => root.render(
     <StoreProvider store={store}>
       <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}>

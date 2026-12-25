@@ -1,10 +1,10 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
-import { checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
-import { CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
+import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
 
 interface Arguments {
   command: string
@@ -24,6 +24,8 @@ interface Arguments {
   title?: string
   briefFile?: string
   brief?: string
+  task?: string
+  set?: string[]
   briefSeat?: FlowSeat
   cwd?: string
   mode?: BriefMode
@@ -39,12 +41,17 @@ interface Arguments {
   reason?: string
   card?: string
   outcome?: string
+  tool?: string
+  arguments?: string
+  state?: string
   contextFile?: string
   watch?: boolean
   runtime?: string
   epochs?: boolean
   seats?: boolean
   turn?: string
+  start?: boolean
+  settings?: boolean
 }
 interface Command {
   readonly name: string
@@ -72,6 +79,18 @@ interface Command {
 /** The executable dispatch table is also the client-surface coverage contract. */
 export const COMMANDS = [
   {
+    name: 'connect', tier: 'read', methods: ['client/hello'], flags: ['start', 'settings'], execute: connectDesk,
+    usage: 'connect [--start] [--settings]',
+    description: 'Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.',
+    arguments: [],
+    options: [
+      { flag: '--start', description: 'From an assistant: also ask to start work.' },
+      { flag: '--settings', description: 'From an assistant: also ask to change settings.' },
+    ],
+    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).',
+    exits: { 0: 'The desk is running.', 3: 'HarnessDesk is not running and could not be opened, or is still opening.' },
+  },
+  {
     name: 'desks', tier: 'read', methods: ['client/hello'], flags: [], execute: desks,
     usage: 'desks',
     description: 'Lists the desks running for you: the folder each keeps its state in, its version and when it started. The app is one desk; a desk started with another `HARNESSDESK_HOME` is another.',
@@ -79,6 +98,99 @@ export const COMMANDS = [
     options: [],
     json: 'A single object, `{ "desks": [...] }`, with one entry for each running desk: `protocolVersion`, `hostVersion`, `desk` (`home`, `pid` and `startedAt`), `tiers`, `methods` and `runtimes`.',
     exits: { 0: 'Done. With no desk running it says so and still exits 0.' },
+  },
+  {
+    name: 'agents', tier: 'read', methods: ['client/agents'], flags: [], execute: agents,
+    usage: 'agents',
+    description: 'Lists the agents on this desk and whether each is installed and signed in. It also gives an agent\'s plan, how much of it is used, and the model new work starts on. It starts no agent, so one that has not run yet reads idle.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "agents": [...] }`. Each has `id`, `name`, `state` (`ready`, `idle`, `starting` or `unavailable`), `signedIn` (`yes`, `no`, `notNeeded` or `unknown`), `plan`, `usage` (`label`, `usedPercent` and `resetsAt` of each limit) and `model`. One that cannot be used also has `problem`. The account itself is never named.',
+    exits: { 0: 'Done.' },
+  },
+  {
+    name: 'agent show', tier: 'read', methods: ['client/agent'], flags: ['target'], execute: showAgent,
+    usage: 'agent show <agent>',
+    description: 'Shows one agent with the models and options new work on it starts with. It starts the agent when it is not running, because only the agent knows its own options.',
+    arguments: [AGENT_ARGUMENT],
+    options: [],
+    json: 'The agent as `agents` lists it, with `options`. Each option has `id`, `label`, `type` (`select` or `boolean`), its `value` and, for a select, its `choices`. `refused` on an option or a choice says why an assistant cannot set it.',
+    exits: { 0: 'Done.', 4: 'There is no such agent on this desk.' },
+  },
+  {
+    name: 'agent set', tier: 'settings', methods: ['client/agent/set'], flags: ['target', 'set'], execute: setAgent,
+    usage: 'agent set <agent> --set OPTION=VALUE',
+    description: 'Changes what new work on an agent starts with: its model, how hard it thinks, its speed. For an assistant you allowed to change settings; from a terminal it is always refused, because you change settings in the app. What an agent may do without asking can only be made more careful here. Every change in one call is made, or none is.',
+    arguments: [AGENT_ARGUMENT],
+    options: [{ flag: '--set', value: 'OPTION=VALUE', description: 'An option’s `id` and the value it should have, as `agent show` lists them. Repeat it for more.' }],
+    json: 'What `agent show` prints, after the change.',
+    exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such agent or option, a value it does not offer, or one that is yours to choose.' },
+  },
+  {
+    name: 'agent sign-in', tier: 'settings', methods: ['client/agent/signIn'], flags: ['target'], execute: signInAgent,
+    usage: 'agent sign-in <agent>',
+    description: 'Opens the sign-in page for an agent in the app. You sign in there. No password, code or key passes through this command. For an assistant you allowed to change settings; from a terminal it is always refused.',
+    arguments: [AGENT_ARGUMENT],
+    options: [],
+    json: '`{ "opened": true }`. It says the page was asked for, not that anybody signed in: read `agents` for that.',
+    exits: { 0: 'The app is opening the page.', 4: 'Refused: from a terminal, or no such agent on this desk.' },
+  },
+  {
+    name: 'projects', tier: 'read', methods: ['client/projects'], flags: [], execute: projects,
+    usage: 'projects',
+    description: 'Lists the projects open on this desk, the most recently used first. Use `open` to add a folder.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "projects": [...] }`. Each has `path`, `name` and `lastOpenedAt`.',
+    exits: { 0: 'Done.' },
+  },
+  {
+    name: 'plugins', tier: 'read', methods: ['client/plugins'], flags: [], execute: plugins,
+    usage: 'plugins',
+    description: 'Lists the plugins on this desk: which are on and running, and how many of its tools each lets an assistant use.',
+    arguments: [],
+    options: [],
+    json: 'A single object, `{ "plugins": [...] }`. Each has `id`, `name`, `description`, `version`, `source` (`builtin` ships with HarnessDesk), `enabled`, `state`, `problem` when it is not running, and `tools`, the number an assistant can use itself. What is stored in a plugin’s settings is never shown.',
+    exits: { 0: 'Done.' },
+  },
+  {
+    name: 'plugin tools', tier: 'read', methods: ['client/plugin'], flags: ['target'], execute: pluginTools,
+    usage: 'plugin tools <plugin>',
+    description: 'Shows one plugin with every tool it offers and what each takes.',
+    arguments: [PLUGIN_ARGUMENT],
+    options: [],
+    json: 'The plugin as `plugins` lists it, with `tools`: each has `name`, `description` and `inputSchema`. `refused` on a tool says why it cannot be used from here.',
+    exits: { 0: 'Done.', 4: 'There is no such plugin on this desk.' },
+  },
+  {
+    name: 'plugin use', tier: 'run', methods: ['client/plugin/use'], flags: ['target', 'tool', 'arguments', 'project'], execute: pluginUse,
+    usage: 'plugin use <plugin> <tool> [--arguments JSON] [--project PATH]',
+    description: 'Uses one tool of a plugin and prints what it answers. For an assistant you allowed to start work; from a terminal it is always refused. It works in an open project: the one named, or the one the window has open. A tool of HarnessDesk’s own that does more than read, any tool that asks you first, and any plugin that uses other plugins’ tools, is refused here too, because only a task can ask you. Give that work to an agent with `run start`.',
+    arguments: [PLUGIN_ARGUMENT, { name: 'tool', description: 'The tool’s `name`, as `plugin tools` lists it.' }],
+    options: [
+      { flag: '--arguments', value: 'JSON', description: 'What the tool takes, as one JSON object that matches its `inputSchema`. Left out, it is given nothing.' },
+      { flag: '--project', value: 'PATH', description: 'The project to work in. It has to be open on this desk: see `projects`.' },
+    ],
+    json: 'A single object: `plugin`, `tool`, `project` (where it ran, or null) and `text`. `images` counts pictures it answered with, which are left out, and `truncated` is true when the text was longer.',
+    exits: { 0: 'Done.', 4: 'Refused: from a terminal, or a tool only an agent may use. Or the tool failed: the message says which.' },
+  },
+  {
+    name: 'plugin set', tier: 'settings', methods: ['client/plugin/set'], flags: ['target', 'state'], execute: pluginSet,
+    usage: 'plugin set <plugin> <state>',
+    description: 'Turns a plugin on or off, for every conversation on this desk. For an assistant you allowed to change settings; from a terminal it is always refused, because you do this in the app. A plugin that checks what agents do before they do it can be turned on here but not off.',
+    arguments: [PLUGIN_ARGUMENT, { name: 'state', description: '`on` or `off`.' }],
+    options: [],
+    json: 'What `plugin tools` prints, after the change.',
+    exits: { 0: 'Changed.', 4: 'Refused: from a terminal, no such plugin, or one that is yours to turn off.' },
+  },
+  {
+    name: 'plugin install', tier: 'settings', methods: ['client/plugin/install'], flags: ['target'], execute: pluginInstall,
+    usage: 'plugin install <source>',
+    description: 'Opens the page that installs a plugin, with the source filled in. You read what the plugin asks for there, and install it or not. Nothing is downloaded or read before you go on. For an assistant you allowed to change settings; from a terminal it is always refused.',
+    arguments: [{ name: 'source', description: 'An npm package, a Git address, or a folder on this computer.' }],
+    options: [],
+    json: '`{ "opened": true }`. It says the page was asked for, not that anything was installed: read `plugins` for that.',
+    exits: { 0: 'The app is opening the page.', 4: 'Refused: from a terminal.' },
   },
   {
     name: 'status', tier: 'read', methods: ['client/hello', 'client/subscribe', 'insight/goal', 'goal/list'], flags: ['team'], execute: status,
@@ -148,11 +260,11 @@ export const COMMANDS = [
   {
     name: 'open', tier: 'run', methods: ['workspace/open'], flags: ['target'], execute: openProject,
     usage: 'open <path>',
-    description: "Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name.",
+    description: "Opens a folder as a project on the desk, as opening it in the app does, so its flows and Teams can work in it. Prints the project's path and name. From an assistant, a folder outside the open projects is not opened: HarnessDesk asks you to add it, and the assistant calls again once you have.",
     arguments: [{ name: 'path', description: 'The folder to open. Symbolic links are followed.' }],
     options: [],
     json: 'The project as the desk records it: `path`, `name`, `lastOpenedAt` and, for a Git folder, its repository facts.',
-    exits: { 0: 'Opened.' },
+    exits: { 0: 'Opened.', 4: 'From an assistant: HarnessDesk is asking you to add the folder, or it cannot be a project.' },
   },
   {
     name: 'flows', tier: 'read', methods: ['flow/catalog'], flags: ['project'], execute: flows,
@@ -204,12 +316,13 @@ export const COMMANDS = [
   },
   {
     name: 'run start', tier: 'run', methods: ['brief/start', 'brief/read'], execute: startBrief,
-    flags: ['brief', 'seat', 'cwd', 'mode', 'commit', 'title', 'out', 'wait', 'timeout', 'yes', 'continue'],
-    usage: 'run start --brief FILE [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]',
+    flags: ['brief', 'task', 'seat', 'cwd', 'mode', 'commit', 'title', 'out', 'wait', 'timeout', 'yes', 'continue'],
+    usage: 'run start (--brief FILE | --task TEXT) [--continue RUN] [--seat RUNTIME[=MODEL][/EFFORT][+thinking]] [--cwd DIR] [--mode read|write|full] [--commit REF] [--title TEXT] [--out FILE] [--wait] [--timeout SECONDS] [--yes]',
     description: 'Starts one agent on a brief in an ordinary conversation. The desk can run it with the window closed. On a terminal you confirm before work starts. Save the run id for `run show`, `run wait` or another turn.',
     arguments: [],
     options: [
       { flag: '--brief', value: 'FILE', description: 'Read the message from this local text file.' },
+      { flag: '--task', value: 'TEXT', description: 'Give the message itself, for one short enough to type. Use this or `--brief`.' },
       { flag: '--continue', value: 'RUN', description: 'Send another turn to an idle conversation started here. It keeps its seat, folder, permission mode and commit. Each turn gets its own run id.' },
       { flag: '--seat', value: 'RUNTIME[=MODEL][/EFFORT][+thinking]', description: 'One seat in the same format as a seat in `flow start`, without the role. Defaults to your selected agent and model.' },
       { flag: '--cwd', value: 'DIR', description: 'Open this folder on the desk. Defaults to the current directory.' },
@@ -232,6 +345,15 @@ export const COMMANDS = [
     options: [{ flag: '--seats', description: 'Include Seat ids, the latest reported loadout and allowlist attachment readback in text output.' }],
     json: "For a brief, the `run start --wait` result with `outcome` null while running. For a flow, the execution includes `id`, `goal` (the Team's id), `state`, `attended`, `rounds`, `reason`, `overrides` and the flow's own `document`. A play run adds `play.findings`, `play.faults` and `play.trust`.",
     exits: { 0: 'Done.' },
+  },
+  {
+    name: 'run changes', tier: 'read', methods: ['brief/changes'], flags: ['target'], execute: runChanges,
+    usage: 'run changes <run>',
+    description: 'Shows what changed in a brief\'s folder since its conversation began, as a diff. Committed and uncommitted changes are both in it. A long one is cut, and a file that may hold a secret is named without its text.',
+    arguments: [{ name: 'run', description: 'The id from `run start`. A flow’s changes are in its Team.' }],
+    options: [],
+    json: 'A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) and `truncated` when some of it is left out.',
+    exits: { 0: 'Done.', 4: 'There is no such brief, or its folder is not in Git.' },
   },
   {
     name: 'run stop', tier: 'run', methods: ['flow/execution/stop', 'brief/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
@@ -457,9 +579,33 @@ function usage(reason: string): never { throw new UsageError(`Usage: ${sanitizeH
 /** Commands whose one positional value is optional: the folder, which is the current one when left out. */
 const OPTIONAL_TARGET = new Set(['plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'])
 export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
-const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats'])
+/** Flags that may be given more than once. */
+const repeated = new Set(['input', 'seat', 'set'])
+const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
+
+/** `--set model=x --set effort=high` as the settings it names. */
+function settingsOf(pairs: readonly string[]): Record<string, string> {
+  const set: Record<string, string> = {}
+  for (const pair of pairs) {
+    const at = pair.indexOf('=')
+    if (at < 1 || at === pair.length - 1) usage('--set needs OPTION=VALUE')
+    const id = pair.slice(0, at)
+    if (Object.hasOwn(set, id)) usage(`--set names ${id} twice`)
+    set[id] = pair.slice(at + 1)
+  }
+  return set
+}
+
+/** `--arguments '{"path":"README.md"}'` as the object it is. */
+function toolArguments(text: string | undefined): Record<string, unknown> {
+  if (text === undefined) return {}
+  let value: unknown
+  try { value = JSON.parse(text) } catch { usage('--arguments is not JSON') }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) usage('--arguments needs one JSON object, such as \'{"path":"README.md"}\'')
+  return value as Record<string, unknown>
+}
 
 export function parseArgs(argv: readonly string[]): Arguments {
   const result: Record<string, string | boolean | string[]> = {}
@@ -476,7 +622,9 @@ export function parseArgs(argv: readonly string[]): Arguments {
         const name = `${result['command']} ${arg}`
         if (!names.includes(name)) unknown(name)
         result['command'] = name
-      } else if (['open', 'flow preview', 'flow start', 'session show', 'run show', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      } else if (['open', 'agent show', 'agent set', 'agent sign-in', 'flow preview', 'flow start', 'session show', 'run show', 'run changes', 'run wait', 'run stop', 'library show', 'plugin new', 'plugin check', 'plugin pack', 'plugin dev', 'plugin inspect', 'plugin tools', 'plugin use', 'plugin set', 'plugin install'].includes(String(result['command'])) && !result['target']) result['target'] = arg
+      else if (result['command'] === 'plugin use' && !result['tool']) result['tool'] = arg
+      else if (result['command'] === 'plugin set' && !result['state']) result['state'] = arg
       else if (String(result['command']).startsWith('card ') && !result['team']) result['team'] = arg
       else if (String(result['command']).startsWith('card ') && !result['card']) result['card'] = arg
       else if (result['command'] === 'card answer' && !result['outcome']) result['outcome'] = arg
@@ -487,14 +635,14 @@ export function parseArgs(argv: readonly string[]): Arguments {
     const flag = equal < 0 ? arg : arg.slice(0, equal)
     const key = Object.hasOwn(FLAG_KEYS, flag) ? FLAG_KEYS[flag] : undefined
     if (!key) usage(`Unknown flag ${flag}${suggestion(flag, Object.keys(FLAG_KEYS))}`)
-    if (key !== 'input' && key !== 'seat' && Object.hasOwn(result, key)) usage(`Repeated flag ${arg}`)
+    if (!repeated.has(key) && Object.hasOwn(result, key)) usage(`Repeated flag ${arg}`)
     if (switches.has(key)) {
       if (equal >= 0) usage(`${flag} takes no value`)
       result[key] = true
     } else {
       const value = equal < 0 ? argv[++i] : arg.slice(equal + 1)
       if (!value || (equal < 0 && value.startsWith('--'))) usage(`A value is required for ${flag}`)
-      if (key === 'input' || key === 'seat') ((result[key] ??= []) as string[]).push(value)
+      if (repeated.has(key)) ((result[key] ??= []) as string[]).push(value)
       else result[key] = value
     }
   }
@@ -517,8 +665,17 @@ export function parseArgs(argv: readonly string[]): Arguments {
   if (result['until'] && !result['run']) usage('--until settled requires --run')
   if (result['timeout'] !== undefined && (typeof result['timeout'] !== 'string' || !result['timeout'].trim() || !Number.isFinite(Number(result['timeout'])) || Number(result['timeout']) < 0 || Number(result['timeout']) * 1000 > 2_147_483_647)) usage('--timeout needs finite non-negative seconds within the timer range')
   const args = result as unknown as Arguments
+  if (command.name === 'agent set') {
+    if (!args.set) usage('agent set requires --set OPTION=VALUE')
+    settingsOf(args.set)
+  }
+  if (command.name === 'plugin use') {
+    if (!args.tool) usage('plugin use requires a tool')
+    toolArguments(args.arguments)
+  }
+  if (command.name === 'plugin set' && args.state !== 'on' && args.state !== 'off') usage('plugin set requires on or off')
   if (command.name === 'run start') {
-    if (!args.brief) usage('run start requires --brief FILE')
+    if (!args.brief === !args.task) usage('run start requires one of --brief FILE and --task TEXT')
     if (args.mode && !['read', 'write', 'full'].includes(args.mode)) usage('--mode must be read, write or full')
     if (args.commit && args.mode !== 'read') usage('--commit requires --mode read')
     if (args.continue && (args.cwd || args.seat || args.commit)) usage('--continue keeps the original folder, seat and commit')
@@ -566,7 +723,7 @@ export function errorExit(error: unknown): number {
   if (error.code === 'ambiguous') return 2
   if (error.code === 'noDesk') return 3
   if (['incompatible', 'deskTooOld'].includes(error.code)) return 6
-  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'mcpStartsOff', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
+  if (['runMissing', 'teamMissing', 'unsafeDirectory', 'unsafeSocket', 'unsafePointer', 'tierNotGranted', 'notOnClientSurface', 'helloFirst', 'badRequest', 'refused', 'alreadyAnswered', 'cardMissing', 'clientDoorOnly', 'assistantWaiting', 'assistantNotAllowed', 'assistantsBusy', 'assistantOwnAgent', 'assistantNoWindow', 'folderNotOpen', 'mcpDailyCap', 'mcpUnattended', 'mcpUnsavedFlow'].includes(error.code)) return 4
   return 1
 }
 
@@ -589,8 +746,10 @@ export interface CommandIo {
   readonly interactive: boolean
   /** Cancels the command as Ctrl-C would. The command line uses its own SIGINT and SIGTERM instead. */
   readonly signal?: AbortSignal
-  /** Stated to the desk on `client/hello`: the desk gates starting work on it. */
+  /** Stated to the desk on `client/hello`: the person allows an assistant on the desk before it may do anything. */
   readonly surface?: 'mcp'
+  /** What this call may ask the person to allow, and how long it can wait for the answer. */
+  readonly ask?: AssistantHelloAsk
   /** The MCP client's own name and version, stated, never trusted. */
   readonly peer?: { readonly name: string; readonly version: string }
   /** `run wait` only: called as the run is seen, so a long wait can report progress. */
@@ -652,11 +811,17 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   // call has a new socket, and the old pointer would only ever say noDesk.
   const pointer = desk ?? await resolveDesk({ home: args.home })
   const refind = io.surface === 'mcp' && !desk
-  return connect({
+  // A call an assistant gave up on ends here, before it asks the desk for anything and while the desk works on it.
+  let client: Client | undefined, connecting: ClientTransport | undefined
+  io.signal?.addEventListener('abort', () => { client?.close(); connecting?.close() }, { once: true })
+  const cancelled = () => { if (io.signal?.aborted) throw new WireCallError('interrupted', 'The call was cancelled.') }
+  cancelled()
+  client = await connect({
     rawNotifications: true,
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
     ...(io.surface ? { surface: io.surface } : {}),
+    ...(io.surface && io.ask ? { ask: io.ask } : {}),
     // A wait an MCP client holds outlives a graceful desk restart: it keeps
     // reconnecting, to the desk found again, until its own deadline.
     ...(refind && policy.outliveRestart ? { reconnectOnShutdown: true } : {}),
@@ -664,6 +829,8 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
     transport: async () => {
       const transport = await localTransport(refind ? await resolveDesk({ home: args.home }) : pointer, { signal: policy.signal })
       onTransport?.(transport)
+      connecting = transport
+      if (io.signal?.aborted) transport.close()
       if (!args.traceWire) return transport
       const trace = (direction: string, message: unknown) => (io.trace ?? io.err)(encodeJson({ direction, message }) + '\n')
       return {
@@ -673,6 +840,155 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
       } satisfies ClientTransport
     },
   })
+  try { cancelled() } catch (error) { client.close(); throw error }
+  return client
+}
+
+/** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
+const OPENING_MS = 30_000
+
+async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
+  const until = Date.now() + ASSISTANT_WAIT_MAX_MS
+  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
+  const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
+  const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
+  try {
+    const { desk, hostVersion, tiers, runtimes, assistant } = client.hello
+    const agents = runtimes.map(runtime => ({ id: runtime.id, name: runtime.name, state: runtime.health.state }))
+    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, agents }, () => {
+      line(io, [opened ? 'Opened' : 'Running', desk.home, hostVersion])
+      for (const agent of agents) line(io, [agent.name, agent.id, agent.state])
+    })
+    return 0
+  } finally { client.close() }
+}
+
+const SIGNED_IN: Readonly<Record<ClientAgent['signedIn'], string>> = { yes: 'signed in', no: 'signed out', notNeeded: 'no sign-in needed', unknown: 'sign-in unknown' }
+const agentLine = (io: CommandIo, agent: ClientAgent) => {
+  line(io, [agent.name, agent.id, agent.state, SIGNED_IN[agent.signedIn], agent.plan, agent.model, ...agent.usage.map(one => `${one.label} ${Math.round(one.usedPercent)}%`)])
+  if (agent.problem) line(io, ['', agent.problem])
+}
+
+async function agents(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/agents', {})
+    output(io, args, { agents: found }, () => {
+      if (!found.length) line(io, ['No agents.'])
+      for (const agent of found) agentLine(io, agent)
+    })
+    return 0
+  } finally { client.close() }
+}
+
+function printAgent(args: Arguments, io: CommandIo, agent: ClientAgentDetail): void {
+  output(io, args, agent, () => {
+    agentLine(io, agent)
+    for (const option of agent.options) {
+      line(io, [option.id, option.label, String(option.value)])
+      for (const choice of option.choices ?? []) line(io, ['', choice.value, choice.label])
+    }
+  })
+}
+
+const agentId = (args: Arguments) => args.target as HostParams<'client/agent'>['runtime']
+
+async function showAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printAgent(args, io, await client.call('client/agent', { runtime: agentId(args) })); return 0 }
+  finally { client.close() }
+}
+
+async function setAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printAgent(args, io, await client.call('client/agent/set', { runtime: agentId(args), set: settingsOf(args.set!) })); return 0 }
+  finally { client.close() }
+}
+
+async function signInAgent(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const result = await client.call('client/agent/signIn', { runtime: agentId(args) })
+    output(io, args, result, () => line(io, ['HarnessDesk is opening its sign-in page. Sign in there.']))
+    return 0
+  } finally { client.close() }
+}
+
+async function projects(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/projects', {})
+    output(io, args, { projects: found }, () => {
+      if (!found.length) line(io, ['No projects are open.'])
+      for (const project of found) line(io, [project.name, project.path])
+    })
+    return 0
+  } finally { client.close() }
+}
+
+const pluginLine = (io: CommandIo, plugin: ClientPlugin | ClientPluginDetail) => {
+  line(io, [plugin.name, plugin.id, !plugin.enabled ? 'off' : plugin.state === 'active' ? 'on' : plugin.state, plugin.version, typeof plugin.tools === 'number' ? `${plugin.tools} ${plugin.tools === 1 ? 'tool' : 'tools'} to use here` : undefined])
+  if (plugin.problem) line(io, ['', plugin.problem])
+}
+
+async function plugins(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const found = await client.call('client/plugins', {})
+    output(io, args, { plugins: found }, () => {
+      if (!found.length) line(io, ['No plugins.'])
+      for (const plugin of found) pluginLine(io, plugin)
+    })
+    return 0
+  } finally { client.close() }
+}
+
+function printPlugin(args: Arguments, io: CommandIo, plugin: ClientPluginDetail): void {
+  output(io, args, plugin, () => {
+    pluginLine(io, plugin)
+    for (const tool of plugin.tools) {
+      line(io, [tool.name, tool.description])
+      line(io, ['', tool.refused ?? `takes ${schemaFields(tool.inputSchema as Readonly<Record<string, unknown>>)}`])
+    }
+  })
+}
+
+async function pluginTools(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printPlugin(args, io, await client.call('client/plugin', { plugin: args.target! })); return 0 }
+  finally { client.close() }
+}
+
+async function pluginUse(args: Arguments, io: CommandIo): Promise<number> {
+  const project = args.project ? await canonicalProject(args.project) : undefined
+  const client = await open(args, io)
+  try {
+    const answer = await client.call('client/plugin/use', { plugin: args.target!, tool: args.tool!, arguments: toolArguments(args.arguments), ...(project ? { project } : {}) })
+    output(io, args, answer, () => {
+      for (const text of answer.text.split('\n')) line(io, [text])
+      if (answer.images) line(io, [`${answer.images} ${answer.images === 1 ? 'picture' : 'pictures'} left out`])
+      if (answer.truncated) line(io, ['The answer was longer, and is cut here.'])
+    })
+    return 0
+  } finally { client.close() }
+}
+
+async function pluginSet(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try { printPlugin(args, io, await client.call('client/plugin/set', { plugin: args.target!, enabled: args.state === 'on' })); return 0 }
+  finally { client.close() }
+}
+
+async function pluginInstall(args: Arguments, io: CommandIo): Promise<number> {
+  const relative = /^\.{1,2}(\/|$)/.test(args.target!)
+  // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
+  if (relative && io.surface === 'mcp') usage('A folder is given as a full path')
+  const client = await open(args, io)
+  try {
+    const result = await client.call('client/plugin/install', { source: relative ? await canonicalProject(args.target!) : args.target! })
+    output(io, args, result, () => line(io, ['HarnessDesk is opening its install page. Read what the plugin asks for there.']))
+    return 0
+  } finally { client.close() }
 }
 
 async function desks(args: Arguments, io: CommandIo): Promise<number> {
@@ -765,7 +1081,7 @@ async function runs(args: Arguments, io: CommandIo): Promise<number> {
     const team = args.team ? await teamIdOf(client, args.team) : undefined
     const [flows, briefs, roster] = await Promise.all([
       client.call('flow/executions', { team, project, active: !args.all }),
-      !team && io.surface !== 'mcp' ? client.call('brief/list', { project, active: !args.all }) : [],
+      !team ? client.call('brief/list', { project, active: !args.all }) : [],
       args.json ? [] : client.call('goal/list', {}),
     ])
     const found = [...flows, ...briefs].sort((a, b) => b.startedAt - a.startedAt)
@@ -856,7 +1172,7 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
     const args = parseArgs(argv)
     command = args.command
     // An MCP server's standard input is its client's channel, not a file.
-    if (io.surface === 'mcp' && (args.briefFile === '-' || args.contextFile === '-')) usage('stdin is the MCP channel; give a file path')
+    if (io.surface === 'mcp' && (args.brief !== undefined || args.briefFile !== undefined || args.contextFile !== undefined)) usage('An assistant gives the text itself, not a file.')
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
     if (error instanceof UsageError) error.command = command
@@ -1190,19 +1506,23 @@ async function stdinText(): Promise<string> {
   return text
 }
 
-async function flowRequest(args: Arguments, client: Client) {
+async function flowRequest(args: Arguments, client: Client, io: CommandIo) {
   const root = await projectOf(args), target = args.target!
   // Paths belong to the caller. The desk only receives text, or a catalogue
   // id it resolves under its own catalogue rules; it never opens this path.
-  const source = target.includes('/') || /\.ya?ml$/i.test(target)
-    ? await readTextFile(target) : await client.call('flow/source', { root, id: target })
+  // An assistant's call runs with the person's own reach and is held to their
+  // open projects by the desk, so it names no file here at all.
+  const mine = io.surface !== 'mcp'
+  const path = target.includes('/') || /\.ya?ml$/i.test(target)
+  if (path && !mine) usage('Give the id of a saved flow, as flows lists it. An assistant cannot start one from a file.')
+  const source = path ? await readTextFile(target) : await client.call('flow/source', { root, id: target })
   const vars: Record<string, string> = Object.create(null)
   for (const entry of args.input ?? []) {
     const split = entry.indexOf('=')
     if (split <= 0) usage('--input needs name=value or name=@path')
     const name = entry.slice(0, split), value = entry.slice(split + 1)
     if (Object.hasOwn(vars, name)) usage(`Repeated input ${name}`)
-    vars[name] = value.startsWith('@') ? await readTextFile(value.slice(1)) : value
+    vars[name] = mine && value.startsWith('@') ? await readTextFile(value.slice(1)) : value
   }
   if (args.briefFile !== undefined) {
     if (Object.hasOwn(vars, 'brief')) usage('Choose --brief-file or --input brief, once')
@@ -1279,7 +1599,7 @@ export function printPreview(preview: FlowPreview, stream: { write(text: string)
 async function previewFlow(args: Arguments, io: CommandIo): Promise<number> {
   const client = await open(args, io)
   try {
-    const { preview } = await flowRequest(args, client)
+    const { preview } = await flowRequest(args, client, io)
     output(io, args, preview, () => printPreview(preview, { write: io.out }))
     return preview.problems.some(problem => problem.level === 'error') || !preview.token ? 4 : 0
   } finally { client.close() }
@@ -1299,7 +1619,7 @@ async function startFlow(args: Arguments, io: CommandIo): Promise<number> {
       if (signal?.aborted) transport.close()
     })
     if (signal?.aborted) return 130
-    const { preview, ...request } = await flowRequest(args, client)
+    const { preview, ...request } = await flowRequest(args, client, io)
     // --yes acknowledges this preview; a pipe never implies approval to
     // spend. JSON keeps stdout to the start result, even during confirmation.
     printPreview(preview, { write: args.json ? io.err : io.out })
@@ -1448,9 +1768,11 @@ async function readBrief(args: Arguments, io: CommandIo, run: string, wait: bool
 }
 
 async function startBrief(args: Arguments, io: CommandIo): Promise<number> {
+  // An assistant's server runs wherever its app started it, which is nowhere the person chose.
+  if (io.surface === 'mcp' && !args.continue && !args.cwd) usage('Give cwd: the folder to work in. The projects tool lists the ones open here')
   const mode = args.mode ?? (args.continue ? 'existing' : 'write')
   if (!await confirmAction(args, io, `Start this turn with ${mode === 'full' ? 'full access without approvals' : mode + ' permissions'}? [y/N] `)) return 4
-  const brief = await readTextFile(args.brief!)
+  const brief = args.task ?? await readTextFile(args.brief!)
   if (!brief.trim()) usage('The brief is empty')
   const cwd = args.continue ? undefined : await canonicalProject(args.cwd ?? '.')
   const client = await open(args, io)
@@ -1459,6 +1781,22 @@ async function startBrief(args: Arguments, io: CommandIo): Promise<number> {
       title: args.title, commit: args.commit, continue: args.continue })
     if (args.wait) return await readBrief(args, io, result.run, true, client)
     await printBrief(args, io, result)
+    return 0
+  } finally { client.close() }
+}
+
+async function runChanges(args: Arguments, io: CommandIo): Promise<number> {
+  const client = await open(args, io)
+  try {
+    const changes = await client.call('brief/changes', { run: args.target! })
+    output(io, args, changes, () => {
+      if (!changes.files.length) line(io, ['No changes.'])
+      for (const file of changes.files) {
+        line(io, [file.path, `+${file.added}`, `-${file.removed}`])
+        if (file.diff) io.out(terminalText(file.diff, true) + '\n')
+      }
+      if (changes.truncated) line(io, ['Some of it is left out.'])
+    })
     return 0
   } finally { client.close() }
 }

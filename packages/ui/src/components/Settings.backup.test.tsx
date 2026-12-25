@@ -83,6 +83,15 @@ const BACKUP: BackupFile = {
   seating: {},
 }
 
+it('says before a restore that the preferences here are replaced', () => {
+  const snapshot = emptySnapshot()
+  render({ subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn() } } as unknown as AppStore)
+  // The host adds what is missing, keeps a newer copy, and takes the file's
+  // preferences; the row used to promise that nothing here is replaced.
+  expect(container.textContent).toContain('Your preferences on this Mac are replaced by the ones in the file.')
+  expect(container.textContent).not.toContain('Nothing here is replaced')
+})
+
 it('uses the action labels alone for export, restore and diagnostics', () => {
   const snapshot = emptySnapshot()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request: vi.fn() } } as unknown as AppStore

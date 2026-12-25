@@ -39,8 +39,11 @@ class FakeAccount implements PhoneRelayAccount {
   }
   readonly pushes: SealedPhonePush[] = []
   async sendPush(push: SealedPhonePush) { this.pushes.push(push); return 'sent' as const }
+  /** As the account does it: an unlink ends that phone's relay sockets at once, with the relay's own close and no words of the desk's. */
+  endsSockets = false
   async unlinkPhone(deviceId: string) {
     if (this.offline) throw new Error('offline')
+    if (this.endsSockets) this.relay.revoke(deviceId)
     this.unlinked.push(deviceId)
     this.snapshot = { ...this.snapshot, phones: this.snapshot.phones.filter(phone => phone.deviceId !== deviceId) }
     return this.snapshot
@@ -177,6 +180,30 @@ test('removing a phone on the Mac refuses it at once, and unlinks it from the ac
   await until(() => account.unlinked.length === 1, 'the unlink')
   assert.deepEqual(account.unlinked, [sim.id])
   await outboxSavedEmpty()
+})
+
+test('a phone removed at the desk while it is on the relay hears it from the desk, before the account ends its link', async () => {
+  const phone = await start()
+  account.reachable(true)
+  await relayIs('connected')
+  const code = await phone.pairing()
+  const sim = await PhoneSim.fromCode(code.url)
+  await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+  await sim.enroll(sim.offer!.enroll)
+  await until(() => phone.state().pending.length > 0, 'the phone to ask')
+  phone.allow(phone.state().pending[0]!.id)
+  await sim.next(m => m.t === 'enroll.ok')
+  // The account can be reached, so its unlink follows the removal at once and closes the phone's socket by itself.
+  account.endsSockets = true
+  await phone.revoke(sim.id)
+  const closed = await sim.closedWith()
+  assert.equal(closed.code, CloseCode.REVOKED)
+  // The desk's sealed words came first. A close code through a relay could be the relay's own, and says nothing of who removed the phone.
+  assert.deepEqual(await sim.next(m => m.t === 'error'), { t: 'error', code: CloseCode.REVOKED, message: 'this phone was removed', reason: 'removed' })
+  await until(() => account.unlinked.length === 1, 'the unlink')
+  assert.deepEqual(account.unlinked, [sim.id])
+  assert.equal(phone.state().devices.length, 0)
+  assert.deepEqual(phone.state().refusals, [], 'the desk removing a phone is not a sign-in it refused')
 })
 
 test('a removal whose account unlink cannot be saved fails as a whole, and the phone stays', async () => {

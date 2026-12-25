@@ -950,13 +950,14 @@ export class CodexRuntime implements AgentRuntime {
    * another starts, which arrives as a failed `account/loginCompleted` for the
    * old id — the interface is expected to ignore ids it did not start.
    */
-  async login(method: string): Promise<LoginStart> {
+  async login(method: string, beforeStart?: () => void): Promise<LoginStart> {
     this.#identityEpoch++
     this.#identityActionEpoch++
     const params = loginParamsFor(method)
     if (!params) {
       throw new Error(`Sign-in method ${JSON.stringify(method)} cannot be started from the interface.`)
     }
+    beforeStart?.()
     const response = await this.#server.request('account/login/start', params)
     return mapLoginStart(response)
   }
@@ -965,9 +966,11 @@ export class CodexRuntime implements AgentRuntime {
    * Abandons a sign-in. Codex answers `notFound` for a login it has already
    * superseded and a JSON-RPC error for an id it never issued; both mean the
    * same thing to the caller — nothing is in flight under that id — so
-   * neither is surfaced.
+   * neither is surfaced. Nor is a server that is not up: a sign-in lives in
+   * the server that started it, and ended with it.
    */
   async cancelLogin(loginId: string): Promise<void> {
+    if (this.#server.state.type !== 'ready') return
     try {
       await this.#server.request('account/login/cancel', { loginId })
     } catch (error) {

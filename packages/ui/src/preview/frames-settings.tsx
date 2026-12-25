@@ -3,13 +3,14 @@ import { StoreProvider } from '../state/context'
 import { capabilityListsStore } from './capability-lists-fixture'
 import { useState } from 'react'
 
-import { phoneAlertsOf, runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
+import { phoneAlertsOf, runtimeId, type AgentEntry, type PhoneLinkState, type PhonePairing, type PhoneStartsView, type ScreenState } from '@harnessdesk/protocol'
 
 import { AgentNew } from '../components/AgentNew'
 import { ArchiveSection } from '../components/Archive'
 import { CeilingUpdate } from '../components/CeilingUpdate'
 import { CeilingsSection } from '../components/SettingsCeilings'
 import { ExtensionsSection } from '../components/Extensions'
+import { ASSISTANT_INSTALL } from '../components/Assistants'
 import { InstallPlugin } from '../components/InstallPlugin'
 import { PluginsSection } from '../components/PluginsSection'
 import { SchemaForm } from '../components/SchemaForm'
@@ -78,6 +79,9 @@ const PHONE_CLOCK_EXPIRED: PairingClock = { now: () => PHONE_PAIRING_FIXTURE.exp
 const PHONE_LINK_CODE_USED = { ...PHONE_LINK_FIXTURE, usedCodes: [PHONE_PAIRING_FIXTURE.id] } as const satisfies PhoneLinkState
 
 /** The apps switch off and on, with phones paired: each phone's Use apps switch sits at the same height in both. */
+/** The switch that lets a paired phone start a saved Flow: off as a new desk has it, and on with part of the day used. */
+const PHONE_STARTS_OFF: PhoneStartsView = { version: 1, revision: 0, mayStart: false, dailyStarts: 10, day: '2026-12-23', started: 0, remaining: 10 }
+const PHONE_STARTS_ON: PhoneStartsView = { version: 1, revision: 1, mayStart: true, dailyStarts: 10, day: '2026-12-23', started: 3, remaining: 7 }
 const PHONE_APPS_OFF: ScreenState = { enabled: false, available: false, reason: 'off', permissions: { screenRecording: true, accessibility: true }, session: null }
 const PHONE_APPS_ON: ScreenState = { enabled: true, available: true, permissions: { screenRecording: true, accessibility: true }, session: null }
 /** A computer that cannot share its apps (Windows, Linux, macOS before 14): the reason, and nothing to turn on. */
@@ -85,13 +89,20 @@ const PHONE_APPS_UNSUPPORTED: ScreenState = { enabled: false, available: false, 
 const PHONE_APPS_ACTIONS = { onEnable: () => {}, onAllowPermission: () => {}, onUseApps: () => {}, onStop: () => {} }
 const PHONE_LINK_PAIRED = { ...PHONE_LINK_FIXTURE, pending: [] } as const satisfies PhoneLinkState
 
+/** A browser's link on screen, with one browser already paired: the link's own row, and the Browsers list under Phones. */
+const PHONE_LINK_BROWSER = {
+  ...PHONE_LINK_PAIRED,
+  devices: [...PHONE_LINK_PAIRED.devices, { id: 'b1', kind: 'browser', name: 'Jane Doe’s browser', tiers: ['read'], createdAt: 1, lastSeenAt: 3, route: 'account' }],
+} as const satisfies PhoneLinkState
+const PHONE_BROWSER_LINK = { id: 'link-preview', kind: 'browser', url: 'harnessdesk://pair?c=preview-browser-link', expiresAt: Date.now() + 600_000, addresses: [], away: true } as const satisfies PhonePairing
+
 /** A phone that was turned away with no one paired: the notice, with a placeholder name. */
 const PHONE_LINK_REFUSED = {
   ...PHONE_LINK_FIXTURE, devices: [], pending: [],
   refusals: [{ reason: 'not-paired', at: Date.now() - 120_000, name: 'Jane Doe’s phone' }],
 } as const satisfies PhoneLinkState
 
-const DIALOG_OPTIONS = ['off', 'new agent', 'update ceiling', 'install plugin', 'MCP detail', 'plugins'] as const
+const DIALOG_OPTIONS = ['off', 'new agent', 'update ceiling', 'install plugin', 'assistant install', 'MCP detail', 'plugins'] as const
 type DialogOption = (typeof DIALOG_OPTIONS)[number]
 
 /**
@@ -121,6 +132,7 @@ export const SettingsFrames = () => {
         {dialog === 'new agent' && <AgentNew root={PREVIEW_ROOT} onCreated={() => setDialog('off')} onClose={() => setDialog('off')} />}
         {dialog === 'update ceiling' && <CeilingUpdate entry={LEGACY_PERMISSION_AGENT} onClose={() => setDialog('off')} />}
         {dialog === 'install plugin' && <InstallPlugin onClose={() => setDialog('off')} />}
+        {dialog === 'assistant install' && <InstallPlugin suggested="@acme/word-count" reason={ASSISTANT_INSTALL} onClose={() => setDialog('off')} />}
         {dialog === 'MCP detail' && (
           <McpSheet
             entry={LIBRARY.entries.find(entry => entry.kind === 'mcp') as never}
@@ -173,6 +185,26 @@ export const SettingsFrames = () => {
           </div>
         </Frame>
       ))}
+      {([['off', PHONE_STARTS_OFF], ['on', PHONE_STARTS_ON]] as const).map(([state, starts]) => (
+        <Frame key={state} id={`settings-phone-starts-${state}`} title={`Settings › Phone — start work from a phone, ${state}`}>
+          <div className="p-4">
+            <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}
+              onPair={() => {}} onRevoke={() => {}} starts={starts} onStarts={() => {}} />
+          </div>
+        </Frame>
+      ))}
+      <Frame id="settings-phone-sign-ins" title="Settings › Phone — sign agents in from a phone">
+        <div className="p-4">
+          <PhoneSettings state={PHONE_LINK_PAIRED} pairing={null} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} onSignIns={() => {}} />
+        </div>
+      </Frame>
+      <Frame id="settings-phone-browser" title="Settings › Phone — a browser link, and a paired browser">
+        <div className="p-4">
+          <PhoneSettings state={PHONE_LINK_BROWSER} pairing={PHONE_BROWSER_LINK} error={null} busy={false}
+            onPair={() => {}} onRevoke={() => {}} />
+        </div>
+      </Frame>
       <Frame id="settings-archive" title="Settings › Archive">
         <div className="p-4">
           <ArchiveSection />

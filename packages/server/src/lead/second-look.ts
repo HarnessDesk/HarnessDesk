@@ -23,6 +23,7 @@ export interface LeadSecondLookInput {
   readonly now: number
   readonly approved: boolean
   readonly budget: LeadBudgetState
+  readonly budgetWorkHeld: boolean
   readonly runningWorker: boolean
   /** Journaled attempts, including failed dispatches, survive polling and restart. */
   readonly seen: readonly string[]
@@ -82,7 +83,7 @@ export const leadDoneStopId = (round: number): string => `${round}:done`
 export const decideLeadSecondLook = (input: LeadSecondLookInput): LeadSecondLookDecision | null => {
   const { stop, budget, now } = input, key = leadSecondLookKey(stop)
   if (!input.approved || input.seen.includes(key) || !time(now) || !time(stop.at) || stop.at > now ||
-    !stop.logicalGoalId || !stop.runId || !stop.stopId || budget.stop || budget.spend !== 'known') return null
+    !stop.logicalGoalId || !stop.runId || !stop.stopId || budget.stop || input.budgetWorkHeld !== false) return null
   const costs = [budget.leadUsdMicros, budget.workerUsdMicros, budget.reservedUsdMicros]
   if (costs.some(cost => !time(cost)) || !time(budget.caps.usdMicros) ||
     costs.reduce((sum, cost) => sum + cost, 0) >= budget.caps.usdMicros) return null

@@ -16,6 +16,9 @@ import type { LeadChatControlList, LeadRepeatControl, LeadBudgetRaise, LeadSpend
 import type { ConversationLoadouts } from './loadout.js'
 import type { RuntimeInboxEntry } from './notices.js'
 import type { SeatDoing, SeatActivityState } from './tool-activity.js'
+import type { AssistantHelloAsk, AssistantMay, AssistantPermission, AssistantsState } from './assistants.js'
+import type { ClientAgent, ClientAgentDetail, ClientProject, ClientRunChanges } from './client-agents.js'
+import type { ClientPlugin, ClientPluginAnswer, ClientPluginDetail } from './client-plugins.js'
 import type { ClientTier, ClientTopic, FlowExecutionSummary, McpStartsView } from './client-surface.js'
 import type { AgentEntry, AgentEntrySelection, AgentOrigin, CeilingUpdate, MachineSeating, SeatPlan } from './agent.js'
 import type { ApprovalDecision } from './approval.js'
@@ -870,6 +873,11 @@ export interface AgentTemplateInfo {
   readonly requires?: {
     readonly command: string
     readonly found: boolean
+    /**
+     * Whether this build carries a copy of it for this computer, which answers while none is found. Only this
+     * makes "nothing to install" true: `available` says the bridge is here and does not insist on the program.
+     */
+    readonly carried?: boolean
     readonly installCommand?: string
     /** The copy that would answer, when one was found. */
     readonly version?: string | null
@@ -976,6 +984,12 @@ export interface HarnessDeskPhone {
   readonly deviceId: string
   readonly name: string
   readonly lastSeenAt: number | null
+  /**
+   * What this computer's own device list holds the device as, joined by its id on the host: the account's list says
+   * of none which it is. Absent when this computer has no record of the device, which is then called a device and
+   * never a phone.
+   */
+  readonly kind?: import('./phone.js').PhoneDeviceKind
 }
 export interface HarnessDeskAccountStatus {
   readonly status: 'signedOut' | 'pending' | 'signedIn'
@@ -984,7 +998,14 @@ export interface HarnessDeskAccountStatus {
   /** `openFailed`: the desk could not open the page in a browser, so the page has to be opened another way (its link, on another device). */
   readonly pending?: { readonly userCode: string; readonly verifyUrl: string; readonly expiresAt: number; readonly openFailed?: boolean }
   readonly phones: readonly HarnessDeskPhone[]
+  /** On `signedIn` only: the account service this desk talks to makes pairing codes for assistants. Absent, it did not say so, and nothing here offers one. */
+  readonly assistants?: true
   readonly error?: string
+  /**
+   * On `signedOut` only: this desk still holds a sign-in it cannot use right now, in storage it could not open or with
+   * an account it could not read yet. Absent, the desk holds none: it signed out, or the account signed it out.
+   */
+  readonly held?: true
 }
 
 /** A Host incarnation, record generation, body revision and contiguous session notification cursor. */
@@ -1071,6 +1092,15 @@ export interface BriefResult extends BriefRun {
   readonly error?: string
 }
 
+/**
+ * Who is asking, on a phone method that needs it: the link fills both from the device it proved (`phoneDeviceRef`
+ * and the paired device's own id), over anything the phone sent. Absent when the window calls the method.
+ */
+export interface PhoneCaller {
+  readonly device?: import('./lead-presence.js').LeadDeviceRef
+  readonly phone?: string
+}
+
 export interface HostMethods {
   'brief/start': {
     params: { readonly brief: string; readonly cwd?: string; readonly seat?: FlowSeat; readonly mode?: BriefMode
@@ -1079,6 +1109,8 @@ export interface HostMethods {
   }
   'brief/list': { params: { readonly project?: string; readonly active?: boolean }; result: readonly BriefRunSummary[] }
   'brief/stop': { params: { readonly run: string }; result: BriefResult }
+  /** What changed in the brief's folder since it began, cut to a size a program can read. */
+  'brief/changes': { params: { readonly run: string }; result: ClientRunChanges }
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
@@ -1093,8 +1125,18 @@ export interface HostMethods {
 
 
   'phone/state': { params: Record<string, never>; result: PhoneLinkState }
-  /** A new single-use pairing code for a phone on the same network. */
-  'phone/pairing': { params: Record<string, never>; result: PhonePairing }
+  /** Whether a paired phone may start a saved Flow here, and today's count. Window only: no phone method reaches it. */
+  'phone/starts/get': { params: Record<string, never>; result: import('./phone.js').PhoneStartsView }
+  /**
+   * The switch in Settings › Mobile, and the number of starts a day. Refused with `phoneStartsStale` when `revision`
+   * is not the current one: the one refusal a window answers by reading the settings again.
+   */
+  'phone/starts/set': {
+    params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
+    result: import('./phone.js').PhoneStartsView
+  }
+  /** A new single-use pairing code, for a phone unless `kind` says otherwise. Making one retires every other live code, of any kind. */
+  'phone/pairing': { params: { readonly kind?: import('./phone.js').PhoneDeviceKind }; result: PhonePairing }
   'phone/allow': { params: { readonly id: string; readonly tiers?: readonly PhoneTier[] }; result: PhoneLinkState }
   'phone/deny': { params: { readonly id: string }; result: PhoneLinkState }
   'phone/revoke': { params: { readonly device: string }; result: PhoneLinkState }
@@ -1141,6 +1183,16 @@ export interface HostMethods {
   'phone/cards/notes': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-cards.js').PhoneCardNotes }
   /** Mutes or unmutes one plugin's notes on the calling phone. Its asks are the desk's and still come. */
   'phone/cards/mute': { params: { readonly plugin: string; readonly muted: boolean; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: { readonly muted: boolean } }
+  // Signing this computer's agents in from a phone (docs/phone-sign-in.md). The link names the calling phone (`phone`),
+  // and each call needs `signIn`, which no phone has until the person grants it at the desk.
+  /** Every agent and whether it needs a sign-in. With `agent`, that one alone, started when that is what it takes to know. */
+  'phone/signin/list': { params: { readonly agent?: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInList }
+  /** Starts the agent's own sign-in on this computer. Asked again while one is open, it answers with that one. */
+  'phone/signin/start': { params: { readonly agent: string; readonly way: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
+  /** The code the vendor's page showed, handed to the agent's sign-in. A secret: never logged, kept or repeated. */
+  'phone/signin/code': { params: { readonly id: string; readonly code: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
+  /** Ends a sign-in this phone started. One that is over already is answered as it ended. */
+  'phone/signin/cancel': { params: { readonly id: string; readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string }; result: import('./phone-signin.js').PhoneSignInAnswer }
   /**
    * Everything a paired phone's Sessions, Teams and Dashboard tabs draw, in the shapes the phone decodes. Pushed whole
    * on the `workspace` topic when it changes. Not the window's `workspace/*` file methods: those are folders and files.
@@ -1156,7 +1208,39 @@ export interface HostMethods {
    * one or more of the permission controls the snapshot's `startDefaults.permissions` lists (option id to a listed
    * choice's value), for a start on the default agent only. A high-risk choice is never accepted from a phone.
    */
-  'workspace/team/start': { params: { readonly goal: string; readonly project: string; readonly flow: 'plan' }; result: { readonly id: string; readonly problem?: string } }
+  /**
+   * `flow: 'plan'` and no `key`: an isolated Goal the person plans at the desk, as before. Any other `flow` is a saved
+   * Flow's catalogue id, started as a Team run for the paired phone the link names: `key` must name that phone's live
+   * `workspace/team/preview` of the same project, Flow and goal. The same key again answers the first result and
+   * starts nothing. `device` and `phone` are the link's, over anything sent.
+   */
+  'workspace/team/start': {
+    params: { readonly goal: string; readonly project: string; readonly flow: string; readonly key?: string } & PhoneCaller
+    result: { readonly id: string; readonly run?: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneStartRefusal }
+  }
+  /** The saved Flows a phone can start in one project. Read tier; nothing is weighed or spent. */
+  'workspace/team/flows': { params: { readonly project: string } & PhoneCaller; result: import('./phone.js').PhoneFlowsResult }
+  /** What starting this saved Flow would do. Run tier. The desk keeps the token, tied to the phone, the key and these inputs. */
+  'workspace/team/preview': {
+    params: { readonly project: string; readonly flow: string; readonly revision: string; readonly goal: string; readonly key: string } & PhoneCaller
+    result: import('./phone.js').PhoneFlowPreviewResult
+  }
+  /** What became of a key this phone sent, for a start whose answer never arrived. */
+  'workspace/team/receipt': { params: { readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneStartReceipt }
+  /**
+   * A Team's latest Flow run as a phone reads it (`id` is the Team's): what it needs, its steps, and its checks and
+   * reviews with the commit each was made of. Every state is derived by the host from what it recorded. Read tier.
+   * A paired browser is answered with less, cut by name: `BrowserTeamRun`.
+   */
+  'workspace/team/run/read': { params: { readonly id: string }; result: import('./phone.js').PhoneTeamRun }
+  /** The writing seat's change against where it began, in the shape `workspace/session/changes` answers. Read tier. */
+  'workspace/team/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
+  /**
+   * Stops one Run of the Team, the one `run` names, for the paired phone the link names: never the Run the Team has
+   * gone on to since. `not-running` when that Run has already ended. The same `key` again answers the same. Refused
+   * when `run` is not a Run of that Team. Run tier.
+   */
+  'workspace/team/stop': { params: { readonly id: string; readonly run: string; readonly key: string } & PhoneCaller; result: { readonly state: 'stopped' | 'not-running' } }
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>> }; result: { readonly id: string; readonly problem?: string } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[] }; result: { readonly queued?: boolean } }
@@ -1179,7 +1263,20 @@ export interface HostMethods {
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
    * arrives with the next thread read.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard'; readonly reply?: string }; result: Record<string, never> }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  /**
+   * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
+   * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.
+   * `tasks` lists a session's background tasks by name, and `task/stop` stops the one that was listed.
+   */
+  'workspace/session/steer': { params: { readonly id: string; readonly text: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneSteerResult }
+  'workspace/session/unread': { params: { readonly id: string }; result: null }
+  'workspace/session/tasks': { params: { readonly id: string }; result: import('./phone.js').PhoneTasksResult }
+  'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
+  /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
+  'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
+  'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */
   /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
   'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
@@ -1247,7 +1344,8 @@ export interface HostMethods {
   'lead/stop': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   'lead/resume': { params: { readonly expectedRevision: number }; result: LeadWindowProjection }
   /** Say something to the goal's running worker mid-turn, without restarting it. */
-  'lead/steer': { params: { readonly text: string }; result: LeadWindowProjection }
+  /** `key` and the caller are a phone's: the link fills the caller in, and one key sends the words once. The window sends neither. */
+  'lead/steer': { params: { readonly text: string; readonly key?: string } & PhoneCaller; result: LeadWindowProjection }
   /** The Lead's own timetable: goals it opens when idle, and the hours it opens none. */
   'lead/repeat/control': { params: LeadRepeatControl; result: LeadSchedule }
   'lead/budget/raise': { params: LeadBudgetRaise; result: LeadWindowProjection }
@@ -1265,8 +1363,11 @@ export interface HostMethods {
   /** How full the Lead's conversation is, as one figure: read by the Lead about itself and by a phone. */
   'lead/context/use': { params: Record<string, never>; result: LeadContextUse }
   'client/hello': {
-    /** `surface` is stated, like `client`: `mcp` says the caller is serving an MCP client, which the desk gates starting work on. */
-    params: { readonly client: { readonly name: string; readonly version: string }; readonly protocol: number; readonly pid?: number; readonly surface?: 'mcp' }
+    /**
+     * `surface` is stated, like `client`: `mcp` says the caller serves an assistant, which the person allows on this
+     * desk before anything is read. `ask` lets this hello bring that question up and wait for the answer.
+     */
+    params: { readonly client: { readonly name: string; readonly version: string }; readonly protocol: number; readonly pid?: number; readonly surface?: 'mcp'; readonly ask?: AssistantHelloAsk }
     result: {
       readonly protocolVersion: number
       readonly hostVersion: string
@@ -1274,8 +1375,29 @@ export interface HostMethods {
       readonly tiers: readonly ClientTier[]
       readonly methods: readonly string[]
       readonly runtimes: readonly { readonly id: RuntimeId; readonly name: string; readonly health: RuntimeHealth; readonly metered: boolean; readonly models?: readonly ModelInfo[] }[]
+      /** For an assistant: what the person allowed it, and today's starts. */
+      readonly assistant?: { readonly may: AssistantMay; readonly starts: { readonly remaining: number; readonly daily: number } }
     }
   }
+  /** The agents on this desk as another program may see them: never an account's address. */
+  'client/agents': { params: Record<string, never>; result: readonly ClientAgent[] }
+  /** One agent, with the options new work starts with and which of them an assistant may change. */
+  'client/agent': { params: { readonly runtime: RuntimeId }; result: ClientAgentDetail }
+  /** What new work starts with. Refused whole when any part of it is the person's to choose. */
+  'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
+  'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
+  'client/projects': { params: Record<string, never>; result: readonly ClientProject[] }
+  'client/plugins': { params: Record<string, never>; result: readonly ClientPlugin[] }
+  /** One plugin, with its tools and which of them an assistant may use itself. */
+  'client/plugin': { params: { readonly plugin: string }; result: ClientPluginDetail }
+  /** Uses one tool of a plugin, in the named open project or the one the window has open. */
+  'client/plugin/use': {
+    params: { readonly plugin: string; readonly tool: string; readonly arguments: Readonly<Record<string, unknown>>; readonly project?: string }
+    result: ClientPluginAnswer
+  }
+  'client/plugin/set': { params: { readonly plugin: string; readonly enabled: boolean }; result: ClientPluginDetail }
+  /** Opens HarnessDesk's own install page with the source filled in. The person reads what the plugin asks for, and installs it or not. */
+  'client/plugin/install': { params: { readonly source: string }; result: { readonly opened: true } }
   'client/subscribe': {
     params: { readonly topics: readonly ClientTopic[]; readonly scope?: { readonly team?: GoalId; readonly run?: string; readonly project?: string } }
     result: { readonly baseline: number }
@@ -3872,11 +3994,21 @@ export interface HostMethods {
    * installs Brave the week after they chose Chrome.
    */
   'app/browsers': { params: Record<string, never>; result: readonly InstalledBrowser[] }
-  /** Window only. Whether MCP clients may start work, and today's count; never on the client surface. */
+  /** Window only. The assistants the person has answered, and the ones waiting for an answer; never on the client surface. */
+  'assistants/state': { params: Record<string, never>; result: AssistantsState }
+  /** Window only. The person's answer to one that is waiting. */
+  'assistants/answer': { params: { readonly id: string; readonly allow: false } | { readonly id: string; readonly allow: true; readonly start: boolean; readonly settings: boolean }; result: AssistantsState }
+  /** Window only. Changes what one may do. Without Read it may do nothing, so more is refused until Read is allowed. */
+  'assistants/update': { params: { readonly id: string; readonly permission: AssistantPermission; readonly allowed: boolean }; result: AssistantsState }
+  /** Window only. Forgets one: its connections end, and its next call asks as new. */
+  'assistants/remove': { params: { readonly id: string }; result: AssistantsState }
+  /** Window only. The page an assistant asked for has been opened, or a folder it asked about answered, so it is not shown again. */
+  'assistants/pageOpened': { params: { readonly id: string }; result: AssistantsState }
+  /** Window only. How many starts assistants may make a day, and today's count; never on the client surface. */
   'app/mcpStarts/get': { params: Record<string, never>; result: McpStartsView }
-  /** Window only. Turns starting work from MCP clients on or off, or sets the daily number; a stale revision is refused. */
+  /** Window only. Sets the daily number; a stale revision is refused. */
   'app/mcpStarts/set': {
-    params: { readonly revision: number; readonly mayStart?: boolean; readonly dailyStarts?: number }
+    params: { readonly revision: number; readonly dailyStarts: number }
     result: McpStartsView
   }
   /** Window only. Which sites an agent's browser tools may use without asking, and which never. */
@@ -4038,6 +4170,10 @@ export type WireNotification =
   | { readonly method: 'account/changed'; readonly params: { readonly status: HarnessDeskAccountStatus } }
   | { readonly method: 'command/questionClosed'; readonly params: { readonly ask: string } }
   | { readonly method: 'phone/changed'; readonly params: PhoneLinkState }
+  /** An assistant asked, was answered, changed or left. For the window only. */
+  | { readonly method: 'assistants/changed'; readonly params: AssistantsState }
+  /** What new work on an agent starts with changed away from the window. */
+  | { readonly method: 'runtime/defaultsChanged'; readonly params: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, OptionValue>> } }
   /** The window's view of the phone screen: the switch, what is missing, and the phone using the computer now. */
   | { readonly method: 'screen/changed'; readonly params: import('./screen.js').ScreenState }
   | { readonly method: 'lead/changed'; readonly params: LeadChanged }

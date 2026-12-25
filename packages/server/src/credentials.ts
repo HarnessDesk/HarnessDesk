@@ -39,7 +39,7 @@ export const plainCipher: CredentialCipher = {
   decrypt: (blob) => blob.toString('utf8'),
 }
 
-/** Background hosts have no desktop keystore. Do not read or write clear bytes. */
+/** A background host with no passphrase set (`host-key.ts`). Do not read or write clear bytes. */
 export const unavailableCipher: CredentialCipher = {
   protection: 'Encrypted storage unavailable',
   encrypt: () => { throw new Error('Encrypted credential storage is not available on this machine.') },
@@ -230,8 +230,17 @@ export class CredentialBroker {
   }
 
   get #canSaveSignIns(): boolean {
-    return this.protection !== plainCipher.protection && this.protection !== unavailableCipher.protection
+    return this.#cipher.unavailable === undefined && this.protection !== plainCipher.protection && this.protection !== unavailableCipher.protection
   }
+
+  /** The protection as a person reads it. A locked cipher keeps the name its entries carry, so the lock is said beside it. */
+  get #shownProtection(): string {
+    return this.#cipher.unavailable === undefined || this.protection === plainCipher.protection || this.protection === unavailableCipher.protection
+      ? this.protection : `${this.protection}, locked`
+  }
+
+  /** Why nothing can be sealed now: what the cipher says would fix it, or the caller's own words. */
+  #cannotSeal(otherwise: string): Error { return new Error(this.#cipher.unavailable ?? otherwise) }
 
   async signIns(): Promise<SignInsView> {
     const items: SavedSignIn[] = []
@@ -240,11 +249,11 @@ export class CredentialBroker {
       const { id, site, label, username, createdAt, lastUsed, codeRef } = entry.signIn
       items.push({ id, site, label, username, createdAt, lastUsed, hasCode: !!codeRef })
     }
-    return { items, protection: this.protection, available: this.#canSaveSignIns }
+    return { items, protection: this.#shownProtection, available: this.#canSaveSignIns }
   }
 
   #encrypted(value: string): string {
-    if (!this.#canSaveSignIns) throw new Error(`Cannot save a sign-in with this protection (${this.protection}).`)
+    if (!this.#canSaveSignIns) throw this.#cannotSeal(`Cannot save a sign-in with this protection (${this.protection}).`)
     if (!value) throw new Error('Enter a password.')
     try { return this.#cipher.encrypt(value).toString('base64') }
     catch { throw new Error('Could not encrypt the sign-in. Check that secure storage is available.') }
@@ -307,7 +316,7 @@ export class CredentialBroker {
 
   /** Only the approved host action resolves a record. Generic credential references cannot. */
   async resolveSignIn(id: string) {
-    if (!this.#canSaveSignIns) throw new Error(this.protection)
+    if (!this.#canSaveSignIns) throw this.#cannotSeal(this.protection)
     const entries = await this.#load()
     const { entry, record } = this.#signIn(entries, id)
     const password = this.#read(entry)
@@ -352,7 +361,7 @@ export class CredentialBroker {
       const stored = entry.writer === 'pluginSecret' && entry.plugin?.id === pluginId ? entry.plugin : undefined
       if (stored && !declared.some(secret => secret.name === stored.secret && secret.kind === stored.kind)) undeclared++
     }
-    return { pluginId, items, ...(undeclared ? { undeclared } : {}), protection: this.protection, available: this.#canSaveSignIns }
+    return { pluginId, items, ...(undeclared ? { undeclared } : {}), protection: this.#shownProtection, available: this.#canSaveSignIns }
   }
 
   /** Stores or replaces one declared secret's value. The declaration is the host's record, never the caller's. */
@@ -363,7 +372,7 @@ export class CredentialBroker {
     owner: PluginSecretOwner,
     role: string,
   ): Promise<void> {
-    if (!this.#canSaveSignIns) throw new Error(`Cannot store a plugin secret with this protection (${this.protection}).`)
+    if (!this.#canSaveSignIns) throw this.#cannotSeal(`Cannot store a plugin secret with this protection (${this.protection}).`)
     if (value.kind !== declared.kind) throw new Error(`"${declared.label}" takes a ${declared.kind} secret.`)
     let blob: string
     try { blob = this.#cipher.encrypt(JSON.stringify(value)).toString('base64') }
@@ -435,7 +444,7 @@ export class CredentialBroker {
   }
 
   #leadProtection(): void {
-    if (this.#cipher === unavailableCipher) throw new Error('Encrypted credential storage is not available on this machine.')
+    if (this.#cipher.protection === unavailableCipher.protection) throw new Error('Encrypted credential storage is not available on this machine.')
     if (this.#cipher.protection === plainCipher.protection) throw new Error('Lead key protection is unavailable. Configure the credential cipher.')
   }
 
@@ -471,7 +480,7 @@ export class CredentialBroker {
     if (value.length === 0) throw new Error('An empty Lead key is not stored.')
     let blob: string
     try { blob = this.#cipher.encrypt(value).toString('base64') }
-    catch { throw new Error('Lead key protection is unavailable. Configure the credential cipher.') }
+    catch { throw this.#cannotSeal('Lead key protection is unavailable. Configure the credential cipher.') }
     const entries = await this.#load()
     for (const [ref, entry] of entries) if (entry.writer === 'lead' && entry.provider === provider) entries.delete(ref)
     entries.set(`cred_${randomBytes(9).toString('hex')}`, {
@@ -593,13 +602,15 @@ export class CredentialBroker {
     const trimmed = name.trim()
     if (trimmed.length === 0) throw new Error('A credential needs a name.')
     if (value.length === 0) throw new Error('An empty credential protects nothing; not stored.')
+    // Sealed before the old entry goes: a cipher that refuses, as a locked host's does, must leave what is stored.
+    const blob = this.#cipher.encrypt(value).toString('base64')
     const entries = await this.#load()
     for (const [ref, entry] of entries) if (entry.name === trimmed && entry.writer !== 'lead' && entry.writer !== 'signIn' && entry.writer !== 'pluginSecret') entries.delete(ref)
     const ref = `cred_${randomBytes(9).toString('hex')}`
     entries.set(ref, {
       name: trimmed,
       createdAt: Date.now(),
-      blob: this.#cipher.encrypt(value).toString('base64'),
+      blob,
       protection: this.#cipher.protection,
       writer: 'agent',
       agent,
@@ -628,6 +639,8 @@ export class CredentialBroker {
     if (entry.writer === 'pluginSecret') throw new Error("Use the plugin's settings to manage this secret.")
     const value = this.#read(entry)
     if (value === undefined) {
+      // Locked, not lost: this key store opens it again once it can, so entering it anew is not the fix.
+      if (this.#cipher.unavailable && (entry.protection ?? plainCipher.protection) === this.#cipher.protection) throw new Error(this.#cipher.unavailable)
       throw new Error(
         `${entry.name} was stored with different protection (${entry.protection ?? plainCipher.protection}) and cannot be read here. Enter it again.`,
       )

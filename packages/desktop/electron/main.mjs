@@ -22,6 +22,7 @@ import { attachAppProtocol, loadMainWindow } from './main-window.mjs'
 import { createPromptLinkInbox } from './prompt-link.mjs'
 import { MENU_LABEL, createCommandLineTool, targetOf } from './cli-install.mjs'
 import { decide, relevant } from './notifications.mjs'
+import { createAskFront } from './assistant-ask.mjs'
 import { createIntakeNotifier } from './intake-notifications.mjs'
 import { createDockIconSetter, defaultIconPath } from './dock-icon.mjs'
 import { menuBarItemDecision, readMenuBarPreference, writeMenuBarPreference } from './menu-bar-policy.mjs'
@@ -340,7 +341,8 @@ const showMainWindow = async () => {
   if (quitController.reopen()) leaveBackground()
   // A status-item click never activates the app, and on macOS a window cannot
   // take focus while another app is active; this is the one place stealing it
-  // is right, because the user just clicked us.
+  // is right, because the user just clicked us, or just asked an assistant
+  // for something that needs their answer here.
   app.focus({ steal: true })
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore()
@@ -982,6 +984,9 @@ const start = async () => {
   startAppUpdates()
 
   await createWindow(sessionUrl())
+  // Subscribed once the first window is up: a question asked before that is on
+  // the page this start opens, and a second window must not race it.
+  host.addBroadcaster(createAskFront(() => void showMainWindow()))
   // Native UI-system verification opens the real auxiliary window without
   // scripting macOS's global menu bar (which would require controlling the
   // user's accessibility session). It is the same function the About menu
