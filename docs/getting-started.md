@@ -19,7 +19,7 @@ so each one's configuration, MCP servers and skills apply unchanged.
 ```bash
 brew install codex          # or: npm i -g @openai/codex   — 0.145.0 or later
 npm i -g @anthropic-ai/claude-code
-curl https://cursor.com/install -fsS | bash
+curl https://cursor.com/install -fsS | bash   # Grok Build, as cursor-agent
 ```
 
 **Codex** is spoken natively. **Claude Code** and **Grok Build** (formerly Cursor) arrive through the
@@ -46,7 +46,7 @@ not know is the custom-command form in the same dialog, or one entry in
     "account": { "status": { "command": "claude", "args": ["auth", "status"] },
                  "login":  { "command": "claude", "args": ["auth", "login"] },
                  "logout": { "command": "claude", "args": ["auth", "logout"] } } },
-  { "id": "cursor", "name": "Cursor", "brand": "cursor",
+  { "id": "cursor", "name": "Grok Build", "brand": "cursor",
     "command": "node", "args": ["<repo>/packages/cursor-acp/dist/src/main.js"],
     "executable": { "command": "cursor-agent", "env": "CURSOR_ACP_COMMAND" },
     "account": { "status": { "command": "cursor-agent", "args": ["status"] },
@@ -146,7 +146,7 @@ Settings › Runtimes:
 
 ```bash
 claude auth login
-cursor-agent login
+cursor-agent login          # or, where the command is grok: grok login --device-auth
 ```
 
 Agents requiring an API key (such as Gemini CLI or DeepSeek Harness) accept it in

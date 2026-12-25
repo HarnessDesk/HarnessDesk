@@ -163,6 +163,8 @@ export interface GoalRig {
   failOrderTimes: number
   /** Seats inside a turn now — their brief's, say — which an order would be refused by. */
   busySeats: Set<string>
+  /** The last turn of a Seat's conversation, where a test says one; otherwise it is not known. */
+  readonly lastTurns: Map<string, string>
   /**
    * Seats whose very next `release` call is refused as busy exactly once,
    * however `busySeats` reads at that moment — the race a Seat's own busy
@@ -263,7 +265,7 @@ export const goalRig = async (
     facts: new Map<string, EvidenceRecord[]>(),
     staleFacts: new Set<string>(),
     goalSerial: new Serial(), seatAsked: null, strictAsks: [] as boolean[], holdsCeilings: true, reserve: null,
-    refuseReplace: null, closeFails: null, carryOnHolds: null, beforeOpen: null, beforeClaim: null, opensAs: null, failOrder: false, failOrderTimes: 0, turnsEndLater: false, turnEndDelayMs: 120, comesBackAs: null, busySeats: new Set<string>(), raceReleaseOnce: new Set<string>(), onOrder: null, onReseat: null,
+    refuseReplace: null, closeFails: null, carryOnHolds: null, beforeOpen: null, beforeClaim: null, opensAs: null, failOrder: false, failOrderTimes: 0, turnsEndLater: false, turnEndDelayMs: 120, comesBackAs: null, busySeats: new Set<string>(), lastTurns: new Map<string, string>(), raceReleaseOnce: new Set<string>(), onOrder: null, onReseat: null,
     orderTexts: new Map<string, string[]>(),
     sentences: new Map<string, string>(),
     origins: new Map<string, GoalOrigin>(),
@@ -430,6 +432,7 @@ export const goalRig = async (
       rig.onOrder?.(seat)
     },
     busy: (seat) => rig.busySeats.has(String(seat.id)),
+    lastTurn: (seat) => rig.lastTurns.get(String(seat.id)) ?? null,
     ...(options.settleApprovals ? { settleApprovals: options.settleApprovals } : {}),
     interrupt: async (seat) => {
       rig.events.push(`interrupt:${seat.id}`)

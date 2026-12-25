@@ -6125,7 +6125,8 @@ export class FlowExecutions {
     }
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
-    if (why === 'turn-ended') {
+    // A relaunch asks the same: it resumes runs one by one, and a Seat's turn can end, and be answered, before its own is reached.
+    if (why !== 'released') {
       const last = this.#port.lastTurn?.(seat) ?? null
       if (last !== null && this.#sentAfter.get(String(seat.id)) === last) return
     }

@@ -442,6 +442,26 @@ test('a relaunch hand-back the Seat turned busy for is not kept as one that migh
   assert.deepEqual(run!.operations.filter((one) => one.key.includes(':relaunch:')), [], 'and not left behind as prepared')
 })
 
+test('a relaunch does not send a card again for a turn whose end was answered before the relaunch reached its run (#2901)', async (t) => {
+  const rig = await goalRig(t)
+  const started = await rig.start(TWO_STAGES, AGENTS)
+  await rig.flows.flush()
+  await rig.restart()
+  const { runtime, sessionId } = rig.sessionOf('seat-1')
+  const orders = counts(rig.events).orders
+  // The relaunch is still on another run when this Seat's turn ends. The agent takes the card and has not begun its next turn.
+  rig.lastTurns.set('seat-1', 'turn-1')
+  await rig.flows.reArm(runtime, sessionId)
+  assert.equal(counts(rig.events).orders, orders + 1, 'handed back for the turn that ended')
+  await rig.flows.resume()
+  await rig.flows.flush()
+  assert.equal(counts(rig.events).orders, orders + 1, 'and not a second time by the relaunch')
+  assert.equal(rig.flows.executionsFor(started.goal)[0]!.state, 'running')
+  rig.lastTurns.set('seat-1', 'turn-2')
+  await rig.flows.reArm(runtime, sessionId)
+  assert.equal(counts(rig.events).orders, orders + 2, 'the next ended turn is answered again')
+})
+
 test('a relaunch resumes a person’s run without waiting on the triggers’ budget read, and a trigger’s run only when asked (#915)', async (t) => {
   const rig = await goalRig(t)
   const person = await rig.start(TWO_STAGES, AGENTS)

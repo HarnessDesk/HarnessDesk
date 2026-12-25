@@ -128,8 +128,9 @@ test('a message timed for later neither keeps the runtime running nor counts as 
   const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: '/w' } }) as { id: string }
   const record = host.registry.get(runtime.info.id, session.id as never)!
   host.registry.detachAll(runtime.info.id)
+  const sendAt = Date.now() + 2_000
   const queued = await host.call('turn/queue', {
-    runtime: runtime.info.id, sessionId: session.id as never, input: [{ type: 'text', text: 'at its time' }], sendAt: Date.now() + 2_000,
+    runtime: runtime.info.id, sessionId: session.id as never, input: [{ type: 'text', text: 'at its time' }], sendAt,
   }) as { sent: boolean }
   assert.equal(queued.sent, false)
   assert.equal(host.workInProgress(), 0, 'a quit with agents kept running does not wait days for it')
@@ -141,6 +142,7 @@ test('a message timed for later neither keeps the runtime running nor counts as 
   const deadline = Date.now() + 6_000
   while (record.queue.messages.length > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(record.queue.messages.length, 0, 'sent at its time')
+  assert.ok(Date.now() >= sendAt, 'and not before it')
   assert.ok(runtime.starts > startsBefore, 'the alarm started the runtime again to send it')
 })
 
