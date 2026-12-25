@@ -169,6 +169,16 @@ export const removeConversation = async (ctx: HostContext, { runtime, sessionId 
   return { ...result, ...(!remembered ? { warning: 'The session’s separate copy of the project was kept, because the computer could not check what is in it.' } : {}) }
 }
 
+/** Takes a conversation whose first message never left off the lists, unless the person has begun to use it: then it is theirs. */
+export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<void> => {
+  const removed = await removeConversation(ctx, at, () => {
+    const record = ctx.registry.get(at.runtime, at.sessionId)
+    return !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
+  }).catch(() => null)
+  // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
+  if (removed && ctx.sessionWorktrees.test(at.runtime, at.sessionId)) await ctx.sessionWorktrees.cleanup(at.runtime, at.sessionId).catch(() => {})
+}
+
 /** Archive authority and worktree cleanup are shared by the row and Team wrap. */
 export const archiveConversation = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId; archived: boolean }, check: () => void = () => {}) => {
   check()

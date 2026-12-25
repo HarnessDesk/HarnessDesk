@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges, type ConfigOption,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
 import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
+import { keepAsSettled, sendAsSettled, settledWith } from '../careful-start.js'
 import { setAndReadBack } from '../ceilings/hold.js'
 import { agentCalled, called, signInFirst, standsWide, within } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
@@ -16,7 +17,7 @@ import { assertAbsoluteCwd } from '../workspace.js'
 import { phoneSessionValues } from '../phone-work.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { runtimeMethods } from './runtimes.js'
-import { createConversation, removeConversation, sessionMethods } from './sessions.js'
+import { createConversation, removeUnsent, sessionMethods } from './sessions.js'
 import { sendTurn, stopAsPerson } from './turns.js'
 import { sessionCheckout } from './walkthrough.js'
 
@@ -71,20 +72,20 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   chosen?.(agent)
   await ctx.runtimes.ensureStarted(agent)
   const runtime = agent.info.id
-  // Ordinary work needs no control held: the start below leaves every one on a choice that widens nothing, and `verify` reads it back.
+  // Ordinary work needs no control held: the start below leaves every one on a choice that widens nothing, and reads it back.
   const ordinary = assistant !== undefined && mode === 'write'
   const settings = ordinary ? [] : controls(ctx.runtimes.infoOf(agent), mode)
   const run = `brief-${randomUUID()}`
   const holds = (live: AgentSession) => settings.every(({ option, value }) => findOption(live.options(), option)?.currentValue === value)
   function verify(live: AgentSession) {
     if (!holds(live)) refused(`This conversation no longer holds --mode ${mode}. Start a new run.`)
-    if (ordinary && standsWide(live.options())) refused(previous
-      ? 'The person gave this conversation more access, so they continue it in HarnessDesk.' : 'This agent would start with more access than an assistant may give it. The person can start it in HarnessDesk.')
+    if (ordinary && previous && standsWide(live.options())) refused('The person gave this conversation more access, so they continue it in HarnessDesk.')
     if (params.seat) {
       const mismatch = openedOtherwise(params.seat, runningOf(live.options(), live.settings()))
       if (mismatch) refused(mismatch)
     }
   }
+  let settled: readonly ConfigOption[] | undefined
   let receipt: BriefRun
   if (previous) {
     const { sessionId, commit } = previous
@@ -104,12 +105,13 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
         refused(`${agent.info.presentation.name} does not offer ${seat.model}.${availableModels(models.map(model => model.id))}`)
       }
     }
+    const picks = [...(seat?.effort ? [{ option: 'effort', value: seat.effort }] : []), ...(seat?.thinking !== undefined ? [{ option: 'thinking', value: seat.thinking }] : [])]
     const defaults = await phoneSessionValues(runtime, cwd, preferences,
-      async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), seat?.model ? { model: seat.model } : {}, true)
+      async query => runtimeMethods['runtime/sessionDefaults'](ctx, { ...query, fresh: true }), seat?.model ? { model: seat.model } : {}, true,
+      options => { if (ordinary) settled = settledWith(options, picks) })
+    if (settled && standsWide(settled)) refused('This agent would start with more access than an assistant may give it. The person can start it in HarnessDesk.')
     const model = typeof defaults['model'] === 'string' ? defaults['model'] : undefined
-    const options = { ...defaults, ...(seat?.effort ? { effort: seat.effort } : {}),
-      ...(seat?.thinking !== undefined ? { thinking: seat.thinking } : {}),
-      ...Object.fromEntries(settings.map(setting => [setting.option, setting.value])) }
+    const options = { ...defaults, ...Object.fromEntries([...picks, ...settings].map(setting => [setting.option, setting.value])) }
     const session = await createConversation(ctx, {
       runtime, ...(folder ? { expectedFolder: folder } : {}), ...(params.commit ? { mode: 'test', commit: params.commit } : {}),
       options: { cwd, model, options, ...(mode === 'read' ? { requestedCeiling: 'read', workspaceRoots: [] } : {}) },
@@ -121,6 +123,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
         const problem = await setAndReadBack(live, settings)
         if (problem) refused(`Cannot hold --mode ${mode}. ${problem}`)
       }
+      if (settled) await keepAsSettled(live, settled)
       verify(live)
       assistant?.stillAllowed()
       ctx.briefs.beginBrief({ run, runtime, sessionId: live.id, mode })
@@ -141,19 +144,10 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     verify(live)
   }
   let sent = false
-  const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] },
-    assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check)
+  const admission = assistant ? Object.assign(check, { assertDispatch: assistant.stillAllowed, dispatchStarted: () => { sent = true } }) : check
+  const { turnId } = await sendTurn(ctx, { ...at, input: [{ type: 'text', text: params.brief }] }, settled ? sendAsSettled(settled, admission) : admission)
     .catch(async (error: unknown) => {
-      // Unless the person has begun to use it: then it is theirs.
-      const unused = () => {
-        const record = ctx.registry.get(runtime, receipt.sessionId)
-        return !record || !(record.session.turns.length || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))
-      }
-      if (assistant && !previous && !sent) {
-        const removed = await removeConversation(ctx, at, unused).catch(() => null)
-        // The copy made for a commit goes too, on record, so that bringing the conversation back makes it again.
-        if (removed && ctx.sessionWorktrees.test(runtime, receipt.sessionId)) await ctx.sessionWorktrees.cleanup(runtime, receipt.sessionId).catch(() => {})
-      }
+      if (assistant && !previous && !sent) await removeUnsent(ctx, at)
       throw error
     })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)

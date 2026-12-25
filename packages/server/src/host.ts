@@ -61,7 +61,8 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
+import { keepAsSettled, sendAsSettled } from './careful-start.js'
+import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -75,7 +76,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
@@ -18892,9 +18893,9 @@ export class Host {
         if (!known) return null
         return this.#runtimeCache.get(String(runtime)).models ?? (known.health().state === 'ready' ? this.call('runtime/models', { runtime }) : null)
       },
-      newSessionValues: async (runtime, cwd, choices, cautious) => {
+      newSessionValues: async (runtime, cwd, choices, cautious, settled) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious)
+        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled)
       },
       startDefaults: async runtime => {
         await this.#ensureStarted(this.#runtime({ runtime }))
@@ -18905,10 +18906,17 @@ export class Host {
         const saved = drafts && typeof drafts === 'object' && !Array.isArray(drafts) ? (drafts as Record<string, unknown>)[runtime] : undefined
         return JSON.stringify(saved ?? null) ?? ''
       },
-      create: (params, effectStarted) => createConversation(this.#context, params, effectStarted),
-      send: async (params, admitCwd, effectStarted) => {
+      // One opened on a commit is held read only instead, as it opens and again before each message (`holdReadOnly`).
+      create: (params, effectStarted, settled) => createConversation(this.#context, params, effectStarted, undefined,
+        settled && params.mode !== 'test' ? live => keepAsSettled(live, settled) : undefined),
+      send: async (params, admitCwd, effectStarted, settled) => {
         this.#noteReach(params)
-        await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
+        const admission = this.#scopedLiveAdmission(params, admitCwd)
+        const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
+          if (error instanceof StartRefused) await removeUnsent(this.#context, params)
+          throw error
+        })
       },
       queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {

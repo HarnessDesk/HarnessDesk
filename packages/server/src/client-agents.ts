@@ -148,7 +148,11 @@ const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[]
   const saved = stored[option.id]
   const waiting = saved !== undefined && !takes(before, option.id, saved)
   if (option.id === asked && !waiting) return false
-  const was = waiting ? saved : findOption(before, option.id)?.currentValue
+  return grew(option, waiting ? saved : findOption(before, option.id)?.currentValue)
+})
+
+/** Whether a control lets the agent do more than it did standing on `was`. */
+export const grew = (option: ConfigOption, was: OptionValue | undefined): boolean => {
   if (option.currentValue === was) return false
   if (option.type === 'boolean') return option.category === '_permissions' && option.currentValue
   if (option.choices.some(choice => choice.value === option.currentValue && choice.risk !== undefined)) return true
@@ -156,7 +160,7 @@ const widened = (before: readonly ConfigOption[], after: readonly ConfigOption[]
   const order = option.carefulOrder ?? []
   const [from, to] = [order.indexOf(String(was)), order.indexOf(option.currentValue)]
   return from < 0 || to < 0 || to > from
-})
+}
 
 const modelFirst = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Record<string, OptionValue> => {
   const model = (id: string) => findOption(options, id)?.category === 'model'

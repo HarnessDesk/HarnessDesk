@@ -212,15 +212,17 @@ export interface PhoneWorkPorts {
   readonly models: (runtime: RuntimeId) => Promise<readonly ModelInfo[]>
   /** A runtime's models only if the desk already holds them or the runtime is running; null rather than start it. */
   readonly knownModels: (runtime: RuntimeId) => Promise<readonly ModelInfo[] | null>
-  readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean) => Promise<Readonly<Record<string, OptionValue>>>
+  /** `settled` is handed the controls as the agent answered for the values returned: what the start worked out. */
+  readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean, settled?: (options: readonly ConfigOption[]) => void) => Promise<Readonly<Record<string, OptionValue>>>
   /** What a start on `runtime` uses when the phone picks nothing (`phoneStartDefaults`); absent on a desk that cannot say. */
   readonly startDefaults?: (runtime: RuntimeId) => Promise<PhoneStartDefaults>
   /** The desk's saved new-session choices for `runtime`, as text: a different answer is a different set of start defaults. */
   readonly savedStartChoices?: (runtime: RuntimeId) => string
   /** Host-only receipts: invoke after preflight, immediately before the actual
-   * allocation, queue mutation, send or interrupt. Never take these from wire data. */
-  readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void) => Promise<HostResult<'session/create'>>
-  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void) => Promise<void>
+   * allocation, queue mutation, send or interrupt. Never take these from wire data.
+   * With `settled`, neither goes on with a conversation that lets the agent do more than that: they throw `StartRefused` and keep none. */
+  readonly create: (params: HostParams<'session/create'>, effectStarted?: () => void, settled?: readonly ConfigOption[]) => Promise<HostResult<'session/create'>>
+  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: () => void, settled?: readonly ConfigOption[]) => Promise<void>
   /**
    * `releases`: the person's own reply, which releases replies held after a stopped or failed turn and waits behind
    * them. Without it a held queue refuses the message, unless the message is a refusal's reason (`afterDeny`).
@@ -309,6 +311,9 @@ const DECISION_TTL = 24 * 60 * 60 * 1000
 
 /** A refusal the phone shows as it is. */
 export class PhoneWorkRefusal extends Error {}
+
+/** Why a start ended before its first message, with no conversation kept. */
+export class StartRefused extends PhoneWorkRefusal {}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
@@ -455,6 +460,8 @@ export async function phoneSessionValues(
    * widens what the agent may do (any `risk` the runtime marks, such as bypassing permissions or an automatic approver) is never
    * carried into it. An ordinary choice stands in. A saved choice marked high risk is dropped from every start made here, cautious or not. */
   cautious = false,
+  /** Handed the controls as the agent answered for the values returned. */
+  settled?: (options: readonly ConfigOption[]) => void,
 ): Promise<Readonly<Record<string, OptionValue>>> {
   const drafts = preferences['draftValues']
   const raw = drafts && typeof drafts === 'object' && !Array.isArray(drafts)
@@ -467,8 +474,14 @@ export async function phoneSessionValues(
     if (typeof value !== 'string' && typeof value !== 'boolean') return refuse('Saved new-session choices need attention in Settings on the desk.')
     saved[id] = value
   }
-  const read = (values: Readonly<Record<string, OptionValue>>) => resolve({ runtime,
-    ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { values } : {}) })
+  // Each question once: read afresh, an answer costs the agent a conversation of its own.
+  const answers = new Map<string, Promise<readonly ConfigOption[]>>()
+  const read = (values: Readonly<Record<string, OptionValue>>) => {
+    const key = JSON.stringify(Object.entries(values).sort(([a], [b]) => a < b ? -1 : 1))
+    const answer = answers.get(key) ?? resolve({ runtime, ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { values } : {}) })
+    answers.set(key, answer)
+    return answer
+  }
   const selector = (option: ConfigOption) => option.category === 'model' || option.category === '_profile'
   const validate = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], applied = false) => {
     for (const [id, value] of Object.entries(values)) {
@@ -577,11 +590,11 @@ export async function phoneSessionValues(
   let values = { ...selectors, ...dependentRecommendations(declared), ...dependentSaved }
   for (let attempt = 0; attempt < 3; attempt++) {
     // Nothing to send is nothing the start was asked to read under: `declared` is the account as it opens.
-    if (Object.keys(values).length === 0) { opensOrdinary(declared); return values }
+    if (Object.keys(values).length === 0) { opensOrdinary(declared); settled?.(declared); return values }
     const options = await read(values)
     validate(values, options, true)
     const next = { ...selectors, ...dependentRecommendations(options), ...dependentSaved }
-    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); return values }
+    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); settled?.(options); return values }
     values = next
   }
   return refuse('New-session choices changed while starting. Try again on the desk.')
@@ -1480,25 +1493,27 @@ export class PhoneWork {
       const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}),
         ...(params.permissions !== undefined && Object.keys(params.permissions).length ? { permissions: params.permissions } : {}) }
       let values: Readonly<Record<string, OptionValue>>
+      let settled: readonly ConfigOption[] | undefined
       try {
         if (choices.model !== undefined && !modelChoices(await this.#ports.models(runtime)).some(model => model.id === choices.model)) {
           return { id: '', problem: 'That model is not available on this desk. Refresh the model list and try again.' }
         }
-        values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true)
+        values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true, params.cautious ? options => { settled = options } : undefined)
       }
       catch (error) {
         if (choices.model !== undefined || choices.effort !== undefined || choices.permissions !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those choices are no longer available.' }
         throw error
       }
       await admit?.(undefined, runtime)
-      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted)
+      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted, settled)
       const id = `${runtime}:${session.id}`
       let started = false
       try {
         await admit?.(id, runtime)
-        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, () => { started = true; firstMessageStarted?.() })
+        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, () => { started = true; firstMessageStarted?.() }, settled)
       }
       catch (error) {
+        if (error instanceof StartRefused) throw error
         if (error instanceof Error && /authentication required|not logged in/i.test(error.message))
           return { id, problem: 'Authentication required. Sign in on the computer or choose another agent.' }
         if (!started) return { id, problem: 'The session was created, but its first message did not start. The original work has not moved.' }
@@ -1507,6 +1522,9 @@ export class PhoneWork {
         return { id, problem: 'The session was created, but its first message could not be confirmed. Check the conversation before sending again.' }
       }
       return { id }
+    }).catch((error: unknown) => {
+      if (error instanceof StartRefused) return { id: '', problem: scrub(error.message, 300) }
+      throw error
     })
   }
 
