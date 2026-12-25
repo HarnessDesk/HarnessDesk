@@ -313,6 +313,12 @@ export class TriggerRefusal extends Error {
  * it — only the point where a person is told stops being that far off.
  */
 export const RELEASE_STALL_MS = 60_000
+/**
+ * How long a desk that is starting waits for an agent to begin the order it
+ * has just accepted, before it takes that order as lost and hands the card out
+ * again (#2920). An agent begins within a second; this is for one that never does.
+ */
+export const ORDER_BEGIN_MS = 30_000
 export const CHECK_INTERRUPTED = 'This check was stopped part-way when unattended work was paused or stopped. Inspect its effects, then choose Run again.'
 /** Why a Seat of a run pinned to one commit was given no work: its checkout is somewhere else. */
 export const NOT_AT_TARGET = (card: number): string =>
@@ -969,6 +975,8 @@ export interface FlowExecutionsOptions {
   readonly releaseStallMs?: number
   /** The waits before each new try at a conversation that would not open after its turn: `REOPEN_WAITS_MS` unless a test says otherwise. */
   readonly reopenWaitsMs?: readonly number[]
+  /** `ORDER_BEGIN_MS` unless a test says otherwise. */
+  readonly orderBeginMs?: number
   /**
    * Every fact attributable to a Goal, in append order, each with its
    * freshness computed now — the evidence store's own sequence, never the
@@ -1048,6 +1056,7 @@ export class FlowExecutions {
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
   readonly #reopenWaitsMs: readonly number[]
+  readonly #orderBeginMs: number
   readonly #queue = new SerialRun()
   /** As with trigger polling, forge reads have a desk-wide concurrency bound. */
   readonly #pullRequestReads = new SerialRun()
@@ -1089,6 +1098,8 @@ export class FlowExecutions {
   #sentAfter = new Map<string, string>()
   /** Seats whose conversation would not open after their turn, each with the timer of its next try (#2919). */
   readonly #reopening = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Seats a start found with an accepted order whose turn had not begun, each with the timer of the second look (#2920). */
+  readonly #beginning = new Map<string, ReturnType<typeof setTimeout>>()
   /**
    * Cards whose finish was refused for uncommitted work, by `goal#card`: the
    * Seat's turn it was last refused on (counted by its re-arms) and on how
@@ -1125,6 +1136,7 @@ export class FlowExecutions {
     this.#triggered = options.triggered ?? null
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
     this.#reopenWaitsMs = options.reopenWaitsMs ?? REOPEN_WAITS_MS
+    this.#orderBeginMs = options.orderBeginMs ?? ORDER_BEGIN_MS
   }
 
   cleanupReady(): boolean { return !this.#corrupt && !this.#blocked.size }
@@ -1153,7 +1165,7 @@ export class FlowExecutions {
     for (const controllers of this.#checks.values()) for (const controller of controllers) controller.abort()
     for (const pending of this.#pendingReleases.values()) clearTimeout(pending.timer)
     this.#pendingReleases.clear()
-    for (const timers of [this.#reopening]) {
+    for (const timers of [this.#reopening, this.#beginning]) {
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }
@@ -4899,7 +4911,7 @@ export class FlowExecutions {
       }
     }
     // The card goes out now, so no later look at this Seat is owed another one.
-    for (const timers of [this.#reopening]) {
+    for (const timers of [this.#reopening, this.#beginning]) {
       clearTimeout(timers.get(String(seat.id)))
       timers.delete(String(seat.id))
     }
@@ -6103,9 +6115,10 @@ export class FlowExecutions {
    * the unfinished-turn budget; a self-block still spends its own allowance.
    *
    * `again` is this method's own later look at the same end: `reopened` counts
-   * the tries at a conversation that would not open.
+   * the tries at a conversation that would not open, and `begun` says an order
+   * accepted while the desk started has had its time to begin.
    */
-  async #reArm(id: string, operation: FlowOperation, why: 'turn-ended' | 'released' | 'relaunched' = 'turn-ended', again: { readonly reopened?: number } = {}): Promise<void> {
+  async #reArm(id: string, operation: FlowOperation, why: 'turn-ended' | 'released' | 'relaunched' = 'turn-ended', again: { readonly reopened?: number; readonly begun?: true } = {}): Promise<void> {
     const run = this.#get(id)
     if (run.state !== 'running' || this.#continued(run)) return
     if (operation.card !== null && run.rounds.some((round) => round.n <= (run.intake?.supersededThrough ?? 0) && round.cards.includes(operation.card!))) return
@@ -6151,9 +6164,20 @@ export class FlowExecutions {
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
     if (why === 'turn-ended' && !again.reopened && this.#reopening.has(String(seat.id))) return
-    if (why === 'turn-ended') {
-      const last = this.#port.lastTurn?.(seat) ?? null
-      if (last !== null && this.#sentAfter.get(String(seat.id)) === last) return
+    const last = this.#port.lastTurn?.(seat) ?? null
+    if (last !== null && this.#sentAfter.get(String(seat.id)) === last) {
+      if (why === 'turn-ended') return
+      /* A start that reaches this Run after its Seat was already handed the
+         card for the turn it ended: the Seat accepted it and has not begun.
+         Its own turn answers it. Only one that never begins is owed the card
+         again, or the Run would read as running over nobody. */
+      if (why === 'relaunched' && !again.begun) {
+        this.#later(this.#beginning, id, String(seat.id), this.#orderBeginMs, async () => {
+          const now = this.#port.lastTurn?.(seat) ?? null
+          if (now === null || now === last) await this.#reArm(id, operation, 'relaunched', { begun: true })
+        })
+        return
+      }
     }
     const found = this.#cardOf(run.goal, card.id)
     if (!found || found.run.id !== run.id) {

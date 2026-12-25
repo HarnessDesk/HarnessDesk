@@ -6,7 +6,8 @@ import { SessionGoneError } from '@harnessdesk/protocol'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
 /*
- * A card going back to its Seat when the conversation will not open.
+ * A card going back to its Seat when the conversation will not open, and when
+ * an order was accepted but its turn has not begun.
  */
 
 const WRITE = `
@@ -18,7 +19,7 @@ seed: { role: author, title: Write }
 rules: []
 `
 const AGENTS = [agent('writer', ['done'])]
-const WAITS = { reopenWaitsMs: [20, 20, 20] }
+const WAITS = { reopenWaitsMs: [20, 20, 20], orderBeginMs: 60 }
 
 const started = async (t: TestContext, options: object = {}) => {
   const rig = await goalRig(t, { executionOptions: { ...WAITS, ...options } })
@@ -125,4 +126,37 @@ test('a Seat that began a turn while its conversation was opening is left to tha
   rig.onReseat = null
   await ended()
   assert.equal(orders(), 2, 'the end of that turn hands the card back')
+})
+
+test('a desk that starts sends one order for one ended turn, and the turn that begins answers it (#2920)', async (t) => {
+  const { rig, orders, read, ended } = await started(t, { orderBeginMs: 250 })
+  await rig.restart()
+  // The agent ends a turn before the start reaches its Run, and takes a moment to begin the one it accepted.
+  rig.lastTurns.set('seat-1', 'turn-1')
+  await ended()
+  assert.equal(orders(), 2, 'handed back for the ended turn')
+  await rig.flows.resume()
+  await rig.flows.flush()
+  assert.equal(orders(), 2, 'and not a second time by the start')
+  rig.lastTurns.set('seat-1', 'turn-2')
+  await quiet(400)
+  assert.equal(orders(), 2, 'the order began, so nothing is owed')
+  await ended()
+  assert.equal(orders(), 3, 'its own end hands the card back')
+  assert.equal(read().state, 'running')
+})
+
+test('an order accepted while the desk starts and never begun is sent again (#2920)', async (t) => {
+  const { rig, orders, read, ended } = await started(t)
+  await rig.restart()
+  rig.lastTurns.set('seat-1', 'turn-1')
+  await ended()
+  await rig.flows.resume()
+  await rig.flows.flush()
+  assert.equal(orders(), 2)
+  await until('the order sent again', () => orders() === 3)
+  await rig.flows.flush()
+  assert.equal(read().state, 'running')
+  await quiet(150)
+  assert.equal(orders(), 3, 'once')
 })
