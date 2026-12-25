@@ -17,14 +17,15 @@ const scopeName = (value: unknown): string | null => {
   return text(model['display_name']) ?? text(model['id']) ?? text(scope['surface']) ?? text(surface['display_name']) ?? text(surface['id'])
 }
 /**
- * The name of what a limit is for; null for the account's own. A limit for one model or surface that names nothing is
- * still not the account's: read as such, a spent one would stop all work.
+ * The name of what a limit is for; null for the account's own, which the session and the whole week always are,
+ * whatever scope is written beside them. A limit for one model or surface that names nothing is still not the
+ * account's: read as such, a spent one would stop all work.
  */
 const scopeOf = (row: Record<string, unknown>): string | null => {
   const kind = text(row['kind']), scope = object(row['scope'])
-  const own = kind === 'session' || kind === 'weekly_all'
-  const unnamed = kind?.endsWith('_scoped') || !own && (scope['model'] ?? scope['surface']) != null
-  return scopeName(scope) ?? (unnamed ? 'One model' : null)
+  if (kind === 'session' || kind === 'weekly_all') return null
+  const scoped = kind?.endsWith('_scoped') || (scope['model'] ?? scope['surface']) != null
+  return scopeName(scope) ?? (scoped ? 'One model' : null)
 }
 const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
@@ -36,13 +37,17 @@ const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/
  */
 const modernLanes = (limits: Record<string, unknown>): UsageLane[] | null => {
   if (!Array.isArray(limits['limits']) || limits['limits'].length === 0) return null
+  // Two limits that name their model alike, or not at all, still need an id each: `reached` is looked up by it.
+  const seen = new Map<string, number>()
   return limits['limits'].flatMap((value, index) => {
     const row = object(value), used = row['percent']
-    if (typeof used !== 'number' || !Number.isFinite(used)) return []
     const kind = text(row['kind']), group = text(row['group']), scope = scopeOf(row)
+    const base = kind ?? group ?? `lane-${index}`, named = scope ? `${base}:${slug(scope)}` : base
+    const nth = (seen.get(named) ?? 0) + 1
+    seen.set(named, nth)
+    if (typeof used !== 'number' || !Number.isFinite(used)) return []
     const inactive = row['is_active'] === false && scope !== null
     if (inactive && used === 0) return []
-    const base = kind ?? group ?? `lane-${index}`
     const label = kind === 'session' || group === 'session' ? 'Session'
       : kind === 'weekly_all' || kind === 'weekly_scoped' || group === 'weekly' ? 'Weekly'
         : kind ? kind.replace(/_/g, ' ').replace(/^./, first => first.toUpperCase()) : 'Usage'
@@ -52,7 +57,7 @@ const modernLanes = (limits: Record<string, unknown>): UsageLane[] | null => {
           : group === 'monthly' || kind?.startsWith('monthly') ? 43_200 : null
     const reset = typeof row['resets_at'] === 'string' ? Date.parse(row['resets_at']) : NaN
     const severity = row['severity'] === 'warn' ? 'warning' : row['severity']
-    return [{ id: scope ? `${base}:${slug(scope)}` : base, label, usedPercent: used, windowMinutes: minutes,
+    return [{ id: nth === 1 ? named : `${named}-${nth}`, label, usedPercent: used, windowMinutes: minutes,
       resetsAt: Number.isFinite(reset) ? reset : null, scope,
       severity: severity === 'normal' || severity === 'warning' || severity === 'critical' ? severity : null,
       ...(inactive ? { inactive: true as const } : {}) }]
@@ -99,15 +104,16 @@ const parse = (value: unknown, at: number): RateLimits | null => {
   }
   const extra = object(limits['extra_usage'])
   if (extra['is_enabled'] === true) add('extra-usage', 'Extra usage', 43_200, extra)
-  // Figures of models that are not in use are no reading of the account.
-  if (!lanes.some(laneDecides)) throw new Error('Usage response contained no measured allowance.')
+  // Figures of models that are not in use are no reading of the account. A spend limit it says was reached is one.
+  const stopped = extra['spend_limit_reached'] === true
+  if (!lanes.some(laneDecides) && !stopped) throw new Error('Usage response contained no measured allowance.')
   const remaining = typeof extra['monthly_limit'] === 'number' && typeof extra['used_credits'] === 'number'
     ? Math.max(0, extra['monthly_limit'] - extra['used_credits']) : null
   const credits = extra['is_enabled'] === true && remaining !== null && Number.isFinite(remaining)
     ? { remaining, unit: typeof extra['currency'] === 'string' ? extra['currency'] : 'USD' } : undefined
   return { lanes, planType: typeof raw['subscription_type'] === 'string' ? raw['subscription_type'] : null,
     fetchedAt: at, staleAfterMs: 2 * MINUTE,
-    reached: extra['spend_limit_reached'] === true ? 'spend_limit_reached'
+    reached: stopped ? 'spend_limit_reached'
       : hitLimitOf(lanes),
     ...(credits ? { credits } : {}), billing: { kinds: credits ? ['windows', 'metered'] : ['windows'] } }
 }

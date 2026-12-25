@@ -112,13 +112,14 @@ const scopeName = (scope: RawScope | null | undefined): string | null => {
 }
 
 /**
- * The name of what a limit is for; null for the account's own. A limit for one model or surface that names nothing is
- * still not the account's: read as such, a spent one would stop all work.
+ * The name of what a limit is for; null for the account's own, which the session and the whole week always are,
+ * whatever scope is written beside them. A limit for one model or surface that names nothing is still not the
+ * account's: read as such, a spent one would stop all work.
  */
 const scopeOf = (limit: RawLimit): string | null => {
-  const own = limit.kind === 'session' || limit.kind === 'weekly_all'
-  const unnamed = limit.kind?.endsWith('_scoped') || !own && (limit.scope?.model ?? limit.scope?.surface) != null
-  return scopeName(limit.scope) ?? (unnamed ? 'One model' : null)
+  if (limit.kind === 'session' || limit.kind === 'weekly_all') return null
+  const scoped = limit.kind?.endsWith('_scoped') || (limit.scope?.model ?? limit.scope?.surface) != null
+  return scopeName(limit.scope) ?? (scoped ? 'One model' : null)
 }
 
 /**
@@ -186,7 +187,11 @@ export class ClaudeFileMeter implements UsageMeter {
 
     const lanes: UsageLane[] = []
     const limits = Array.isArray(utilization.limits) ? utilization.limits : []
+    // Two limits that name their model alike, or not at all, still need an id each: `reached` is looked up by it.
+    const seen = new Map<string, number>()
     for (const [index, limit] of limits.entries()) {
+      const base = idFor(limit, index), nth = (seen.get(base) ?? 0) + 1
+      seen.set(base, nth)
       if (typeof limit.percent !== 'number' || !Number.isFinite(limit.percent)) continue
       const scope = scopeOf(limit)
       // "Not active" is not "does not apply": a real account with Fable at 97% marked its own weekly inactive at 96%,
@@ -195,7 +200,7 @@ export class ClaudeFileMeter implements UsageMeter {
       const inactive = limit.is_active === false && scope !== null
       if (inactive && limit.percent === 0) continue
       lanes.push({
-        id: idFor(limit, index),
+        id: nth === 1 ? base : `${base}-${nth}`,
         label: labelFor(limit.kind, limit.group),
         usedPercent: limit.percent,
         windowMinutes: windowFor(limit.group, limit.kind),
@@ -238,8 +243,9 @@ export class ClaudeFileMeter implements UsageMeter {
       })
     }
 
-    // Figures of models that are not in use are no reading of the account.
-    if (!lanes.some(laneDecides)) return null
+    // Figures of models that are not in use are no reading of the account. A spend limit it says was reached is one.
+    const stopped = extra?.spend_limit_reached === true
+    if (!lanes.some(laneDecides) && !stopped) return null
 
     const account = file.oauthAccount?.emailAddress?.trim() || null
     const credits =
@@ -258,7 +264,7 @@ export class ClaudeFileMeter implements UsageMeter {
       ),
       lanes,
       credits,
-      reached: extra?.spend_limit_reached === true ? 'spend_limit_reached' : hitLimitOf(lanes),
+      reached: stopped ? 'spend_limit_reached' : hitLimitOf(lanes),
       // A Claude Code plan is always the rolling windows above; extra usage
       // is spend against its own monthly cap, not a prepaid balance, so it
       // rides beside the windows as `metered` only when the account has

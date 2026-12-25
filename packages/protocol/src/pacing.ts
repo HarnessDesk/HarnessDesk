@@ -1,4 +1,4 @@
-import { holdingLaneOf, idleCap, isBlocked, isLaneKnown, laneDecides, remainingOf, type UsageLane, type UsageReport } from './usage.js'
+import { accountBackAt, idleCap, isBlocked, isLaneKnown, laneDecides, remainingOf, type UsageLane, type UsageReport } from './usage.js'
 
 /**
  * Account pacing: which of an agent's accounts to use first so that nothing is
@@ -79,9 +79,9 @@ const rankOfReport = (report: UsageReport, now: number): PaceRank => {
   // A failed or stale reading proves nothing, in either direction: a "reached" it still carries may be long over.
   if (report.error || isStale(report, now)) return { tier: 1, resetsAt: null }
   if (isBlocked(report)) {
-    // Out until the window that spent it refills; once its reset has passed, nobody has read it since.
-    const spent = holdingLaneOf(report)
-    return spent && spent.resetsAt !== null && spent.resetsAt <= now ? { tier: 1, resetsAt: null } : { tier: 3, resetsAt: null }
+    // Out until every window that spent it refills; once the last reset has passed, nobody has read it since.
+    const back = accountBackAt(report)
+    return back !== null && back <= now ? { tier: 1, resetsAt: null } : { tier: 3, resetsAt: null }
   }
   const wide = wideLanes(report)
   // A window whose reset has passed has refilled whatever it last read, so it neither limits nor leads.

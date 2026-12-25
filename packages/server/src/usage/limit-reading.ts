@@ -1,5 +1,5 @@
 import {
-  bindingLane, hasReading, holdingLaneOf, isBlocked, laneDecides, overageCovering, reachedLaneOf, usageIsFresh, type UsageReport,
+  accountBackAt, bindingLane, hasReading, isBlocked, laneDecides, overageCovering, reachedLaneOf, usageIsFresh, type UsageReport,
 } from '@harnessdesk/protocol'
 
 /*
@@ -17,7 +17,9 @@ export const allowanceOfReport = (report: UsageReport | null, now: number): 'ava
   // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
   if (report.reached !== null || report.lanes.some((lane) => laneDecides(lane) && lane.usedPercent >= 100 && overageCovering(lane, report.lanes) === null)) return 'spent'
   if (now - report.fetchedAt > report.staleAfterMs) return 'unknown'
-  return report.error && report.lanes.length === 0 && !report.credits ? 'unknown' : 'available'
+  // Nothing here speaks for the account: a failed read with no figures, or only models that are not in use.
+  if (!report.credits && !report.lanes.some(laneDecides) && (report.error || report.lanes.length > 0)) return 'unknown'
+  return 'available'
 }
 
 export interface LimitReading {
@@ -25,7 +27,7 @@ export interface LimitReading {
   readonly reached: boolean
   /** The account itself is out. */
   readonly blocked: boolean
-  /** When what stopped the turn is over: of an account that is out, only a limit that keeps it out. */
+  /** When what stopped the turn is over; of an account that is out, when all that keeps it out is, if that is known. */
   readonly resetsAt: number | null
   /** The reading is a current one, with figures. */
   readonly known: boolean
@@ -35,7 +37,6 @@ export interface LimitReading {
 export const limitReadingOf = (report: UsageReport | null | undefined, now: number): LimitReading | null => {
   if (!report || report.error) return null
   const blocked = isBlocked(report)
-  const lane = blocked ? holdingLaneOf(report) : reachedLaneOf(report) ?? bindingLane(report.lanes)
-  return { reached: report.reached !== null, blocked, resetsAt: lane?.resetsAt ?? null,
+  return { reached: report.reached !== null, blocked, resetsAt: blocked ? accountBackAt(report) : (reachedLaneOf(report) ?? bindingLane(report.lanes))?.resetsAt ?? null,
     known: hasReading(report) && usageIsFresh(report, now) }
 }
