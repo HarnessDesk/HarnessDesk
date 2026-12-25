@@ -1471,7 +1471,8 @@ export interface HostMethods {
   'finding/conversation': { params: { runtime: RuntimeId; sessionId: SessionId }; result: readonly import('./findings.js').PlayFinding[] }
   'finding/play': { params: import('./findings.js').PlayDecision; result: import('./findings.js').PlayRun }
   'finding/list': {
-    params: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }
+    /** With `run`, "open" is what that run still leaves open, by the rule its steps count with (`{{findings.open}}`). */
+    params: { readonly goal: GoalId; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking'; readonly run?: string }
     result: FindingPage
   }
   'finding/read': {

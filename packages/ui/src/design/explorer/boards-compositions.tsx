@@ -3,7 +3,7 @@ import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
 import { CopyButton, DocumentTabStrip, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
-import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
+import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolEntries, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
 import { TimelineCard, TimelineCardRow, TimelineCards, TimelineCardWords, TimelineDocument } from '../ui/timeline-cards'
 import { LibrarySection } from '../../components/Library'
@@ -3208,6 +3208,10 @@ export const ToolBodyBoard = () => <div data-catalog-variants={TOOLBODY_CATALOG_
     <SummaryItem label="Elapsed" icon={<ClockIcon />}>Time not recorded</SummaryItem>
   </SummaryList></ToolSection></ToolBody>
   <ToolBody><ToolSection label="#5 · Approve the reviewed change, or send it back with what is missing" wrapLabel fold value="Needs you"><ToolProse>A card named by a sentence wraps it, and its state stays whole.</ToolProse></ToolSection></ToolBody>
+  <ToolBody><ToolSection label="Findings"><SectionBody spacing="inline"><ToolEntries entries={[
+    { key: 'one', content: <><Text role="prose">The last failure is not shown</Text><Text role="meta">Open</Text></> },
+    { key: 'two', content: <><Text role="prose">A retry can send the same order twice</Text><Text role="meta">Repaired, not confirmed</Text></> },
+  ]} /></SectionBody></ToolSection></ToolBody>
   <ToolBody><ToolSection label="Conversation"><SummaryList surface="panel">
     <SummaryItem label="Folder" kind="path">/work/storefront/packages/interface-with-a-long-name</SummaryItem>
     <SummaryItem label="Branch" kind="path">feature/長いブランチ名</SummaryItem>

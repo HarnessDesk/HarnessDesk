@@ -46,6 +46,8 @@ export interface RunInspectorProps {
    * Unset once every finding has been read. With no `input.findings` at all nothing has landed, so `reading`.
    */
   findingsRead?: 'reading' | 'failed'
+  /** What this run still leaves open, for a person's step that is waiting: the same list its question shows. */
+  findingsLeft?: FindingsLeft | null
   /**
    * Why this check's attempts are not in `input.attempts`: they are still being `read`, or the read `failed`. Incomplete
    * histories are card-scoped on `input.incompleteAttempts` so another check's damaged record does not taint this one.
@@ -53,13 +55,14 @@ export interface RunInspectorProps {
   attemptsRead?: 'reading' | 'failed'
 }
 
-import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
+import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, Note, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, ToolEntries, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
-import { lifecycleWords, stillOpen } from '../lib/findings'
+import { lifecycleWords, moreLeft } from '../lib/findings'
+import type { FindingsLeft } from '../state/findings-left'
 import { reviewPublication } from '../lib/review-publication'
 import { ReviewPublicationActions, type ReviewActionsTarget } from './ReviewPublicationActions'
 import { commitDate } from '../lib/git-refs'
@@ -111,7 +114,7 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
@@ -130,10 +133,10 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     && (selected?.kind === 'findings' || one.origin.card === selected?.card))
   // None is only said of a read that is whole: until then, say what is happening to it instead.
   const unread = findingsRead ?? (input.findings ? undefined : 'reading')
-  const wordsOf = (finding: FindingView): ReactNode => <div key={finding.id} className="flex min-w-0 flex-col gap-1">
+  const listOf = (all: readonly FindingView[]): ReactNode => <ToolEntries entries={all.map(finding => ({ key: finding.id, content: <>
     <Words>{finding.title}</Words><Text role="meta">{lifecycleWords(finding)}{finding.inactiveReason ? ' · Not published' : ''}</Text><Words fold>{finding.body}</Words>{finding.problem && <Words>{finding.problem}</Words>}
-  </div>
-  const showFindings = <Section title="Findings">{findings.length ? findings.map(wordsOf) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
+  </> }))} />
+  const showFindings = <Section title="Findings">{findings.length ? listOf(findings) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
   const abandon = onAbandon && card
@@ -199,15 +202,21 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     const waitedOn = cards.filter(one => one.id !== card.id && card.dependsOn.includes(one.id) && (one.handoff || one.note))
     const answering = waitedOn.length > 0 ? waitedOn : cards.filter(one => earlier?.cards.includes(one.id) && (one.handoff || one.note))
     // The step's sentence only counts them, and which they are is what the answer turns on. Once answered, the count is history and today's list is not it.
-    const leftOpen = door && execution.findings ? (input.findings ?? []).filter(stillOpen) : []
+    const left = door ? findingsLeft : null
     body = <>{detailWords(card.detail) && <Section title="Step"><Words>{detailWords(card.detail)!}</Words></Section>}
-      {leftOpen.length > 0 && <Section title="Findings still open">{leftOpen.map(wordsOf)}</Section>}
+      {left && (left.read === 'failed' || left.page === null || left.page.rows.length > 0 || left.page.problem) && <Section title="Findings still open">
+        {left.read === 'failed' && <Note tone="warn" action={<Button variant="secondary" size="sm" onClick={left.again}>Try again</Button>}>{left.page ? 'They could not be read again, so this list may be out of date.' : 'They could not be read.'}</Note>}
+        {left.page === null && left.read === 'reading' && <Text role="meta" as="div">Reading findings…</Text>}
+        {left.page?.problem && <Words>{left.page.problem}</Words>}
+        {left.page && left.page.rows.length > 0 && listOf(left.page.rows)}
+        {left.page?.next && <Text role="meta" as="div">{moreLeft(left.page)}</Text>}
+      </Section>}
       {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
         ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
       {door && onAnswer && onPickAttempt
         // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
-        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
+        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
           {abandon}</ToolBodyPinnedFoot>
         : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
       {card.outcome && <Section title="Answer"><Words>{wordOf(card.outcome)}</Words>

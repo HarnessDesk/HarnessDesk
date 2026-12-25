@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { bindingLane, type UsageReport } from '@harnessdesk/protocol'
+import { bindingLane, usageStandingOf, type UsageReport } from '@harnessdesk/protocol'
 
 import { tempDir } from './scratch.js'
 
@@ -86,9 +86,12 @@ test('a spent model that is not in use stays a figure: nothing reached, nothing 
   assert.equal(limitReadingOf(both, now)?.resetsAt, Date.parse(at(70)))
   assert.equal(limitReadingOf({ ...other, reached: 'spend_limit_reached' }, now)?.resetsAt, null)
 
-  // Figures of models nobody uses are no reading of the account.
-  assert.equal(await new ClaudeFileMeter(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: { limits: [
-    { kind: 'weekly_scoped', percent: 100, severity: 'critical', is_active: false, scope: { model: { display_name: 'Fable' } } }] } } })).read(), null)
+  // Figures of models nobody uses say nothing of the account: neither room nor a stop.
+  for (const percent of [0, 100]) {
+    const alone = await read(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: { limits: [
+      { kind: 'weekly_scoped', percent, severity: 'critical', is_active: false, scope: { model: { display_name: 'Fable' } } }] } } }))
+    assert.deepEqual([alone.lanes.length, alone.reached, allowanceOfReport(alone, now), usageStandingOf(alone, now).status], [1, null, 'unknown', 'unknown'])
+  }
 })
 
 test('a limit for one model that names no model is still not the account\'s', async () => {
@@ -102,6 +105,64 @@ test('a limit for one model that names no model is still not the account\'s', as
       [['session', null, false], ['weekly_all', null, false], ['weekly_scoped:one-model', 'One model', true]])
     assert.equal(reading?.reached, null)
   }
+})
+
+test('the session and the whole week are the account\'s own, whatever scope is written beside them', async () => {
+  const reading = await new ClaudeFileMeter(file({ cachedUsageUtilization: { fetchedAtMs: Date.parse(RESET), utilization: { limits: [
+    { kind: 'session', percent: 40, is_active: true },
+    { kind: 'weekly_all', percent: 100, severity: 'critical', is_active: false, scope: { surface: 'Desktop' } },
+  ] } } })).read()
+  assert.deepEqual(reading?.lanes.map(lane => [lane.id, lane.scope, lane.inactive ?? false]), [['session', null, false], ['weekly_all', null, false]])
+  assert.equal(reading?.reached, 'weekly_all')
+})
+
+test('two limits that name their model alike each keep an id, so the one that was hit is the one waited for', async () => {
+  const now = Date.parse('2026-12-24T18:00:00Z')
+  const row = (hours: number, active: boolean) => ({ kind: 'weekly_scoped', percent: 100, severity: 'critical', is_active: active,
+    resets_at: new Date(now + hours * 3_600_000).toISOString(), scope: { model: { id: null, display_name: null } } })
+  const read = async (...rows: readonly object[]) => {
+    const reading = await new ClaudeFileMeter(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: { limits: [{ kind: 'session', percent: 40 }, ...rows] } } })).read()
+    return { ...reading, error: null } as unknown as UsageReport
+  }
+  const one = await read(row(1, false), row(72, true))
+  assert.deepEqual(one.lanes.map(lane => lane.id), ['session', 'weekly_scoped:one-model', 'weekly_scoped:one-model-2'])
+  assert.equal(one.reached, 'weekly_scoped:one-model-2')
+  assert.equal(limitReadingOf(one, now)?.resetsAt, now + 72 * 3_600_000)
+  // A number the source itself wrote is not taken twice either.
+  const named = (display_name: string, hours: number, active: boolean) => ({ ...row(hours, active), scope: { model: { display_name } } })
+  const three = await read(named('Fable', 1, false), named('Fable', 2, false), named('Fable 2', 72, true))
+  assert.equal(new Set(three.lanes.map(lane => lane.id)).size, 4)
+  assert.equal(limitReadingOf(three, now)?.resetsAt, now + 72 * 3_600_000)
+  // An unused one is not shown, and still does not lend its id to the next.
+  assert.deepEqual((await read({ ...row(1, false), percent: 0 }, row(72, true))).lanes.map(lane => lane.id), ['session', 'weekly_scoped:one-model-2'])
+})
+
+test('a spend limit that was reached is a reading of its own beside figures of models nobody uses', async () => {
+  const now = Date.parse('2026-12-24T18:00:00Z')
+  const read = async (percent: number, stopped: boolean) => new ClaudeFileMeter(file({ cachedUsageUtilization: { fetchedAtMs: now, utilization: {
+    limits: [{ kind: 'weekly_scoped', percent, severity: 'critical', is_active: false, scope: { model: { display_name: 'Fable' } } }],
+    extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 50, spend_limit_reached: stopped } } } })).read()
+  for (const percent of [0, 100]) {
+    const reading = await read(percent, true)
+    assert.deepEqual([reading?.reached, reading?.credits?.remaining], ['spend_limit_reached', 0])
+    const one = { ...reading, error: null } as unknown as UsageReport
+    assert.deepEqual([allowanceOfReport(one, now), limitReadingOf(one, now)?.blocked, limitReadingOf(one, now)?.resetsAt], ['spent', true, null])
+    // Without the stop, what is left to spend on top says nothing of the plan.
+    const going = { ...await read(percent, false), error: null } as unknown as UsageReport
+    assert.deepEqual([allowanceOfReport(going, now), usageStandingOf(going, now).status, planStandingOf(going, now)], ['unknown', 'unknown', 'unread'])
+  }
+})
+
+test('figures of models nobody uses never let unattended work start', () => {
+  const now = Date.parse('2026-12-24T18:00:00Z')
+  const one = { runtime: 'claude', lanes: [{ id: 'weekly:fable', label: 'Weekly', scope: 'Fable', usedPercent: 100, windowMinutes: 10_080, resetsAt: null, inactive: true }],
+    credits: null, reached: null, error: null, fetchedAt: now, staleAfterMs: 120_000 } as unknown as UsageReport
+  assert.equal(allowanceOfReport(one, now), 'unknown')
+  assert.equal(allowanceOfReport({ ...one, lanes: [] }, now), 'available', 'an account that reports no limits at all is not one of these')
+  // Nor does a lane that only stands in for one nobody measured, unless a prepaid balance speaks for the account.
+  const standIn = { ...one, lanes: [{ id: 'weekly', label: 'Weekly', usedPercent: 0, windowMinutes: 10_080, resetsAt: null, placeholder: true }] } as UsageReport
+  assert.equal(allowanceOfReport(standIn, now), 'unknown')
+  assert.equal(allowanceOfReport({ ...standIn, credits: { remaining: 5, unit: 'USD' } } as UsageReport, now), 'available')
 })
 
 test('scopes keep model ids and structured surface names when no model display name is supplied', async () => {

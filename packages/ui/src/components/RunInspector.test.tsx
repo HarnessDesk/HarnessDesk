@@ -542,24 +542,50 @@ it('answers a person’s step from its inspector with the words its role declare
     expect(onAnswer).toHaveBeenCalledWith(4, 'approved', '')
   } finally { view.close() }
 })
+const leftOf = (rows: readonly object[], over: object = {}) => ({ read: 'done' as const, again: vi.fn(),
+  page: { goal: 'g', stamp: 's', rows, next: null, totals: { all: 9, open: rows.length, blocking: 0 }, problem: null } as never, ...over })
 it('says which findings a person’s answer leaves open, not only how many', () => {
   const fixture = runFixture('person')
   const open = runFixture('findings').findings![0]!
-  const findings = [open,
-    { ...open, id: 'claimed', title: 'The backoff needs a cap', lifecycle: { state: 'repaired' as const, confirmed: false, repairs: ['def456'] } },
-    { ...open, id: 'settled', title: 'Keep the last failure visible', lifecycle: { state: 'repaired' as const, confirmed: true, repairs: ['def456'] } }]
-  const input = { ...fixture, findings, execution: { ...fixture.execution, findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } as never } }
+  const rows = [open, { ...open, id: 'claimed', title: 'The backoff needs a cap' }]
   const answering = { onAnswer: vi.fn(), onPickAttempt: () => {} }
-  const view = render({ input, selectedRow: 'person-4-4', ...answering })
+  // The rows are the host's own list for this Run, never this Goal's findings counted again here.
+  const input = { ...fixture, findings: [{ ...open, id: 'losing', title: 'A losing attempt’s finding' }] }
+  const view = render({ input, findingsLeft: leftOf(rows), selectedRow: 'person-4-4', ...answering })
+  const section = () => view.container.querySelector('[aria-label="Findings still open"]')
+  const again = (props: Partial<RunInspectorProps>) => act(() => view.root.render(<RunInspector input={input} selectedRow="person-4-4" seats={[]} {...answering} {...props} />))
+  const answer = () => [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Approved')!
   try {
-    const section = view.container.querySelector('[aria-label="Findings still open"]')
-    expect(section?.textContent).toContain('The retry loop needs a ceiling')
-    // A repair nobody confirmed is still open, and the number in the step's sentence counts it.
-    expect(section?.textContent).toContain('The backoff needs a cap')
-    expect(section?.textContent).not.toContain('Keep the last failure visible')
+    expect(section()?.textContent).toContain('The retry loop needs a ceiling')
+    expect(section()?.textContent).toContain('The backoff needs a cap')
+    expect(section()?.textContent).not.toContain('losing attempt')
+    // Each is an entry of its own, so two never read as one.
+    expect(section()?.querySelector('[data-slot="tool-entries"]')?.childElementCount).toBe(2)
+    expect(answer().disabled).toBe(false)
+    // More than one page: how many it leaves out, and where they are.
+    again({ findingsLeft: leftOf(rows, { page: { ...leftOf(rows).page as object, next: 'more', totals: { all: 9, open: 5, blocking: 0 } } }) })
+    expect(section()?.textContent).toContain('3 more are in this Team’s Findings.')
+    // Not read yet: nobody answers before they can be named.
+    again({ findingsLeft: leftOf([], { page: null, read: 'reading' }) })
+    expect(section()?.textContent).toContain('Reading findings…')
+    expect(answer().disabled).toBe(true)
+    // Could not be read: it says so, offers it again, and leaves the answer to the person.
+    const failed = leftOf([], { page: null, read: 'failed' })
+    again({ findingsLeft: failed })
+    expect(section()?.textContent).toContain('They could not be read.')
+    expect(answer().disabled).toBe(false)
+    act(() => [...section()!.querySelectorAll('button')].find(one => one.textContent === 'Try again')!.click())
+    expect(failed.again).toHaveBeenCalledOnce()
+    // A newer read that failed keeps the list, and says that it may be old.
+    again({ findingsLeft: leftOf(rows, { read: 'failed' }) })
+    expect(section()?.textContent).toContain('this list may be out of date')
+    expect(section()?.textContent).toContain('The backoff needs a cap')
+    // None left is nothing to say.
+    again({ findingsLeft: leftOf([]) })
+    expect(section()).toBeNull()
   } finally { view.close() }
   // Read without an answer to give, it is history: today's list is not what the person saw.
-  const read = render({ input, selectedRow: 'person-4-4' })
+  const read = render({ input, findingsLeft: leftOf(rows), selectedRow: 'person-4-4' })
   try { expect(read.container.querySelector('[aria-label="Findings still open"]')).toBeNull() } finally { read.close() }
 })
 it('pins a person’s answer, note and Abandon below what they are answering, so a long proposal scrolls above them', () => {

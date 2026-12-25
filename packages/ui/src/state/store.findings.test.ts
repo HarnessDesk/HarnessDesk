@@ -128,6 +128,8 @@ it('finding/changed coalesces into one reload of the affected Goal only, and nev
   notify(store, { method: 'finding/changed', params: { goal: 'g-not-open', revision: 1 } })
   await new Promise((resolve) => setTimeout(resolve, 60))
   expect(calls, 'the burst reloaded g1 once, not three times, and never fetched the Goal nobody is caching').toBe(2)
+  // Each Goal says that its findings moved, for a surface that keeps a read of its own.
+  expect([...store.getSnapshot().findingRevisions]).toEqual([['g1', 1], ['g-not-open', 1]])
 })
 it('refreshes a first finding/run read invalidated before it answered, and rejects an older answer', async () => {
  const answers: ((value: unknown) => void)[]=[]

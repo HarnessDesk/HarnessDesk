@@ -1,4 +1,4 @@
-import { hitLimitOf, laneDecides, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
+import { distinctLaneIds, hitLimitOf, lanesWorthKeeping, type RateLimits, type UsageLane } from '@harnessdesk/protocol'
 import { query as openControl } from '@anthropic-ai/claude-agent-sdk'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -17,32 +17,32 @@ const scopeName = (value: unknown): string | null => {
   return text(model['display_name']) ?? text(model['id']) ?? text(scope['surface']) ?? text(surface['display_name']) ?? text(surface['id'])
 }
 /**
- * The name of what a limit is for; null for the account's own. A limit for one model or surface that names nothing is
- * still not the account's: read as such, a spent one would stop all work.
+ * The name of what a limit is for; null for the account's own, which the session and the whole week always are,
+ * whatever scope is written beside them. A limit for one model or surface that names nothing is still not the
+ * account's: read as such, a spent one would stop all work.
  */
 const scopeOf = (row: Record<string, unknown>): string | null => {
   const kind = text(row['kind']), scope = object(row['scope'])
-  const own = kind === 'session' || kind === 'weekly_all'
-  const unnamed = kind?.endsWith('_scoped') || !own && (scope['model'] ?? scope['surface']) != null
-  return scopeName(scope) ?? (unnamed ? 'One model' : null)
+  if (kind === 'session' || kind === 'weekly_all') return null
+  const scoped = kind?.endsWith('_scoped') || (scope['model'] ?? scope['surface']) != null
+  return scopeName(scope) ?? (scoped ? 'One model' : null)
 }
 const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 /**
  * The same complete rows and stable identities the file meter exposes. "Not active" is not "does not apply": a real
  * account with Fable at 97% marked its own weekly inactive at 96%, and that is what stops all work (2026-12-24). So the
- * account's own limits always count. A model's inactive one is a figure and decides nothing (`UsageLane.inactive`), and
- * an unused model's is no reading at all.
+ * account's own limits always count. A model's inactive one is a figure and decides nothing (`UsageLane.inactive`).
  */
 const modernLanes = (limits: Record<string, unknown>): UsageLane[] | null => {
   if (!Array.isArray(limits['limits']) || limits['limits'].length === 0) return null
+  const distinct = distinctLaneIds()
   return limits['limits'].flatMap((value, index) => {
     const row = object(value), used = row['percent']
-    if (typeof used !== 'number' || !Number.isFinite(used)) return []
     const kind = text(row['kind']), group = text(row['group']), scope = scopeOf(row)
+    const base = kind ?? group ?? `lane-${index}`, id = distinct(scope ? `${base}:${slug(scope)}` : base)
+    if (typeof used !== 'number' || !Number.isFinite(used)) return []
     const inactive = row['is_active'] === false && scope !== null
-    if (inactive && used === 0) return []
-    const base = kind ?? group ?? `lane-${index}`
     const label = kind === 'session' || group === 'session' ? 'Session'
       : kind === 'weekly_all' || kind === 'weekly_scoped' || group === 'weekly' ? 'Weekly'
         : kind ? kind.replace(/_/g, ' ').replace(/^./, first => first.toUpperCase()) : 'Usage'
@@ -52,7 +52,7 @@ const modernLanes = (limits: Record<string, unknown>): UsageLane[] | null => {
           : group === 'monthly' || kind?.startsWith('monthly') ? 43_200 : null
     const reset = typeof row['resets_at'] === 'string' ? Date.parse(row['resets_at']) : NaN
     const severity = row['severity'] === 'warn' ? 'warning' : row['severity']
-    return [{ id: scope ? `${base}:${slug(scope)}` : base, label, usedPercent: used, windowMinutes: minutes,
+    return [{ id, label, usedPercent: used, windowMinutes: minutes,
       resetsAt: Number.isFinite(reset) ? reset : null, scope,
       severity: severity === 'normal' || severity === 'warning' || severity === 'critical' ? severity : null,
       ...(inactive ? { inactive: true as const } : {}) }]
@@ -99,15 +99,16 @@ const parse = (value: unknown, at: number): RateLimits | null => {
   }
   const extra = object(limits['extra_usage'])
   if (extra['is_enabled'] === true) add('extra-usage', 'Extra usage', 43_200, extra)
-  // Figures of models that are not in use are no reading of the account.
-  if (!lanes.some(laneDecides)) throw new Error('Usage response contained no measured allowance.')
+  // Figures of unused models alone go on, so that what decides says unknown. A spend limit it says was reached is a reading too.
+  const stopped = extra['spend_limit_reached'] === true
+  if (lanes.length === 0 && !stopped) throw new Error('Usage response contained no measured allowance.')
   const remaining = typeof extra['monthly_limit'] === 'number' && typeof extra['used_credits'] === 'number'
     ? Math.max(0, extra['monthly_limit'] - extra['used_credits']) : null
   const credits = extra['is_enabled'] === true && remaining !== null && Number.isFinite(remaining)
     ? { remaining, unit: typeof extra['currency'] === 'string' ? extra['currency'] : 'USD' } : undefined
-  return { lanes, planType: typeof raw['subscription_type'] === 'string' ? raw['subscription_type'] : null,
+  return { lanes: lanesWorthKeeping(lanes), planType: typeof raw['subscription_type'] === 'string' ? raw['subscription_type'] : null,
     fetchedAt: at, staleAfterMs: 2 * MINUTE,
-    reached: extra['spend_limit_reached'] === true ? 'spend_limit_reached'
+    reached: stopped ? 'spend_limit_reached'
       : hitLimitOf(lanes),
     ...(credits ? { credits } : {}), billing: { kinds: credits ? ['windows', 'metered'] : ['windows'] } }
 }

@@ -190,6 +190,13 @@ export const ToolGroup = ({ label, heading, children, ...props }: { label: strin
 export const ToolProse = ({ children, variant = 'prose' }: { children: ReactNode; variant?: 'prose' | 'note' }) => <SectionBody data-slot="tool-prose" spacing={variant === 'note' ? 'inline' : 'tool-prose'}><Text role={variant === 'note' ? 'meta' : 'prose'} ink="secondary">{children}</Text></SectionBody>
 
 /**
+ * Several things said one after another in a card, such as a review's findings: the lines of one stand 4px apart and
+ * the next one 12px below it, so two never read as one. The section around them holds the row edge.
+ */
+export const ToolEntries = ({ entries }: { entries: readonly { readonly key: string; readonly content: ReactNode }[] }) => <div data-slot="tool-entries"
+  className="flex min-w-0 flex-col gap-(--hd-space-3)">{entries.map(({ key, content }) => <div key={key} className="flex min-w-0 flex-col gap-(--hd-space-1)">{content}</div>)}</div>
+
+/**
  * What a row of a card's buttons acts on, named on the row itself: a folder by
  * its name, the full path on hover. It takes the width the buttons leave and
  * truncates there, so the row stays one row instead of the name taking one

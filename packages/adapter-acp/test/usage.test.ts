@@ -25,4 +25,10 @@ test('a limit that is not in force is never the one that was hit, whatever the f
   assert.equal(reached(100, 'weekly:model'), 'weekly', 'the account may still be out by its own')
   assert.equal(reached(20, 'weekly:model', { ...model, inactive: false }), 'weekly:model')
   assert.equal(reached(20, 'spend_limit_reached'), 'spend_limit_reached')
+  // Models nobody uses say nothing of the account, and are kept so that it does not read as one without limits.
+  const alone = (said: string | null, lanes: readonly object[] = [model]) => usageLimits({ limits: { lanes, reached: said, fetchedAt: 100_000 } })
+  assert.deepEqual([alone('weekly:model')?.reached, alone('weekly:model')?.lanes?.[0]?.inactive], [null, true])
+  assert.equal(alone(null, []), null)
+  assert.equal(alone('spend_limit_reached')?.reached, 'spend_limit_reached')
+  assert.equal(alone('spend_limit_reached', [])?.reached, 'spend_limit_reached')
 })

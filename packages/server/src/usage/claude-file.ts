@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { hitLimitOf, laneDecides, type UsageLane } from '@harnessdesk/protocol'
+import { distinctLaneIds, hitLimitOf, lanesWorthKeeping, type UsageLane } from '@harnessdesk/protocol'
 
 import { WINDOW_MINUTES, type MeterReading, type UsageMeter } from './meter.js'
 
@@ -112,13 +112,14 @@ const scopeName = (scope: RawScope | null | undefined): string | null => {
 }
 
 /**
- * The name of what a limit is for; null for the account's own. A limit for one model or surface that names nothing is
- * still not the account's: read as such, a spent one would stop all work.
+ * The name of what a limit is for; null for the account's own, which the session and the whole week always are,
+ * whatever scope is written beside them. A limit for one model or surface that names nothing is still not the
+ * account's: read as such, a spent one would stop all work.
  */
 const scopeOf = (limit: RawLimit): string | null => {
-  const own = limit.kind === 'session' || limit.kind === 'weekly_all'
-  const unnamed = limit.kind?.endsWith('_scoped') || !own && (limit.scope?.model ?? limit.scope?.surface) != null
-  return scopeName(limit.scope) ?? (unnamed ? 'One model' : null)
+  if (limit.kind === 'session' || limit.kind === 'weekly_all') return null
+  const scoped = limit.kind?.endsWith('_scoped') || (limit.scope?.model ?? limit.scope?.surface) != null
+  return scopeName(limit.scope) ?? (scoped ? 'One model' : null)
 }
 
 /**
@@ -186,16 +187,17 @@ export class ClaudeFileMeter implements UsageMeter {
 
     const lanes: UsageLane[] = []
     const limits = Array.isArray(utilization.limits) ? utilization.limits : []
+    const distinct = distinctLaneIds()
     for (const [index, limit] of limits.entries()) {
+      const id = distinct(idFor(limit, index))
       if (typeof limit.percent !== 'number' || !Number.isFinite(limit.percent)) continue
       const scope = scopeOf(limit)
       // "Not active" is not "does not apply": a real account with Fable at 97% marked its own weekly inactive at 96%,
       // and that is what stops all work (2026-12-24). So the account's own limits always count. A model's inactive one
-      // is a figure and decides nothing (`UsageLane.inactive`), and an unused model's is no reading at all.
+      // is a figure and decides nothing (`UsageLane.inactive`), and an unused model's is not shown beside others.
       const inactive = limit.is_active === false && scope !== null
-      if (inactive && limit.percent === 0) continue
       lanes.push({
-        id: idFor(limit, index),
+        id,
         label: labelFor(limit.kind, limit.group),
         usedPercent: limit.percent,
         windowMinutes: windowFor(limit.group, limit.kind),
@@ -238,8 +240,9 @@ export class ClaudeFileMeter implements UsageMeter {
       })
     }
 
-    // Figures of models that are not in use are no reading of the account.
-    if (!lanes.some(laneDecides)) return null
+    // A spend limit it says was reached is an answer of its own, whatever figures are beside it.
+    const stopped = extra?.spend_limit_reached === true
+    if (lanes.length === 0 && !stopped) return null
 
     const account = file.oauthAccount?.emailAddress?.trim() || null
     const credits =
@@ -256,9 +259,9 @@ export class ClaudeFileMeter implements UsageMeter {
         file.oauthAccount?.organizationRateLimitTier,
         file.oauthAccount?.organizationType,
       ),
-      lanes,
+      lanes: lanesWorthKeeping(lanes),
       credits,
-      reached: extra?.spend_limit_reached === true ? 'spend_limit_reached' : hitLimitOf(lanes),
+      reached: stopped ? 'spend_limit_reached' : hitLimitOf(lanes),
       // A Claude Code plan is always the rolling windows above; extra usage
       // is spend against its own monthly cap, not a prepaid balance, so it
       // rides beside the windows as `metered` only when the account has

@@ -101,6 +101,19 @@ for (const blocking of [true, false]) {
   })
 }
 
+test('the list read for a run leaves out a losing attempt’s findings, as the number its steps are told does', async () => {
+  const rig = comparison(true)
+  const both = async () => {
+    const page = await rig.plane.list({ goal: 'goal-1', filter: 'open', run: 'run-1' })
+    return [page.rows.length, page.totals!.open, (await rig.plane.gate('run-1'))!.open]
+  }
+  assert.deepEqual(await both(), [1, 1, 1])
+  rig.accept()
+  assert.deepEqual(await both(), [0, 0, 0])
+  assert.equal((await rig.plane.list({ goal: 'goal-1', filter: 'open' })).rows.length, 1, 'the Goal’s own list still holds it')
+  await assert.rejects(rig.plane.list({ goal: 'goal-2', filter: 'open', run: 'run-1' }), /does not belong to this Goal/)
+})
+
 test('an accepted selection does not mark the picked subject or a restored pick as Not kept', async () => {
   const picked = comparison(true, true)
   picked.accept()

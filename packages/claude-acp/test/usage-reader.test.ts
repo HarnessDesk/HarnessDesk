@@ -179,6 +179,34 @@ test('a limit for one model that names no model is still not the account\'s', as
   assert.equal(result?.reached, null)
 })
 
+test('the live reader keeps the account\'s own limits, an id for each row, and a spend limit that was reached', async () => {
+  const read = async (rate_limits: Record<string, unknown>) => {
+    const response = { ...payload(), rate_limits }
+    const path = join(scratch('usage-second-read-'), '.claude.json')
+    writeFileSync(path, JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account', emailAddress: 'dev@example.com' },
+      cachedUsageUtilization: { accountUuid: 'fixture-account', fetchedAtMs: 100_000, utilization: rate_limits } }))
+    return new UsageReader(() => 110_000, () => 0, 100, path).read([query('dev@example.com', async () => response)])
+  }
+  const session = { kind: 'session', percent: 40, resets_at: '2026-12-01T00:00:00Z', is_active: true }
+  const model = { kind: 'weekly_scoped', percent: 100, severity: 'critical', resets_at: '2026-12-05T00:00:00Z', is_active: false, scope: { model: { id: null, display_name: null } } }
+  const own = await read({ limits: [session, { kind: 'weekly_all', percent: 100, severity: 'critical', resets_at: '2026-12-04T00:00:00Z', is_active: false, scope: { surface: 'Desktop' } }] })
+  assert.deepEqual([own?.reached, own?.lanes?.[1]?.scope, own?.lanes?.[1]?.inactive ?? false], ['weekly_all', null, false])
+
+  const two = await read({ limits: [session, model, { ...model, resets_at: '2026-12-08T00:00:00Z', is_active: true }] })
+  assert.deepEqual(two?.lanes?.map(lane => lane.id), ['session', 'weekly_scoped:one-model', 'weekly_scoped:one-model-2'])
+  assert.equal(two?.reached, 'weekly_scoped:one-model-2')
+
+  const extra = { is_enabled: true, monthly_limit: 50, used_credits: 50 }
+  const stopped = await read({ limits: [model], extra_usage: { ...extra, spend_limit_reached: true } })
+  assert.deepEqual([stopped?.reached, stopped?.credits?.remaining], ['spend_limit_reached', 0])
+
+  // Figures of models nobody uses are passed on as such: refused here, an older file would speak for the account.
+  for (const percent of [0, 100]) {
+    const alone = await read({ limits: [{ ...model, percent }] })
+    assert.deepEqual([alone?.reached, alone?.lanes?.map(lane => [lane.usedPercent, lane.inactive])], [null, [[percent, true]]])
+  }
+})
+
 test('saved file-meter lane pins survive a switch to the live source', async () => {
   const path = join(scratch('usage-lane-pin-'), '.claude.json')
   const response = { ...payload(), rate_limits: { limits: [
