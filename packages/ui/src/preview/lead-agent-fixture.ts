@@ -46,5 +46,6 @@ export const leadAgentProjection = (scene: LeadAgentScene, base: LeadWindowProje
     : scene === 'agent-first-wake' || scene === 'agent-stand-in' ? handed
     : [...handed, say('done', 3, 'assistant', scene === 'work-unchecked' ? 'The coupons are written. Nobody has checked them yet.' : 'The coupons are finished. Two of the five things you asked for are shown.', [{ kind: 'work', id: 'work-1' }])]
   return { ...base, wayOut: scene === 'agent-out' ? 'resume' : null, ...(scene === 'agent-out' ? { waitReason: 'lead-request-agent-limit' as const } : {}),
-    settings: { ...base.settings, key: { ...base.settings.key, configured: false } }, thread: { ...base.thread, messages, ...(scene === 'agent-out' ? { state: 'waiting-for-user' as const } : {}) } }
+    // The host's words: on an agent there is no key to miss, so it says one is configured. `keyStored` says there is none.
+    settings: { ...base.settings, key: { ...base.settings.key, configured: true } }, thread: { ...base.thread, messages, ...(scene === 'agent-out' ? { state: 'waiting-for-user' as const } : {}) } }
 }

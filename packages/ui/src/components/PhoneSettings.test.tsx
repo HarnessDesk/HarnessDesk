@@ -1102,6 +1102,7 @@ it('a browser let in under older words has no switches until it is allowed again
   const root = createRoot(box)
   clean.push(() => { act(() => root.unmount()); box.remove() })
   act(() => root.render(<PhoneSettings state={{ ...online, devices: [{ ...browserRow, olderWords: true }] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onBrowser={onBrowser} />))
+  expect(box.querySelector('[title*="a Team’s Run and its changes, but no conversations"]')?.textContent).toBe('Read only')
   expect(box.querySelector('[aria-label="Let Jane Doe’s browser start work"]')).toBeNull()
   act(() => { box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s browser read conversations"]')!.click() })
   const dialog = document.querySelector('[role="alertdialog"]')!

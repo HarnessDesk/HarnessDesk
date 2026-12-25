@@ -418,7 +418,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     {/* Listed only once there is one: a desk with no browser has nothing to say about them here. */}
     {browsers.length > 0 && <Section title="Browsers">
       <Rows>{browsers.map(device => <Fragment key={device.id}>
-        <Row title={device.name} titleChip={browserMay(device) === 'read' && <Chip tone="neutral" title={device.olderWords ? 'This browser can read the list of your sessions and Teams, and nothing else.' : 'This browser can read your sessions and Teams, and change nothing.'}>Read only</Chip>} desc={connection(device, clock.now())}
+        <Row title={device.name} titleChip={browserMay(device) === 'read' && <Chip tone="neutral" title={device.olderWords ? 'This browser can read the lists of your sessions and Teams, a Team’s Run and its changes, but no conversations.' : 'This browser can read your sessions and Teams, and change nothing.'}>Read only</Chip>} desc={connection(device, clock.now())}
           control={<Button variant="destructive" disabled={busy} onClick={() => setRemoving(device)}>Remove</Button>} />
         {onBrowser && (device.olderWords
           ? <Row title="Read conversations" desc="Added to browsers after you allowed this one" control={<Button variant="outline" disabled={busy} aria-label={`Let ${device.name} read conversations`} onClick={() => setAsking({ device, what: 'read' })}>Allow</Button>} />

@@ -51,7 +51,8 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
 }) => {
   // Credentials never enter React state. The uncontrolled input is emptied before
   // the single credential request, including on refusal; updates never combine it.
-  const key = useRef<HTMLInputElement>(null), busy = useRef(false)
+  const key = useRef<HTMLInputElement>(null), busy = useRef(false), store = useStore()
+  const brain = useSyncExternalStore(store.lead.subscribe, () => store.lead.state.agent)
   const [pending, setPending] = useState(false), [remove, setRemove] = useState(false)
   const [editingKey, setEditingKey] = useState(false)
   const label = settings.name === 'lex' ? 'Lex' : 'Dex'
@@ -95,7 +96,9 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
     void submit({ credential: { provider: 'anthropic', key: value } }, () => setEditingKey(false))
   }
   // A key another build's keystore item encrypted is stored and useless here; the row says so instead of Configured.
-  const keyUnreadable = settings.key.configured && settings.key.unreadable === true
+  // Running on an agent, the Lead's status says a key is configured though none may be stored, so the agents' own view says which it is.
+  const keyStored = brain ? brain.keyStored : settings.key.configured, keyMissing = brain?.use.kind === 'key' && !keyStored
+  const keyUnreadable = keyStored && settings.key.unreadable === true
   const waiting = (type: LeadCard['type']) => { const card = cards.find(card => card.type === type); return card ? <Row title="Waiting for your approval in the conversation" control={<Button variant="outline" onClick={() => onOpen(card.id)}>Open</Button>} /> : null }
   const allowed = settings.policy.rules.filter(rule => rule.effect === 'allow')
   const notice = error && <Banner role="alert" tone="warning">{error}</Banner>
@@ -143,15 +146,15 @@ export const LeadSettings = ({ settings, expiry, update, setSpendLimit, onError,
       {notice}
       <Section title="Who runs your desk"><LeadNameChoice value={settings.name} pending={pending} onChange={name => void submit({ name })} /></Section>
       <LeadBrainSettings onKey={() => setEditingKey(true)} />
-      {/* A key is one way to run it, not the first one: shown once there is one, or one is being added. */}
-      {(settings.key.configured || editingKey) && <Section title="API key" data-lead-settings-focus="key" tabIndex={-1}>
+      {/* A key is one way to run it, not the first one: shown once there is one, one is being added, or the Lead is set to run on one. */}
+      {(keyStored || editingKey || keyMissing) && <Section title="API key" data-lead-settings-focus="key" tabIndex={-1}>
       <Rows>
-        <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : settings.key.configured ? 'Configured' : 'Not set'}</Chip>}
+        <Row title="Key" titleChip={<Chip tone={keyUnreadable ? 'warning' : 'neutral'}>{keyUnreadable ? "Can't be read on this computer" : keyStored ? 'Configured' : 'Not set'}</Chip>}
           // A consequence the chip cannot carry: nothing is sent until the key is entered again.
           desc={keyUnreadable ? 'Another build saved this key. Nothing is sent until you enter it again.' : undefined} control={<InlineParts>
           {editingKey ? <><Input ref={key} aria-label="Provider key" type="password" autoComplete="new-password" disabled={pending} /><Button disabled={pending || settings.key.protection !== 'encrypted'} aria-busy={pending} onClick={credential}>Save</Button><Button variant="quiet" disabled={pending} onClick={() => { if (key.current) key.current.value = ''; setEditingKey(false) }}>Cancel</Button></>
-            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : settings.key.configured ? 'Replace…' : 'Add…'}</Button>}
-          {settings.key.configured && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
+            : <Button variant="outline" disabled={pending} onClick={() => setEditingKey(true)}>{keyUnreadable ? 'Enter again…' : keyStored ? 'Replace…' : 'Add…'}</Button>}
+          {keyStored && <Button variant="destructive" disabled={pending} onClick={() => setRemove(true)}>Remove</Button>}
         </InlineParts>} />
         <Row title="Model" control={<Text role="meta">{settings.modelName ?? settings.model}</Text>} />
       </Rows>
