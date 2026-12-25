@@ -11,6 +11,9 @@ import { raceStore } from '../src/preview/readme-race'
 import { BoardShowcase, boardShowcaseStore, RunShowcase } from './showcase'
 import { previewStore } from '../src/preview/harness'
 import type { AppStore } from '../src/state/store'
+import { HomeTeamScene, homeTeamStore } from './home-team'
+import { HomeTileScene, useHomeTileStore, type HomeTile } from './home-tiles'
+import { HomePickScene, homePickStore } from './home-pick'
 import './scene.css'
 
 /** Motion is off when the URL says so or the visitor's system does; every scene reads it from here. */
@@ -96,8 +99,43 @@ const Board = ({ theme, motion }: { theme: 'light' | 'dark'; motion?: 'reduce' }
   return <StoreProvider store={store}><SceneBody name="showcase-board" reduced={reduced} store={store}><BoardShowcase store={store} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
 }
 
+const HomeTeam = ({ name, theme, motion }: { name: 'home-team' | 'home-team-narrow'; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
+  const store = useMemo(() => homeTeamStore(theme), [])
+  const reduced = useReduced(motion)
+  return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomeTeamScene store={store} narrow={name === 'home-team-narrow'} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
+}
+
+const HomePick = ({ name, theme, motion }: { name: 'home-pick' | 'home-pick-narrow'; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
+  const store = useMemo(() => homePickStore(theme), [])
+  const reduced = useReduced(motion)
+  return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomePickScene store={store} narrow={name === 'home-pick-narrow'} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
+}
+
+/* The home page's own scenes all carry its name. */
+const isHomeScene = (name: SceneName): name is Extract<SceneName, `home-${string}`> => name.startsWith('home-')
+
+/* A tile and its phone-wide twin draw the same thing; only the window they stand in differs. */
+const tileOf = (name: SceneName) => name.replace(/-narrow$/, '') as HomeTile | 'home-limits'
+
+const HomeTileBody = ({ name, theme, motion }: { name: SceneName; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
+  const store = useHomeTileStore(theme)
+  const reduced = useReduced(motion)
+  return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomeTileScene name={tileOf(name) as HomeTile} /></SceneBody></StoreProvider>
+}
+
+/* What is left on each plan: the Dashboard's own table, at a tile's size. */
+const HomeLimits = ({ name, theme, motion }: { name: SceneName; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
+  const data = useMemo(() => { const data = dashboardData(); data.store.setTheme(theme); return data }, [])
+  const reduced = useReduced(motion)
+  return <StoreProvider store={data.store}><SceneBody name={name} reduced={reduced} store={data.store}><DashboardScene data={data} view="dashboard-limits" /></SceneBody></StoreProvider>
+}
+
 export const SiteScene = ({ name, theme = 'light', motion }: { name: SceneName; theme?: 'light' | 'dark'; motion?: 'reduce' }) =>
-  name === 'hero-race' ? <Race theme={theme} motion={motion} />
+  name === 'home-team' || name === 'home-team-narrow' ? <HomeTeam name={name} theme={theme} motion={motion} />
+    : name === 'home-pick' || name === 'home-pick-narrow' ? <HomePick name={name} theme={theme} motion={motion} />
+    : tileOf(name) === 'home-limits' ? <HomeLimits name={name} theme={theme} motion={motion} />
+    : isHomeScene(name) ? <HomeTileBody name={name} theme={theme} motion={motion} />
+    : name === 'hero-race' ? <Race theme={theme} motion={motion} />
     : name === 'showcase-run' ? <Run theme={theme} motion={motion} />
     : name === 'showcase-board' ? <Board theme={theme} motion={motion} />
     : isDashboardScene(name) ? <Dashboard name={name} theme={theme} motion={motion} /> : <Page name={name} theme={theme} motion={motion} />

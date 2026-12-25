@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Saturday wheel class · Northlight Studio</title>
+<!-- One of two attempts at the same page in the home page's story. Invented for the picture. -->
+<style>
+  *{box-sizing:border-box;margin:0}
+  body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1d1b18;background:#f6f3ee}
+  header{display:flex;align-items:center;justify-content:space-between;padding:10px 22px;border-bottom:1px solid #e4ded3;background:#fbf9f5}
+  .logo{font-weight:650;letter-spacing:-.01em}
+  nav{display:flex;gap:16px;color:#6d665b;font-size:13px}
+  .hero{height:64px;background:radial-gradient(120px 80px at 22% 120%,#c9733b 0,transparent 70%),radial-gradient(160px 110px at 62% 130%,#a8562a 0,transparent 70%),radial-gradient(120px 90px at 88% 120%,#d99a62 0,transparent 70%),linear-gradient(#efe4d4,#e7d7c2)}
+  main{max-width:440px;margin:-44px auto 0;padding:0 22px 24px}
+  .card{padding:14px 16px;border:1px solid #e4ded3;border-radius:14px;background:#fff;box-shadow:0 10px 30px -18px rgba(60,40,20,.35)}
+  h1{font-size:21px;line-height:1.15;letter-spacing:-.02em}
+  .when{margin-top:2px;color:#6d665b}
+  .seats{display:flex;gap:6px;margin-top:10px}
+  .seats i{width:16px;height:16px;border-radius:50%;background:#1d1b18}
+  .state{margin-top:6px;font-weight:600}
+  .state span{font-weight:400;color:#6d665b}
+  .line{display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 10px;border-radius:10px;background:#f6efe4}
+  .line b{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#c9733b;color:#fff;font-size:14px}
+  .row{display:flex;gap:8px;margin-top:10px}
+  .row span{flex:1;display:flex;align-items:center;height:40px;padding:0 12px;border:1px solid #d8d0c3;border-radius:9px;color:#8b8478}
+  button{height:40px;padding:0 16px;border:0;border-radius:9px;background:#1d1b18;color:#fff;font:600 15px/1 inherit;white-space:nowrap}
+  .fine{margin-top:8px;color:#8b8478;font-size:13px}
+  .l1 header,.l1 .hero,.l1 .card>*{color:transparent!important;background:#e2dbcf!important;border-color:transparent!important;border-radius:8px}
+  .l1 header *,.l1 .card>* *{visibility:hidden}
+  .l1 .card>*{margin-top:12px}
+  .l2 .hero{background:#ece4d7}
+  .l2 .seats i{background:#b9b2a6}
+  .l2 .line b,.l2 button{background:#b9b2a6}
+  .l2 .card{box-shadow:none}
+</style>
+<body>
+<header><span class="logo">Northlight Studio</span><nav><span>Classes</span><span>Gift cards</span><span>Sign in</span></nav></header>
+<div class="hero"></div>
+<main>
+  <div class="card">
+    <h1>Saturday wheel class</h1>
+    <p class="when">Sat 9 Jan · 10:00 to 12:30</p>
+    <div class="seats" aria-label="8 of 8 seats taken"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <p class="state">Full <span>· 8 of 8 seats taken</span></p>
+    <div class="line"><b>4</b><span>You would be <strong>4th in line</strong>.</span></div>
+    <div class="row"><span>you@example.com</span><button type="button">Join the waitlist</button></div>
+    <p class="fine">We email you when a seat opens and hold it for 2 hours.</p>
+  </div>
+</main>
+<script>
+  var motion=matchMedia('(prefers-reduced-motion: reduce)');
+  window.build=function(n){if([1,2,3].indexOf(n)<0)return;document.body.className=motion.matches||n===3?'':'l'+n};
+  window.build(3);
+</script>
+</body>
+</html>

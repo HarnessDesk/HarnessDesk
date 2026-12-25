@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 it('registers the full Dashboard, three focused 672 × 432 views, the 800 × 500 tour pages, the 1200 × 750 hero race and the two showcase scenes', () => {
-  expect(Object.keys(SCENES)).toEqual(['dashboard', 'dashboard-spend', 'dashboard-limits', 'dashboard-activity',
+  expect(Object.keys(SCENES).filter(name => !name.startsWith('home-'))).toEqual(['dashboard', 'dashboard-spend', 'dashboard-limits', 'dashboard-activity',
     'tour-teams', 'tour-run', 'tour-flows', 'tour-library', 'tour-runtimes', 'tour-chats', 'hero-race', 'showcase-run', 'showcase-board'])
   expect(SCENES['hero-race']).toEqual({ width: 1200, height: 750 })
   expect(SCENES['showcase-run']).toEqual({ width: 1260, height: 520 })

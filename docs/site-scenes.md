@@ -20,6 +20,10 @@ or `theme=dark` at the registered logical size.
 | `hero-race` | 1200 × 750 | Two agents' pages side by side, the judge's pick, then a pointer to Merge |
 | `showcase-run` | 1260 × 520 | A Run's path drawn as it happens, ending on the step that waits for you |
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
+| `home-team` | 1200 × 750 | The home page's story: a Team's page as one change goes from written to waiting for a person |
+| `home-pick` | 1200 × 760 | Two attempts Side by side, each in its Browser, and the pick |
+| `home-limits`, `home-switch`, `home-point`, `home-walkthrough` | 588 × 400 | What is left on each plan; a conversation that changed agent; the Browser's annotation layer on a page; Review's walkthrough |
+| `home-assistant` | 588 × 540 | "Allow this assistant?" |
 
 The iframe has no window shell, sidebar or page heading. The focused views
 paint the app's surface with a 20px inset, without a frame, border or radius;
@@ -86,3 +90,31 @@ Keep `.lead-out/` in `.git/info/exclude`.
 
 `node script/site-scenes.mjs --tour-only` skips the Dashboard scenes and their
 interaction proof, and checks and captures only the other scenes.
+
+## The home page's story
+
+The `home-*` scenes tell one story, and its names, files and commits are in
+`packages/ui/site-demo/home-story.ts`: a studio's booking app, and one change
+to it. Codex writes "Add a waitlist for full classes", the tests run, Claude
+Code finds that two people can take the last seat, Codex repairs it, and the
+merge waits for a person. A new home scene reads its words from that file, so
+the page keeps telling one story.
+
+The seats are the ones New Team can seat today. A step that writes is held to
+local edits and commits, which Codex can be held to; a step that reviews is
+held to reading, which Codex and Claude Code can be. So `home-team` seats Codex
+to write and Claude Code to review, and `home-pick` shows two Codex attempts on
+two models with Claude Code as the judge. Change the seats only when the app's
+own seating changes.
+
+Each `home-*` scene has a `-narrow` twin: the same picture in a phone-wide
+window, which the website loads at 640px and below, because a wide window
+scaled to a phone can no longer be read. `home-team` plays its run through,
+holds on the last step and starts again; `home-pick` does the same with both
+drafts, the judge and the pick. Each starts from its first stage when the page
+says it has come on screen. Under reduced motion both open settled. `home-point` runs the Browser's
+own annotation script (`ANNOTATE_SOURCE`) in the picked attempt's page, served
+beside the demo from `public/home/`.
+
+`packages/ui/src/preview/site-home.test.ts` checks the story's shape, the
+seats, the twins and the two pages.

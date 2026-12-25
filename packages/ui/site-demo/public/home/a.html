@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Saturday wheel class · Northlight Studio</title>
+<!-- One of two attempts at the same page in the home page's story. Invented for the picture. -->
+<style>
+  *{box-sizing:border-box;margin:0}
+  body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1d1b18;background:#f6f3ee}
+  header{display:flex;align-items:center;justify-content:space-between;padding:10px 22px;border-bottom:1px solid #e4ded3;background:#fbf9f5}
+  .logo{font-weight:650;letter-spacing:-.01em}
+  nav{display:flex;gap:16px;color:#6d665b;font-size:13px}
+  main{max-width:440px;margin:18px auto;padding:0 22px}
+  h1{font-size:22px;line-height:1.15;letter-spacing:-.02em}
+  .when{margin-top:4px;color:#6d665b}
+  .card{margin-top:14px;padding:14px 16px;border:1px solid #e4ded3;border-radius:12px;background:#fff}
+  .full{display:inline-block;padding:2px 9px;border-radius:99px;background:#f3e3d2;color:#8a4a12;font-size:12px;font-weight:600}
+  .card p{margin-top:8px;color:#4c463d}
+  button{margin-top:12px;width:100%;height:40px;border:0;border-radius:9px;background:#1d1b18;color:#fff;font:600 15px/1 inherit}
+  .fine{margin-top:8px;color:#8b8478;font-size:13px}
+  /* build(1): blocks; build(2): words without the finish; build(3): finished */
+  .l1 header,.l1 main>*{color:transparent!important;background:#e2dbcf!important;border-color:transparent!important;border-radius:8px}
+  .l1 header *,.l1 main>* *{visibility:hidden}
+  .l1 main>*{margin-top:14px}
+  .l2 .card{border-style:dashed;background:transparent}
+  .l2 button{background:#b9b2a6}
+  .l2 .full{background:#ece6dc;color:#6d665b}
+</style>
+<body>
+<header><span class="logo">Northlight Studio</span><nav><span>Classes</span><span>Gift cards</span><span>Sign in</span></nav></header>
+<main>
+  <h1>Saturday wheel class</h1>
+  <p class="when">Sat 9 Jan · 10:00 to 12:30 · 8 seats</p>
+  <div class="card">
+    <span class="full">Full</span>
+    <p>All 8 seats are taken. Join the waitlist and we will email you if one opens.</p>
+    <button type="button">Join the waitlist</button>
+    <p class="fine">3 people are waiting.</p>
+  </div>
+</main>
+<script>
+  var motion=matchMedia('(prefers-reduced-motion: reduce)');
+  window.build=function(n){if([1,2,3].indexOf(n)<0)return;document.body.className=motion.matches||n===3?'':'l'+n};
+  window.build(3);
+</script>
+</body>
+</html>
