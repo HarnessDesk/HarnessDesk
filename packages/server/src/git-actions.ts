@@ -1031,6 +1031,26 @@ export const isAncestor = async (root: string, ancestor: string, descendant: str
   }
 }
 
+/**
+ * The newest of a Team's recorded changes that a branch holds and did not hold
+ * at `since` (#2932). Each change is read along its own line of commits, by
+ * first parents: work it took in with a merge is not its own. A change Git no
+ * longer has is passed over. Null when the branch holds none of them.
+ */
+export const landedRevision = async (root: string, branch: string, since: string, made: readonly { readonly from: string; readonly to: string }[]): Promise<string | null> => {
+  const list = async (...args: string[]): Promise<readonly string[]> =>
+    (await git(root, ['--no-replace-objects', 'rev-list', ...args, '--'])).split('\n').filter(Boolean)
+  const spans = [...new Set(made.filter((one) => isSha(one.from) && isSha(one.to)).map((one) => `${one.from}..${one.to}`))]
+  if (spans.length === 0 || !isSha(since)) return null
+  // The whole name of one branch, read as nothing else: any name Git allows, and no revision syntax.
+  const tip = (await git(root, ['show-ref', '--verify', '--hash', `refs/heads/${branch}`]).catch(() => '')).trim()
+  if (!isSha(tip)) return null
+  const there = await list('--topo-order', `${since}..${tip}`)
+  if (there.length === 0) return null
+  const own = new Set((await Promise.all(spans.map((span) => list('--first-parent', span).catch(() => [])))).flat())
+  return there.find((sha) => own.has(sha)) ?? null
+}
+
 export const diffRange = async (root: string, from: string, to: string, fullIndex = false): Promise<string> => {
   const base = await resolveCommitish(root, from)
   const target = await resolveCommitish(root, to)

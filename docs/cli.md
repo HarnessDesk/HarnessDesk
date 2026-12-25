@@ -43,7 +43,7 @@ Use `harnessdesk --help` to list commands and `harnessdesk <command> --help` for
 
 ## Flags every command takes
 
-- `--home DIR`: The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`.
+- `--home DIR`: The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`, or `~/.harnessdesk-host` for the command a background host installs.
 - `--json`: Print JSON on stdout instead of text: one object for a command, one object per line for a stream. Errors still go to stderr.
 - `--trace-wire`: Write every message sent to and received from the desk to stderr, one JSON object per line. For finding out what a command did; not a stable format.
 
@@ -112,7 +112,7 @@ Every command ends with one of these. A command's own section lists the codes th
 ### `harnessdesk connect`
 
 ```
-harnessdesk connect [--start] [--settings]
+harnessdesk connect [--folder DIR] [--start] [--settings]
 ```
 
 Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.
@@ -121,12 +121,13 @@ Needs the **read** tier.
 
 **Flags**
 
+- `--folder DIR`: Also bring HarnessDesk to the open project this folder is in. From an assistant, HarnessDesk asks you whether to add a folder that is in none, once.
 - `--start`: From an assistant: also ask to start work.
 - `--settings`: From an assistant: also ask to change settings.
 
 **With `--json`**
 
-A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).
+A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`). With `--folder` also `project`, the open project the folder is in (`path` and `name`) or null, and `note` when there is something to say about it.
 
 **Exit codes**
 
@@ -723,7 +724,7 @@ A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) 
 harnessdesk run stop <run> --reason TEXT [--yes]
 ```
 
-Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
+Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason; one an assistant or the Lead stopped says so instead. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
 
 Needs the **run** tier.
 
@@ -766,7 +767,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.
+For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.
 
 **Exit codes**
 
@@ -848,7 +849,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
+The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `detail` (what the step asks), `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
 
 **Exit codes**
 
@@ -1184,7 +1185,7 @@ Each command listed below is one tool. Its schema describes the available argume
 | `plugin_inspect` | [`plugin inspect`](#harnessdesk-plugin-inspect) | Read |
 
 - **You allow it once.** The first call from an assistant opens one page in HarnessDesk: the name the program gives, and what it may do. **Read** is on; **Start work** and **Change settings** are off until you tick them. HarnessDesk cannot check the name, so the answer is your consent, not a lock against other programs you run. A call waits up to 40 seconds for you, then fails with `assistantWaiting`; the page stays for ten minutes, and the next call finds your answer. What you did not allow is refused with `assistantNotAllowed` and is not asked again; until you allow it, an assistant learns only that a desk is here. Settings › Permissions › Assistants lists every assistant, and you change or remove one there. A host with no window answers `assistantNoWindow` at once, and you allow the assistant on that computer, in a terminal, with `harnessdesk-host assistants` (and the host's own `HARNESSDESK_HOME`, where it has one). An agent the desk itself runs is refused with `assistantOwnAgent`; it has the desk's own tools. A desk started by a script can set `HARNESSDESK_ASSISTANTS=1` in its environment to allow every assistant without asking; a host with no window ignores it.
-- **Your projects, not your chats.** An assistant works in the projects open on the desk, and reads the conversations of tasks and Teams, never your own. A folder outside them is refused with `folderNotOpen`, and so is a link that leads out of one. `open` with such a folder asks you to add it as a project; your home folder and the whole disk cannot be one.
+- **Your projects, not your chats.** An assistant works in the projects open on the desk, and reads the conversations of tasks and Teams, never your own. A folder outside them is refused with `folderNotOpen`, and so is a link that leads out of one. `open` with such a folder asks you to add it as a project; your home folder and the whole disk cannot be one. `connect` with `folder` brings the window to the project an assistant works in, and asks about a folder you have not added once; after your answer it does not ask again until HarnessDesk is next opened.
 - **Starts a day.** Work an assistant starts counts against one number for all of them, 20 unless you change it in Settings › Permissions › Assistants, counted from midnight in your own time zone; past it, starts are refused with `mcpDailyCap`. A start that fails is not counted. A task it starts opens with your agent's ordinary permissions or read-only, never with full access, and every further message to it counts as a start. Only a flow saved in the project, in your flows or in the app can be started, and always attended: a seat that would need a higher ceiling than it holds asks you, and an assistant cannot pass `--unattended`. Flow runs started this way carry an **MCP** chip in the app.
 - **Waiting.** `run_wait` waits 600 seconds when no timeout is given, and at most 3600. A wait that runs out is an answer, not an error: call it again. A client that asks for progress hears from it every 15 seconds and whenever the run changes state, and a client that cancels the call ends the wait.
 - **Errors.** A command that fails comes back as a tool error whose text starts `exit N:`, with the exit code from the table above and the desk's code: `exit 3: noDesk: …`, `exit 4: assistantNotAllowed: …`. A wait that ends because a person is needed is not an error: its result carries `exit` and `ended`.

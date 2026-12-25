@@ -11,6 +11,8 @@ const STAMP = 'f'.repeat(64)
 test('finding/list and finding/read accept only known shapes and reject forged fields', () => {
   assert.doesNotThrow(() => request('finding/list', { goal: 'g1' }))
   assert.doesNotThrow(() => request('finding/list', { goal: 'g1', filter: 'open' }))
+  assert.doesNotThrow(() => request('finding/list', { goal: 'g1', filter: 'open', run: 'run-1' }))
+  assert.throws(() => request('finding/list', { goal: 'g1', run: '' }), ValidationError)
   assert.doesNotThrow(() => request('finding/list', { goal: 'g1', filter: 'blocking', cursor: 'abc' }))
   assert.doesNotThrow(() => request('finding/read', { goal: 'g1', finding: FINDING }))
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -592,6 +593,16 @@ test('built flow CLI opens and previews caller files without spending, and start
   assert.equal(run.attended, true)
   assert.equal(run.brief, 'Read the synthetic brief.\n')
   assert.equal((await r.h.host.call('goal/read', { goal: run.goal })).goal.sentence, 'Demo')
+  // A reader that is gone takes nothing from the work: the Flow starts after its preview found nobody.
+  const teams = (await r.h.host.call('goal/list', {})).length
+  const unread = (closed: 'stdout' | 'stderr', ...json: string[]) => {
+    const start = launch(t, r.directory, r.home, ['flow', 'start', path, '--brief-file', brief, '--title', 'Unread', '--yes', ...json], r.repo.dir)
+    start.child[closed]!.destroy()
+    return start.exit
+  }
+  // The preview goes to the first of these, and with --json to the other.
+  assert.deepEqual(await Promise.all([unread('stdout'), unread('stderr', '--json')]), [0, 0])
+  assert.equal((await r.h.host.call('goal/list', {})).length, teams + 2)
   await writeFile(join(r.repo.dir, 'no-brief.yaml'), 'version: 2\nname: No brief\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship }\n')
   const badBrief = launch(t, r.directory, r.home, ['flow', 'preview', 'no-brief.yaml', '--brief-file', brief], r.repo.dir)
   assert.equal(await badBrief.exit, 2, badBrief.output().stderr)
@@ -871,11 +882,18 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
   assert.match(human.output().stdout, /ship.*done/); assert.match(human.output().stdout, /shipped/)
   const channel = await r.h.host.call('team/state', { room: r.run.goal })
   assert.ok(JSON.stringify(channel).includes('command line'), 'channel attributes the person answer to command line')
-  const source = 'version: 2\nname: Answer advances\nroles:\n  decide: { kind: person, outcomes: [approved] }\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: decide, title: Decide }\nrules:\n  - { id: ship, on: decide, when: { every: [approved] }, then: { role: ship, title: Ship } }\n'
+  const source = 'version: 2\nname: Answer advances\nroles:\n  decide: { kind: person, outcomes: [approved] }\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: decide, title: Decide, detail: Revision c1c1c1c is already on main. }\nrules:\n  - { id: ship, on: decide, when: { every: [approved] }, then: { role: ship, title: Ship } }\n'
   const preview = await r.h.host.call('flow/preview', { root: r.repo.dir, source })
   assert.ok(preview.token)
   const nextRun = await r.h.host.call('flow/start-goal', { root: r.repo.dir, source, token: preview.token!, sentence: 'Advance proof' })
   const first = (await r.h.host.call('goal/read', { goal: nextRun.goal })).board.intents[0]!
+  // What the step asks is read before it is answered (#2932): a title and its outcomes do not say what stays where.
+  const asked = launch(t, r.directory, r.home, ['card', 'show', nextRun.goal, String(first.id)])
+  assert.equal(await asked.exit, 0, asked.output().stderr)
+  assert.match(asked.output().stdout, /^step {2}Revision c1c1c1c is already on main\.$/m)
+  const queue = launch(t, r.directory, r.home, ['waiting', '--json'])
+  assert.equal(await queue.exit, 0, queue.output().stderr)
+  assert.equal(queue.lines()[0].waiting.find((one: any) => one.team === nextRun.goal && one.card === first.id)?.decision?.detail, 'Revision c1c1c1c is already on main.')
   const stdin = launch(t, r.directory, r.home, ['card', 'answer', nextRun.goal, String(first.id), 'approved', '--context-file', '-'], undefined, undefined, REAL_HOST_TEST_MS, true)
   stdin.child.stdin!.end('Context from stdin.\n')
   assert.equal(await stdin.exit, 0, stdin.output().stderr)
@@ -925,6 +943,11 @@ rules:
   const stopped = launch(t, directory, d.stateDir, ['run', 'stop', run.id, '--reason', 'Stop proof', '--yes', '--json'])
   assert.equal(await stopped.exit, 0, stopped.output().stderr)
   assert.equal(stopped.lines()[0].state, 'stopped')
+  assert.deepEqual([stopped.lines()[0].end.by, stopped.lines()[0].end.via.via], ['person', 'cli'])
+  // In words, who stopped it is said with it, here and by a wait on a Run that was stopped (#2902).
+  const told = launch(t, directory, d.stateDir, ['run', 'stop', run.id, '--reason', 'Again', '--yes'])
+  assert.equal(await told.exit, 0, told.output().stderr)
+  assert.equal(told.output().stdout.trim(), `${run.id}  stopped  By you · From the command line  Stop proof`)
   assert.equal((await flowRig.execution(d, run.id)).state, 'stopped')
   assert.ok((await flowRig.board(d, run.goal)).every(one => one.role !== 'reviewer'))
   const second = await flowRig.start(d, source, {})
@@ -1005,11 +1028,11 @@ test('status and run show replay the window stream, including check evidence, pa
   const home = await realpath(directory)
   const socket = join(directory, `${createHash('sha256').update(home).digest('hex').slice(0, 16)}.sock`)
   const server = createServer(), sockets = new WebSocketServer({ noServer: true })
-  let stopped = false
+  let stopped = false, byAssistant = false
   let omittedMethod: string | undefined
   const unexpectedMethods: string[] = []
   const currentRun = () => stopped ? { ...replay.execution, state: 'stopped', currentEndedAt: 500,
-    end: { kind: 'stopped', by: 'person' }, reason: 'Pause the demo.' } : replay.execution
+    end: { kind: 'stopped', by: 'person', ...(byAssistant ? { via: { via: 'mcp', client: 'Example assistant@2.1.0' } } : {}) }, reason: 'Pause the demo.' } : replay.execution
   server.on('upgrade', (req, socket, head) => sockets.handleUpgrade(req, socket, head, ws => {
     ws.on('message', raw => {
       const request = JSON.parse(raw.toString())
@@ -1062,6 +1085,14 @@ test('status and run show replay the window stream, including check evidence, pa
   const ended = launch(t, directory, home, ['run', 'show', 'demo-run'])
   assert.equal(await ended.exit, 0, ended.output().stderr)
   assert.ok(ended.output().stdout.includes('Stopped by you  This desk only  Pause the demo.'))
+  byAssistant = true
+  const other = launch(t, directory, home, ['run', 'show', 'demo-run'])
+  assert.equal(await other.exit, 0, other.output().stderr)
+  assert.ok(other.output().stdout.includes('Stopped by an assistant  Example assistant  This desk only  Pause the demo.'), other.output().stdout)
+  const waited = launch(t, directory, home, ['run', 'wait', 'demo-run'])
+  assert.equal(await waited.exit, 7, waited.output().stderr)
+  assert.equal(waited.output().stdout.trim(), 'demo-run  stopped  By an assistant · Example assistant  Pause the demo.')
+  byAssistant = false
   assert.deepEqual(unexpectedMethods, [])
   omittedMethod = 'session/loadout'
   const unknown = launch(t, directory, home, ['run', 'show', 'demo-run', '--seats'])
@@ -1325,4 +1356,34 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
   assert.equal(await answer.exit, changed ? 4 : 0, answer.output().stderr)
   if (changed) assert.match(answer.output().stderr, /refused.*committed changes/)
   else assert.deepEqual((await flowRig.settled(d, run.id)).end, { kind: 'complete' })
+})
+
+test('a reader that stops early, as `| head` does, gets no stack trace, and the command its own exit code', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  for (const [args, expected] of [[['--help'], 0], [['plugin', 'check', folder], 1]] as const) {
+    const child = launch(t, folder, folder, args)
+    // Gone before the command has started, so its first write already finds nobody.
+    child.child.stdout!.destroy()
+    assert.equal(await child.exit, expected, args.join(' '))
+    assert.doesNotMatch(child.output().stderr, /EPIPE|\n {4}at /, args.join(' '))
+  }
+})
+
+test('a command that prints until it is stopped ends when nobody reads it any more', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const children = [['watch', '--json', '--run', r.run.id], ['--json', 'watch', '--run', r.run.id]].map(args => launch(t, r.directory, r.home, args))
+  await Promise.all(children.map(child => child.until(lines => lines.some(event => event.type === 'run.changed'))))
+  for (const child of children) child.child.stdout!.destroy()
+  await r.complete()
+  for (const child of children) assert.deepEqual([await child.exit, child.output().stderr], [130, ''])
+})
+
+test('the tools server ends when its client no longer reads, though its input stays open', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const child = launch(t, folder, folder, ['mcp'], undefined, undefined, LOADED_MACHINE_MS, true)
+  child.child.stdout!.destroy()
+  child.child.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+  assert.deepEqual([await child.exit, child.output().stderr], [0, ''])
 })

@@ -161,7 +161,7 @@ export interface HostContext {
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
-  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown' | 'noWindow'>
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown' | 'noWindow' | 'folderStands' | 'askingToAdd' | 'busyAsking'>
   /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
   /** Whether a paired phone may start a saved Flow, and today's count. The window sets it; the phone's door admits against it. */
@@ -284,7 +284,7 @@ export interface HostContext {
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
   /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
   readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
-  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'set' | 'propose' | 'decline'>
+  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'review' | 'checkReview' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>
@@ -826,7 +826,8 @@ export interface HostContext {
      */
     admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
-    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
+    /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. */
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it

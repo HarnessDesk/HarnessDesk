@@ -92,6 +92,23 @@ it('selecting Timeline or Flow changes main only, while selecting a row explicit
   } finally { act(() => root.unmount()); container.remove() }
 })
 
+/* The panel's being open is remembered across a restart and the row chosen in it is not, so it came back empty (#2906). */
+it('a panel that comes back open with no row chosen shows the Run’s own details, then the row that is chosen', () => {
+  const store = runDockStore(), fixture = runFixture()
+  const container = document.createElement('div'), root = createRoot(container)
+  const show = (selectedRow: string | null) => act(() => root.render(<StoreProvider store={store}><TopBarProvider><RunDockProvider><PaneProvider scope={scope('dock-team')}>
+    <RunWorkspace model={runTimeline(fixture)} number={1} selectedRow={selectedRow} onSelect={() => {}} inspector={{ input: fixture, seats: [] }} />
+    <aside><RunDetailsView inspectionOnly /></aside>
+  </PaneProvider></RunDockProvider></TopBarProvider></StoreProvider>))
+  try {
+    show(null)
+    expect(container.querySelector('aside [aria-label="Team Run facts"]')).not.toBeNull()
+    show('card-1-1')
+    expect(container.querySelector('aside [aria-label="Team Run facts"]')).toBeNull()
+    expect(container.querySelector('aside')?.textContent).not.toBe('')
+  } finally { act(() => root.unmount()); container.remove() }
+})
+
 it('the explicit Run summary action opens recorded details instead of an empty pane', () => {
   const store = runDockStore(), source = runFixture()
   const fixture = { ...source, execution: { ...source.execution, reason: 'Choose the target before continuing.' } }
@@ -106,7 +123,6 @@ it('the explicit Run summary action opens recorded details instead of an empty p
     act(() => root.render(<StoreProvider store={store}><TopBarProvider><RunDockProvider><PaneProvider scope={scope('dock-team')}>
       <Producer /><aside><RunDetailsView inspectionOnly /></aside>
     </PaneProvider></RunDockProvider></TopBarProvider></StoreProvider>))
-    expect(container.querySelector('aside')?.textContent).toBe('')
     const action = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Review details')!
     expect(action).toBeDefined()
     act(() => action.click())

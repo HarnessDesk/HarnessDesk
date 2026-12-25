@@ -467,7 +467,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         }
         if (assistant !== null) {
           try {
-            request = await holdAssistant(options.host.assistantGround, parsed.method as ClientMethodName, parsed.params as never)
+            const { assistantGround } = options.host
+            // `open` has looked at the folder by now, which takes a moment too.
+            request = await holdAssistant({ ...assistantGround, show: page => { stillAllowed!(); assistantGround.show(page, assistant!) } }, parsed.method as ClientMethodName, parsed.params as never)
             // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
             stillAllowed!()
           } catch (error) {
@@ -567,11 +569,14 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               // Any other start through this door says it came from the command line; the Lead's door stamps nothing.
               : parsed.method === 'flow/start-goal' && !policy
               ? await options.host.clientFlowStart(request as HostParams<'flow/start-goal'>, who.client, 'cli')
+              : parsed.method === 'flow/execution/stop'
+              ? await options.host.clientFlowStop(request as HostParams<'flow/execution/stop'>,
+                policy ? { via: 'lead' } : { via: who.surface === 'mcp' || assistant !== null ? 'mcp' : 'cli', client: who.client })
               : parsed.method === 'team/intent'
               ? await options.host.clientIntent(request as HostParams<'team/intent'>, who.client, who.surface)
               : parsed.method === 'flow/preview' && policy?.preview
               ? await policy.preview(request as HostParams<'flow/preview'>)
-              : await options.host.call(parsed.method, request as never, lifetime.signal, stillAllowed)
+              : await options.host.call(parsed.method, request as never, lifetime.signal, stillAllowed && { name: assistant!, stillAllowed })
             send({ id, ok: true, result })
           }
           audit({ kind: 'client/call', method, tier: tier!, outcome: 'ok' })

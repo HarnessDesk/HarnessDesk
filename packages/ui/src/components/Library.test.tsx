@@ -1988,6 +1988,47 @@ it('E6 hidden Library cancels a late scan before starting usage and rereads on r
   expect(container.textContent).toContain('fresh')
 })
 
+it('counts the runtimes to import between only once the page has read them again (#2933)', async () => {
+  const both = library([entry('fresh', ['reaches', 'absent'])])
+  const alone: Library = { ...both, runtimes: both.runtimes.slice(0, 1), entries: [] }
+  const replies: { answer: (value: Library) => void; refuse: (error: Error) => void }[] = []
+  const request = vi.fn(async (method: string, _params?: unknown) => method === 'library/read' ? new Promise<Library>((answer, refuse) => { replies.push({ answer, refuse }) })
+    : method === 'library/usage' ? { generatedAt: 1, sessionsScanned: 0, skills: {} } : [])
+  const snapshot = { ...emptySnapshot(), status: 'open', agents: [] } as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request } } as unknown as AppStore
+  const draw = async (active: boolean, intent: number) => act(async () => root.render(<StoreProvider store={store}><DestinationPageScope owner="destination:library" active={active}>
+    <LibrarySection section="skill" onSection={() => {}} importIntent={intent} />
+  </DestinationPageScope></StoreProvider>))
+  const opened = () => document.body.querySelector('[role="dialog"]')
+  await draw(true, 0)
+  await act(async () => replies[0]!.answer(alone))
+  await draw(false, 0)
+
+  // A second runtime was added meanwhile, and its card leads back here: the old count is not an answer.
+  await draw(true, 1)
+  expect(opened()?.textContent).toContain('Reading what each runtime has…')
+  expect(opened()?.textContent, 'nothing is said from the reading before').not.toContain('is added')
+  await act(async () => replies[1]!.answer(both))
+  expect(opened()?.textContent).not.toContain('Importing needs two runtimes')
+  expect(opened()?.querySelectorAll('[role="radiogroup"]').length).toBe(2)
+
+  await draw(false, 1)
+  await draw(true, 1)
+  await act(async () => replies[2]!.answer(alone))
+  await draw(false, 1)
+  await draw(true, 2)
+  await act(async () => replies[3]!.refuse(new Error('The folder could not be opened.')))
+  expect(opened()?.textContent).toContain('The library could not be read: The folder could not be opened.')
+  expect(opened()?.textContent, 'a failed reading counts nothing').not.toContain('is added')
+
+  // Cancelled while it reads: the answer does not bring the question back.
+  await draw(false, 2)
+  await draw(true, 3)
+  await act(async () => [...opened()!.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!.click())
+  await act(async () => replies[4]!.answer(both))
+  expect(opened()).toBeNull()
+})
+
 it('omits reserved folders and skills without any nonempty definition from both views', async () => {
   const real = entry('review', ['reaches', 'reaches'], { description: 'Read `src/` first. <script>bad()</script>' })
   await mount(library([entry('_hd', ['reaches', 'reaches']), entry('empty', ['hollow', 'absent']), real]))

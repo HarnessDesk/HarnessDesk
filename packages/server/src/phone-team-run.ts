@@ -1,7 +1,9 @@
 import type {
-  EvidenceRecord, FlowExecution, FlowPolicy, Intent,
+  EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
+import { landedWords } from '@harnessdesk/protocol'
+import { approvedInPlace, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
 import { scrub, scrubText } from './phone-redact.js'
 
@@ -32,7 +34,7 @@ export interface PhoneRunFacts {
   /** The Team's latest run, of the current Flow format. */
   readonly execution: FlowExecution
   /** The Team's board. */
-  readonly cards: readonly Pick<Intent, 'id' | 'title' | 'state' | 'role' | 'outcome'>[]
+  readonly cards: readonly Pick<Intent, 'id' | 'title' | 'state' | 'role' | 'outcome' | 'handoff'>[]
   /** Every fact the desk recorded for the Team, in the order written. */
   readonly records: readonly EvidenceRecord[]
   /**
@@ -48,6 +50,8 @@ export interface PhoneRunFacts {
    * it cannot.
    */
   readonly asks: readonly PhoneRunNeed[]
+  /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
+  readonly landed?: FlowLanded | null
 }
 
 const STEPS = 40
@@ -127,7 +131,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const lastRound = execution.rounds.at(-1)
   const steps: PhoneRunStep[] = execution.rounds.slice(-STEPS).map(round => {
     const kind = stepKind(policy, round.role)
-    const outcomes = [...new Set(round.cards.flatMap(id => { const word = cardOf.get(id)?.outcome; return word ? [word] : [] }))]
+    const outcomes = [...new Set(round.cards.flatMap(id => { const card = cardOf.get(id), word = card && (kind === 'person' ? shownOutcome(card) : card.outcome); return word ? [word] : [] }))]
     // A step is done when its cards were answered, or the Flow went on past it. A Run that stopped closes every
     // round, so the last one, left unanswered there, reads as stopped, never as done.
     const complete = round !== lastRound || round.cards.every(id => { const card = cardOf.get(id); return card?.state === 'done' && !!card.outcome })
@@ -190,7 +194,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     for (const id of round.cards) {
       const card = cardOf.get(id)
       if (!card || card.state === 'done' || card.state === 'abandoned') continue
-      desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: 'This step is decided at the computer.' })
+      const there = kind === 'person' && facts.landed ? `${scrub(landedWords(facts.landed), 160)} ` : ''
+      desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: `${there}This step is decided at the computer.` })
     }
   }
   if (execution.keptAnswer) desk.push({ kind: 'desk', title: 'An answer you gave is waiting to be sent again', detail: 'Continue it at the computer.' })
@@ -199,7 +204,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
   const needs = [...facts.asks, ...desk]
 
   // A merge the person recorded, at whichever of their steps: the change has landed.
-  const merged = execution.rounds.some(round => stepKind(policy, round.role) === 'person' && round.cards.some(id => cardOf.get(id)?.outcome === 'merged'))
+  const landings = execution.rounds.flatMap(round => stepKind(policy, round.role) === 'person' ? round.cards : []).flatMap(id => { const card = cardOf.get(id); return card?.outcome === 'merged' ? [card] : [] })
+  const merged = landings.length > 0
+  // Approved on the branch the Team worked on: the change is where it belongs, and nobody merged anything.
+  const inPlace = merged && landings.every(approvedInPlace)
   // A round of agents or a check with a card nobody answered left work undone: a reviewer that had not spoken, a
   // repair that was asked for and not made. Stopped or stalled there, the Run is not ready, whatever was recorded
   // before. It is read from the cards, which keep their answers: a Run that stops has every round marked closed,
@@ -254,6 +262,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
 
   const by = execution.startedBy
   const startedByName = by?.via === 'phone' ? scrub(by.name ?? '', 40) : ''
+  const stopper = runStopper(execution.end)
+  const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
@@ -264,9 +274,10 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
     state, ...(reason ? { reason } : {}),
+    ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },
-    checks, reviews, landing,
+    checks, reviews, landing, ...(inPlace ? { landedInPlace: true as const } : {}),
   }
 }
 

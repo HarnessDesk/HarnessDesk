@@ -23,7 +23,7 @@ export type AssistantMay = Readonly<Record<AssistantPermission, boolean>>
 
 /** What each permission is called and covers: the same words on the page, in Settings, and in a terminal where there is no window. */
 export const ASSISTANT_PERMISSION_WORDS: Readonly<Record<AssistantPermission, { readonly label: string; readonly covers: string }>> = {
-  look: { label: 'Read', covers: 'Agents, projects, plugins, tasks, results and code changes, but not your own chats. What it reads goes to that assistant’s provider.' },
+  look: { label: 'Read', covers: 'Agents, projects, plugins, tasks, results and code changes, but not your own chats. It can also bring up one of your projects, or ask you to add one. What it reads goes to that assistant’s provider.' },
   start: { label: 'Start work', covers: 'Tasks, saved Flows and plugin tools, in the projects you have open. This can use your agents’ plans.' },
   settings: { label: 'Change settings', covers: 'Models, options, and plugins on or off. It can also bring up the sign-in and install pages for you.' },
 }
@@ -100,7 +100,9 @@ export type AssistantPageRequest =
   /** The source is filled in and nothing more: the page reads it, over the network or from a folder, once the person goes on. */
   | { readonly page: 'installPlugin'; readonly source: string }
   /** A folder to add as a project: the one that stood there when the assistant asked, so another put in its place is not what the person adds. */
-  | { readonly page: 'addProject'; readonly folder: WorkspaceFolderBinding }
+  | { readonly page: 'addProject'; readonly folder: WorkspaceFolderBinding; /** The assistant opened HarnessDesk on it, so the window goes there once it is added. */ readonly show?: true }
+  /** A project that is open here, by the path the person opened it by: the window goes to it. */
+  | { readonly page: 'project'; readonly path: string }
 
 export interface AssistantsState {
   readonly assistants: readonly Assistant[]

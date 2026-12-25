@@ -5,7 +5,7 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 
 /** The tool list `harnessdesk mcp` serves, pinned: a change here is a change to what every MCP client sees. */
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
-  ['connect', 'read', ['start', 'settings'], []],
+  ['connect', 'read', ['folder', 'start', 'settings'], []],
   ['agents', 'read', [], []],
   ['agent_show', 'read', ['agent'], ['agent']],
   ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],

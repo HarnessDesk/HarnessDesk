@@ -1,6 +1,7 @@
 import { flowModel, stepName } from './flow-model'
 import { flowOverlay, type FlowStepState } from './flow-overlay'
 import { teamRunStory } from './run-story'
+import { runStopper } from '@harnessdesk/client/views'
 import { roundWords } from './team-run-facts'
 import { teamListRow, teamNeedsSeat, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
 import { strandedWhy } from './stranded'
@@ -42,7 +43,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  // Each attention card says what it wants and what opening the Team is for; the
  // card shows its first sentence, so that sentence carries the ask.
  const attention=():string=>{
-  if(fromRun && execution?.state==='stopped' && end?.kind==='stopped' && end.by==='person'){
+  if(fromRun && execution?.state==='stopped' && runStopper(end)?.who==='person'){
    const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned').length
    const note=execution.reason && !/^(?:You|The person) stopped this (?:Run|flow)\b/i.test(execution.reason)?` Your note: ${execution.reason}`:''
    return `Open the Team to run it again, or wrap it when you are done.${left?` ${left} unfinished ${left===1?'task is':'tasks are'} kept.`:''}${note}`

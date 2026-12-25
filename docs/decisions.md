@@ -6708,7 +6708,7 @@ A conversation that reached its usage limit used to stop where it was. The usage
 - **A failed start is refunded.** A start the desk refuses after admitting it gives its slot back, so a typo does not use up the day.
 - **Only saved flows, attended.** The start's source must be exactly a flow saved in the project, the person's flows or the app, and the run is attended, so a seat whose ceiling it cannot hold asks the person. An MCP client never raises a ceiling: `--unattended` is not offered, and the desk refuses it anyway. Rejected: flows written by the agent (it would choose its own permissions).
 - **The framing is not shared with `packages/mcp-tools`.** That binary reads stdin as soon as it is imported, and the command line may import only the protocol and the client, so the forty lines of JSON-RPC framing are mirrored and a test holds the two to the same rules.
-- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run.
+- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run. Who stopped one is stamped the same way (`end.via`): a stop an assistant or the Lead asked for used to read "Stopped by you", because every stop through a door was recorded as the person's. `end.by` stays `person` for them, since the engine only asks whether somebody chose the stop.
 
 ## The menu bar figure follows the current agent — 2026-11-11
 
@@ -10169,6 +10169,15 @@ computer stays in view: Codex states that Workspace write asks before each
 edit where its Windows sandbox is not ready as one option note under the
 list, rather than as that row's second line.
 
+On Linux the system may not let that sandbox start at all: a new Ubuntu 24.04
+does not. Codex has no call that says so, and its cards ask to "retry without
+sandbox" as if the command were at fault. So the adapter has Codex run a
+program that does nothing inside the sandbox, in the background, when it is up
+and as each turn starts, and such a card then says what stands in the way. The
+card and not a note under the list: it is where the person decides, a phone
+shows it, and an open list would go on saying it after the fix, which needs no
+restart.
+
 The same audit found menus whose rows grew a line only while something
 ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
 moment printed every hover at once. Changing what `disabled` does would have
@@ -10585,6 +10594,11 @@ go through the same dialog. The digest is defined over files and links by
 path, without times or modes, so an index author can compute it from any
 unpacked copy.
 
+HarnessDesk keeps an index of its own at `https://harnessdesk.app/plugins.json`
+(owner, 2026-12-24). It stays off by default like any other: while no index is
+set, the page has one button that sets it, and nothing is saved or read until
+that is pressed.
+
 Uninstall deleted a plugin's stored secrets on one click from its page. A
 secret is not shown again, so deleting one costs a trip to the service that
 issued it. Uninstall now asks first from every place that offers it, names
@@ -10869,6 +10883,30 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
+- **A host starts again after the power was cut.** A host that ends without closing
+  leaves `desk-writer.lock` with its process number, and the next boot gives the
+  same low numbers out again, so a host could be refused by its own old lock at
+  every boot. On Linux the lock now also says which boot and which start of a
+  process took it, and it is left over once its number means another process.
+  A number that is alive here and cannot be told apart counts as running. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  taken over, as before.
+- **Another boot is proof only when both hosts had the lock on a disk of their own.**
+  Two machines made from one image can have the same id, and their boots differ
+  while both run. So each host asks its own kernel by which file system the lock
+  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
+  one machine mounts at a time. The old host's answer is in its lock. One side is
+  not enough, because a disk that is local here can be shared from here, and the
+  type a folder reports is not asked, because a file server can pass on its own.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, a host that was
+  frozen and restored in place, which keeps its number and has a new start, and a
+  shared folder mounted over the data folder in the instant between the last look
+  at an old lock and its removal, which goes by path as it always did.
+- **Still for a hand:** a cut while the lock is being written, or while an old one
+  is being taken over. Both are short, two seconds longer while another disk of the
+  machine hangs, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
@@ -11626,3 +11664,37 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## An assistant opens HarnessDesk on the project it works in — 2026-12-25
+
+A person working in a folder asked their assistant to open HarnessDesk, and it
+came up on whatever it had last shown. `connect` now takes that folder.
+
+- **A call of its own, not a field in the greeting.** `client/project/show` is
+  asked after the desk has let the assistant in, and only when the desk lists it.
+  Rejected: the folder in `client/hello`, which a desk from before this refuses
+  whole, so a newer assistant would not have connected at all; and which would
+  have put the folder on the page that asks about the assistant itself.
+- **Read is enough.** It adds nothing and starts nothing: the window goes to a
+  project that is open, or the person is asked about one that is not. Asking for
+  Start work to be shown a page would have ticked more than the sentence meant.
+- **The person's no holds.** `connect` begins every conversation, so it asks about
+  a folder once while HarnessDesk is open, whatever the answer. `open` passes on
+  the person's own request and asks each time. A question nobody answered is not
+  an answer.
+- **Everything else is one sentence.** A folder that is missing, is the home
+  folder or was turned down gets the same words, so an assistant learns nothing of
+  the computer by naming folders. Only a folder the person is being asked about is
+  answered differently, as `open` always did.
+- **Add project goes there.** The question from `open` still leaves the page the
+  person is on alone; from `connect` going there is what was asked for.
+- **Going to a project never adds it.** Opening a folder is what adds it, so a
+  project closed while the window was on its way would have come back. The desk
+  refuses that in the step that writes the list (`listed`). A person who goes
+  somewhere else meanwhile stays there.
+- **What an assistant asked for goes with it.** Taking Read from an assistant, or
+  removing it, takes down its question, and a page no window has opened yet,
+  unless another one that still may has asked for the same. What a window has
+  already opened is the person's to close.
+- **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
+  and its folder is shown on it, as when they change project themselves.

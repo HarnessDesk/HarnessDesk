@@ -14,19 +14,19 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[]) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[], left?: object | 'failed' | (() => Promise<object>), mode: 'review' | 'answer' = 'review', landed?: ReviewCandidate['landed']) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
-  const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
-    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true, ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
+  const execution = { ...input.execution, ...(mode === 'answer' ? { goal: 'room' } : {}), ...(left ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } as never } : {}), document: { ...input.execution.document, flow: { ...input.execution.document.flow,
+    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], ...(mode === 'review' ? { review: true } : {}), ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
   } } }
   const sourceIntent = input.cards.find(one => one.id === 6)!
   const intent = title ? { ...sourceIntent, title } : sourceIntent
   // Attempts that answered in words: each left its answer on its card and committed nothing, so both are main's tip.
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
-  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
+  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(landed ? { landed } : {}), ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
-  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
+  let snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
     ...(opened ? { goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: opened }]]) } : {}),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
     ...(seated ? {
@@ -37,14 +37,18 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
+    if (method === 'finding/list' && left && left !== 'failed') return typeof left === 'function' ? await left() : left
     throw new Error(method)
   })
   const decideFlowReview = vi.fn(async () => execution), onClose = vi.fn()
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
-    decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn() } as unknown as AppStore
-  await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={onClose} /></StoreProvider>))
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
+    decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn(), readFinding: vi.fn(async () => ({ finding: LEFT, records: [], seat: null, next: null, problem: null })) } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode={mode} onClose={onClose} /></StoreProvider>))
   const choose = async () => { await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))!.click()) }
-  return { choose, decideFlowReview, onClose, request, store }
+  // The ledger moved: what `finding/changed` leaves in the window's own state.
+  const moved = () => act(async () => { snapshot = { ...snapshot, findingRevisions: new Map([['room', (snapshot.findingRevisions.get('room') ?? 0) + 1]]) }; for (const one of listeners) one() })
+  return { choose, decideFlowReview, onClose, request, store, moved }
 }
 
 it('holds the answer choices until it can name the verified destination', async () => {
@@ -203,7 +207,7 @@ it('keeps its own words on the primary button while the attempts load, and says 
 it('says a change merged outside the question is already there, and records that', async () => {
   const r = await rig(undefined, 'merged', false, { ...REFS, headSha: SHAPE_REV[1]! })
   await r.choose()
-  expect(document.body.textContent).toContain('main is already at Attempt B, so nothing is left to merge.')
+  expect(document.body.textContent).toContain('main already has Attempt B, so nothing is left to merge.')
   expect(document.body.textContent).not.toContain('changed no files')
   await act(async () => button('I merged it').click())
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
@@ -289,6 +293,158 @@ it('offers no comparison when no record says where the first agent began', async
   expect(button('Show diff')).toBeUndefined()
   expect(document.body.textContent).toContain('The commit it began from could not be confirmed')
   expect(button('Approve').disabled).toBe(false)
+})
+
+/* A Team that moved to its own branch in a later round had already put the first one on main. The dialog offered the
+   repair alone, compared it with the tip that held the fix, and said that dropping merged nothing (#2932). */
+it('says what the Team already put on the branch, and compares the whole change with where the Run began', async () => {
+  const landed = { branch: 'main', at: 'c1c1c1c'.padEnd(40, '0'), since: 'd'.repeat(40) }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the change into main', false, undefined, undefined, 'review', landed)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the rest of the change')
+  await r.choose()
+  const said = 'This Team’s revision c1c1c1c is already on main. Show diff has the whole change.'
+  expect(document.body.textContent, 'before an answer is picked').toContain(said)
+  expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([
+    'Approve and mergeMerges the rest of Attempt B into main, then records merged.',
+    'Drop itRecords dropped. Revision c1c1c1c stays on main; the rest is not merged, and the attempt’s branch is left as it is.',
+  ])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
+  expect(document.body.textContent).toContain(`${said} The answer is saved only after the picked commit is verified on main.`)
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+})
+
+/* main was put back after the card was made: the card keeps its words, and the question is asked as it is now. */
+it.each(['Merge the rest of the change into main', 'Approve the reviewed change'])('asks for the whole merge under "%s" once nothing of it is on the branch', async (title) => {
+  await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, title)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the reviewed change')
+})
+
+it('says that an attempt was made without what the Team put on the branch', async () => {
+  const landed = { branch: 'main', at: 'c1c1c1c'.padEnd(40, '0'), since: 'd'.repeat(40), apart: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, undefined, 'review', landed)
+  await r.choose()
+  expect(document.body.textContent).toContain('This Team’s revision c1c1c1c is already on main. Attempt B was made without it.')
+  expect(document.body.textContent).toContain('Merges Attempt B into main, then records merged.')
+  // Neither comparison holds the other's change, so both can be read.
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.filter(([method]) => method === 'git/diffRange').at(-1)?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')].at(-1)!.click())
+  await act(async () => button('Show c1c1c1c').click())
+  expect(r.request.mock.calls.filter(([method]) => method === 'git/diffRange').at(-1)?.[1]).toMatchObject({ from: landed.since, to: landed.at })
+})
+
+it('leaves a merge made outside the question the person’s own', async () => {
+  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the change into main', false, undefined, undefined, 'review', landed)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label'), 'no rest is left').toBe('Merge the reviewed change')
+  await r.choose()
+  expect(document.body.textContent).toContain(`This Team’s revision ${SHAPE_REV[1]!.slice(0, 7)} is already on main.`)
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
+  expect(document.body.textContent).toContain('main already has Attempt B, so nothing is left to merge.')
+  await act(async () => button('I merged it').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
+})
+
+it('asks for an answer, not a merge, when the whole change is on the branch under another name', async () => {
+  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const, inPlace: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Approve the reviewed change', false, undefined, undefined, 'review', landed)
+  await r.choose()
+  expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([
+    'ApproveAlready on main, where the Team worked. Nothing is merged.',
+    `Drop itRecords dropped. Revision ${SHAPE_REV[1]!.slice(0, 7)} stays on main.`,
+  ])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  await act(async () => button('Approve').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
+})
+
+it('names the revision that stays when a change made on the branch itself is dropped', async () => {
+  const branches = [{ name: 'lane-2', sha: SHAPE_REV[1]!, current: true, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false }]
+  const landed = { branch: 'lane-2', at: SHAPE_REV[1]!, since: 'd'.repeat(40) }
+  const r = await rig(undefined, ['merged', 'dropped'], false, { ...REFS, branch: 'lane-2', branches }, false, false, undefined, undefined, false, [], undefined, 'review', landed)
+  await r.choose()
+  expect(document.body.textContent).toContain(`Records dropped. Revision ${SHAPE_REV[1]!.slice(0, 7)} stays on lane-2.`)
+  expect(document.body.textContent).not.toContain('This Team’s revision')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  expect(document.body.textContent, 'the Run says where it began, whatever its Seats’ records say').not.toContain('could not be confirmed')
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+})
+
+const LEFT = { id: 'f1', origin: { goal: 'room', run: 'run-comparison', round: 2, card: 3, seat: 'seat-1', at: SHAPE_REV[1]! }, ownerGoal: 'room', title: 'Totals are not rounded to cents',
+  body: 'Two items of 0.1 and 0.2 print 0.30000000000000004.', category: 'ordinary', blocking: false, related: null, anchor: { path: 'src/total.js', line: 4, side: 'RIGHT' },
+  lifecycle: { state: 'open', confirmed: false, repairs: [] }, sequence: 1, evidence: [], posted: [], restored: false, problem: null }
+const page = (over: object = {}) => ({ goal: 'room', stamp: 's', rows: [LEFT], next: null, totals: { all: 3, open: 1, blocking: 0 }, problem: null, ...over })
+const asked = (left?: Parameters<typeof rig>[10], mode: 'review' | 'answer' = 'review') => rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, left, mode)
+const lists = (r: Awaited<ReturnType<typeof rig>>) => r.request.mock.calls.filter(([method]) => method === 'finding/list').length
+
+it('names the findings an answer leaves open, and opens one to read it whole', async () => {
+  const r = await asked(page())
+  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', run: 'run-comparison', filter: 'open' })
+  const row = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent?.includes('Totals are not rounded to cents'))!
+  expect(row.textContent).toContain('src/total.js:4')
+  expect(row.textContent).toContain('Advisory')
+  expect(document.body.textContent).toContain('Findings still open')
+  await act(async () => row.click())
+  expect((r.store as unknown as { readFinding: ReturnType<typeof vi.fn> }).readFinding).toHaveBeenCalledWith('room', 'f1')
+})
+
+it('says how many more are open than one page names, and says so when they cannot be read', async () => {
+  await asked(page({ next: 'more', totals: { all: 60, open: 12, blocking: 0 } }))
+  expect(document.body.textContent).toContain('11 more are in this Team’s Findings.')
+  act(() => root.render(null))
+  // It could not be read: that is said, it can be asked again, and the answer stays the person's to give.
+  const r = await asked('failed')
+  expect(document.body.textContent).toContain('The findings that are still open could not be read.')
+  await act(async () => button('Try again').click())
+  expect(lists(r)).toBe(2)
+  await r.choose()
+  await drop()
+  expect(button('Record answer').disabled).toBe(false)
+})
+
+const drop = () => act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Drop it'))!.click())
+
+it('takes no answer until the findings it leaves open can be named', async () => {
+  let land!: (page: object) => void
+  const r = await asked(() => new Promise<object>(resolve => { land = resolve }))
+  await r.choose()
+  await drop()
+  expect(document.body.textContent).toContain('Reading the findings that are still open…')
+  expect(button('Record answer').disabled).toBe(true)
+  await act(async () => land(page()))
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  expect(button('Record answer').disabled).toBe(false)
+})
+
+it('reads the findings again when the ledger moves, and drops an answer to the older question', async () => {
+  const landing: ((page: object) => void)[] = []
+  const r = await asked(() => new Promise<object>(resolve => { landing.push(resolve) }))
+  await act(async () => landing[0]!(page()))
+  await r.moved()
+  // The list it has stays up while the newer one is read.
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  await r.moved()
+  await act(async () => landing[2]!(page({ rows: [{ ...LEFT, id: 'f2', title: 'A discount below zero is accepted' }] })))
+  await act(async () => landing[1]!(page()))
+  expect(document.body.textContent).toContain('A discount below zero is accepted')
+  expect(document.body.textContent).not.toContain('Totals are not rounded to cents')
+})
+
+it('names them for a step answered in words too, and shows a path without control characters', async () => {
+  const r = await asked(page({ rows: [{ ...LEFT, anchor: { ...LEFT.anchor, path: 'src/\u0007total.js' } }] }), 'answer')
+  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', run: 'run-comparison', filter: 'open' })
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  expect(document.body.textContent).toContain('src/total.js:4')
+})
+
+it('says nothing of findings when none is open, or when the Run keeps none', async () => {
+  await asked(page({ rows: [], totals: { all: 2, open: 0, blocking: 0 } }))
+  expect(document.body.textContent).not.toContain('Findings still open')
+  act(() => root.render(null))
+  const r = await asked()
+  expect(r.request.mock.calls.some(([method]) => method === 'finding/list')).toBe(false)
 })
 
 it('records a drop without merging anything', async () => {

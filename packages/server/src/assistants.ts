@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { open, readFile, rename, rm } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   ASSISTANT_PERMISSIONS, assistantName,
-  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState, type AssistantWhere,
+  type Assistant, type AssistantAsk, type AssistantHelloAsk, type AssistantMay, type AssistantPage, type AssistantPageRequest, type AssistantPermission, type AssistantsState, type AssistantWhere, type WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
 import { AccountAssistants, type AccountLink } from './account-assistants.js'
@@ -46,6 +47,7 @@ const inOrder = (permissions: Iterable<AssistantPermission>): AssistantPermissio
   const held = new Set(permissions)
   return ASSISTANT_PERMISSIONS.filter(one => held.has(one))
 }
+const folderKey = (folder: WorkspaceFolderBinding): string => JSON.stringify([folder.path, folder.identity ?? null])
 const mayOf = (assistant: AssistantMay): AssistantMay => ({ look: assistant.look, start: assistant.start, settings: assistant.settings })
 
 export type AssistantEvent = 'asked' | 'allowed' | 'refused' | 'changed' | 'removed'
@@ -79,7 +81,9 @@ export class Assistants {
   readonly #waiting = new Map<string, Waiting>()
   #assistants: readonly Assistant[] = []
   /** The page an assistant asked the window to open: the newest one, until a window has opened it, or the folder question, until it is answered. */
-  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout> } | null = null
+  #page: { readonly asked: AssistantPage; readonly expiry: ReturnType<typeof setTimeout>; /** Everyone that asked for it, and whether they asked to go to the folder; `null` is the command line. */ readonly by: Map<string | null, boolean> } | null = null
+  /** The folders the person has answered about, so opening HarnessDesk from one does not ask again. Kept while this desk is open. */
+  readonly #answered = new Set<string>()
   #loaded: Promise<void> | null = null
   /** What the file held that this desk could not read: kept beside it before the first write, or, from a newer desk, never written over. */
   #unread: 'damaged' | 'newer' | null = null
@@ -194,6 +198,7 @@ export class Assistants {
       this.#options.record?.('changed', held.name, may, 'this-computer')
       // A page still up shows what stood before this. Answering it would put that back.
       this.#close(held.name, true)
+      if (!may.look) this.#withdraw(held.name)
     })
   }
 
@@ -204,6 +209,7 @@ export class Assistants {
       await this.#write(this.#assistants.filter(one => one !== held))
       this.#options.record?.('removed', held.name, null, 'this-computer')
       this.#close(held.name, false)
+      this.#withdraw(held.name)
     })
   }
 
@@ -212,35 +218,62 @@ export class Assistants {
    * opens one, which finds it here. A host that never has one can still ask
    * about a folder, in the terminal, but has nowhere to sign in or install.
    * Asking about a folder is a question, and nothing takes its place before
-   * the person has answered it or it has lapsed.
+   * the person has answered it or it has lapsed. `by` is the assistant asking:
+   * once the person has taken Read from it, nothing it asked for is still up.
    */
-  show(page: AssistantPageRequest): void {
+  show(page: AssistantPageRequest, by?: string): void {
+    const who = by === undefined ? null : assistantName(by)
     if (this.#options.noWindow && page.page !== 'addProject') {
       throw refusal('assistantNoWindow', page.page === 'signIn'
         ? 'This HarnessDesk has no window to sign in with. The person signs that agent in on that computer.'
+        : page.page === 'project' ? 'This HarnessDesk has no window to show it in.'
         : 'This HarnessDesk has no window to install a plugin in. The person does that on that computer.')
     }
     const open = this.#page?.asked
     if (open?.page === 'addProject') {
-      if (page.page === 'addProject' && page.folder.path === open.folder.path && page.folder.identity === open.folder.identity) return
-      throw refusal('assistantsBusy', `HarnessDesk is already asking the person about a folder. Ask them to answer ${this.answersIn}, then call again.`)
+      if (page.page === 'addProject' && folderKey(page.folder) === folderKey(open.folder)) {
+        // The same question. Opening HarnessDesk on the folder adds only that the window goes there after a yes.
+        this.#page!.by.set(who, page.show === true || this.#page!.by.get(who) === true)
+        this.#settleShow()
+        return
+      }
+      throw refusal('assistantsBusy', this.busyAsking)
     }
+    const same = this.#page && open && isDeepStrictEqual({ ...open, id: '' }, { ...page, id: '' }) ? this.#page.by : []
     if (this.#page) clearTimeout(this.#page.expiry)
     const asked: AssistantPage = { ...page, id: randomUUID() }
-    const expiry = setTimeout(() => { void this.shown(asked.id) }, ASSISTANT_ASK_MS)
+    const expiry = setTimeout(() => { this.#takeDown(asked.id) }, ASSISTANT_ASK_MS)
     expiry.unref()
-    this.#page = { asked, expiry }
+    this.#page = { asked, expiry, by: new Map([...same, [who, page.page === 'addProject' && page.show === true]]) }
     this.#changed()
   }
 
   /** A window has opened the page, or the person has answered about the folder, so the next one to connect does not open it again. */
   async shown(id: string): Promise<AssistantsState> {
-    if (this.#page?.asked.id === id) {
-      clearTimeout(this.#page.expiry)
-      this.#page = null
-      this.#changed()
-    }
+    const page = this.#page?.asked
+    if (page?.id === id && page.page === 'addProject') this.#answered.add(folderKey(page.folder))
+    this.#takeDown(id)
     return this.state()
+  }
+
+  /**
+   * Where a folder stands with the person: they are being asked whether to add it, or about another one first, or they
+   * have answered about it since this desk opened. A folder that cannot be asked about is `null`.
+   */
+  folderStands(folder: WorkspaceFolderBinding | null): 'asking' | 'busy' | 'answered' | null {
+    const open = this.#page?.asked
+    if (open?.page === 'addProject') return folder && folderKey(folder) === folderKey(open.folder) ? 'asking' : 'busy'
+    return folder && this.#answered.has(folderKey(folder)) ? 'answered' : null
+  }
+
+  /** What an assistant is told once the person is asked about the folder it opened HarnessDesk on. */
+  get askingToAdd(): string {
+    return `HarnessDesk is asking the person whether to add this folder as a project. Ask them to answer ${this.answersIn}${this.#options.noWindow ? '' : '. It goes to the project once they add it.'}`
+  }
+
+  /** What it is told while the person is asked about another folder. */
+  get busyAsking(): string {
+    return `HarnessDesk is already asking the person about a folder. Ask them to answer ${this.answersIn}, then call again.`
   }
 
   /** The desk is closing: the pages go with it, and a call still waiting is told to come back. Resolves once what was answered is saved. */
@@ -250,6 +283,30 @@ export class Assistants {
     this.#page = null
     this.#listeners.clear()
     await this.#chain
+  }
+
+  /** What an assistant asked for goes with it, unless another one that still may has asked for the same. */
+  #withdraw(name: string): void {
+    if (!this.#page?.by.delete(name)) return
+    if (this.#page.by.size === 0) this.#takeDown(this.#page.asked.id)
+    else this.#settleShow()
+  }
+
+  /** The window goes to an added folder while someone who still may has asked it to. */
+  #settleShow(): void {
+    const page = this.#page
+    if (page?.asked.page !== 'addProject') return
+    const { show: before = false, ...asked } = page.asked, show = [...page.by.values()].includes(true)
+    if (show === before) return
+    this.#page = { ...page, asked: show ? { ...asked, show } : asked }
+    this.#changed()
+  }
+
+  #takeDown(id: string): void {
+    if (this.#page?.asked.id !== id) return
+    clearTimeout(this.#page.expiry)
+    this.#page = null
+    this.#changed()
   }
 
   #notAllowed(): Error {
@@ -360,6 +417,7 @@ export class Assistants {
       const least = kept.filter(one => one.id !== next.id).reduce((worst, one) => worth(one) < worth(worst) ? one : worst)
       await this.#write(kept.filter(one => one !== least))
       this.#close(least.name, false)
+      this.#withdraw(least.name)
       return
     }
     await this.#write(kept)

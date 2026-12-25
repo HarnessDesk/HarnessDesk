@@ -179,6 +179,18 @@ export class ConsentPolicyStore {
     return { chosen: this.#data.projects[project] ?? {}, proposals: this.#data.proposals[project] ?? {}, askUnchosen: this.#data.askUnchosen === true }
   }
 
+  /** What the person chose for one plugin's rows in every project, by the project's folder; and `askUnchosen`, as in `project`. */
+  async plugin(plugin: string): Promise<{ readonly chosen: ReadonlyMap<string, Readonly<Record<string, ConsentCell>>>; readonly askUnchosen: boolean }> {
+    // A choice still being written counts: it will hold by the time the package is in place.
+    await this.#writes
+    await this.#load()
+    if (this.#damaged) return { chosen: new Map(), askUnchosen: true }
+    return {
+      chosen: new Map(Object.entries(this.#data.projects).flatMap(([project, rows]) => Object.hasOwn(rows, plugin) ? [[project, rows[plugin]!] as const] : [])),
+      askUnchosen: this.#data.askUnchosen === true,
+    }
+  }
+
   /**
    * The person's choice for one row; null clears it, back to the plugin's
    * default (or to Ask, after a table that could not be read). Settles any

@@ -1498,7 +1498,7 @@ export const TeamRoomPane = ({
               attempts={<Rows>
                 {comparisonTimeline?.rows.filter(one => one.attempt).map(one => <Row key={one.id}
                   mark={<Chip size="sm" tone={one.card === mergeReceipt.card ? 'brand' : 'neutral'}>{one.attempt?.replace(/^Attempt /, '')}</Chip>}
-                  title={<>{sanitizeText(seats.find(seat => seat.record.id === one.seat)?.name ?? one.attempt ?? 'Attempt')} · {one.card === mergeReceipt.card ? choseOnly ? 'chosen' : `merged into ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
+                  title={<>{sanitizeText(seats.find(seat => seat.record.id === one.seat)?.name ?? one.attempt ?? 'Attempt')} · {one.card === mergeReceipt.card ? choseOnly ? 'chosen' : `${mergeReceipt.already ? 'approved, already in' : 'merged into'} ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
                   desc={one.card === mergeReceipt.card && choseOnly ? undefined : one.card === mergeReceipt.card ? <>{shortSha(mergeReceipt.commit)}{one.change && <> · {one.change.files} files · <ChangeStats added={one.change.added} removed={one.change.removed} /></>}</> : 'The attempt stays in this Run'}
                   control={<Button size="sm" variant="outline" onClick={() => {
                     setChosenRun(flowExecution!.id)

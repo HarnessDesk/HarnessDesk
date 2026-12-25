@@ -1005,6 +1005,57 @@ test('a first message with HarnessDesk\'s own envelope names the thread; a plain
   )
 })
 
+test('a name Codex has not answered yet is not replaced by the opening message', async (t) => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const home = mkdtempSync(join(tmpdir(), 'codex-name-'))
+  const hold = join(home, 'hold')
+  writeFileSync(hold, '')
+  const runtime = makeRuntime({ FAKE_CODEX_NAME_HOLD: hold })
+  t.after(() => runtime.dispose())
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  await runtime.start()
+  const tape = recorder(runtime)
+
+  // An assistant names its task, waits a while, and begins without the answer.
+  const session = await runtime.createSession({ cwd: '/w' })
+  const named = session.setTitle('Explain the rounding')
+  await session.send([
+    deskContextContent(wrapContext('Git', 'on branch main')),
+    { type: 'text', text: 'Read price.js and say how it rounds' },
+  ])
+  rmSync(hold)
+  await named
+  await tape.until((events) => events.some((event) => event.type === 'approval/requested'))
+  assert.deepEqual(
+    tape.events.flatMap((event) => event.type === 'session/title' ? [event.title] : []),
+    ['Explain the rounding'],
+  )
+})
+
+test('the opening message names the thread before its turn is asked for, not as it begins', async (t) => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const home = mkdtempSync(join(tmpdir(), 'codex-name-'))
+  const calls = join(home, 'calls.log')
+  const runtime = makeRuntime({ FAKE_CODEX_CALLS: calls })
+  t.after(() => runtime.dispose())
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([
+    deskContextContent(wrapContext('Git', 'on branch main')),
+    { type: 'text', text: 'Read price.js' },
+  ])
+  // Codex refuses a name that reaches it while it is still writing the thread's file.
+  assert.deepEqual(
+    readFileSync(calls, 'utf8').split('\n').filter((method) => method === 'thread/name/set' || method === 'turn/start'),
+    ['thread/name/set', 'turn/start'],
+  )
+})
+
 test('resuming twice returns the same live handle', async (t) => {
   const runtime = makeRuntime()
   t.after(() => runtime.dispose())
@@ -1403,8 +1454,13 @@ test('start model precedence is route, ordinary option, legacy option, then prof
 test('the install command names the package manager that put this Codex here', async () => {
   const { installCommandFor } = await import('../src/runtime.js')
   assert.equal(installCommandFor('/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js'), 'npm i -g @openai/codex')
-  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex'), 'brew install codex')
-  assert.equal(installCommandFor(null), 'brew install codex')
+  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex', 'darwin'), 'brew install codex')
+  assert.equal(installCommandFor(null, 'darwin'), 'brew install codex')
+  // Homebrew is the exception on a Linux server, and is not there at all on Windows.
+  assert.equal(installCommandFor('/nowhere/Cellar/codex/0.1.0/bin/codex', 'linux'), 'brew install codex')
+  assert.equal(installCommandFor('/usr/local/bin/codex-nowhere', 'linux'), 'npm i -g @openai/codex')
+  assert.equal(installCommandFor(null, 'linux'), 'npm i -g @openai/codex')
+  assert.equal(installCommandFor(null, 'win32'), 'npm i -g @openai/codex')
 })
 
 test('a Codex that could not read its catalogue says so on the model option', async () => {
