@@ -428,8 +428,14 @@ values, and whether the current one is risky; no path or account. New sessions m
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
-has an opaque runtime id, the adapter's own scrubbed name and that agent's
-model list; none carries a path or account. A snapshot never starts an agent
+has an opaque runtime id, the name the desk shows for it, scrubbed, and that agent's
+model list; none carries a path or a sign-in. Where an agent has a second account,
+the shown name is the one the person typed for that account ("Work"), so a phone is
+sent it wherever it is told an agent: on a conversation, a usage row, a choice for
+a new session or a Team seat, and in a refusal's sentence. A conversation held by another of
+the agent's accounts is refused with the name that account is signed in under. Only
+the phone's sign-in list says "account 2" instead, and a paired browser is sent
+neither name. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
 agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
@@ -487,7 +493,7 @@ current commit and branch name, the name and state of each step of the Flow,
 the Flow's steps with what leads to what (names, kinds, counts and answer
 words), and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as
-it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
+it reads a session's, and with Run stop the Run it names by its id. No path, sign-in or token is
 in any of it. The notification for a Team that needs its person is the
 Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
