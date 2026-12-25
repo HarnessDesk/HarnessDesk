@@ -835,6 +835,7 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, 
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   if (cutOffRun(item, turn)) {
+    if (turn?.unstartedItems?.some(id => String(id) === String(item.id))) return step(String(item.id), 'run', 'Not run · HarnessDesk quit', { detail: commandTitle(item.command) })
     return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: outputTail(item.output ?? '', cwd, noteTruncated) })
   }
   const action = item.actions[0]
@@ -1127,7 +1128,8 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // "Worked for 8s" beside Stop and jumped to the turn's 20s at the end. The fold a running turn is still adding to
   // (its only one, or the one nothing follows yet) says it is running, so a reader words it as work under way.
   const working = turn.status === 'inProgress'
-  const elapsed = turnElapsedMs(turn, Date.now())
+  // A stop without a recorded end cannot be timed from the moment someone reads it.
+  const elapsed = stoppedTurn && turn.completedAt == null && turn.durationMs == null ? null : turnElapsedMs(turn, Date.now())
   const span = turn.startedAt && turn.completedAt ? turn.completedAt - turn.startedAt : 0
   // Decisions arrive in request order. Count overlapping waits just once and clip to this turn.
   let paused = 0
@@ -1167,7 +1169,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   }
   if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
   // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
-  if (turn.status === 'failed' && !turn.items.some(item => item.type === 'error')) {
+  if (turn.status === 'failed' && !stoppedTurn && !turn.items.some(item => item.type === 'error')) {
     const reason = turn.error?.code === 'auth' || /authentication required|not logged in/i.test(turn.error?.message ?? '')
       ? 'Authentication required. Sign in on the computer or choose another agent.'
       : turn.error?.message ? phoneError(turn.error.message) : 'The agent stopped without a reply. Check the session on the computer.'

@@ -99,6 +99,7 @@ const FORMAT = 1
 const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean): Partial<Turn> | null => {
   if (isCutOff(kept)) {
     return { status: 'failed', ...(kept.error ? { error: kept.error } : {}), interruptedItems: kept.interruptedItems ?? [],
+      ...(kept.unstartedItems?.length ? { unstartedItems: kept.unstartedItems } : {}),
       ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
   }
   if (kept.status === 'inProgress') {

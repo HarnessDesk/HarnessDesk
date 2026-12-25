@@ -146,6 +146,7 @@ import {
   type NoticeItem,
   type SeatCeiling,
   currentTurn,
+  turnWasStopped,
   cardsInPlay,
   cardsLeftBehind,
   flowStepOf,
@@ -5140,9 +5141,10 @@ export class Host {
       if (record.running.size === 0) continue
       // One record that will not cut must not stop the quit for the others.
       try {
+        const awaiting = new Set([...record.approvals.values()].flatMap((ask) => ask.type === 'command' && ask.kind !== 'stdin' && ask.itemId ? [String(ask.itemId)] : []))
         for (const id of [...record.running]) {
           const turn = record.session.turns.find((entry) => entry.id === id)
-          if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now) })
+          if (turn) this.registry.apply(record.runtime, { type: 'turn/completed', sessionId: record.session.id, turn: cutTurn(turn, now, undefined, awaiting) })
           record.running.delete(id)
           // What it changed before the cut goes into the run record too; the quit waits for the line below.
           if (turn) this.#recordTurnFiles(record, String(id))
@@ -18522,11 +18524,12 @@ export class Host {
         const last = record.session.turns.at(-1)
         const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
           last.items.every(item => item.type === 'userMessage')
-        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: hasDueQueued(record),
+        const stopped = last !== undefined && turnWasStopped(last)
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || (last?.status === 'failed' && !stopped), queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: hasDueQueued(record),
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
-          stopped: record.session.turns.at(-1)?.status === 'interrupted',
+          stopped,
           cost: cost && cost.currency === 'USD' ? cost.amount : null,
           preview: record.session.preview || firstAsk(record.session) }]
       }),

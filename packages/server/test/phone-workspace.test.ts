@@ -1623,6 +1623,9 @@ test('finished counts follow each time window and exclude cold failures', async 
     f.index.upsert(summary('rejected', { updatedAt: NOW }))
     f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'rejected', 't1', 1, JSON.stringify({ turn: { status: 'failed' } }))
     assert.equal(f.index.lastTurnIssue(agent, sessionId('rejected')), 'failed')
+    f.index.upsert(summary('cut', { updatedAt: NOW }))
+    f.db.prepare("INSERT INTO turns(runtime,id,turn_id,seq,payload,fingerprint) VALUES(?,?,?,?,?,'synthetic')").run(agent, 'cut', 't1', 1, JSON.stringify({ turn: { status: 'failed', error: { code: 'interrupted' } } }))
+    assert.equal(f.index.lastTurnIssue(agent, sessionId('cut')), 'stopped', 'the quit cut it; the agent did not fail (#2701)')
     f.ledger = () => ledgerOf([], 0)
     const report = (await f.workspace.workUsage())!
     assert.equal((await f.workspace.dashboardRead({})).counts.doneToday, 1)

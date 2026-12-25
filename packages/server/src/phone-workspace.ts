@@ -93,7 +93,7 @@ export interface PhoneWorkspacePorts {
   /** The person's own open conversations that are live in this host right now. */
   readonly live: () => readonly PhoneLiveSession[]
   /** Whether a conversation the host does not hold ended on a stop, from the host's kept transcript: Stopped survives a restart. */
-  readonly lastIssue?: (runtime: RuntimeId, id: SessionId) => 'failed' | 'no-reply' | undefined
+  readonly lastIssue?: (runtime: RuntimeId, id: SessionId) => 'failed' | 'no-reply' | 'stopped' | undefined
   readonly stopped?: (runtime: RuntimeId, id: SessionId) => boolean
   /** The agent's presentation name, from the runtime's own `presentation`; null for an agent this host does not know. */
   readonly seatName: (runtime: RuntimeId) => string | null
@@ -596,7 +596,7 @@ export class PhoneWorkspace {
     if (row.archived === true || at < 0) return undefined
     const runtime = row.id.slice(0, at) as RuntimeId, id = row.id.slice(at + 1) as SessionId
     const issue = this.#ports.lastIssue?.(runtime, id)
-    if (issue) return { runtime, id, running: false, waiting: false, failed: issue === 'failed', unanswered: issue === 'no-reply', cost: null }
+    if (issue) return { runtime, id, running: false, waiting: false, failed: issue === 'failed', stopped: issue === 'stopped', unanswered: issue === 'no-reply', cost: null }
     return this.#ports.stopped?.(runtime, id) ? { runtime, id, running: false, waiting: false, stopped: true, cost: null } : undefined
   }
 
