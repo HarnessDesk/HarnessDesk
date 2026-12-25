@@ -15,7 +15,11 @@ export {
 export { FixedShell, ShellNoticeHost, type FixedShellProps } from './patterns/FixedShell'
 export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
 export { PageOptions, PageOptionsMenus, PageTitle, type PageOption } from './patterns/PageOptions'
-export { RailSection, WorkbenchRail } from './patterns/DockPanel'
+export { RailSection, WorkbenchRail, WorkbenchScrim } from './patterns/DockPanel'
+export { PaneColumn, ReadingMeasure, useComposerHeightVar } from './patterns/PaneColumn'
+export { ComposerTrack, type ComposerTrackName } from './patterns/ComposerTrack'
+export { SidebarMenuState } from './patterns/SidebarMenuState'
+export { Checklist, ChecklistItem, type ChecklistState } from './patterns/Checklist'
 export {
   ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage,
   scrollThreadToEnd, threadFollowsEnd,
@@ -36,12 +40,19 @@ export { Popover } from './patterns/Popover'
 export { Menu, MenuItem, MenuGroup, MenuLabel, MenuNote, MenuSeparator, MenuToggle, Submenu, type MenuItemProps } from './patterns/Menu'
 export { Dialog, DialogHead, DialogBody, DialogFooter } from './patterns/ModalDialog'
 export { ConfirmDialog } from './patterns/ConfirmDialog'
-export { Rows, Row, RowButton, SectionHead, Segmented, Chip, Text, CodeText, Dot } from './patterns/Settings'
-export { Page } from './patterns/Page'
+export { Rows, Row, RowButton, SectionHead, Segmented, Chip, Text, CodeText, Dot, InlineName, Search, Spinner } from './patterns/Settings'
+export { Page, PageColumns, PageStack } from './patterns/Page'
 export { ChangeDiff, type ChangeDiffFile } from './patterns/ChangeDiff'
 export { ChangeStats, FileState, type FileStateValue } from './patterns/Change'
 export { Button } from './ui/button'
 export { Input } from './ui/input'
+export { Textarea } from './ui/textarea'
+export { Bar } from './ui/bar'
+export { Card } from './ui/card'
+export { DisclosureChevron } from './ui/disclosure-chevron'
+export { ListRow, ListRows } from './ui/list-row'
+export { Separator } from './ui/separator'
+export { SummaryItem, SummaryList } from './ui/key-value'
 export {
   ComposerChip, ComposerChips, ComposerDock, ComposerGap, ComposerSend, ComposerShell, ComposerText, ComposerTools,
 } from './ui/composer'
@@ -56,10 +67,13 @@ export { AvatarStack } from './ui/avatar-stack'
 export { FaceBadge } from './ui/icon-tile'
 export { BrandMark, HarnessMark, type Brand, type BrandMarkProps } from '../components/BrandIcons'
 export {
-  AgentIcon, ArrowLeftIcon, ArrowRightIcon, CaretIcon, CheckIcon, ChevronIcon, CrossIcon,
-  FileIcon, FolderIcon, MoreIcon, PlusIcon, SearchIcon, SettingsIcon, SidebarIcon,
+  AddToTurnIcon, AgentIcon, AlertIcon, ArchiveIcon, ArrowLeftIcon, ArrowRightIcon, BellIcon, BranchIcon, BrainIcon, CaretIcon, CheckIcon, ChevronIcon,
+  ClockIcon, CommitIcon, CopyIcon, CrossIcon, DesktopIcon, DiffIcon, ExtensionIcon, FileIcon, FlowIcon, FolderIcon, GlobeIcon, ImageIcon, InfoIcon, LockIcon,
+  MobileIcon, MoreIcon, PanelRightIcon, PencilIcon, PinIcon, PlusIcon, QueueIcon, RetryIcon, SearchIcon, SendIcon, SessionIcon, SettingsIcon, ShieldIcon,
+  SidebarIcon, SignOutIcon, StopIcon, SubagentIcon, TeamIcon, TerminalIcon, ThemeSystemIcon, TodoDoneIcon, ToolIcon, UnpinIcon, UsageIcon, UserIcon,
 } from '../components/Icons'
 
+export { FRAME } from './frame'
 export type { FlowModel, FlowRuleView, FlowStep, StepKind, FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from '../lib/flow-view'
 export type { SegmentStepState } from './ui/chart'
 export type { Tint, Tone } from './ui/tone'
