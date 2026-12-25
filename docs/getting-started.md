@@ -194,6 +194,27 @@ the computer, then turn on **Reachable from your phone** in Settings › Mobile.
 An assistant you already use can see what this desk is doing and start work on
 it, once you allow it. This is not offered on Windows yet.
 
+On a Mac, with HarnessDesk in Applications, add
+[the package](https://github.com/HarnessDesk/harnessdesk-plugins/tree/main/assistants)
+for the assistant you use:
+
+```bash
+claude plugin marketplace add HarnessDesk/harnessdesk-plugins
+claude plugin install harnessdesk@harnessdesk
+```
+
+```bash
+codex plugin marketplace add HarnessDesk/harnessdesk-plugins
+codex plugin add harnessdesk@harnessdesk
+```
+
+Then start a new session and ask it to open HarnessDesk. The first time,
+HarnessDesk asks **Allow this assistant?**. **Read** is on; tick **Start work**
+or **Change settings** if you want it to do that too. Change or remove it later
+in Settings › Permissions › Assistants.
+
+On Linux, or without the package:
+
 1. In the HarnessDesk menu, under **Settings…**, choose **Install command-line
    tool…**. If the message after it says the folder is not on your PATH, add the
    line it gives you and open a new terminal window first.
@@ -205,9 +226,7 @@ it, once you allow it. This is not offered on Windows yet.
    ```
 
 3. Then ask the assistant to open HarnessDesk. On Linux, open it yourself
-   first. The first time, HarnessDesk asks **Allow this assistant?**. **Read** is
-   on; tick **Start work** or **Change settings** if you want it to do that too.
-   Change or remove it later in Settings › Permissions › Assistants.
+   first.
 
 An assistant works only in the projects open in HarnessDesk. For another folder,
 HarnessDesk asks **Add this folder as a project?**.
