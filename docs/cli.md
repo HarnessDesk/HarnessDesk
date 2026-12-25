@@ -657,7 +657,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
+Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
 
 **Exit codes**
 

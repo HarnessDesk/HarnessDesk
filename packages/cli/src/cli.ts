@@ -334,7 +334,7 @@ export const COMMANDS = [
       { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
       YES_OPTION,
     ],
-    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {

@@ -191,10 +191,20 @@ function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>)
   return next
 }
 
+/** The controls with what the agent recommends for this model standing in where nothing is saved, as new work in the app starts. */
+async function withRecommended(read: ReturnType<typeof defaultsReader>, values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Promise<readonly ConfigOption[]> {
+  const profiled = options.some(one => one.category === '_profile' && Boolean(values[one.id]) && !one.disabled)
+  const recommended = Object.fromEntries(Object.entries(recommendedOptionValues(options)).filter(([one]) =>
+    !Object.hasOwn(values, one) && !(profiled && findOption(options, one)?.category === 'model')))
+  return Object.keys(recommended).length > 0 ? await read(modelFirst({ ...recommended, ...values }, options)) : options
+}
+
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
   const runtime = ctx.runtimes.resolve(params)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
-  const { options } = await starting(ctx, runtime)
+  const { read, values, options: declared } = await starting(ctx, runtime)
+  // The agent's own file can say "never ask" where new work here asks: an assistant is told what will hold.
+  const options = await withRecommended(read, values, declared).catch(() => declared)
   return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 
@@ -221,13 +231,8 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
     const value = option.type === 'boolean' && (asked === 'true' || asked === 'false') ? asked === 'true' : asked
     const why = refuseAssistantOption(options, option, value)
     if (why !== null) return refused(`${option.label}: ${why}`)
-    let wanted = modelFirst({ ...values, [optionId]: value }, options)
-    let next = await read(wanted)
-    // What the agent recommends for this model stands in where nothing is saved, as it does in the app.
-    const profiled = next.some(one => one.category === '_profile' && Boolean(wanted[one.id]) && !one.disabled)
-    const recommended = Object.fromEntries(Object.entries(recommendedOptionValues(next)).filter(([one]) =>
-      !Object.hasOwn(wanted, one) && !(profiled && findOption(next, one)?.category === 'model')))
-    if (Object.keys(recommended).length > 0) next = await read(modelFirst({ ...recommended, ...wanted }, next))
+    const wanted = modelFirst({ ...values, [optionId]: value }, options)
+    const next = await withRecommended(read, wanted, await read(wanted))
     if (next.length > 0 && findOption(next, optionId)?.currentValue !== value) return refused(`${name} did not take that value for ${option.label}.`)
     if (widened(options, next, option.id, stored)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
     values = kept(wanted, next, options)

@@ -114,6 +114,17 @@ test('what new work starts with changes all together or not at all, and the wind
   assert.equal(ok(await reader.call('client/agent', { runtime: 'tuned' })).model, 'large')
 })
 
+// The agent's own file said full access and never ask, new work here did not, and an assistant was told the first (2026-12-24).
+test('what an agent may do is told as new work here starts, not as the agent’s own file has it', async t => {
+  const { agent, assistant } = await rig(t)
+  agent.defaultSessionOptions = async (_cwd?: string, values: Values = {}) => controls({ approvals: 'never', ...values })
+    .map(one => one.id === 'approvals' && one.type === 'select' ? { ...one, recommendedValue: 'some' } : one)
+  const setter = await assistant({ settings: true })
+  const approvals = (answer: any) => ok(answer).options.find((one: any) => one.id === 'approvals').value
+  assert.equal(approvals(await setter.call('client/agent', { runtime: 'tuned' })), 'some')
+  assert.equal(approvals(await setter.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })), 'some', 'another setting changes nothing here')
+})
+
 test('a model that would also stop the agent asking is the person’s to choose', async t => {
   const { assistant } = await rig(t)
   const setter = await assistant({ settings: true })

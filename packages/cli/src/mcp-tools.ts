@@ -187,7 +187,7 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
   },
   'run wait': {
     description: 'Waits for a task or a Flow run to finish or need the person, up to the requested timeout. When it needs the person, they answer in HarnessDesk; then call this again.',
-    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged`; a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
+    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged` (only the files the agent reported: one it wrote with a command is missing, so read `run_changes` for what changed); a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
   },
   connect: {
     description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
@@ -196,7 +196,7 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
   runs: { description: 'Lists tasks (their `kind` is `brief`) and Flow runs, newest first. Set all to include ended ones. With a team, only its Flow runs.' },
   'run show': {
     description: 'Reads a task or a Flow run as it stands now, without waiting.',
-    returns: 'For a task: `outcome` (null while it runs), `lastMessage`, `filesChanged`, `servers` and `usage`. For a Flow: its `state`, `rounds`, `reason` and `document`.',
+    returns: 'For a task: `outcome` (null while it runs), `lastMessage`, `filesChanged` (only the files the agent reported; `run_changes` has what changed), `servers` and `usage`. For a Flow: its `state`, `rounds`, `reason` and `document`.',
   },
   'library show': { returns: 'The library entry, usage and definition as JSON. With text set to true, returns the readable definition as plain text.' },
 }
