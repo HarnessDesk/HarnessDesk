@@ -2397,6 +2397,10 @@ export class Host {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         return record ? this.#queueBusy(record) : false
       },
+      lastTurn: (seat) => {
+        const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
+        return last ? String(last.id) : null
+      },
       settleApprovals: async (seat, reason) => {
         const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
         const record = this.registry.get(runtime, id)
