@@ -50,11 +50,11 @@ import {
   EmptyState,
 } from '../design'
 import {
-  installSource,
   LibraryFlows,
   type LibraryColumn,
   type LibraryFlow,
 } from './LibraryActions'
+import { installSource } from '../lib/library-import'
 import { chipFor, SkillList, SkillRow, type SkillChip } from './SkillRow'
 import { SkillCard } from './SkillCard'
 import { LibrarySkillsControls } from '../panels/library-skills-controls'

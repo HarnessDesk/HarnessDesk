@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 
-import type { ImportableConfig, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
+import type { ImportableConfig, Library, RuntimeId, RuntimeInfo } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
@@ -50,7 +50,15 @@ const runtime = (id: string, name: string): RuntimeInfo =>
     presentation: { name },
   }) as unknown as RuntimeInfo
 
-const makeStore = (over: Partial<AppSnapshot>) => {
+/** What the desk's own reading says: a skill and a server that one added runtime loads and the other does not. */
+const shared = (kinds: readonly ('skill' | 'mcp')[]): Library => ({
+  generatedAt: 1, home: '/home/u', runtimes: [runtimeId('codex'), runtimeId('cursor')], gaps: [],
+  locations: ['skill', 'mcp'].map((kind) => ({ runtime: runtimeId('codex'), kind })),
+  entries: kinds.map((kind) => ({ kind, name: `one-${kind}`, reach: [{ state: 'absent' }, { state: 'reaches' }],
+    copies: [{ path: `/home/u/.cursor/${kind}`, digest: 'a', hollow: false, readOnly: false, readBy: [runtimeId('cursor')] }] })),
+}) as unknown as Library
+
+const makeStore = (over: Partial<AppSnapshot>, library: Library = shared(['skill', 'mcp'])) => {
   let snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -73,6 +81,7 @@ const makeStore = (over: Partial<AppSnapshot>) => {
       detections += 1
       return Promise.resolve(FOUND)
     },
+    transport: { request: (method: string) => method === 'library/read' ? Promise.resolve(library) : Promise.reject(new Error(method)) },
     dismissStanding: (identity: NoticeIdentity) => {
       snapshot = { ...snapshot, noticePolicy: afterDismiss(snapshot.noticePolicy, identity, Date.now()) }
       for (const listener of listeners) listener()
@@ -94,8 +103,9 @@ const makeStore = (over: Partial<AppSnapshot>) => {
 const mount = async (
   over: Partial<AppSnapshot>,
   onReview: () => void = () => {},
+  library?: Library,
 ): Promise<ReturnType<typeof makeStore>> => {
-  const store = makeStore(over)
+  const store = makeStore(over, library)
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
@@ -140,6 +150,23 @@ it('waits, without looking, until there are two runtimes to share between (#2933
   const two = await mount({ runtimes: [account('codex', 'OpenAI Codex'), account('codex-2', 'Codex 2')] })
   expect(container.textContent).not.toContain('Skills and servers to share')
   expect(two.detections()).toBe(0)
+})
+
+/* The detector never says whose settings it found. With two runtimes added, what it found can still belong to a third. */
+it('offers only what one added runtime could take from another (#2933)', async () => {
+  const none = await mount({ workspace: { path: '/none' } as unknown as AppSnapshot['workspace'] }, undefined, shared([]))
+  expect(none.detections()).toBe(1)
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  await mount({ workspace: { path: '/servers' } as unknown as AppSnapshot['workspace'] }, undefined, shared(['mcp']))
+  expect(container.textContent).toContain('Your other runtimes have MCP servers this machine could use')
+})
+
+it('looks again once another runtime is added (#2933)', async () => {
+  const workspace = { path: '/later' } as unknown as AppSnapshot['workspace']
+  await mount({ workspace }, undefined, shared([]))
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  await mount({ workspace, runtimes: [runtime('codex', 'OpenAI Codex'), runtime('cursor', 'Cursor'), runtime('third', 'Third')] })
+  expect(container.textContent).toContain('Skills and servers to share')
 })
 
 it('routes to the Library and never asks again — following the signpost answers it', async () => {

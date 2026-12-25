@@ -2348,8 +2348,10 @@ and **Copy from another runtime…**. Its More menu keeps **Check for updates**,
 **Rescan**, and **Changes made here…**; MCP servers retain their existing menus.
 Add skill and Check for updates wait until the skills have been read.
 Copying needs two runtimes: with one added, the dialog says so and offers
-**Add a runtime…**, and the sidebar's **Skills and servers to share** card waits
-until there is a second. Two accounts of one runtime count as one.
+**Add a runtime…**. The sidebar's **Skills and servers to share** card waits
+until one added runtime has something another could be given; what is found for
+a runtime that is not added does not count. Two accounts of one runtime count
+as one.
 A check stays disabled while it runs. Add from GitHub accepts a
 public repository or folder URL and an optional branch, tag or commit. Found
 skills show their folder, file count and counts of files that can run or are

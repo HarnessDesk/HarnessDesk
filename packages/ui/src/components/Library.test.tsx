@@ -2006,7 +2006,8 @@ it('counts the runtimes to import between only once the page has read them again
 
   // A second runtime was added meanwhile, and its card leads back here: the old count is not an answer.
   await draw(true, 1)
-  expect(opened(), 'nothing is said from the reading before').toBeNull()
+  expect(opened()?.textContent).toContain('Reading what each runtime has…')
+  expect(opened()?.textContent, 'nothing is said from the reading before').not.toContain('is added')
   await act(async () => replies[1]!.answer(both))
   expect(opened()?.textContent).not.toContain('Importing needs two runtimes')
   expect(opened()?.querySelectorAll('[role="radiogroup"]').length).toBe(2)
@@ -2019,6 +2020,13 @@ it('counts the runtimes to import between only once the page has read them again
   await act(async () => replies[3]!.refuse(new Error('The folder could not be opened.')))
   expect(opened()?.textContent).toContain('The library could not be read: The folder could not be opened.')
   expect(opened()?.textContent, 'a failed reading counts nothing').not.toContain('is added')
+
+  // Cancelled while it reads: the answer does not bring the question back.
+  await draw(false, 2)
+  await draw(true, 3)
+  await act(async () => [...opened()!.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!.click())
+  await act(async () => replies[4]!.answer(both))
+  expect(opened()).toBeNull()
 })
 
 it('omits reserved folders and skills without any nonempty definition from both views', async () => {
