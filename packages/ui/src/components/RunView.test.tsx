@@ -628,6 +628,15 @@ it.each(['complete', 'stopped', 'stalled'] as const)('the compact %s ending keep
 })
 
 
+it('keeps a placeholder in the note of a stopped Run, beside who stopped it', () => {
+  const base = runFixture('stopped')
+  const execution = { ...base.execution, reason: 'Use &lt;target&gt; instead', end: { kind: 'stopped' as const, by: 'person' as const } }
+  const { container, done } = withFlow({ model: runTimeline({ ...base, execution }), execution, stepsInput: { ...base, execution } })
+  try {
+    expect(container.querySelector('[data-slot="run-ending"]')?.textContent).toContain('Use <target> instead · By you')
+  } finally { done() }
+})
+
 it('names the assistant that stopped a Run at its end, with its reason and not as the person’s stop', () => {
   const base = runFixture('stopped')
   const execution = { ...base.execution, reason: 'Not needed now', end: { kind: 'stopped' as const, by: 'person' as const, via: { via: 'mcp' as const, client: 'Example assistant@2.1.0' } } }

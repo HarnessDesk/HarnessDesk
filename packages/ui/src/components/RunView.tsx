@@ -149,9 +149,14 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const stopper = runStopper(header.end)
   const stoppedBy = stopper ? words(stoppedLine(stopper)) : null
   // A stop's reason that only names who stopped it is left to that line.
-  const endingDetail = (detail: string | null): string | null => {
+  const endingReason = (detail: string | null): string | null => {
     const said = stopper ? ownStopReason(detail) : detail
-    return said ? words(runReasonWords(said, execution?.document.flow.rules)) : null
+    return said ? runReasonWords(said, execution?.document.flow.rules) : null
+  }
+  // Made safe to show once, as the last step: a second time would read what the first left as markup and drop it.
+  const endingDetail = (detail: string | null): string | null => {
+    const reason = endingReason(detail)
+    return reason && words(reason)
   }
   const quietEnding = (title: string): boolean => ['Settled', 'Stopped', 'Needs you'].includes(title) || (stopper !== null && title === stoppedTitle(stopper))
   const time = (row: typeof model.rows[number]) => {
@@ -242,7 +247,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {stopper ? words(stoppedWords(stopper, endingDetail(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
+          {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>
