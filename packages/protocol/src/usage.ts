@@ -790,16 +790,21 @@ export const isBlocked = (report: Pick<UsageReport, 'lanes' | 'reached'>): boole
   return remaining !== null && remaining <= 0
 }
 
+/** What `reached` holds when a source says that one of the account's limits was hit, and not which. */
+export const LIMIT_REACHED = 'rate_limit_reached'
+
 /**
  * When an account that is out works again, or null: when it is not out, and when nothing says when it is back.
  *
  * Its own limits all have to refill, so it is back at the last of their resets, and with no time at all if one of them
  * gives none. The limit its source names is one of them and need not be the last: a source names the one it calls
  * critical, and a weekly that refills days later can be spent beside it without that word. A `reached` that is no lane
- * (a spend limit) has no reset, and a healthy window's reset is no answer to when that clears. With only models
- * reported, any one of them coming back is enough, so the first of their resets is the answer.
+ * (a spend limit) has no reset, and a healthy window's reset is no answer to when that clears. `LIMIT_REACHED` leaves
+ * it to the figures: the spent ones among them, and nothing when none is. With only models reported, any one of them
+ * coming back is enough, so the first of their resets is the answer.
  */
-export const accountBackAt = (report: Pick<UsageReport, 'lanes' | 'reached'>): number | null => {
+export const accountBackAt = (given: Pick<UsageReport, 'lanes' | 'reached'>): number | null => {
+  const report = { lanes: given.lanes, reached: given.reached === LIMIT_REACHED ? null : given.reached }
   if (!isBlocked(report)) return null
   const reached = reachedLaneOf(report)
   if (report.reached !== null && reached === null) return null

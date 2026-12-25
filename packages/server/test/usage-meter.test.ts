@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { bindingLane, usageStandingOf, type UsageReport } from '@harnessdesk/protocol'
+import { LIMIT_REACHED, bindingLane, usageStandingOf, type UsageReport } from '@harnessdesk/protocol'
 
 import { tempDir } from './scratch.js'
 
@@ -85,6 +85,8 @@ test('a spent model that is not in use stays a figure: nothing reached, nothing 
   const both = { ...out, lanes: out.lanes.map(lane => lane.id === 'weekly_all' ? { ...lane, severity: null } : lane), reached: 'session' }
   assert.equal(limitReadingOf(both, now)?.resetsAt, Date.parse(at(70)))
   assert.equal(limitReadingOf({ ...other, reached: 'spend_limit_reached' }, now)?.resetsAt, null)
+  // An agent that says only that a limit was reached is out until what is spent among its own figures refills.
+  assert.deepEqual(limitReadingOf({ ...out, reached: LIMIT_REACHED }, now), { reached: true, blocked: true, resetsAt: Date.parse(at(70)), known: true })
 
   // Figures of models nobody uses say nothing of the account: neither room nor a stop.
   for (const percent of [0, 100]) {
