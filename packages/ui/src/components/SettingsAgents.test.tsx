@@ -205,6 +205,20 @@ it('reads this Mac again when the person comes back from the terminal, and keeps
   expect(button('Add')?.disabled).toBe(false)
 })
 
+it('an older, slower reading does not put a missing agent back over what a later one found', async () => {
+  const missing = { ...CATALOG[0]!, available: false, reason: 'one is not installed on this machine.', requires: { command: 'one', found: false, installCommand: 'npm install -g one' } }
+  const { agentCatalog } = await mount([missing])
+  let slow!: (value: typeof CATALOG) => void
+  agentCatalog.mockImplementationOnce(() => new Promise(resolve => { slow = resolve as typeof slow }))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  agentCatalog.mockResolvedValue([CATALOG[0]!])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Install required')).toBeUndefined()
+  await act(async () => { slow([missing] as never) })
+  expect(button('Install required')).toBeUndefined()
+  expect(button('Add')?.disabled).toBe(false)
+})
+
 it('a template that cannot be added has no live button', async () => {
   await mount()
   expect(button('Install required')?.disabled).toBe(true)

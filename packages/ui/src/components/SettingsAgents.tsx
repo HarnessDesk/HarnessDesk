@@ -54,6 +54,7 @@ import { accountHasCompletedTurn } from '../lib/account-turn-proof'
 import { accountsOnRuntime, isBlocking, READINESS_LABEL, readinessOf, staleReading, statedLimitUntil, unavailableReadiness, worstReadiness, type Readiness } from '../lib/readiness'
 import { splitHealth, type Unavailable } from '../lib/health'
 import { shortPath } from '../lib/paths'
+import { newestRead } from '../lib/newest-read'
 import { onWindowReturn } from '../lib/window-return'
 import { withCount } from '../lib/with-count'
 import { Prose } from './Prose'
@@ -1381,6 +1382,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
   const snapshot = useSnapshot()
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[] | null>(null)
   const [registry, setRegistry] = useState<AcpRegistryCatalogInfo | null>(null)
+  const [reads] = useState(() => ({ templates: newestRead(), registry: newestRead() }))
   const [registryQuery, setRegistryQuery] = useState('')
   const [browsing, setBrowsing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -1397,16 +1399,17 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     if (!destinationActive) return
 
     let cancelled = false
+    const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
     void store.agentCatalog().then((loaded) => {
-      if (!cancelled) setTemplates(loaded)
+      if (!cancelled) showTemplates(() => setTemplates(loaded))
     })
     void store.acpRegistry().then((loaded) => {
-      if (!cancelled) setRegistry(loaded)
+      if (!cancelled) showRegistry(() => setRegistry(loaded))
     })
     return () => {
       cancelled = true
     }
-  }, [destinationActive, store])
+  }, [destinationActive, reads, store])
 
   // The page sends the person to a terminal and says to come back: coming back reads this Mac again.
   // What is listed stays until the new answer is in, and through one that could not be read.
@@ -1415,20 +1418,23 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     let cancelled = false
     const off = onWindowReturn(() => {
       void store.lookAgain().then(() => {
-        void store.agentCatalog().then((loaded) => { if (!cancelled && loaded.length > 0) setTemplates(loaded) })
-        void store.acpRegistry().then((loaded) => { if (!cancelled && !loaded.unavailable) setRegistry(loaded) })
+        if (cancelled) return
+        const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
+        void store.agentCatalog().then((loaded) => { if (!cancelled && loaded.length > 0) showTemplates(() => setTemplates(loaded)) })
+        void store.acpRegistry().then((loaded) => { if (!cancelled && !loaded.unavailable) showRegistry(() => setRegistry(loaded)) })
       })
     })
     return () => { cancelled = true; off() }
-  }, [destinationActive, store])
+  }, [destinationActive, reads, store])
 
   /* A failed read is asked again in place: the sheet goes back to its reading
      state and the row that said why is replaced by the answer. */
   const retryRegistry = async (): Promise<void> => {
     const owns = capture()
     setRegistry(null)
+    const show = reads.registry.begin()
     const next = await store.acpRegistry()
-    if (owns()) setRegistry(next)
+    if (owns()) show(() => setRegistry(next))
   }
 
   const add = async (key: string): Promise<void> => {
@@ -1437,8 +1443,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ template: key })
       if (added && owns()) {
+        const show = reads.templates.begin()
         const next = await store.agentCatalog()
-        if (owns()) { setTemplates(next); setFocusKey(key) }
+        if (owns()) { show(() => setTemplates(next)); setFocusKey(key) }
       }
     } finally {
       setBusy(null)
@@ -1451,8 +1458,9 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ registry: { id } })
       if (added && owns()) {
+        const show = reads.registry.begin()
         const next = await store.acpRegistry()
-        if (owns()) { setRegistry(next); setFocusKey(id) }
+        if (owns()) { show(() => setRegistry(next)); setFocusKey(id) }
       }
     } finally {
       setBusy(null)

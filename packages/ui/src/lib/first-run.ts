@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { draftIdOf, type AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
+import { newestRead } from './newest-read'
 import { isBlocking, readinessOfRuntime } from './readiness'
 import { onWindowReturn } from './window-return'
 
@@ -114,6 +115,7 @@ export const addIncludedTitle = (name: string): string =>
 export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[], { readAgain = false } = {}) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
   const [registry, setRegistry] = useState<readonly AcpRegistryAgentInfo[]>([])
+  const [reads] = useState(() => ({ templates: newestRead(), registry: newestRead() }))
   const [busy, setBusy] = useState<string | null>(null)
   /** The runtime an Add just made, while the desk asks it whether it can run. */
   const [checking, setChecking] = useState<RuntimeId | null>(null)
@@ -125,30 +127,32 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
+    const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
     void entry.templates.then(loaded => {
-      if (!cancelled) setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key)))
+      if (!cancelled) showTemplates(() => setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key))))
     })
     void entry.registry.then(loaded => {
-      if (!cancelled) setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id)))
+      if (!cancelled) showRegistry(() => setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id))))
     })
     return () => { cancelled = true; mounted.current = false }
-  }, [store, runtimeIds])
+  }, [reads, store, runtimeIds])
   useEffect(() => {
     if (!readAgain) return
     let cancelled = false
     const off = onWindowReturn(() => {
       void rescan(store).then(entry => {
+        const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
         // A reading that failed says nothing about this Mac, so what is on screen stays.
         void entry.templates.then(loaded => {
-          if (!cancelled && loaded?.length) setTemplates(loaded.filter(template => !entry.added.has(template.key)))
+          if (!cancelled && loaded?.length) showTemplates(() => setTemplates(loaded.filter(template => !entry.added.has(template.key))))
         })
         void entry.registry.then(loaded => {
-          if (!cancelled && loaded) setRegistry(loaded.filter(agent => !entry.added.has(agent.id)))
+          if (!cancelled && loaded) showRegistry(() => setRegistry(loaded.filter(agent => !entry.added.has(agent.id))))
         })
       })
     })
     return () => { cancelled = true; off() }
-  }, [store, readAgain])
+  }, [reads, store, readAgain])
 
   const addable = templates.filter(template => template.available && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))

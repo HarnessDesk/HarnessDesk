@@ -806,6 +806,32 @@ test('coming back reads the PATH first, once for two returns at once, and a PATH
   assert.deepEqual([reads, one.starts], [1, 2])
 })
 
+test('a return during a look is looked at too: the look had passed one agent and waits for a slower one', async (t) => {
+  const quick = new QuietProgram({ id: runtimeId('quick') })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  class Slow extends QuietProgram {
+    override async canRunProgram(): Promise<boolean> {
+      await held
+      return super.canRunProgram()
+    }
+  }
+  const slow = new Slow({ id: runtimeId('slow') })
+  const host = await desk(t, {}, quick, slow)
+  await host.call('runtime/lookAgain', {})
+  await until(() => quick.looks === 1, 'the first look did not reach the quick one')
+
+  quick.found = true
+  await host.call('runtime/lookAgain', {})
+  await pause(20)
+  assert.equal(quick.looks, 1, 'one look at a time')
+  release()
+  await until(() => quick.health().state === 'ready', 'what was installed during a look stayed missing')
+  assert.equal(slow.looks, 2)
+  await pause(20)
+  assert.equal(slow.looks, 2, 'one more look, and no more')
+})
+
 test('coming back asks again only what a person can fix in a terminal', async (t) => {
   const old = new QuietProgram({ id: runtimeId('old') })
   old.failure = { state: 'unavailable', reason: 'versionTooOld', message: 'Too old.', remediation: 'Upgrade.' }

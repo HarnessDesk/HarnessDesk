@@ -1168,6 +1168,8 @@ export class Host {
   /** The two halves of a look made when the person comes back (`#lookAgain`), each at most once at a time. */
   #readingPath: Promise<void> | null = null
   #lookingAgain: Promise<void> | null = null
+  /** The person came back while a look was running, so it looks once more when it ends. */
+  #lookOnceMore = false
   readonly #subscriptions: Unsubscribe[] = []
   /** Kept apart from `#subscriptions` so one runtime can be dropped alone. */
   readonly #runtimeSubscriptions = new Map<string, Unsubscribe[]>()
@@ -4373,8 +4375,22 @@ export class Host {
     if (this.#disposed) return
     await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.()).then(() => {}, (error: unknown) => {
       this.#logger.warn('reading the PATH again failed', { error: error instanceof Error ? error.message : String(error) })
-    }).finally(() => { this.#readingPath = null }))
-    this.#lookingAgain ??= this.#askAgain(['notInstalled', 'unreadable', 'versionTooOld'], 'the person came back to the window', true).catch((error: unknown) => {
+    }).finally(() => { this.#readingPath = null; this.#beginLook() }))
+  }
+
+  /**
+   * One look at a time. A return during one is owed another: the look may have
+   * passed the runtime installed since, and be waiting for a slower one.
+   */
+  #beginLook(): void {
+    if (this.#lookingAgain) { this.#lookOnceMore = true; return }
+    const look = async (): Promise<void> => {
+      do {
+        this.#lookOnceMore = false
+        await this.#askAgain(['notInstalled', 'unreadable', 'versionTooOld'], 'the person came back to the window', true)
+      } while (this.#lookOnceMore && !this.#disposed)
+    }
+    this.#lookingAgain = look().catch((error: unknown) => {
       this.#logger.warn('asking an agent again failed', { error: error instanceof Error ? error.message : String(error) })
     }).finally(() => { this.#lookingAgain = null })
   }
