@@ -1723,6 +1723,30 @@ pre.mono:not([data-block])[data-wrap] {
   gap: var(--hd-space-2);
 }
 
+/* Share the widest action group, even when another field has just one button. */
+.fieldActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  column-gap: var(--hd-space-6);
+}
+
+.fieldActions > .row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: end;
+}
+
+.fieldActions > .row > .rowText {
+  min-width: 0;
+}
+
+/* The field label can wrap. Centre the actions on the input beneath it. */
+.fieldActions > .row > .rowCtl {
+  margin-inline-start: 0;
+  min-height: var(--hd-field-h);
+}
+
 .rowAlignedControl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 55%);

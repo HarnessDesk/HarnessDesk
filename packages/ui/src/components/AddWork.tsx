@@ -109,7 +109,7 @@ export const AddWork = ({
 
   return (
     <Dialog
-      title="Add work to the board"
+      title="New job"
       size="md"
       onClose={onClose}
       footer={

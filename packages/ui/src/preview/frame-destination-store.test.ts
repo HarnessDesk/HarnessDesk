@@ -94,6 +94,13 @@ it('page history reconciliation retains the synthetic conversations', async () =
   expect(store.getSnapshot().history.map(row => row.id)).toEqual(fixture.getSnapshot().history.map(row => row.id))
 })
 
+it('loads the Activity jobs without raising a warning in an empty frame', async () => {
+  const store = frameDestinationStore(previewStore())
+  await store.refreshJobs()
+  expect(store.getSnapshot().notices).toEqual([])
+  expect(store.getSnapshot().pluginJobs).toEqual([])
+})
+
 it('page Chat and Details read peer and seat evidence contracts', async () => {
   const fixture = previewStore(), store = frameDestinationStore(fixture)
   expect(await store.teamPeers('preview')).toEqual(await fixture.teamPeers('preview'))

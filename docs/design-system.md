@@ -3069,6 +3069,9 @@ of `RowChoice` rows and nothing else is a `ChoiceList` — no card, and each
 row a compact radio row. A radio group of anything else (a branch picker of
 row buttons) keeps its card, its edge and its ground.
 
+Use `layout="field-actions"` when each row names a field above its input.
+The widest group of actions sets one column beside all the inputs.
+
 ### `SubRows`
 
 `packages/ui/src/design/patterns/Settings.tsx`

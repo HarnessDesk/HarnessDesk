@@ -101,6 +101,13 @@ describe('the canonical button', () => {
     }
   })
 
+  it('keeps an ordinary inline link at the body text size', () => {
+    const link = renderToStaticMarkup(<Button variant="link" size="inline">Details</Button>)
+    expect(link).toContain('text-(length:--hd-text)')
+    expect(link).toMatch(/\sp-1\s/)
+    expect(link).not.toContain('text-xs')
+  })
+
   it('gives a content-sized link the inline hit area without changing other content buttons', () => {
     const link = renderToStaticMarkup(<Button variant="link" size="content">Start with a team…</Button>)
     expect(link).toContain('min-h-(--hd-target-min)')

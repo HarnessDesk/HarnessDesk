@@ -507,7 +507,9 @@ it('opens the long form from the header, and hands it who is in the room', async
   act(() => door.click())
   await act(async () => {})
 
-  expect(document.body.textContent).toContain('Files it will own')
+  const dialog = document.querySelector('[role="dialog"][aria-label="New job"]')
+  expect(dialog?.querySelector('[data-slot="dialog-title"]')?.textContent).toBe('New job')
+  expect(dialog?.textContent).toContain('Files it will own')
   expect(store.teamPeers).toHaveBeenCalledWith(ROOM)
   // The roster is what makes "ask somebody to pick it up" a real choice.
   expect(document.body.textContent).toContain('Alpha')
