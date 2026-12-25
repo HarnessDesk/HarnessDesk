@@ -280,12 +280,17 @@ test('a desk that goes away is said plainly, and the next call finds the new one
   const first = await r.up()
   const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home })
   await initialize(server)
-  await allow(first.h.host, server)
+  await allow(first.h.host, server, { start: true })
   const up = await server.tool('status')
   assert.equal(up.isError, undefined, text(up))
   // The harness clears a stopped desk's folder; a real desk keeps what the person answered.
   const answered = await readFile(join(r.home, 'assistants.json'), 'utf8')
+  // Quit while a call is being answered: what became of the call is not known, so the next step is to look.
+  const reached = new Promise<void>(resolve => t.mock.method(first.h.host, 'clientBriefStart', () => { resolve(); return new Promise(() => {}) }))
+  const cut = server.tool('run_start', { task: 'Look', cwd: r.repo.dir })
+  await reached
   await first.down()
+  assert.match(text(await cut), /^exit 1: disconnected: .*\n\nHarnessDesk closed or restarted during this call\. Call connect, then read runs before you start anything again\.$/s)
   const gone = await server.tool('status')
   assert.equal(gone.isError, true)
   assert.match(text(gone), /^exit 3: noDesk: /)

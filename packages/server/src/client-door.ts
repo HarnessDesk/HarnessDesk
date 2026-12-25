@@ -435,7 +435,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             const about = asking !== null ? await options.host.assistantHello(asking) : null
             // The person can take it back while the desk is being read.
             if (asking !== null && !options.host.assistants.may(asking).look) {
-              refuse(id, method, 'assistantNotAllowed', `The person does not let this assistant use HarnessDesk. ${NOT_THE_COMMAND_LINE}`, unknown, by); return
+              refuse(id, method, 'assistantNotAllowed', `The person does not let this assistant use HarnessDesk. They can change that ${options.host.assistants.changedIn}. ${NOT_THE_COMMAND_LINE}`, unknown, by); return
             }
             who = by
             assistant = asking
@@ -462,7 +462,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         const stillAllowed = assistant === null ? undefined : () => {
           if (lifetime.signal.aborted) throw Object.assign(new Error('The assistant left before this was done.'), { wireCode: 'refused' })
           if (clientRefusal(method, hello, effectiveTiers(assistant), params) !== null) {
-            throw Object.assign(new Error(`The person has just changed what this assistant may do. ${NOT_THE_COMMAND_LINE}`), { wireCode: 'assistantNotAllowed' })
+            throw Object.assign(new Error(`The person has just changed what this assistant may do. Call connect to see what is left. ${NOT_THE_COMMAND_LINE}`), { wireCode: 'assistantNotAllowed' })
           }
         }
         if (assistant !== null) {

@@ -202,7 +202,7 @@ test('openDesk says plainly when there is no app to open, it cannot be opened, o
   const options = { home: r.home, env: r.env, withinMs: 300 }
   await assert.rejects(openDesk({ ...options, app: null }), noDesk(/Ask the person to open HarnessDesk/))
   await assert.rejects(openDesk({ ...options, env: { ...r.env, HARNESSDESK_LANE_ID: 'demo' }, app: '/x.app', launch: async () => { throw new Error('opened') } }), noDesk(/own agents does not open it/))
-  await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => { throw new Error('no such app') } }), noDesk(/could not be opened: no such app/))
+  await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => { throw new Error('no such app') } }), noDesk(/^HarnessDesk could not be opened\. Ask the person to open it, then call again\. \(no such app\)$/))
   await assert.rejects(openDesk({ ...options, app: '/x.app', launch: async () => {} }), noDesk(/still opening/))
   const cancelled = new AbortController(); cancelled.abort()
   const started = Date.now()

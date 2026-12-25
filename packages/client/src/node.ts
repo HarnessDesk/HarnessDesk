@@ -207,7 +207,7 @@ export async function openDesk(options: OpenDeskOptions): Promise<{ readonly des
     await (options.launch ?? (async (path, args) => { await promisify(execFile)('/usr/bin/open', ['-a', path, ...args], { env: { ...launchEnvironment(env) } }) }))(
       app, home === undefined ? [] : ['--env', `HARNESSDESK_HOME=${resolve(home)}`])
   } catch (error) {
-    throw new WireCallError('noDesk', `HarnessDesk could not be opened: ${error instanceof Error ? error.message : String(error)}`)
+    throw new WireCallError('noDesk', `HarnessDesk could not be opened. Ask the person to open it, then call again. (${error instanceof Error ? error.message : String(error)})`)
   }
   while (Date.now() < until && !options.signal?.aborted) {
     await new Promise(wake => setTimeout(wake, 250))
