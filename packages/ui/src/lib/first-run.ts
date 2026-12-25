@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type AcpRegistryAgentInfo, type AgentTemplateInfo, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 import { draftIdOf, type AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
@@ -123,36 +123,33 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
   const mounted = useRef(false)
   // Rescan when the roster changes, not whenever a new array carries the same agents.
   const runtimeIds = runtimes.map(runtime => runtime.id).join('\n')
+  // A reading that failed says nothing about this Mac, so what is on screen stays.
+  const show = useCallback((entry: ReturnType<typeof scan>, current: () => boolean): void => {
+    const templatesRead = reads.templates.begin(), registryRead = reads.registry.begin()
+    void entry.templates.then(loaded => {
+      if (current() && Array.isArray(loaded) && loaded.length > 0) templatesRead.show(() => setTemplates(loaded.filter(template => !entry.added.has(template.key))))
+    })
+    void entry.registry.then(loaded => {
+      if (current() && Array.isArray(loaded)) registryRead.show(() => setRegistry(loaded.filter(agent => !entry.added.has(agent.id))))
+    })
+  }, [reads])
   useEffect(() => {
     mounted.current = true
     let cancelled = false
     const entry = scan(store)
-    const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
-    void entry.templates.then(loaded => {
-      if (!cancelled) showTemplates(() => setTemplates((Array.isArray(loaded) ? loaded : []).filter(template => !entry.added.has(template.key))))
-    })
-    void entry.registry.then(loaded => {
-      if (!cancelled) showRegistry(() => setRegistry((Array.isArray(loaded) ? loaded : []).filter(agent => !entry.added.has(agent.id))))
-    })
+    show(entry, () => !cancelled)
     return () => { cancelled = true; mounted.current = false }
-  }, [reads, store, runtimeIds])
+  }, [show, store, runtimeIds])
   useEffect(() => {
     if (!readAgain) return
     let cancelled = false
     const off = onWindowReturn(() => {
       void rescan(store).then(entry => {
-        const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
-        // A reading that failed says nothing about this Mac, so what is on screen stays.
-        void entry.templates.then(loaded => {
-          if (!cancelled && loaded?.length) showTemplates(() => setTemplates(loaded.filter(template => !entry.added.has(template.key))))
-        })
-        void entry.registry.then(loaded => {
-          if (!cancelled && loaded) showRegistry(() => setRegistry(loaded.filter(agent => !entry.added.has(agent.id))))
-        })
+        if (!cancelled) show(entry, () => !cancelled)
       })
     })
     return () => { cancelled = true; off() }
-  }, [reads, store, readAgain])
+  }, [show, store, readAgain])
 
   const addable = templates.filter(template => template.available && !template.registered
     && !runtimes.some(runtime => runtime.id === template.key || template.catalogAliases?.includes(runtime.id)))

@@ -1,4 +1,4 @@
-import { mergeBranchFor, type CardEvidence, type FlowExecution, type GitRefsSummary } from '@harnessdesk/protocol'
+import { mergeBranchFor, type FlowExecution, type GitRefsSummary, type SeatRecord } from '@harnessdesk/protocol'
 import { stepName } from './flow-model'
 
 /**
@@ -26,22 +26,21 @@ export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: stri
 }
 
 /**
- * The commit a Run's work on the project's own branch began from: what to
- * compare a change with when that branch is where it lands. It is where the
- * Run's first agents found the branch, never a chain followed back from the
- * change: a commit nobody recorded, a person's own or another tool's, breaks
- * such a chain, and what came before it would go unseen. Null when one of
- * those agents left no record of its own, or they began at different commits.
+ * The commit a Run's work on `branch` began from: what to compare a change
+ * with when that branch is where it lands. It is the commit checked out when
+ * the Run's first agent was seated, which its Seat's record keeps and nothing
+ * later rewrites. The recorded changes cannot say it: a card taken up again
+ * starts a new one, and a commit nobody recorded breaks the chain between
+ * them, so work the person is about to approve would go unseen. Null when a
+ * first Seat's record is missing or restored, or it opened on another branch.
  */
-export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, evidence: readonly CardEvidence[]): string | null => {
+export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, seats: readonly Pick<SeatRecord, 'id' | 'openedAt' | 'checkout' | 'restored'>[], branch: string | null): string | null => {
   const roles = run.document.format === 'agents' ? run.document.flow.roles : []
-  const first = run.rounds.find((round) => roles.find((role) => role.id === round.role)?.kind === 'agent')
-  const began = new Set(first?.cards.map((card) => {
-    const record = evidence.find((one) => one.card === card)?.facts.find((view) => view.record.fact.kind === 'diff')?.record
-    return record?.fact.kind === 'diff' && !record.restored ? record.fact.from : null
-  }))
-  const [only] = began
-  return began.size === 1 ? only ?? null : null
+  const round = run.rounds.find((one) => roles.find((role) => role.id === one.role)?.kind === 'agent')
+  const opened = round?.seats.map((id) => seats.find((seat) => String(seat.id) === id && !seat.restored)) ?? []
+  // A replaced Seat stays in its round, so the earliest one opened before any of the work.
+  const [first] = opened.every((seat) => seat !== undefined) ? [...opened].sort((a, b) => a.openedAt - b.openedAt) : []
+  return first && branch !== null && first.checkout.branch === branch ? first.checkout.head : null
 }
 
 /**

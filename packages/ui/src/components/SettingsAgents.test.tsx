@@ -219,6 +219,20 @@ it('an older, slower reading does not put a missing agent back over what a later
   expect(button('Add')?.disabled).toBe(false)
 })
 
+it('keeps the list when reading it after Add fails, and lets a reading that began before still bring the news', async () => {
+  const missing = { ...CATALOG[1]!, key: 'agent-four', name: 'Agent Four', available: false, registered: false, reason: 'four is not installed on this machine.', requires: { command: 'four', found: false, installCommand: 'npm install -g four' } }
+  const { agentCatalog } = await mount([CATALOG[0]!, missing])
+  let slow!: (value: readonly AgentTemplateInfo[]) => void
+  agentCatalog.mockImplementationOnce(() => new Promise(resolve => { slow = resolve as typeof slow }))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  agentCatalog.mockResolvedValueOnce([])
+  await act(async () => { button('Add')!.click() })
+  expect(container.textContent).toContain('Agent Four')
+  expect(button('Install required')).toBeTruthy()
+  await act(async () => { slow([{ ...CATALOG[0]!, registered: true }, { ...missing, available: true, reason: undefined, requires: { command: 'four', found: true } } as AgentTemplateInfo]) })
+  expect(button('Install required')).toBeUndefined()
+})
+
 it('a template that cannot be added has no live button', async () => {
   await mount()
   expect(button('Install required')?.disabled).toBe(true)

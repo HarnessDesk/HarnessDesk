@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeWordsInPlace, ruleTitleWords, type CardEvidence } from '@harnessdesk/protocol'
+import { mergeWordsInPlace, ruleTitleWords } from '@harnessdesk/protocol'
 import { changeStart, personAnswerWords, personMergeDestination } from './person-answer'
 
 const tip = (name: string, current = false) => ({ name, sha: 'a'.repeat(40), current, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false })
@@ -28,22 +28,26 @@ describe('personMergeDestination', () => {
 })
 
 describe('changeStart', () => {
-  const run = (first: readonly number[]) => ({
+  const run = (first: readonly string[]) => ({
     document: { format: 'agents', flow: { roles: [{ id: 'plan', kind: 'person' }, { id: 'writer', kind: 'agent' }, { id: 'reviewer', kind: 'agent' }] } },
-    rounds: [{ role: 'plan', cards: [9] }, { role: 'writer', cards: first }, { role: 'reviewer', cards: [3] }, { role: 'writer', cards: [4] }],
+    rounds: [{ role: 'plan', cards: [9], seats: [] }, { role: 'writer', cards: [1], seats: first }, { role: 'reviewer', cards: [3], seats: ['r'] }, { role: 'writer', cards: [4], seats: ['w3'] }],
   }) as unknown as Parameters<typeof changeStart>[0]
-  const card = (id: number, from: string, to: string, restored = false) => ({ card: id, running: [], facts: [{ freshness: 'fresh', by: null,
-    record: { id: `r${id}`, observedAt: id, fact: { kind: 'diff', files: 1, added: 1, removed: 1, from, to }, ...(restored ? { restored: { at: 1 } } : {}) } }] }) as unknown as CardEvidence
+  const seat = (id: string, openedAt: number, head: string | null, more: object = {}) =>
+    ({ id, openedAt, checkout: { cwd: '/code/project', project: '/code/project', branch: 'main', head }, ...more }) as unknown as Parameters<typeof changeStart>[1][number]
 
-  it('is where the first agent began, also when a commit nobody recorded came before the repair', () => {
-    // a to b was written, x came from elsewhere, and the repair is x to c: only the start at a shows all three.
-    expect(changeStart(run([1]), [card(4, 'x', 'c'), card(3, 'b', 'b'), card(1, 'a', 'b')])).toBe('a')
+  it('is where the first agent was seated, whatever was committed, recorded or taken up again since', () => {
+    expect(changeStart(run(['w1']), [seat('w3', 30, 'x'), seat('r', 20, 'b'), seat('w1', 10, 'a')], 'main')).toBe('a')
   })
-  it('is not guessed when the first agent left no record, only a restored one, or several began apart', () => {
-    expect(changeStart(run([1]), [card(4, 'x', 'c')])).toBeNull()
-    expect(changeStart(run([1]), [card(1, 'a', 'b', true), card(4, 'x', 'c')])).toBeNull()
-    expect(changeStart(run([1, 2]), [card(1, 'a', 'b'), card(2, 'b', 'c')])).toBeNull()
-    expect(changeStart(run([1, 2]), [card(1, 'a', 'b'), card(2, 'a', 'c')])).toBe('a')
+  it('is the first Seat of a round where another took over', () => {
+    expect(changeStart(run(['w1', 'w2']), [seat('w2', 15, 'b'), seat('w1', 10, 'a')], 'main')).toBe('a')
+  })
+  it('is not guessed when a first Seat is missing or restored, had no commit, or opened on another branch', () => {
+    expect(changeStart(run(['w1']), [seat('w3', 30, 'x')], 'main')).toBeNull()
+    expect(changeStart(run(['w1', 'w2']), [seat('w2', 15, 'b')], 'main')).toBeNull()
+    expect(changeStart(run([]), [seat('w3', 30, 'x')], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', 10, 'a', { restored: { at: 1 } })], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', 10, null)], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', 10, 'a')], 'lane-2')).toBeNull()
   })
 })
 

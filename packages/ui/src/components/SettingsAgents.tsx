@@ -1395,46 +1395,54 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     }
   }, [])
 
+  // What is listed stays until a newer answer is in, and through a reading that failed.
+  const readTemplates = useCallback(async (current: () => boolean): Promise<void> => {
+    const read = reads.templates.begin()
+    const loaded = await store.agentCatalog()
+    if (!current()) return
+    if (loaded.length > 0) read.show(() => setTemplates(loaded))
+    else setTemplates((listed) => listed ?? loaded)
+  }, [reads, store])
+  /** `quiet` is the reading nobody asked for: one that failed says nothing. Any other says why, beside Try again. */
+  const readRegistry = useCallback(async (current: () => boolean, quiet = false): Promise<void> => {
+    const read = reads.registry.begin()
+    const loaded = await store.acpRegistry()
+    if (!current()) return
+    if (!loaded.unavailable) read.show(() => setRegistry(loaded))
+    else if (!quiet) read.failed(() => setRegistry(loaded))
+  }, [reads, store])
+
   useEffect(() => {
     if (!destinationActive) return
 
     let cancelled = false
-    const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
-    void store.agentCatalog().then((loaded) => {
-      if (!cancelled) showTemplates(() => setTemplates(loaded))
-    })
-    void store.acpRegistry().then((loaded) => {
-      if (!cancelled) showRegistry(() => setRegistry(loaded))
-    })
+    void readTemplates(() => !cancelled)
+    void readRegistry(() => !cancelled)
     return () => {
       cancelled = true
     }
-  }, [destinationActive, reads, store])
+  }, [destinationActive, readTemplates, readRegistry])
 
   // The page sends the person to a terminal and says to come back: coming back reads this Mac again.
-  // What is listed stays until the new answer is in, and through one that could not be read.
   useEffect(() => {
     if (!destinationActive) return
     let cancelled = false
     const off = onWindowReturn(() => {
       void store.lookAgain().then(() => {
         if (cancelled) return
-        const showTemplates = reads.templates.begin(), showRegistry = reads.registry.begin()
-        void store.agentCatalog().then((loaded) => { if (!cancelled && loaded.length > 0) showTemplates(() => setTemplates(loaded)) })
-        void store.acpRegistry().then((loaded) => { if (!cancelled && !loaded.unavailable) showRegistry(() => setRegistry(loaded)) })
+        void readTemplates(() => !cancelled)
+        void readRegistry(() => !cancelled, true)
       })
     })
     return () => { cancelled = true; off() }
-  }, [destinationActive, reads, store])
+  }, [destinationActive, readTemplates, readRegistry, store])
 
   /* A failed read is asked again in place: the sheet goes back to its reading
      state and the row that said why is replaced by the answer. */
   const retryRegistry = async (): Promise<void> => {
     const owns = capture()
     setRegistry(null)
-    const show = reads.registry.begin()
-    const next = await store.acpRegistry()
-    if (owns()) show(() => setRegistry(next))
+    await readRegistry(owns)
   }
 
   const add = async (key: string): Promise<void> => {
@@ -1443,9 +1451,8 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ template: key })
       if (added && owns()) {
-        const show = reads.templates.begin()
-        const next = await store.agentCatalog()
-        if (owns()) { show(() => setTemplates(next)); setFocusKey(key) }
+        await readTemplates(owns)
+        if (owns()) setFocusKey(key)
       }
     } finally {
       setBusy(null)
@@ -1458,9 +1465,8 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ registry: { id } })
       if (added && owns()) {
-        const show = reads.registry.begin()
-        const next = await store.acpRegistry()
-        if (owns()) { show(() => setRegistry(next)); setFocusKey(id) }
+        await readRegistry(owns)
+        if (owns()) setFocusKey(id)
       }
     } finally {
       setBusy(null)
