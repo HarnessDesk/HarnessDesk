@@ -490,46 +490,93 @@ test('an account a person named reaches a phone by its number, not by that name'
 /** Accounts nobody names: every one of them is shown by the agent's own name. */
 const UNNAMED = { canAdd: () => true, slotOf: (info: { id: string }) => ({ agent: runtimeId(info.id.split('-')[0]!), home: null, removable: info.id.includes('-') }) }
 
-test('accounts that all show the agent’s name reach a phone by the numbers Usage gives them', { timeout: 60_000 }, async t => {
+test('an account keeps its number wherever it is told, signed out or in, until one before it is removed', { timeout: 60_000 }, async t => {
   const at = tempDir('hd-phone-signin-')
   // The prices the ledger would otherwise ask the network for: cached, fresh and empty.
   await mkdir(join(at, 'cache'), { recursive: true })
   await writeFile(join(at, 'cache', 'model-pricing.json'), JSON.stringify({ fetchedAt: Date.now(), catalogue: {} }))
-  const harness = await start({ ...LINKED, accounts: UNNAMED } as never, at, accountRow('alpha', 'Agent Alpha', { metered: true }))
+  const own = (id: string, name = 'Agent Alpha'): FakeRuntime => {
+    const runtime = accountRow(id, name, { account: true, metered: true })
+    runtime.signInDriveable = true
+    runtime.setHealth({ state: 'ready' })
+    // Signed out, it has no allowance to say.
+    runtime.getRateLimits = async () => runtime.loggedOut ? null : { hasCredits: true, unlimited: false, balance: 42 }
+    return runtime
+  }
+  const harness = await start({ ...LINKED, accounts: UNNAMED } as never, at, own('alpha'))
   t.after(() => stop(harness))
   const { host } = harness
-  const second = accountRow('alpha-1a2b3c', 'Agent Alpha', { metered: true })
-  // Signed out: it has no allowance to say.
-  second.getRateLimits = async () => null
-  for (const one of [second, accountRow('alpha-4d5e6f', 'Agent Alpha', { metered: true }), accountRow('alpha-7a8b9c', 'Agent Alpha', { metered: true }), accountRow('beta', 'Agent Beta', { metered: true })]) host.register(one)
+  const second = own('alpha-1a2b3c')
+  for (const one of [second, own('alpha-4d5e6f'), own('alpha-7a8b9c'), own('beta', 'Agent Beta')]) host.register(one)
   const phone = await phoneOn(host, ['read', 'signIn'])
-  // Before anything is read there is no Usage to agree with, and still no two are alike.
-  assert.deepEqual(await namesOn(phone), [['alpha', 'Agent Alpha (account 1)'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'],
-    ['alpha-4d5e6f', 'Agent Alpha (account 3)'], ['alpha-7a8b9c', 'Agent Alpha (account 4)'], ['beta', 'Agent Beta']])
 
-  const agree = async (): Promise<string[]> => {
-    let usage: PhoneWorkSnapshot['usage']
-    // None until the desk's first scan is done.
-    await eventually(async () => (usage = ((await phone.request('workspace/read', { refreshUsage: true })).result as PhoneWorkSnapshot).usage) !== undefined)
-    const names = new Map((await namesOn(phone)).map(([agent, name]) => [agent!, name!]))
-    assert.equal(new Set(names.values()).size, names.size, 'no two rows are called the same')
-    for (const row of usage!.runtimes) {
-      // Usage's row is the account's own id, with its number behind it from the second on.
-      assert.equal(names.get(row.id.replace(/:\d+$/, '')), row.name.replace(/ (\d+)$/, ' (account $1)'))
+  /** What every place that tells an account by a number calls it, by the account's own id. */
+  const told = async () => {
+    let desk: PhoneWorkSnapshot | undefined
+    // Usage is left out until the desk's first scan is done.
+    await eventually(async () => (desk = (await phone.request('workspace/read', { refreshUsage: true })).result as PhoneWorkSnapshot).usage !== undefined)
+    const usage = desk!.usage!.runtimes, by = (rows: readonly (readonly [string, string | undefined])[]) => Object.fromEntries([...rows].sort(([a], [b]) => a < b ? -1 : 1))
+    const lead = (await host.call('lead/usage/summary', {})).accounts
+    return {
+      signIns: by((await namesOn(phone)).map(([id, name]) => [id!, name])),
+      usage: by(usage.map(row => [row.id, row.name])),
+      newChat: by(desk!.agents!.map(one => [one.id, one.name])),
+      browser: by(desk!.agents!.map(one => [one.id, one.agent])),
+      // The Lead is given no id, so its rows are read beside Usage's: both list what `trackedUsage` answers, in its order.
+      lead: by(lead.map((account, n) => [usage[n]!.id, account.label])),
+      order: usage.map(row => row.id),
     }
-    return usage!.runtimes.map(row => row.name)
   }
-  await host.call('usage/reports', {})
-  assert.deepEqual((await agree()).sort(), ['Agent Alpha 1', 'Agent Alpha 2', 'Agent Alpha 3', 'Agent Alpha 4', 'Agent Beta'])
-  // One that Usage leaves out has no number there. It keeps one here that no other account has.
-  await host.call('app/state/set', { patch: { usageOff: [runtimeId('alpha-4d5e6f')] } })
-  assert.deepEqual((await agree()).sort(), ['Agent Alpha 1', 'Agent Alpha 2', 'Agent Alpha 3', 'Agent Beta'])
+  const numbered = (say: (n: number) => string, beta: string, ids: readonly string[]) =>
+    ({ ...Object.fromEntries(ids.map((id, n) => [id, say(n + 1)])), beta })
+  const all = (ids: readonly string[]) => ({
+    signIns: numbered(n => `Agent Alpha (account ${n})`, 'Agent Beta', ids),
+    usage: numbered(n => `Agent Alpha ${n}`, 'Agent Beta', ids),
+    newChat: numbered(n => `Agent Alpha (account ${n})`, 'Agent Beta', ids),
+    browser: numbered(n => n === 1 ? 'Agent Alpha' : `Agent Alpha ${n}`, 'Agent Beta', ids),
+    lead: numbered(n => `Agent Alpha · account ${n}`, 'Agent Beta', ids),
+  })
+  const four = ['alpha', 'alpha-1a2b3c', 'alpha-4d5e6f', 'alpha-7a8b9c']
+  // Before anything is read the sign-in page already says the same numbers.
+  assert.deepEqual(Object.fromEntries(await namesOn(phone)), all(four).signIns)
+  await host.call('usage/refresh', {})
+  assert.deepEqual(await told(), { ...all(four), order: [...four, 'beta'] })
+
+  await host.call('runtime/logout', { runtime: second.info.id })
+  await host.call('usage/refresh', {})
+  // Usage lists one it cannot read last, as before. Its number goes with it.
+  assert.deepEqual(await told(), { ...all(four), order: ['alpha', 'alpha-4d5e6f', 'alpha-7a8b9c', 'beta', 'alpha-1a2b3c'] })
+
+  second.loggedOut = false
+  second.emit({ type: 'account/loginCompleted', runtime: second.info.id, loginId: null, success: true })
+  await host.call('usage/refresh', {})
+  assert.deepEqual(await told(), { ...all(four), order: [...four, 'beta'] })
+
+  // What an older desk sent while the second was signed out: numbers by the order of the list, and in the ids. A phone
+  // keeps these rows until this desk's first reading, and takes a row by the agent's id, else the only one of its name.
+  const kept = [['alpha', 'Agent Alpha 1'], ['alpha-4d5e6f:2', 'Agent Alpha 2'], ['alpha-7a8b9c:3', 'Agent Alpha 3'], ['beta', 'Agent Beta'], ['alpha-1a2b3c:4', 'Agent Alpha 4']] as const
+  for (const [id, name] of Object.entries((await told()).newChat)) {
+    const named = kept.filter(row => row[1] === name), row = kept.find(one => one[0] === id) ?? (named.length === 1 ? named[0] : undefined)
+    assert.ok(row === undefined || row[0].replace(/:\d+$/, '') === id, `${id} is given the figures of ${row?.[0]}`)
+  }
+
+  // One the person takes off Usage is not on it, and moves no other's number.
+  await host.call('app/state/set', { patch: { usageOff: [second.info.id] } })
+  const without = await told(), { 'alpha-1a2b3c': _off, ...listed } = all(four).usage as Record<string, string>
+  assert.deepEqual([without.usage, without.signIns, without.newChat], [listed, all(four).signIns, all(four).newChat])
+  await host.call('app/state/set', { patch: { usageOff: [] } })
+
+  // Removing one is all that moves a number, and only those after it.
+  await host.unregister(second.info.id)
+  await host.call('usage/refresh', {})
+  const three = ['alpha', 'alpha-4d5e6f', 'alpha-7a8b9c']
+  assert.deepEqual(await told(), { ...all(three), order: [...three, 'beta'] })
   phone.close()
 })
 
-test('a sign-in from a phone reaches the account its row is of, whatever number the row says', { timeout: 60_000 }, async t => {
+test('a sign-in from a phone reaches the account its row is of', { timeout: 60_000 }, async t => {
   const rows = ['alpha', 'alpha-1a2b3c', 'alpha-4d5e6f'].map(id => {
-    const runtime = accountRow(id, 'Agent Alpha', { account: true, metered: true })
+    const runtime = accountRow(id, 'Agent Alpha', { account: true })
     runtime.loggedOut = id !== 'alpha'
     runtime.getAccount = async () => ({ accounts: runtime.loggedOut ? [] : [{ kind: 'chatgpt', label: `${id}@example.com` }],
       signInMethods: [{ id: 'device', label: 'Sign in with a device code', flow: 'deviceCode' }] })
@@ -540,19 +587,16 @@ test('a sign-in from a phone reaches the account its row is of, whatever number 
     }
     return runtime
   })
-  // Usage has a reading of the last one and none of the middle one, so neither has the number of its place on the desk.
-  rows[1]!.getRateLimits = async () => null
   const harness = await start({ ...LINKED, accounts: UNNAMED } as never, undefined, rows[0])
   t.after(() => stop(harness))
   const { host } = harness
   for (const one of rows.slice(1)) host.register(one)
-  await host.call('usage/reports', {})
   const phone = await phoneOn(host, ['signIn'])
   const list = (await phone.request('phone/signin/list', {})).result as PhoneSignInList
   assert.deepEqual(list.agents.map(one => [one.agent, one.name, one.state]), [['alpha', 'Agent Alpha (account 1)', 'signedIn'],
-    ['alpha-1a2b3c', 'Agent Alpha (account 3)', 'needed'], ['alpha-4d5e6f', 'Agent Alpha (account 2)', 'needed']])
+    ['alpha-1a2b3c', 'Agent Alpha (account 2)', 'needed'], ['alpha-4d5e6f', 'Agent Alpha (account 3)', 'needed']])
   assert.ok(!JSON.stringify(list).includes('example.com'), 'never whose account it is')
-  const chosen = list.agents.find(one => one.name === 'Agent Alpha (account 2)')!
+  const chosen = list.agents.find(one => one.name === 'Agent Alpha (account 3)')!
   const answer = (await phone.request('phone/signin/start', { agent: chosen.agent, way: chosen.ways[0]!.id })).result as PhoneSignInAnswer
   assert.ok('attempt' in answer, JSON.stringify(answer))
   assert.deepEqual(rows.map(one => one.logins.length), [0, 0, 1])

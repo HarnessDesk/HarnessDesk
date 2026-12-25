@@ -555,7 +555,7 @@ export interface PhoneWorkLane {
 export interface PhoneWorkAllowance {
   /** Confirmed sign-in is independent of whether the service exposes a meter. Omitted when unverified. */
   readonly signedIn?: boolean
-  /** Unique per row: an agent signed in twice sends two ids. */
+  /** The account's own runtime id, the same as on `PhoneAgentChoice`: a phone may keep it. Desks before this one put the shown number after it (`codex-1a2b:2`). */
   readonly id: string
   readonly name: string
   /** The agent itself, numbered when it is signed in more than once: `name` may be one the person typed. A browser is sent this as the name. */

@@ -202,6 +202,8 @@ export interface PhoneWorkPorts {
   /** The agent a runtime is, whatever the person called its account; and the same, numbered where an agent has several. */
   readonly agentName?: (runtime: RuntimeId) => string
   readonly agentChoice?: (runtime: RuntimeId) => string
+  /** As on `PhoneWorkspacePorts`: absent, no account is numbered. */
+  readonly accountNumber?: (runtime: RuntimeId, shown: (runtime: RuntimeId) => string) => number | null
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this is the conversation of an open or past seat on a Team that still stands. */
@@ -845,13 +847,24 @@ export class PhoneWork {
   startableAgents(): readonly RuntimeId[] { return this.#agents(this.#ports.defaultRuntime()).filter(id => !this.#ports.agentProblem?.(id)) }
 
   /**
+   * An agent's name where one is picked to start on, with the desk's number for an account whose name another has too.
+   * Said as the sign-in page says it and never as a Usage row does ("Codex 2"): a phone that finds no row with the
+   * agent's id takes one with its name, and a row it kept from an older desk may have that number for another account.
+   */
+  #choiceName(one: RuntimeId, unnamed: string): string {
+    const shown = (id: RuntimeId): string => scrub(this.#ports.seatName(id) ?? '', 60) || unnamed
+    const nth = this.#ports.accountNumber?.(one, shown) ?? null
+    return nth === null ? shown(one) : `${shown(one)} (account ${nth})`
+  }
+
+  /**
    * An agent's models for a snapshot: the default agent's from the agent itself (started if it must be), another's as
    * the desk holds them, never by starting it. Neither is waited on past `AGENT_MODELS_WAIT`: a read still running
    * says `loading`, and one that failed names the problem, so a phone can say so before Start rather than show an
    * empty model list.
    */
   async #agentModels(one: RuntimeId, isDefault: boolean): Promise<AgentModels> {
-    const key = String(one), name = scrub(this.#ports.seatName(one) ?? '', 60) || 'This agent'
+    const key = String(one), name = this.#choiceName(one, 'This agent')
     // An agent whose read failed is not asked again for a while. The default agent's quick refusal is the exception:
     // it is asked every snapshot, as a start on it would be, so a sign-in fixed at the desk shows at once; a read of
     // it that hung waits like any other.
@@ -929,7 +942,7 @@ export class PhoneWork {
     const usage = 'value' in usageRead ? usageRead.value : undefined
     const agents: PhoneAgentChoice[] = ids.map(id => {
       const { models, loading, problem } = choices.get(id)!, unavailable = this.#ports.agentProblem?.(id) ?? problem
-      return { id: String(id), name: scrub(this.#ports.seatName(id) ?? '', 60) || 'Agent', ...(this.#ports.agentChoice ? { agent: this.#ports.agentChoice(id) } : {}), ...brandKeyField(this.#ports.seatBrand?.(id)),
+      return { id: String(id), name: this.#choiceName(id, 'Agent'), ...(this.#ports.agentChoice ? { agent: this.#ports.agentChoice(id) } : {}), ...brandKeyField(this.#ports.seatBrand?.(id)),
         models, ...(unavailable ? { unavailable } : {}), ...(loading ? { loading } : {}), ...(id === runtime ? { default: true as const } : {}) }
     })
     let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null

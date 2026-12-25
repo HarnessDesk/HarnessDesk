@@ -668,7 +668,7 @@ test('a phone snapshot lists an idle agent without starting it, and a start on t
   await state.setPreferences({ activeRuntime: runtime.info.id, chatsFolder: join(root, 'chats') })
   await host.call('workspace/read', {})
   const snapshot = await host.call('workspace/read', {})
-  assert.deepEqual(snapshot.agents?.find(agent => agent.id === 'idle-agent'), { id: 'idle-agent', name: idle.info.presentation.name, agent: `${idle.info.presentation.name} 2`, models: [] })
+  assert.deepEqual(snapshot.agents?.find(agent => agent.id === 'idle-agent'), { id: 'idle-agent', name: `${idle.info.presentation.name} (account 2)`, agent: `${idle.info.presentation.name} 2`, models: [] })
   assert.equal(snapshot.capabilities.chooseAgent, true)
   assert.deepEqual(calls, [], 'no start and no model read for an agent that is not running')
   const started = await host.call('workspace/session/start', { text: 'Hello', agent: 'idle-agent', model: 'fake-1' })
