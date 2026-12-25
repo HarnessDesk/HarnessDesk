@@ -569,7 +569,9 @@ to do next (#2935).
 **A running run always has something that will move it.** Every hand-back, sent
 or not, ends on one check: the seat holding an open card has a turn, an order
 still to begin, a later look, or a hold somebody lifts. With none of them the
-card is looked at again, a few times, or the run stalls and says why.
+card is looked at again, a few times, or the run stalls and says why. Every
+order is watched until its turn begins, whatever sent it: a seat that takes its
+card and has not begun after a minute stalls the run, which says so.
 
 **What is the lever: how often a seat is made to think.** A seat whose turn
 ends while its run is going is handed its order again — but only when there is
