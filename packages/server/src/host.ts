@@ -277,6 +277,7 @@ import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assi
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
+import { browserRefusalWords } from './browser-desk.js'
 import { PhoneActs, steerRejection } from './phone-acts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
@@ -13294,6 +13295,9 @@ export class Host {
       : new SessionBusyError(describeError(error), holderOf(error))
   }
 
+  /** The sign-ins `#accountName` has put in a sentence, so that a browser's copy of it can leave them out. */
+  readonly #accountLabels = new Map<RuntimeId, string>()
+
   /**
    * What the user calls one of their accounts.
    *
@@ -13322,7 +13326,10 @@ export class Host {
       })
       const status = await Promise.race([asked, deadline])
       const label = status?.accounts[0]?.label?.trim()
-      if (label) return label
+      if (label) {
+        this.#accountLabels.set(runtime, label)
+        return label
+      }
     } catch {
       // An account that cannot answer still has a name on it.
     } finally {
@@ -18679,7 +18686,9 @@ export class Host {
   accountNames(): readonly { readonly typed: string; readonly agent: string }[] {
     const all = [...this.#runtimes.values()].map(one => ({ id: String(one.info.id), typed: one.info.presentation.name }))
     const agents = new Set(all.map(one => this.#agentOf(one.id)))
-    return all.flatMap(({ id, typed }) => { const agent = this.#agentChoice(id); return typed === agent || agents.has(typed) ? [] : [{ typed, agent }] })
+    // And the sign-ins the desk has said in a sentence of its own (`#accountName`): whose account it is, as much as a typed name.
+    const said = [...this.#accountLabels].map(([id, typed]) => ({ id: String(id), typed }))
+    return [...all, ...said].flatMap(({ id, typed }) => { const agent = this.#agentChoice(id); return typed === agent || agents.has(typed) ? [] : [{ typed, agent }] })
   }
 
   /**
@@ -18749,11 +18758,15 @@ export class Host {
     if (this.#phoneWork) return this.#phoneWork
     const doors = {
       phone: this.#flowDoorFor('phone', this.#phoneStarts),
-      browser: this.#flowDoorFor('browser', browserStarts(this.#phoneStarts, device => this.#deviceMayRun(device))),
+      browser: this.#flowDoorFor('browser', browserStarts(this.#phoneStarts, device => this.#deviceMayRun(device), text => browserRefusalWords(text, this.accountNames()))),
       assistant: this.#flowDoorFor('assistant', this.#assistantStarts),
     }
     // A device that is not on the list is a phone's, whose door refuses what is not paired.
-    const kindOf = (device: string) => this.#phoneLink?.state().devices.find(one => one.id === device)?.kind ?? (this.#browsersHeld.has(device) ? 'browser' : 'phone')
+    // One that is on it goes by its row: the same key can have been a browser's before.
+    const kindOf = (device: string) => {
+      const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+      return row ? row.kind ?? 'phone' : this.#browsersHeld.has(device) ? 'browser' : 'phone'
+    }
     const projectRoots = () => {
       const roots = deskPhoneProjectRoots(this.#state)
       const opened = new Set(roots.map(root => worktreePathKey(root)))

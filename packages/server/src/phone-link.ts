@@ -401,8 +401,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     void work.finally(() => controls.delete(work)).catch(() => {})
     return work
   }
-  /** What the device may do at this moment: a switch can have been turned since its call arrived, and one that is gone may do nothing. */
-  const grantsNow = (device: Device): readonly PhoneTier[] => service.devices().find(one => one.id === device.id)?.tiers ?? []
+  /** What the device may do at this moment: a switch can have been turned since its call arrived, and one that is gone, or was paired again since, may do nothing. */
+  const grantsNow = (device: Device): readonly PhoneTier[] => service.devices().find(one => one.id === device.id && one.createdAt === device.createdAt)?.tiers ?? []
   const call = async (method: string, params: unknown, device: Device): Promise<unknown> => {
     if (closed || options.available?.() === false) throw new PhoneCallError('phone-link-unavailable', 'Mobile is unavailable until feature settings are repaired.')
     let parsed

@@ -69,16 +69,17 @@ const desk = async (t: TestContext) => {
   let tiers: readonly PhoneTier[] = ['read', 'run', 'answer']
   // When the phone paired, or null once it is removed: pairing it again is a later time.
   let pairedAt: number | null = 1
-  let kind: PhoneDeviceKind = 'phone'
+  let kind: PhoneDeviceKind | undefined = 'phone'
   let enabled = true
-  host.attachPhoneLink({
+  const attach = () => host.attachPhoneLink({
     state: () => ({ ...phoneLinkOff, enabled, deskName: 'Studio', deskId: 'desk-1',
-      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, kind, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
+      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, ...(kind ? { kind } : {}), createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
     signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
+  attach()
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind) => { kind = next }, setEnabled: (next: boolean) => { enabled = next } }
+  return { host, runtime, work, project: basename(work), allow, stateDir, attach, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind | undefined) => { kind = next }, setEnabled: (next: boolean) => { enabled = next } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
@@ -377,6 +378,15 @@ test('a paired browser starts a saved Flow by Start work on its own row, not the
   assert.equal(((await host.call('workspace/team/flows', { project, ...PHONE })) as { code?: string }).code, 'off')
   await allow(true)
   assert.ok((await host.call('workspace/team/flows', { project, ...PHONE })).flows.length > 0)
+})
+
+test('a key that was a browser’s and is now a phone’s is held to what a phone is', async (t) => {
+  const { host, project, setKind, attach } = await desk(t)
+  setKind('browser')
+  attach()
+  assert.equal((await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string }).code, undefined, 'by its own row')
+  setKind(undefined)
+  assert.equal((await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string }).code, 'off', 'by the phones’ switch, which is off')
 })
 
 test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {

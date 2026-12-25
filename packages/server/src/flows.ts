@@ -605,9 +605,9 @@ export class Flows implements TeamFlows {
   readonly #verifiedPersonMerges = new Set<string>()
 
   /** Runs an interrupted check again, once a person has reviewed it. The only way a v2 check ever runs a second time. */
-  retryCheck(run: string, card: number, approved?: CheckRetry): Promise<FlowExecution> {
+  retryCheck(run: string, card: number, approved?: CheckRetry, stillAllowed?: () => void): Promise<FlowExecution> {
     if (!this.#executions) throw new Error(`There is no flow run ${run}.`)
-    return this.#executions.retryCheck(run, card, approved)
+    return this.#executions.retryCheck(run, card, approved, stillAllowed)
   }
 
   /** Sends a person review card whose branch moved after its approving review back for another agent review. */

@@ -200,14 +200,17 @@ const checksOf = (policy: FlowPolicy): { readonly name: string; readonly command
   policy.roles.flatMap(role => role.kind === 'check' ? [{ name: scrub(role.id, 60) || 'check', command: role.check.run }] : [])
 const personOf = (policy: FlowPolicy): string[] => policy.roles.flatMap(role => role.kind === 'person' ? [scrub(role.id, 60) || 'person'] : [])
 
-/** A browser's door: its row's own permission instead of the phones' switch, and the phones' one daily count. */
-export const browserStarts = (starts: PhoneStarts, mayRun: (device: string) => boolean): FlowDoorStarts => ({
+/**
+ * A browser's door: its row's own permission instead of the phones' switch, and the phones' one daily count. Why a
+ * start failed is written down in a browser's `words` already: an account it names may be gone when it is read.
+ */
+export const browserStarts = (starts: PhoneStarts, mayRun: (device: string) => boolean, words: (text: string) => string): FlowDoorStarts => ({
   enabled: async device => mayRun(device),
   view: () => starts.view(),
   claim: (device, key, flow) => starts.claim(device, key, flow, undefined, true),
   record: (device, key) => starts.record(device, key),
-  settle: (device, key, outcome, refund) => starts.settle(device, key, outcome, refund),
-  claimStop: (device, key, team, run) => starts.claimStop(device, key, team, run),
+  settle: (device, key, outcome, refund) => starts.settle(device, key, 'problem' in outcome && outcome.problem !== undefined ? { ...outcome, problem: words(outcome.problem) } : outcome, refund),
+  claimStop: (device, key, team, run, late) => starts.claimStop(device, key, team, run, late),
   stopped: (device, key, result) => starts.stopped(device, key, result),
 })
 
@@ -516,11 +519,11 @@ export class PhoneFlowDoor {
       // Nothing is claimed for a Run the desk does not have, or one that is another Team's.
       if (!named || named.team !== team) throw new Error(NOT_THIS_TEAMS_RUN)
       // A key the desk already holds without an answer is an earlier try at this stop, cut short: `stopped` when done.
-      const again = held !== null
+      const again = held?.kind === 'stop' && !held.late
       if (!held) {
         // Written before anything is stopped. A record that cannot be written stops nothing: the phone is told, and
         // the Run is the desk's to stop.
-        const claim = await starts.claimStop(device.id, key, team, run)
+        const claim = await starts.claimStop(device.id, key, team, run, named.state !== 'running')
         if (claim.state === 'full') throw new Error(TOO_MANY_STOPS)
         if (claim.state === 'used' && (claim.record.kind !== 'stop' || claim.record.team !== team || claim.record.run !== run)) throw elsewhere
         if (claim.state === 'used' && claim.record.kind === 'stop' && claim.record.result) return claim.record.result

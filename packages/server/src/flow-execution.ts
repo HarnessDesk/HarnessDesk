@@ -5215,7 +5215,7 @@ export class FlowExecutions {
    * caller (`flow/check/retry`) has already redeemed a token bound to this
    * exact run and card, so nothing here re-chooses the command or checkout.
    */
-  async retryCheck(id: string, card: number, approved?: CheckRetry): Promise<FlowExecution> {
+  async retryCheck(id: string, card: number, approved?: CheckRetry, stillAllowed?: () => void): Promise<FlowExecution> {
     return this.#queue.within(id, async () => {
       let run = this.#get(id)
       const fresh = await this.previewCheck(id, card)
@@ -5238,6 +5238,8 @@ export class FlowExecutions {
       if (last) delete operationTimes[`close:${round.n}`]
       const checkCompletions = { ...run.checkCompletions }
       delete checkCompletions[key]
+      // Whoever asked waited for the Run's turn and for a look at the checkout: nothing of it is opened again before this.
+      stillAllowed?.()
       run = await this.#put({ ...run, ...(last ? { state: 'running' as const, reason: null } : {}), operations, operationTimes,
         checkCompletions,
         rounds: last ? run.rounds.map((one) => one.n === round.n ? { ...one, state: 'running' as const } : one) : run.rounds,

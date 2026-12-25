@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { PhoneActProblem } from '@harnessdesk/protocol'
@@ -47,9 +47,13 @@ export const KEY_USED_ELSEWHERE = 'That key was already used for something else.
 export const steerRejection = (error: unknown): 'ended' | { readonly refused: string } | null => {
   const why = error instanceof Error ? error.message : ''
   if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
+  return agentRefused(error) ? { refused: why } : null
+}
+
+/** Whether an error is the agent's own answer to the request, so that it did not do it (see `steerRejection`). */
+export const agentRefused = (error: unknown): boolean => {
   const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
-  if (answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')) return { refused: why }
-  return null
+  return !!answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')
 }
 
 interface Act {
@@ -109,9 +113,11 @@ export class PhoneActs {
       }
       this.#unread = false
       const { acts, whole } = parse(text)
-      // What of a damaged file can be read still holds. A file that cannot be set aside is not written over either.
+      // What of a damaged file can be read still holds, on the disk as here: the next start of the desk reads it there.
+      // A file that cannot be set aside is not written over either.
       if (!whole) {
-        await rename(this.path, `${this.path}.damaged-${this.now()}-${randomUUID().slice(0, 8)}`)
+        await copyFile(this.path, `${this.path}.damaged-${this.now()}-${randomUUID().slice(0, 8)}`)
+        await this.#put(acts)
         this.warn('the record of keyed requests was damaged; it was set aside and a new one begun')
       }
       this.#acts = acts
@@ -131,13 +137,22 @@ export class PhoneActs {
     }).reverse()
   }
 
-  #save(acts: Act[]): Promise<void> {
-    this.#acts = this.#kept(acts)
-    const body = JSON.stringify({ version: 1, acts: this.#acts })
+  async #put(acts: readonly Act[]): Promise<void> {
+    await mkdir(dirname(this.path), { recursive: true })
+    await writeFile(`${this.path}.tmp`, JSON.stringify({ version: 1, acts }), { mode: 0o600 })
+    await rename(`${this.path}.tmp`, this.path)
+  }
+
+  /**
+   * One change to the record, made and written in its turn, so that no write holds a change that was not kept. A change
+   * that cannot be written is not made, unless it says what has `happened`: that is true here whatever the disk took,
+   * and goes out with the next write.
+   */
+  #save(change: (acts: readonly Act[]) => Act[], happened: boolean): Promise<void> {
     const write = this.#writes.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
-      await writeFile(`${this.path}.tmp`, body, { mode: 0o600 })
-      await rename(`${this.path}.tmp`, this.path)
+      const next = this.#kept(change(this.#acts ?? []))
+      try { await this.#put(next) } catch (error) { if (happened) this.#acts = next; throw error }
+      this.#acts = next
     })
     this.#writes = write.catch(() => {})
     return write
@@ -156,8 +171,6 @@ export class PhoneActs {
     if (under) return under.kind === kind && under.target === target ? under.done as Promise<T | PhoneActProblem> : problem(KEY_USED_ELSEWHERE)
     const done = (async (): Promise<T | PhoneActProblem> => {
       // What is past its two days is forgotten here too, not only when the file is next written.
-      // The record is read after the wait and written below with no wait between: a key that came in at the same
-      // moment is already in it, and is not lost when this one is written.
       try { await this.#load() } catch { return { problem: NOT_READ, code: 'failed' } }
       const acts = this.#kept(this.#acts ?? [])
       const mine = (one: Act): boolean => one.device === device && one.key === key
@@ -167,23 +180,24 @@ export class PhoneActs {
         return held.state === 'done' && held.answer ? held.answer as T : problem(NOT_SETTLED)
       }
       // Written before the action begins: a desk that stops in the middle still knows the key was taken.
-      try { await this.#save([...acts, { device, key, kind, target, at: this.now(), state: 'pending' }]) } catch {
-        this.#acts = (this.#acts ?? []).filter(one => !mine(one))
+      try { await this.#save(now => [...now, { device, key, kind, target, at: this.now(), state: 'pending' }], false) } catch {
         return { problem: NOT_WRITTEN, code: 'failed' }
       }
+      const freed = (): Promise<void> => this.#save(now => now.filter(one => !mine(one)), true).catch(() => {})
       let answer: T | PhoneActProblem
       try { answer = await act() } catch (error) {
         // It may have happened: the record stays as it is, pending, and every later call is told to look first.
         if (error instanceof PhoneActUnsettled) return problem(NOT_SETTLED)
-        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        await freed()
         throw error
       }
       if (isProblem(answer)) {
-        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        await freed()
         return answer
       }
       // The action is done whether or not this write lands: a record left pending reads as not settled, never as free.
-      await this.#save((this.#acts ?? []).map(one => mine(one) ? { ...one, state: 'done' as const, answer: answer as Record<string, unknown> } : one)).catch(() => {})
+      // It is the newest answer now, however long ago the key came: the page may be asking for it at this moment.
+      await this.#save(now => [...now.filter(one => !mine(one)), { device, key, kind, target, at: this.now(), state: 'done', answer: answer as Record<string, unknown> }], true).catch(() => {})
       return answer
     })()
     this.#running.set(slot, { kind, target, done })

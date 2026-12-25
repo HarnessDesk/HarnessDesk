@@ -10,6 +10,7 @@ import {
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
 import { BROWSER_SURFACE, browserItem, browserTeamRun } from './browser-device.js'
+import { scrub } from './phone-redact.js'
 import { scheduledLines } from './lead/scheduled-words.js'
 import { bool, every, list, maybe, num, oneOf, orNull, record, shape, str, word, yes, type Cut } from './browser-shape.js'
 
@@ -328,20 +329,39 @@ export const browserWords = (text: string): string => text
 /** The names a person typed for accounts, which can say whose they are, each with the name a browser is given for it. */
 export type AccountNames = readonly { readonly typed: string; readonly agent: string }[]
 const SHORTEST_CUT = 4
-const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
-/** A sentence with each of those names replaced, whole or cut short with "…" to fit; longer names first. */
+const LONGEST_SCRUBBED = 400
+const LETTER = /[\p{L}\p{N}]/u
+/** The words the desk's own sentences are made of. An account called one of them names nobody, and replacing it would spoil the sentence. */
+const PLAIN_WORDS: ReadonlySet<string> = new Set((
+  'a an and are as at be been before but by can cannot could did do does for from had has have here if in into is it its later may message more new no not nothing now of off on once one only open or other out ' +
+  'over read reply run same see send sent session set should so start started still stop stopped team than that the then there these they this to too try turn turned until up use used was were what when where which ' +
+  'while will with work you your account agent browser check command computer flow phone settings'
+).split(' '))
+/**
+ * A sentence with each of those names replaced (as typed, and as the phone's own scrub leaves one with an address or a
+ * path in it), whole or cut short with "…" to fit; the longest that stands at a place
+ * is the one meant. A name is compared and never made into a pattern: it is whatever somebody typed, of any length.
+ */
 const withoutAccounts = (text: string, names: AccountNames): string => {
-  const spelled = new Map<string, string>()
-  for (const { typed, agent } of names) {
-    for (const whole of new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim()])) {
-      if (!whole) continue
-      if (!spelled.has(whole)) spelled.set(whole, agent)
-      for (let end = whole.length - 1; end >= SHORTEST_CUT; end--) { const cut = `${whole.slice(0, end).trimEnd()}…`; if (!spelled.has(cut)) spelled.set(cut, agent) }
-    }
+  const spelled = names.flatMap(({ typed, agent }) => [...new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim(), scrub(typed.slice(0, LONGEST_SCRUBBED), LONGEST_SCRUBBED)])].map(name => ({ name, agent })))
+    .filter(({ name }) => LETTER.test(name) && !PLAIN_WORDS.has(name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)
+  if (spelled.length === 0) return text
+  /** How much of the sentence from here on is this name, or 0. */
+  const standsAt = (at: number, name: string): number => {
+    let same = 0
+    while (same < name.length && text[at + same] === name[same]) same++
+    if (same === name.length) return LETTER.test(text[at + same] ?? '') ? 0 : same
+    // Cut short, the blanks before the "…" go too.
+    return text[at + same] === '…' && same > 0 && same >= name.slice(0, SHORTEST_CUT).trimEnd().length ? same + 1 : 0
   }
-  if (spelled.size === 0) return text
-  const any = [...spelled.keys()].sort((a, b) => b.length - a.length).map(literally).join('|')
-  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, 'gu'), found => spelled.get(found) ?? found)
+  let made = ''
+  for (let at = 0; at < text.length;) {
+    const inside = at > 0 && LETTER.test(text[at - 1]!) && LETTER.test(text[at]!)
+    let found = 0, by = ''
+    if (!inside) for (const { name, agent } of spelled) { const length = standsAt(at, name); if (length > found) { found = length; by = agent } }
+    if (found) { made += by; at += found } else { made += text[at]; at++ }
+  }
+  return made
 }
 /**
  * Any sentence that says why something was refused, as a browser is sent it: in a browser's words, and an account by

@@ -1,8 +1,9 @@
 /**
  * Told as an effect begins. `stillAllowed` is asked just before that, while nothing of the effect has been written
- * down, and throws to stop it: a grant can have been taken back while the desk was getting ready.
+ * down, and throws to stop it: a grant can have been taken back while the desk was getting ready. `made` is told once
+ * the effect is there: before it, an agent's own refusal means nothing was made.
  */
-export type EffectStarted = (() => void) & { readonly stillAllowed?: () => void }
+export type EffectStarted = (() => void) & { readonly stillAllowed?: () => void; readonly made?: () => void }
 
 /** Host-only admission: asynchronous scope proof plus the synchronous fence at
  * the actual effect boundary. The latter must be checked after the last await. */

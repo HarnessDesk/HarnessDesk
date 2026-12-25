@@ -142,7 +142,7 @@ const desk = async () => {
       embargoedRounds: () => { if (state.sealFails) throw new Error('the run store could not be read'); return state.sealed ? [{ run: 'an-earlier-run', round: 3 }] : [] },
       storedRun: (run: string) => run === RUN ? { source: SOURCE, vars: { work: 'Fix it' } } : null,
       executionOf: (run: string) => run === RUN ? state.team?.facts.execution ?? null : null,
-      retryCheck: async (run: string, card: number) => { if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
+      retryCheck: async (run: string, card: number, _approved?: unknown, stillAllowed?: () => void) => { stillAllowed?.(); if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
     },
     goals: { view: async () => ({ goal: { root: '/home/dev/acme-app' } }) },
     flowPreviews: {

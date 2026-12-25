@@ -74,6 +74,8 @@ export type PhoneKeyRecord =
       readonly team: string
       /** The Run this key stops: the one the Team was on when the stop was claimed, and never a later one. */
       readonly run: string
+      /** Set when the Run had stopped already as the key was taken: this key did not stop it, however often it asks. */
+      readonly late?: true
       /** What the stop came to. Absent while it is claimed and not yet answered. */
       readonly result?: 'stopped' | 'not-running'
     }
@@ -147,7 +149,7 @@ const recordOf = (raw: unknown): PhoneKeyRecord | null => {
     // A stop written before its Run was kept with it names none, and was written only once it had its answer.
     if (run === undefined) return result === undefined ? null : { kind: 'stop', ...base, team: value['team'], run: '', result }
     if (!text(run, 128)) return null
-    return { kind: 'stop', ...base, team: value['team'], run, ...(result === undefined ? {} : { result }) }
+    return { kind: 'stop', ...base, team: value['team'], run, ...(value['late'] === true ? { late: true } : {}), ...(result === undefined ? {} : { result }) }
   }
   if (value['kind'] !== 'start' || !text(value['flow'], 128)) return null
   const flow = value['flow']
@@ -311,12 +313,12 @@ export class PhoneStarts {
    * that Run and no other however often it is sent. A key already used answers with its record. A device that holds
    * as many stop keys as are kept is refused (`full`), never given room by forgetting one.
    */
-  claimStop(device: string, key: string, team: string, run: string): Promise<PhoneStopClaim> {
+  claimStop(device: string, key: string, team: string, run: string, late = false): Promise<PhoneStopClaim> {
     return this.#transact<PhoneStopClaim>((state, now) => {
       const record = state.keys.find(one => sameKey(one, device, key))
       if (record) return { next: null, value: { state: 'used' as const, record } }
       if (state.keys.filter(one => one.kind === 'stop' && one.device === device).length >= PHONE_STOPS_HELD) return { next: null, value: { state: 'full' as const } }
-      const stopping: PhoneKeyRecord = { kind: 'stop', device, key, at: now, team, run }
+      const stopping: PhoneKeyRecord = { kind: 'stop', device, key, at: now, team, run, ...(late ? { late: true } : {}) }
       return { next: { ...state, keys: [...state.keys, stopping] }, value: { state: 'claimed' as const } }
     })
   }

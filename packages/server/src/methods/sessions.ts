@@ -260,6 +260,7 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
     // project's links again, which a moment's silence from the disk would turn against the conversation for good.
     if (derived) ctx.sessions.noteProjectRoots(request, derived.project)
     live = await runtime.createSession(request)
+    effectStarted?.made?.()
     try {
       if (test) {
         ctx.sessionWorktrees.pinTest(runtime.info.id, live.id, test)

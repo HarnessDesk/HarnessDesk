@@ -107,6 +107,8 @@ desk and not only in the page:
 - **A key.** A start, a message, words for a turn, a stop and a check run again
   carry one, a string of the key's own form (`PHONE_START_KEY`), so a page that
   lost its link and asks again does it once ([phone-actions.md](phone-actions.md)).
+  An agent that answered a start with a refusal made nothing, so that key is free
+  again and the reason is said. A start whose answer was lost keeps its key.
 - **Permissions at a start.** A session starts on what it would open on by
   itself or on something more careful, by the rule a running session's
   permissions are changed by (`phonePermissionValues`). A wider choice, or one
@@ -168,8 +170,10 @@ is left out, and an answer that cannot be read at all is refused. So:
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;
 - a refusal names an account by its agent, as above, whatever the person typed
-  for it; every sentence that says why goes through one place
-  (`browserRefusalWords`);
+  for it and whatever its sign-in is called; every sentence that says why goes
+  through one place (`browserRefusalWords`), and one kept with a start is kept
+  that way, since the account may be gone when it is read. A name that is one of
+  the plain words those sentences are made of says nobody's, and stays;
 - an answer the desk keeps under a key is cut to its named fields when it is
   answered again, as it was the first time;
 - an answer about one thing the person opened, whose type is made for a phone

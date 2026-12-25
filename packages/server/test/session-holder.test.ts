@@ -187,6 +187,8 @@ test('a conversation held elsewhere is refused by name, with a code to act on', 
   // both accounts are called "Fake Runtime", and only one of them has it.
   assert.match(failure.message, /Jane-Work/)
   assert.doesNotMatch(failure.message, /active writer/)
+  // Whose sign-in it is stays with the window: a browser's copy of a sentence says the agent.
+  assert.ok(rig.host.accountNames().some(one => one.typed === 'Jane-Work' && !/Jane/.test(one.agent)), JSON.stringify(rig.host.accountNames()))
 })
 
 test('an account too busy to say its own name still gets the refusal out', async (t) => {

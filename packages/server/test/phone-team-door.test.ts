@@ -9,7 +9,7 @@ import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, t
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
-import { PhoneFlowDoor, phoneFlowRevision } from '../src/phone-flow-door.js'
+import { browserStarts, PhoneFlowDoor, phoneFlowRevision } from '../src/phone-flow-door.js'
 import { phoneLinkOff, PHONE_POLICY, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { wireCodeOf } from '@harnessdesk/protocol'
 import { PHONE_STARTS_HELD, PHONE_STOPS_HELD, PhoneStarts } from '../src/phone-starts.js'
@@ -1385,6 +1385,17 @@ test('a start that is settled after its key ran out writes nothing in the key’
   } finally { await r.done() }
 })
 
+test('why a browser’s start failed is written down without the account’s name, which may be gone when it is read', async () => {
+  const r = await record()
+  try {
+    const starts = browserStarts(r.open(), () => true, text => text.replace('Private Client', 'Agent A 2'))
+    assert.equal((await starts.claim('browser-1', key(1), FLOW)).state, 'claimed')
+    await starts.settle('browser-1', key(1), { problem: 'Private Client has no models available.', code: 'failed' })
+    const kept = await r.open().record('browser-1', key(1))
+    assert.equal(kept?.kind === 'start' && kept.problem, 'Agent A 2 has no models available.')
+  } finally { await r.done() }
+})
+
 test('a key past its two days is not found, whether or not anything was written since', async () => {
   const r = await record()
   try {
@@ -1450,6 +1461,22 @@ test('a stop that ended the Run and failed at what it still owed is finished by 
     assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1', 'run-1', 'run-1'])
     assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'stopped' })
     assert.equal(d.state.stops.length, 3, 'answered from the record from here on')
+  } finally { await d.done() }
+})
+
+test('a Run that had stopped before a key was taken is not said to have been stopped by it, though the answer was lost', async () => {
+  const d = await door()
+  try {
+    // The Team has gone on to a later Run, and run-1 was stopped before this phone asked.
+    const next = teamRun()
+    d.state.team = { ...next, facts: { ...next.facts, execution: { ...next.facts.execution, id: 'run-2' } } }
+    d.state.runState['run-1'] = 'stopped'
+    const phone = await d.pair()
+    const { stopped } = PhoneStarts.prototype
+    PhoneStarts.prototype.stopped = async () => { throw new Error('the disk is full') }
+    try { assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'not-running' }) } finally { PhoneStarts.prototype.stopped = stopped }
+    assert.deepEqual((await phone.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(1) })).result, { state: 'not-running' }, 'the same answer')
+    phone.close()
   } finally { await d.done() }
 })
 

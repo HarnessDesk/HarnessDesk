@@ -3,9 +3,10 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
-import { browserDeskResult, browserDeskSnapshot, browserRefusal } from '../src/browser-desk.js'
+import { approvalId, NoModelsAvailableError, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
+import { scrub } from '../src/phone-redact.js'
 import { PhoneWork, phoneSessionValues, phoneStartDefaults, type PhoneWorkPorts } from '../src/phone-work.js'
 
 /*
@@ -40,7 +41,7 @@ const rig = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
     may: true, meanwhile: () => {},
     problem: undefined as string | undefined, running: true, pending: [approval] as Approval[],
     /** When a session's creation fails: before anything is made, or once it may have been. */
-    createFails: null as 'before' | 'after' | null, created: 0,
+    createFails: null as 'before' | 'after' | 'refused' | 'no models' | 'refused later' | null, created: 0,
     sent: [] as string[], steered: [] as string[], denied: 0,
   }
   const ports: PhoneWorkPorts = {
@@ -60,6 +61,10 @@ const rig = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
       if (state.createFails === 'before') throw new Error('the folder is not there')
       began?.()
       state.created++
+      // The agent's own answer to the request, before a session was there and after.
+      if (state.createFails === 'refused') throw Object.assign(new Error('Authentication required'), { code: -32000 })
+      if (state.createFails === 'no models') throw new NoModelsAvailableError('Agent A')
+      if (state.createFails === 'refused later') { began?.made?.(); throw Object.assign(new Error('Authentication required'), { code: -32000 }) }
       if (state.createFails === 'after') throw new Error('the link to the agent dropped')
       return { id: 'new-1' } as never
     },
@@ -97,6 +102,21 @@ test('a start that may have made its session keeps its key and never makes a sec
   state.createFails = null
   assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
   assert.equal(state.created, 1)
+})
+
+test('a start the agent itself refused says why and frees its key; one refused once the session was there keeps it', async t => {
+  const { work, state } = await rig(t)
+  const start = (n: number) => work.sessionStart({ text: 'Fix the importer', key: key(n), ...BROWSER })
+  state.createFails = 'no models'
+  await assert.rejects(start(1), { wireCode: 'noModelsAvailable', message: /Agent A has no models available/ })
+  state.createFails = 'refused'
+  await assert.rejects(start(1), /Authentication required/)
+  state.createFails = null
+  assert.deepEqual(await start(1), { id: NEW }, 'signed in, the same request goes')
+  state.createFails = 'refused later'
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  state.createFails = null
+  assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
 })
 
 test('what a browser may do is asked again right before a session is made, its first message, a message and words for a turn', async t => {
@@ -246,6 +266,73 @@ test('a key that cannot be written down does nothing, says so plainly, and is fr
   assert.ok('code' in said && said.code === 'failed' && !said.problem.includes(dir), JSON.stringify(said))
   assert.equal(done, 0)
   assert.deepEqual(await acts.once('browser-1', key(1), 'steer', SESSION, act), { state: 'added' })
+})
+
+test('what is read out of a damaged file holds after the next start of the desk too', async t => {
+  const dir = await scratch(t), path = join(dir, 'phone-acts.json')
+  await writeFile(path, JSON.stringify({ version: 1, acts: [{ device: 'browser-1', key: key(1), kind: 'session-start', target: '', at: Date.now(), state: 'done', answer: { id: NEW } }, { key: 7 }] }))
+  let made = 0
+  for (const start of [1, 2, 3]) assert.deepEqual(await new PhoneActs(path).once('browser-1', key(1), 'session-start', '', async () => { made++; return { id: 'another' } }), { id: NEW }, `start ${start}`)
+  assert.equal(made, 0)
+})
+
+test('an action that took long keeps its answer, however many others were answered meanwhile', async t => {
+  const dir = await scratch(t), path = join(dir, 'phone-acts.json'), acts = new PhoneActs(path)
+  let made = 0, finish = () => {}
+  const again = async () => { made++; return { id: 'another' } }
+  const slow = async () => { made++; await new Promise<void>(resolve => { finish = resolve }); return { id: NEW } }
+  const first = acts.once('browser-1', key(1), 'session-start', '', slow)
+  for (let n = 2; n < 45; n++) await acts.once('browser-1', key(n), 'steer', SESSION, added)
+  finish()
+  assert.deepEqual(await first, { id: NEW })
+  assert.deepEqual(await acts.once('browser-1', key(1), 'session-start', '', again), { id: NEW })
+  assert.deepEqual(await new PhoneActs(path).once('browser-1', key(1), 'session-start', '', again), { id: NEW })
+  assert.equal(made, 1)
+})
+
+test('a key that could not be written down is not on the disk through the write that followed it', async t => {
+  const dir = await scratch(t), path = join(dir, 'phone-acts.json'), acts = new PhoneActs(path)
+  await acts.once('browser-1', key(9), 'steer', SESSION, added)
+  // Two at the same moment: the first one's write fails, the second one's goes through.
+  let looks = 0, finish = () => {}
+  Object.defineProperty(acts, 'path', { get: () => looks++ === 0 ? join(path, 'not-a-folder', 'x.json') : path })
+  const gate = new Promise<void>(resolve => { finish = resolve })
+  const first = acts.once('browser-1', key(1), 'steer', SESSION, added), second = acts.once('browser-1', key(2), 'steer', SESSION, async () => { await gate; return { state: 'added' as const } })
+  const said = await first
+  assert.ok('code' in said && said.code === 'failed', JSON.stringify(said))
+  while (!(await readFile(path, 'utf8')).includes(key(2))) await new Promise(resolve => setTimeout(resolve, 5))
+  // The desk goes away before the second is answered: the first is as free in the file as it was said to be.
+  assert.deepEqual(await new PhoneActs(path).once('browser-1', key(1), 'steer', SESSION, added), { state: 'added' })
+  finish()
+  await second
+})
+
+test('what words for a turn came to is answered from the record, whatever became of the session since', async t => {
+  let mine = true
+  const { work, state } = await rig(t, { isOwn: () => mine })
+  const steer = (n: number) => work.sessionSteer({ id: SESSION, text: 'Tests first', key: key(n), ...BROWSER })
+  assert.deepEqual(await steer(1), { state: 'added' })
+  mine = false
+  assert.deepEqual(await steer(1), { state: 'added' }, 'archived since')
+  await assert.rejects(steer(2), /not a session/)
+  assert.equal(state.steered.length, 1)
+})
+
+test('an account’s name is taken out of a sentence whatever it is, and a word of the sentence is left alone', () => {
+  const said = (text: string, ...typed: string[]) => browserRefusalWords(text, typed.map((name, n) => ({ typed: name, agent: `Agent ${n + 1}` })))
+  assert.equal(said('Jane Doe is signed out.', 'Jane Doe'), 'Agent 1 is signed out.')
+  assert.equal(said('Jane D… is signed out, and Janet is not.', 'Jane Doe', 'Jane'), 'Agent 1 is signed out, and Janet is not.')
+  assert.equal(said('Jane Doe and Jane', 'Jane', 'Jane Doe'), 'Agent 2 and Agent 1', 'the longest that stands there')
+  assert.equal(said('a.b (work) said no', 'a.b', '(work)'), 'Agent 1 Agent 2 said no', 'never a pattern')
+  // One with an address or a path in it is looked for as the phone's own scrub leaves it.
+  for (const typed of ['Jane Doe dev@example.com', 'Jane Doe /Users/jane/work', 'Jane Doe (dev@example.com)']) assert.equal(said(scrub(`${typed} has no models available.`, 200), typed), 'Agent 1 has no models available.', typed)
+  assert.equal(said('… is signed out', 'dev@example.com'), '… is signed out')
+  const sentence = 'The session was created, but its first message did not start.'
+  assert.equal(said(sentence, 'not', 'Session', ' ', '', 'the'), sentence)
+  // One of any length costs next to nothing, and is still taken out where it stands, whole or cut.
+  const long = 'Jane '.repeat(20_000), began = performance.now()
+  assert.equal(said(`${long.slice(0, 200).trimEnd()}… is signed out.`, long, 'x'.repeat(100_000)), 'Agent 1 is signed out.')
+  assert.ok(performance.now() - began < 200)
 })
 
 test('an answer kept under a key reaches a browser cut to its named fields, as a fresh one does', () => {

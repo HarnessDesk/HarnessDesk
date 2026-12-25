@@ -7,7 +7,7 @@ import { sourceDigest } from '../flow-execution.js'
 import { dryRun, parseFlow, validateFlow } from '../flow.js'
 import type { HostContext, MethodsUnder } from './context.js'
 
-/** Runs a looked-at check again. `stillAllowed` is asked last, right before the run is told to, and throws to stop it. */
+/** Runs a looked-at check again. `stillAllowed` is asked in the Run's own turn, right before the check is opened, and throws to stop it. */
 export const retryFlowCheck = async (ctx: HostContext, params: HostParams<'flow/check/retry'>, stillAllowed?: () => void): Promise<HostResult<'flow/check/retry'>> => {
   const approved = ctx.flowPreviews.retryCheck(params.token)
   const bound = ctx.flowPreviews.retryTarget(params.token)
@@ -18,8 +18,7 @@ export const retryFlowCheck = async (ctx: HostContext, params: HostParams<'flow/
   const goal = await ctx.goals.view(execution.goal)
   const redeemed = await ctx.flowPreviews.redeem(params.token, goal.goal.root, stored.source, stored.vars)
   if (!redeemed) throw new Error(CHANGED_PREVIEW)
-  stillAllowed?.()
-  return ctx.flows.retryCheck(params.run, params.card, approved)
+  return ctx.flows.retryCheck(params.run, params.card, approved, stillAllowed)
 }
 
 /**

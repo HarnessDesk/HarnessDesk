@@ -766,6 +766,23 @@ test('from a browser nothing is allowed for longer than once, and what may not h
   sim.close()
 })
 
+test('a card is not decided by a pairing that ended while it was looked at, even when the same browser was paired again', async t => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'answer', true)
+  answers['lead/card/decide'] = LEAD
+  const { list } = DeviceRegistry.prototype
+  // Paired again meanwhile, and let in to answer: that was said to the new pairing.
+  Object.defineProperty(answers, 'lead/thread/read', { configurable: true, enumerable: true, get: () => {
+    t.mock.method(DeviceRegistry.prototype, 'list', function (this: DeviceRegistry) { return list.call(this).map(one => ({ ...one, createdAt: one.createdAt + 1 })) })
+    return LEAD
+  } })
+  const told = await sim.request('lead/card/decide', { version: 1, cardId: 'plan-1', cardType: 'plan', expectedRevision: 3, contractDigest: contract.digest, choice: 'approve' })
+  assert.equal(told.error.code, 'tierNotGranted')
+  assert.ok(!calls.includes('lead/card/decide'))
+  sim.close()
+})
+
 test('the table a browser is held to goes by the words it was let in under', () => {
   assert.equal(browserSurface({ agreed: 2 }), BROWSER_DESK_SURFACE)
   for (const agreed of [undefined, 0, 1]) assert.deepEqual([Object.keys(browserSurface({ agreed }).methods).length, browserSurface({ agreed }).agreement], [4, 2])
