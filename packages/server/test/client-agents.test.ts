@@ -335,6 +335,19 @@ test('a signed-out agent says who it is and what to do next, on a start, on its 
 
 })
 
+test('a name the desk does not have is answered with where the names are', async t => {
+  const { host, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const peer = await assistant({ start: true, settings: true })
+  const agent = ['refused', 'No agent called nobody on this desk. agents lists the ones there are.']
+  const said = async (method: string, params: object) => { const { error } = await peer.call(method, params); return [error?.code, error?.message] }
+  assert.deepEqual(await said('client/agent', { runtime: 'nobody' }), agent)
+  assert.deepEqual(await said('client/agent/set', { runtime: 'nobody', set: { model: 'large' } }), agent)
+  assert.deepEqual(await said('client/agent/signIn', { runtime: 'nobody' }), agent)
+  assert.deepEqual(await said('brief/start', { brief: 'Fix it', cwd: work, seat: { runtime: 'nobody' } }), agent)
+  assert.deepEqual(await said('brief/read', { run: 'brief-gone' }), ['runMissing', 'There is no such task on this desk. runs lists the ones there are.'])
+})
+
 test('a task in a folder outside Git says its changes cannot be shown', async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })

@@ -54,6 +54,10 @@ export const signInFirst = (ctx: HostContext, runtime: AgentRuntime, then: strin
 export const refusedSignIn = async (runtime: AgentRuntime): Promise<boolean> =>
   runtime.info.capabilities.account && Boolean((await within<AccountStatus | null>(() => readRuntimeAccount(runtime, true), null))?.refusal)
 
+/** The agent a program named. One the desk does not have is said with where the names are: a program types them. */
+export const agentCalled = (ctx: HostContext, id: string): AgentRuntime =>
+  ctx.runtimes.get(id) ?? refused(`No agent called ${id} on this desk. agents lists the ones there are.`)
+
 /** The saved choices new work on this agent starts with. Anything else in the file is not one. */
 const savedDefaults = (ctx: HostContext, runtime: RuntimeId): Readonly<Record<string, OptionValue>> => {
   const all = ctx.state.state.preferences['draftValues']
@@ -213,7 +217,7 @@ async function withRecommended(read: ReturnType<typeof defaultsReader>, values: 
 }
 
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
-  const runtime = ctx.runtimes.resolve(params)
+  const runtime = agentCalled(ctx, params.runtime)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
   const { read, values, options: declared } = await starting(ctx, runtime)
   // The agent's own file can say "never ask" where new work here asks: an assistant is told what will hold.
@@ -227,7 +231,7 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
  * answered it would use.
  */
 export function setClientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
-  const runtime = ctx.runtimes.resolve(params)
+  const runtime = agentCalled(ctx, params.runtime)
   return inTurn(ctx, runtime.info.id, () => changeAgent(ctx, runtime, params))
 }
 

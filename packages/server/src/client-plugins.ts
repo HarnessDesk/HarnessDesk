@@ -63,7 +63,7 @@ export const clientPlugins = (ctx: HostContext): readonly ClientPlugin[] => ctx.
   .map(plugin => ({ ...shared(plugin), tools: toolsOf(plugin).filter(tool => refuseAssistantTool(tool, plugin) === null).length }))
 
 const pluginOf = (ctx: HostContext, id: string): PluginInstance =>
-  ctx.extensions().plugins().find(one => one.identity.id === id) ?? refused(`No plugin called ${id} on this desk.`, 'notFound')
+  ctx.extensions().plugins().find(one => one.identity.id === id) ?? refused(`No plugin called ${id} on this desk. plugins lists the ones there are.`, 'notFound')
 
 const detailOf = (plugin: PluginInstance): ClientPluginDetail => ({
   ...shared(plugin),
