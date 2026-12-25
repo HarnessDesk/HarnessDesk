@@ -14,7 +14,7 @@ import { silent } from './fixtures/harness.js'
 import { TunedFake } from './fixtures/tuned-runtime.js'
 import { tempDir } from './scratch.js'
 
-type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null }
+type Line = { readonly new?: string; readonly set?: string; readonly value?: string; readonly takes?: boolean; readonly sent?: string; readonly on?: string | null; readonly closed?: string }
 
 /** A real host on the real ACP adapter, with an agent whose conversations open on what its own file says. */
 const desk = async (t: TestContext, file: { readonly opens: string | null; readonly plain?: 'modes' | 'sandbox' | 'native' | 'switch'; readonly home?: string; readonly models?: readonly string[] }) => {
@@ -206,6 +206,7 @@ test('a chat whose agent does not take the setting ends with the reason, and no 
     assert.equal(rig.lines().filter(line => line.set === opened).length, 1, `${name}: asked once more, not again and again`)
     assert.deepEqual(await rig.listed(), before, `${name}: no chat is left`)
     assert.equal(rig.live(`own:${opened}`) ?? null, null, `${name}: nothing is open`)
+    assert.equal(rig.lines().filter(line => line.closed === opened).length, 1, `${name}: the agent let go of it`)
     // Nothing of it stands in the way of the next one.
     rig.write({ opens: 'ask' })
     assert.equal((await begin()).problem, undefined, name)
@@ -337,24 +338,42 @@ test('a chat the Lead starts on a commit keeps the settings that hold it read on
   }
 })
 
-test('a chat is refused when its control goes away as it is set back, is filed elsewhere, or lists the same choice as one that does more', async t => {
-  for (const [name, start] of paths) for (const how of ['goes away', 'filed elsewhere', 'does more'] as const) {
+type Options = readonly ConfigOption[]
+const changed = (options: Options, id: string, to: (option: ConfigOption) => object): Options =>
+  options.map(option => option.id === id ? { ...option, ...to(option) } as ConfigOption : option)
+/** The approvals in no category, with nothing marked. Their order is still said. */
+const unfiled = (options: Options): Options => changed(options, 'approvals', option =>
+  ({ category: 'other', choices: option.type === 'select' ? option.choices.map(({ risk: _, ...choice }) => choice) : [] }))
+const same = (options: Options): Options => options
+const neverAsk = /Approvals stays on .*Never ask.*Agent decides/
+
+/** What the agent says of its controls as the start reads them, and in the chat it opens. In the first ones that chat stands on another choice. */
+const tellings: Readonly<Record<string, { readonly opens?: string; readonly read: (options: Options) => Options; readonly live: (options: Options, asked: boolean) => Options; readonly said: RegExp }>> = {
+  'goes away as it is set back': { opens: 'never', read: same, live: (options, asked) => asked ? options.filter(option => option.id !== 'approvals') : options, said: neverAsk },
+  'is filed elsewhere, unranked': { opens: 'never', read: same, live: options => changed(unfiled(options), 'approvals', () => ({ carefulOrder: undefined })), said: neverAsk },
+  'was never filed': { opens: 'never', read: unfiled, live: unfiled, said: neverAsk },
+  'does more on the same choice': { read: same, said: /Approvals on .*Agent decides.* lets it do more/, live: options => changed(options, 'approvals', option =>
+    ({ choices: option.type === 'select' ? option.choices.map(choice => choice.value === 'some' ? { ...choice, risk: 'elevated' } : choice) : [] })) },
+  'is a permission now': { read: options => changed(options, 'fast', () => ({ currentValue: true })), said: /Fast on .*on.* lets it do more/,
+    live: options => changed(options, 'fast', () => ({ currentValue: true, category: '_permissions' })) },
+}
+
+test('a chat is refused when the agent says less of its control, or more of the same choice, than it did', async t => {
+  for (const [name, start] of paths) for (const [how, { opens, read, live, said }] of Object.entries(tellings)) {
     const agent = new TunedFake(), rig = await draftless(t, agent), at = `${name}, ${how}`
-    const begin = await start(rig, t), create = agent.createSession.bind(agent)
+    const begin = await start(rig, t), create = agent.createSession.bind(agent), defaults = agent.defaultSessionOptions.bind(agent)
+    agent.defaultSessionOptions = async (cwd, values) => [...read(await defaults(cwd, values))]
     agent.createSession = async options => {
-      const session = await create(options), read = session.options.bind(session), setOption = session.setOption.bind(session)
+      const session = await create(options), now = session.options.bind(session)
+      if (opens) await session.setOption('approvals', opens)
       let asked = false
-      if (how !== 'does more') await setOption('approvals', 'never')
-      session.setOption = async (id, value) => { asked = true; if (how !== 'filed elsewhere') await setOption(id, value) }
-      session.options = () => read().flatMap((option): readonly ConfigOption[] => option.id !== 'approvals' || option.type !== 'select' ? [option]
-        : how === 'does more' ? [{ ...option, choices: option.choices.map(choice => choice.value === 'some' ? { ...choice, risk: 'elevated' as const } : choice) }]
-        : how === 'filed elsewhere' ? [{ ...option, category: 'other' as const, choices: option.choices.map(({ risk: _, ...choice }) => choice) }]
-        : asked ? [] : [option])
+      session.setOption = async () => { asked = true }
+      session.options = () => live(now(), asked)
       return session
     }
     const answer = await begin()
     assert.equal(answer.id, '', at)
-    assert.match(answer.problem!, how !== 'does more' ? /Approvals stays on .*Never ask.*Agent decides/ : /Approvals on .*Agent decides.* lets it do more/, at)
+    assert.match(answer.problem!, said, at)
     assert.deepEqual(agent.opened[0]!.session.sent, [], at)
   }
 })

@@ -50,6 +50,9 @@ createInterface({ input: process.stdin }).on('line', line => {
     log({ set: params.sessionId, value: params.modeId, takes })
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: sessions.get(params.sessionId) } } })}\n`)
     reply(id, null)
+  } else if (method === 'session/close') {
+    log({ closed: params.sessionId })
+    reply(id, {})
   } else if (method === 'session/prompt') {
     log({ sent: params.sessionId, on: sessions.get(params.sessionId) })
     reply(id, { stopReason: 'end_turn' })
