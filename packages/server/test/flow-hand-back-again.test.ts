@@ -195,3 +195,81 @@ test('a start leaves a conversation that is being tried again to that try (#2919
   await until('the card sent again', () => orders() === 2)
   assert.equal(read().state, 'running')
 })
+
+test('a try that opens the conversation is watched too, and a Seat that was busy at the look is looked at again (#2920)', async (t) => {
+  {
+    const { rig, orders, read, ended } = await started(t, { reopenWaitsMs: [60] })
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    let left = 1
+    rig.onReseat = () => { if (left > 0) { left -= 1; throw refusal('notRunning', 'the agent is not running') } }
+    await ended()
+    await rig.flows.resume()
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(orders(), 2)
+    assert.equal(read().reason, NOT_BEGUN)
+  }
+  {
+    const { rig, orders, read } = await started(t)
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    await rig.flows.resume()
+    // A person's message is on its way when the look comes, and then fails without a turn.
+    rig.busySeats.add('seat-1')
+    await quiet(150)
+    assert.equal(read().state, 'running')
+    rig.busySeats.delete('seat-1')
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(orders(), 2)
+    assert.equal(read().reason, NOT_BEGUN)
+  }
+})
+
+test('a card a start handed to a conversation with no turn on record goes out once (#2920)', async (t) => {
+  const { rig, orders, read, ended } = await started(t, { orderBeginMs: 400 })
+  await rig.restart()
+  await rig.flows.resume()
+  await rig.flows.flush()
+  assert.equal(orders(), 2)
+  await ended()
+  assert.equal(orders(), 2, 'an idle signal before any turn is not the end of one')
+  rig.lastTurns.set('seat-1', 'turn-1')
+  await ended()
+  assert.equal(orders(), 3)
+  assert.equal(read().state, 'running')
+})
+
+test('a paused Run is not stopped for a Seat that has not begun, and a replaced round is not looked at (#2920)', async (t) => {
+  for (const held of ['paused', 'superseded'] as const) {
+    const rig = await goalRig(t, { executionOptions: WAITS })
+    const run = await rig.startTriggered(WRITE, AGENTS)
+    await rig.flows.resumeTriggered(run.id)
+    await rig.flows.flush()
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    await rig.flows.resume()
+    await rig.flows.flush()
+    const orders = () => rig.events.filter((one) => one === 'order:seat-1').length
+    const read = () => rig.executions.runs().find((one) => one.id === run.id)!
+    const sent = orders()
+    if (held === 'paused') await rig.flows.holdTriggered(run.id, 'Every trigger is paused. Resume triggers to continue.')
+    else await rig.flows.supersedeTriggered(run.id, 'A newer head arrived.', 'round', 'a'.repeat(64))
+    await quiet(200)
+    assert.equal(read().state, 'running', held)
+    if (held === 'superseded') continue
+    await rig.flows.resumeTriggered(run.id)
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, NOT_BEGUN)
+    assert.equal(orders(), sent)
+  }
+})
+
+test('a desk that closes while a conversation is opening records no ending and hands nothing out (#2919)', async (t) => {
+  for (const opens of [true, false]) {
+    const { rig, orders, read, ended } = await started(t, { reopenWaitsMs: [] })
+    rig.onReseat = () => { rig.executions.dispose(); if (!opens) throw new Error('The desk is closing.') }
+    await ended()
+    assert.equal(read().state, 'running')
+    assert.equal(orders(), 1)
+  }
+})
