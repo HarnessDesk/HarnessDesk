@@ -26,21 +26,25 @@ const until = async (check: () => boolean, what: string, timeout = 15_000): Prom
 }
 
 /** A conversation the agent is in the middle of a turn of, with its program's process ids as they are started. */
-const midTurn = async (t: TestContext) => {
+const midTurn = async (t: TestContext, startTimeoutMs?: number) => {
   const dir = tempDir('hd-acp-crash-')
   const spawns = join(dir, 'spawns')
   // A program that stops the moment it starts, for as long as this file is there.
   const broken = join(dir, 'broken')
+  // A program that takes its time to come up, for as long as this file is there.
+  const slow = join(dir, 'slow')
   const program = join(dir, 'agent.mjs')
   writeFileSync(program, `import { appendFileSync, existsSync } from 'node:fs'
 if (existsSync(${JSON.stringify(broken)})) { appendFileSync(${JSON.stringify(spawns)}, 'broken\\n'); process.exit(3) }
+while (existsSync(${JSON.stringify(slow)})) await new Promise((resolve) => setTimeout(resolve, 10))
 await import(${JSON.stringify(FAKE)})
 `)
   const runtime = new AcpRuntime({
     id: 'acme', name: 'Acme', command: process.execPath, args: [program], sharedSessionProcess: true,
     env: { FAKE_ACP_STORE: join(dir, 'store.json'), FAKE_ACP_SPAWNS: spawns },
   })
-  const host = new Host({ state: new StateStore(join(dir, 'state.json')), logger: new Logger('test', { console: false }), catalogRefreshMs: 0, idleStopMs: 0 })
+  const host = new Host({ state: new StateStore(join(dir, 'state.json')), logger: new Logger('test', { console: false }), catalogRefreshMs: 0, idleStopMs: 0,
+    ...(startTimeoutMs === undefined ? {} : { startTimeoutMs }) })
   t.after(() => host.dispose())
   host.register(runtime)
   await host.start()
@@ -59,7 +63,7 @@ await import(${JSON.stringify(FAKE)})
   }
   await answered('Hello')
   await send('slow')
-  return { host, runtime, broken, started, kill, send, answered }
+  return { host, runtime, params, broken, slow, started, kill, send, answered }
 }
 
 test('an ACP agent whose program is killed mid-turn is started again when its conversation is opened again', { timeout: 60_000 }, async (t) => {
@@ -90,4 +94,33 @@ test('an agent that was stopped on purpose stays stopped when its conversation i
   await host.unregister(runtime.info.id)
   await assert.rejects(send('Carry on'))
   assert.equal(started().length, 1)
+})
+
+test('a conversation removed while its agent is starting again stays removed', { timeout: 60_000 }, async (t) => {
+  const { host, runtime, params, slow, kill, send } = await midTurn(t)
+  await kill()
+  writeFileSync(slow, '')
+  const asked = assert.rejects(send('Carry on'))
+  await until(() => runtime.health().state === 'starting', 'it is starting')
+  await host.call('session/remove', { ...params, removed: true })
+  unlinkSync(slow)
+  await asked
+  await until(() => runtime.health().state === 'ready', 'it came up')
+  assert.equal(host.registry.get(params.runtime, params.sessionId)?.live ?? null, null)
+})
+
+test('an agent that was stopped while the desk no longer waited for its start is not started again', { timeout: 60_000 }, async (t) => {
+  const { runtime, kill, send } = await midTurn(t, 200)
+  await kill()
+  let starts = 0
+  let settle = (): void => {}
+  runtime.start = async () => { starts += 1; await new Promise<void>((resolve) => { settle = resolve }) }
+  await assert.rejects(send('Carry on'), /is not running/)
+  assert.equal(starts, 1)
+  // The start ends, and what it ended in is a stop.
+  runtime.health = () => ({ state: 'unavailable', reason: 'unknown', message: 'stopped' })
+  settle()
+  await new Promise((resolve) => setImmediate(resolve))
+  await assert.rejects(send('Carry on'), /is not running: stopped/)
+  assert.equal(starts, 1)
 })

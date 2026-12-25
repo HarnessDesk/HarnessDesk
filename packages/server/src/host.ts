@@ -1138,8 +1138,8 @@ export class Host {
   /** Managed removals already stopping when host shutdown begins. */
   readonly #removalDisposals = new Set<Promise<void>>()
   readonly #coldRuntimes = new Set<string>()
-  /** Agents whose start `#startForOpen` asked for and stopped waiting on: the next open waits as long again, never for good. */
-  readonly #startingForOpen = new Set<string>()
+  /** Starts `#startForOpen` asked for, each until it ends: an open that comes meanwhile waits for the same one, as long as any, never for good. */
+  readonly #startingForOpen = new Map<string, Promise<unknown>>()
   readonly #runtimeSources = new Map<string, AgentRuntime>()
   readonly #runtimeCache: RuntimeCache
   readonly #observingRuntimes = new Map<string, Promise<void>>()
@@ -4500,12 +4500,8 @@ export class Host {
    * Giving up waiting is not giving up: the attempt runs on, so the only
    * thing the deadline changes is whether one agent can keep the app shut.
    */
-  async #startOne(runtime: AgentRuntime, prepared = false): Promise<void> {
+  async #startOne(runtime: AgentRuntime, prepared = false, attempt = this.#startUnlessReady(runtime, prepared)): Promise<void> {
     const limit = this.options.startTimeoutMs ?? START_TIMEOUT_MS
-    const attempt = this.#waitForRuntimeStop(runtime).then(() => {
-      if (runtime.health().state === 'ready') return
-      return this.#beginRuntimeStart(runtime, prepared)
-    }).then(() => true, () => false)
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<'timeout'>((resolve) => {
       // Not unref'd: a runtime that never settles is the case this deadline is
@@ -4523,6 +4519,13 @@ export class Host {
       })
       return
     }
+  }
+
+  #startUnlessReady(runtime: AgentRuntime, prepared: boolean): Promise<unknown> {
+    return this.#waitForRuntimeStop(runtime).then(() => {
+      if (runtime.health().state === 'ready') return
+      return this.#beginRuntimeStart(runtime, prepared)
+    }).then(() => true, () => false)
   }
 
   #beginRuntimeStart(runtime: AgentRuntime, prepared: boolean): Promise<void> {
@@ -4623,19 +4626,24 @@ export class Host {
   /**
    * Opening a conversation asks an agent whose program ended, or would not come up when last asked, to start: once for
    * each open, and waited for no longer than any start (`#startOne`). An agent connected over ACP never starts itself
-   * again. One that was stopped, or that this desk will not run, is left as it is.
+   * again. One that was stopped, or that this desk will not run, is left as it is. A conversation closed or removed
+   * during the wait is not opened after it.
    */
-  async #startForOpen(runtime: AgentRuntime): Promise<void> {
+  async #startForOpen(runtime: AgentRuntime, session: SessionId): Promise<void> {
     if (!this.#asksAtOpen(runtime)) return
     const id = String(runtime.info.id)
-    this.#startingForOpen.add(id)
-    await this.#startOne(runtime)
-    if (!this.#startingRuntimes.has(id)) this.#startingForOpen.delete(id)
+    let start = this.#startingForOpen.get(id)
+    if (!start) {
+      start = this.#startUnlessReady(runtime, false).finally(() => this.#startingForOpen.delete(id))
+      this.#startingForOpen.set(id, start)
+    }
+    const wanted = await this.registry.stillWantedAfter(runtime.info.id, session, this.#startOne(runtime, false, start))
+    if (!wanted || this.#disposed) throw new OpenUnavailableError()
   }
 
   #asksAtOpen(runtime: AgentRuntime): boolean {
     const health = runtime.health()
-    return this.#startingForOpen.has(String(runtime.info.id)) || (health.state === 'unavailable' && ASKED_AT_OPEN.has(health.reason))
+    return health.state === 'unavailable' ? ASKED_AT_OPEN.has(health.reason) : this.#startingForOpen.has(String(runtime.info.id))
   }
 
   async #waitForRuntimeStop(runtime: AgentRuntime): Promise<void> {
@@ -13587,7 +13595,7 @@ export class Host {
     complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>, asked = false): Promise<U> {
     if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
     // Before the open is admitted: an agent that starts ends every open it was already in the middle of.
-    if (!asked && this.#asksAtOpen(runtime)) return this.#startForOpen(runtime).then(() => this.#coordinatedReopen(runtime, id, optionsOf, complete, true))
+    if (!asked && this.#asksAtOpen(runtime)) return this.#startForOpen(runtime, id).then(() => this.#coordinatedReopen(runtime, id, optionsOf, complete, true))
     const hostKey = String(sessionKey(runtime.info.id, id))
     const observedOwner = runtime.resumeOwner(id)
     let held = this.#hostReopenWork.get(hostKey)
@@ -13702,7 +13710,7 @@ export class Host {
     const priorLive = !!this.registry.get(runtime.info.id, id)?.live
     check()
     // A coordinated reopen (`start`) has asked already.
-    if (!start) await this.#startForOpen(runtime)
+    if (!start) await this.#startForOpen(runtime, id)
     if (!this.#startingForOpen.has(String(runtime.info.id)) &&
       (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)))) await this.#ensureStarted(runtime)
     check()
