@@ -435,7 +435,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
             const about = asking !== null ? await options.host.assistantHello(asking) : null
             // The person can take it back while the desk is being read.
             if (asking !== null && !options.host.assistants.may(asking).look) {
-              refuse(id, method, 'assistantNotAllowed', `The person does not let this assistant use HarnessDesk. ${NOT_THE_COMMAND_LINE}`, unknown, by); return
+              refuse(id, method, 'assistantNotAllowed', `The person does not let this assistant use HarnessDesk. They can change that ${options.host.assistants.changedIn}. ${NOT_THE_COMMAND_LINE}`, unknown, by); return
             }
             who = by
             assistant = asking
@@ -462,12 +462,14 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
         const stillAllowed = assistant === null ? undefined : () => {
           if (lifetime.signal.aborted) throw Object.assign(new Error('The assistant left before this was done.'), { wireCode: 'refused' })
           if (clientRefusal(method, hello, effectiveTiers(assistant), params) !== null) {
-            throw Object.assign(new Error(`The person has just changed what this assistant may do. ${NOT_THE_COMMAND_LINE}`), { wireCode: 'assistantNotAllowed' })
+            throw Object.assign(new Error(`The person has just changed what this assistant may do. Call connect to see what is left. ${NOT_THE_COMMAND_LINE}`), { wireCode: 'assistantNotAllowed' })
           }
         }
         if (assistant !== null) {
           try {
-            request = await holdAssistant(options.host.assistantGround, parsed.method as ClientMethodName, parsed.params as never)
+            const { assistantGround } = options.host
+            // `open` has looked at the folder by now, which takes a moment too.
+            request = await holdAssistant({ ...assistantGround, show: page => { stillAllowed!(); assistantGround.show(page, assistant!) } }, parsed.method as ClientMethodName, parsed.params as never)
             // Looking at the folder takes a moment; a permission taken away in it still wins, and so does a client that left.
             stillAllowed!()
           } catch (error) {
@@ -574,7 +576,7 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               ? await options.host.clientIntent(request as HostParams<'team/intent'>, who.client, who.surface)
               : parsed.method === 'flow/preview' && policy?.preview
               ? await policy.preview(request as HostParams<'flow/preview'>)
-              : await options.host.call(parsed.method, request as never, lifetime.signal, stillAllowed)
+              : await options.host.call(parsed.method, request as never, lifetime.signal, stillAllowed && { name: assistant!, stillAllowed })
             send({ id, ok: true, result })
           }
           audit({ kind: 'client/call', method, tier: tier!, outcome: 'ok' })

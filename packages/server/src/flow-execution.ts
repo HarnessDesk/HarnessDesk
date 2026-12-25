@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
-import { reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again.js'
+import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again.js'
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
@@ -319,13 +319,47 @@ export class TriggerRefusal extends Error {
  */
 export const RELEASE_STALL_MS = 60_000
 /**
- * How long an agent that accepted its card while the desk was starting has to
- * begin the turn, before the Run stops and says that it did not (#2920). An
+ * How long an agent that accepted its card has to begin the turn, before the
+ * Run stops and says that it did not (#2920, #2935). An
  * agent begins within a second; this is for one that never does. The card is
  * not sent again: the desk cannot tell a lost order from one whose news is
  * late, and a second copy is what it must not send.
  */
 export const ORDER_BEGIN_MS = 60_000
+
+/** What ended a Seat's last turn, as `#reArm` tells it. */
+type HandBack = 'turn-ended' | 'agent-stopped' | 'released' | 'relaunched'
+/** A later look at the same end: the tries already made, and where an agent that went away was with its card when it was not at work on it. */
+interface HandBackAgain { readonly reopened?: number; readonly at?: 'before' | 'between' }
+
+const CHECK_AGENT = 'Check the agent in Settings › Runtimes, then choose Run again.'
+
+/** Where an agent that went away was with its card: at work on it, before it had begun it (`again` when it had been handed it before), or between two turns. */
+interface AgentLeft { readonly at: 'work' | 'before' | 'between'; readonly again: boolean }
+const agentLeft = (card: number, left: AgentLeft): string => left.at === 'work'
+  ? `The agent stopped while it was working on card #${card}`
+  : left.at === 'between' ? `The agent stopped between turns, with card #${card} still open`
+  : `The agent stopped before it had begun card #${card}${left.again ? ' again' : ''}`
+const workKept = (left: AgentLeft): string => left.at === 'before' ? 'Any earlier work is kept.' : 'Its work so far is kept.'
+
+/** Why a Run stopped whose card's Seat was let go: the card is that Seat's alone. */
+const SEAT_GONE = (card: number, closed: boolean, restarted = ''): string =>
+  `The Seat for card #${card} is ${closed ? 'closed' : 'no longer recorded'}, so its card was not handed back${restarted}. This run cannot continue; start a new one to pick up the work.`
+
+/** The same, where the card may have gone out before the Seat went. */
+const NOBODY_LEFT = (card: number, closed: boolean): string =>
+  `The Seat for card #${card} is ${closed ? 'closed' : 'no longer recorded'}, and no other Seat can take its card. This run cannot continue; start a new one to pick up the work.`
+
+/** Why a Run stopped whose agent went away with a card and did not come back (#2935): what happened, and what to do. */
+const agentStoppedReason = (card: number, left: AgentLeft, said: string, down: boolean): string =>
+  `${agentLeft(card, left)}, and ${down ? 'did not come back' : 'its conversation could not be opened again'}: ${said.replace(/[.\s]+$/, '')}. ` +
+  `${workKept(left)} ${down ? CHECK_AGENT : 'Choose Run again to go on.'}`
+/** The same, for an agent whose card may not be handed back any more this hour. */
+const agentKeepsStopping = (card: number, left: AgentLeft, times: number): string =>
+  `${agentLeft(card, left)}. ${times === 0 ? 'This Flow does not hand a card back'
+    : `The Team had already tried to hand the card back ${times === 1 ? 'once' : times === 2 ? 'twice' : `${times} times`} in the last hour`}, so it stopped there. ` +
+  `${workKept(left)} ${CHECK_AGENT}`
+
 export const CHECK_INTERRUPTED = 'This check was stopped part-way when unattended work was paused or stopped. Inspect its effects, then choose Run again.'
 /** Why a Seat of a run pinned to one commit was given no work: its checkout is somewhere else. */
 export const NOT_AT_TARGET = (card: number): string =>
@@ -1125,11 +1159,16 @@ export class FlowExecutions {
    * that was already answered, not another one.
    */
   #sentAfter = new Map<string, string | null>()
-  /** Seats a start reached, by the run that holds them, until the card they were handed is seen to begin (#2920). */
-  readonly #starting = new Map<string, string>()
+  /**
+   * Seats whose conversation is only now coming back, by the run that holds
+   * them, until the card they were handed is seen to begin: those a start
+   * reached (#2920), and those whose agent went away (#2935). `after` is
+   * which, in the words the Run stops with.
+   */
+  readonly #starting = new Map<string, { readonly run: string; readonly after: string }>()
   /** Seats whose conversation would not open after their turn, each with its next try (#2919). */
   readonly #reopening: LaterLooks = new Map()
-  /** Seats that accepted their card while the desk was starting and had not begun it, each with the look at whether they did (#2920). */
+  /** Seats that accepted a card and had not begun it, each with the look at whether they did (#2920). */
   readonly #beginning: LaterLooks = new Map()
   /**
    * Cards whose finish was refused for uncommitted work, by `goal#card`: the
@@ -3099,7 +3138,7 @@ export class FlowExecutions {
     // A Run that is over has no Seat left to look at again.
     if (departing) {
       this.#dropLooks((look) => look.run === next.id)
-      for (const [seat, of] of this.#starting) if (of === next.id) this.#starting.delete(seat)
+      for (const [seat, of] of this.#starting) if (of.run === next.id) this.#starting.delete(seat)
     }
     if (departing && (next.state === 'stopped' || next.state === 'settled') && next.stepProject) {
       this.#hostJobs.get(next.id)?.abort()
@@ -3633,9 +3672,24 @@ export class FlowExecutions {
     return this.#projectExecution(this.#get(id))
   }
 
+  /**
+   * The Runs this one goes on from that stopped short: a Seat of theirs still holding a card lets go of it, as it
+   * does at Stop. Nobody works those cards any more, and until then their files are refused to the new Run's agents.
+   */
+  async #releaseEarlier(run: StoredFlowExecution): Promise<void> {
+    for (const earlier of [...this.#runs.values()]) {
+      if (earlier.id === run.id || earlier.goal !== run.goal || earlier.state !== 'stalled') continue
+      const cards = this.#cardsOf(earlier.id)
+      const holding = this.#port.seatsOn(run.goal)
+        .filter((seat) => earlier.rounds.some((round) => round.seats.includes(String(seat.id))) && this.#claimOf(run.goal, seat, cards) !== null)
+      await this.#release(run.goal, holding.map((seat) => String(seat.id)), false, earlier.id)
+    }
+  }
+
   /** Board policy, then the seed round. Shared by a fresh start and a restart that finds the start half done. */
   async #afterStart(id: string): Promise<void> {
     const run = this.#get(id)
+    if (run.continues) await this.#releaseEarlier(run)
     if (run.lead) {
       if (!this.#lead) throw new Error('lead-guard-unavailable')
       await this.#lead.bind(run)
@@ -4104,7 +4158,7 @@ export class FlowExecutions {
       if (round.state !== 'opening') {
         if (this.#leadRepairResumed.has(op.key)) return
         const seated = this.#openCardSeatings(run.id)
-        for (const { seat } of seated) if (seat) this.#starting.set(seat, run.id)
+        for (const { seat } of seated) if (seat) this.#starting.set(seat, { run: run.id, after: 'while the desk was starting' })
         await this.#advance(run.id)
         for (const operation of seated) await this.#reArm(run.id, operation, 'relaunched')
         this.#leadRepairResumed.add(op.key)
@@ -5044,9 +5098,10 @@ export class FlowExecutions {
     }
     if (this.#get(id).lead && !await this.#mayDispatch(id)) { await turn('uncertain'); return 'lead-dispatch-refused' }
     if (this.#get(id).stepProject && !await this.#providersCurrent(this.#get(id))) throw new StopPending()
+    const seated = this.#get(id).operations.find((one) => one.kind === 'seat' && one.seat === String(seat.id))
+    const last = this.#port.lastTurn?.(seat) ?? null
     try {
       const order = this.#cardOrder(this.#get(id), cardNow(), binding, seat.session)
-      const last = this.#port.lastTurn?.(seat) ?? null
       this.#sentAfter.set(String(seat.id), last)
       await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
     } catch (error) {
@@ -5057,10 +5112,18 @@ export class FlowExecutions {
         return null
       }
       await turn('finished')
+      /* The program went away while it was asked, which is no refusal (#2935).
+         An order no turn answered is a hand-back like any other, with the same
+         waits and limit; one whose turn did begin is the host's to report, and
+         is not sent from here. An answer is kept, and asked for again. */
+      if (isRuntimeDown(error) && lead === undefined && seated) {
+        if ((this.#port.lastTurn?.(seat) ?? null) === last) this.#lookAgain(id, seated, 'agent-stopped', { at: 'before' })
+        return null
+      }
       return error instanceof Error ? error.message : String(error)
     }
     await turn('finished')
-    this.#watchBegin(id, { seat: String(seat.id), card: cardId })
+    if (seated) this.#watchBegin(id, seated)
     return null
   }
 
@@ -5893,18 +5956,46 @@ export class FlowExecutions {
 
   /** A v2 Seat whose turn ended with its card still open is handed the card again, within the run's budget. */
   async reArm(runtime: string, sessionId: string): Promise<boolean> {
-    for (const run of [...this.#runs.values()]) {
+    const found = this.#seated(runtime, sessionId)
+    if (!found) return false
+    await this.#queue.within(found.run, () => this.#reArm(found.run, found.operation))
+    return true
+  }
+
+  /** The running Run this conversation is seated in, with the operation that seated it. */
+  #seated(runtime: string, sessionId: string): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
+    for (const run of this.#runs.values()) {
       if (run.state !== 'running') continue
-      const operation = run.operations.find((one) => {
-        if (one.kind !== 'seat' || !one.seat) return false
-        const seat = this.#port.seatOf(one.seat)
-        return seat?.session.runtime === runtime && seat.session.sessionId === sessionId
-      })
-      if (!operation?.seat) continue
-      await this.#queue.within(run.id, () => this.#reArm(run.id, operation))
-      return true
+      for (const operation of run.operations) {
+        const seat = operation.kind === 'seat' && operation.seat ? this.#port.seatOf(operation.seat) : null
+        if (seat?.session.runtime === runtime && seat.session.sessionId === sessionId) return { run: run.id, operation, seat }
+      }
     }
-    return false
+    return null
+  }
+
+  /**
+   * The agent's program went away with this conversation in it (#2935): no
+   * turn end is reported, so nothing else would hand its card back or stop the
+   * Run. `cutOff` when a turn was running; without one, only an order that had
+   * not begun was lost with it.
+   */
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+    const found = this.#seated(runtime, sessionId)
+    if (!found) return
+    const key = String(found.seat.id)
+    // Read now, before the program is back and something newer is sent.
+    const lost = this.#sentAfter.get(key)
+    const unbegun = this.#orderOut(found.seat)
+    await this.#queue.within(found.run, async () => {
+      // The order that went with the program answers for nothing any more, unless a newer one was sent meanwhile.
+      if (unbegun && this.#sentAfter.get(key) === lost && !this.#port.busy?.(found.seat)) {
+        this.#sentAfter.delete(key)
+        this.#starting.delete(key)
+      }
+      if (cutOff || unbegun) await this.#reArm(found.run, found.operation, 'agent-stopped', cutOff ? {} : { at: 'before' })
+      else await this.#keepMoving(found.run, found.operation, 'agent-stopped', { at: 'between' })
+    })
   }
 
   // ---------------------------------------------------------------- carry-on
@@ -6239,24 +6330,77 @@ export class FlowExecutions {
 
   /**
    * `why` is what ended the Seat's last turn: the Seat itself (`turn-ended`,
-   * budgeted), a pause or the cap a trigger's release lifted (`released`),
-   * or the desk quitting under it (`relaunched`). The last two do not spend
+   * budgeted), its agent's program going away (`agent-stopped`, budgeted the
+   * same), a pause or the cap a trigger's release lifted (`released`), or the
+   * desk quitting under it (`relaunched`). The last two do not spend
    * the unfinished-turn budget; a self-block still spends its own allowance.
    *
    * `again` is this method's own later look at the same end: `reopened` counts
    * the tries at a conversation that would not open.
    */
-  async #reArm(id: string, operation: FlowOperation, why: 'turn-ended' | 'released' | 'relaunched' = 'turn-ended', again: { readonly reopened?: number } = {}): Promise<void> {
+  async #reArm(id: string, operation: FlowOperation, why: HandBack = 'turn-ended', again: HandBackAgain = {}): Promise<void> {
+    await this.#handBack(id, operation, why, again)
+    await this.#keepMoving(id, operation, why, again)
+  }
+
+  /**
+   * The one thing every hand-back ends on, sent or not (#2935): a running Run
+   * whose Seat holds an open card has a turn, an order still to begin, a later
+   * look, or a hold somebody lifts. With none of them nothing would ever move
+   * it, and it would read as running over nobody: the card is looked at again,
+   * a few times, or the Run stops and says why.
+   */
+  async #keepMoving(id: string, operation: FlowOperation, why: HandBack, again: HandBackAgain = {}): Promise<void> {
+    const run = this.#get(id)
+    if (this.#disposed || run.state !== 'running' || this.#continued(run) || this.#superseded(run, operation.card)) return
+    const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === operation.card)
+    const found = card && !done(card) ? this.#cardOf(run.goal, card.id) : null
+    if (!card || !found || found.run.id !== id || found.round.state !== 'running') return
+    // A Seat replaced at its usage limit left the card to its replacement, or to carry-on.
+    if (!this.#answerable(run, found.round).includes(operation.seat!)) return
+    const seat = this.#port.seatOf(operation.seat!)
+    if (!seat || seat.closed) {
+      await this.#stall(id, NOBODY_LEFT(card.id, seat !== null))
+      return
+    }
+    const key = String(seat.id)
+    if (this.#port.busy?.(seat) || this.#reopening.has(key)) return
+    if (this.#orderOut(seat)) {
+      if (!this.#beginning.has(key)) this.#watchBegin(id, operation)
+      return
+    }
+    if (await this.#port.carryOnHolds?.(seat.session.runtime, seat.session.sessionId)) return
+    const held = { pending: false }
+    if ((run.intake || run.lead) && !await this.#mayDispatch(id, held)) {
+      await this.#noteHeld(id, operation, held.pending)
+      return
+    }
+    if (!this.#lookAgain(id, operation, why, again))
+      await this.#stall(id, `Card #${card.id} is still open and nobody is working on it: its Seat could not be handed it again. Open its conversation to see why, then choose Run again.`)
+  }
+
+  /** Hands this card back once more after the next wait; false when every wait has been used. */
+  #lookAgain(id: string, operation: FlowOperation, why: HandBack, again: HandBackAgain): boolean {
+    const tries = again.reopened ?? 0
+    const wait = this.#reopenWaitsMs[tries]
+    if (wait === undefined) return false
+    this.#later(this.#reopening, id, String(operation.seat), wait, () => this.#reArm(id, operation, why, { ...again, reopened: tries + 1 }))
+    return true
+  }
+
+  async #handBack(id: string, operation: FlowOperation, why: HandBack, again: HandBackAgain): Promise<void> {
     const run = this.#get(id)
     if (run.state !== 'running' || this.#continued(run)) return
     if (this.#superseded(run, operation.card)) return
+    // The turn is over either way: a program that went away with it is tried again as one that ended is.
+    const ended = why === 'turn-ended' || why === 'agent-stopped'
     // A Seat whose usage limit carry-on is still answering is carry-on's: its card waits for that answer (§9.3).
     const holder = operation.seat ? this.#port.seatOf(operation.seat) : null
     if (holder && !holder.closed && await this.#port.carryOnHolds?.(holder.session.runtime, holder.session.sessionId)) return
     const held = { pending: false }
     if ((run.intake || run.lead) && !await this.#mayDispatch(id, held)) {
       // A card that already went out for this turn is not owed again when the hold is released.
-      if (holder && this.#unbegun(holder)) { if (why !== 'turn-ended') this.#watchBegin(id, operation) }
+      if (holder && this.#unbegun(holder)) { if (!ended) this.#watchBegin(id, operation) }
       else await this.#noteHeld(id, operation, held.pending)
       return
     }
@@ -6282,27 +6426,26 @@ export class FlowExecutions {
       // different session — can hand this run's own card back to it, and
       // `reArm` itself never looks at a run again once it has stalled. A new
       // run is the only way forward, not a resume this run has no path for.
-      // A Seat that went while its conversation was tried again is the same
-      // end, unless a replacement took its card over at a usage limit.
-      if (why !== 'turn-ended' || (again.reopened && seat?.closed?.why !== 'limit'))
-        await this.#stall(
-          id,
-          `The Seat for card #${card.id} is ${seat ? 'closed' : 'no longer recorded'}, so its card was not handed back${restarted}. This run cannot continue; start a new one to pick up the work.`,
-        )
+      // After a turn that ended it is `#keepMoving` that says so.
+      if (!ended) await this.#stall(id, SEAT_GONE(card.id, seat !== null, restarted))
       return
     }
     // The card already went out for the turn this Seat ended last: that order is the one, and a start looks whether it begins.
     const starting = this.#starting.has(String(seat.id))
     if ((why !== 'released' || starting) && this.#unbegun(seat)) {
-      if (why !== 'turn-ended') this.#watchBegin(id, operation)
+      if (!ended) this.#watchBegin(id, operation)
       return
     }
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
     // Its conversation is being tried again already, and the card goes out once that opens: asking now would spend that wait.
     if (!again.reopened && this.#reopening.has(String(seat.id))) return
-    // The card a start handed out was begun, and that turn has ended: the Seat is like any other again.
-    if (why === 'turn-ended' && !again.reopened && this.#sentAfter.has(String(seat.id))) this.#starting.delete(String(seat.id))
+    // The order this turn answered is over with it, and so is the look at whether it began: the Seat is like any other again.
+    if (ended && !again.reopened && this.#sentAfter.delete(String(seat.id))) {
+      this.#starting.delete(String(seat.id))
+      clearTimeout(this.#beginning.get(String(seat.id))?.timer)
+      this.#beginning.delete(String(seat.id))
+    }
     const found = this.#cardOf(run.goal, card.id)
     if (!found || found.run.id !== run.id) {
       if (why === 'relaunched') await this.#stall(id, `Card #${card.id} no longer matches a Seat of its round, so it was not handed back after the desk restarted.`)
@@ -6321,26 +6464,33 @@ export class FlowExecutions {
        model unless it is put back — and in its own lane, or not at all. One
        that cannot be reopened is a run that has stopped, and it says so
        rather than reading as running. */
-    if (why !== 'turn-ended') {
-      if (!await this.#sameSeat(id, seat, card.id, round.role, why)) return
-      /* Reopening the conversation above can take a while — spinning up a
-         runtime that was not already up — and the gate at the top of this
-         method read spend before that started. A limit reached while it was
-         reopening must still hold or stall the run instead of handing the
-         card back on spend that is no longer current (#939): read the gate
-         again now, right before the card is actually handed back. */
+    const first = run.operations.find((one) => one.key === `turn:${round.n}:${index}`)
+    const left: AgentLeft = {
+      at: first?.state === 'prepared' ? 'before' : again.at ?? 'work',
+      again: run.operations.filter((one) => one.kind === 'turn' && one.card === card.id && one.state === 'finished').length > 1,
+    }
+    /* Reopening the conversation can take a while — spinning up a runtime that
+       was not already up — and the gate at the top of this method was read
+       before that started. A pause, or a limit reached while it was reopening,
+       must still hold or stall the run instead of handing the card back
+       (#939): read the gate again, right before the card goes out. */
+    const ready = async (): Promise<boolean> => {
+      if (!await this.#sameSeat(id, seat, card.id, round.role, why, ended ? { operation, again, left } : undefined)) return false
       held.pending = false
       if ((run.intake || run.lead) && !await this.#mayDispatch(id, held)) {
         await this.#noteHeld(id, operation, held.pending)
-        return
+        return false
       }
+      if (why === 'agent-stopped') this.#starting.set(String(seat.id), { run: id, after: 'after its agent stopped' })
+      return true
     }
+    if (!ended && !await ready()) return
     /* The order its round decided on and left for the end of the Seat's
        brief turn: delivered now, as the round's own first order, not
        counted against the budget for a Seat whose turn ended early. */
-    const firstKey = `turn:${round.n}:${index}`
-    if (run.operations.find((one) => one.key === firstKey)?.state === 'prepared') {
-      const refused = await this.#handOver(id, firstKey, seat, card.id, binding)
+    if (first?.state === 'prepared') {
+      if (why === 'agent-stopped' && !await ready()) return
+      const refused = await this.#handOver(id, first.key, seat, card.id, binding)
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${restarted}: ${refused}`)
       return
     }
@@ -6358,14 +6508,14 @@ export class FlowExecutions {
         await this.#stall(id, `Card #${card.id}'s seat blocked it ${spent.length} times in an hour (${card.blockedReason ?? 'no reason given'}), so the Team stopped handing it the card. Open its conversation to see why.`)
         return
       }
-      if (!await this.#sameSeat(id, seat, card.id, round.role, why, { operation, tries: again.reopened ?? 0 })) return
+      if (ended && !await ready()) return
       const prefix = `turn:${round.n}:${index}:self-block:`
       const key = `${prefix}${run.operations.filter((one) => one.key.startsWith(prefix)).length + 1}`
       const refused = await this.#handOver(id, key, seat, card.id, binding)
       if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed back after its Seat blocked it: ${refused}`)
       return
     }
-    if (why !== 'turn-ended') {
+    if (!ended) {
       /* A turn a pause, the cap or a quit ended is not a Seat that stopped
          early: its card goes back once, outside the re-arm budget. */
       const prefix = `turn:${round.n}:${index}:${why === 'released' ? 'resume' : 'relaunch'}:`
@@ -6391,11 +6541,13 @@ export class FlowExecutions {
         id,
         couldNotCommit
           ? `Card #${card.id} requires a local Git commit for its changes. The attempt still had uncommitted changes after ${uncommitted.turns} tries. Open its conversation to review the work left in its checkout.`
+          : why === 'agent-stopped'
+            ? agentKeepsStopping(card.id, left, spent.length)
           : `Card #${card.id}'s seat stopped ${spent.length} times in an hour without finishing, so the Team stopped handing it the card. Open its conversation to see why.`,
       )
       return
     }
-    if (!await this.#sameSeat(id, seat, card.id, round.role, why, { operation, tries: again.reopened ?? 0 })) return
+    if (!await ready()) return
     this.#rearms.set(String(seat.id), [...spent, this.#now()])
     const key = `turn:${round.n}:${index}:${spent.length + 1}`
     const refused = await this.#handOver(id, key, seat, card.id, binding)
@@ -6415,23 +6567,31 @@ export class FlowExecutions {
     return last === sent && (last !== null || this.#starting.has(key))
   }
 
+  /** Whether a Seat's last order is still out: accepted, and no turn has begun since. */
+  #orderOut(seat: SeatRecord): boolean {
+    const sent = this.#sentAfter.get(String(seat.id))
+    return sent !== undefined && sent === (this.#port.lastTurn?.(seat) ?? null)
+  }
+
   /**
-   * A Seat a start reached was handed its card, by the start or by a turn's
-   * end, and may never begin: nothing else would notice, and the Run would read
-   * as running over nobody. It stops then and says so. A Run that is held, or a
-   * Seat that is busy or waits on its usage limit, is looked at again later.
+   * A Seat that accepted its card may never begin it: nothing else would
+   * notice, and the Run would read as running over nobody. It stops then and
+   * says so. Set for every card that goes out, by the one place that sends
+   * them (`#handOver`), whatever handed it over. A Run that is held, or a Seat
+   * that is busy or waits on its usage limit, is looked at again later.
    */
-  #watchBegin(id: string, operation: Pick<FlowOperation, 'seat' | 'card'>): void {
+  #watchBegin(id: string, operation: FlowOperation): void {
     const seat = operation.seat ? this.#port.seatOf(operation.seat) : null
-    if (!seat || seat.closed || !this.#starting.has(String(seat.id)) || !this.#unbegun(seat)) return
-    this.#later(this.#beginning, id, String(seat.id), this.#orderBeginMs, async () => {
+    if (!seat || seat.closed || !this.#orderOut(seat)) return
+    const after = this.#starting.get(String(seat.id))?.after
+    const look = async (): Promise<void> => {
       const run = this.#get(id)
       if (run.state !== 'running' || this.#continued(run) || this.#superseded(run, operation.card)) return
       // Read anew after every wait below: the turn may begin, or the Seat go, during one.
       const owed = (): Intent | null => {
         const now = this.#port.seatOf(operation.seat!)
         const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === operation.card)
-        if (this.#disposed || !now || now.closed || !this.#unbegun(now) || !card || done(card)) return null
+        if (this.#disposed || !now || now.closed || !this.#orderOut(now) || !card || done(card)) return null
         return card.claim && (card.claim.runtime !== now.session.runtime || card.claim.sessionId !== now.session.sessionId) ? null : card
       }
       if (!owed()) return
@@ -6441,7 +6601,11 @@ export class FlowExecutions {
       if (!card) return
       if (waits || this.#port.busy?.(seat)) { this.#watchBegin(id, operation); return }
       if (blockedOutside(card, seat)) { await this.#stall(id, BLOCKED_OUTSIDE(card)); return }
-      await this.#stall(id, `Card #${card.id} was handed back to its Seat while the desk was starting, and the Seat took it but did not begin. Open its conversation to see why.`)
+      await this.#stall(id, `Card #${card.id} was handed ${after ? `back to its Seat ${after}` : 'to its Seat'}, and the Seat took it but did not begin. Open its conversation to see why.`)
+    }
+    this.#later(this.#beginning, id, String(seat.id), this.#orderBeginMs, async () => {
+      await look()
+      await this.#keepMoving(id, operation, 'turn-ended')
     })
   }
 
@@ -6490,8 +6654,8 @@ export class FlowExecutions {
    * times, and the run stalls once that is spent (#2919).
    */
   async #sameSeat(
-    id: string, seat: SeatRecord, cardId: number, roleId: string, why: 'turn-ended' | 'released' | 'relaunched' | 'answered',
-    ended?: { readonly operation: FlowOperation; readonly tries: number },
+    id: string, seat: SeatRecord, cardId: number, roleId: string, why: HandBack | 'answered',
+    ended?: { readonly operation: FlowOperation; readonly again: HandBackAgain; readonly left: AgentLeft },
   ): Promise<boolean> {
     const run = this.#get(id)
     if (run.lead && !await this.#mayDispatch(id)) return false
@@ -6507,19 +6671,21 @@ export class FlowExecutions {
     try {
       running = await this.#port.reseat(seat)
     } catch (error) {
-      if (why === 'turn-ended' && ended) {
+      if ((why === 'turn-ended' || why === 'agent-stopped') && ended) {
         // A turn that began meanwhile hands the card back at its own end.
         if (this.#port.busy?.(seat)) return false
-        const wait = reopenAgainAfter(error, ended.tries, this.#reopenWaitsMs)
+        const wait = reopenAgainAfter(error, ended.again.reopened ?? 0, this.#reopenWaitsMs)
         if (wait !== null) {
           this.#port.log('a Seat’s conversation would not open after its turn, and is tried again', {
             run: id, card: cardId, inMs: wait, error: error instanceof Error ? error.message : String(error),
           })
-          this.#later(this.#reopening, id, String(seat.id), wait, () => this.#reArm(id, ended.operation, 'turn-ended', { reopened: ended.tries + 1 }))
+          this.#lookAgain(id, ended.operation, why, ended.again)
           return false
         }
       }
-      await this.#stall(id, `Card #${cardId} could not be handed back to its Seat${why === 'relaunched' ? ' after the desk restarted' : ''}: ${error instanceof Error ? error.message : String(error)}`)
+      const said = error instanceof Error ? error.message : String(error)
+      await this.#stall(id, why === 'agent-stopped' && ended ? agentStoppedReason(cardId, ended.left, said, isRuntimeDown(error))
+        : `Card #${cardId} could not be handed back to its Seat${why === 'relaunched' ? ' after the desk restarted' : ''}: ${said}`)
       return false
     }
     if (run.lead) {
@@ -6735,7 +6901,7 @@ export class FlowExecutions {
            round it opens, an order a crash left unsent — is handed out by
            it, never a second time here. */
         const seated = this.#openCardSeatings(run.id)
-        for (const { seat } of seated) if (seat) this.#starting.set(seat, run.id)
+        for (const { seat } of seated) if (seat) this.#starting.set(seat, { run: run.id, after: 'while the desk was starting' })
         const turns = new Map(this.#get(run.id).operations.filter((one) => one.kind === 'turn').map((one) => [one.key, one.state]))
         if (this.#restoring.has(run.id)) {
           try {

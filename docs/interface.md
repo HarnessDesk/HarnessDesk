@@ -2478,8 +2478,12 @@ version; **Built in**, **Not installed**, **Other version**, **Other build** or
 **Refused**) and the reason as the row's second line when the chip cannot say
 it. A row the project says where to get carries **Install**, which opens the
 usual install dialog titled **Install for this project**; a package outside
-the project's range or pinned build is refused there, with the reason, and
-Install stays off. A file that does not read is one row that says what is
+the project's range or pinned build is refused there, with the reason and
+**Try again** in place of Install. An install or an update chosen on this page
+shows no address form: while its package is read the dialog says so, and one that
+cannot be read gives the reason with **Try again**, and so does one refused at
+the yes because something it showed had changed. While no plugin index is set,
+its section offers one button, **Use HarnessDesk’s index**. A file that does not read is one row that says what is
 wrong with it. An installed plugin's More menu offers **Pin to this project**.
 
 Model efforts are words beside the description, and endpoint, key and preset
@@ -2610,6 +2614,16 @@ path and what adding it allows. **Add project** is the only way in: an assistant
 works in the projects open here and adds none by itself. The question stays until
 the person answers it, and it is for the folder that was there when it was
 asked: another one put in its place since is not added.
+An assistant that opens HarnessDesk can name the folder it works in (`connect`
+with `folder`), and Read is enough for that. A project that is open comes up in
+the window, after the window's own last project when it has only just started
+(`showProject`); a window already in that project, or in one of its worktrees,
+stays as it is, and so does one whose person goes somewhere else meanwhile. What
+comes up is the project's work, not a page left open over it. Any other folder is the same question, and here **Add project**
+also goes to it, where a folder an assistant asks for in passing is added without
+moving the page. A folder the person has answered about is not asked about again
+this way until HarnessDesk is next opened. Removing the assistant that asked, or
+taking Read from it, takes its question down.
 Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
@@ -3790,6 +3804,8 @@ first names the saved Flow and inputs being read, then the fresh seat and
 input check; Start keeps the current reason beside it until that check finishes.
 **Start** creates a fresh Run on the same Team and records which Run it continues; both
 stay in the chooser beside the Run’s name. This starts from the seed step.
+A Seat of the earlier Run that still holds a card lets go of it first, so its
+files are free for the new Run’s agents; its conversation is kept.
 Work always shows the frozen Flow; **Flow file** in Details → Record details
 opens the current catalogue copy. Check
 commands in the Flow drawing, Steps list, Timeline and inspector shorten the

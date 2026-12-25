@@ -1,7 +1,7 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
@@ -12,6 +12,7 @@ interface Arguments {
   json?: boolean
   traceWire?: boolean
   project?: string
+  folder?: string
   kind?: 'skill' | 'mcp'
   issues?: boolean
   text?: boolean
@@ -79,15 +80,16 @@ interface Command {
 /** The executable dispatch table is also the client-surface coverage contract. */
 export const COMMANDS = [
   {
-    name: 'connect', tier: 'read', methods: ['client/hello'], flags: ['start', 'settings'], execute: connectDesk,
-    usage: 'connect [--start] [--settings]',
+    name: 'connect', tier: 'read', methods: ['client/hello', 'client/project/show'], flags: ['folder', 'start', 'settings'], execute: connectDesk,
+    usage: 'connect [--folder DIR] [--start] [--settings]',
     description: 'Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.',
     arguments: [],
     options: [
+      { flag: '--folder', value: 'DIR', description: 'Also bring HarnessDesk to the open project this folder is in. From an assistant, HarnessDesk asks you whether to add a folder that is in none, once.' },
       { flag: '--start', description: 'From an assistant: also ask to start work.' },
       { flag: '--settings', description: 'From an assistant: also ask to change settings.' },
     ],
-    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).',
+    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`). With `--folder` also `project`, the open project the folder is in (`path` and `name`) or null, and `note` when there is something to say about it.',
     exits: { 0: 'The desk is running.', 3: 'HarnessDesk is not running and could not be opened, or is still opening.' },
   },
   {
@@ -334,7 +336,7 @@ export const COMMANDS = [
       { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
       YES_OPTION,
     ],
-    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {
@@ -583,7 +585,7 @@ export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const repeated = new Set(['input', 'seat', 'set'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--folder': 'folder', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
 
 /** `--set model=x --set effort=high` as the settings it names. */
 function settingsOf(pairs: readonly string[]): Record<string, string> {
@@ -717,6 +719,14 @@ export function errorText(error: unknown): string {
   return [`${code}${first}`, ...rest.map(line => `${CONTINUATION}${line}`)].join('\n')
 }
 
+/** `errorText` for who asked: an assistant has no command line to be shown, and a run nobody has is looked up. */
+function refusalText(error: unknown, io: CommandIo): string {
+  const assistant = io.surface === 'mcp'
+  if (error instanceof UsageError && assistant) return error.message
+  if (!(error instanceof WireCallError) || error.code !== 'runMissing') return errorText(error)
+  return `${errorText(error)} ${assistant ? 'runs with all set to true lists every one.' : 'harnessdesk runs --all lists every one.'}`
+}
+
 export function errorExit(error: unknown): number {
   if (error instanceof UsageError) return 2
   if (!(error instanceof WireCallError)) return 1
@@ -763,8 +773,11 @@ export const processIo: CommandIo = {
   get interactive() { return Boolean(process.stdin.isTTY) && !process.stdin.readableEnded },
 }
 
-/** Ends a command as Ctrl-C or SIGTERM would: from the process's signals, or from the call's own `signal`. */
-function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void): () => void {
+/**
+ * Ends a command as Ctrl-C or SIGTERM would: from the process's signals, or from the call's own `signal`. One that only
+ * prints until it is stopped has nothing left to do once nobody reads it, so that ends it too.
+ */
+function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void, onlyPrints = false): () => void {
   const signal = io.signal
   if (signal) {
     signal.addEventListener('abort', interrupt, { once: true })
@@ -772,7 +785,8 @@ function onInterrupt(io: CommandIo, interrupt: () => void, terminate: () => void
     return () => signal.removeEventListener('abort', interrupt)
   }
   process.on('SIGINT', interrupt); process.on('SIGTERM', terminate)
-  return () => { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate) }
+  if (onlyPrints) process.stdout.on('error', interrupt)
+  return () => { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate); process.stdout.off('error', interrupt) }
 }
 
 const line = (io: CommandIo, parts: readonly unknown[]) => io.out(parts.filter(part => part !== undefined && part !== null).map(part => sanitizeHuman(typeof part === 'string' ? part : JSON.stringify(part))).join('  ') + '\n')
@@ -804,6 +818,33 @@ async function teamIdOf(client: Client, value: string): Promise<string> {
   return matches[0]!.id
 }
 
+/**
+ * A refusal that only means the open desk and this command are from different builds, said as that: both versions and
+ * the one step that ends it. An older desk refuses a field it does not know, or lacks a method. Anything else, and
+ * two builds whose order cannot be told, keeps the desk's own words.
+ */
+async function apart(error: unknown, desk: string, io: CommandIo): Promise<unknown> {
+  if (!(error instanceof WireCallError)) return error
+  const unknownField = error.code === 'badRequest' && error.message.endsWith(': unexpected field')
+  if (!unknownField && error.code !== 'deskTooOld' && error.code !== 'incompatible') return error
+  const own = await ownVersion()
+  const order = own === null ? null : versionOrder(desk, own)
+  const both = `HarnessDesk ${desk} is open, and this command is from ${own}.`
+  const assistant = io.surface === 'mcp'
+  if (order === -1) {
+    // Closed, the desk is opened by connect, which opens the app this command is in.
+    const step = packagedApp() === null
+      ? assistant ? `Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.` : `Quit HarnessDesk and open ${own} or later, then run this again.`
+      : assistant ? `Ask the person to quit HarnessDesk, then call connect: it opens ${own}.` : `Quit HarnessDesk, then run harnessdesk connect: it opens ${own}.`
+    // A desk that refused the handshake itself keeps its code; the other two refusals only mean that it is older.
+    return new WireCallError(error.code === 'incompatible' ? error.code : 'deskTooOld', `${both} ${step}`)
+  }
+  if (order === 1 && error.code === 'incompatible') {
+    return new WireCallError('incompatible', `${both} ${assistant ? 'Ask the person to start a new session with you, which starts the newer command.' : 'Install the command again from HarnessDesk’s menu.'}`)
+  }
+  return error
+}
+
 async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscribe?: HostParams<'client/subscribe'>, onTransport?: (transport: ClientTransport) => void,
   policy: { outliveRestart?: boolean; signal?: AbortSignal } = {}): Promise<Client> {
   // The command line keeps the desk it found for the whole invocation. An MCP
@@ -816,7 +857,7 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   io.signal?.addEventListener('abort', () => { client?.close(); connecting?.close() }, { once: true })
   const cancelled = () => { if (io.signal?.aborted) throw new WireCallError('interrupted', 'The call was cancelled.') }
   cancelled()
-  client = await connect({
+  const connected = await connect({
     rawNotifications: true,
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
@@ -839,24 +880,39 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
         onMessage: listener => transport.onMessage(message => { trace('receive', message); listener(message) }),
       } satisfies ClientTransport
     },
-  })
+  }).catch(async (error: unknown) => { throw await apart(error, pointer.hostVersion, io) })
+  client = connected
   try { cancelled() } catch (error) { client.close(); throw error }
-  return client
+  return Object.assign(Object.create(connected) as Client, {
+    call: ((...request) => connected.call(...request).catch(async (error: unknown) => { throw await apart(error, connected.hello.hostVersion, io) })) as Client['call'],
+  })
 }
 
 /** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
 const OPENING_MS = 30_000
 
+/** Brings the desk to the folder's project. A desk from before this is connected to all the same, and is not sent what it does not know. */
+async function showFolder(client: Client, folder: string, io: CommandIo): Promise<HostResult<'client/project/show'>> {
+  const { methods, hostVersion } = client.hello
+  if (!methods.includes('client/project/show')) return { project: null, note: `HarnessDesk ${hostVersion} is open, and cannot go to a folder by itself.` }
+  return await client.call('client/project/show', { folder: io.surface === 'mcp' ? folder : await canonicalProject(folder) })
+}
+
 async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
+  // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
+  if (args.folder !== undefined && io.surface === 'mcp' && !args.folder.startsWith('/')) usage('A folder is given as a full path')
   const until = Date.now() + ASSISTANT_WAIT_MAX_MS
-  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
+  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, assistant: io.surface === 'mcp', ...(io.signal ? { signal: io.signal } : {}) })
   const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
   const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
   try {
     const { desk, hostVersion, tiers, runtimes, assistant } = client.hello
     const agents = runtimes.map(runtime => ({ id: runtime.id, name: runtime.name, state: runtime.health.state }))
-    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, agents }, () => {
+    const shown = args.folder === undefined ? null : await showFolder(client, args.folder, io)
+    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, ...shown, agents }, () => {
       line(io, [opened ? 'Opened' : 'Running', desk.home, hostVersion])
+      if (shown?.project) line(io, ['Project', shown.project.name, shown.project.path])
+      if (shown?.note) line(io, [shown.note])
       for (const agent of agents) line(io, [agent.name, agent.id, agent.state])
     })
     return 0
@@ -1114,7 +1170,7 @@ async function watch(args: Arguments, io: CommandIo): Promise<number> {
   const cancel = () => { if (client) client.close(); else pendingTransport?.close() }
   const interrupt = () => { signalCode ||= 130; cancel() }
   const terminate = () => { signalCode ||= 143; cancel() }
-  const release = onInterrupt(io, interrupt, terminate)
+  const release = onInterrupt(io, interrupt, terminate, true)
   let ending: Extract<ClientEvent, { type: 'end' }> | undefined, failure: unknown, rawFailure: unknown
   let raw: Promise<void> | undefined
   const write = (event: ClientEvent) => { if (args.json || args.raw) jsonLine(io, event); else eventLine(io, event) }
@@ -1176,7 +1232,7 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
     if (error instanceof UsageError) error.command = command
-    io.err(errorText(error) + '\n')
+    io.err(refusalText(error, io) + '\n')
     return errorExit(error)
   }
 }
@@ -2160,7 +2216,7 @@ async function waiting(args: Arguments, io: CommandIo): Promise<number> {
   const cancel = () => { client?.close(); pending?.close() }
   const interrupt = () => { signalCode ||= 130; cancel() }
   const terminate = () => { signalCode ||= 143; cancel() }
-  const release = onInterrupt(io, interrupt, terminate)
+  const release = onInterrupt(io, interrupt, terminate, args.watch)
   let drain: Promise<void> | undefined
   try {
     client = await open(args, io, undefined, { topics: ['waiting'] }, transport => { pending = transport; if (signalCode) transport.close() })

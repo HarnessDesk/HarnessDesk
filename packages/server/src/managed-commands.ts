@@ -1,5 +1,5 @@
 import type {
-  HarnessDeskAccountStatus, HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneDeviceView, PhoneLinkState, PhoneRelayState, PhoneTier, WireNotification,
+  HarnessDeskAccountStatus, HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneDeviceView, PhoneLinkState, PhoneRelayState, PhoneStartsView, PhoneTier, WireNotification,
 } from '@harnessdesk/protocol'
 import { renderUnicodeCompact } from 'uqr'
 import { WebSocket } from 'ws'
@@ -18,6 +18,7 @@ export const PHONE_USAGE = `  phone on|off              Let phones pair and conn
   phone allow|deny <id>     Answer a waiting phone
   phone remove <id>         Forget a phone and end its connection
   phone sign-ins <id> on|off  Let a paired phone sign this machine's agents in
+  phone flows on|off        Let paired phones start a saved Flow, or stop (off until you turn it on)
   phone repair              Turn Mobile and Lead off after a change that did not finish`
 export const ACCOUNT_USAGE = `  account status            The HarnessDesk account of this host
   account sign-in           Show the page and code that sign this host in
@@ -116,16 +117,23 @@ const KIND_WORDS: Readonly<Record<PhoneDeviceKind, { readonly one: string; reado
 const kindOf = (device: { readonly kind?: PhoneDeviceKind }): PhoneDeviceKind => device.kind ?? 'phone'
 const called = (device: { readonly name: string; readonly kind?: PhoneDeviceKind }): string => printable(device.name) || KIND_WORDS[kindOf(device)].one
 
+/** What the phone's own screen shows while it waits, so the person can compare before they allow it. An assistant shows none. */
+const shows = (one: { readonly deviceId: string; readonly kind?: PhoneDeviceKind }): string =>
+  kindOf(one) === 'assistant' ? '' : ` Its screen shows ${printable(`${one.deviceId.slice(0, 4)} ${one.deviceId.slice(4, 8)}`)}.`
+
+const startsLeft = (starts: PhoneStartsView): string => `${starts.remaining} of ${starts.dailyStarts} starts left today`
+
 const phoneLine = (device: PhoneDeviceView): string =>
   `  ${device.id}\n    ${called(device)} (${device.tiers.map(tier => TIER_WORDS[tier]).join(', ') || 'nothing'}), ${
     device.route === 'nearby' ? 'connected on this network' : device.route === 'account' ? 'connected through your account'
       : device.lastSeenAt === null ? 'not seen yet' : `last seen ${new Date(device.lastSeenAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`}\n`
 
-export const phoneSummary = (state: PhoneLinkState): string => {
+export const phoneSummary = (state: PhoneLinkState, starts?: PhoneStartsView): string => {
   if (!state.enabled) return 'Phone access is off. Turn it on with "harnessdesk-host phone on".\n'
   let text = `Phone access is on, port ${state.port ?? 'unknown'}. Away from this network: ${RELAY_WORDS[state.relay]}.\n`
+  if (starts) text += `Starting a saved Flow from a phone: ${starts.mayStart ? `on, ${startsLeft(starts)}` : 'off'}.\n`
   if (state.pending.length > 0) {
-    text += 'Waiting for your answer:\n' + state.pending.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}\n`).join('')
+    text += 'Waiting for your answer:\n' + state.pending.map(one => `  ${one.id}\n    ${called(one)}${kindOf(one) === 'phone' ? '' : ` (${KIND_WORDS[kindOf(one)].one.toLowerCase()})`}${shows(one) && `.${shows(one)}`}\n`).join('')
   }
   // Each kind under its own head: a browser or an assistant is not a phone, and holds less than one.
   const listed = (kind: PhoneDeviceKind) => state.devices.filter(device => kindOf(device) === kind)
@@ -208,7 +216,7 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
       if (asking) {
         answered.add(asking.id)
         const again = known.has(asking.deviceId) ? ' again' : ''
-        const agreed = yes(await io.ask(`Allow "${printable(asking.name) || 'Phone'}"${again}? It can read, run and answer what agents do here. [y/N] `))
+        const agreed = yes(await io.ask(`Allow "${printable(asking.name) || 'Phone'}"${again}?${shows(asking)} It can read, run and answer what agents do here. [y/N] `))
         // The phone's own wait may have ended while the question stood.
         if (!state.pending.some(one => one.id === asking.id)) { io.write('That phone stopped waiting. Make a new code and try again.\n'); return 1 }
         const before = state.devices.find(device => device.id === asking.deviceId)?.createdAt
@@ -237,14 +245,14 @@ const pair = async (host: HostConnection, io: CommandIo): Promise<number> => {
 
 export const phoneCommand = async (host: HostConnection, args: readonly string[], io: CommandIo): Promise<number> => {
   const [verb = 'list', id, value] = args
-  const most = verb === 'sign-ins' ? 3 : ['allow', 'deny', 'remove'].includes(verb) ? 2 : 1
+  const most = verb === 'sign-ins' ? 3 : ['allow', 'deny', 'remove', 'flows'].includes(verb) ? 2 : 1
   if (args.length > most) usageError(PHONE_USAGE)
   const state = () => host.call('phone/state', {})
   switch (verb) {
     case 'list': {
       const features = await host.call('app/features/read', {})
       if (features.problem) io.write(`${features.problem.message}\nRun "harnessdesk-host phone repair".\n`)
-      io.write(phoneSummary(await state()))
+      io.write(phoneSummary(await state(), await host.call('phone/starts/get', {})))
       return 0
     }
     case 'on': case 'off': {
@@ -278,6 +286,14 @@ export const phoneCommand = async (host: HostConnection, args: readonly string[]
       if (kindOf(device) !== 'phone') throw new Error(`Only a phone can sign agents in. "${called(device)}" is ${kindOf(device) === 'browser' ? 'a browser' : 'an assistant'}.`)
       await host.call('phone/device/update', { device: device.id, tiers: withSignIn(device.tiers, value === 'on') })
       io.write(`"${printable(device.name) || 'Phone'}" ${value === 'on' ? 'can sign this machine\'s agents in' : 'can no longer sign agents in here'}.\n`)
+      return 0
+    }
+    case 'flows': {
+      if (id !== 'on' && id !== 'off') return usageError(PHONE_USAGE)
+      const { revision } = await host.call('phone/starts/get', {})
+      const now = await host.call('phone/starts/set', { revision, mayStart: id === 'on' })
+      io.write(now.mayStart ? `A paired phone can start a saved Flow here, in a project that is open on this host. It runs as a new Team. ${startsLeft(now)}.\n`
+        : 'A paired phone can no longer start a saved Flow here. What it started goes on.\n')
       return 0
     }
     default: return usageError(PHONE_USAGE)

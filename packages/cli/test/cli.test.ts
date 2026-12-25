@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -342,9 +342,10 @@ const libraryDesk = async (t: any, entries: readonly object[], definitions: Read
   const sockets = new WebSocketServer({ noServer: true })
   const calls: { method: string; params: unknown }[] = []
   const runtimes = ['runtime-a', 'runtime-b', 'runtime-c', 'runtime-d'].map((id, index) => ({ id, name: `Agent ${index + 1}` }))
+  const hostVersion = String(responses['hostVersion'] ?? 'fixture')
   const hello = {
-    protocolVersion: 1, hostVersion: 'fixture', desk: { home, pid: process.pid, startedAt: 1 },
-    tiers: ['read'], methods: Object.keys(CLIENT_METHODS), runtimes,
+    protocolVersion: 1, hostVersion, desk: { home, pid: process.pid, startedAt: 1 },
+    tiers: ['read'], methods: responses['methods'] ?? Object.keys(CLIENT_METHODS), runtimes,
   }
   const library = { generatedAt: 1, home: '/home/dev', runtimes: runtimes.map(runtime => runtime.id), locations: [], entries, gaps: [] }
   const usage = { generatedAt: 1, sessionsScanned: 3, skills }
@@ -367,7 +368,7 @@ const libraryDesk = async (t: any, entries: readonly object[], definitions: Read
   await new Promise<void>(resolve => server.listen(socketPath, resolve))
   await chmod(socketPath, 0o600)
   await writeFile(socketPath.replace(/\.sock$/, '.json'), JSON.stringify({
-    home, pid: process.pid, startedAt: 1, hostVersion: 'fixture', protocolVersion: 1,
+    home, pid: process.pid, startedAt: 1, hostVersion, protocolVersion: 1,
   }), { mode: 0o600 })
   const previousClientDir = process.env['HARNESSDESK_CLIENT_DIR']
   const previousHarnessHome = process.env['HARNESSDESK_HOME']
@@ -841,4 +842,95 @@ test('run start parses a single Flow seat and refuses unsafe or incomplete start
   const errors: string[] = []
   assert.equal(await runCommand(start, { interactive: false, out: assert.fail, err: text => errors.push(text) }), 2)
   assert.match(errors.join(''), /requires --yes/)
+})
+
+const checkoutVersion = async () => (JSON.parse(await readFile(new URL('../../../desktop/package.json', import.meta.url), 'utf8')) as { version: string }).version
+/** One command as an assistant's server runs it, and what it answers. */
+const asAssistant = async (argv: readonly string[]) => {
+  let out = '', err = ''
+  const code = await runCommand(argv, { out: text => { out += text }, err: text => { err += text }, interactive: false, surface: 'mcp', ask: { needs: [], waitMs: 1_000 } })
+  return { code, out, err }
+}
+
+test('a desk older than this command is named, with both versions and the one step that ends it', async t => {
+  const own = await checkoutVersion()
+  // What 0.8.0-beta.3 answered to a hello that carried a field it did not know, and what any older desk answers to the next one.
+  for (const field of ['message.params.ask', 'message.params.somethingLater']) {
+    const desk = await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/hello': new WireCallError('badRequest', `ValidationError: ${field}: unexpected field`) })
+    for (const argv of [['connect'], ['agents'], ['projects']]) {
+      const { code, out, err } = await asAssistant(argv)
+      assert.equal(code, 6, argv.join(' '))
+      assert.equal(out, '')
+      assert.equal(err, `deskTooOld: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.\n`)
+    }
+    const typed = await runCli(t, ['agents'])
+    assert.equal(typed.code, 6)
+    assert.equal(typed.stderr, `deskTooOld: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Quit HarnessDesk and open ${own} or later, then run this again.\n`)
+    assert.ok(desk.calls.every(call => call.method === 'client/hello'), 'nothing is asked of a desk that did not say hello')
+  }
+})
+
+test('the command inside the app says that connect opens its own version, once the older one is quit', async t => {
+  const own = await checkoutVersion()
+  for (const [name, value] of [['execPath', '/Applications/Demo.app/Contents/MacOS/Demo'], ['platform', 'darwin']] as const) {
+    const real = Object.getOwnPropertyDescriptor(process, name)!
+    Object.defineProperty(process, name, { ...real, value })
+    t.after(() => { Object.defineProperty(process, name, real) })
+  }
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/hello': new WireCallError('badRequest', 'ValidationError: message.params.ask: unexpected field') })
+  assert.equal((await asAssistant(['connect'])).err, `deskTooOld: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Ask the person to quit HarnessDesk, then call connect: it opens ${own}.\n`)
+  assert.equal((await runCli(t, ['agents'])).stderr, `deskTooOld: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Quit HarnessDesk, then run harnessdesk connect: it opens ${own}.\n`)
+})
+
+test('an older desk that says hello but lacks what a command needs is named the same way', async t => {
+  const own = await checkoutVersion()
+  const named = new RegExp(`^deskTooOld: HarnessDesk 0\\.7\\.3 is open, and this command is from ${own.replaceAll('.', '\\.')}\\. Ask the person to quit`)
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.7.3', methods: ['client/hello', 'library/read'] })
+  const missing = await asAssistant(['agents'])
+  assert.equal(missing.code, 6)
+  assert.match(missing.err, named)
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.7.3', 'client/agents': new WireCallError('badRequest', 'ValidationError: message.params.later: unexpected field') })
+  const later = await asAssistant(['agents'])
+  assert.equal(later.code, 6)
+  assert.match(later.err, named)
+})
+
+test('a refusal that is not about versions is left as the desk said it', async t => {
+  const refused = 'ValidationError: message.params.ask: unexpected field'
+  for (const hostVersion of [await checkoutVersion(), '99.0.0', 'fixture']) {
+    await libraryDesk(t, [], {}, {}, { hostVersion, 'client/hello': new WireCallError('badRequest', refused) })
+    const { code, err } = await asAssistant(['agents'])
+    assert.equal(code, 4, hostVersion)
+    assert.equal(err, `badRequest: ${refused}\n`)
+  }
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/hello': new WireCallError('assistantNotAllowed', 'The person does not let this assistant use HarnessDesk.') })
+  assert.equal((await asAssistant(['agents'])).code, 4)
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/agents': new WireCallError('badRequest', 'ValidationError: message.params.runtime: expected a string') })
+  assert.match((await asAssistant(['agents'])).err, /^badRequest: ValidationError: message\.params\.runtime/)
+})
+
+test('an older desk that refuses the handshake keeps that code, and is named the same way', async t => {
+  const own = await checkoutVersion()
+  await libraryDesk(t, [], {}, {}, { hostVersion: '0.8.0-beta.3', 'client/hello': new WireCallError('incompatible', 'The client and desk speak different protocol versions.') })
+  const { code, err } = await asAssistant(['agents'])
+  assert.equal(code, 6)
+  assert.equal(err, `incompatible: HarnessDesk 0.8.0-beta.3 is open, and this command is from ${own}. Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.\n`)
+})
+
+test('a run nobody has is answered with where every run is, for the assistant and for the person', async t => {
+  await libraryDesk(t, [], {}, {}, { 'flow/execution': new WireCallError('runMissing', 'There is no flow run gone.') })
+  assert.equal((await asAssistant(['run', 'show', 'gone'])).err, 'runMissing: There is no flow run gone. runs with all set to true lists every one.\n')
+  assert.equal((await runCli(t, ['run', 'show', 'gone'])).stderr, 'runMissing: There is no flow run gone. harnessdesk runs --all lists every one.\n')
+  // An assistant has no command line, so a wrong call never answers with one.
+  assert.doesNotMatch((await asAssistant(['run', 'show'])).err, /harnessdesk/)
+})
+
+test('a desk newer than this command, on another protocol, is named with the step that helps', async t => {
+  const own = await checkoutVersion()
+  await libraryDesk(t, [], {}, {}, { hostVersion: '99.0.0', 'client/hello': new WireCallError('incompatible', 'The client and desk speak different protocol versions.') })
+  const assistant = await asAssistant(['agents'])
+  assert.equal(assistant.code, 6)
+  assert.equal(assistant.err, `incompatible: HarnessDesk 99.0.0 is open, and this command is from ${own}. Ask the person to start a new session with you, which starts the newer command.\n`)
+  const typed = await runCli(t, ['agents'])
+  assert.equal(typed.stderr, `incompatible: HarnessDesk 99.0.0 is open, and this command is from ${own}. Install the command again from HarnessDesk’s menu.\n`)
 })

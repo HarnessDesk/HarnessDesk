@@ -685,6 +685,7 @@ const handlers: Handlers = {
         ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
         ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
         ...(params.index !== undefined ? { index: params.index } : {}),
+        ...(params.source !== undefined ? { source: params.source } : {}),
       })).id,
     }
   },

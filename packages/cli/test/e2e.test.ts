@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -592,6 +593,16 @@ test('built flow CLI opens and previews caller files without spending, and start
   assert.equal(run.attended, true)
   assert.equal(run.brief, 'Read the synthetic brief.\n')
   assert.equal((await r.h.host.call('goal/read', { goal: run.goal })).goal.sentence, 'Demo')
+  // A reader that is gone takes nothing from the work: the Flow starts after its preview found nobody.
+  const teams = (await r.h.host.call('goal/list', {})).length
+  const unread = (closed: 'stdout' | 'stderr', ...json: string[]) => {
+    const start = launch(t, r.directory, r.home, ['flow', 'start', path, '--brief-file', brief, '--title', 'Unread', '--yes', ...json], r.repo.dir)
+    start.child[closed]!.destroy()
+    return start.exit
+  }
+  // The preview goes to the first of these, and with --json to the other.
+  assert.deepEqual(await Promise.all([unread('stdout'), unread('stderr', '--json')]), [0, 0])
+  assert.equal((await r.h.host.call('goal/list', {})).length, teams + 2)
   await writeFile(join(r.repo.dir, 'no-brief.yaml'), 'version: 2\nname: No brief\nroles:\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: ship, title: Ship }\n')
   const badBrief = launch(t, r.directory, r.home, ['flow', 'preview', 'no-brief.yaml', '--brief-file', brief], r.repo.dir)
   assert.equal(await badBrief.exit, 2, badBrief.output().stderr)
@@ -1345,4 +1356,34 @@ for (const changed of [false, true]) test(`the CLI shows and checks accepted for
   assert.equal(await answer.exit, changed ? 4 : 0, answer.output().stderr)
   if (changed) assert.match(answer.output().stderr, /refused.*committed changes/)
   else assert.deepEqual((await flowRig.settled(d, run.id)).end, { kind: 'complete' })
+})
+
+test('a reader that stops early, as `| head` does, gets no stack trace, and the command its own exit code', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  for (const [args, expected] of [[['--help'], 0], [['plugin', 'check', folder], 1]] as const) {
+    const child = launch(t, folder, folder, args)
+    // Gone before the command has started, so its first write already finds nobody.
+    child.child.stdout!.destroy()
+    assert.equal(await child.exit, expected, args.join(' '))
+    assert.doesNotMatch(child.output().stderr, /EPIPE|\n {4}at /, args.join(' '))
+  }
+})
+
+test('a command that prints until it is stopped ends when nobody reads it any more', { timeout: REAL_HOST_TEST_MS }, async t => {
+  const r = await rig(t)
+  const children = [['watch', '--json', '--run', r.run.id], ['--json', 'watch', '--run', r.run.id]].map(args => launch(t, r.directory, r.home, args))
+  await Promise.all(children.map(child => child.until(lines => lines.some(event => event.type === 'run.changed'))))
+  for (const child of children) child.child.stdout!.destroy()
+  await r.complete()
+  for (const child of children) assert.deepEqual([await child.exit, child.output().stderr], [130, ''])
+})
+
+test('the tools server ends when its client no longer reads, though its input stays open', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const child = launch(t, folder, folder, ['mcp'], undefined, undefined, LOADED_MACHINE_MS, true)
+  child.child.stdout!.destroy()
+  child.child.stdin!.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+  assert.deepEqual([await child.exit, child.output().stderr], [0, ''])
 })

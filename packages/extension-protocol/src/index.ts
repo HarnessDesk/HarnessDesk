@@ -225,6 +225,9 @@ export interface InspectedPlugin {
   readonly baselineDigest?: string
   /** The proposed APIs its manifest names. */
   readonly proposedApi?: readonly string[]
+  /** The steps its manifest declares, as the host reads them; or that it declares some in a list the host cannot read. */
+  readonly actions?: readonly import('@harnessdesk/protocol').PluginAction[]
+  readonly stepsUnread?: true
   /** The secrets its manifest declares: name, label and kind, never a value. */
   readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
   /** Tools of other plugins its manifest asks to use, and its own that others may use. For the parent, never passed on. */
@@ -351,7 +354,7 @@ export interface PluginHostMethods {
    * The copy it replaces is kept for `plugin/rollback`.
    */
   'plugin/install': {
-    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string }
+    params: { readonly specifier: string; readonly manifestDigest: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly index?: string; readonly source?: PluginSource }
     result: { readonly id: string }
   }
   /** Swaps the installed copy and the one its last update replaced; answers the manifest digest of the copy now installed. */

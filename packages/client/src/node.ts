@@ -7,6 +7,7 @@ import * as fs from 'node:fs/promises'
 import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { CLIENT_METHODS, type ClientMethodName, type HostParams, type HostToClient } from '@harnessdesk/protocol'
 import { WireCallError, type ClientTransport } from './index.js'
@@ -137,6 +138,33 @@ export const packagedApp = (execPath = process.execPath, platform: NodeJS.Platfo
 }
 
 /**
+ * The HarnessDesk build this program came with, or `null` when nothing here says: the app it is packed in, the
+ * background host's archive, or a checkout. A desk says its own in the pointer; the two differ when one app is open
+ * and another was installed since.
+ */
+export async function ownVersion(from: { readonly module?: string; readonly resources?: string | undefined } =
+  { resources: (process as { resourcesPath?: string }).resourcesPath }): Promise<string | null> {
+  const packages = resolve(dirname(from.module ?? fileURLToPath(import.meta.url)), '../../..')
+  const read = async (path: string) => { try { return await fs.readFile(path, 'utf8') } catch { return null } }
+  const packed = async (path: string) => {
+    try { return (JSON.parse(await read(path) ?? '{}') as { version?: string }).version ?? null } catch { return null }
+  }
+  // Electron reads inside its archive as it reads a folder, also when it runs as Node.
+  return (from.resources ? await packed(join(from.resources, 'app.asar', 'package.json')) : null)
+    ?? ((await read(join(packages, 'server/host-version')))?.trim() || null)
+    ?? await packed(join(packages, 'desktop/package.json'))
+}
+
+/** Which of two HarnessDesk versions was released first: below, at or above zero, or `null` when one cannot be read. */
+export function versionOrder(a: string, b: string): number | null {
+  const parts = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(version)?.slice(1).map(part => part === undefined ? Infinity : Number(part))
+  const one = parts(a), other = parts(b)
+  if (!one || !other) return null
+  const at = one.findIndex((part, index) => part !== other[index])
+  return at < 0 ? 0 : Math.sign(one[at]! - other[at]!)
+}
+
+/**
  * What the app is opened with: the person's own basics, as opening it from the
  * Dock would give it. An assistant runs this program with settings, tokens and
  * switches of its own, and the agents on the desk must not inherit them.
@@ -151,6 +179,8 @@ export interface OpenDeskOptions {
   readonly signal?: AbortSignal
   /** How long the app has to be ready. */
   readonly withinMs: number
+  /** An assistant asks, so the step it is given is for the person it speaks to. */
+  readonly assistant?: boolean
   /** Injected by tests; `null` when there is no app to open. */
   readonly app?: string | null
   readonly launch?: (app: string, args: readonly string[]) => Promise<void>
@@ -171,22 +201,23 @@ export async function openDesk(options: OpenDeskOptions): Promise<{ readonly des
   const running = await missing()
   if (running) return { desk: running, opened: false }
   if (isSeat(env)) throw new WireCallError('noDesk', 'HarnessDesk is not running. One of its own agents does not open it.')
+  const ask = options.assistant ? 'Ask the person to open HarnessDesk, then call again.' : 'Open HarnessDesk, then run this again.'
   const app = options.app === undefined ? packagedApp() : options.app
-  if (app === null) throw new WireCallError('noDesk', 'HarnessDesk is not running, and this copy of its command line cannot open it. Ask the person to open HarnessDesk, then call again.')
+  if (app === null) throw new WireCallError('noDesk', `HarnessDesk is not running, and this copy of its command line cannot open it. ${ask}`)
   const home = options.home ?? env['HARNESSDESK_HOME']
   const until = Date.now() + options.withinMs
   try {
     await (options.launch ?? (async (path, args) => { await promisify(execFile)('/usr/bin/open', ['-a', path, ...args], { env: { ...launchEnvironment(env) } }) }))(
       app, home === undefined ? [] : ['--env', `HARNESSDESK_HOME=${resolve(home)}`])
   } catch (error) {
-    throw new WireCallError('noDesk', `HarnessDesk could not be opened: ${error instanceof Error ? error.message : String(error)}`)
+    throw new WireCallError('noDesk', `HarnessDesk could not be opened. ${ask} (${error instanceof Error ? error.message : String(error)})`)
   }
   while (Date.now() < until && !options.signal?.aborted) {
     await new Promise(wake => setTimeout(wake, 250))
     const desk = await missing()
     if (desk) return { desk, opened: true }
   }
-  throw new WireCallError('noDesk', 'HarnessDesk is still opening. Call again in a moment.')
+  throw new WireCallError('noDesk', `HarnessDesk is still opening. ${options.assistant ? 'Call again' : 'Run this again'} in a moment.`)
 }
 
 /** One of the desk's own Seats, by the marks its environment carries. A local accident guard, not authentication: another process owned by the user can remove them. */

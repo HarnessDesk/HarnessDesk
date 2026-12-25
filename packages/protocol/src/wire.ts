@@ -1387,6 +1387,11 @@ export interface HostMethods {
   'client/agent/set': { params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }; result: ClientAgentDetail }
   'client/agent/signIn': { params: { readonly runtime: RuntimeId }; result: { readonly opened: true } }
   'client/projects': { params: Record<string, never>; result: readonly ClientProject[] }
+  /**
+   * Shows the open project a folder is in. For a folder in none, `project` is `null` and the person is asked whether to
+   * add it, once; `note` says what follows, and never what else is known of the folder.
+   */
+  'client/project/show': { params: { readonly folder: string }; result: { readonly project: Pick<ClientProject, 'path' | 'name'> | null; readonly note?: string } }
   'client/plugins': { params: Record<string, never>; result: readonly ClientPlugin[] }
   /** One plugin, with its tools and which of them an assistant may use itself. */
   'client/plugin': { params: { readonly plugin: string }; result: ClientPluginDetail }
@@ -2586,7 +2591,8 @@ export interface HostMethods {
    * is not added to the opened workspaces, and the host's workspace and its plugins' scope stay where they were.
    */
   'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: WorkspaceEntry }
+  /** Opening a folder adds it as a project. With `listed` it adds nothing: one that is no longer a project, or whose folder is another by now, is refused. */
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }
@@ -3759,6 +3765,10 @@ export interface HostMethods {
       readonly replaces?: PluginReplaces
       /** The proposed APIs its manifest names; it starts only where they are allowed. */
       readonly proposedApi?: readonly string[]
+      /** The steps it declares, and how each will start on this desk, the person's own kept choices counted in. */
+      readonly steps?: readonly import('./plugin-actions.js').PluginReviewStep[]
+      /** It declares steps in a list the host cannot read, so it has none and each is asked about, every time. */
+      readonly stepsUnread?: true
       /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
       readonly keptSecrets?: readonly string[]
     }

@@ -25,6 +25,12 @@ const ICON = fileURLToPath(new URL('./plugin-icon.svg', import.meta.url))
    by writing the file, and the next `--version` and the next app-server are the
    new build. Without the file, the variable; without either, 0.149.0. */
 const versionFile = process.env['FAKE_CODEX_VERSION_FILE']
+/**
+ * What a Linux system makes of the sandbox: `refused`, `works` or `silent`, and
+ * `retry` when a card asks to go on without it. In a file, read each time, so
+ * that a test can change the system while the agent runs.
+ */
+const sandboxSays = (word) => !!process.env['FAKE_CODEX_SANDBOX'] && readFileSync(process.env['FAKE_CODEX_SANDBOX'], 'utf8').split(' ').includes(word)
 const installed = versionFile && existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : ''
 const version = installed || (process.env['FAKE_CODEX_VERSION'] ?? '0.149.0')
 const mode = process.env['FAKE_CODEX_MODE'] ?? 'turn'
@@ -960,7 +966,7 @@ const playTurn = (openingAlreadySent = false) => {
       turnId: TURN,
       itemId: 'call-c1',
       startedAtMs: nowMs(),
-      reason: 'Needs to read the working directory',
+      reason: sandboxSays('retry') ? 'command failed; retry without sandbox?' : 'Needs to read the working directory',
       command: nativeCommand,
       cwd: settingsState.cwd,
       commandActions: [{ type: 'listFiles', command: nativeCommand, path: settingsState.cwd }],
@@ -1983,6 +1989,15 @@ rl.on('line', (line) => {
         send({ id, result: { exitCode: 1, stdout: '', stderr: 'touch: Operation not permitted\n' } })
         return
       }
+      if (sandboxSays('refused')) {
+        send({ id, result: { exitCode: 1, stdout: '', stderr: 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n' } })
+        return
+      }
+      if (sandboxSays('works')) {
+        send({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
+        return
+      }
+      if (sandboxSays('silent')) return
       const child = spawn(params.command[0], params.command.slice(1), {
         cwd: params.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],

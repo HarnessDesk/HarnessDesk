@@ -1040,6 +1040,8 @@ export class ExtensionKernel implements CapabilityRegistry {
     update?: PluginUpdateReview
     baselineDigest?: string
     proposedApi?: readonly string[]
+    actions?: readonly PluginAction[]
+    stepsUnread?: true
     secrets?: readonly { name: string; label: string; kind: string }[]
     calls?: readonly string[]
     offers?: readonly string[]
@@ -1067,6 +1069,10 @@ export class ExtensionKernel implements CapabilityRegistry {
         ...(installed?.bytes ? { baselineDigest: digestOf(installed.bytes) } : {}),
         // The review says so before it is agreed to: the plugin starts only where they are allowed.
         ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
+        // The steps, as the host will hold them, so it can say how each would start before the plugin is agreed to.
+        ...(manifest.actions?.length ? { actions: readPluginActions(manifest.actions).actions } : {}),
+        // A list it cannot read gives the plugin none, which is not the same as declaring none.
+        ...(manifestActionsProblem(manifest) ? { stepsUnread: true as const } : {}),
         // So the host can say which secrets kept for this id it would sign with.
         ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),
         // So the host can say which plugins those are, what they reach, and which of them would call this one.

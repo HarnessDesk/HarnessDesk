@@ -94,7 +94,7 @@ test('plugins are listed with what an assistant can use of each, and never with 
   const git = Object.fromEntries(ok(await reader.call('client/plugin', { plugin: 'git' })).tools.map((one: any) => [one.name, one.refused]))
   assert.deepEqual(Object.entries(git).filter(([, refused]) => refused === undefined).map(([name]) => name).filter(name => /push|create|update|merge|review|comment|settle/.test(name)), [])
   assert.equal(git['git_status'], undefined)
-  no(await reader.call('client/plugin', { plugin: 'gone' }), /No plugin called gone/, 'notFound')
+  no(await reader.call('client/plugin', { plugin: 'gone' }), /No plugin called gone on this desk\. plugins lists the ones there are\./, 'notFound')
 })
 
 test('a tool runs in the project named, or the one the window has open, and nowhere else', async t => {
@@ -332,7 +332,7 @@ test('an assistant turns a plugin on and off, but not one that checks what agent
   for (const { method, params } of [
     { method: 'client/plugin/set', params: { plugin: 'greeter', enabled: false } }, { method: 'client/plugin/use', params: { plugin: 'greeter', tool: 'greet', arguments: { who: 'Jane' } } },
   ] as const) {
-    await assert.rejects(host.call(method, params as never, undefined, () => { throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) }), /Taken away/)
+    await assert.rejects(host.call(method, params as never, undefined, { name: 'manager', stillAllowed: () => { throw Object.assign(new Error('Taken away.'), { wireCode: 'assistantNotAllowed' }) } }), /Taken away/)
   }
   assert.deepEqual([kernel.plugins().find(one => one.identity.id === 'greeter')?.enabled, ran], [true, []])
   for (const plugin of ['checker', 'guardrails']) {

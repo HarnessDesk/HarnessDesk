@@ -173,7 +173,7 @@ export const workspaceMethods = {
     const checked = await measureWorkspaceFolder(folder.path, ctx.workspaces.readFolder)
     return checked.settled === 'late' ? null : checked.settled === 'value' && sameWorkspaceFolder(checked.value, expected)
   },
-  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder),
+  'workspace/open': (ctx, params) => ctx.workspaces.open(params.path, params.expectedFolder, params.listed),
   // The home is read here, as `host/hello` reads it: the one the renderer shortens paths against.
   'workspace/locate': (ctx, { paths }) => locateFolders(paths, {
     home: homedir(),

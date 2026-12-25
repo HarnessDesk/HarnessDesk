@@ -167,6 +167,32 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
   return { actions: Object.freeze(actions) }
 }
 
+/**
+ * A step of a package being reviewed, with how it will really start on this desk once it is installed. A choice the
+ * person made for a step is kept by the plugin's id, also after an uninstall, so a step whose default is to ask can
+ * start by itself, and one that would go ahead can be off. The host works it out (`ConsentPolicy.review`).
+ */
+export interface PluginReviewStep {
+  readonly action: PluginAction
+  /** How it starts in a project where the person chose nothing for it. */
+  readonly mode: ConsentMode
+  /** The projects where a choice the person made decides otherwise, or decides otherwise than it does for the installed copy. */
+  readonly chosen: readonly PluginReviewStepChoice[]
+}
+
+export interface PluginReviewStepChoice {
+  /** The project's folder. */
+  readonly project: string
+  /** The mode in force there with this package. */
+  readonly mode: ConsentMode
+  /** The mode in force there now, for a plugin that is installed. */
+  readonly was?: ConsentMode
+  /** The person's choice, where it does not hold for this package and the step is asked about: an Act given to another copy, or a mode no longer offered. */
+  readonly lapsed?: ConsentMode
+  /** An Act the host cannot be sure of before the plugin runs, such as one given to a plugin in a folder, whose code can change in place. If the step's tools did, it is asked about. */
+  readonly unsure?: true
+}
+
 /** A character that does not show, as its escape: `\u202e`, or `\u{e0041}` past the first plane. */
 const escaped = (char: string): string => {
   const code = char.codePointAt(0)!.toString(16)
@@ -196,6 +222,10 @@ export const visibleLine = (text: string): string =>
     if (chars.length > BLANKS_SHOWN) return ` ⟨${chars.length} blank characters⟩ `
     return chars.map(char => char === ' ' ? char : char === '\n' ? '\\n' : char === '\t' ? '\\t' : escaped(char)).join('')
   })
+
+/** A step's sentence before it is agreed to: its placeholders named as `actionLabel` names them, whole, and every character of it shown. */
+export const visibleStepLine = (sentence: string): string =>
+  visibleLine(sentence.replace(PLACEHOLDER, (_, name: string) => name.replace(/_/g, ' ')))
 
 /** Text on one line, with nothing invisible in it; cut to `limit`, saying how much was cut. */
 const oneLine = (text: string, limit: number): string => {

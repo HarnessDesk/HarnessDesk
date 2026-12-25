@@ -85,11 +85,14 @@ export const pluginMethods = {
   },
 
   'plugin/inspect': async (ctx, params) => {
-    const { secrets, ...inspected } = await ctx.extensions().inspectPlugin(params.specifier, {
+    const { secrets, actions, ...read } = await ctx.extensions().inspectPlugin(params.specifier, {
       index: savedIndex(ctx),
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
     })
+    // How each step would start here, before it is agreed to: its default, or what the person chose for it before.
+    const steps = await ctx.consent.review({ id: read.id, source: read.source, actions: actions ?? [], ...(read.version !== undefined ? { version: read.version } : {}) }, read.review)
+    const inspected = { ...read, ...(steps.length ? { steps } : {}) }
     if (inspected.alreadyInstalled || !secrets?.length) return inspected
     // A secret kept when an earlier copy of this id was uninstalled is signed
     // with again where this package declares it by the same name and kind, so
@@ -105,7 +108,8 @@ export const pluginMethods = {
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.packageDigest !== undefined ? { packageDigest: params.packageDigest } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
-      ...(params.review !== undefined ? { review: params.review } : {}),
+      // The yes is to the steps as they were shown: one that starts another way now is shown again first.
+      ...(params.review !== undefined ? { review: params.review, stillShown: () => ctx.consent.checkReview(params.review!) } : {}),
     }),
   }),
 
