@@ -980,7 +980,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
     </section>
-    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={`Check · ${role.id}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
+    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={stepName(role.id) === 'Check' ? 'Check' : `Check · ${stepName(role.id)}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
     <FlowInputFields flow={{ ...flow, inputs: flow.inputs.filter(input => input.id !== primary && !boundInputValues(flow).has(input.id)) }} scope="team-start" vars={vars} disabled={formDisabled} onChange={onVar} onReadingChange={onReadingChange} />
     {done}
     <div className={styles.flow}>

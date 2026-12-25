@@ -194,7 +194,9 @@
 .timeline:has(> .flat) > .section > .rail { display: none; }
 /* A group's label starts where its steps' marks do. desk: 8 → 0 */
 .timeline:has(> .flat) > .section [data-slot="inspector-group"] { padding-inline-start: 0; }
-.item.flat > .rail {
+/* Named through the list: the build folds the "done" rules above into one
+   :is(), which takes the strongest of them and beat a shorter name here. */
+.timeline > .item.flat > .rail {
   background: var(--hd-border);
   inset-inline-start: calc(var(--hd-space-5) / 2 - var(--hd-border-width));
   top: calc(var(--hd-space-5) + var(--hd-space-0-5));

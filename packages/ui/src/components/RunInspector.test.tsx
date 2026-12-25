@@ -417,7 +417,7 @@ it('puts Run again… last in a check’s inspector, enabled while the Run and t
 })
 
 it.each([
-  { name: 'settled Run', patch: { state: 'settled' as const }, reason: 'This run is settled. Start a new run to run this check again.' },
+  { name: 'settled Run', patch: { state: 'settled' as const }, reason: 'This run is done. Start a new run to run this check again.' },
   { name: 'stopped Run', patch: { state: 'stopped' as const, operation: 'uncertain' as const }, reason: 'This run is stopped. Start a new run to run this check again.' },
   { name: 'check still running', patch: { operation: 'started' as const }, reason: 'This check is not waiting to be run again.' },
 ])('keeps the host’s reason and only an actionable refused control for a $name', ({ patch, reason }) => {
