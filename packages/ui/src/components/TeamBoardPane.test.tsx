@@ -1149,7 +1149,6 @@ it('a card a newer Run left behind is set aside, says so, and offers nothing to 
     return words.join(' | ')
   }
   expect(await menu(4)).not.toContain('Run verify')
-  expect(await menu(4)).not.toContain('Give this to')
   expect(await menu(3)).toContain('Run verify')
   await openBoardMore()
   act(() => boardAction('Hand out').click())

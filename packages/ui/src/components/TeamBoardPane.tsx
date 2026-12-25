@@ -750,7 +750,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
           onTrouble={setTrouble}
         />
       )}
-      {assigning !== null && goal ? (
+      {assigning !== null && goal && inPlay.some(one => one.id === assigning) ? (
         <GoalAssign view={goal} card={assigning} onClose={() => setAssigning(null)} />
       ) : null}
       {detailed && (

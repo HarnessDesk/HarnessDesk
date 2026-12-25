@@ -635,6 +635,9 @@ export class PreviewFileTooLargeError extends Error {
 
 const START_TIMEOUT_MS = 15_000
 
+/** Why a card a newer Run went on without is given to nobody. */
+const LEFT_BEHIND = 'An earlier Run left this card, and a newer one goes on without it.'
+
 /** Why an agent is not up, where opening one of its conversations is reason enough to ask it again. `unknown` may be a stop. */
 const ASKED_AT_OPEN: ReadonlySet<UnavailableReason> = new Set(['crashed', 'spawnFailed', 'unreadable', 'notInstalled'])
 /** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
@@ -1866,7 +1869,7 @@ export class Host {
         cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
         push: (notification) => this.#push(notification),
         log: (message, details) => this.#logger.warn(message, details ?? {}),
-        leftBehind: (goal, card) => cardsLeftBehind(this.#flows.executionsFor(goal)).has(card),
+        leftBehind: (goal, card) => this.#leftBehind(goal, card),
         canMutateBoard: (goal) => {
           try {
             const document = this.#goalStore.read(goal)
@@ -2932,7 +2935,7 @@ export class Host {
       },
       sessionCwd: (session) => this.#sessionCwd(session.runtime, session.sessionId),
       claimable: (goal: string, card: number, session) => this.#goalClaimable(goal, card, session.runtime, session.sessionId),
-      overlap: (goal: string, card: number, session) => this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
+      overlap: (goal: string, card: number, session) => this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
       // A truly plain conversation (never kept as any Agent's Seat) has
       // nothing to adopt falsely — `opening` below hands it `agent: null`
       // either way, so it is not "loose" in the sense this check exists for.
@@ -7461,11 +7464,17 @@ export class Host {
     return this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents : this.#goalStore.read(goal).board.intents
   }
 
+  /** Whether an earlier Run left this card, and a newer one goes on without it. */
+  #leftBehind(goal: string, card: number): boolean {
+    return cardsLeftBehind(this.#flows.executionsFor(goal)).has(card)
+  }
+
   #goalClaimable(goal: string, card: number, runtime: string, sessionId: string): boolean {
     return this.#claimableIn(this.#goalIntents(goal), goal, card, runtime, sessionId)
   }
 
   #claimableIn(intents: readonly Intent[], goal: string, card: number, runtime: string, sessionId: string, cwd?: string): boolean {
+    if (this.#leftBehind(goal, card)) return false
     /* A card a flow bound to one Seat is that Seat's alone; while the Seat is
        still opening, only that opening's own claim — the one GoalPlane.seat
        makes inside the same transaction — may take it. */
@@ -7627,7 +7636,7 @@ export class Host {
       if (!this.#claimableIn(intents, goal, card, runtime, sessionId, physical)) {
         /* A file conflict says which paths, and which card holds them: the
            person reading the stalled run has to know what to untangle. */
-        const overlap = this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
+        const overlap = this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
         if (overlap) throw new Error(`Refused: ${overlap}`)
         throw new Error('This card cannot be assigned now. Resolve its dependency, role or file conflict first.')
       }
@@ -13240,6 +13249,8 @@ export class Host {
     // too: all of them are handed the one handle.
     const release = this.registry.opening(runtime, id)
     try {
+      // Each waits for the agent on its own, so a close in between ends only the opens that were there before it.
+      await this.#startForOpen(agent, id)
       // Two calls arriving together — a send and the option write beside it —
       // must resume once between them, not once each.
       const already = this.#reattaching.get(key)
@@ -13712,8 +13723,6 @@ export class Host {
     cleanup?: (live: AgentSession, error: unknown, priorLive: boolean) => Promise<void>): Promise<{ live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }> {
     const priorLive = !!this.registry.get(runtime.info.id, id)?.live
     check()
-    // A coordinated reopen (`start`) has asked already.
-    if (!start) await this.#startForOpen(runtime, id)
     if (!this.#startingForOpen.has(String(runtime.info.id)) &&
       (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)))) await this.#ensureStarted(runtime)
     check()

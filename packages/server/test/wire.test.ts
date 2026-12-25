@@ -701,6 +701,30 @@ test('an agent that was stopped, rather than one whose program ended, is not sta
   assert.equal(starts, 0)
 })
 
+for (const coordinated of [true, false]) test(`a message sent after a close goes through, though one before it was waiting for the same start${coordinated ? '' : ', with an agent that keeps no resume owner'}`, async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  if (!coordinated) { harness.runtime.resumeOwner = undefined as never; harness.runtime.beginResumeAttempt = undefined as never }
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const send = (text: string) => client.call('turn/send', { ...at, input: [{ type: 'text', text }] })
+  let starts = 0
+  let up = (): void => {}
+  harness.runtime.start = async () => { starts += 1; await new Promise<void>((resolve) => { up = resolve }); harness.runtime.setHealth({ state: 'ready' }) }
+  harness.runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'boom' })
+  const before = assert.rejects(send('before'))
+  for (let i = 0; i < 200 && starts === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  await client.call('session/close', at)
+  const after = send('after')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  up()
+  await before
+  await after
+  assert.equal(starts, 1)
+})
+
 test('sign-in is relayed to the runtime, and its outcome arrives as an event', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))

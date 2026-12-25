@@ -51,6 +51,8 @@ test('the wire continuation previews the retained Team checkout and runs its che
   await d.host.teamPlane.intentAction(next.goal, left, 'reopen')
   assert.equal(d.host.teamPlane.stateFor(next.goal).intents.find(one => one.id === left)?.state, 'open')
   await assert.rejects(d.host.call('evidence/check/run', { room: next.goal, card: left, name: 'verify' }), /An earlier Run left this card, so no check starts on it\./)
+  const loose = await d.host.call('session/create', { runtime: d.runtimes[0]!.info.id, options: { cwd } })
+  await assert.rejects(d.host.call('goal/assign', { goal: next.goal, card: left, session: { runtime: loose.runtime, sessionId: loose.id } }), /An earlier Run left this card/)
   const { items } = await d.host.call('workspace/read' as never, {} as never) as { items: { id: string; team?: { stageNote?: string } }[] }
   assert.equal(items.find(one => one.id === next.goal)?.team?.stageNote, '2 of 2 done')
   const stale = await d.host.call('flow/preview', params)

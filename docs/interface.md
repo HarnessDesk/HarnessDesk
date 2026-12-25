@@ -2840,7 +2840,7 @@ keeps its own lane while it contains work: what a person abandoned, and what a
 Run left unfinished once a newer Run continues it. Such a card says **Left by an
 earlier Run** and asks for nothing: it raises no Needs you, no spinner and no
 unfinished count here or on the phone, and does not hold the Team back from
-**Ready to wrap**. No check starts on it, and **Hand out** gives it to nobody.
+**Ready to wrap**. No check starts on it, and it is given to nobody.
 A card the newer Run took over is that Run's own.
 
 **As a list.** Board · List switches the same jobs into a framed table. Filter
