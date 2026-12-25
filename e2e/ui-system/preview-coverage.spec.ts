@@ -609,6 +609,16 @@ test.describe('preview coverage', () => {
       for (const component of secretsCoverage.covered) covered.add(component)
     })
 
+    test('coverage page: an agent\'s own page', async () => {
+      const page = getPage(); test.setTimeout(360_000);
+      await page.goto('/preview.html?runtime-cost&accounts=pool')
+      await page.locator('[data-slot="agent-row"]').first().click()
+      await expect(page.getByRole('switch', { name: /works when I'm away$/ })).toBeVisible()
+      const agentCoverage = await collectCoverage(page)
+      expect(agentCoverage.covered).toContain('components/AgentAwayRow.tsx#AgentAwayRow')
+      for (const component of agentCoverage.covered) covered.add(component)
+    })
+
     for (const [item, query] of (['', '?composer']).entries()) test(`coverage page 16: query ${item}`, async () => {
       const page = getPage(); test.setTimeout(360_000);
       await page.goto(`/preview.html${query}`)

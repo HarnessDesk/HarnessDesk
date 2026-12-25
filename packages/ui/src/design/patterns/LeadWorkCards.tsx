@@ -67,7 +67,7 @@ export const LeadProof = ({ id, title, count = 'Not checked', rows, busy = null,
     {rows && <ListRows surface="decision" aria-label="What you asked for">{rows.map(row => {
       const check = row.byLook ? undefined : onCheck
       return <ListRow key={row.id} size="sm" data-proof-line={row.id} data-proof={row.look} lead={PROOF_MARKS[row.look]} title={row.text} wrapTitle
-        subtitle={row.detail} wrapSubtitle trail={<Text role="meta">{row.label}</Text>}
+        subtitle={row.detail} wrapSubtitle subtitleLayout="below" trail={<Text role="meta">{row.label}</Text>}
         meta={row.open && (check || onChecked || onNotNeeded) ? <DecisionActionGroup>
           {check && <Button size="sm" variant={row.id === first ? 'default' : 'outline'} disabled={busy !== null} aria-busy={busy === row.id} aria-label={`Check it: ${row.text}`} onClick={() => check(row.id)}>Check it</Button>}
           {onChecked && <Button size="sm" variant={!check && row.id === first ? 'default' : 'outline'} disabled={busy !== null} aria-label={`I checked it: ${row.text}`} onClick={() => onChecked(row.id)}>I checked it</Button>}
