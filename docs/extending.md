@@ -2358,6 +2358,8 @@ or a `file://` path:
 ] }
 ```
 
+An entry's `name` and `description` are optional. When supplied, they must be
+non-empty text of at most 80 and 300 characters, respectively.
 An entry with anything wrong refuses the whole index, with where and why. One
 made for a plugin API this desk does not provide stays listed, unavailable,
 with the reason. The index is read again when Customize › Plugins opens and

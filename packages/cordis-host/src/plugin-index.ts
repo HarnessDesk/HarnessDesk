@@ -54,6 +54,15 @@ export const checkIndexUrl = (value: string): URL => {
 
 const word = (value: unknown, limit: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit
 
+const readOptionalText = (value: unknown, field: string, limit: number, at: string): string | undefined => {
+  if (value === undefined) return undefined
+  if (!word(value, limit)) {
+    const requirement = typeof value === 'string' && value.length > limit ? 'at most' : 'non-empty text of at most'
+    throw new PluginIndexError(`${at}: ${field} must be ${requirement} ${limit} characters.`)
+  }
+  return value.trim()
+}
+
 const readSource = (value: unknown, at: string): PluginIndexSource => {
   const source = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
   if (source['kind'] === 'npm') {
@@ -109,10 +118,12 @@ export const parsePluginIndex = (text: string): PluginIndexEntry[] => {
       range = declared.trim()
     }
     const unavailable = range ? pluginApiMismatch(range) : null
+    const name = readOptionalText(entry['name'], 'name', 80, `${at} (${id})`)
+    const description = readOptionalText(entry['description'], 'description', 300, `${at} (${id})`)
     return {
       id,
-      ...(word(entry['name'], 80) ? { name: String(entry['name']).trim() } : {}),
-      ...(word(entry['description'], 300) ? { description: String(entry['description']).trim() } : {}),
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
       version,
       ...(range ? { engines: { harnessdesk: range } } : {}),
       source: readSource(entry['source'], `${at} (${id})`),

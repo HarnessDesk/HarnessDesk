@@ -566,6 +566,32 @@ test('an index lists ids, versions, engines, a source and a digest, and one bad 
   assert.throws(() => parsePluginIndex(JSON.stringify({ plugins: 'none' })))
 })
 
+for (const [field, limit] of [['name', 80], ['description', 300]] as const) {
+  test(`an index refuses an invalid ${field} and says which entry and limit`, () => {
+    const plugin = {
+      id: 'word-count', version: '1.0.0', source: { kind: 'npm', specifier: 'word-count@1.0.0' },
+      digest: `sha256:${'b'.repeat(64)}`,
+    }
+    const parse = (value: unknown): PluginIndexEntry[] => parsePluginIndex(JSON.stringify({
+      plugins: [plugin, { ...plugin, version: '1.1.0', [field]: value }],
+    }))
+
+    assert.throws(() => parse('x'.repeat(limit + 1)), {
+      name: 'PluginIndexError', message: `Entry 2 (word-count): ${field} must be at most ${limit} characters.`,
+    })
+    for (const value of ['', '  ', 123, null]) {
+      assert.throws(() => parse(value), {
+        name: 'PluginIndexError', message: `Entry 2 (word-count): ${field} must be non-empty text of at most ${limit} characters.`,
+      })
+    }
+
+    const text = 'x'.repeat(limit)
+    const [omitted, present] = parse(text)
+    assert.equal(omitted?.[field], undefined)
+    assert.equal(present?.[field], text)
+  })
+}
+
 test('an index is read from a file address, and an address it does not take is refused', async (t) => {
   const dir = await scratch(t, 'index')
   const file = join(dir, 'plugins.json')
