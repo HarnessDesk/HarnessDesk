@@ -487,7 +487,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
   }
   const service = await PhoneLinkService.start({
     dir: join(options.home, 'phone-link'), policy: PHONE_POLICY, surfaces: { browser: browserSurface, assistant: ASSISTANT_SURFACE }, call, port: options.port, host: options.host,
-    name: options.name ?? hostname(), includeLoopback: options.includeLoopback,
+    name: options.name ?? hostname(), includeLoopback: options.includeLoopback, now: options.now,
     log: (message, fields) => log.info(message, fields),
   })
   const feed = new WorkspaceFeed({
@@ -886,10 +886,11 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // Off from the moment it is being turned off: the devices are still listed while what is under way ends.
     enabled: !closed, deskName: service.name, deskId: service.deskId, port: service.port, relay: relayState,
     // One list, each row with its kind: a browser and an assistant are listed and removed as a phone is.
-    devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt, agreed }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
+    devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt, agreed, unusedOff }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       ...(kind === 'browser' && !readsConversations({ agreed }) ? { olderWords: true as const } : {}),
       // A phone's alone: no other kind is ever sent a notification.
       ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
+      ...(unusedOff?.length ? { unusedOff } : {}),
     pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],

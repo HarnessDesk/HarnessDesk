@@ -36,6 +36,23 @@ export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): Phon
 export const tiersOnAllow = (kind: DeviceKind, ticked: readonly PhoneTier[]): PhoneTier[] =>
   cappedTiers(kind, kind === 'phone' ? ticked : kind === 'browser' ? ['read'] : ['read', ...ticked])
 
+/** What a browser may be let do beside reading: a switch each, and each goes off again when the browser stays away. */
+export type BrowserSwitch = 'run' | 'answer'
+const isBrowserSwitch = (tier: unknown): tier is BrowserSwitch => tier === 'run' || tier === 'answer'
+/** How long a browser may stay away before its switches go off. */
+export const BROWSER_UNUSED_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * A browser that has not connected for thirty days, with its switches off: the same record otherwise. It goes on
+ * reading when it comes back. The days count from when it was last here or from when the person last turned one on,
+ * whichever is later, so a switch turned on for a browser that is away has its thirty days too.
+ */
+const restedWhenUnused = (device: Device, now: number): Device => {
+  const on = kindOf(device) === 'browser' ? device.tiers.filter(isBrowserSwitch) : []
+  if (on.length === 0 || now - Math.max(device.createdAt, device.lastSeenAt ?? 0, device.turnedOnAt ?? 0) < BROWSER_UNUSED_MS) return device
+  return { ...device, tiers: device.tiers.filter(tier => !isBrowserSwitch(tier)), unusedOff: [...new Set([...(device.unusedOff ?? []), ...on])] }
+}
+
 export interface Device {
   readonly id: string
   /** Absent for a phone. */
@@ -49,6 +66,10 @@ export interface Device {
    * grown. Absent: the first ones. The desk writes it; the device never says it, and is held to it by its table.
    */
   readonly agreed?: number
+  /** When the person last turned one of a browser's switches on. */
+  readonly turnedOnAt?: number
+  /** The switches that went off because the browser stayed away, until the person moves each again: the row says so. */
+  readonly unusedOff?: readonly BrowserSwitch[]
   /** Key the desk seals this phone's push messages with; the service never has it. */
   readonly pushKey: string
   readonly kid: number
@@ -79,8 +100,10 @@ const knownOther = (entry: unknown): Device | null => {
       typeof raw['kid'] !== 'number' || typeof raw['createdAt'] !== 'number' || (raw['lastSeenAt'] !== null && typeof raw['lastSeenAt'] !== 'number')) return null
   const device = raw as unknown as Device
   // A file from a backup, or one edited by hand, is cut to the kind's ceiling as it is read: a restore never widens.
-  const { agreed, ...rest } = device
-  return { ...rest, kind, tiers: cappedTiers(kind, device.tiers), ...(Number.isSafeInteger(agreed) && agreed! > 0 ? { agreed } : {}) }
+  const { agreed, turnedOnAt, unusedOff, ...rest } = device
+  const off = Array.isArray(unusedOff) ? unusedOff.filter(isBrowserSwitch) : []
+  return { ...rest, kind, tiers: cappedTiers(kind, device.tiers), ...(Number.isSafeInteger(agreed) && agreed! > 0 ? { agreed } : {}),
+    ...(Number.isSafeInteger(turnedOnAt) ? { turnedOnAt } : {}), ...(off.length ? { unusedOff: off } : {}) }
 }
 /**
  * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
@@ -195,6 +218,33 @@ export class DeviceRegistry {
     })
   }
 
+  /** A device signs in: a browser that stayed away too long comes back to its switches off, decided before it may ask for anything. */
+  signedIn(id: string, now: number): Promise<void> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (device) devices.set(id, { ...restedWhenUnused(device, now), lastSeenAt: now })
+    })
+  }
+
+  /**
+   * Turns the switches of every browser that stayed away too long off, so its row says so while it is still away. One
+   * that is connected now is here, whenever it signed in, and is written down as seen. True when a switch went off.
+   */
+  async restUnused(now: number, connected: (id: string) => boolean): Promise<boolean> {
+    const here = (device: Device) => kindOf(device) === 'browser' && connected(device.id)
+    // Nothing to write is nothing written: this is asked a few times a day.
+    if (!this.list().some(device => here(device) || restedWhenUnused(device, now) !== device)) return false
+    return this.#mutate(devices => {
+      let off = false
+      for (const [id, device] of devices) {
+        if (here(device)) { devices.set(id, { ...device, lastSeenAt: now }); continue }
+        const next = restedWhenUnused(device, now)
+        if (next !== device) { devices.set(id, next); off = true }
+      }
+      return off
+    })
+  }
+
   setTiers(id: string, tiers: readonly PhoneTier[]): Promise<Device | null> {
     return this.#mutate(devices => {
       const device = devices.get(id)
@@ -207,11 +257,14 @@ export class DeviceRegistry {
   }
 
   /** One tier on or off, the others as they are kept here: whoever asks may have read the list before it last moved. */
-  turnTier(id: string, tier: PhoneTier, on: boolean): Promise<Device | null> {
+  turnTier(id: string, tier: PhoneTier, on: boolean, now: number = Date.now()): Promise<Device | null> {
     return this.#mutate(devices => {
       const device = devices.get(id)
       if (!device) return null
-      const next = { ...device, tiers: cappedTiers(kindOf(device), [...device.tiers.filter(one => one !== tier), ...(on ? [tier] : [])]) }
+      // The person has moved this switch, so why it was off is over; the other one's reason stands.
+      const { unusedOff, ...rest } = device, off = (unusedOff ?? []).filter(one => one !== tier)
+      const next: Device = { ...rest, tiers: cappedTiers(kindOf(device), [...device.tiers.filter(one => one !== tier), ...(on ? [tier] : [])]),
+        ...(off.length ? { unusedOff: off } : {}), ...(on && kindOf(device) === 'browser' ? { turnedOnAt: now } : {}) }
       devices.set(id, next)
       return next
     })
@@ -225,7 +278,8 @@ export class DeviceRegistry {
     return this.#mutate(devices => {
       const device = devices.get(id)
       if (!device || (device.agreed ?? 0) >= agreed) return device ?? null
-      const next = { ...device, agreed, tiers: cappedTiers(kindOf(device), ['read']) }
+      const { unusedOff: _over, ...rest } = device
+      const next = { ...rest, agreed, tiers: cappedTiers(kindOf(device), ['read']) }
       devices.set(id, next)
       return next
     })

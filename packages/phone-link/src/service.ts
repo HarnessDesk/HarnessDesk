@@ -94,6 +94,8 @@ const cleanName = (name: string | null): string | null => {
 
 const PATH = '/phone'
 const FAILURES_PER_MINUTE = 10
+/** How often the desk looks for browsers that stayed away too long. */
+const UNUSED_EVERY_MS = 6 * 60 * 60 * 1000
 /** Remotes whose refusals are counted at once; the oldest goes first past it. */
 const MAX_FAILURE_REMOTES = 1024
 
@@ -120,6 +122,7 @@ export class PhoneLinkService {
   /** When each refusal the cap pushed off the list was made. */
   #dropped: number[] = []
   #refusalTimer: ReturnType<typeof setTimeout> | null = null
+  #unusedTimer: ReturnType<typeof setInterval> | null = null
 
   private constructor(
     readonly identity: DeskIdentity,
@@ -159,6 +162,9 @@ export class PhoneLinkService {
     }
     const service = new PhoneLinkService(identity, registry, ring, wss, address.port, options)
     wss.on('connection', (socket, request) => service.#accept(socket, request.socket.remoteAddress ?? 'unknown'))
+    // A browser that signs in is held to this as it does; this is for the row of one that is still away.
+    await service.restUnused()
+    if (!service.#closed) service.#unusedTimer = setInterval(() => void service.restUnused(), UNUSED_EVERY_MS).unref()
     return service
   }
 
@@ -344,9 +350,16 @@ export class PhoneLinkService {
     return device !== null
   }
 
+  /** Turns off the switches of a browser that has not connected for thirty days (`BROWSER_UNUSED_MS`). */
+  async restUnused(): Promise<void> {
+    try {
+      if (await this.registry.restUnused(this.#now(), id => this.routeOf(id) !== null)) this.#changed('devices')
+    } catch (error) { this.options.log?.('unused browsers not checked', { error: error instanceof Error ? error.name : 'error' }) }
+  }
+
   /** One tier on or off, against what is kept at that moment. */
   async turnTier(deviceId: string, tier: PhoneTier, on: boolean): Promise<boolean> {
-    const device = await this.registry.turnTier(deviceId, tier, on)
+    const device = await this.registry.turnTier(deviceId, tier, on, this.#now())
     if (device) this.#changed('devices')
     return device !== null
   }
@@ -407,6 +420,7 @@ export class PhoneLinkService {
     this.#closeReason ??= reason
     this.#closed = true
     if (this.#refusalTimer) { clearTimeout(this.#refusalTimer); this.#refusalTimer = null }
+    if (this.#unusedTimer) { clearInterval(this.#unusedTimer); this.#unusedTimer = null }
     for (const id of [...this.#pending.keys()]) this.#settle(id, null)
     for (const socket of this.wss.clients) socket.close(1001, this.#closeReason)
     for (const endpoint of [...this.#endpoints]) this.#gone(endpoint)

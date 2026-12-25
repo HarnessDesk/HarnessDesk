@@ -7,7 +7,7 @@ import { Session, b64u } from '@harnessdesk/crypto'
 import { AssistantAuthOk, AssistantEnrollOk, AuthOk, CloseCode, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
   DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
-  type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type DeviceSurfaces, type PhonePolicy,
+  type AccountOffer, type Device, type PhoneTier, type DeviceKind, type DeviceSurface, type DeviceSurfaces, type PhonePolicy,
 } from '../src/index.js'
 import { RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
@@ -41,6 +41,8 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
 const phone = (id: string, over: Partial<Device> = {}): Device => ({ id: id.repeat(22).slice(0, 22), pub: 'p', name: `Phone ${id}`, tiers: ['read', 'run'], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null, ...over })
 const aBrowser = (id: string, over: Partial<Device> = {}): Device => phone(id, { kind: 'browser', name: `Browser ${id}`, tiers: ['read'], ...over })
+/** The ids `phone` makes from one letter. */
+const ID = { a: 'a'.repeat(22), b: 'b'.repeat(22), p: 'p'.repeat(22), r: 'r'.repeat(22) }
 const anAssistant = (id: string, over: Partial<Device> = {}): Device => phone(id, { kind: 'assistant', name: `Assistant ${id}`, tiers: ['read'], ...over })
 
 describe('what each kind may hold', () => {
@@ -129,6 +131,51 @@ describe('the device file', () => {
     // A kind's ceiling holds here too, and a device that is gone has nothing to change.
     assert.deepEqual((await registry.turnTier(one.id, 'screen', true))?.tiers, ['read', 'answer'])
     assert.equal(await registry.turnTier('nobody', 'run', true), null)
+  })
+
+  test('a browser’s switches go off once it has stayed away for thirty days, and the row can say so', async () => {
+    const path = join(dir, 'devices.json'), day = 24 * 60 * 60 * 1000, all: PhoneTier[] = ['read', 'run', 'answer']
+    const registry = await DeviceRegistry.open(path), nobody = () => false
+    const seen = { createdAt: 0, lastSeenAt: 10 * day }
+    await registry.add(aBrowser('b', { ...seen, tiers: all }))
+    await registry.add(aBrowser('r', seen))
+    await registry.add(phone('p', { ...seen, tiers: all }))
+    await registry.add(anAssistant('a', { ...seen, tiers: ['read', 'run'] }))
+    const others = JSON.stringify([registry.get(ID.r), registry.get(ID.p), registry.get(ID.a)])
+    assert.equal(await registry.restUnused(40 * day - 1, nobody), false)
+    assert.deepEqual(registry.get(ID.b)!.tiers, all, 'the last moment of the thirtieth day')
+    // One that is here now counts as here, however long ago it signed in.
+    assert.equal(await registry.restUnused(45 * day, id => id === ID.b), false)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.lastSeenAt], [all, 45 * day])
+    assert.equal(await registry.restUnused(75 * day, nobody), true)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff], [['read'], ['run', 'answer']])
+    assert.equal(await registry.restUnused(75 * day, nobody), false, 'said once')
+    assert.equal(JSON.stringify([registry.get(ID.r), registry.get(ID.p), registry.get(ID.a)]), others, 'a browser that only reads, a phone and an assistant are left as they are')
+    // Kept through a restart, and through its coming back, until the person moves each switch.
+    await registry.signedIn(ID.b, 76 * day)
+    const again = await DeviceRegistry.open(path)
+    assert.deepEqual([again.get(ID.b)!.tiers, again.get(ID.b)!.unusedOff, again.get(ID.b)!.lastSeenAt], [['read'], ['run', 'answer'], 76 * day])
+    await again.turnTier(ID.b, 'run', true, 77 * day)
+    assert.deepEqual([again.get(ID.b)!.tiers, again.get(ID.b)!.unusedOff], [['read', 'run'], ['answer']])
+    await again.turnTier(ID.b, 'answer', false, 77 * day)
+    assert.equal(again.get(ID.b)!.unusedOff, undefined)
+  })
+
+  test('a browser that comes back after thirty days signs in with its switches off, and one turned on while it is away has its own thirty', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'run'] }))
+    // The desk was off all that time: nothing looked before the browser came.
+    await registry.signedIn(ID.b, 31 * day)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff, registry.get(ID.b)!.lastSeenAt], [['read'], ['run'], 31 * day])
+    await registry.turnTier(ID.b, 'run', true, 100 * day)
+    assert.equal(await registry.restUnused(101 * day, () => false), false)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
+    assert.equal(await registry.restUnused(130 * day, () => false), true)
+    // Leaving after a long visit is not staying away: only signing in and the look ask.
+    await registry.turnTier(ID.b, 'run', true, 131 * day)
+    await registry.touch(ID.b, 200 * day)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
   })
 
   test('a restored file cannot widen a browser past its kind, wherever in the file it puts it', async () => {
@@ -767,10 +814,10 @@ describe('a browser or an assistant on the link', () => {
       await allowNext()
       await sim.next(m => m.t === 'enroll.ok')
       sim.close()
-      const { touch } = DeviceRegistry.prototype
+      const { signedIn } = DeviceRegistry.prototype
       let release = () => {}, asked = () => {}
       const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
-      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const held = t.mock.method(DeviceRegistry.prototype, 'signedIn', async function (this: DeviceRegistry, ...args: Parameters<typeof signedIn>) { asked(); await gate; return signedIn.apply(this, args) })
       const back = await PhoneSim.create(sim.key)
       await connect(back, sim.offer!.deskPub, kind === 'phone' ? 'nearby' : 'account')
       await back.auth()
@@ -785,7 +832,7 @@ describe('a browser or an assistant on the link', () => {
 
   test('one that is let in again while it is signing in comes in as what the desk holds now', async t => {
     await start()
-    const { touch } = DeviceRegistry.prototype
+    const { signedIn } = DeviceRegistry.prototype
     /** A phone signing in on this network, let in again as `change` says before its sign-in is through. */
     const letInAgain = async (change: (held: Device) => Device, remove: boolean) => {
       const { sim } = await enroll('phone')
@@ -794,7 +841,7 @@ describe('a browser or an assistant on the link', () => {
       sim.close()
       let release = () => {}, asked = () => {}
       const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
-      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const held = t.mock.method(DeviceRegistry.prototype, 'signedIn', async function (this: DeviceRegistry, ...args: Parameters<typeof signedIn>) { asked(); await gate; return signedIn.apply(this, args) })
       const back = await PhoneSim.create(sim.key)
       await connect(back, sim.offer!.deskPub, 'nearby')
       await back.auth()

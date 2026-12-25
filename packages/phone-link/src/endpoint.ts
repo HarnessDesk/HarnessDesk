@@ -311,7 +311,7 @@ export class PhoneEndpoint {
       // Not told it is unpaired: its key is still good the way it is meant to come in.
       const turnAway = () => this.#refuse(CloseCode.UNAUTHORIZED, 'this device comes in through the account only')
       if (wrongWay(device)) return turnAway()
-      await registry.touch(id, this.deps.now())
+      await registry.signedIn(id, this.deps.now())
       if (this.closed) return
       const now = registry.get(id)
       // Removed while it was signing in, when there was no open session yet for the removal to tell: the answer it

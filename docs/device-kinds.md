@@ -155,6 +155,14 @@ grants for a browser is refused.
 
 ### What a browser is sent
 
+Both switches go off by themselves once the browser has not connected for thirty
+days (`BROWSER_UNUSED_MS`), and it goes on reading when it comes back. The days
+count from when it was last here, or from when the person last turned a switch
+on if that is later. It is decided as the browser signs in, before it may ask for
+anything, and the desk also looks as it starts and a few times a day, so the row
+of one that is still away says **Turned off after 30 days unused**. That line
+stays until the person moves the switch.
+
 A browser's page is served by the account's site, so it is sent less than a
 phone's app. Every answer is built by naming what goes in, against a declared
 type (`packages/protocol/src/browser.ts`, `browser-shape.ts`): a field added to

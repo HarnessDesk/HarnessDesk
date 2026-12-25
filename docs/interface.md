@@ -1040,7 +1040,9 @@ and the other way round. A browser that shows the link is asked about in the
 same dialog, titled **Allow this browser?**, which says it can read, and that
 starting work and answering are allowed apart. A paired browser is listed under
 **Browsers** with **Remove** and two switches, **Start work** and **Answer**,
-both off at first; it is marked **Read only** while they are. The section is
+both off at first; it is marked **Read only** while they are. A switch the desk
+turned off itself says **Turned off after 30 days unused** until it is moved. The
+section is
 absent while there is none. A browser never appears among the phones' Use apps
 switches. The account's own list below it is **Linked phones** while it holds
 only phones. Once it holds a browser it is **Linked devices**, each row says Phone, Browser

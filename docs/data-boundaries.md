@@ -503,7 +503,8 @@ encrypted session, and again on every later sign-in, so a phone that did not kee
 that phone's pushes with it (see the account section) and no service ever holds it. The same two welcome messages (`enroll.ok` when a phone pairs, `auth.ok` on every sign-in) also say what the desk runs on, as one word, `mac`, `windows` or `linux`, so the phone can call it a Mac or a PC; a desk on any other platform leaves the word out. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder, with each phone's name, when
 it paired and when it was last seen (the time its last connection ended, or
-signed in while it is connected). Removing a phone closes its
+signed in while it is connected), and for a browser when a switch of its was last
+turned on and which ones went off because it stayed away. Removing a phone closes its
 connection and requires pairing again. A phone can remove itself: Disconnect on
 the phone calls `phone/unpair` (read tier), which the phone link names with the
 calling phone, so it never reaches another phone; the desk removes it exactly as

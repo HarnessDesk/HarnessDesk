@@ -108,6 +108,8 @@ export const BROWSER_ALLOW_WORDS = 'Once allowed, it can read your sessions, Tea
 /** The two things a browser may be let do, on its row, each on its own. */
 export const BROWSER_START_DESC = 'Send messages, start and stop sessions and Teams'
 export const BROWSER_ANSWER_DESC = 'Approve commands and answer questions'
+/** Under a switch the desk turned off itself, until the person moves it again. */
+export const BROWSER_UNUSED = 'Turned off after 30 days unused'
 export const BROWSER_ANSWER_WORDS = 'It can approve commands that agents run on this computer. Turn this on only for a browser that is yours.'
 
 const REFUSAL_WHY: Readonly<Record<PhoneRefusalReason, string>> = {
@@ -421,8 +423,8 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         {onBrowser && (device.olderWords
           ? <Row title="Read conversations" desc="Added to browsers after you allowed this one" control={<Button variant="outline" disabled={busy} aria-label={`Let ${device.name} read conversations`} onClick={() => setAsking({ device, what: 'read' })}>Allow</Button>} />
           : <>
-            <Row title="Start work" desc={BROWSER_START_DESC} control={<Switch aria-label={`Let ${device.name} start work`} disabled={busy} checked={device.tiers.includes('run')} onCheckedChange={on => onBrowser(device, { turn: { tier: 'run', on } })} />} />
-            <Row title="Answer" desc={BROWSER_ANSWER_DESC} control={<Switch aria-label={`Let ${device.name} answer`} disabled={busy} checked={device.tiers.includes('answer')} onCheckedChange={on => on ? setAsking({ device, what: 'answer' }) : onBrowser(device, { turn: { tier: 'answer', on: false } })} />} />
+            <Row title="Start work" desc={device.unusedOff?.includes('run') ? BROWSER_UNUSED : BROWSER_START_DESC} control={<Switch aria-label={`Let ${device.name} start work`} disabled={busy} checked={device.tiers.includes('run')} onCheckedChange={on => onBrowser(device, { turn: { tier: 'run', on } })} />} />
+            <Row title="Answer" desc={device.unusedOff?.includes('answer') ? BROWSER_UNUSED : BROWSER_ANSWER_DESC} control={<Switch aria-label={`Let ${device.name} answer`} disabled={busy} checked={device.tiers.includes('answer')} onCheckedChange={on => on ? setAsking({ device, what: 'answer' }) : onBrowser(device, { turn: { tier: 'answer', on: false } })} />} />
           </>)}
       </Fragment>)}</Rows>
     </Section>}

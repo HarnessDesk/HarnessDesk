@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PHONE_ALERTS_REASONS, phoneAlertsOf, type PhoneDeviceView, type PhoneLinkState, type PhonePairing, type ScreenState } from '@harnessdesk/protocol'
 import { createPhoneState } from '../state/phone'
-import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_ANSWER_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
+import { ALERTS_WHILE_CLOSED, alertsWhileClosed, BROWSER_ALLOW_WORDS, BROWSER_ANSWER_WORDS, BROWSER_LINK_DESC, BROWSER_LINK_NEEDS, BROWSER_LINK_STOPPED, BROWSER_START_DESC, connection, expiresIn, lastSeen, type PairingClock, PHONE_ALLOW_WORDS, PhoneAsk, phoneMatchCode, PhoneSettings, REMOVE_LAST_TURNS_OFF, PhoneSettingsSection, SWITCH_DESC, SWITCH_NO_PHONE, SWITCH_OFF_WITH_LAST_PHONE, USE_APPS_CHOOSE, USE_APPS_NEEDS_SWITCH, USE_APPS_ONLY_THIS } from './PhoneSettings'
 import { PHONE_APP_URL } from './PhoneApp'
 import { StoreProvider } from '../state/context'
 import { previewStore } from '../preview/harness'
@@ -1078,6 +1078,22 @@ it('a browser’s Answer confirmed after Start work was turned off elsewhere ask
   show(['read'])
   act(() => { [...document.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === 'Turn on')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
   expect(onBrowser.mock.calls.map(call => call[1])).toEqual([{ turn: { tier: 'answer', on: true } }])
+})
+
+it('a switch the desk turned off by itself says so on its own row, until it is moved', () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  const show = (over: Partial<PhoneDeviceView>) => act(() => root.render(<PhoneSettings state={{ ...online, devices: [{ ...browserRow, tiers: ['read'], ...over }] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onBrowser={vi.fn()} />))
+  const said = () => box.textContent!.split('Turned off after 30 days unused').length - 1
+  show({ unusedOff: ['run', 'answer'] })
+  expect(said()).toBe(2)
+  expect(box.textContent).not.toContain(BROWSER_START_DESC)
+  show({ tiers: ['read', 'run'], unusedOff: ['answer'] })
+  expect(said()).toBe(1)
+  expect(box.textContent).toContain(BROWSER_START_DESC)
+  show({})
+  expect(said()).toBe(0)
 })
 
 it('a browser let in under older words has no switches until it is allowed again', () => {

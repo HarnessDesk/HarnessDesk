@@ -53,6 +53,8 @@ export interface PhoneDeviceView {
   readonly route: PhoneRoute | null
   /** A browser let in under words that did not mention conversations: it reads what they said until the person allows it again. */
   readonly olderWords?: true
+  /** The switches of a browser that the desk turned off because it had not connected for thirty days, until the person moves each again. */
+  readonly unusedOff?: readonly ('run' | 'answer')[]
   /**
    * Whether a notification can reach this phone while its app is closed: the same answer the phone gets from
    * `phone/alerts/read`, from the account as last heard and the phone's own latest report.

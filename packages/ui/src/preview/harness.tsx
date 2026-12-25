@@ -1042,7 +1042,8 @@ class PreviewStore {
         if ('agree' in change) return { ...known, tiers: ['read'] as const }
         if (!('turn' in change)) return { ...held, tiers: change.tiers }
         const { tier, on } = change.turn
-        return { ...held, tiers: [...held.tiers.filter(one => one !== tier), ...(on ? [tier] : [])] }
+        const { unusedOff, ...rest } = held, off = (unusedOff ?? []).filter(one => one !== tier)
+        return { ...rest, tiers: [...held.tiers.filter(one => one !== tier), ...(on ? [tier] : [])], ...(off.length ? { unusedOff: off } : {}) }
       }) }
     }
     return undefined
