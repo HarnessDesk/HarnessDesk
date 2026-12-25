@@ -55,6 +55,12 @@ const fail = (doing: string, error: unknown): never => {
   throw new Error(`${doing}: ${gitReason(error)}`)
 }
 
+const checkRevisionName = (ref: string): void => {
+  if (!isRevisionName(ref)) {
+    throw new Error(`"${ref}" is not a usable revision name.`)
+  }
+}
+
 /**
  * A name this module will hand to git as a revision: a branch, a remote
  * branch, a tag, or a commit id — conservative characters, never starting
@@ -63,9 +69,7 @@ const fail = (doing: string, error: unknown): never => {
  * words rather than git's "unknown revision".
  */
 const resolveCommitish = async (root: string, ref: string): Promise<string> => {
-  if (!isRevisionName(ref)) {
-    throw new Error(`"${ref}" is not a usable revision name.`)
-  }
+  checkRevisionName(ref)
   try {
     return (await git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim()
   } catch {
@@ -635,6 +639,12 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   const branch = await currentBranch(root)
   const moved = 'The destination branch changed. Close this question and check Changes before merging.'
   if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
+  const destination = branch ? `refs/heads/${branch}` : null
+  if (destination) {
+    // Prove we can read back the destination before Git moves it. An unborn branch has only a name yet.
+    if (before === null) checkRevisionName(destination)
+    else await resolveCommitish(root, destination)
+  }
   const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
   // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
@@ -656,7 +666,7 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   }
   // Capture the destination while competing host checkout and ref mutations
   // still wait on this operation, then return that observation with the result.
-  const after = branch ? await resolveCommitish(root, `refs/heads/${branch}`) : await head(root)
+  const after = destination ? await resolveCommitish(root, destination) : await head(root)
   return {
     summary: before === after ? `Already up to date with ${ref}.` : `Merged ${ref}.`,
     conflicts: [],

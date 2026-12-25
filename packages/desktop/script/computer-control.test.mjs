@@ -49,6 +49,18 @@ function rig({ registered = true, displays = null, load = async () => {}, readyM
 const settled = () => new Promise(resolve => setImmediate(resolve))
 const agent = { conversationId: 'demo', agentName: 'Example Agent' }
 
+test('disposing before the app is ready leaves Electron APIs untouched', () => {
+  const control = createComputerControl({
+    screen: {
+      get removeListener() { throw new Error("The 'screen' module can't be used before the app 'ready' event") },
+    },
+    globalShortcut: {
+      get unregister() { assert.fail('No shortcut was registered') },
+    },
+  })
+  assert.doesNotThrow(() => control.dispose())
+})
+
 test('control is visible, mouse transparent, on the active display and Esc exists only during a lease', async () => {
   const r = rig()
   assert.equal(r.shortcuts.size, 0)

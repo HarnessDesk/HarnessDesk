@@ -712,6 +712,12 @@ it('a failed spawn is under Needs attention with its reason on the runtime line'
   expect(line('Beta').textContent).toContain(message)
 })
 
+it('lists a starting agent under Not checked yet', async () => {
+  await mountList({ healthByRuntime: { beta: { state: 'starting' } } })
+
+  expect(grouped()).toEqual({ 'Needs you': ['Gamma'], 'Not checked yet': ['Beta'], Ready: ['Alpha'] })
+})
+
 it('gives an agent that has not answered yet its own heading, neither Needs attention nor Ready', async () => {
   // Gamma absent from accountsByRuntime altogether: still loading, or a read
   // that failed silently — it has not asked anyone for anything yet, unlike

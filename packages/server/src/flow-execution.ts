@@ -5142,8 +5142,9 @@ export class FlowExecutions {
       }
       return error instanceof Error ? error.message : String(error)
     }
-    await turn('finished')
+    // A failed journal write must still leave an accepted order watched.
     if (seated) this.#watchBegin(id, seated)
+    await turn('finished')
     return null
   }
 
@@ -6361,8 +6362,11 @@ export class FlowExecutions {
    * the tries at a conversation that would not open.
    */
   async #reArm(id: string, operation: FlowOperation, why: HandBack = 'turn-ended', again: HandBackAgain = {}): Promise<void> {
-    await this.#handBack(id, operation, why, again)
-    await this.#keepMoving(id, operation, why, again)
+    try {
+      await this.#handBack(id, operation, why, again)
+    } finally {
+      await this.#keepMoving(id, operation, why, again)
+    }
   }
 
   /**

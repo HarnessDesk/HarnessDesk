@@ -257,6 +257,7 @@ const updateFor = (updates: readonly PluginUpdate[] | undefined, plugin: PluginI
 interface Opened {
   readonly specifier: string
   readonly purpose: InstallPurpose
+  readonly pluginName: string
   readonly gitCommit?: string
 }
 
@@ -281,7 +282,7 @@ const UpdateActions = ({ plugin, update, onUpdate }: {
       title={available.moved ? `Its tag now names commit ${available.commit?.slice(0, 7) ?? ''}` : `Review what ${versionName(available) ?? 'the new version'} changes`}
       onClick={(event) => {
         event.stopPropagation()
-        onUpdate({ specifier: available.specifier, purpose: 'update', ...(available.commit ? { gitCommit: available.commit } : {}) })
+        onUpdate({ specifier: available.specifier, purpose: 'update', pluginName: plugin.identity.name, ...(available.commit ? { gitCommit: available.commit } : {}) })
       }}>
       {available.moved ? 'Review' : `Update to ${versionName(available) ?? 'newest'}`}
     </Button>}
@@ -517,7 +518,7 @@ const PluginIndexSection = ({ onInstall, onRead }: { onInstall: (opened: Opened)
             control={entry.unavailable ? <RowValue>Unavailable</RowValue>
               : current ? <RowValue>Installed</RowValue>
                 : <Button variant="outline" size="sm"
-                  onClick={() => onInstall({ specifier: indexSpecifier(entry.id, entry.version), purpose: have ? 'update' : 'index' })}>
+                  onClick={() => onInstall({ specifier: indexSpecifier(entry.id, entry.version), purpose: have ? 'update' : 'index', pluginName: entry.name ?? entry.id })}>
                   {have ? 'Update' : 'Install'}
                 </Button>} />
         })}
@@ -991,7 +992,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
 
       {active && installing && <InstallPlugin onClose={() => setInstalling(false)} />}
       {active && projectInstall && <InstallPlugin source={projectInstall.source} projectPlugin={projectInstall.id} onClose={() => setProjectInstall(null)} />}
-      {active && opened && <InstallPlugin key={opened.specifier} source={opened.specifier} purpose={opened.purpose}
+      {active && opened && <InstallPlugin key={opened.specifier} source={opened.specifier} purpose={opened.purpose} pluginName={opened.pluginName}
         {...(opened.gitCommit ? { gitCommit: opened.gitCommit } : {})} onClose={() => setOpened(null)} />}
 
       {tab === 'list' ? (

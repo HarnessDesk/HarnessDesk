@@ -474,22 +474,24 @@ it('an install refused at the yes is read again, not sent again: the next yes is
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 
-it('an index entry that is refused says why, with no address form the person never filled in, and can be tried again', async () => {
+it.each(['index', 'update'] as const)('a chosen %s names the plugin while reading and after a refusal, with no address form', async (purpose) => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
   let refuse!: (reason: Error) => void
   const request = vi.fn(() => new Promise((_resolve, reject) => { refuse = reject })), readPluginIndex = vi.fn(async () => {})
   const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn(), readPluginIndex } as unknown as AppStore
   try {
-    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:word-count@1.1.0" purpose="update" onClose={vi.fn()} /></StoreProvider>))
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:word-count@1.1.0" purpose={purpose} pluginName="Word Count" onClose={vi.fn()} /></StoreProvider>))
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('input')).toBeNull()
     expect(dialog.textContent).toContain('Reading what this plugin asks for…')
+    expect(dialog.textContent).toContain('Word Count')
     await act(async () => refuse(new Error('The package fetched for word-count is not the one the index lists: its digest differs, so nothing was installed.')))
     expect(dialog.querySelector('input')).toBeNull()
     expect(dialog.textContent).not.toContain('Enter a plugin folder')
     expect(dialog.textContent).not.toContain('Reading what')
     expect(dialog.textContent).toContain('its digest differs, so nothing was installed.')
+    expect(dialog.textContent).toContain('Word Count')
     const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')] as HTMLButtonElement[]
     expect(buttons.map(button => button.textContent)).toEqual(['Try again', 'Cancel'])
     await act(async () => buttons[0]!.click())

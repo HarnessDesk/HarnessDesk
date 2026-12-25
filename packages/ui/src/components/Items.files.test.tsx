@@ -1,12 +1,15 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentItem, FileChangeItem } from '@harnessdesk/protocol'
+import { itemId, turnId, type AgentItem, type FileChangeItem, type Turn } from '@harnessdesk/protocol'
 
+import { summariseTurn } from '../lib/turn-summary'
+import { describeTurnWork } from '../lib/turn-view'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { ItemView } from './Items'
+import { TaskLog } from './TaskRow'
 
 /**
  * The `+N −M` beside a changed file, read off the rendered row.
@@ -208,6 +211,23 @@ describe('a write waiting for an answer (#2355)', () => {
 })
 
 describe('a command the person declined (#2440)', () => {
+  const command = 'curl -sI https://example.com'
+  const failed: AgentItem = { id: itemId('first'), type: 'command', command, cwd: '/w', origin: 'agent', actions: [], status: 'failed', exitCode: 1 }
+  const declined: AgentItem = { ...failed, id: itemId('retry'), status: 'declined', exitCode: null }
+  const shell: AgentItem = { id: itemId('shell'), type: 'toolCall', tool: 'shell', source: { kind: 'builtin' }, args: { command }, status: 'declined' }
+
+  it.each([declined, shell])('counts only the failed attempt when the retry is a $type', (retry) => {
+    const turn: Turn = { id: turnId('turn'), status: 'interrupted', items: [failed, retry] }
+    expect(describeTurnWork(turn, turn.items, 0)).toMatchObject({ receipt: 'ran 1 command', failed: 1, declined: 1 })
+    expect(summariseTurn(turn, '/w')).toMatchObject({ commands: 1, failures: [command] })
+  })
+
+  it('names the refusal once for a shell tool too', () => {
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+    act(() => root.render(<StoreProvider store={store}><ItemView item={shell} root="/w" /></StoreProvider>))
+    expect(container.querySelector('button')?.textContent).toBe(`Declined ${command}`)
+  })
+
   const show = (status: string): void => {
     const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
     const item = { id: 'c1', type: 'command', status, command: 'curl -sI https://example.com', cwd: '/w', origin: 'agent', actions: [{ type: 'unknown', command: 'curl -sI https://example.com' }], exitCode: null } as unknown as AgentItem
@@ -222,12 +242,36 @@ describe('a command the person declined (#2440)', () => {
 
   it('reads as declined, never as run', () => {
     show('declined')
-    expect(container.textContent).toContain('Declined curl -sI https://example.com')
+    expect(container.querySelector('button')?.textContent).toBe(`Declined ${command}`)
     expect(container.textContent).not.toMatch(/\bRan\b/)
   })
 
   it('still reads as run once it ran', () => {
     show('completed')
     expect(container.textContent).not.toContain('Declined')
+  })
+})
+
+describe('a finished command in Background tasks (#2440)', () => {
+  const task = { id: 'process', kind: 'command', label: 'Check headers', command: 'curl -sI https://example.com', state: 'failed', stoppable: false } as const
+
+  it('reports missing output when the transcript command exited without a log', () => {
+    act(() => root.render(<TaskLog task={{ ...task, itemId: itemId('first'), exitCode: 1 }} />))
+    expect(container.textContent).toContain('Its output was never found.')
+    expect(container.textContent).not.toContain('Fetching')
+  })
+
+  it('stops waiting for a delayed log even without a further update', () => {
+    vi.useFakeTimers()
+    try {
+      act(() => root.render(<TaskLog task={task} />))
+      expect(container.textContent).toContain('Fetching what it printed')
+      act(() => { vi.advanceTimersByTime(16_000) })
+      expect(container.textContent).toContain('Its output was never found.')
+      act(() => root.render(<TaskLog task={{ ...task, output: 'late output' }} />))
+      expect(container.querySelector('[data-slot="code-block-body"]')?.textContent).toBe('late output')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

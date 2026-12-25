@@ -572,6 +572,34 @@ test('merge binds the expected destination in the host before changing Git', asy
   await assert.rejects(merge(dir, 'main', 'main'), /destination branch changed/)
 })
 
+test('a person can merge into a branch with a non-ASCII name and verify the result', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'branch', '发布')
+  await git(dir, 'branch', 'größe')
+  await git(dir, 'checkout', '-qb', '試作')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'attempt')
+  const commit = await sha(dir, 'HEAD')
+
+  await git(dir, 'checkout', '-q', '发布')
+  for (const branch of ['发布', 'größe']) {
+    assert.deepEqual(await mergeVerified(dir, commit, branch, async () => () => {}), { branch, commit })
+    assert.deepEqual(await verifyMerge(dir, '試作', branch), { branch, commit })
+  }
+  assert.equal((await git(dir, 'branch', '--show-current')).trim(), '发布')
+})
+
+test('a merge leaves the destination tip alone if the host cannot resolve its name', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'release+1')
+  const before = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-qb', 'attempt')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'attempt')
+  await git(dir, 'checkout', '-q', 'release+1')
+
+  await assert.rejects(merge(dir, 'attempt', 'release+1'), /not a usable revision name/)
+  assert.equal(await sha(dir, 'HEAD'), before)
+})
+
 test('merge returns the destination commit even when another checkout changes HEAD', async () => {
   const dir = await seedRepo()
   await git(dir, 'branch', 'release')

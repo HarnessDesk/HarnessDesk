@@ -692,6 +692,35 @@ test('whatever hands a card over, a Seat that takes it and does not begin stops 
   }
 })
 
+test('a first order is watched when its Seat accepts it but the journal write fails (#2948)', async (t) => {
+  const rig = await goalRig(t, { executionOptions: WAITS })
+  const run = await rig.startTriggered(WRITE, AGENTS)
+  rig.files.failOnce = (next) => next.operations.some((one) => one.key === 'turn:1:0' && one.state === 'finished')
+  await rig.flows.resumeTriggered(run.id)
+  assert.equal(rig.files.failOnce, null)
+  assert.deepEqual(rig.events.filter((one) => one.startsWith('order:')), ['order:seat-1'])
+
+  await quiet(2 * WAITS.orderBeginMs)
+  await rig.flows.flush()
+  const current = rig.executions.stored(run.id)!
+  assert.equal(current.state, 'stalled')
+  assert.match(current.reason ?? '', /the Seat took it but did not begin/)
+})
+
+test('a hand-back is watched when its Seat accepts it but the journal write fails (#2948)', async (t) => {
+  const { rig, orders, read, ended } = await started(t)
+  rig.lastTurns.set('seat-1', 'turn-1')
+  rig.files.failOnce = (next) => next.operations.some((one) => one.key === 'turn:1:0:1' && one.state === 'finished')
+  await assert.rejects(ended(), /the journal write failed/)
+  assert.equal(orders(), 2)
+
+  await quiet(2 * WAITS.orderBeginMs)
+  await rig.flows.flush()
+  assert.equal(read().state, 'stalled')
+  assert.match(read().reason ?? '', /the Seat took it but did not begin/)
+  assert.equal(orders(), 2)
+})
+
 test('a pause while a conversation is opened again holds its card, and the release hands it back once (#2935)', async (t) => {
   for (const why of ['stopped', 'ended'] as const) {
     const rig = await goalRig(t, { executionOptions: WAITS })

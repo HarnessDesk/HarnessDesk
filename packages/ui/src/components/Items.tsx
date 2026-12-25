@@ -930,7 +930,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
           {formatDuration(item.durationMs)}
         </>
       }
-      status={waiting ? undefined : effectiveItemStatus(item)}
+      status={waiting || item.status === 'declined' ? undefined : effectiveItemStatus(item)}
       stopped={useStopped(item.id)}
       defaultOpen={item.status === 'inProgress'}
       bareBody
@@ -1377,7 +1377,9 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const wire = saysOnlyTheVerb ? null : wireNameOf(item.tool)
   // An MCP tool's server is the one word that says whose tool ran.
   const recordedLabel = transcriptToolTitle(item) ?? described ?? (item.source.kind === 'mcp' ? `${item.source.server} · ${said}` : said)
-  const label = waiting ? `Waiting for approval · ${recordedLabel}` : recordedLabel
+  const declinedCommand = detail?.kind === 'command' && item.status === 'declined'
+  const label = declinedCommand ? `Declined ${detail.command}`
+    : waiting ? `Waiting for approval · ${recordedLabel}` : recordedLabel
   // A call the lookup has no grammar for carries no object in its sentence,
   // so its one telling argument — the page, the query — stands beside it.
   const argument = !described && !detail ? headlineArg(item.args, root) : null
@@ -1418,7 +1420,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
           formatDuration(item.durationMs)
         )
       }
-      status={waiting ? undefined : effectiveItemStatus(item)}
+      status={waiting || declinedCommand ? undefined : effectiveItemStatus(item)}
       stopped={stopped}
       // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
       defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}

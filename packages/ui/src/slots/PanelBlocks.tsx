@@ -527,6 +527,7 @@ export const Block = ({ block, draft }: { block: UiBlock; draft?: CodeDraft }) =
 export const PanelSection = ({
   id,
   title,
+  variant = 'panel',
   sidebarPanelOpen,
   legacyId,
   hasUnsavedEdit = false,
@@ -534,6 +535,7 @@ export const PanelSection = ({
 }: {
   id: string
   title: string | undefined
+  variant?: 'panel' | 'toolbar'
   sidebarPanelOpen?: boolean
   legacyId?: string
   hasUnsavedEdit?: boolean
@@ -558,7 +560,7 @@ export const PanelSection = ({
 
   if (inTool) return <ToolSection label={title ?? 'Plugin'}>{children}</ToolSection>
   return (
-    <Section variant="panel" className={styles.section} aria-label={title}
+    <Section variant={variant} className={styles.section} aria-label={title}
       data-inline-folded={sidebarPanelOpen !== undefined && !open ? '' : undefined}
       data-inline-open={sidebarPanelOpen !== undefined && open ? '' : undefined}>
       {title && (
@@ -694,6 +696,7 @@ const Panel = ({ contribution, contributions, sidebarPanelOpen }: SlotProps) => 
         id={several ? plugin : sidebarPanelOpen === undefined ? legacyId : `${plugin}:${first.label}`}
         legacyId={several ? plugin : legacyId}
         title={title}
+        variant={first.slot === 'composer.action' && !first.mounts?.length ? 'toolbar' : 'panel'}
         sidebarPanelOpen={sidebarPanelOpen}
         hasUnsavedEdit={hasUnsavedEdit}
       >{body}</PanelSection>

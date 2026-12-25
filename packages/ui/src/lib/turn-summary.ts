@@ -1,6 +1,6 @@
 import type { AgentItem, ForgeReference, Turn } from '@harnessdesk/protocol'
 
-import { SHELL_TOOLS, shellCommandOf } from './group-items'
+import { isDeclined, SHELL_TOOLS, shellCommandOf } from './group-items'
 import { changedFiles } from './handoff'
 import { relativeTo } from './paths'
 
@@ -44,6 +44,7 @@ interface Run {
 const runsOf = (items: readonly AgentItem[]): Run[] => {
   const out: Run[] = []
   for (const item of items) {
+    if (isDeclined(item)) continue
     if (item.type === 'command') {
       if (item.status === 'inProgress') continue
       out.push({
