@@ -260,7 +260,20 @@ existed does not know it: first remove those of the two commands in `~/.local/bi
 that are links into the newer archive, then run its `install.sh`. The copy holds everything the data directory does. Remove
 it, and the old archive, once you are happy with the new version.
 
-## Sign its agents in
+## Add and sign in its agents
+
+The host finds Codex by itself once it is installed. It lists any other agent only
+from `agents.json` in its data directory, which the desktop's **Add a runtime**
+writes. On a machine with no window, write the file yourself, then stop and start the
+host. For Claude Code, once its own command is installed there:
+
+```json
+{ "agents": [{ "id": "claude-code", "template": "claude-code" }] }
+```
+
+`cursor`, `dsh`, `gemini`, `openclaw` and `hermes` work the same way.
+[Getting started](getting-started.md) has the row for any other agent. `harnessdesk
+agents` shows what the host found.
 
 An agent on the machine signs in with its own tool, there. `ssh` in and run its
 command, or let a paired phone do it: turn on `phone sign-ins <id>` for that
