@@ -33,13 +33,22 @@ const conversation = (runtime: typeof CODEX, id: string, items: AgentItem[]): Se
   status: { type: 'idle' }, turns: [{ id: `${id}-turn` as never, status: 'completed', items }],
 })
 
+/* What an agent did between a message and its answer: one file changed, and the tests run. */
+const edited = (id: string, path: string, diff: string): AgentItem => ({ id: id as never, type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] } as unknown as AgentItem)
+const ran = (id: string, output: string): AgentItem => ({ id: id as never, type: 'command', command: STORY.test, durationMs: 41_000, cwd: STORY.root, origin: 'agent', status: 'completed',
+  actions: [{ type: 'unknown', command: STORY.test }], output, exitCode: 0 } as unknown as AgentItem)
+
 /* One conversation, two agents: Codex ran out part way, and Claude Code carried on from what it was handed. */
 const EARLIER = conversation(CODEX, 'home-first', [
   user('home-1', 'When a class is full, let people join a waitlist.'),
+  edited('home-1a', 'src/classes/waitlist.ts', '@@ -0,0 +1,3 @@\n+export const joinWaitlist = (classId: string, person: Person) =>\n+  db.waitlist.insert({ classId, person, at: now() })\n+'),
+  ran('home-1b', 'Tests: 46 passed'),
   answer('home-2', 'A full class now offers Join the waitlist, and the list keeps its order. All 46 tests pass.'),
 ])
 const AFTER = conversation(CLAUDE, 'home-second', [
   user('home-3', 'Email the first person on the list when a seat opens.'),
+  edited('home-3a', 'src/classes/waitlist.ts', '@@ -3,0 +4,3 @@\n+export const seatOpened = async (classId: string) =>\n+  notify(await db.waitlist.first(classId))\n+'),
+  ran('home-3b', 'Tests: 48 passed'),
   answer('home-4', 'Done. When a booking is cancelled, the first person on the waitlist gets the seat and an email. I added two tests, and all 48 pass.'),
 ])
 const KEY = sessionKey(AFTER.runtime, AFTER.id)
@@ -99,15 +108,34 @@ export const homeTileStore = (theme: 'light' | 'dark'): AppStore => {
   return store
 }
 
-const Switch = () => (
-  <PaneProvider scope={{ paneId: 'home-tile' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
-    <div className="min-h-0 flex-1 overflow-hidden px-5 pt-5">
-      {/* The whole exchange: the first agent's turn, the change of agent with what was handed over, and the second agent's turn. */}
+/* The camera starts at the first agent's answer, so the change of agent and the whole of the second agent's turn are in
+   the picture. The earlier turn is read after the pane mounts, so look until it is there, and hold while it settles. */
+const Switch = () => {
+  const pane = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = pane.current
+    if (!element) return
+    const said = EARLIER.turns[0]!.items.find(item => item.type === 'assistantMessage')
+    const words = said?.type === 'assistantMessage' ? said.text : ''
+    let found = 0, tries = 0
+    const frame = window.setInterval(() => {
+      const answer = [...element.querySelectorAll<HTMLElement>('*')].find(node => node.childElementCount === 0 && (node.textContent ?? '').trim() === words)
+      const row = answer?.closest<HTMLElement>('[class*="_item_"]') ?? answer
+      // Just under the row before it, so no edge of that row shows along the top of the picture.
+      const above = row?.previousElementSibling ?? null
+      const top = above ? above.getBoundingClientRect().bottom + 1 : row ? row.getBoundingClientRect().top - 8 : 0
+      if (row) { found++; element.scrollTop = top - element.getBoundingClientRect().top + element.scrollTop }
+      if (found > 12 || ++tries > 120) window.clearInterval(frame)
+    }, 50)
+    return () => window.clearInterval(frame)
+  }, [])
+  return <PaneProvider scope={{ paneId: 'home-tile' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>
+    <div ref={pane} className="min-h-0 flex-1 overflow-hidden px-5 pb-4 pt-5">
       <ConversationHistory lineage={LINEAGE} onRevealEarlier={() => {}} />
       {AFTER.turns.flatMap(turn => turn.items).map(item => <ItemView key={item.id} item={item} root={STORY.root} />)}
     </div>
   </PaneProvider>
-)
+}
 
 /**
  * The picked page with the Browser's own annotation layer running in it: the same script the app puts
@@ -154,7 +182,7 @@ const Point = () => {
 export const HomeTileScene = ({ name }: { name: HomeTile }) => (
   <div data-home-tile={name} className="relative flex h-full flex-col overflow-hidden bg-background text-foreground">
     {name === 'home-switch' ? <Switch /> : name === 'home-point' ? <Point /> : name === 'home-assistant' ? <AssistantAsk />
-      : <div className="-mt-36"><Page width="canvas" topInset="compact"><PageStack><PreviewWalkthrough view={WALKTHROUGH} active /></PageStack></Page></div>}
+      : <div data-home-walkthrough className="-mt-36"><Page width="canvas" topInset="compact"><PageStack><PreviewWalkthrough view={WALKTHROUGH} active /></PageStack></Page></div>}
   </div>
 )
 

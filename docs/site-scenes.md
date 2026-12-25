@@ -20,10 +20,11 @@ or `theme=dark` at the registered logical size.
 | `hero-race` | 1200 × 750 | Two agents' pages side by side, the judge's pick, then a pointer to Merge |
 | `showcase-run` | 1260 × 520 | A Run's path drawn as it happens, ending on the step that waits for you |
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
-| `home-team` | 1200 × 750 | The home page's story: a Team's page as one change goes from written to waiting for a person |
+| `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
 | `home-pick` | 1200 × 760 | Two attempts Side by side, each in its Browser, and the pick |
-| `home-limits`, `home-switch`, `home-point`, `home-walkthrough` | 588 × 400 | What is left on each plan; a conversation that changed agent; the Browser's annotation layer on a page; Review's walkthrough |
-| `home-assistant` | 588 × 540 | "Allow this assistant?" |
+| `home-limits`, `home-switch` | 588 × 450 | What is left on each plan; a conversation that changed agent, with the work each agent did |
+| `home-point`, `home-walkthrough` | 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
+| `home-assistant` | 588 × 640 | "Allow this assistant?" |
 
 The iframe has no window shell, sidebar or page heading. The focused views
 paint the app's surface with a 20px inset, without a frame, border or radius;
@@ -109,10 +110,24 @@ own seating changes.
 
 Each `home-*` scene has a `-narrow` twin: the same picture in a phone-wide
 window, which the website loads at 640px and below, because a wide window
-scaled to a phone can no longer be read. `home-team` plays its run through,
-holds on the last step and starts again; `home-pick` does the same with both
-drafts, the judge and the pick. Each starts from its first stage when the page
-says it has come on screen. Under reduced motion both open settled. `home-point` runs the Browser's
+scaled to a phone can no longer be read.
+
+`home-team` and `home-pick` play a story, and both open on its last picture:
+the step that waits for a person, and the pick. That is the still the website
+shows before the scene has loaded, so the scene takes its place without a
+jump. Each holds it, plays the story from the start back to it, and goes
+round; the loop starts when the page says the scene has come on screen. Under
+reduced motion both stay on the last picture.
+
+A home scene says it is ready (`hdDemoReady`) only when its own picture is in
+the page: `site-demo/home-ready.ts` knows each by words only it draws, and the
+scenes that hold a page wait for that page. The website covers its still with
+the scene on that word, so a scene that spoke before it had drawn would show
+an empty window where a picture was.
+
+Every size ends its picture on a whole row: a table on its last row, a diff
+between two lines, a list after an item. When a scene's content changes,
+measure where it ends and move the size, on the wide scene and on its twin. `home-point` runs the Browser's
 own annotation script (`ANNOTATE_SOURCE`) in the picked attempt's page, served
 beside the demo from `public/home/`.
 

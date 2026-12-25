@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { runtimeId, sessionKey } from '@harnessdesk/protocol'
 import { HOME_PAGE_URLS, HOME_PAGES } from '../../site-demo/home-pages'
 import { homePickStore, PICK_TILES } from '../../site-demo/home-pick'
+import { homeDrawn } from '../../site-demo/home-ready'
 import { short, STORY } from '../../site-demo/home-story'
 import { HOME_ROOM, SETTLED, teamAt } from '../../site-demo/home-team'
 import { SCENES } from '../../site-demo/scenes'
@@ -52,4 +53,19 @@ it('serves both attempts\' pages from files beside the demo', () => {
   expect(Object.values(HOME_PAGES).sort()).toEqual(served.sort())
   expect(Object.values(HOME_PAGE_URLS).sort()).toEqual(Object.values(HOME_PAGES).sort())
   for (const address of Object.keys(HOME_PAGE_URLS)) expect(address).toMatch(/^http:\/\/localhost:300[02]0\/class\/wheel-saturday$/)
+})
+
+it('knows when each home scene has drawn, so none says it is ready over an empty window', () => {
+  for (const name of HOME) expect(homeDrawn(name as keyof typeof SCENES), name).toBeTypeOf('function')
+  // The older scenes say they are ready as they always did.
+  expect(homeDrawn('hero-race')).toBeNull()
+  const root = document.createElement('div')
+  expect(homeDrawn('home-team')!(root)).toBe(false)
+  root.innerText = 'Add a waitlist for full classes\nA decision is waiting\nMerge\nNeeds you'
+  expect(homeDrawn('home-team-narrow')!(root)).toBe(true)
+})
+
+it('opens the Team on the step that waits for a person, the picture its still shows', () => {
+  const store = [...teamAt(SETTLED, 1_800_000_000_000).teams!.values()][0]!
+  expect(store.intents.at(-1)).toMatchObject({ title: 'Merge into main', state: 'open', claim: null })
 })

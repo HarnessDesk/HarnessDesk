@@ -17,22 +17,22 @@ export const SCENES = {
   'showcase-run': { width: 1260, height: 520 },
   'showcase-board': { width: 1480, height: 540 },
   // The home page's story (site-demo/home.tsx): one project, one change, start to merge.
-  'home-team': { width: 1200, height: 750 },
+  'home-team': { width: 1200, height: 640 },
   // The same page as a phone-wide window, for a narrow screen: the picture stays readable instead of shrinking.
-  'home-team-narrow': { width: 480, height: 640 },
+  'home-team-narrow': { width: 480, height: 712 },
   'home-pick': { width: 1200, height: 760 },
   'home-pick-narrow': { width: 520, height: 760 },
   // The smaller pictures, two to a row at 588, and each again as a phone-wide one.
-  'home-limits': { width: 588, height: 400 },
-  'home-switch': { width: 588, height: 400 },
-  'home-point': { width: 588, height: 400 },
-  'home-walkthrough': { width: 588, height: 400 },
-  'home-assistant': { width: 588, height: 540 },
-  'home-assistant-narrow': { width: 440, height: 560 },
-  'home-limits-narrow': { width: 588, height: 400 },
-  'home-switch-narrow': { width: 440, height: 470 },
-  'home-point-narrow': { width: 440, height: 400 },
-  'home-walkthrough-narrow': { width: 440, height: 400 },
+  'home-limits': { width: 588, height: 450 },
+  'home-switch': { width: 588, height: 450 },
+  'home-point': { width: 588, height: 560 },
+  'home-walkthrough': { width: 588, height: 560 },
+  'home-assistant': { width: 588, height: 640 },
+  'home-assistant-narrow': { width: 440, height: 700 },
+  'home-limits-narrow': { width: 588, height: 450 },
+  'home-switch-narrow': { width: 440, height: 540 },
+  'home-point-narrow': { width: 440, height: 560 },
+  'home-walkthrough-narrow': { width: 440, height: 640 },
 } as const
 
 export type SceneName = keyof typeof SCENES

@@ -98,14 +98,18 @@ export const homePickStore = (theme: 'light' | 'dark') => {
   const offered = store.modelsFor.bind(store)
   store.modelsFor = (async (...args: Parameters<typeof offered>) => (await offered(...args)).map((model, index) => MODELS[index] ? { ...model, id: MODELS[index], displayName: MODELS[index] } : model)) as typeof store.modelsFor
   store.notice = () => {}
+  // The picture opens on the pick, as its still does.
+  store.stage(3)
   return store
 }
 
-/* Seconds into the loop: [build level of A, build level of B, stage]. Both draft, A finishes, B finishes, the judge reads, the pick. */
+/* Seconds into the loop: [build level of A, build level of B, stage]. It opens on the pick, which is the picture the
+   page shows before this scene has loaded, holds it, then plays from the start: both draft, A finishes, B finishes,
+   the judge reads, the pick. */
 const TIMELINE: ReadonlyArray<readonly [number, number, number, RaceStage]> = [
-  [0.0, 1, 1, 0], [1.4, 2, 1, 0], [2.4, 3, 2, 1], [3.8, 3, 3, 2], [5.6, 3, 3, 3],
+  [0.0, 3, 3, 3], [4.0, 1, 1, 0], [5.4, 2, 1, 0], [6.4, 3, 2, 1], [7.8, 3, 3, 2], [9.6, 3, 3, 3],
 ]
-const LOOP = 15
+const LOOP = 19
 const SETTLED = TIMELINE[TIMELINE.length - 1]!
 type Guest = Window & { build?: (level: number) => void }
 
@@ -128,7 +132,7 @@ export const HomePickScene = ({ store, motion, narrow = false }: { store: Return
       }
       if (next !== stage) { stage = next; store.stage(next) }
     }
-    // The page says when the picture comes on screen: the story starts then, from its first stage.
+    // The page says when the picture comes on screen: the loop starts then, on the pick.
     const seen = (event: MessageEvent) => { if (event.data?.type === 'visible' && event.data.value === true && !shown.current) { shown.current = true; started.current = performance.now() } }
     window.addEventListener('message', seen)
     const tick = () => {

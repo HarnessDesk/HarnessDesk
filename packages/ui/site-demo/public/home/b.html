@@ -26,6 +26,14 @@
   .row span{flex:1;display:flex;align-items:center;height:40px;padding:0 12px;border:1px solid #d8d0c3;border-radius:9px;color:#8b8478}
   button{height:40px;padding:0 16px;border:0;border-radius:9px;background:#1d1b18;color:#fff;font:600 15px/1 inherit;white-space:nowrap}
   .fine{margin-top:8px;color:#8b8478;font-size:13px}
+  .more{margin-top:18px;padding:0 2px}
+  .more h2{margin-top:14px;font-size:14px;letter-spacing:-.005em}
+  .more p{margin-top:2px;color:#4c463d}
+  .more ul{list-style:none;padding:0;margin-top:6px;border-top:1px solid #e4ded3}
+  .more li{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #e4ded3}
+  .more em{font-style:normal;color:#6d665b}
+  .l1 .more>*{color:transparent!important;background:#e2dbcf!important;border-color:transparent!important;border-radius:8px;margin-top:12px}
+  .l1 .more>* *{visibility:hidden}
   .l1 header,.l1 .hero,.l1 .card>*{color:transparent!important;background:#e2dbcf!important;border-color:transparent!important;border-radius:8px}
   .l1 header *,.l1 .card>* *{visibility:hidden}
   .l1 .card>*{margin-top:12px}
@@ -47,6 +55,15 @@
     <div class="row"><span>you@example.com</span><button type="button">Join the waitlist</button></div>
     <p class="fine">We email you when a seat opens and hold it for 2 hours.</p>
   </div>
+  <section class="more">
+    <h2>What to bring</h2>
+    <p>An apron and short nails. Clay, tools and firing are included.</p>
+    <h2>Other dates</h2>
+    <ul>
+      <li><span>Sun 10 Jan · 10:00</span><em>2 seats left</em></li>
+      <li><span>Sat 16 Jan · 10:00</span><em>5 seats left</em></li>
+    </ul>
+  </section>
 </main>
 <script>
   var motion=matchMedia('(prefers-reduced-motion: reduce)');

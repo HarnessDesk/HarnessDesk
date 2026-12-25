@@ -14,6 +14,7 @@ import type { AppStore } from '../src/state/store'
 import { HomeTeamScene, homeTeamStore } from './home-team'
 import { HomeTileScene, useHomeTileStore, type HomeTile } from './home-tiles'
 import { HomePickScene, homePickStore } from './home-pick'
+import { homeDrawn } from './home-ready'
 import './scene.css'
 
 /** Motion is off when the URL says so or the visitor's system does; every scene reads it from here. */
@@ -46,12 +47,20 @@ const SceneBody = ({ name, reduced, store, children }: { name: SceneName; reduce
     watch.observe(scene, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert'] })
     return () => watch.disconnect()
   }, [])
+  // The page covers its still with this scene when the scene says it is ready. A home scene says so only once its
+  // own picture is in the page: two frames after mounting, a slow machine has drawn nothing yet.
   useEffect(() => {
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => window.parent.postMessage({ type: 'hdDemoReady' }, '*'))
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [])
+    let frame = 0
+    const say = () => { frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => window.parent.postMessage({ type: 'hdDemoReady' }, '*')) }) }
+    const drawn = homeDrawn(name)
+    if (!drawn) { say(); return () => cancelAnimationFrame(frame) }
+    const wait = window.setInterval(() => {
+      if (!root.current || document.fonts.status === 'loading' || !drawn(root.current)) return
+      window.clearInterval(wait)
+      say()
+    }, 50)
+    return () => { window.clearInterval(wait); cancelAnimationFrame(frame) }
+  }, [name])
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       const message = event.data
@@ -125,7 +134,14 @@ const HomeTileBody = ({ name, theme, motion }: { name: SceneName; theme: 'light'
 
 /* What is left on each plan: the Dashboard's own table, at a tile's size. */
 const HomeLimits = ({ name, theme, motion }: { name: SceneName; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
-  const data = useMemo(() => { const data = dashboardData(); data.store.setTheme(theme); return data }, [])
+  const data = useMemo(() => {
+    const data = dashboardData()
+    // Five accounts, each with an address: the table then ends on a whole row with its note under it.
+    const snapshot = data.store.getSnapshot()
+    Object.assign(snapshot, { usage: snapshot.usage.filter(report => report.account) })
+    data.store.setTheme(theme)
+    return data
+  }, [])
   const reduced = useReduced(motion)
   return <StoreProvider store={data.store}><SceneBody name={name} reduced={reduced} store={data.store}><DashboardScene data={data} view="dashboard-limits" /></SceneBody></StoreProvider>
 }

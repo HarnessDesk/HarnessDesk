@@ -36,7 +36,7 @@ const STEPS = [
   { role: 'write', title: 'Answer the review', from: 13, to: 17, outcome: 'committed', seat: 'seat-0' },
   { role: 'check', title: 'Run the tests', from: 17, to: 17.7, outcome: 'pass', seat: null },
   { role: 'review', title: 'Review the committed change', from: 17.7, to: 20, outcome: 'approve', seat: 'seat-1' },
-  { role: 'merge', title: 'Merge the reviewed change into main', from: 20, to: 22, outcome: null, seat: null },
+  { role: 'merge', title: 'Merge into main', from: 20, to: 22, outcome: null, seat: null },
 ] as const
 /* The step that is under way at each stage (its index in STEPS). */
 const LIVE: Readonly<Record<TeamStage, number>> = { 0: 0, 1: 2, 2: 3, 3: 5, 4: 6 }
@@ -53,7 +53,7 @@ const FLOW = { format: 'agents', flow: { version: 2, name: STORY.flow, inputs: [
     { id: 'written', on: 'write', then: { role: 'check', title: 'Run the tests' } },
     { id: 'checked', on: 'check', when: { every: ['pass'] }, then: { role: 'review', title: 'Review the committed change' } },
     { id: 'changes', on: 'review', when: { any: ['request-changes'] }, then: { role: 'write', title: 'Answer the review' } },
-    { id: 'approved', on: 'review', when: { every: ['approve'] }, then: { role: 'merge', title: 'Merge the reviewed change into main' } },
+    { id: 'approved', on: 'review', when: { every: ['approve'] }, then: { role: 'merge', title: 'Merge into main' } },
   ],
   seed: { role: 'write', title: STORY.team } } } as unknown as FlowExecution['document']
 
@@ -117,10 +117,11 @@ type Patchable = AppStore & { patch: (partial: Partial<AppSnapshot>) => void }
 
 export const homeTeamStore = (theme: 'light' | 'dark'): Patchable & { stage: (stage: TeamStage) => void } => {
   const now = Date.now()
+  // The picture opens on the settled step, as its still does.
   const base = previewStore({ theme, runtimes: HOME_RUNTIMES, inbox: [], approvals: [], usage: [],
     accountsByRuntime: Object.fromEntries(HOME_RUNTIMES.map(one => [one.id, { signedIn: true, accounts: [{ kind: 'oauth', label: STORY.account, email: STORY.account }] }])) as unknown as AppSnapshot['accountsByRuntime'],
     workspace: { path: STORY.root, name: STORY.project, lastOpenedAt: now }, workspaces: [{ path: STORY.root, name: STORY.project, lastOpenedAt: now }],
-    ...teamAt(0, now) } as Partial<AppSnapshot>) as Patchable
+    ...teamAt(SETTLED, now) } as Partial<AppSnapshot>) as Patchable
   base.patch({ listPrefs: { ...base.getSnapshot().listPrefs, collapsed: [], pinned: [] } })
   const quiet = async () => {}
   return new Proxy(base, { get(target, key) {
@@ -135,9 +136,10 @@ export const homeTeamStore = (theme: 'light' | 'dark'): Patchable & { stage: (st
   } }) as Patchable & { stage: (stage: TeamStage) => void }
 }
 
-/* Seconds into the loop each stage begins; the last one holds. */
-const TIMELINE: ReadonlyArray<readonly [number, TeamStage]> = [[0, 0], [2.6, 1], [5.2, 2], [7.8, 3], [10.4, 4]]
-const LOOP = 19
+/* Seconds into the loop each stage begins. It opens on the step that waits for a person, which is the picture
+   the page shows before this scene has loaded, holds it, then plays the run from its first step back to there. */
+const TIMELINE: ReadonlyArray<readonly [number, TeamStage]> = [[0, 4], [4, 0], [6.6, 1], [9.2, 2], [11.8, 3], [14.4, 4]]
+const LOOP = 22
 
 const Themed = ({ children }: { children: ReactNode }) => { useTheme(); return children }
 
@@ -146,29 +148,30 @@ export const HomeTeamScene = ({ store, motion, narrow = false }: { store: Return
     if (motion === 'reduce') { store.stage(SETTLED); return }
     let started = performance.now()
     let shown: TeamStage | null = null
-    // The page says when the picture comes on screen: the story starts then, from its first step.
+    // The page says when the picture comes on screen: the loop starts then, on the settled step.
     let seen = false
     const onScreen = (event: MessageEvent) => { if (event.data?.type === 'visible' && event.data.value === true && !seen) { seen = true; started = performance.now() } }
     window.addEventListener('message', onScreen)
     const tick = () => {
       const at = ((performance.now() - started) / 1000) % LOOP
-      const next = [...TIMELINE].reverse().find(([from]) => from <= at)?.[1] ?? 0
+      const next = [...TIMELINE].reverse().find(([from]) => from <= at)?.[1] ?? SETTLED
       if (next !== shown) { shown = next; store.stage(next) }
     }
     tick()
     const timer = window.setInterval(tick, 200)
     return () => { window.clearInterval(timer); window.removeEventListener('message', onScreen) }
   }, [store, motion])
-  // The Team frame opens on the short activity list; the picture shows the whole record under the Flow.
+  // The Run's card opens on its record: the brief, who started it and the commit it began from.
   useEffect(() => {
+    if (narrow) return
     let tries = 0
     const open = window.setInterval(() => {
-      const record = [...document.querySelectorAll('button')].find(button => (button.textContent ?? '').trim() === 'Full record')
-      if (record) record.click()
-      if (record || ++tries > 20) window.clearInterval(open)
+      const record = [...document.querySelectorAll('button')].find(button => (button.textContent ?? '').trim() === 'Record details')
+      if (record && record.getAttribute('aria-expanded') !== 'true') record.click()
+      if (record || ++tries > 40) window.clearInterval(open)
     }, 100)
     return () => window.clearInterval(open)
-  }, [store])
+  }, [store, narrow])
   const view = useMemo(() => ({ kind: 'room' as const, room: HOME_ROOM, framePage: 'run' as const }), [])
   return <div data-home-team className="relative h-full bg-background text-foreground">
     <StoreProvider store={store}>
