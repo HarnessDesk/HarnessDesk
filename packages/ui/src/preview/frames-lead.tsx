@@ -17,7 +17,8 @@ import { LeadCards } from '../components/LeadCards'
 import { ChangesReview } from '../components/ChangesReview'
 import { LeadPage } from '../components/LeadPage'
 import { LeadDetails } from '../components/LeadDetails'
-import { LeadAskOptions, LeadAvatar, LeadNameChoice, LeadPlanFlow, LeadTurn, LeadWorking, Text } from '../design'
+import { Button, LeadAgentPicker, LeadAskOptions, LeadAvatar, LeadAwayAsk, LeadJobList, LeadNameChoice, LeadPlanFlow, LeadProof, LeadTurn, LeadWorking, Text, type LeadProofLook } from '../design'
+import { AgentIcon, TeamIcon } from '../components/Icons'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
 import { isLeadAgentScene, leadAgentRuntimes, leadAgentView, leadAgentWork } from './lead-agent-fixture'
@@ -341,4 +342,52 @@ export const LeadTurnSpecimen = () => <div data-variant={LEAD_WORKING_CATALOG_VA
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><Text as="p" role="prose"><strong>运行中（1 个）</strong></Text></LeadTurn>
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><Text as="h3" role="section">Running work</Text></LeadTurn>
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><LeadWorking label="Reading the desk" since={Date.now() - 6000} onStop={() => {}} /></LeadTurn>
+</div>
+
+const LEAD_WORK_CARDS_CATALOG_VARIANTS = ['default'] as const
+const LEAD_WORK_CARDS_CATALOG_SIZES = ['default'] as const
+const LEAD_WORK_CARDS_CATALOG_STATES = ['default', 'loading', 'error', 'empty'] as const
+const proofRow = (look: LeadProofLook, text: string, label: string, more: { readonly detail?: string; readonly open?: boolean; readonly byLook?: boolean } = {}) => ({ id: look, look, text, label, ...more })
+const PROOF_ROWS = [
+  proofRow('shown', 'A coupon takes its amount off the total', 'Tests passed'),
+  proofRow('person', 'The receipt names the coupon', 'You checked it'),
+  proofRow('missing', 'An expired coupon says why', 'Not shown', { open: true, detail: 'No test names it.' }),
+  proofRow('failed', 'Two coupons are refused', 'Coupons failed', { open: true }),
+  proofRow('opinion', 'The words fit the rest of the shop', 'Beta: yes', { open: true, detail: 'Same tone as the cart.' }),
+  proofRow('against', 'The field is easy to find', 'Beta: no', { open: true, byLook: true }),
+  proofRow('waived', 'It works without scripts', 'Not needed'),
+  proofRow('running', 'Checkout still passes', 'Checking…'),
+] as const
+const JOBS = [
+  { id: 'coupons', title: 'Add coupons to checkout', mark: <AgentIcon size={16} />, facts: ['storefront', '2 of 5 shown'], look: 'finished' },
+  { id: 'emails', title: 'Send the receipt by email', mark: <AgentIcon size={16} />, facts: ['mailer'], look: 'working' },
+  { id: 'search', title: 'Search that forgives a typo', mark: <TeamIcon />, facts: ['catalogue', 'Waits for your answer'], look: 'needs-you' },
+  { id: 'prices', title: 'Prices in two currencies', mark: <AgentIcon size={16} />, facts: ['storefront', '1 of 2 shown'], look: 'to-check' },
+  { id: 'icons', title: 'New category icons', mark: <AgentIcon size={16} />, facts: ['storefront', '3 of 3 shown'], look: 'done' },
+] as const
+/** Each card with its presses, and once without: what a window that may only look is given. */
+export const LeadWorkCardsSpecimen = () => <div className="flex flex-col gap-6">
+  {LEAD_WORK_CARDS_CATALOG_STATES.map(state => <div key={state} data-variant={LEAD_WORK_CARDS_CATALOG_VARIANTS[0]} data-size={LEAD_WORK_CARDS_CATALOG_SIZES[0]} data-state={state}>
+    {state === 'empty' ? <LeadProof id="unchecked" title="Tidy the settings page" actions={<Button>Ask Dex to check it</Button>} />
+      : <LeadProof id={state} title="Add coupons to checkout" count="2 of 8 shown" rows={PROOF_ROWS} busy={state === 'loading' ? 'missing' : null} error={state === 'error' ? 'The check could not be started. Try again.' : null}
+        onCheck={() => {}} onChecked={() => {}} onNotNeeded={() => {}} actions={<Button variant="outline">Open changes</Button>} />}
+  </div>)}
+  <LeadProof id="only-shows" title="Add coupons to checkout" count="2 of 8 shown" rows={PROOF_ROWS} />
+  <LeadJobList jobs={JOBS.map(job => ({ ...job, onOpen: () => {} }))} />
+  <LeadJobList jobs={JOBS.slice(0, 2)} />
+</div>
+
+const LEAD_AGENT_PICKER_CATALOG_VARIANTS = ['default'] as const
+const LEAD_AGENT_PICKER_CATALOG_SIZES = ['default'] as const
+const LEAD_AGENT_PICKER_CATALOG_STATES = ['default'] as const
+const RUNS_ON = [
+  { id: 'alpha', name: 'Alpha', mark: <AgentIcon size={16} />, selected: true },
+  { id: 'beta', name: 'Beta', mark: <AgentIcon size={16} />, badge: 'Signed out' },
+  { id: 'gamma', name: 'Gamma', mark: <AgentIcon size={16} />, refused: "Can't be kept from reading your files" },
+] as const
+export const LeadAgentPickerSpecimen = () => <div data-variant={LEAD_AGENT_PICKER_CATALOG_VARIANTS[0]} data-size={LEAD_AGENT_PICKER_CATALOG_SIZES[0]} data-state={LEAD_AGENT_PICKER_CATALOG_STATES[0]} className="flex flex-col items-start gap-4">
+  <LeadAgentPicker label="Dex" name="Alpha" model="Large" mark={<AgentIcon size={13} />} agents={RUNS_ON} apiKey={{ label: 'Use an API key…', onSelect: () => {} }} onChoose={() => {}} />
+  <LeadAgentPicker label="Dex" name="Alpha" model="Large" mark={<AgentIcon size={13} />} />
+  <LeadAwayAsk id="alpha" agent="Alpha" label="Dex" onAnswer={() => {}} />
+  <LeadAwayAsk id="shown" agent="Alpha" label="Dex" />
 </div>

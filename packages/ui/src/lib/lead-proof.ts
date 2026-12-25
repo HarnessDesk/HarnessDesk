@@ -1,8 +1,7 @@
-import { leadProofCount, leadProofState, leadProofWords, leadWorkNamedIn, leadWorkShown, type LeadMessageRef, type LeadProofLine, type LeadProofState, type LeadWorkBoard, type LeadWorkCard } from '@harnessdesk/protocol'
+import { leadProofCount, leadProofState, leadProofWords, leadWorkNamedIn, leadWorkShown, type LeadMessageRef, type LeadProofLine, type LeadProofState, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup } from '@harnessdesk/protocol'
+import type { LeadProofLook, LeadWorkLook } from '../design'
 export { leadProofWords, leadWorkShown }
 
-/** What a line's mark is drawn as. `opinion` is another agent's word, never a tick. */
-export type LeadProofLook = 'shown' | 'failed' | 'opinion' | 'against' | 'person' | 'waived' | 'missing' | 'running'
 export interface LeadProofReading {
   readonly look: LeadProofLook
   /** The few words at the end of the row. */
@@ -40,6 +39,12 @@ export const leadWorkAllShown = (card: Pick<LeadWorkCard, 'proof'>): boolean => 
   const { shown, of } = leadProofCount(card.proof.lines, card.proof.version)
   return shown === of
 }
+
+/** Where work of a group stands, for its mark; null where there is nothing to say. Stopped and dropped work says so in words. */
+export const leadWorkLook = (group: LeadWorkGroup, card?: LeadWorkCard): LeadWorkLook | null => group === 'needs-you' ? 'needs-you'
+  : group === 'working' ? card && card.stage !== 'working' ? null : 'working'
+  : group === 'done' ? card?.outcome === 'dropped' || card?.stage === 'stopped' ? null : card && leadWorkShown(card) && !leadWorkAllShown(card) ? 'finished' : 'done'
+  : card && leadWorkShown(card) ? 'to-check' : null
 
 /** The board in the order the person asked for things. */
 const inOrder = (work: LeadWorkBoard | null | undefined): readonly LeadWorkCard[] => [...work?.items ?? []].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, undefined, { numeric: true }))

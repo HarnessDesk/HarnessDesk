@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadTeamKey, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
-import { Button, Chip, Dot, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, LeadSlot, OutcomeMark, Popover, Spinner, Text, ToolProse, ToolSection } from '../design'
-import { leadWorkAllShown, leadWorkShown } from '../lib/lead-proof'
+import { Button, Chip, Dot, LeadWorkMark, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, LeadSlot, Popover, Text, ToolProse, ToolSection } from '../design'
+import { leadWorkLook, leadWorkShown } from '../lib/lead-proof'
 import { formatLeadRunTime } from '../lib/lead-time'
 import { useSnapshot, useStore } from '../state/context'
 import { useLeadInbox } from './use-inbox-waiting'
@@ -87,13 +87,6 @@ export const LeadWorkFace = ({ card }: { readonly card: LeadWorkCard }) => {
   const chat = leadWorkChat(card)
   return card.links.teams.length ? <TeamIcon /> : chat ? <LeadAgentMark id={String(chat.runtime)} /> : card.links.prs.length ? <PullRequestIcon /> : <PlanIcon />
 }
-/** Where work stands, at the end of its row: the same marks the rest of the app draws. Stopped and dropped work says so in words. */
-export const LeadWorkMark = ({ group, card }: { readonly group: LeadWorkGroup; readonly card?: LeadWorkCard }) => group === 'needs-you' ? <Dot tone="warning" role="img" aria-label="Needs you" />
-  : group === 'working' ? card && card.stage !== 'working' ? null : <Spinner size="sm" aria-label="Working" />
-  : group === 'done' ? card?.outcome === 'dropped' || card?.stage === 'stopped' ? null : card && leadWorkShown(card) && !leadWorkAllShown(card) ? <OutcomeMark aria-label="Done"><TodoDoneIcon /></OutcomeMark>
-    : <OutcomeMark tone="success" aria-label="Done"><TodoDoneIcon /></OutcomeMark>
-  : card && leadWorkShown(card) ? <OutcomeMark><UnknownIcon /></OutcomeMark> : null
-
 /** Everything the Lead has in hand, as the rail lists it. `any` is false while there is nothing: then there is no rail. */
 export const useLeadHand = (goal?: LeadWorkGoal | null) => {
   const store = useStore(), board = useSyncExternalStore(store.lead.subscribe, () => store.lead.state).work
@@ -139,15 +132,17 @@ export const LeadWork = ({ goal }: { readonly goal?: LeadWorkGoal | null }) => {
     setError(null)
     try { await store.lead.clearReminder(entry.id) } catch (failure) { setError(leadRefusalText(failure)) }
   }
-  const workGroup = ({ group, label, items, waiting: others, goal: plan }: (typeof groups)[number]) => <ToolSection key={group} label={label} fold value={items.length + others.length + (plan ? 1 : 0)}>
+  const workGroup = ({ group, label, items, waiting: others, goal: plan }: (typeof groups)[number]) => {
+    const mark = (card?: LeadWorkCard) => { const look = leadWorkLook(group, card); return look && <LeadWorkMark look={look} /> }
+    return <ToolSection key={group} label={label} fold value={items.length + others.length + (plan ? 1 : 0)}>
       <ListRows surface="panel" data-work-group={group}>
       {/* The title has the line to itself, as every other row's has; what the plan waits on, or its step, stands under it. */}
-      {plan && <ListRow size="sm" data-work-goal="" lead={<PlanIcon />} title={sanitizeText(plan.title)} wrapTitle subtitle={plan.word === label ? undefined : plan.word} wrapSubtitle trail={<LeadWorkMark group={group} />} />}
+      {plan && <ListRow size="sm" data-work-goal="" lead={<PlanIcon />} title={sanitizeText(plan.title)} wrapTitle subtitle={plan.word === label ? undefined : plan.word} wrapSubtitle trail={mark()} />}
       {others.map(entry => { const chat = entry.kind === 'chat' ? chatKey(entry.id) : null; return <ListRow key={`${entry.kind}:${entry.id}`} size="sm" data-work-waiting={entry.id}
         lead={chat ? <LeadAgentMark id={String(chat.runtime)} /> : <TeamIcon />} interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
         // Where it lives is on hover: the row says what waits, and its own page says why.
         title={<span title={entry.project ? sanitizeText(entry.project) : undefined}>{sanitizeText(entry.title)}</span>} wrapTitle
-        trail={<><LeadWorkMark group={group} /><Button variant="muted" size="icon-xs" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
+        trail={<>{mark()}<Button variant="muted" size="icon-xs" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
           onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon /> : <CommentIcon />}</Button></>} /> })}
       {items.map(card => { const door = itemDoor(card); return <ListRow key={card.id} size="sm" data-work-item={card.id}
         lead={<LeadWorkFace card={card} />} interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
@@ -156,8 +151,9 @@ export const LeadWork = ({ goal }: { readonly goal?: LeadWorkGoal | null }) => {
         subtitle={group === 'needs-you' && card.blocker ? sanitizeText(card.blocker) : leadWorkShown(card) ?? undefined} wrapSubtitle
         // A chat the person stopped is not finished: its state is a word on the label's line, not a second line. Who
         // stopped it is the host's record, said in the reader's words, as the digest and the phone say it.
-        trail={<>{card.outcome === 'dropped' ? <Chip tone="neutral">Dropped</Chip> : card.stage === 'stopped' && <Chip tone="neutral" title={stopsTitle(card)}>{card.stoppedBy === 'person' ? 'You stopped it' : 'Stopped'}</Chip>}<LeadWorkMark group={group} card={card} /><WorkActions card={card} onClose={outcome => { void close(card, outcome) }} /></>} /> })}</ListRows>
+        trail={<>{card.outcome === 'dropped' ? <Chip tone="neutral">Dropped</Chip> : card.stage === 'stopped' && <Chip tone="neutral" title={stopsTitle(card)}>{card.stoppedBy === 'person' ? 'You stopped it' : 'Stopped'}</Chip>}{mark(card)}<WorkActions card={card} onClose={outcome => { void close(card, outcome) }} /></>} /> })}</ListRows>
     </ToolSection>
+  }
   return <LeadSlot slot="lead-work">
     {groups.filter(entry => entry.group !== 'done').map(workGroup)}
     {reminders.length > 0 && <ToolSection label="Reminders" fold value={reminders.length}>

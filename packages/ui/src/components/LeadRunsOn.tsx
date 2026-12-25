@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { isBlocked, runtimeId, type LeadAgentChoice, type LeadAgentChoose, type LeadAgentView } from '@harnessdesk/protocol'
-import { Button, ComposerTrack, DecisionCard, InlineParts, Menu, MenuItem, MenuLabel, MenuSeparator, Popover, Text } from '../design'
+import { Button, LeadAgentPicker, LeadAwayAsk } from '../design'
 import { leadAwayQuestion, leadBackAt, leadCurrentAgent } from '../lib/lead-agents'
 import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
 import type { LeadState } from '../state/lead'
 import { RuntimeMark } from './BrandIcons'
-import { AgentIcon, CaretIcon, KeyIcon } from './Icons'
+import { AgentIcon, KeyIcon } from './Icons'
 import { leadRefusalText } from './lead-refusals'
 
 /** Reads what runs the Lead while its page is open: again when its conversation moves on, or an agent starts, stops, signs in or out, runs out or has room again. */
@@ -39,24 +39,16 @@ export const LeadRunsOn = ({ view, label, onSettings, onError }: {
   const store = useStore(), shell = useShell()
   const current = view.runs === 'agent' ? leadCurrentAgent(view) : null
   const choose = (choice: LeadAgentChoose) => { void store.lead.chooseAgent(choice).catch(onError) }
-  const name = view.runs === 'key' ? 'API key' : current?.name ?? 'Choose an agent'
-  return <ComposerTrack name="agent" contentSized>
-    <Popover title={`${label} runs on ${name}`} fullWidth drop="up" align="right" icons="all" label={<InlineParts wrap={false}>
-      {view.runs === 'key' ? <KeyIcon size={13} /> : current ? <LeadAgentMark id={current.id} size={13} /> : <AgentIcon size={13} />}
-      <Text role="row">{name}</Text>{current && view.model && <Text role="meta">{view.model}</Text>}<CaretIcon size={11} /></InlineParts>}>
-      {close => <Menu close={close}>
-        <MenuLabel>{`${label} runs on`}</MenuLabel>
-        {view.agents.map(agent => <MenuItem key={agent.id} icon={<LeadAgentMark id={agent.id} />} label={agent.name} badge={badge(agent)}
-          selected={view.runs === 'agent' && view.current === agent.id}
-          disabled={agent.manages === false ? "Can't be kept from reading your files" : false}
-          title={agent.away === 'never' ? "Only while you're here" : undefined}
-          onSelect={() => { if (agent.problem === 'signed-out') shell.signIn(runtimeId(agent.id)); else choose({ use: { kind: 'agent', agent: agent.id } }) }} />)}
-        <MenuSeparator />
-        {view.keyStored ? <MenuItem icon={<KeyIcon size={16} />} label="API key" selected={view.runs === 'key'} onSelect={() => choose({ use: { kind: 'key' } })} />
-          : <MenuItem icon={<KeyIcon size={16} />} label="Use an API key…" onSelect={onSettings} />}
-      </Menu>}
-    </Popover>
-  </ComposerTrack>
+  const pick = (id: string) => {
+    if (view.agents.find(agent => agent.id === id)?.problem === 'signed-out') shell.signIn(runtimeId(id))
+    else choose({ use: { kind: 'agent', agent: id } })
+  }
+  return <LeadAgentPicker label={label} name={view.runs === 'key' ? 'API key' : current?.name ?? 'Choose an agent'} model={current && view.model ? view.model : undefined}
+    mark={view.runs === 'key' ? <KeyIcon size={13} /> : current ? <LeadAgentMark id={current.id} size={13} /> : <AgentIcon size={13} />}
+    agents={view.agents.map(agent => ({ id: agent.id, name: agent.name, mark: <LeadAgentMark id={agent.id} />, badge: badge(agent), selected: view.runs === 'agent' && view.current === agent.id,
+      refused: agent.manages === false ? "Can't be kept from reading your files" : undefined, title: agent.away === 'never' ? "Only while you're here" : undefined }))}
+    apiKey={view.keyStored ? { label: 'API key', selected: view.runs === 'key', onSelect: () => choose({ use: { kind: 'key' } }) } : { label: 'Use an API key…', onSelect: onSettings }}
+    onChoose={pick} />
 }
 
 /** The sign-ins that would let the Lead answer; without one installed, where agents are set up. */
@@ -82,11 +74,5 @@ export const LeadAwayQuestion = ({ state, label }: { readonly state: LeadState; 
     setBusy(true); setError(null)
     try { await store.lead.setAgentAway(agent.id, on) } catch (failure) { setError(leadRefusalText(failure)) } finally { setBusy(false) }
   }
-  return <DecisionCard heading={`Let ${agent.name} work when you're away?`} data-lead-away-question={agent.id} actions={<>
-    <Button disabled={busy} aria-busy={busy} onClick={() => void answer(true)}>{`Allow ${agent.name}`}</Button>
-    <Button variant="outline" disabled={busy} onClick={() => void answer(false)}>Only when I write</Button>
-  </>}>
-    <Text as="p" role="prose">{`${label} can then check results and start the next step. It uses your ${agent.name} plan. Without it, what's running finishes and you still get notices.`}</Text>
-    {error && <Text as="p" role="muted" tone="warning">{error}</Text>}
-  </DecisionCard>
+  return <LeadAwayAsk id={agent.id} agent={agent.name} label={label} busy={busy} error={error} onAnswer={allow => void answer(allow)} />
 }

@@ -1,4 +1,4 @@
-import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
+import { LeadAgentPickerSpecimen, LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen, LeadWorkCardsSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
 import { CopyButton, DocumentTabStrip, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
@@ -3446,6 +3446,8 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
     about: 'Assistant prose and the shared docked approval surface.',
     render: LeadContractSpecimen,
   },
+  { id: 'lead-work-cards', title: 'Lead work cards', about: 'Finished work, read back against what was asked for, and the jobs a reply handed out. Without actions a card only shows.', render: LeadWorkCardsSpecimen },
+  { id: 'lead-agent-picker', title: 'Lead agent picker', about: 'What runs the Lead, with and without a choice, and the one question about working while nobody is there.', render: LeadAgentPickerSpecimen },
   {
     id: 'plan-card',
     title: 'Plan card',

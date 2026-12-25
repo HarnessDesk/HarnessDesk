@@ -331,5 +331,8 @@ export { LeadAskOptions } from './patterns/LeadAskOptions'
 
 export { LeadWorking } from './patterns/LeadWorking'
 
+export { LeadJobList, LeadProof, LeadWorkMark, type LeadJob, type LeadProofLook, type LeadProofRow, type LeadWorkLook } from './patterns/LeadWorkCards'
+export { LeadAgentPicker, LeadAwayAsk, type LeadAgentOption } from './patterns/LeadAgentPicker'
+
 export { FileChangeChip } from './patterns/FileChangeChip'
 export { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts } from './patterns/FlowHostFacts'
