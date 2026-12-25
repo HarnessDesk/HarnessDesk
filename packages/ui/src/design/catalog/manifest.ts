@@ -507,7 +507,7 @@ Object.assign(SIZES, {
   SubjectActionsMenu: ['default'],
   InfoCard: ['default'],
   WideMenu: ['default'],
-  button: ['default', 'wrap', 'xs', 'sm', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'inline-meta', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'],
+  button: ['default', 'wrap', 'xs', 'sm', 'sidebar-nav', 'icon-label', 'icon', 'icon-xs', 'icon-sm', 'content', 'content-min', 'inline-link', 'inline-meta', 'fold', 'log-row', 'pattern', 'chip', 'inline', 'panel', 'row', 'navigation', 'navigation-edge', 'fill', 'icon-circle'],
   card: ['default', 'compact'],
   input: ['default', 'compact', 'bare', 'row'],
   attachment: ['sm', 'default', 'lg'],
