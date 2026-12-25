@@ -42,8 +42,9 @@ const ProjectCommandEditor = ({ root }: { root: string }) => {
     finally { setBusy(false) }
   }
   return <Section title="Commands" description="Saved on this computer for every worktree of this project. Runs in the terminal’s sandbox, under the same permission rules.">
+    {/* The rows share their buttons' column, so a label that grew while saving would move both inputs. */}
     <Rows layout="field-actions"><Row title={<Field label="Run command">{control => <Input {...control} aria-label="Run command" value={value} disabled={!current || busy} placeholder="pnpm dev" onInput={event => setDraft(event.currentTarget.value)} />}</Field>}
-      control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save('run')}>{busy ? 'Saving…' : 'Save'}</Button>
+      control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save('run')}>Save</Button>
         <Button variant="outline" size="sm" disabled={!current?.run || busy} onClick={() => { if (current?.run) void store.openTerminal({ cwd: root, command: current.run }) }}>Run</Button></Toolbar>} />
       <Row title={<Field label="Setup command">{control => <Input {...control} aria-label="Setup command" value={setupValue} disabled={!current || busy} placeholder="pnpm install --frozen-lockfile" onInput={event => setSetupDraft(event.currentTarget.value)} />}</Field>}
         control={<Button variant="secondary" size="sm" disabled={!current || busy || setupValue === (current.setup ?? '')} onClick={() => void save('setup')}>Save setup</Button>} />

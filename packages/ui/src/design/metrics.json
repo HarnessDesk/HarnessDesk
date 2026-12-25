@@ -368,11 +368,11 @@
     "radius": 8
   },
   "button/button/size/inline-meta": {
-    "h": 32,
+    "h": 24,
     "text": 12,
     "weight": "400",
     "line": 16,
-    "pad": "8 6 8 6",
+    "pad": "4 6 4 6",
     "radius": 6
   },
   "button/button/size/log-row": {

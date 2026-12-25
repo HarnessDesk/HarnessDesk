@@ -137,11 +137,13 @@ test('the dot beside a chat event stands on the middle of its first line', async
   for (const offset of await offsets()) expect(offset).toBeLessThan(0.75)
   const links = await page.locator('[data-channel="signal"] button').evaluateAll(all => all.map(link => {
     const head = link.closest('[data-slot="channel-event-head"]')!, said = head.firstElementChild!
-    return { size: getComputedStyle(link).fontSize, said: getComputedStyle(said).fontSize, line: getComputedStyle(said).lineHeight, height: head.getBoundingClientRect().height, width: link.getBoundingClientRect().width }
+    return { size: getComputedStyle(link).fontSize, said: getComputedStyle(said).fontSize, line: getComputedStyle(said).lineHeight, height: head.getBoundingClientRect().height, width: link.getBoundingClientRect().width, target: link.getBoundingClientRect().height }
   }))
   for (const link of links) {
     expect(link.size).toBe(link.said)
     expect(link.height).toBeLessThanOrEqual(Number.parseFloat(link.line) + 0.5)
     expect(link.width).toBeGreaterThanOrEqual(22)
+    // The smallest target and no more: events stand 18px apart, so a taller one would take the clicks of the link above it.
+    expect(link.target).toBeCloseTo(24, 0)
   }
 })

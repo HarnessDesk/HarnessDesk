@@ -233,8 +233,10 @@ const boxedVariants = cva(
         /* `inline-link` in a sentence set in the meta step (a chat event's line):
            the words take that step's size and line, so the link stands no taller
            than the sentence it is read in. Its words can be two characters (`#7`),
-           so it pads and pulls back its sides too, for a target wide enough to hit. */
-        'inline-meta': 'h-auto whitespace-normal rounded-(--hd-radius-sm) border-0 px-(--hd-space-1-5) py-(--hd-space-2) -mx-(--hd-space-1-5) -my-(--hd-space-2) text-xs leading-(--hd-line-xs) font-normal',
+           so it pads and pulls back its sides too, for a target wide enough to hit.
+           Above and below it takes the smallest target and no more: these lines stand
+           close, and a taller one would lie over the link in the line above. */
+        'inline-meta': 'h-auto whitespace-normal rounded-(--hd-radius-sm) border-0 px-(--hd-space-1-5) py-(--hd-space-1) -mx-(--hd-space-1-5) -my-(--hd-space-1) text-xs leading-(--hd-line-xs) font-normal',
         /* What opens the rest of a form in place: `sm`'s box, pulled back by
            the inset it adds, so its mark stays on the edge of the fields under
            it and the hover fill still has room around the words. */
