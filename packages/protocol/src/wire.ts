@@ -3758,6 +3758,8 @@ export interface HostMethods {
       readonly proposedApi?: readonly string[]
       /** The steps it declares, and how each will start on this desk, the person's own kept choices counted in. */
       readonly steps?: readonly import('./plugin-actions.js').PluginReviewStep[]
+      /** It declares steps in a list the host cannot read, so it has none and each is asked about, every time. */
+      readonly stepsUnread?: true
       /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
       readonly keptSecrets?: readonly string[]
     }

@@ -269,13 +269,14 @@ class Client {
   }
 }
 
-const start = async (t: { after: (fn: () => unknown) => void }) => {
+/** `supervised`: with each plugin in a process of its own and its reviews kept, as the desk runs them. */
+const start = async (t: { after: (fn: () => unknown) => void }, supervised = false) => {
   const stateDir = await mkdtemp(join(tmpdir(), 'harnessdesk-host-'))
   const pluginsDir = await mkdtemp(join(tmpdir(), 'harnessdesk-plugins-'))
   const previous = process.env['HARNESSDESK_PLUGINS']
   process.env['HARNESSDESK_PLUGINS'] = pluginsDir
 
-  const extensions = new ExtensionKernel()
+  const extensions = supervised ? new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: pluginsDir }, invokeTimeoutMs: 5000 }) : new ExtensionKernel()
   const host = new Host({
     logger: silent,
     state: new StateStore(join(stateDir, 'state.json')),
@@ -323,7 +324,7 @@ test('a plugin is inspected before it is installed', async (t) => {
 })
 
 test('a reinstall is reviewed with the choices the person made for its steps before, and starts them that way', async (t) => {
-  const { server } = await start(t)
+  const { server } = await start(t, true)
   const client = await Client.connect(server)
   t.after(() => client.close())
   const from = await realpath(tempDir('hd-plugin-steps-')), project = await realpath(tempDir('hd-plugin-steps-project-'))
@@ -345,6 +346,15 @@ test('a reinstall is reviewed with the choices the person made for its steps bef
   await installShown(client, from)
   await settle()
   assert.deepEqual((await modes()).sort(), [['announce', 'off'], ['upload', 'act']])
+  // A choice made while the review is open has it read again, and the installed copy stays as it is.
+  const shown = (await client.call('plugin/inspect', { specifier: from })) as { manifestDigest: string; packageDigest?: string; review: string }
+  await client.call('consent/policy/set', { project, plugin: 'shipper', action: 'announce', mode: 'act' })
+  const yes = { specifier: from, manifestDigest: shown.manifestDigest, ...(shown.packageDigest ? { packageDigest: shown.packageDigest } : {}), review: shown.review }
+  await assert.rejects(client.call('plugin/install', yes), /How its steps start changed after this was shown to you/)
+  // A list with one key the host does not know is not a list of nothing.
+  await writeFile(join(from, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'shipper', name: 'Shipper', version: '1.0.0', main: './index.js', permissions: {}, actions: [{ id: 'upload', sentence: 'Upload the build', undoable: true, urgent: true }] }))
+  const unread = (await client.call('plugin/inspect', { specifier: from })) as { steps?: unknown; stepsUnread?: true; update?: { changes: { area: string }[] } }
+  assert.deepEqual([unread.steps, unread.stepsUnread, unread.update?.changes.filter((change) => change.area === 'action')], [undefined, true, []])
 })
 
 test('installing loads the plugin and its tools become callable', async (t) => {

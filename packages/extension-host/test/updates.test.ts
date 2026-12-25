@@ -353,6 +353,22 @@ test('an install is held to the package shown even when the commit and manifest 
   }
 })
 
+test('an install answers a review of the same source: one commit under another name is read again', async () => {
+  const d = await desk('one source')
+  try {
+    // A lasting yes to a step is for a source with its tag, so a review that said it ended there says nothing of the commit alone.
+    const byTag = `git+${d.repo}#v1.0.0`, byCommit = `git+${d.repo}#${d.commits['v1.0.0']}`
+    const shown = await d.host.inspectPlugin(byTag)
+    const yes = { gitCommit: reviewedCommit(shown), packageDigest: shown.packageDigest!, review: shown.review }
+    await assert.rejects(d.host.installPlugin(byCommit, shown.manifestDigest, yes), /no longer has the review you answered, so nothing was installed\. Read it again/)
+    assert.equal(installed(d), undefined)
+    await d.host.installPlugin(byTag, shown.manifestDigest, yes)
+    assert.deepEqual(installed(d)?.identity.source, shown.source)
+  } finally {
+    await cleanup(d)
+  }
+})
+
 test('a moved tag installs the commit reviewed, even when both commits hold the same package', async () => {
   const d = await desk('reviewed commit')
   try {

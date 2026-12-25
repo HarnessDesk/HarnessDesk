@@ -517,6 +517,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
     actions?: readonly import('@harnessdesk/protocol').PluginAction[]
+    stepsUnread?: true
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
   /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */
@@ -8665,7 +8666,7 @@ export class Host {
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
       pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
-      consent: { view: project => this.#consentPolicy.view(project), review: next => this.#consentPolicy.review(next), set: input => this.#consentPolicy.set(input),
+      consent: { view: project => this.#consentPolicy.view(project), review: (next, review) => this.#consentPolicy.review(next, review), checkReview: review => this.#consentPolicy.checkReview(review), set: input => this.#consentPolicy.set(input),
         propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },

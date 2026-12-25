@@ -21,6 +21,7 @@ import {
 
 import { mergePermissions, type PluginManifest } from './kernel.js'
 import { listRemoteTags } from './git-source.js'
+import { manifestActionsProblem } from './manifest.js'
 import { readInstalledForReview, recordedIndex, redactCredentials } from './installer.js'
 
 /**
@@ -137,7 +138,8 @@ export const grantChanges = (
   for (const line of after) if (!before.includes(line)) changes.push({ area: 'permission', change: 'added', line })
   for (const line of before) if (!after.includes(line)) changes.push({ area: 'permission', change: 'removed', line })
 
-  const oldActions = new Map((was?.actions ?? []).map((action) => [action.id, action]))
+  // A list the host cannot read says nothing of which steps are gone: the review says it was not read (`stepsUnread`).
+  const oldActions = new Map((manifestActionsProblem(next.manifest) ? [] : was?.actions ?? []).map((action) => [action.id, action]))
   const newActions = new Map((next.manifest.actions ?? []).map((action) => [action.id, action]))
   const heldBefore = heldSteps(was?.actions ?? []), heldNow = heldSteps(next.manifest.actions ?? [])
   for (const [id, action] of newActions) {

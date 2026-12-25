@@ -145,7 +145,7 @@ const updateStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app(
         steps: [
           { action: { id: 'post', sentence: 'Post the count to the pull request', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }, mode: 'ask', chosen: [] },
           { action: { id: 'badge', sentence: 'Update the badge', undoable: true, audience: 'public', defaultMode: 'act', fromNowOn: true }, mode: 'act', chosen: [] },
-          { action: { id: 'comment', sentence: 'Answer a comment', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: true }, mode: 'ask', chosen: [{ project: '/work/acme-app', mode: 'ask', was: 'act', lapsed: true }] },
+          { action: { id: 'comment', sentence: 'Answer a comment', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: true }, mode: 'ask', chosen: [{ project: '/work/acme-app', mode: 'ask', was: 'act', lapsed: 'act' }] },
         ],
       }
     : undefined,
@@ -191,6 +191,12 @@ const proposalsStore = inspecting(() => releaseChecks({ steps: STEPS, proposedAp
 const keptStore = inspecting(() => releaseChecks({ steps: KEPT_STEPS }))
 /** Refused once it was read, for what this computer lacks. */
 const refusedStore = inspecting(() => releaseChecks({ steps: STEPS, refused: 'Release checks needs pandoc, which is not on this computer. Nothing was installed.' }))
+/** Its steps are in a list the host cannot read, and it was refused at the yes. */
+const heldStore = inspecting(() => releaseChecks({ stepsUnread: true, review: 'r' }))
+;(heldStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = { request: async (method: string) => {
+  if (method === 'plugin/install') throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
+  return method === 'plugin/inspect' ? releaseChecks({ stepsUnread: true, review: 'r' }) : undefined
+} }
 /** Refused before it could be read. */
 const unreadStore = inspecting(() => { throw new Error('The package fetched for release-checks is not the one the index lists: its digest differs, so nothing was installed.') })
 
@@ -243,6 +249,7 @@ export const AppTierFrames = () => {
     {([
       ['kept', 'A reinstall — each step by how it will really start, the choices made before counted in', keptStore, 760],
       ['unmet', 'A package refused once it was read — why, and Try again', refusedStore, 620],
+      ['held', 'A step list that cannot be read, and a yes refused because something shown had changed', heldStore, 620],
       ['unread', 'A package that could not be read — why, and Try again', unreadStore, 320],
     ] as const).map(([name, title, fixture, height]) => show(name) && <Frame key={name} id={`app-${name}`} title={title}>
       <div className="relative" style={{ transform: 'translateZ(0)', height }}>

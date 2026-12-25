@@ -633,7 +633,8 @@ each one goes ahead.
 | `fromNowOn` | Whether the person may answer "From now on". Absent is no |
 
 A manifest whose `actions` are malformed declares none — the plugin still
-loads, and the problem is logged. Nothing falls back to a looser default.
+loads, its review says the list cannot be read, and the problem is logged.
+Nothing falls back to a looser default.
 
 A tool names the action it performs, and the host decides before the plugin's
 code runs:
@@ -2278,7 +2279,9 @@ commit. The manifest is read and what it asks for is shown *before* any code is
 imported or run: its permissions, the steps it declares, and the proposed APIs
 it uses. The steps are grouped by how they will really start: a mode the person
 chose for a step is kept by the plugin's id, also after an uninstall, and the
-review counts it in and names the project. npm packages are fetched with `npm pack`, so package
+review counts it in and names the project. The yes is to that: if a choice made
+meanwhile would start a step another way, the install is refused and the package
+read again. npm packages are fetched with `npm pack`, so package
 install scripts never run. Installation copies the directory into
 `~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
 came from.

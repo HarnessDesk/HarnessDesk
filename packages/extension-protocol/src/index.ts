@@ -225,6 +225,9 @@ export interface InspectedPlugin {
   readonly baselineDigest?: string
   /** The proposed APIs its manifest names. */
   readonly proposedApi?: readonly string[]
+  /** The steps its manifest declares, as the host reads them; or that it declares some in a list the host cannot read. */
+  readonly actions?: readonly import('@harnessdesk/protocol').PluginAction[]
+  readonly stepsUnread?: true
   /** The secrets its manifest declares: name, label and kind, never a value. */
   readonly secrets?: readonly { readonly name: string; readonly label: string; readonly kind: string }[]
   /** Tools of other plugins its manifest asks to use, and its own that others may use. For the parent, never passed on. */

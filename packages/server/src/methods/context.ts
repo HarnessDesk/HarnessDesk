@@ -284,7 +284,7 @@ export interface HostContext {
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
   /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
   readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
-  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'review' | 'set' | 'propose' | 'decline'>
+  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'review' | 'checkReview' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>

@@ -451,6 +451,13 @@ test('the review of a first install names the steps the plugin declares, with th
   const next = parseManifest({ ...SAMPLE, actions }, { path: join(dir, MANIFEST_FILENAME), directory: dir, source: { kind: 'local', path: dir } }).manifest
   const changes = grantChanges({ manifest: null, bytes: null }, { manifest: next, bytes: Buffer.from('{}') })
   assert.deepEqual(changes.filter((one) => one.area === 'action').map((one) => one.step), [{ id: 'release', now: 'ask' }, { id: 'upload', now: 'act' }, { id: 'post', now: 'ask' }])
+  // A list with one thing the host cannot read is no list, and the review says that rather than that its steps are gone.
+  const broken = { ...SAMPLE, actions: [...actions, { ...actions[0], id: 'later', urgent: true }] }
+  await writeFile(join(dir, MANIFEST_FILENAME), JSON.stringify(broken))
+  const unread = await kernel.inspectPlugin(dir)
+  assert.deepEqual([shown.stepsUnread, unread.stepsUnread, unread.actions], [undefined, true, undefined])
+  const after = parseManifest(broken, { path: join(dir, MANIFEST_FILENAME), directory: dir, source: { kind: 'local', path: dir } }).manifest
+  assert.deepEqual(grantChanges({ manifest: next, bytes: Buffer.from('{}') }, { manifest: after, bytes: Buffer.from('{}') }).filter((one) => one.area === 'action'), [])
 })
 
 test('with nothing kept there is nothing to roll back to', async (t) => {

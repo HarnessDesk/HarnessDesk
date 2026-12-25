@@ -1040,8 +1040,9 @@ last good copy, or nothing, in its place.
   resolved first with `git ls-remote --tags`, which sends nothing but the
   request for the repository's refs. Only when you ask; a plugin never fetches
   its own code. (`packages/cordis-host/src/git-source.ts`)
-- **Plugin update checks.** When Customize › Plugins opens, and when you
-  choose **Check for updates**, the host asks each installed plugin's source
+- **Plugin update checks.** When Customize › Plugins opens, when you choose
+  **Check for updates** or **Read again**, and when you set, change or clear
+  the plugin index there, the host asks each installed plugin's source
   whether it has something newer — never on a timer. For a plugin from npm,
   `npm view <package>@latest version` asks the registry npm is set up with for
   that one package's version; for a plugin from git, `git ls-remote --tags`

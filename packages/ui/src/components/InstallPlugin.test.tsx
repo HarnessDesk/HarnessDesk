@@ -263,7 +263,7 @@ const reviewed = async (answer: object, check: (dialog: Element, groups: Record<
   try {
     await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose={purpose} onClose={vi.fn()} /></StoreProvider>))
     const dialog = document.querySelector('[role="dialog"]')!
-    await check(dialog, Object.fromEntries([...dialog.querySelectorAll('[data-install-area^="steps"]')].map(group => [
+    await check(dialog, Object.fromEntries([...dialog.querySelectorAll('[role="group"][data-install-area^="steps"]')].map(group => [
       document.getElementById(group.getAttribute('aria-labelledby')!)!.textContent!, [...group.querySelectorAll('[data-slot="row"]')].map(row => row.textContent!),
     ])))
   } finally { await act(async () => root.unmount()); box.remove() }
@@ -282,7 +282,8 @@ it('a first install groups the steps by how each really starts, with its id besi
       'Steps the plugin is asked to try as a dry run': ['Draft the notesdraft'],
       'Steps that are off': ['Tell the teamannounce'],
     })
-    expect(dialog.textContent).toContain('Change how a step starts in Settings › Lead › Plugin steps.')
+    // There is no row to change before the plugin is installed.
+    expect(dialog.textContent).toContain('Once it is installed, change how a step starts in Settings › Lead › Plugin steps.')
   })
   // Nothing to change where every step only waits.
   await reviewed({ steps: [step(declared('release', 'Release'))] }, dialog => expect(dialog.textContent).not.toContain('Settings › Lead'))
@@ -295,9 +296,11 @@ it('a reinstall says what the person’s earlier choices do: a step that goes ah
     step(declared('sync', 'Sync the folder'), [{ project: shop, mode: 'act', unsure: true }]),
     step(declared('publish', 'Publish the page', 'act'), [{ project: acme, mode: 'ask' }]),
     step(declared('post', 'Post the count'), [{ project: acme, mode: 'off' }]),
-    step(declared('tag', 'Tag the build', 'act'), ['a', 'b', 'c', 'd'].map(one => ({ project: `/work/${one}`, mode: 'ask' as const, lapsed: true as const }))),
+    step(declared('tag', 'Tag the build', 'act'), ['a', 'b', 'c', 'd'].map(one => ({ project: `/work/${one}`, mode: 'ask' as const, lapsed: 'act' as const }))),
+    step(declared('draft', 'Draft the notes'), [{ project: shop, mode: 'ask', lapsed: 'observe' }]),
   ] }, (_dialog, groups) => expect(groups).toEqual({
-    'Steps that wait for you': ['Post the countpostOff in acme-app, as you chose before'],
+    // A dry run that is no longer offered never asked before.
+    'Steps that wait for you': ['Post the countpostOff in acme-app, as you chose before', 'Draft the notesdraftAsks you in shop'],
     'Steps that start without asking you': [
       // The open project is named first.
       'Upload for testinguploadGoes ahead without asking in acme-app and shop, as you chose before. Waits for you in other projects',
@@ -313,7 +316,7 @@ it('an update says how a step starts from now on, also where only the person’s
   const change = (id: string, was: ConsentMode, now: ConsentMode, extra: object = {}) => ({ area: 'action', change: 'changed', line: id, step: { id, was, now }, ...extra })
   await reviewed({ alreadyInstalled: true, steps: [
     step(declared('upload', 'Upload for testing', 'act')), step(declared('post', 'Post the count')),
-    step(declared('sync', 'Sync the folder'), [{ project, mode: 'ask', was: 'act', lapsed: true }]),
+    step(declared('sync', 'Sync the folder'), [{ project, mode: 'ask', was: 'act', lapsed: 'act' }]),
     step(declared('tidy', 'Tidy up'), [{ project, mode: 'act', was: 'ask' }]),
     step(declared('announce', 'Tell the team', 'act'), [{ project, mode: 'off', was: 'off' }]),
   ], update: { from: { version: '0.9.0' }, changes: [
@@ -333,9 +336,46 @@ it('an update says how a step starts from now on, also where only the person’s
   // A table of choices that cannot be read has every step asked about, whatever its default.
   await reviewed({ alreadyInstalled: true, steps: [step(declared('upload', 'Upload', 'act'), [], 'ask')], update: { from: { version: '0.9.0' }, changes: [change('upload', 'ask', 'act')] } },
     (_dialog, groups) => expect(groups).toEqual({ 'Steps that wait for you': ['UploaduploadChanged'] }), 'update')
-  // A list of steps the host refuses leaves each asked about, and still named.
-  await reviewed({ alreadyInstalled: true, update: { from: { version: '0.9.0' }, changes: [{ area: 'action', change: 'added', line: 'Upload\u202e', step: { id: 'upload', now: 'ask' } }] } },
-    (_dialog, groups) => expect(groups).toEqual({ 'Steps that wait for you': ['Upload\\u202euploadNew'] }), 'update')
+  // A yes in force that this version may end: said, and not as a change it may not be.
+  await reviewed({ alreadyInstalled: true, steps: [step(declared('sync', 'Sync the folder'), [{ project, mode: 'act', was: 'act', unsure: true }])], update: { from: { version: '0.9.0' }, changes: [] } }, (dialog, groups) => {
+    expect(groups).toEqual({ 'Steps that start without asking you': ['Sync the foldersyncGoes ahead without asking in acme-app, as you chose before, unless it changed since. Waits for you in other projects'] })
+    expect(dialog.textContent).toContain('Change how a step starts in Settings')
+  }, 'update')
+  // A host from before this review says neither how a step starts nor its id: no heading claims to know, and two of one sentence are two.
+  await reviewed({ alreadyInstalled: true, update: { from: { version: '0.9.0' }, changes: [
+    { area: 'action', change: 'added', line: 'Upload\u202e' }, { area: 'action', change: 'added', line: 'Upload\u202e' }, { area: 'action', change: 'changed', line: 'Post', note: 'It now asks to start at act, not ask' },
+  ] } }, (_dialog, groups) => expect(groups).toEqual({ 'Steps it declares': ['Upload\\u202eNew', 'Upload\\u202eNew', 'PostChangedIt now asks to start at act, not ask'] }), 'update')
+})
+
+it('two projects of one folder name are told apart, and the row names every project in full on hover', async () => {
+  await reviewed({ steps: [
+    step(declared('upload', 'Upload for testing'), [{ project: '/work/client-a/site', mode: 'act' }, { project: '/work/client-b/site', mode: 'off' }]),
+    step(declared('sync', 'Sync the folder'), [{ project: 'C:\\work\\shop', mode: 'act' }]),
+  ] }, (dialog, groups) => {
+    expect(groups).toEqual({ 'Steps that start without asking you': [
+      'Upload for testinguploadGoes ahead without asking in client-a/site, as you chose before. Off in client-b/site, as you chose before. Waits for you in other projects',
+      'Sync the foldersyncGoes ahead without asking in shop, as you chose before. Waits for you in other projects',
+    ] })
+    expect(dialog.querySelector('[data-install-area="steps-act"] [data-slot="row"]')!.getAttribute('title')).toBe('/work/client-a/site\n/work/client-b/site')
+  })
+})
+
+it('a list of steps the host cannot read is said, for a first install and for an update', async () => {
+  const said = 'Its list of steps cannot be read, so it asks you before each one, every time.'
+  await reviewed({ stepsUnread: true }, (dialog, groups) => { expect(groups).toEqual({}); expect(dialog.textContent).toContain(said) })
+  await reviewed({ stepsUnread: true, alreadyInstalled: true, update: { from: { version: '0.9.0' }, changes: [] } }, dialog => {
+    expect(dialog.textContent).toContain(said)
+    expect(dialog.textContent).not.toContain('asks for nothing new')
+  }, 'update')
+})
+
+it('a plugin’s name, description, version and grants hide nothing, and only a version stands where one does', async () => {
+  await reviewed({ name: 'Ship\u202eper', description: 'Ships\u200b it.', version: '1.0 every step waits', permissions: ['Reach a\u00adb.example.com'] }, dialog => {
+    expect(dialog.textContent).toContain('Ship\\u202eper')
+    expect(dialog.textContent).toContain('Ships\\u200b it.')
+    expect(dialog.textContent).toContain('Reach a\\u00adb.example.com')
+    expect(dialog.textContent).not.toContain('every step waits')
+  })
 })
 
 it('a step’s words cannot hide or pass for a heading of the review', async () => {
@@ -367,6 +407,36 @@ it('a package that is refused once it was read can be read again, and installed 
     expect(readPluginIndex, 'a folder is not in the index').not.toHaveBeenCalled()
     expect(document.querySelector('[role="dialog"]')!.textContent).not.toContain('needs pandoc')
     expect(buttons().map(button => button.textContent)).toEqual(['Install and enable', 'Back'])
+  } finally { await act(async () => root.unmount()); box.remove() }
+})
+
+it('an install refused at the yes is read again, not sent again: the next yes is to what is shown then', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), close = vi.fn()
+  let review = 0, installs = 0
+  const request = vi.fn(async (method: string) => {
+    if (method === 'plugin/inspect') { review += 1; return { id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: [], alreadyInstalled: false, manifestDigest: 'd'.repeat(64), review: `review-${review}` } }
+    installs += 1
+    if (installs === 1) throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
+    return { pluginId: 'shipper' }
+  })
+  const readPluginIndex = vi.fn(async () => {})
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(async () => {}), notice: vi.fn(), readPluginIndex } as unknown as AppStore
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-slot="dialog-footer"] button')]
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose="index" onClose={close} /></StoreProvider>))
+    await act(async () => buttons()[0]!.click())
+    // The reason is over what was shown, where it is seen however long that is.
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent!.indexOf('How its steps start changed')).toBeLessThan(dialog.textContent!.indexOf('This plugin will be able to'))
+    expect(buttons().map(button => button.textContent)).toEqual(['Try again', 'Cancel'])
+    await act(async () => buttons()[0]!.click())
+    expect(readPluginIndex).toHaveBeenCalledWith(true)
+    expect(dialog.textContent).not.toContain('How its steps start changed')
+    expect(buttons().map(button => button.textContent)).toEqual(['Install and enable', 'Cancel'])
+    await act(async () => buttons()[0]!.click())
+    expect(request.mock.calls.filter(([method]) => method === 'plugin/install').map(call => ((call as unknown[])[1] as { review: string }).review)).toEqual(['review-1', 'review-2'])
+    expect(close).toHaveBeenCalledOnce()
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 

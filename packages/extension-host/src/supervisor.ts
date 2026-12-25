@@ -4303,7 +4303,7 @@ export class SupervisedExtensionHost {
     // The other way round: the plugins here that name a tool of this one.
     const offered = this.#pluginCalled(inspected.id)?.offers ?? []
     // Any change to a step that waits counts too: one that is gone is a step the tool now takes without asking.
-    const widened = (update?.changes ?? []).some((change) => change.area === 'action' || (change.area !== 'requirement' && change.change !== 'removed'))
+    const widened = (update?.changes ?? []).some((change) => change.area === 'action' || (change.area !== 'requirement' && change.change !== 'removed')) || inspected.stepsUnread === true
     const lines: string[] = []
     for (const member of [...this.#members.values()]) {
       const agreed = await this.#agreedCall(member.id, inspected.id), covered = coversCopy(agreed, current)
@@ -5541,8 +5541,8 @@ const folderMark = (path: string): Promise<string | null> => lstat(path, { bigin
   throw error
 })
 
-/** The package a review is of. */
-const packageShown = (inspected: InspectedPlugin): string => JSON.stringify([inspected.id, inspected.manifestDigest, pluginSourceKey(inspected.source)])
+/** The package a review is of, with its whole source: a lasting yes to a step holds for one npm specifier, tag or commit and not for another (`consentBinding`). */
+const packageShown = ({ id, manifestDigest, source }: InspectedPlugin): string => JSON.stringify([id, manifestDigest, Object.entries(source).sort(([one], [other]) => one < other ? -1 : 1)])
 
 /** Text that ends as a sentence does, so another can follow it. */
 const sentence = (text: string): string => {

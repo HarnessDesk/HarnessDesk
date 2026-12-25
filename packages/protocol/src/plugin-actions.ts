@@ -187,9 +187,9 @@ export interface PluginReviewStepChoice {
   readonly mode: ConsentMode
   /** The mode in force there now, for a plugin that is installed. */
   readonly was?: ConsentMode
-  /** The person's choice does not hold for this package, so the step is asked about: a lasting yes to another copy, or a mode no longer offered. */
-  readonly lapsed?: true
-  /** An Act the person gave a plugin in a folder, whose code can change in place: it is asked about if the step's tools did. */
+  /** The person's choice, where it does not hold for this package and the step is asked about: an Act given to another copy, or a mode no longer offered. */
+  readonly lapsed?: ConsentMode
+  /** An Act the host cannot be sure of before the plugin runs, such as one given to a plugin in a folder, whose code can change in place. If the step's tools did, it is asked about. */
   readonly unsure?: true
 }
 

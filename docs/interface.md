@@ -2472,7 +2472,8 @@ usual install dialog titled **Install for this project**; a package outside
 the project's range or pinned build is refused there, with the reason and
 **Try again** in place of Install. An install or an update chosen on this page
 shows no address form: while its package is read the dialog says so, and one that
-cannot be read gives the reason with **Try again**. While no plugin index is set,
+cannot be read gives the reason with **Try again**, and so does one refused at
+the yes because something it showed had changed. While no plugin index is set,
 its section offers one button, **Use HarnessDesk’s index**. A file that does not read is one row that says what is
 wrong with it. An installed plugin's More menu offers **Pin to this project**.
 
