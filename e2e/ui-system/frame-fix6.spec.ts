@@ -251,7 +251,8 @@ const openInvestigation = async (page: Page, theme: 'light' | 'dark', width: num
     // Who does what list above the drawing; the drawing's step is read-only.
     await expect(dialog.getByRole('group', { name: 'Who does what', exact: true }).getByRole('button', { name: 'Configure Research', exact: true })).toBeVisible()
     await expect(step.getByRole('button')).toHaveCount(0)
-    await expect(role).toHaveText('Research')
+    // The step's own name leads the row; the instructions its seat reads follow it.
+    await expect(role).toHaveText(/^Research/)
     expect(await role.evaluate(node => getComputedStyle(node).textTransform)).toBe('none')
 
 
