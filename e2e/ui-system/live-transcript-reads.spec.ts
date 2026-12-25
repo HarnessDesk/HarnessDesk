@@ -78,18 +78,22 @@ test('a wide code block keeps keyboard scrolling when a list rewraps', async ({ 
   const transcript = page.locator('[data-live-transcript]')
   const snippet = transcript.locator('li pre')
   await expect(snippet).toBeVisible()
+  // On a slow run Thinking arrives above the reply after a wheel, and the view
+  // keeps its place one row down: wheel again until it rests at the top.
+  const wheelToTop = () => expect.poll(async () => {
+    await page.mouse.wheel(0, -4000)
+    return transcript.evaluate(el => el.scrollTop)
+  }).toBe(0)
   await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeGreaterThan(400)
   await transcript.hover()
-  await page.mouse.wheel(0, -4000)
-  await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBe(0)
+  await wheelToTop()
   await expect(transcript).not.toHaveAttribute('data-following-end', '')
   await page.evaluate(async () => { await document.fonts.ready })
   await page.keyboard.press('Tab')
   await transcript.getByRole('button', { name: 'Copy this code' }).focus()
   await page.keyboard.press('Tab')
   await expect(snippet).toBeFocused()
-  await page.mouse.wheel(0, -4000)
-  await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBe(0)
+  await wheelToTop()
   await snippet.evaluate(el => { el.scrollLeft = 170 })
   const position = () => snippet.evaluate(el => {
     // A slow run can show Thinking above the reply until more text arrives.

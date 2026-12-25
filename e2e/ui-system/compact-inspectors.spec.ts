@@ -26,7 +26,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(reading.size).toBe('12px')
     expect(reading.lines).toBeGreaterThan(1)
     expect(reading.contained).toBe(true)
-    await expect(frame.locator('[data-slot="list-row-trail"]')).toHaveText(['Approved', 'Changed', 'Not approved', 'Not offered'])
+    await expect(frame.locator('[data-slot="row-ctl"]')).toHaveText(['Approved', 'Changed', 'Not approved', 'Not offered'])
   })
 
   test(`unbroken attachment refusal tokens wrap inside their row in ${theme}`, async ({ page }) => {
@@ -140,9 +140,9 @@ for (const theme of ['light', 'dark'] as const) {
     }
     const bare = page.locator('[data-frame-id=panel-seat-attachments] [data-slot=inspector-row]').first()
     expect(await bare.evaluate(row => row.getBoundingClientRect().height)).toBe(32)
-    const checks = page.locator('[data-frame-id="project-checks"] [data-slot="list-row"]')
+    const checks = page.locator('[data-frame-id="project-checks"] [data-slot="row"]')
     await expect(checks).toHaveCount(4)
-    expect(await checks.locator('[data-slot="list-row-trail"]').allTextContents()).toEqual(['Approved', 'Changed', 'Not approved', 'Not offered'])
+    expect(await checks.locator('[data-slot="row-ctl"]').allTextContents()).toEqual(['Approved', 'Changed', 'Not approved', 'Not offered'])
     const triggers = page.locator('[data-frame-id="project-triggers"]')
     // Six forge and schedule triggers, the armed mention trigger that still observes, and the armed request trigger.
     await expect(triggers.locator('[role="switch"]')).toHaveCount(8)

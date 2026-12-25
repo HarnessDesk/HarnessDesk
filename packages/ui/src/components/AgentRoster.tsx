@@ -42,12 +42,12 @@ const footnote = (origin: AgentOrigin, folder: string | null, home: string | nul
       <span>— yours, on this Mac only.</span>
     </>
   }
-  if (!folder) return `Read from ${where}, and committed with the code: everyone who clones it has these.`
+  if (!folder) return `Read from ${where} — committed with the code, so everyone who clones it has these.`
   const suffix = where.split(/[\\/]/u).filter(Boolean).slice(-3).join('/')
   return <>
     <span>Read from</span>
     <MiddleTruncate prefix="…/" title={fullPath ?? undefined} aria-label={fullPath ?? undefined}>{suffix}</MiddleTruncate>
-    <span>, and committed with the code: everyone who clones it has these.</span>
+    <span>— committed with the code, so everyone who clones it has these.</span>
   </>
 }
 

@@ -170,6 +170,11 @@ for (const theme of ['light', 'dark'] as const) {
     expect(measure.gutter).toBe(32)
     expect(Math.abs(measure.centre)).toBeLessThan(1)
     expect(measure.metaBelowTitle).toBe(true)
+    // The scrollbar's strip is kept before there is anything to scroll, so the edges stay put once there is.
+    const strip = await running.locator('[data-slot="run-scroll"]').evaluate(el => ({ scrolls: el.scrollHeight > el.clientHeight,
+      kept: el.offsetWidth - el.clientWidth, bar: Number.parseFloat(getComputedStyle(el).getPropertyValue('--hd-scrollbar-width')) }))
+    expect(strip.scrolls).toBe(false)
+    expect(strip.kept).toBe(strip.bar)
     await expect(running.locator('[data-row="card-4-4"] [data-slot="run-time"]')).toContainText('so far')
     await expect(running.locator('[data-row="check-2-2"] [data-slot="run-time"]')).not.toContainText('so far')
     const stalled = page.locator('#run-view-stalled')
