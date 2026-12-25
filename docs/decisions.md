@@ -11709,11 +11709,13 @@ it, for the Lead alone.
 - **Being there is using a window.** A window says so at most once a minute, while it is
   used, and nothing of it is kept. An open window nobody touches is not somebody there,
   nor is one where a card opened and took the focus.
-- **A yes is for the account that ran out.** With somebody else signed in when the reset
-  comes, the desk asks, whoever is there. It looks after it has opened the conversation
-  and before it sends anything, since an agent at rest answers with the account it had
-  before. An agent that said who it was and now does not is asked about too. The desk
-  keeps digests to tell accounts apart, never a name.
+- **Only the account that ran out goes on by itself.** With somebody else signed in when
+  the reset comes, the desk asks: whoever is there, whatever the switch says, and also
+  under the rule. It looks last, after its own work for the send and right before the
+  message leaves, since an agent at rest answers with the account it had before. When it
+  can't be told, then or when it ran out, the desk asks too. An agent that never names its
+  account goes on while it says the same. The desk keeps digests to tell accounts apart,
+  never a name.
 - **An answer is to one question.** A conversation that went on and ran out again asks anew,
   and an answer still on its way to the question before is refused. A box ticked before
   the reset is not a rule after it.
@@ -11737,8 +11739,7 @@ after another by itself. Which account does the work is the person's to say, eac
 - **An agent stands for one account.** The first signed in, in the person's order: when it
   is out, the agent is. Two moves in a row would otherwise come back to the first agent's
   second account, and of two accounts elsewhere the one that resets sooner would be taken.
-  The banner and a new session follow the same line. A signed-out account does give way to
-  the next: it isn't one the person uses.
+  A signed-out account does give way to the next: it isn't one the person uses.
 - **It holds for every agent alike.** The desk compares the two accounts' agent and
   nothing else, so no agent is named and none is an exception.
 - **"Continue with another agent" is a rule of its own.** It used to be the second half

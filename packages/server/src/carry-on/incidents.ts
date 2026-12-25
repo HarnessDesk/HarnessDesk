@@ -153,7 +153,7 @@ export class CarryOnCapacityError extends Error {}
 /** The live states: an incident in one of these is still the conversation's. */
 export const LIVE_STATES: ReadonlySet<CarryOnState> = new Set(['deciding', 'asked', 'waiting-reset', 'sending'])
 
-/** The account an agent says is signed in: the identity it tells accounts apart by, when it has one, and what it shows. */
+/** The account an agent says is signed in: the identity it tells accounts apart by, when it has one, and what it shows. Empty when it has one and could not say just then. */
 export interface CarryOnAccount { readonly id?: string; readonly shown?: string }
 
 export interface CarryOnRecord {
@@ -206,8 +206,8 @@ export interface CarryOnRecord {
   readonly uncertain?: true
   /** The person chose "Wait until reset" on this card: their yes to going on at that one reset, whoever is there then. */
   readonly agreed?: true
-  /** Who was signed in when they did, as digests: the yes is for that account. Absent when the agent did not say. */
-  readonly agreedFor?: CarryOnAccount
+  /** Who was signed in when it ran out, or since then when they chose to wait, as digests: only that account goes on by itself. Absent for an agent that has none to tell. */
+  readonly account?: CarryOnAccount
   /** Counts the questions this incident has asked, each about a limit of its own; absent for the first. */
   readonly question?: number
   /** The agents it ran out on before this one, kept by name: an account removed since still says whose it was. */
@@ -304,7 +304,7 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
     (v['turnStartedAt'] === undefined || isTimestamp(v['turnStartedAt'])) && optionalShort(v['note'], 300) &&
     (v['handled'] === undefined || Array.isArray(v['handled']) && (v['handled'] as unknown[]).length <= HANDLED_LIMIT &&
       (v['handled'] as unknown[]).every(entry => short(entry, 1000))) &&
-    (v['uncertain'] === undefined || v['uncertain'] === true) && (v['agreed'] === undefined || v['agreed'] === true) && (v['agreedFor'] === undefined || accountOk(v['agreedFor'])) &&
+    (v['uncertain'] === undefined || v['uncertain'] === true) && (v['agreed'] === undefined || v['agreed'] === true) && (v['account'] === undefined || accountOk(v['account'])) &&
     (v['agents'] === undefined || Array.isArray(v['agents']) && (v['agents'] as unknown[]).length <= 16 && (v['agents'] as unknown[]).every(entry => short(entry))) &&
     (v['question'] === undefined || Number.isSafeInteger(v['question']) && (v['question'] as number) > 0) && reservationOk(v['reservation']) &&
     (v['unwritten'] === undefined || Array.isArray(v['unwritten']) && (v['unwritten'] as unknown[]).length <= UNWRITTEN_LIMIT &&
@@ -453,7 +453,7 @@ class CarryOnLedger {
       const value = next && typeof next === 'object' && !Array.isArray(next) ? next as Record<string, unknown> : {}
       return Object.entries(old as Record<string, unknown>).every(([field, data]) => known.includes(field) || isDeepStrictEqual(data, value[field]))
     }
-    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','agreed','agreedFor','question','agents','unwritten','reservation']) ||
+    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','agreed','account','question','agents','unwritten','reservation']) ||
       !preservesUnknown(previous.from, record.from, ['name','account','model']) || !preservesUnknown(previous.to, record.to, ['name','account','model']) ||
       !preservesUnknown(previous.link, record.link, ['runtime','sessionId']) || !preservesUnknown(previous.watch, record.watch, ['runtime','sessionId','pending','skip','turnId']))) {
       throw new CarryOnCapacityError('Unknown carry-on history must be preserved.')

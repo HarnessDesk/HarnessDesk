@@ -8237,16 +8237,18 @@ export class Host {
       mayGoOn: id => this.#mayGoOn(id),
       signedInAs: async id => {
         const runtime = runtimeOf(id)
-        if (!runtime?.info.capabilities.account) return {}
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })
-        try {
-          // An agent at rest answers with the account it last had, or with none.
-          await Promise.race([this.#ensureStarted(runtime).catch(() => {}), late])
-          const [snapshot, read] = await Promise.all([Promise.race([runtime.accountIdentitySnapshot?.().catch(() => null), late]), Promise.race([runtime.getAccount().catch(() => null), late])])
-          const names = (read?.accounts ?? []).filter(one => !one.anonymous).map(one => `${one.kind} ${one.email ?? one.label}`)
-          return { ...(snapshot ? { id: snapshot.key } : {}), ...(names.length ? { shown: names.sort().join('\n') } : {}) }
-        } finally { clearTimeout(timer) }
+        if (!runtime?.info.capabilities.account || this.#infoOf(runtime).slot?.gateway) return null
+        const within = <T,>(work: Promise<T>): Promise<T | null> => {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          return Promise.race([work.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })]).finally(() => clearTimeout(timer))
+        }
+        // An agent at rest answers with the account it last had, or with none.
+        await within(this.#ensureStarted(runtime))
+        if (runtime.health().state !== 'ready') return {}
+        const [snapshot, read] = await Promise.all([within(Promise.resolve(runtime.accountIdentitySnapshot?.() ?? null)), within(runtime.getAccount())])
+        // Nobody signed in, or somebody it never names, is an answer too, and a different one from a name.
+        const shown = read && !saysNeither(read) ? read.accounts.map(one => `${one.kind} ${one.email ?? one.label}`).sort().join('\n') || 'nobody' : undefined
+        return { ...(snapshot ? { id: snapshot.key } : {}), ...(shown ? { shown } : {}) }
       },
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
@@ -8324,7 +8326,7 @@ export class Host {
         // shows them as something the person typed. The packet is already enveloped; the continue is wrapped here.
         // `stillOurs` rides the dispatch as its admission and is read once more at the effect boundary, after the
         // last await: a person who writes while the host is resolving the handle wins there too.
-        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed) => {
+        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed, lastLook) => {
           const at = key(runtime, sessionId)
           // Into a Flow's Seat, the run's own gate rides the same admission: its budget is read when the send goes
           // (a queued packet's when it drains), and its stop at the boundary itself (§9.4). A Seat's send with no gate
@@ -8346,6 +8348,7 @@ export class Host {
               dispatchedOn = record?.live ? this.#carryOnLease(at.runtime, at.sessionId, record.live) : null
               admitted?.((record?.session.turns ?? []).map((turn) => String(turn.id)))
             },
+            ...(lastLook ? { lastLook } : {}),
             ...(unconfirmed ? { dispatchUnconfirmed: () => { unconfirmed(); return Promise.resolve() } } : {}),
             ...(removed ? { queueRemoved: () => { if (!started) removed() } } : {}),
             ...(accepted ? { dispatchAccepted: (turn: string, live: AgentSession) => {
@@ -14452,6 +14455,7 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()

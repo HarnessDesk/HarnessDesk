@@ -2663,8 +2663,8 @@ list, for that one time. It is never the answer offered first, and while
 **Always do this** is ticked its row is held and says **You pick an account each
 time**. An agent stands for one account there, the first in the person's order that
 is signed in: when that one is out the agent is not offered, and one that already ran
-out on this conversation is not offered again. Their other accounts are in the list. A desk that had such a rule from before asks instead, and one line in the
-bell says so.
+out on this conversation is not offered again. Their other accounts are in the list.
+A desk that had such a rule from before asks instead, and one line in the bell says so.
 
 **Continue with another agent** moves the work by itself to the other agent with
 the most room, up to three times for one conversation, not counting the person's own
@@ -2675,10 +2675,10 @@ not start asks again and says why.
 
 When the reset comes, the conversation goes on by itself, once and on the same
 account, in three cases: the person chose **Wait until reset** on that card, which
-is their yes for that one reset and the account signed in then (with another signed in,
-or none it can tell, it asks); they are there, because a window was used or a
+is their yes for that one reset; they are there, because a window was used or a
 message sent from a paired phone in the last ten minutes; or the agent has **Work
-when I'm away** on. Otherwise nothing is sent, whatever the rule says, and the card
+when I'm away** on. With another account signed in than the one that ran out, or one
+the desk can't tell, it asks in these cases too. Otherwise nothing is sent, whatever the rule says, and the card
 asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the
 other places behind the same link, and no box, since going on now is for this once.
 The bell keeps a line of its own for it, and a Seat's card says the same on Work.

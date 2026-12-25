@@ -28,7 +28,7 @@ interface Rig {
   readonly timers: { at: number; run: () => void; cancelled: boolean }[]
   clock: number
   /** Who the agent says is signed in. */
-  signedInAs: CarryOnAccount
+  signedInAs: CarryOnAccount | null
   /** Runs every timer due by `clock`. */
   readonly tick: (to: number) => Promise<void>
   readonly reopen: (over?: Partial<CarryOnPorts>) => CarryOnService
@@ -74,7 +74,7 @@ const rig = async (t: TestContext, options: {
   const file = join(dir, 'carry-on', 'incidents.json')
   const state = {
     calls: [] as string[], published: [] as Rig['published'], marks: [] as Rig['marks'], rules: [] as Rig['rules'],
-    timers: [] as Rig['timers'], clock: 1_000_000_000, signedInAs: {} as CarryOnAccount,
+    timers: [] as Rig['timers'], clock: 1_000_000_000, signedInAs: null as CarryOnAccount | null,
   }
   const available = options.available ?? ['codex', 'codex-2', 'claude']
   let created = 0
@@ -101,7 +101,8 @@ const rig = async (t: TestContext, options: {
     footprint: () => 'quiet',
     close: async (runtime, id) => { state.calls.push(`close ${runtime} ${id}`) },
     resume: async (runtime, id) => { state.calls.push(`resume ${runtime} ${id}`); return `handle ${runtime} ${id}` },
-    send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted) => {
+    send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted, _unconfirmed, _removed, lastLook) => {
+      await lastLook?.()
       admitted?.(['t1'])
       // Claim before send: whatever is being sent is already on disk.
       const disk = JSON.parse(await readFile(file, 'utf8')) as { records: { state: string }[] }
@@ -273,27 +274,64 @@ test('a wait an older desk left behind says nothing of who chose it, so it is as
   assert.equal(r.service.list()[0]?.choices.continue, true)
 })
 
-test('a yes to waiting is for the account that ran out, whoever is there and whatever the switch says', async t => {
+test('only the account that ran out goes on by itself, whoever is there, whatever the switch says and however the wait was chosen', async t => {
   const jane = { id: 'one', shown: 'jane' }
   for (const [then, later, sent] of [
-    [jane, jane, true], [{ shown: 'jane' }, { shown: 'jane' }, true], [{}, jane, true],
-    // Two workspaces can show one name; and an agent that does not say who it is has not said it is the same.
-    [jane, { id: 'two', shown: 'jane' }, false], [{ shown: 'jane' }, { shown: 'other' }, false], [jane, { shown: 'jane' }, false], [jane, {}, false],
-  ] as const) for (const away of [true, false]) {
-    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away })
+    [jane, jane, true], [{ shown: 'jane' }, { shown: 'jane' }, true], [null, jane, true], [null, null, true],
+    // Two workspaces can show one name; and an agent that could not say who it is has not said it is the same.
+    [jane, { id: 'two', shown: 'jane' }, false], [{ shown: 'jane' }, { shown: 'other' }, false], [jane, { shown: 'jane' }, false], [jane, { shown: 'nobody' }, false], [jane, {}, false], [jane, null, false], [{}, jane, false], [{}, {}, false],
+  ] as const) for (const how of ['card', 'card, away', 'rule', 'no answer'] as const) {
+    const r = await rig(t, { choice: how === 'rule' ? 'wait' : 'ask', resetsAt: 1_000_000_000 + HOUR, away: how === 'card, away' })
     r.signedInAs = then
     await r.service.ended('codex', 's1', LIMIT)
-    await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+    if (how.startsWith('card')) await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
     assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
     r.signedInAs = later
     await r.tick(1_000_000_000 + HOUR + 1_250)
-    const said = JSON.stringify([then, later, away])
+    const said = JSON.stringify([then, later, how])
     assert.equal(r.calls.some(call => call.startsWith('send')), sent, said)
     if (sent) continue
     const { incidentId, choices, note } = r.service.list()[0]!
-    assert.deepEqual([choices.continue, note], [true, 'The account signed in may not be the one you chose to wait for'], said)
+    assert.deepEqual([choices.continue, note], [true, 'The account signed in may not be the one that ran out'], said)
+    assert.ok(!r.marks.some(mark => mark.item.phase === 'resumed'), 'and the conversation does not say it went on')
     await r.service.decide({ incidentId, choice: 'continue', always: false })
     assert.equal(r.calls.filter(call => call.startsWith('send')).length, 1, 'and it goes on when told to')
+  }
+})
+
+test('a desk that quits before it has read who ran out asks at the reset, with an account to tell or none', async t => {
+  for (const later of [{ id: 'two' }, null]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    let reading = false
+    r.service.close()
+    const first = r.reopen({ signedInAs: () => { reading = true; return new Promise(() => {}) } })
+    void first.ended('codex', 's1', LIMIT)
+    while (!reading) await new Promise(resolve => setTimeout(resolve, 5))
+    await first.storageIdle()
+    const [left] = (await disk(r.file)).records
+    assert.deepEqual([left!['state'], left!['account']], ['deciding', {}])
+    first.close()
+    r.signedInAs = later
+    const next = r.reopen()
+    await next.restore()
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await next.idle()
+    assert.ok(!r.calls.some(call => call.startsWith('send')))
+    assert.equal(next.list()[0]?.choices.continue, true)
+  }
+})
+
+test('choosing to wait is for the account signed in then, or the one that ran out when it could not be read', async t => {
+  for (const [then, chosen, later, sent] of [['one', { id: 'two' }, 'two', true], ['one', { id: 'two' }, 'one', false], ['one', {}, 'one', true], ['one', {}, 'two', false], ['one', null, 'two', false]] as const) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    r.signedInAs = { id: then }
+    await r.service.ended('codex', 's1', LIMIT)
+    r.signedInAs = chosen
+    await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+    r.signedInAs = { id: later }
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.equal(r.calls.some(call => call.startsWith('send')), sent, JSON.stringify([then, chosen, later]))
   }
 })
 

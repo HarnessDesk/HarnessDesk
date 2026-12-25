@@ -320,8 +320,27 @@ test('"Wait until reset" is for the account signed in when it was pressed', asyn
   await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
   r.primary.getAccount = async () => ({ accounts: [{ kind: 'apiKey', label: 'other' }], signInMethods: [] })
   await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 15_000, 'the question after the reset')
-  assert.equal(changes(r).findLast(one => one !== null)?.note, 'The account signed in may not be the one you chose to wait for')
+  assert.equal(changes(r).findLast(one => one !== null)?.note, 'The account signed in may not be the one that ran out')
   assert.equal(goneOn(r), 0)
+})
+
+test('an account that changed by the reset, or could not be read then or before, is asked about', async t => {
+  const nobody = { accounts: [], signInMethods: [] }
+  for (const [before, after] of [[null, { accounts: [{ kind: 'apiKey', label: 'other' }], signInMethods: [] }], [null, nobody], [null, { ...nobody, unasked: true }], [{ ...nobody, unasked: true }, null], [nobody, null]] as const) {
+    const r = await rig(t, { account: true, sibling: false })
+    await prefer(r, 'ask')
+    const own = r.primary.getAccount.bind(r.primary)
+    let answer: typeof before | typeof after = before
+    r.primary.getAccount = async () => (answer ?? await own()) as never
+    await stuckUntil(r, Date.now() + 3_000)
+    await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
+    const asked = changes(r).find(one => one.state === 'asked')!
+    await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
+    answer = after
+    await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 15_000, 'the question after the reset')
+    assert.equal(changes(r).findLast(one => one !== null)?.note, 'The account signed in may not be the one that ran out')
+    assert.equal(goneOn(r), 0)
+  }
 })
 
 test('a malformed answer never reaches the host', async t => {
