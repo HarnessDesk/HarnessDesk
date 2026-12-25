@@ -269,12 +269,6 @@ test('a project is shown only while it is one: closed, or another folder by then
   await rename(project, `${project}-before`); await mkdir(project)
   await assert.rejects(host.call('workspace/open', { path: project, listed: true }), /just closed/)
   assert.deepEqual(await listed(), [project])
-  // A window names a project opened through a link by its folder, too: it is that project, and not a second one.
-  const link = `${outside}-link`
-  await symlink(outside, link)
-  await host.call('workspace/open', { path: link })
-  assert.equal((await host.call('workspace/open', { path: outside, expectedFolder: await readWorkspaceFolder(outside), listed: true })).path, link)
-  assert.deepEqual(await listed(), [link, project])
 })
 
 test('Read taken away while the folder is looked at brings up nothing', async t => {

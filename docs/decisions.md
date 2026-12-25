@@ -11652,8 +11652,7 @@ came up on whatever it had last shown. `connect` now takes that folder.
   person is on alone; from `connect` going there is what was asked for.
 - **Going to a project never adds it.** Opening a folder is what adds it, so a
   project closed while the window was on its way would have come back. The desk
-  refuses that in the step that writes the list (`listed`), and the window's own
-  repair after two switches at once is held to the same. A person who goes
+  refuses that in the step that writes the list (`listed`). A person who goes
   somewhere else meanwhile stays there.
 - **What an assistant asked for goes with it.** Taking Read from an assistant, or
   removing it, takes down its question, and a page no window has opened yet,

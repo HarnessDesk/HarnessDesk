@@ -99,18 +99,21 @@ it('is on the project’s work from the first, and leaves the person where they 
   expect(store.getSnapshot().workbench.navigation.current.kind).toBe('teams')
 })
 
-it('does not add a project back when it puts the desk in step after two switches at once', async () => {
-  const slow = deferred<void>(), request = vi.mocked(store.transport.request), answer = request.getMockImplementation()!
-  request.mockImplementation((async (method: HostMethodName, params: { path: string }) => {
-    if (method === 'workspace/open' && params.path === '/work/slow') await slow.promise
-    return answer(method, params as never)
-  }) as never)
-  const first = store.openWorkspace('/work/slow'), second = store.showProject(THERE.path)
-  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(THERE.path))
-  slow.resolve()
-  await Promise.all([first, second])
-  expect(opened().at(-1)).toEqual({ path: THERE.path, listed: true })
-  expect(opened()).toHaveLength(3)
+it('writes the saved panes only when it has changed them, for another window may have newer ones', async () => {
+  const saves = async () => {
+    await new Promise(done => setTimeout(done, 60)) // writes are gathered for a frame
+    return vi.mocked(store.transport.request).mock.calls.filter(([method, params]) => method === 'app/state/set' && 'layouts' in (params as { patch: object }).patch).length
+  }
+  await store.openCheckout(THERE.path)
+  store.openDestination({ kind: 'teams', filter: 'active' })
+  await store.openCheckout(HERE.path)
+  const before = await saves()
+  await store.showProject(THERE.path)
+  expect(await saves()).toBe(before + 1)
+  await store.openCheckout(HERE.path)
+  const settled = await saves()
+  await store.showProject(THERE.path)
+  expect(await saves()).toBe(settled)
 })
 
 it('gives way to where the person has gone meanwhile', async () => {

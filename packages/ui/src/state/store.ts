@@ -7999,7 +7999,8 @@ export class AppStore {
       // The composer must see the picker and its draft at the same time.
       ...(picker && selected ? this.#newDraftFields(draftId, picker, selected.workspace) : {}),
     })
-    if (selected || draft || keepPage) this.#keepWorkbench(this.#snapshot.workbench)
+    // Its work asked for and already in front changes nothing, and the panes another window saved since are newer.
+    if (selected || draft || (keepPage === 'work' ? destination.navigation !== target.navigation : keepPage)) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {
       if (view.kind === 'board') this.openTeamBoard(view.room)
     }
@@ -11957,10 +11958,9 @@ export class AppStore {
       if (!path) return
       this.#workspaceOpensPending += 1
       try {
-        // This repairs host state only: the chosen pane and layout stay put, and a project closed since is not added back.
-        // A chat's folder is no project, and the list keeps only the last one opened.
+        // This repairs host state only: the chosen pane and layout stay put.
         const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, path)
-        await this.transport.request('workspace/open', { path, ...(isChatFolder(path, this.#snapshot.chatsFolderRoots) ? {} : { listed: true }), ...(expectedFolder ? { expectedFolder } : {}) })
+        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
       } catch (error) {
         if (workspaceForActions(this.#snapshot)?.path === path) this.resultNotice('error', describe(error))
       } finally {

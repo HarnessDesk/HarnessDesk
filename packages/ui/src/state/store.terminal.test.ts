@@ -322,7 +322,7 @@ it.each(['settings', 'changes-review'] as const)('admits the selected %s folder 
   expect(terminalsIn(store.getSnapshot().workbench)).toEqual([expect.objectContaining({ cwd: PROJECT, terminalId: 'project-pty' })])
   expect(store.getSnapshot().workspace).toBe(before.workspace)
   expect(store.getSnapshot().workbench.navigation).toBe(before.workbench.navigation)
-  expect(request.mock.calls.filter(([method]) => method === 'workspace/open').map(([, params]) => params)).toEqual([{ path: PROJECT }, { path: WORKTREE, listed: true }])
+  expect(request.mock.calls.filter(([method]) => method === 'workspace/open').map(([, params]) => params)).toEqual([{ path: PROJECT }, { path: WORKTREE }])
   expect(request).toHaveBeenCalledWith('terminal/open', expect.not.objectContaining({ sessionId: expect.anything() }))
 })
 
