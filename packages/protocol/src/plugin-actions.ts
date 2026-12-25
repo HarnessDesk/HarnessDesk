@@ -167,6 +167,16 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
   return { actions: Object.freeze(actions) }
 }
 
+/**
+ * What a review says beside a step whose own default is not to ask, before the person agrees to the plugin: a step that
+ * starts at Act would otherwise first be known from what it did. Nothing for one that asks.
+ */
+export const pluginStepNote = (action: Pick<PluginAction, 'defaultMode'>): string | undefined =>
+  action.defaultMode === 'act' ? 'Goes ahead without asking, until you change it in Settings › Lead › Plugin steps'
+    : action.defaultMode === 'observe' ? 'Only a dry run, until you change it in Settings › Lead › Plugin steps'
+      : action.defaultMode === 'off' ? 'Off, until you turn it on in Settings › Lead › Plugin steps'
+        : undefined
+
 /** A character that does not show, as its escape: `\u202e`, or `\u{e0041}` past the first plane. */
 const escaped = (char: string): string => {
   const code = char.codePointAt(0)!.toString(16)

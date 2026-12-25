@@ -202,7 +202,7 @@ export const stateLabel = (state: PluginState): string => {
     case 'unloading':
       return 'Unloading'
     case 'disposed':
-      return 'Disposed'
+      return 'Off'
   }
 }
 
@@ -457,7 +457,7 @@ const newestEntries = (entries: readonly PluginIndexEntry[]): PluginIndexEntry[]
  * install. Setting it reads it at once; each listed plugin installs through
  * the same dialog as any other, held to the digest the index lists.
  */
-const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void }) => {
+const PluginIndexSection = ({ onInstall, onRead }: { onInstall: (opened: Opened) => void; onRead: () => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const index = snapshot.pluginIndex
@@ -471,6 +471,8 @@ const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void
     setError(null)
     try {
       await store.setPluginIndex(draft.trim() === '' ? null : draft.trim())
+      // The Installed rows and the sentence over them say what this index offers, not what the last one did.
+      void store.checkPluginUpdates()
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
@@ -482,7 +484,7 @@ const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void
   const entries = newestEntries(index.entries)
   return (
     <Section title="Plugin index" level="heading" data-plugin-section="index"
-      {...(index.url ? { action: <Button variant="outline" size="sm" onClick={() => void store.readPluginIndex(true)}>Read again</Button> } : {})}>
+      {...(index.url ? { action: <Button variant="outline" size="sm" onClick={onRead}>Read again</Button> } : {})}>
       <Rows>
         <Row
           title="Index address"
@@ -1008,7 +1010,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
           {superseded.length > 0 && (
             <Rows>{superseded.map((plugin) => <SupersededRow key={plugin.instanceId} plugin={plugin} marked={marked} />)}</Rows>
           )}
-          {!query && <PluginIndexSection onInstall={setOpened} />}
+          {!query && <PluginIndexSection onInstall={setOpened} onRead={() => void checkForUpdates()} />}
           {!query && <ProposedApiSection />}
         </>
       ) : (

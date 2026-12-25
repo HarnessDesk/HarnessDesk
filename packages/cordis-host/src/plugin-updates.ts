@@ -8,6 +8,8 @@ import {
   indexSpecifier,
   isFullCommit,
   parsePluginVersion as parseVersion,
+  pluginStepNote,
+  readPluginActions,
   upgradeGuideUrl,
   type PluginGrantChange,
   type PluginIndexEntry,
@@ -132,7 +134,13 @@ export const grantChanges = (
   const newActions = new Map((next.manifest.actions ?? []).map((action) => [action.id, action]))
   for (const [id, action] of newActions) {
     const prior = oldActions.get(id)
-    if (!prior) { changes.push({ area: 'action', change: 'added', line: action.sentence }); continue }
+    if (!prior) {
+      // A step that starts without asking says so: its group is titled for the ones that wait.
+      const held = readPluginActions([action]).actions[0]
+      const note = held && pluginStepNote(held)
+      changes.push({ area: 'action', change: 'added', line: action.sentence, ...(note ? { note } : {}) })
+      continue
+    }
     const notes = actionNote(prior, action)
     if (prior.sentence !== action.sentence || notes.length > 0) {
       changes.push({

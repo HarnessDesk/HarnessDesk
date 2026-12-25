@@ -117,6 +117,10 @@ it('the list asks for updates and the index when it opens, and again only when a
   expect(store.readPluginIndex).toHaveBeenCalledTimes(2)
   expect(store.readPluginIndex).toHaveBeenLastCalledWith(true)
   expect(container.textContent).toContain('One update found at')
+  // Read again asks both too: an index that lists a newer version never stands under a stale "Up to date".
+  await act(async () => button('Read again')!.click())
+  expect(store.checkPluginUpdates).toHaveBeenCalledTimes(3)
+  expect(store.readPluginIndex).toHaveBeenCalledTimes(3)
 })
 
 it('a row offers Update when the check found something newer, and Roll back when a copy was kept', async () => {

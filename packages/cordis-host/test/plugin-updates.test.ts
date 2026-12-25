@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 
-import { gitSpecifier, type PluginIndexEntry } from '@harnessdesk/protocol'
+import { gitSpecifier, pluginStepNote, type PluginIndexEntry } from '@harnessdesk/protocol'
 
 import {
   ConsentRecord,
@@ -22,6 +22,7 @@ import {
   inspect,
   manifestDigest,
   packageDigest,
+  parseManifest,
   parsePluginIndex,
   parseTags,
   previousCopy,
@@ -415,6 +416,29 @@ test('the review of an install names the proposed APIs the plugin uses, and of o
     permissions: { network: { hosts: ['api.example.com'] }, secrets: [{ name: 'deploy', label: 'Deploy token', kind: 'bearer', hosts: ['api.example.com'] }] },
   }))
   assert.deepEqual(signing.secrets, [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }])
+})
+
+test('the review of a first install names the steps the plugin declares, and says which start without asking', async (t) => {
+  await withPluginsRoot(t)
+  const dir = await scratch(t, 'stepping')
+  await cp(FIXTURE, dir, { recursive: true })
+  const actions = [
+    { id: 'release', sentence: 'Release {build} to everyone', undoable: false },
+    { id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', default: 'act', fromNowOn: true },
+    // A public step that cannot be undone never starts at Act, whatever its manifest says.
+    { id: 'post', sentence: 'Post {text}', undoable: false, default: 'act', fromNowOn: true },
+  ]
+  await writeFile(join(dir, MANIFEST_FILENAME), JSON.stringify({ ...SAMPLE, actions }))
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  const shown = await kernel.inspectPlugin(dir)
+  assert.deepEqual(shown.actions?.map(({ id, defaultMode }) => [id, defaultMode]), [['release', 'ask'], ['upload', 'act'], ['post', 'ask']])
+  assert.match(pluginStepNote(shown.actions![1]!) ?? '', /without asking/)
+  assert.equal(pluginStepNote(shown.actions![0]!), undefined)
+  // An update that adds such a step says it too, in a group titled for the steps that wait.
+  const next = parseManifest({ ...SAMPLE, actions }, { path: join(dir, MANIFEST_FILENAME), directory: dir, source: { kind: 'local', path: dir } }).manifest
+  const changes = grantChanges({ manifest: null, bytes: null }, { manifest: next, bytes: Buffer.from('{}') })
+  assert.deepEqual(changes.filter((one) => one.area === 'action').map((one) => one.note?.includes('without asking') ?? false), [false, true, false])
 })
 
 test('with nothing kept there is nothing to roll back to', async (t) => {

@@ -2274,8 +2274,10 @@ plugins offer it ([using another plugin's tools](#using-another-plugins-tools)).
 Install it from **Customize › Plugins → Add plugin**. Three install sources
 exist, each recording its provenance so Customize can badge it: a **local
 path**, an **npm** package name, and a **git** repository at a tag or a
-commit. The manifest is read and its requested grants are shown *before* any
-code is imported or run; npm packages are fetched with `npm pack`, so package
+commit. The manifest is read and what it asks for is shown *before* any code is
+imported or run: its permissions, the steps it declares, and the proposed APIs
+it uses. A step that starts at Act, Observe or Off is listed apart from the ones
+that wait for the person, and says so. npm packages are fetched with `npm pack`, so package
 install scripts never run. Installation copies the directory into
 `~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
 came from.

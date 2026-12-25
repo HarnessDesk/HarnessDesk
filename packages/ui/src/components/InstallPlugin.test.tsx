@@ -249,6 +249,48 @@ it('a plugin that uses proposed APIs says so in its review, offers the switch, a
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 
+it('a first install names the steps that wait for the person, and apart from them the ones that start without asking', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  const step = { undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false } as const
+  const request = vi.fn(async () => ({ id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: ['Run commands'], alreadyInstalled: false, manifestDigest: 'd'.repeat(64),
+    actions: [{ ...step, id: 'release', sentence: 'Release {build} to everyone' }, { ...step, id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'act', fromNowOn: true }] }))
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn() } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose="index" onClose={vi.fn()} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    const waits = dialog.querySelector('[data-install-area="steps"]')!, starts = dialog.querySelector('[data-install-area="steps-unasked"]')!
+    expect(waits.textContent).toBe('Steps that wait for youRelease {build} to everyoneCannot be undone')
+    expect(starts.textContent).toContain('Steps that start without asking youUpload {build} for testing')
+    expect(starts.textContent).toContain('Goes ahead without asking, until you change it in Settings › Lead › Plugin steps')
+  } finally { await act(async () => root.unmount()); box.remove() }
+})
+
+it('an index entry that is refused says why, with no address form the person never filled in, and can be tried again', async () => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  let refuse!: (reason: Error) => void
+  const request = vi.fn(() => new Promise((_resolve, reject) => { refuse = reject })), readPluginIndex = vi.fn(async () => {})
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn(), readPluginIndex } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:word-count@1.1.0" purpose="update" onClose={vi.fn()} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('input')).toBeNull()
+    expect(dialog.textContent).toContain('Reading what this plugin asks for…')
+    await act(async () => refuse(new Error('The package fetched for word-count is not the one the index lists: its digest differs, so nothing was installed.')))
+    expect(dialog.querySelector('input')).toBeNull()
+    expect(dialog.textContent).not.toContain('Enter a plugin folder')
+    expect(dialog.textContent).not.toContain('Reading what')
+    expect(dialog.textContent).toContain('its digest differs, so nothing was installed.')
+    const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')] as HTMLButtonElement[]
+    expect(buttons.map(button => button.textContent)).toEqual(['Try again', 'Cancel'])
+    await act(async () => buttons[0]!.click())
+    // From the index as it is now, not as it was when the package was refused.
+    expect(readPluginIndex).toHaveBeenCalledWith(true)
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally { await act(async () => root.unmount()); box.remove() }
+})
+
 it('a build run from source lists the proposed APIs a plugin uses, with no switch to offer', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)

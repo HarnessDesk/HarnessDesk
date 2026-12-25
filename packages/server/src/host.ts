@@ -516,6 +516,7 @@ export interface ExtensionHost extends CapabilityRegistry {
     update?: import('@harnessdesk/protocol').PluginUpdateReview
     replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
+    actions?: readonly import('@harnessdesk/protocol').PluginAction[]
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
   /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */

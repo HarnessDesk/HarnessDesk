@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   describePermissions,
   permissionHint,
+  pluginStepNote,
+  type PluginAction,
   type PluginGrantChange,
   type PluginInstance,
   type PluginReplaces,
@@ -17,6 +19,7 @@ import {
   Dialog,
   Input,
   Field,
+  InlineParts,
   Rows,
   Row,
   Note,
@@ -77,6 +80,7 @@ interface Inspected {
   readonly replaces?: PluginReplaces
   readonly packageDigest?: string
   readonly proposedApi?: readonly string[]
+  readonly actions?: readonly PluginAction[]
   readonly keptSecrets?: readonly string[]
 }
 
@@ -98,6 +102,8 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   reason?: string
 }) => {
   const project = projectPlugin !== undefined
+  // An update or an index entry was chosen on the page: there is no address to type, change or go back to.
+  const chosen = purpose === 'update' || purpose === 'index'
   const store = useStore()
   const plugins = useSnapshot().plugins
   const [specifier, setSpecifier] = useState(source ?? suggested ?? '')
@@ -123,6 +129,13 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
       setBusy(false)
     }
   }, [gitCommit, projectPlugin, specifier, store])
+
+  // The host installs from the index as it last read it, so another try reads it first: that is where a refused package is put right.
+  const again = useCallback(async () => {
+    setBusy(true)
+    await store.readPluginIndex(true)
+    await look()
+  }, [look, store])
 
   const started = useRef(false)
   useEffect(() => {
@@ -168,7 +181,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         : purpose === 'update' ? 'Update a plugin'
           : purpose === 'index' ? 'Install from the index'
             : 'Update from source'}
-      description={inspected ? undefined : 'Enter a plugin folder or package to review it before installing.'}
+      description={inspected || chosen ? undefined : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
       footer={
@@ -177,8 +190,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             <Button variant="default" disabled={busy || inspected.refused !== undefined} onClick={() => void confirm()}>
               {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
             </Button>
-            {/* An update or an index entry was chosen on the page, so there is no address to go back and change. */}
-            {purpose === 'update' || purpose === 'index' ? (
+            {chosen ? (
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
             ) : (
               <Button variant="secondary"
@@ -193,15 +205,17 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             )}
           </>
         ) : <>
-          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void look()}>
-            {busy ? 'Reading…' : 'Continue'}
+          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void (chosen ? again() : look())}>
+            {busy ? 'Reading…' : chosen ? 'Try again' : 'Continue'}
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
       }
     >
       {reason && <Note ink="muted">{reason}</Note>}
-      {!inspected ? (
+      {!inspected ? chosen ? (
+        busy && <Note ink="muted">Reading what this plugin asks for…</Note>
+      ) : (
         <>
           <Field label="Plugin folder or package">{control =>
             <Input {...control}
@@ -227,11 +241,11 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         <UpdateReview inspected={inspected} review={review} />
       ) : (
         <>
-          <Text as="div" role="subject">{inspected.name}</Text>
-          <Text as="p" role="muted">
-            {inspected.description ?? 'No description provided.'}
-            {inspected.version ? ` · v${inspected.version}` : ''}
-          </Text>
+          <InlineParts>
+            <Text role="subject">{inspected.name}</Text>
+            {inspected.version && <Chip tone="neutral" variant="quiet" size="sm" label={`v${inspected.version}`} />}
+          </InlineParts>
+          <Text as="p" role="muted">{inspected.description ?? 'No description provided.'}</Text>
           <FromAnotherPlace inspected={inspected} />
 
           <Rows>
@@ -242,6 +256,8 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
                 {...(agreedLines(plugins, inspected)?.has(line) === false ? { titleChip: <Chip tone="info" variant="quiet" size="sm" label="New" /> } : {})} />
             })}
           </Rows>
+
+          {inspected.actions?.length ? <Steps actions={inspected.actions} /> : null}
 
           {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={inspected.proposedApi} /> : null}
 
@@ -373,6 +389,21 @@ const ProposedApis = ({ inspected, names }: { inspected: Inspected; names: reado
       )}
     </Rows>
   )
+}
+
+/** The steps a plugin declares, before the first yes: the ones that ask, and apart from them the ones that start another way. */
+const Steps = ({ actions }: { actions: readonly PluginAction[] }) => {
+  const row = (action: PluginAction) => {
+    const note = pluginStepNote(action)
+    return <Row key={action.id} title={action.sentence} {...(note ? { desc: note } : {})}
+      {...(action.undoable ? {} : { titleChip: <Chip tone="neutral" variant="quiet" size="sm" label="Cannot be undone" /> })} />
+  }
+  const asked = actions.filter(action => action.defaultMode === 'ask')
+  const others = actions.filter(action => action.defaultMode !== 'ask')
+  return <>
+    {asked.length > 0 && <Rows data-install-area="steps"><Row title="Steps that wait for you" />{asked.map(row)}</Rows>}
+    {others.length > 0 && <Rows data-install-area="steps-unasked"><Row title="Steps that start without asking you" />{others.map(row)}</Rows>}
+  </>
 }
 
 /** What the notice says once it is done. */

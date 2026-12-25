@@ -158,13 +158,17 @@ const elsewhereStore = previewStore({ ...store.getSnapshot(), theme, plugins: [a
     : undefined,
 }
 
-/** A plugin that uses proposed APIs, in a released build with them off, whose id kept a secret from an earlier install. */
+/** A first install: the steps that wait and the one that starts without asking, proposed APIs in a released build with them off, and a secret kept from an earlier install. */
 const proposalsStore = previewStore({ ...store.getSnapshot(), theme, plugins: [], proposedApi: { packaged: true, saved: false, allowed: false } })
 ;(proposalsStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
   request: async (method: string) => method === 'plugin/inspect'
     ? {
         id: 'release-checks', name: 'Release checks', description: 'Checks a release before it goes out.', version: '1.0.0',
         permissions: ['Reach api.example.com', 'Sign requests with the “Deploy token” secret you enter for it'],
+        actions: [
+          { id: 'release', sentence: 'Release {build} to everyone', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
+          { id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'act', fromNowOn: true },
+        ],
         proposedApi: ['jobs', 'secrets'], keptSecrets: ['Deploy token'], alreadyInstalled: false, manifestDigest: 'f'.repeat(64),
       }
     : undefined,

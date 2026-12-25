@@ -3756,6 +3756,8 @@ export interface HostMethods {
       readonly replaces?: PluginReplaces
       /** The proposed APIs its manifest names; it starts only where they are allowed. */
       readonly proposedApi?: readonly string[]
+      /** The steps it declares, as the host will hold them: which wait for the person, and which start without asking. */
+      readonly actions?: readonly import('./plugin-actions.js').PluginAction[]
       /** Labels of secrets kept from an earlier install of this id that this package would sign with again. */
       readonly keptSecrets?: readonly string[]
     }
