@@ -9,7 +9,7 @@ import {
 import { readRuntimeAccount } from './account-reads.js'
 import type { HostContext } from './methods/context.js'
 import { runtimeMethods } from './methods/runtimes.js'
-import { deskPhoneProjectRoots } from './phone-work.js'
+import { deskPhoneProjectRoots, phoneSessionValues } from './phone-work.js'
 import { savedWorkspaceFolder } from './state.js'
 
 /**
@@ -221,8 +221,11 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
   const runtime = agentCalled(ctx, params.runtime)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
   const { read, values, options: declared } = await starting(ctx, runtime)
-  // The agent's own file can say "never ask" where new work here asks: an assistant is told what will hold.
-  const options = await withRecommended(read, values, declared).catch(() => declared)
+  // The agent's own file, or a choice the person saved, can say "never ask" where a task here asks: an assistant is told
+  // what will hold, by the same reading that starts one. Where that refuses, so does the start, and says why.
+  const options = await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], ctx.state.state.preferences,
+    async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true).then(read)
+    .catch(() => withRecommended(read, values, declared)).catch(() => declared)
   return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 

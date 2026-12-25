@@ -125,6 +125,20 @@ test('what an agent may do is told as new work here starts, not as the agent’s
   assert.equal(approvals(await setter.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })), 'some', 'another setting changes nothing here')
 })
 
+test('a wide setting the person saved is told as a task from an assistant starts, which is without it', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const client = await assistant({ start: true, settings: true })
+  for (const saved of [{ approvals: 'never' }, { model: 'large', approvals: 'never', effort: 'endless' }, { approvals: 'all', effort: 'high' }]) {
+    await host.call('app/state/set', { patch: { draftValues: { tuned: saved } } })
+    const { options, model } = ok(await client.call('client/agent', { runtime: 'tuned' }))
+    ok(await client.call('brief/start', { brief: 'Fix it', cwd: work, seat: { runtime: 'tuned' } }))
+    const real = agent.opened.at(-1)!.session.options()
+    assert.deepEqual(options.map((one: any) => [one.id, one.value]), real.map(one => [one.id, one.currentValue]), JSON.stringify(saved))
+    assert.equal(model, real.find(one => one.id === 'model')!.currentValue)
+  }
+})
+
 test('a model that would also stop the agent asking is the person’s to choose', async t => {
   const { assistant } = await rig(t)
   const setter = await assistant({ settings: true })
