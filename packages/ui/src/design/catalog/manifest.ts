@@ -867,7 +867,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'SubjectActionsMenu': ['SubjectActionsMenu'],
   'TerminalShellTabs': ['TerminalShellTabs'],
   'WorkToolTabBar': ['WorkToolTabBar'],
-  'ToolBody': ['ToolBody', 'ToolBodyControls', 'ToolBodyControlsName', 'ToolBodyPinnedFoot', 'ToolBodySections', 'ToolFold', 'ToolGroup', 'ToolProse', 'ToolRow', 'ToolSection'],
+  'ToolBody': ['ToolBody', 'ToolBodyControls', 'ToolBodyControlsName', 'ToolBodyPinnedFoot', 'ToolBodySections', 'ToolEntries', 'ToolFold', 'ToolGroup', 'ToolProse', 'ToolRow', 'ToolSection'],
   'ToolFooter': ['ToolFooterOutlet', 'ToolFooterProvider', 'ToolFooterPublisher', 'ToolFooterScope', 'ToolFooterSuppressed'],
   'TopBar': ['TopBar', 'TopBarToolButton'],
   'TurnWork': ['TurnItem', 'TurnWorkBody', 'TurnWorkHeader', 'TurnWorkHeaderLabel', 'TurnWorkLive'],
