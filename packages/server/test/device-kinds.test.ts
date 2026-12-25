@@ -67,7 +67,7 @@ class FakeAccount implements PhoneRelayAccount {
     this.invites.push(kind)
     if (this.holdInvite) await this.holdInvite
     if (kind !== undefined && this.refusesBrowsers) throw new Error('bad request')
-    return { invite: 'i'.repeat(43), api: 'https://cloud.example.com', relay: this.relay.url, expiresAt: Date.now() + 600_000 }
+    return { invite: 'i'.repeat(43), api: 'https://cloud.example.com', relay: this.relay.url, expiresAt: Date.now() + away + 600_000 }
   }
   async sendPush() { return 'sent' as const }
   async unlinkPhone(deviceId: string) { this.unlinked.push(deviceId); return this.snapshot }
@@ -582,6 +582,33 @@ test('a browser’s switches are changed one at a time, against what the desk ho
   await assert.rejects(desk.setTiers(sim.id, ['read', 'run', 'answer']), /one at a time/)
   assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'answer'])
   await assert.rejects(desk.turnTier('nobody', 'run', true), /not paired/)
+  sim.close()
+})
+
+test('a browser that comes back after thirty days reads and does no more, and its row says why', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(sim.id, 'answer', true)
+  assert.equal(desk.state().devices[0]!.unusedOff, undefined)
+  sim.close()
+  await until(() => desk.state().devices[0]!.route === null, 'the browser to be gone')
+  await settled()
+  away += 31 * 24 * 60 * 60_000
+  await running!.service.restUnused()
+  assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read'], ['run', 'answer']])
+  await desk.turnTier(sim.id, 'run', true)
+  assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read', 'run'], ['answer']], 'turned on again for a browser that is away')
+  await running!.service.restUnused()
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run'])
+})
+
+test('releasing a waiting reply says which browser asked', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  await sim.request('workspace/session/queue', { id: 'agent-a:s1', action: 'continue', phone: 'someone-else' })
+  assert.equal((sent.find(one => one.method === 'workspace/session/queue')!.params as { phone?: string }).phone, sim.id)
   sim.close()
 })
 

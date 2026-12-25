@@ -325,12 +325,14 @@ const PHONE_DEVICE_METHODS = new Set([
   // A sign-in belongs to the phone that started it.
   // A start and a message are remembered under a key too, when the device sends one.
   'workspace/session/start', 'workspace/session/send',
+  // Releasing a waiting reply sends it, so what the asking device may do is looked at.
+  'workspace/session/queue',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
   'screen/state', 'screen/windows', 'screen/apps', 'screen/icons', 'screen/start', 'screen/viewport', 'screen/input', 'screen/keyframe', 'screen/stats', 'screen/stop',
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
@@ -888,9 +890,9 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     // One list, each row with its kind: a browser and an assistant are listed and removed as a phone is.
     devices: service.devices().map(({ id, kind, name, tiers, createdAt, lastSeenAt, agreed, unusedOff }) => ({ id, ...(kind && kind !== 'phone' ? { kind } : {}), name, tiers, createdAt, lastSeenAt, route: service.routeOf(id),
       ...(kind === 'browser' && !readsConversations({ agreed }) ? { olderWords: true as const } : {}),
+      ...(unusedOff?.length ? { unusedOff } : {}),
       // A phone's alone: no other kind is ever sent a notification.
       ...(kind && kind !== 'phone' ? {} : { alerts: alertsOf(id) }) })),
-      ...(unusedOff?.length ? { unusedOff } : {}),
     pending: service.pending().map(({ id, kind, name, deviceId, requestedAt, code }) => ({ id, ...(kind !== 'phone' ? { kind } : {}), name, deviceId, requestedAt, code })),
     usedCodes: [...service.usedCodes()],
     replacedCodes: [...service.replacedCodes()],

@@ -18791,6 +18791,10 @@ export class Host {
       flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
       deviceKind: kindOf,
       heldDevice: device => this.#heldBrowser(device),
+      startsOnly: device => {
+        const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+        return row?.kind === 'browser' && !row.tiers.includes('answer')
+      },
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },

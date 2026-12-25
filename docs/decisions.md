@@ -11607,7 +11607,10 @@ field by field, because the page comes from a site and not from an app on the
 device. Its yes is always for once, and a choice that outlasts the page (a
 standing permission, a repeating plan, the Lead's limits, publishing a result)
 stays at the computer. A browser let in under the older words keeps what they
-said until it is allowed again.
+said until it is allowed again. The switches go off after thirty days without
+that browser, since a sign-in left open on a forgotten machine is the one nobody
+looks at. Starting work without answering means somebody else approves, so such
+a browser cannot write to a session that asks nobody.
 
 Rejected: granting a browser the phone's defaults as it pairs; one switch for
 both, since starting and approving together is the whole of it; leaving the

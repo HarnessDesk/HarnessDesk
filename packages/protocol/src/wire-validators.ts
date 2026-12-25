@@ -1595,7 +1595,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
     // Now is about one waiting reply, named.

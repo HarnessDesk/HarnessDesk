@@ -18,6 +18,9 @@ const allowsWithoutAsking = (option: ConfigOption, value: OptionValue): boolean 
 
 const widened = (option: ConfigOption, value: OptionValue): boolean => elevated(option, value) || allowsWithoutAsking(option, value)
 
+/** Whether a conversation stands on a permission setting that lets its agent do more than it would by itself, or answers for the person. */
+export const standsWidened = (options: readonly ConfigOption[]): boolean => permissions(options).some(option => widened(option, option.currentValue))
+
 /**
  * The setting a switch to another agent counts as ordinary: the first that widens nothing of the value its agent
  * recommends, the one it opens on, and then its choices in order (`fallbackValue`). A person's agent config may start

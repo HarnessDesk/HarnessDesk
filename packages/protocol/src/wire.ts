@@ -1270,7 +1270,7 @@ export interface HostMethods {
    * away. Run tier, as a reply is; `capabilities.queue` says a desk takes it. Answers `{}`; the queue as it now stands
    * arrives with the next thread read.
    */
-  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }; result: Record<string, never> | import('./phone.js').PhoneActProblem }
+  'workspace/session/queue': { params: { readonly id: string; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string } & PhoneCaller; result: Record<string, never> | import('./phone.js').PhoneActProblem }
   /**
    * A phone's later actions on what it is already shown (docs/phone-actions.md). `steer` adds the person's words to
    * the turn that is running, once per key, and never starts or stops one. `unread` is the opposite of `opened`.

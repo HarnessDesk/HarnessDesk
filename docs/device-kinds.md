@@ -115,6 +115,13 @@ desk and not only in the page:
   permissions are changed by (`phonePermissionValues`). A wider choice, or one
   that has another agent approve, is refused before anything is made. The page
   is offered only the choices it may pick (`startDefaults.permissions`).
+- **A session that asks.** With Start work alone a browser sends a message, words
+  for a turn or a waiting reply only to a session that still asks. One the person
+  set at the computer to run without asking, or to have another agent approve
+  (`standsWidened`), takes nothing from it: nobody who may approve would be
+  asked. The setting is read as the message arrives, and one that cannot be read
+  lets nothing through. The browser may make the session more careful, and then
+  write to it. A browser that may also answer, and a phone, are not held to this.
 - **Declining with a reason.** The reason goes to the agent as a message, so it
   needs Start work as well as Answer. With Answer alone a request is declined
   without one, and `capabilities.denyWithReason` is false.
@@ -148,13 +155,6 @@ today's words, and the two switches once that is done. Agreeing gives reading
 and nothing else: Start work and Answer are off after it, whatever the record
 carried from before.
 
-A browser's row changes one thing at a time (`phone/device/update` with `turn`
-or `agree`), and the desk changes that against what it holds. A window that read
-the row earlier cannot put back what another one took away, and a whole list of
-grants for a browser is refused.
-
-### What a browser is sent
-
 Both switches go off by themselves once the browser has not connected for thirty
 days (`BROWSER_UNUSED_MS`), and it goes on reading when it comes back. The days
 count from when it was last here, or from when the person last turned a switch
@@ -162,6 +162,13 @@ on if that is later. It is decided as the browser signs in, before it may ask fo
 anything, and the desk also looks as it starts and a few times a day, so the row
 of one that is still away says **Turned off after 30 days unused**. That line
 stays until the person moves the switch.
+
+A browser's row changes one thing at a time (`phone/device/update` with `turn`
+or `agree`), and the desk changes that against what it holds. A window that read
+the row earlier cannot put back what another one took away, and a whole list of
+grants for a browser is refused.
+
+### What a browser is sent
 
 A browser's page is served by the account's site, so it is sent less than a
 phone's app. Every answer is built by naming what goes in, against a declared

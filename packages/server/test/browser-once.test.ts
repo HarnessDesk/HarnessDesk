@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { approvalId, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedToOpen, runtimeId, sessionId, type Approval, type ConfigOption } from '@harnessdesk/protocol'
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
@@ -355,4 +355,57 @@ test('an answer kept under a key reaches a browser cut to its named fields, as a
     ['workspace/team/start', { id: 'goal-1', run: 'run-1' }], ['workspace/team/start', { id: '', problem: 'Look again.', code: 'previewGone' }], ['workspace/team/stop', { state: 'stopped' }],
     ['workspace/team/receipt', { state: 'started', id: 'goal-1', run: 'run-1' }], ['workspace/team/receipt', { state: 'failed', problem: 'Look again.', code: 'failed' }], ['workspace/team/receipt', { state: 'unknown' }], ['lead/thread/send', { messageId: 'message-1', revision: 4 }],
   ] as const) assert.deepEqual(browserDeskResult(method, { ...answer, ...extra }, ['read', 'run']), answer, method)
+})
+
+/** The permission lists an agent may stand on: its own, its mode, and the host's Approvals, which marks nothing. */
+const standing = (id: string, category: '_permissions' | 'mode', value: string, risk?: 'elevated' | 'high'): ConfigOption => ({
+  id, type: 'select', category, label: 'Permissions', currentValue: value, choices: [{ value: 'ask', label: 'Ask first' }, { value, label: 'Other', ...(risk ? { risk } : {}) }],
+})
+const ASKS = standing('approvals', '_permissions', 'ask-each')
+
+test('a browser with Start work alone cannot have a command run that nobody approves, wherever the session already stands', async t => {
+  let options: readonly ConfigOption[] = [ASKS], alone = true, released = 0
+  const { work, state } = await rig(t, {
+    startsOnly: device => device === 'browser-1' && alone, liveOptions: async () => options,
+    queueControl: async () => { released++ },
+  })
+  let n = 100
+  const each = (who: typeof BROWSER) => [
+    () => work.sessionSendOnce({ id: SESSION, text: 'Run it', key: key(++n), ...who }),
+    () => work.sessionSteer({ id: SESSION, text: 'Run it', key: key(++n), ...who }),
+    () => work.sessionQueue({ id: SESSION, action: 'continue', ...who }),
+    () => work.sessionQueue({ id: SESSION, action: 'now', reply: 'q-1', ...who }),
+  ]
+  const done = () => [state.sent.length, state.steered.length, released]
+  // A session that asks: what the agent wants to run waits for the computer or the phone, so the words go.
+  for (const act of each(BROWSER)) await act()
+  assert.deepEqual(done(), [1, 1, 2])
+  // One the person has set at the computer to run without asking, however its agent says so: nothing leaves.
+  for (const widened of [
+    standing('approvals', '_permissions', 'never', 'high'), standing('approvals', '_permissions', 'reviewer', 'elevated'), standing('mode', 'mode', 'bypass', 'high'),
+    standing(HOST_APPROVALS_OPTION_ID, '_permissions', 'allow'), { id: 'yolo', type: 'boolean', category: '_permissions', label: 'Approve everything', currentValue: true } as ConfigOption,
+  ]) {
+    options = [ASKS, widened]
+    for (const act of each(BROWSER)) await assert.rejects(act(), /does not ask before it runs commands/, widened.id)
+  }
+  assert.deepEqual(done(), [1, 1, 2])
+  // Taking a waiting reply back sends nothing. The person's phone, and a browser that may answer too, are as they were.
+  await work.sessionQueue({ id: SESSION, action: 'discard', ...BROWSER })
+  for (const act of each(PHONE)) await act()
+  alone = false
+  for (const act of each(BROWSER)) await act()
+  assert.deepEqual(done(), [3, 3, 7])
+})
+
+test('a session whose permissions cannot be read takes nothing from a browser with Start work alone, and its key stays free', async t => {
+  let fails = true
+  const { work, state } = await rig(t, { startsOnly: () => true, liveOptions: async () => { if (fails) throw new Error('The agent did not answer.'); return [ASKS] } })
+  const send = () => work.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(1), ...BROWSER })
+  await assert.rejects(send(), /did not answer/)
+  assert.deepEqual(state.sent, [])
+  fails = false
+  await send()
+  assert.deepEqual(state.sent, ['Tests first'])
+  const { work: none } = await rig(t, { startsOnly: () => true })
+  await assert.rejects(none.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(2), ...BROWSER }), /does not ask/)
 })

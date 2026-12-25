@@ -16,6 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
+import { standsWidened } from './switch-permissions.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -153,6 +154,8 @@ export interface PhoneWorkPorts {
    * throws when it may not. Undefined for any other device, which is asked nothing more than when its call arrived.
    */
   readonly heldDevice?: (device: string) => (() => void) | undefined
+  /** Whether this device may start work and may not answer: what it sends must leave every approval to someone who may. */
+  readonly startsOnly?: (device: string) => boolean
   /**
    * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
@@ -335,6 +338,9 @@ const NO_ORDINARY_START_SETTING = 'This agent has no ordinary permission setting
 
 /** A permission pick from a browser that is wider than what the session would open on, or lets another agent approve. */
 const WIDER_THAN_OPENS = 'From a browser, a session can only start as it would by itself or more careful. Choose this on the desk.'
+
+/** Words from a browser that may not approve, for a session that would not ask anyone. */
+const RUNS_WITHOUT_ASKING = 'This session does not ask before it runs commands, and this browser may not approve them. Make its permissions more careful first, or send this from the computer.'
 
 /** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
 export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
@@ -1294,6 +1300,7 @@ export class PhoneWork {
       if (this.#ports.leadHolds?.(runtime, session)) return said('leadHolds', 'The Lead is managing this conversation. Take it over on the desk to add to its turn.')
       if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
       if (!this.#ports.steers?.(runtime)) return said('cannotSteer', 'This agent cannot take words while it works. Send them as a reply and they wait for the turn to end.')
+      await this.#asksFirst(device.id, runtime, session)
       this.#target(params.id)
       // From here the words may leave. The key is freed only when it is known that they did not: the turn was over
       // before it could take them, or they were refused. An agent that did not confirm, or went away, may have taken
@@ -1604,12 +1611,25 @@ export class PhoneWork {
     if (!acts) return refuse('Send this on the desk.')
     const held = this.#ports.heldDevice?.(device.id)
     return acts.once<{ readonly queued?: boolean }>(device.id, key, 'session-send', message.id, async () => {
+      const { runtime, session } = this.#target(message.id)
+      await guarded(() => this.#asksFirst(device.id, runtime, session))
       let began = false
       try { return await this.sessionSend(message, undefined, stillHeld(held, () => { began = true })) } catch (error) {
         if (began) throw new PhoneActUnsettled()
         throw error
       }
     })
+  }
+
+  /**
+   * Holds what a browser with Start work alone sends to a session that still asks. The person let it start work and
+   * kept approving for themselves, and a session set to run without asking would have nobody approve. The setting is
+   * read as the session holds it now, and one that cannot be read lets nothing through.
+   */
+  async #asksFirst(device: string | undefined, runtime: RuntimeId, session: SessionId): Promise<void> {
+    if (device === undefined || !this.#ports.startsOnly?.(device)) return
+    const read = this.#ports.liveOptions
+    if (!read || standsWidened(await read(runtime, session))) refuse(RUNS_WITHOUT_ASKING)
   }
 
   async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<{ readonly queued?: boolean }> {
@@ -1631,6 +1651,8 @@ export class PhoneWork {
     const control = this.#ports.queueControl
     if (!control) return refuse('Continue or discard waiting replies on the desk.')
     if (params.action === 'continue' && params.reply !== undefined) return refuse('Continue releases every waiting reply.')
+    // Releasing a waiting reply sends it, whoever wrote it; discarding sends nothing.
+    if (params.action !== 'discard') await guarded(() => this.#asksFirst(params.phone, runtime, session))
     if (params.action === 'now') {
       // One waiting reply, sent now. Mid-turn it joins the turn where the agent takes words; where it cannot, the
       // desk's own "send now" would stop the turn, and a phone's never does: the reply stays waiting.
