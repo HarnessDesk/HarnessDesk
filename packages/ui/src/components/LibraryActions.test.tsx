@@ -16,6 +16,7 @@ import { libraryWriteToasts } from './LibraryWriteToast'
 vi.mock('./LibraryWriteToast', () => ({ libraryWriteToasts: vi.fn() }))
 import { StoreProvider } from '../state/context'
 import type { AppStore } from '../state/store'
+import { ShellProvider } from '../panels/views'
 import {
   AuthorDialog,
   ImportDialog,
@@ -160,6 +161,22 @@ it('previews before it applies, and applies exactly what was previewed', async (
   expect(document.body.querySelector('[data-testid="apply-summary"]')?.textContent).toContain(
     '1 change made, 1 skipped. Installed for Second Agent.',
   )
+})
+
+it('says that importing needs a second runtime, with the way to add one, where there is only one (#2933)', async () => {
+  const library: Library = { generatedAt: 1, home: HOME, runtimes: [runtimeId('one')], locations: [], entries: [], gaps: [] }
+  const onClose = vi.fn(), openAddRuntime = vi.fn()
+  await render(storeWith(async () => null), (
+    <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAddRuntime, openAgents: () => {}, reviewImports: () => {} }}>
+      <ImportDialog library={library} columns={columns.slice(0, 1)} onClose={onClose} onPlan={() => {}} />
+    </ShellProvider>
+  ))
+  expect(document.body.textContent).toContain('Importing needs two runtimes, and only First Agent is added.')
+  expect(document.body.querySelector('[role="radiogroup"]'), 'nothing to choose is not offered').toBeNull()
+  expect(buttonNamed('Preview')).toBeUndefined()
+  await click(buttonNamed('Add a runtime'))
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(openAddRuntime).toHaveBeenCalledOnce()
 })
 
 it('puts the import explanation in the dialog head and gives agent marks their own title-line gap', async () => {

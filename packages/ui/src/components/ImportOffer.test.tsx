@@ -129,6 +129,19 @@ it('waits until a runtime has finished a turn here, without even looking (#2333)
   expect(store.detections()).toBe(0)
 })
 
+/* What is found may belong to an agent that is on the Mac and not on the desk. The card then led to an import whose one
+   runtime stood under From and under To, with nothing to choose (#2933). */
+it('waits, without looking, until there are two runtimes to share between (#2933)', async () => {
+  const one = await mount({ runtimes: [runtime('codex', 'OpenAI Codex')] })
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  expect(one.detections()).toBe(0)
+  // A second account of the same runtime keeps the same skills and servers: there is still nothing to share.
+  const account = (id: string, name: string) => ({ ...runtime(id, name), presentation: { name, brand: 'codex' } }) as unknown as RuntimeInfo
+  const two = await mount({ runtimes: [account('codex', 'OpenAI Codex'), account('codex-2', 'Codex 2')] })
+  expect(container.textContent).not.toContain('Skills and servers to share')
+  expect(two.detections()).toBe(0)
+})
+
 it('routes to the Library and never asks again — following the signpost answers it', async () => {
   let reviewed = 0
   const store = await mount({}, () => {

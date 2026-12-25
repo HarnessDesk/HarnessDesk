@@ -37,6 +37,7 @@ import { DiffView } from '../editor'
 import { AlertIcon, CheckIcon, CrossIcon, TodoPendingIcon } from './Icons'
 import { ChoiceList, Row, Rows, RowChoice, Section, Toolbar, PageControls } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
+import { useShell } from '../panels/views'
 
 /**
  * The library's verbs: install, import, resolve, author, remove.
@@ -430,6 +431,7 @@ export const ImportDialog = ({
   onClose: () => void
   onPlan: (title: string, intents: readonly LibraryIntent[]) => void
 }) => {
+  const shell = useShell()
   const [source, setSource] = useState<RuntimeId | null>(null)
   const [target, setTarget] = useState<RuntimeId | null>(null)
 
@@ -511,6 +513,20 @@ export const ImportDialog = ({
     }
     const label = columns.find((one) => one.id === target)?.label ?? 'the runtime'
     onPlan(`Import into ${label}`, intents)
+  }
+
+  // One runtime under From and under To was a question with no answer (#2933).
+  if (columns.length < 2) {
+    return (
+      <Dialog title="Import between runtimes" onClose={onClose} footer={
+        <>
+          <Button variant="default" onClick={() => { onClose(); (shell.openAddRuntime ?? shell.openRuntimes)() }}>Add a runtime…</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        </>
+      }>
+        <Text as="p">{columns[0] ? `Importing needs two runtimes, and only ${columns[0].label} is added.` : 'Importing needs two runtimes, and none is added.'}</Text>
+      </Dialog>
+    )
   }
 
   return (

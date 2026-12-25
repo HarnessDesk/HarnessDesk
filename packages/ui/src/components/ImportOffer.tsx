@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import type { ImportableConfig } from '@harnessdesk/protocol'
 
 import { useRuntime, useSnapshot, useStore } from '../state/context'
+import type { AppSnapshot } from '../state/store'
 import type { NoticeMessage } from '../design'
 import { useShell } from '../panels/views'
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
@@ -31,6 +32,10 @@ import { hasWorkedHere } from '../lib/first-run'
  * It waits until a runtime has been set up and used here (`hasWorkedHere`):
  * a pointer to more setup is not what a person who has not sent a first
  * message needs first.
+ *
+ * It waits for a second runtime too (`canShare`). What is found can belong to
+ * an agent that is on this machine and not on the desk, and the import it
+ * leads to goes from one added runtime to another (#2933).
  *
  * What it found goes under the title rather than inside it, and by *kind*,
  * never by the detector's own label — those labels carry full absolute paths
@@ -107,6 +112,10 @@ const whatWasFound = (items: readonly ImportableConfig[]): string => {
   return `${nouns.slice(0, -1).join(', ')} and ${nouns[nouns.length - 1] ?? ''}`
 }
 
+/** Two runtimes to share between. Accounts of one runtime keep the same skills and servers, so the host's import counts them as one, by brand; so does this. */
+const canShare = ({ runtimes }: Pick<AppSnapshot, 'runtimes'>): boolean =>
+  new Set(runtimes.map(({ presentation }) => presentation.brand ?? presentation.name.toLowerCase().replace(/\s+/g, ''))).size > 1
+
 /**
  * The offer to import what the other agents on this machine already have, as
  * a message for whichever surface the person keeps it on. Detection runs only
@@ -120,7 +129,7 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
   const runtime = useRuntime()
   // Not before a runtime has been used here: a newcomer's first card asked them to import skills before they had sent
   // anything (#2333). It is not answered, only not yet asked.
-  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot)
+  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot) || !canShare(snapshot)
   const cacheKey = `${runtime.id}:${snapshot.workspace?.path ?? ''}`
 
   useEffect(() => {
