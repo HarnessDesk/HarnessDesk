@@ -135,10 +135,10 @@ loop starts again when the page first says the scene has come on screen. Under
 reduced motion both stay on the last picture.
 
 A home scene says it is ready (`hdDemoReady`) only when its own picture is in
-the page: `site-demo/home-ready.ts` knows each by words only it draws, and the
-scenes that hold a page wait for that page. The website covers its still with
-the scene on that word, so a scene that spoke before it had drawn would show
-an empty window where a picture was.
+the page: `packages/ui/site-demo/home-ready.ts` knows each by words only it
+draws, and the scenes that hold a page wait for that page. The website covers
+its still with the scene on that word, so a scene that spoke before it had
+drawn would show an empty window where a picture was.
 
 Every size ends its picture on a whole row: a table on its last row, a diff
 between two lines, a list after an item. When a scene's content changes,
