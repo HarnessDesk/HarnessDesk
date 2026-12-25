@@ -201,7 +201,11 @@ test('what a seat asks comes first, the person’s stop is said, and a merge the
   const facts = atReferee([check(A, 0), review(A, 'approve')])
   const landed = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
     cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'merged')] })!
-  assert.deepEqual([landed.state, landed.landing, landed.needs.length], ['done', 'landed', 0])
+  assert.deepEqual([landed.state, landed.landing, landed.needs.length, landed.landedInPlace, landed.steps.at(-1)!.outcome], ['done', 'landed', 0, undefined, 'merged'])
+  // Approved on the branch the Team worked on: it is where it belongs, and nobody merged anything.
+  const approved = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'complete' } }),
+    cards: [...facts.cards.slice(0, 3), { ...card(4, 'referee', 'done', 'merged'), handoff: JSON.stringify({ comparisonMerge: { already: true } }) }] })!
+  assert.deepEqual([approved.state, approved.landing, approved.landedInPlace, approved.steps.at(-1)!.outcome], ['done', 'landed', true, 'approved'])
 
   // A Run from the window says desk, one from another door says other, and neither carries a phone's name.
   assert.equal(phoneTeamRun(atReferee([], A, [], { startedBy: null }))!.startedBy, 'desk')

@@ -571,7 +571,9 @@ export class Flows implements TeamFlows {
       const merged = merge
         ? await this.#port.mergePersonAttempt!(stored.goal, picked.at, expectedBranch, prepare)
         : await this.#port.verifyPersonMerge(stored.goal, picked.at, expectedBranch)
-      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now() } })
+      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now(),
+        // The Team worked on this branch itself: the answer approves the change there, and nothing was merged.
+        ...(!merge && picked.branch === merged.branch ? { already: true } : {}) } })
     }
     return this.#review.decidePerson(stored.goal, run, card, candidate, verdict, async () => {
       const key = `${run}:${card}`

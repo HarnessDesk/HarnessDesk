@@ -57,6 +57,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
+import { shownOutcome } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
 import { lifecycleWords } from '../lib/findings'
@@ -206,7 +207,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
         ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
           {abandon}</ToolBodyPinnedFoot>
         : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
-      {card.outcome && <Section title="Answer"><Words>{wordOf(card.outcome)}</Words>
+      {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card)!)}</Words>
         {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
         {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
       {!(door && onAnswer && onPickAttempt) && abandon}

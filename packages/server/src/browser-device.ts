@@ -103,6 +103,7 @@ export const browserTeamRun = (page: unknown): BrowserTeamRun => {
       } : null
     }),
     landing: oneOf(from['landing'], ['not-ready', 'waiting-for-you', 'landed'] as const) ?? 'not-ready',
+    ...(from['landedInPlace'] === true ? { landedInPlace: true as const } : {}),
   }
 }
 

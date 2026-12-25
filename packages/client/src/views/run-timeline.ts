@@ -2,6 +2,7 @@ import { ruleTitleWords, checkRetryRefusal, endedOnPersonAnswer, currentTurn, is
 import { lifecycleWords } from './words.js'
 import { reviewPublication, runPublication, type ReviewPublication } from './review-publication.js'
 import { wordOf } from './words.js'
+import { shownOutcome } from './answer-words.js'
 import { pendingFlowCards, runNeedsAttention } from './run-attention.js'
 import { runStory } from './run-story.js'
 import { runStopper, stoppedTitle } from './run-stopper.js'
@@ -321,7 +322,8 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
       const timing = runCardTiming(execution, card, inFlight, since, input.sessions)
       const { working, stoppedWork, durationMs } = timing
-      const outcome = card.outcome == null ? null : wordOf(card.outcome)
+      const shown = role?.kind === 'person' ? shownOutcome(card) : card.outcome ?? null
+      const outcome = shown === null ? null : wordOf(shown)
       let status: string = outcome ?? (working ? 'Working' : card.state === 'done' ? 'Done' : card.state === 'abandoned' ? 'Abandoned' : card.state === 'blocked' ? 'Blocked' : 'Waiting')
       let title = `#${id} · ${card.title}`
       let kind: RunTimelineRow['kind'] = 'card'

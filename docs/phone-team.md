@@ -208,6 +208,12 @@ the commit it read is not the subject. A verdict approves only when its word is
 person on recorded evidence, it is the word that rule requires. A request for
 changes is never an approval, whatever rules the Flow routes on it.
 
+A person's `merged` answer reads `landed`. Where the Team worked on the branch
+the change belongs on, as in a project with only `main`, the answer approved
+the change there and nothing was merged: `landedInPlace` is then `true` and the
+step's `outcome` is `approved`, so a phone says approved and not merged. The
+outcome the desk keeps, which a Flow routes on, is `merged` in both.
+
 Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 `waiting-for-you` only when every check passed, a role the Flow declares
 independent of a writing role approved the subject, no review of the subject

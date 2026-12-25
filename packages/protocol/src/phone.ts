@@ -1270,6 +1270,7 @@ export interface BrowserTeamRun {
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: PhoneTeamRun['landing']
+  readonly landedInPlace?: PhoneTeamRun['landedInPlace']
 }
 
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
@@ -1583,6 +1584,8 @@ export interface PhoneTeamRun {
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: 'not-ready' | 'waiting-for-you' | 'landed'
+  /** With `landed`: the change was made on the branch it belongs on, so the person approved it there and nothing was merged. */
+  readonly landedInPlace?: true
 }
 
 /**

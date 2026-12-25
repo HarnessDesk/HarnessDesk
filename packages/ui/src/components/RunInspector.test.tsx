@@ -305,6 +305,15 @@ it('reads a person’s sentence and declared outcomes as inert text', () => {
   const view = render({ input: fixture, selectedRow: 'person-4-4' })
   try { expect(view.container.textContent).toContain('Answer the review'); expect(view.container.textContent).toContain('Approved'); expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull() } finally { view.close() }
 })
+it('says approved where the person’s answer merged nothing, and merged where it did', () => {
+  const fixture = runFixture('person')
+  for (const [already, said] of [[true, 'Approved'], [false, 'Merged']] as const) {
+    const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'merged',
+      handoff: JSON.stringify({ comparisonMerge: { version: 1, run: fixture.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'a'.repeat(40), branch: 'main', at: 1, ...(already ? { already } : {}) } }) } : card)
+    const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4' })
+    try { expect(sectionText(view.container, 'Answer')).toContain(said) } finally { view.close() }
+  }
+})
 it('reads findings rows and falls back to the Run when the selected card is gone', () => {
   const fixture = runFixture()
   const view = render({ input: fixture, selectedRow: 'findings-3' })

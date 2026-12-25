@@ -172,7 +172,7 @@ const RUN_PAGE = {
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1, laterField: 'later-value' },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000, laterField: 'later-value' }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
-  landing: 'waiting-for-you',
+  landing: 'landed', landedInPlace: true,
 }
 const RUN_PAGE_FOR_A_BROWSER = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review' }, startedBy: 'phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
@@ -185,7 +185,7 @@ const RUN_PAGE_FOR_A_BROWSER = {
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1 },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000 }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false }],
-  landing: 'waiting-for-you',
+  landing: 'landed', landedInPlace: true,
 }
 
 const KEY = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e004'

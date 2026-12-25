@@ -1,4 +1,4 @@
-import { pendingFlowCards } from '@harnessdesk/client/views'
+import { pendingFlowCards, shownOutcome } from '@harnessdesk/client/views'
 import { FlowHostWork } from './FlowHostWork'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -670,7 +670,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                 : placement?.column === 'needs' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-              const outcome = intent.state === 'done' && !reason ? intent.outcome : null
+              const outcome = intent.state === 'done' && !reason ? shownOutcome(intent) : null
               return [copy.holderName, copy.note, reason, stateWords, intent.role && stepName(intent.role),
                 outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
@@ -1086,7 +1086,7 @@ const IntentCard = ({
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
   const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null))
-  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(intent.outcome) : null
+  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent)!) : null
   const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
@@ -1098,7 +1098,7 @@ const IntentCard = ({
   const face = assignee ? <IconTile variant="bare" shape="face" size="navigation">{mark}</IconTile> : null
   /* The card in columns: what it asks of a person, the answer it left, its age and the part it plays. */
   const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? placement.why : null)
-  const answer = !asks && intent.outcome ? stepName(intent.outcome) : null
+  const answer = !asks && intent.outcome ? stepName(shownOutcome(intent)!) : null
   const age = describeAge(now - intent.updatedAt)
   const summary = evidenceSummary(evidence, intent.state === 'done')
   const waitsOn = !dependency && intent.dependsOn.length > 0
