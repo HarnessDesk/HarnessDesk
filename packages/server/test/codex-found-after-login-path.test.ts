@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CodexRuntime } from '@harnessdesk/adapter-codex'
 
 import { Host, StateStore, type HostOptions } from '../src/index.js'
-import { applyLoginShellPath } from '../src/installs/shell-path.js'
+import { applyLoginShellPath, type PathCache } from '../src/installs/shell-path.js'
 import { silent } from './fixtures/harness.js'
 
 /**
@@ -227,4 +227,56 @@ test('a Codex installed while the window was elsewhere is found on the return, w
 
   await host.call('runtime/lookAgain', {})
   await until(() => reason() === 'ready', 'the installed Codex was not found')
+})
+
+test('a Codex in a folder that only a file the profile loads names is found on the return (#2923)', { skip: process.platform === 'win32', timeout: 30_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-codex-sourced-'))
+  const tools = join(root, 'tools')
+  const empty = join(root, 'empty')
+  await mkdir(tools)
+  await mkdir(empty)
+  const launched = process.env['PATH']
+  process.env['PATH'] = empty
+  const runtime = new CodexRuntime({
+    binaryPath: null, discovery: { locations: [] }, clientName: 'harnessdesk-test', codexHome: join(root, 'codex'),
+  })
+  // The profile's own files have not changed since this was learned, so no stamp says anything.
+  let stored: PathCache = { shell: '/bin/sh', stamps: {}, path: empty, checkedAt: 0 }
+  let asked = 0
+  const host = new Host({
+    logger: silent, state: new StateStore(join(root, 'state.json')), version: '9.9.9', catalogRefreshMs: 0, retryDelaysMs: [],
+    // What `createDefaultHost` does, with its shell scripted.
+    refreshPath: (agentMissing) => applyLoginShellPath({
+      agentMissing,
+      home: root,
+      env: { SHELL: '/bin/sh', PATH: empty },
+      exists: (path) => path === '/bin/sh',
+      list: () => [],
+      stampOf: () => null,
+      cache: { read: () => stored, write: (entry) => { stored = entry } },
+      run: async () => {
+        asked += 1
+        return `__HARNESSDESK_PATH__${tools}:${empty}__HARNESSDESK_PATH__`
+      },
+    }).settled,
+  })
+  host.register(runtime)
+  t.after(async () => {
+    await host.dispose()
+    process.env['PATH'] = launched
+    await rm(root, { recursive: true, force: true })
+  })
+  const reason = () => { const health = runtime.health(); return health.state === 'unavailable' ? health.reason : health.state }
+  await host.start()
+  await until(() => reason() === 'notInstalled', 'the first look did not finish')
+
+  const codex = join(tools, 'codex')
+  await writeFile(codex, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' "$@"\n`)
+  await chmod(codex, 0o755)
+  await host.call('runtime/lookAgain', {})
+  await until(() => reason() === 'ready', 'the installed Codex was not found')
+
+  stored = { ...stored, checkedAt: 0 }
+  await host.call('runtime/lookAgain', {})
+  assert.equal(asked, 1, 'with nothing missing the shell is left alone, however old its answer')
 })

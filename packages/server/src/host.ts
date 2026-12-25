@@ -661,6 +661,12 @@ const ASSISTANT_TOOL_MS = 5 * 60_000
  */
 const RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000, 3_000, 5_000]
 type UnavailableReason = Extract<RuntimeHealth, { readonly state: 'unavailable' }>['reason']
+/** What a person can put right in a terminal: no program, one that would not answer, one too old. */
+const FIXED_IN_A_TERMINAL: readonly UnavailableReason[] = ['notInstalled', 'unreadable', 'versionTooOld']
+const unavailableFor = (runtime: AgentRuntime, reasons: readonly UnavailableReason[]): boolean => {
+  const health = runtime.health()
+  return health.state === 'unavailable' && reasons.includes(health.reason)
+}
 const HELD_ALLOW = 'allow'
 const HELD_REFUSE = 'refuse'
 
@@ -872,9 +878,10 @@ export interface HostOptions {
   readonly retryDelaysMs?: readonly number[]
   /**
    * Reads the PATH again and makes it this process's own, for a person who has
-   * just installed something. Absent, the PATH stays as it is.
+   * just installed something. `agentMissing` says that a runtime here has no
+   * program it could run. Absent, the PATH stays as it is.
    */
-  readonly refreshPath?: () => Promise<unknown>
+  readonly refreshPath?: (agentMissing: boolean) => Promise<unknown>
   /** How long a runtime can remain unused before its process is stopped. */
   readonly idleStopMs?: number
   /** How long a finished Seat stays quiet before its live handle is released. */
@@ -4436,7 +4443,8 @@ export class Host {
    */
   async #lookAgain(): Promise<void> {
     if (this.#disposed) return
-    await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.()).then(() => {}, (error: unknown) => {
+    const missing = (): boolean => [...this.#runtimes.values()].some((runtime) => unavailableFor(runtime, FIXED_IN_A_TERMINAL))
+    await (this.#readingPath ??= Promise.resolve().then(() => this.options.refreshPath?.(missing())).then(() => {}, (error: unknown) => {
       this.#logger.warn('reading the PATH again failed', { error: error instanceof Error ? error.message : String(error) })
     }).finally(() => { this.#readingPath = null; this.#beginLook() }))
   }
@@ -4450,7 +4458,7 @@ export class Host {
     const look = async (): Promise<void> => {
       do {
         this.#lookOnceMore = false
-        await this.#askAgain(['notInstalled', 'unreadable', 'versionTooOld'], 'the person came back to the window', true)
+        await this.#askAgain(FIXED_IN_A_TERMINAL, 'the person came back to the window', true)
       } while (this.#lookOnceMore && !this.#disposed)
     }
     this.#lookingAgain = look().catch((error: unknown) => {
@@ -4511,10 +4519,7 @@ export class Host {
       if (this.#startingRuntimes.has(id)) await this.#startOne(runtime)
       // Still going after the deadline: left alone. Asking joins it, so there is nothing to ask.
       if (this.#disposed || this.#startingRuntimes.has(id)) return
-      const waiting = (): boolean => {
-        const health = runtime.health()
-        return health.state === 'unavailable' && reasons.includes(health.reason)
-      }
+      const waiting = (): boolean => unavailableFor(runtime, reasons)
       if (!waiting()) return
       if (onlyIfFound && runtime.canRunProgram) {
         const found = await runtime.canRunProgram().catch(() => false)
