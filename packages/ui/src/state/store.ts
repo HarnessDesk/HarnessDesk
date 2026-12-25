@@ -12938,7 +12938,7 @@ export class AppStore {
    * the repeat check below never had anything to find. A failure that fires
    * twice in a row used to show two persistent error toasts instead of one.
    */
-  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number } | null = null
+  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number; readonly subject?: string } | null = null
 
   /** Public controls report the outcome of their own action here. */
   notice(level: NoticeLevel, message: string, action?: NoticeAction): void {
@@ -12960,7 +12960,7 @@ export class AppStore {
     // toast is already exempt from being suppressed by it, and letting one
     // set the record anyway would make a *later* plain toast with the same
     // words look like a repeat of an action toast it has nothing to do with.
-    if (!action) this.#lastToast = { level, message, at: now }
+    if (!action) this.#lastToast = { level, message, at: now, subject }
     const notice: Notice = {
       id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
       class: 'result',
@@ -13031,11 +13031,54 @@ export class AppStore {
     this.#patch({ notices: this.#snapshot.notices.filter((entry) => entry.id !== id) })
   }
 
+  readonly #noticeWithdrawals = new Set<(subject: string) => void>()
+
+  /** Called with the subject of a notice that no longer holds, so a toast already shown can leave. */
+  onNoticeWithdrawn(listener: (subject: string) => void): () => void {
+    this.#noticeWithdrawals.add(listener)
+    return () => { this.#noticeWithdrawals.delete(listener) }
+  }
+
+  /** Takes back what was said about one subject: waiting, on screen, and its copy in the inbox. */
+  #withdrawNotice(subject: string): void {
+    if (this.#lastToast?.subject === subject) this.#lastToast = null
+    const { notices, inbox } = this.#snapshot
+    if (notices.some(entry => entry.subject === subject)) this.#patch({ notices: notices.filter(entry => entry.subject !== subject) })
+    if (inbox.some(entry => entry.id === subject)) this.#setInbox(inbox.filter(entry => entry.id !== subject))
+    for (const listener of this.#noticeWithdrawals) listener(subject)
+  }
+
   // ----------------------------------------------------------------- plugins
+
+  /** Subjects warned about in this window: with warnings muted, the toast has no inbox copy to find it by. */
+  readonly #pluginStartWarnings = new Set<string>()
+
+  /** Until the whole list was read, a plugin that is not in it may only be unread. */
+  #pluginsListed = false
+
+  /** Says an installed plugin did not start. Withdrawn once it runs or is uninstalled. */
+  pluginStartWarning(pluginId: string, message: string): void {
+    const subject = `${PLUGIN_START_SUBJECT}${pluginId}`
+    this.#pluginStartWarnings.add(subject)
+    this.resultNotice('warning', message, undefined, undefined, subject)
+  }
+
+  #withdrawSettledPluginStarts(plugins: AppSnapshot['plugins']): void {
+    // The inbox is saved, so a copy can be from before this window opened.
+    const kept = this.#snapshot.inbox.map(entry => entry.id).filter(id => id.startsWith(PLUGIN_START_SUBJECT))
+    for (const subject of new Set([...this.#pluginStartWarnings, ...kept])) {
+      const plugin = plugins.find(entry => `${PLUGIN_START_SUBJECT}${entry.identity.id}` === subject)
+      if (plugin ? plugin.state.type !== 'active' : !this.#pluginsListed) continue
+      this.#pluginStartWarnings.delete(subject)
+      this.#withdrawNotice(subject)
+    }
+  }
 
   async loadPlugins(): Promise<void> {
     try {
-      this.#patch({ plugins: await this.transport.request('plugin/list', {}) })
+      const plugins = await this.transport.request('plugin/list', {})
+      this.#pluginsListed = true
+      this.#patch({ plugins })
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
@@ -13797,6 +13840,8 @@ export class AppStore {
         next.listPrefs !== this.#snapshot.listPrefs || next.loadingSessions !== this.#snapshot.loadingSessions ||
         next.draftHandoff !== this.#snapshot.draftHandoff || next.planEdits !== this.#snapshot.planEdits) this.#transcriptChange++
     this.#snapshot = next
+    // Both a fresh list and a live update can settle an install.
+    if (patch.plugins) this.#withdrawSettledPluginStarts(patch.plugins)
     // A requested roster follows every folder transition, including the native picker and No folder.
     if (agentsFolderChanged && this.#agentsRequested) void this.loadAgents()
     // Remembered like any change of layout, unless it came through
@@ -13937,6 +13982,9 @@ export interface TurnUndo {
   readonly unrecoverable: boolean
   readonly partial: boolean
 }
+
+/** The subject of a warning that a plugin was installed but did not start, before the plugin's id. */
+const PLUGIN_START_SUBJECT = 'plugin-start:'
 
 /** The subject of a toast about one agent's new-session options (`#tellDraftOptionsFailure`). */
 const DRAFT_OPTIONS_SUBJECT = 'draft-options:'
