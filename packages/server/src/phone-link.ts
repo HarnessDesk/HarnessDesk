@@ -19,7 +19,7 @@ import { PhoneCardsFeed } from './phone-cards.js'
 import type { PhoneScreenLink } from './phone-screen.js'
 import { phoneAutonomy, phoneConsent, phoneConsentCall, phoneInbox, WorkspaceFeed } from './phone-work.js'
 import { folderName } from './phone-redact.js'
-import { phoneAlertsOf } from '@harnessdesk/protocol'
+import { LEAD_AGENT_REFUSAL_TEXT, phoneAlertsOf } from '@harnessdesk/protocol'
 import type { Approval, PhoneTeamRun } from '@harnessdesk/protocol'
 import { phoneTeamRunLight } from './phone-team-run.js'
 
@@ -141,6 +141,9 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/wrap': 'run',
     // The person's Done or Drop on a Lead work item: it closes the record, never a chat, Team or pull request.
     'lead/work/close': 'run',
+    // What is done, line by line: the desk's own look, and the person's word. Approving a command stays at the computer.
+    'lead/work/check': 'run',
+    'lead/work/judge': 'run',
     'lead/thread/send': 'run',
     'lead/stop': 'run',
     'lead/resume': 'run',
@@ -483,7 +486,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       const code = wireCodeOf(error) ?? 'methodFailed'
       log.info('phone request failed', { device: device.id, method, code })
       if (assistant) throw assistantError(code)
-      const said = error instanceof Error ? error.message : String(error)
+      // A phone from before agents ran the Lead has no words for these codes; it shows the sentence it is sent.
+      const said = Object.hasOwn(LEAD_AGENT_REFUSAL_TEXT, code) ? LEAD_AGENT_REFUSAL_TEXT[code]! : error instanceof Error ? error.message : String(error)
       throw new PhoneCallError(code, browser ? browserRefusalWords(said, host.accountNames?.() ?? []) : said)
     }
   }

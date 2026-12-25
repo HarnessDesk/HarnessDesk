@@ -29,9 +29,9 @@ const rig = async (t: TestContext, previous?: { stateDir: string; repo: Awaited<
 }
 const window = { id: 'window:main', label: 'Desktop' }
 
-test('presence methods answer through the host: a device is marked, the brief is off, an ask is tracked from the journal', async t => {
+test('presence methods answer through the host: a device is marked, the brief is on at half past seven, an ask is tracked from the journal', async t => {
   const r = await rig(t)
-  assert.deepEqual(await r.host.call('lead/brief/read', {}), { enabled: false, at: '07:30' })
+  assert.deepEqual(await r.host.call('lead/brief/read', {}), { enabled: true, at: '07:30' })
   assert.deepEqual(await r.host.call('lead/brief/update', { enabled: true, at: '06:45' }), { enabled: true, at: '06:45' })
   await r.journal.appendReply('Start it?', undefined, { question: 'Start it?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start', expiresInMinutes: 30 })
   const view = await r.host.call('lead/presence/read', { device: window, active: true })

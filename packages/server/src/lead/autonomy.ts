@@ -5,7 +5,7 @@ import { leadAutonomyMode, leadRulesAddendum } from '@harnessdesk/lead'
 import { LEAD_AUTONOMY_CHANGES_KEPT, LEAD_AUTONOMY_DEFAULTS, LEAD_AUTONOMY_KINDS, LEAD_RULE_DEFAULTS, LEAD_RULE_LIMITS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, parseLeadAutonomySet, parseLeadDeadlineSet,
   parseLeadAutonomyChange, parseLeadRulesUpdate, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyMode, type LeadAutonomyModes, type LeadAutonomyRecord, type LeadAutonomySet, type LeadAutonomyView,
   type LeadDeadline, type LeadDeadlineSet, type LeadRuleSectionId, type LeadRuleSectionView, type LeadRulesUpdate, type LeadRulesView, type LeadRuleVersion,
-  type LeadWakeRecord, LEAD_AUTONOMY_LABELS, LEAD_SETTINGS_PROPOSAL_LIMITS, parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide, parseLeadSettingsProposal,
+  type LeadWakeRecord, LEAD_AUTONOMY_LABELS, LEAD_AUTONOMY_MODE_LABELS, LEAD_SETTINGS_PROPOSAL_LIMITS, parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide, parseLeadSettingsProposal,
   type LeadAutonomyPropose, type LeadProposalEvent, type LeadRulesPropose, type LeadSettingsChange, type LeadSettingsDecide, type LeadSettingsProposal,
   type LeadSettingsProposeResult } from '@harnessdesk/protocol'
 import { phoneAppliesAtDesk } from '../phone-redact.js'
@@ -20,7 +20,7 @@ export const LEAD_OBSERVED_NOTES: Readonly<Record<LeadAutonomyKind, string>> = O
   stuck: 'Would have said a run had gone quiet.',
   repeat: 'Would have opened a scheduled goal.',
   mention: 'Would have answered a comment that addressed the Lead.',
-  brief: 'Would have sent the morning brief.',
+  brief: 'Would have sent the morning summary.',
 })
 const WAKE_SOURCE: Readonly<Record<LeadAutonomyKind, LeadWakeRecord['source']>> = Object.freeze({
   'desk-change': 'desk-change', stuck: 'desk-change', repeat: 'schedule', mention: 'trigger', brief: 'schedule' })
@@ -48,7 +48,6 @@ export interface LeadAutonomyPorts {
   /** One line in the Lead's thread saying what the person's Apply changed (#2176). */
   readonly receipt?: (text: string) => Promise<void>
 }
-const MODE_WORDS: Readonly<Record<LeadAutonomyMode, string>> = { off: 'Off', observe: 'Observe', act: 'Act' }
 
 interface SectionFile { versions: LeadRuleVersion[]; acked?: number }
 interface Stored {
@@ -414,7 +413,7 @@ export class LeadAutonomyStore {
           await this.ports.journal.setAutonomy(this.#record({ ...current, [change.autonomy]: change.to }), record)
         }
         close('applied')
-        applied = `Applied · ${LEAD_AUTONOMY_LABELS[change.autonomy].title}, ${MODE_WORDS[change.to]}`
+        applied = `Applied · ${LEAD_AUTONOMY_LABELS[change.autonomy].title}, ${LEAD_AUTONOMY_MODE_LABELS[change.to]}`
         return 'applied' as const
       }
       if ((this.#latest(change.section)?.version ?? 0) !== change.fromVersion ||

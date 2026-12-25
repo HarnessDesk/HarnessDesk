@@ -167,7 +167,7 @@ test('#2107: asking again moves the card, a No stands until the person writes, a
   await r.tool('memory_propose', { text: 'Deploys happen on Tuesdays.', kind: 'fact' })
   await r.host.call('lead/memory/change', { action: 'dismiss', id: note.id! })
   const status = (await r.status())!
-  assert.match(status, /- Stuck nudges: act to off — declined by the person[^\n]*\(proposed [0-9-]+ [0-9:]+, asked again [0-9-]+ [0-9:]+, declined [0-9-]+ [0-9:]+\)/, status)
+  assert.match(status, /- Say when work goes quiet: act to off — declined by the person[^\n]*\(proposed [0-9-]+ [0-9:]+, asked again [0-9-]+ [0-9:]+, declined [0-9-]+ [0-9:]+\)/, status)
   assert.ok(!status.includes(`[${firstId}]`), 'no proposal ids in the settings status (#2167)')
   assert.match(status, /\n- declined by the person[^\n]*Deploys happen on Tuesdays\.[^\n]*\(proposed [0-9-]+ [0-9:]+, asked again [0-9-]+ [0-9:]+, declined [0-9-]+ [0-9:]+\)/, status)
   assert.ok(!status.includes(note.id!), 'no memory proposal id either (#2167)')
@@ -327,7 +327,7 @@ test('#2176: Apply on a settings proposal leaves one receipt with the section an
   assert.equal(result(await r.tool('autonomy_propose', { kind: 'stuck', mode: 'off' })).outcome, 'created')
   const again = (await r.host.call('lead/autonomy/read', {})).proposals!.find(one => one.state === 'pending')!.id
   await r.host.call('lead/settings/decide', { id: again, decision: 'apply' })
-  assert.deepEqual(receipts(r), ['Applied · How to talk to me, version 1', 'Applied · Stuck nudges, Off'])
+  assert.deepEqual(receipts(r), ['Applied · How to talk to me, version 1', 'Applied · Say when work goes quiet, Off'])
   assert.equal(result(await r.tool('rules_propose', { section: 'talk', add: 'Say what you need from me last.' })).outcome, 'created')
   const second = (await r.host.call('lead/autonomy/read', {})).proposals!.find(one => one.state === 'pending')!.id
   await r.host.call('lead/settings/decide', { id: second, decision: 'apply' })

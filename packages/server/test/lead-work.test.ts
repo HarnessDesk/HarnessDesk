@@ -34,9 +34,9 @@ const rig = async (t: TestContext) => {
   const chat = (id: string, stage: LeadStage, reason = stage === 'idle' ? 'idle' : stage === 'working' ? 'running' : 'worker-approval', turn?: string) => { chats.set(id, { stage, reason, ...(turn ? { turn } : {}) }) }
   return { ledger, ports, chats, teams, prs, published, chat, file: ports.file, home, notes,
     tick: (ms: number) => { now += ms }, now: () => now, reply: () => { replies++ }, ask: () => { asked++ }, turn: () => ++revision,
-    inProject: (name: string) => { project = name }, approveRetry: async (id: string | null) => {
+    inProject: (name: string) => { project = name }, approveRetry: async (id: string | null, on = ledger) => {
       retryAnswer = id
-      if (id) await ledger.validateRetryAsk({ question: 'Start another chat for "Fix the login redirect" instead of continuing the existing chat?',
+      if (id) await on.validateRetryAsk({ question: 'Start another chat for "Fix the login redirect" instead of continuing the existing chat?',
         options: [{ id: 'start', label: 'Start another chat', starts: true }, { id: 'later', label: 'Not now' }], recommended: 'later',
         retryOf: { item: 'work-1', attempt: 'fixture:a' } }, id)
     }, reopen: () => LeadWorkLedger.open(ports) }
@@ -1204,4 +1204,127 @@ test('reminder reads released after a lifetime ends cannot send or settle old wo
     delivered: async () => { effects++ }, retrying: async () => { effects++ } } as any,
   { available: () => available, outcome: () => 'said', retry: async () => { effects++; return true } })
   assert.equal(effects, 0)
+})
+
+test('work whose lines are not all shown stays for the person; only what is found out for these files, or their own word, ends it', async t => {
+  const r = await rig(t), one = async () => { await r.ledger.refresh(); return (await r.ledger.board('all')).items[0]! }
+  const claim = await r.ledger.claim({ title: 'Write the note', quotes: [], lines: [{ text: 'It passes', need: 'check', check: 'test' }, { text: 'It looks right', need: 'look' }] })
+  assert.ok(!('problem' in claim))
+  r.chat('fixture:a', 'working'); await r.ledger.started(claim, 'fixture:a', { head: 'aaaaaaa', dirty: [] })
+  assert.deepEqual([(await one()).stage, r.ledger.proving('fixture:a')], ['working', 'work-1'])
+  r.chat('fixture:a', 'idle'); await r.ledger.refresh()
+  // A reply about something else, before the desk found anything out, does not finish it.
+  r.reply(); assert.equal((await one()).stage, 'in-review')
+  await r.ledger.prove({ id: 'work-1', version: 'bbbbbbb', lines: [{ line: 'line-1', mark: { kind: 'check', passed: true, name: 'test', version: 'bbbbbbb', at: r.now() } }] })
+  r.reply(); assert.equal((await one()).stage, 'in-review', 'the line for the person is still open')
+  const reopened = await r.reopen(); assert.deepEqual((await reopened.evidence('work-1')).start, { head: 'aaaaaaa', dirty: [] }, 'what the files were at the start is kept')
+  await r.ledger.prove({ id: 'work-1', version: 'bbbbbbb', lines: [{ line: 'line-2', mark: { kind: 'person', version: 'bbbbbbb', at: r.now() } }] })
+  assert.deepEqual([(await one()).stage, (await one()).outcome], ['done', 'done'])
+  // The Lead adds a line; it can neither mark one nor go past what one item holds.
+  const second = await r.ledger.claim({ title: 'Another', quotes: [], lines: [{ text: 'It passes', need: 'look' }] })
+  assert.ok(!('problem' in second)); r.chat('fixture:b', 'idle'); await r.ledger.started(second, 'fixture:b')
+  const noted = await r.ledger.note({ id: 'work-2', lines: [{ text: 'It passes', need: 'look' }, { text: 'It is quick', need: 'opinion' }] })
+  assert.deepEqual(noted.proof!.lines.map(line => [line.id, line.text, line.mark]), [['line-1', 'It passes', undefined], ['line-2', 'It is quick', undefined]], 'the same line is not added twice')
+  await assert.rejects(r.ledger.note({ id: 'work-2', lines: Array.from({ length: 11 }, (_, n) => ({ text: `Line ${n}`, need: 'look' as const })) }), /holds 12 lines and has 2/)
+  await r.ledger.refresh(); r.reply(); assert.equal((await r.ledger.board('all')).items.find(item => item.id === 'work-2')!.stage, 'in-review')
+  // Nobody looked for a week: it is filed, and its lines still say what was never shown.
+  r.tick(LEAD_WORK_LIMITS.quietMs + 1); r.reply(); await r.ledger.refresh()
+  const filed = (await r.ledger.board('all')).items.find(item => item.id === 'work-2')!
+  assert.deepEqual([filed.stage, filed.proof!.lines.some(line => line.mark)], ['done', false])
+  assert.match(leadWorkCards({ version: 1, more: 0, items: [{ ...filed, stage: 'in-review', group: 'in-review' }] }, r.now())!, /shows 0 of 2\n {2}line-1 "It passes": not shown: it is for the person to look at\n {2}line-2 "It is quick": not shown yet, the desk has still to check it/)
+})
+
+test('two projects of one name are two projects, and work with lines stays in its own', async t => {
+  const r = await rig(t), lines = [{ text: 'It passes', need: 'check' as const, check: 'test' }]
+  const begin = async (id: string, input: { title: string; place: string; ledgerItem?: string; moveFrom?: string; lines?: typeof lines }) => {
+    const claim = await r.ledger.claim({ quotes: [], project: 'web', ...input })
+    if ('problem' in claim) return claim.problem
+    r.chat(id, 'idle'); return r.ledger.started(claim, id)
+  }
+  assert.equal(await begin('fixture:a', { title: 'Fix the login redirect', place: '/work/one/web', lines }), 'work-1')
+  assert.match(await begin('fixture:x', { title: 'Fix the login redirect', place: '/work/one/web' }), /work-1/, 'the same work in the same folder')
+  assert.equal(await begin('fixture:b', { title: 'Fix the login redirect', place: '/work/two/web' }), 'work-2')
+  // Its lines are found out in one project's files, so another project's chat never becomes its latest attempt.
+  await r.approveRetry('message-1')
+  for (const by of [{ ledgerItem: 'work-1' }, { moveFrom: 'fixture:a' }]) assert.match(await begin('fixture:c', { title: 'Now the other half', place: '/work/two/web', ...by }), /is in web, and what it must show is checked there/)
+  assert.deepEqual((await r.ledger.board('all')).items.find(item => item.id === 'work-1')!.links.chats, ['fixture:a'])
+  assert.doesNotMatch(JSON.stringify(await r.ledger.board('all')), /work\/one/, 'a folder is not for a window or a phone')
+})
+
+test('work an earlier desk wrote down without its folder is in the folder of its last chat', async t => {
+  const r = await rig(t), lines = [{ text: 'It passes', need: 'check' as const, check: 'test' }]
+  const old = await r.ledger.claim({ quotes: [], project: 'web', title: 'Fix the login redirect' })
+  assert.ok(!('problem' in old)); r.chat('fixture:a', 'idle'); await r.ledger.started(old, 'fixture:a')
+  const ledger = await LeadWorkLedger.open({ ...r.ports, place: chat => chat === 'fixture:a' ? '/work/one/web' : null })
+  await ledger.refresh()
+  const there = await ledger.claim({ quotes: [], project: 'web', title: 'Fix the login redirect', place: '/work/two/web' })
+  assert.ok(!('problem' in there), 'another project of the same name is not held up by it'); ledger.release(there)
+  const again = await ledger.claim({ quotes: [], project: 'web', title: 'Fix the login redirect', place: '/work/one/web' })
+  assert.ok('problem' in again && /work-1/.test(again.problem))
+  await ledger.note({ id: 'work-1', lines })
+  await r.approveRetry('message-1', ledger)
+  const moved = await ledger.claim({ quotes: [], project: 'web', title: 'Now the other half', place: '/work/two/web', ledgerItem: 'work-1' })
+  assert.match('problem' in moved ? moved.problem : 'started', /what it must show is checked there/, 'its lines are about the files it was done in')
+})
+
+test('a line over the limit is refused on every way in, and one added meanwhile is named', async t => {
+  const r = await rig(t), many = (n: number, name: string) => Array.from({ length: n }, (_, at) => ({ text: `${name} ${at}`, need: 'look' as const }))
+  const claim = await r.ledger.claim({ title: 'Write the note', quotes: [], lines: many(10, 'Line') })
+  assert.ok(!('problem' in claim)); r.chat('fixture:a', 'idle'); await r.ledger.started(claim, 'fixture:a')
+  const over = await r.ledger.claim({ title: 'Go on', quotes: [], moveFrom: 'fixture:a', lines: many(3, 'More') })
+  assert.ok('problem' in over && /has 10 lines already and holds 12/.test(over.problem))
+  const fits = await r.ledger.claim({ title: 'Go on', quotes: [], moveFrom: 'fixture:a', lines: many(2, 'More') })
+  assert.ok(!('problem' in fits)); await r.ledger.note({ id: 'work-1', lines: [{ text: 'Added meanwhile', need: 'look' }] })
+  r.chat('fixture:b', 'idle'); await r.ledger.started(fits, 'fixture:b')
+  const card = (await r.ledger.board('all')).items[0]!
+  assert.equal(card.proof!.lines.length, 12)
+  assert.match(JSON.stringify(await r.ledger.read({ id: 'work-1' })), /Not kept, one piece of work holds 12 lines: More 1/)
+})
+
+test('lines that cannot be read back leave the work with the person, and what is written can always be read', async t => {
+  const r = await rig(t)
+  const claim = await r.ledger.claim({ title: 'Write the note', quotes: [], lines: [{ text: 'It passes', need: 'look' }] })
+  assert.ok(!('problem' in claim)); r.chat('fixture:a', 'idle'); await r.ledger.started(claim, 'fixture:a', { head: 'aaaaaaa', dirty: [] })
+  const stored = JSON.parse(await readFile(r.file, 'utf8'))
+  await writeFile(r.file, JSON.stringify({ ...stored, items: stored.items.map((item: object) => ({ ...item, proof: { lines: 'broken' } })) }))
+  const again = await r.reopen(); r.reply(); await again.refresh()
+  const card = (await again.board('all')).items[0]!
+  assert.equal(card.stage, 'in-review'); assert.match(card.proof!.lines[0]!.text, /could not be read/); assert.ok(r.notes.some(note => /work-1/.test(note)))
+  // Far past what the file may hold: the oldest views of the files go first, and nothing else is lost.
+  const max = 8 * 1024 * 1024, big = { head: 'a'.repeat(40), dirty: Array.from({ length: 280 }, (_, n) => [`src/${n}/${'x'.repeat(80)}`, 'b'.repeat(16)] as const) }
+  const item = JSON.parse(await readFile(r.file, 'utf8')).items[0]
+  const items = Array.from({ length: 250 }, (_, n) => ({ ...item, id: `work-${n + 1}`, title: `Item ${n}`, updatedAt: r.now() + n, start: big, pad: '' }))
+  const file = () => JSON.stringify({ version: 1, next: 401, items })
+  items.at(-1)!.pad = 'x'.repeat(max - 20 - file().length); await writeFile(r.file, file())
+  const full = await r.reopen(); await full.note({ id: 'work-250', note: 'One line more than the file has room for.' })
+  const kept = JSON.parse(await readFile(r.file, 'utf8')).items as { id: string; start?: object }[]
+  assert.deepEqual([kept.length, kept.filter(one => !one.start).map(one => one.id)], [250, ['work-1']])
+  assert.ok((await readFile(r.file)).length <= max)
+})
+
+test('work without lines is where its last chat is, by name as well, and lines written down while it started are its new project\'s', async t => {
+  const r = await rig(t), one = await r.ledger.claim({ quotes: [], project: 'one', title: 'Fix the login redirect', place: '/work/one' })
+  assert.ok(!('problem' in one)); r.chat('fixture:a', 'idle'); await r.ledger.started(one, 'fixture:a')
+  await r.approveRetry('message-1')
+  const two = await r.ledger.claim({ quotes: [], project: 'two', title: 'Now the other half', place: '/work/two', ledgerItem: 'work-1' })
+  assert.ok(!('problem' in two)); await r.ledger.note({ id: 'work-1', lines: [{ text: 'It passes', need: 'check', check: 'test' }] })
+  r.chat('fixture:b', 'idle'); await r.ledger.started(two, 'fixture:b')
+  assert.equal((await r.ledger.board('all')).items[0]!.project, 'two')
+  const back = await r.ledger.claim({ quotes: [], project: 'one', title: 'And back', place: '/work/one', moveFrom: 'fixture:b' })
+  assert.match('problem' in back ? back.problem : 'started', /is in two, and what it must show is checked there/)
+})
+
+test('reminders that are over are kept for a while, never without end', async t => {
+  const r = await rig(t)
+  for (let n = 1; n <= 230; n++) { const entry = await r.ledger.setReminder({ text: `Look ${n}`, at: r.now() + 60_000, cause: 'person' }); await r.ledger.cancelReminder({ id: entry.id }) }
+  await r.ledger.setReminder({ text: 'Still to come', at: r.now() + 60_000, cause: 'person' })
+  const kept = (JSON.parse(await readFile(r.file, 'utf8')) as { reminders: { text: string; state: string }[] }).reminders
+  assert.deepEqual([kept.length, kept[0]!.text, kept.at(-1)!.text], [201, 'Look 31', 'Still to come'])
+  // One set long before them that has only just fired is still owed to the person, and is kept until it is said.
+  const early = await rig(t), first = await early.ledger.setReminder({ text: 'Send it', at: early.now() + 60_000, cause: 'person' })
+  for (let n = 1; n <= 200; n++) { const entry = await early.ledger.setReminder({ text: `Look ${n}`, at: early.now() + 10 * 60_000, cause: 'person' }); await early.ledger.cancelReminder({ id: entry.id }) }
+  early.tick(2 * 60_000)
+  const due = (await early.ledger.dueReminders())[0]!; assert.equal(due.id, first.id); await early.ledger.reminded(due.id, due.remindAt)
+  await early.ledger.setReminder({ text: 'Another', at: early.now() + 10 * 60_000, cause: 'person' })
+  assert.ok((await early.ledger.board('all')).reminders!.some(one => one.id === first.id))
 })

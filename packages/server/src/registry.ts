@@ -378,6 +378,19 @@ export class SessionRegistry {
       held.observer = undefined
     }, held.owner), complete, this)
   }
+  /** Opens that wait for their agent to start before they can be admitted: nothing else holds them yet. */
+  readonly #waitingToOpen = new Set<{ readonly key: string; wanted: boolean }>()
+  /** Waits for `ready` ahead of an open's admission. False when the conversation was closed or removed meanwhile. */
+  async stillWantedAfter(runtime: RuntimeId, id: SessionId, ready: Promise<void>): Promise<boolean> {
+    const waiting = { key: sessionKey(runtime, id), wanted: true }
+    this.#waitingToOpen.add(waiting)
+    try {
+      await ready
+      return waiting.wanted
+    } finally {
+      this.#waitingToOpen.delete(waiting)
+    }
+  }
   /** The owner must have confirmed the exact generation is dead before calling this. */
   coordinatedOwnerDied(runtime: RuntimeId, owner: object, released?: SessionId): void {
     const held = [...this.#coordinatedOwners].filter(([, binding]) => binding.runtime === runtime && (binding.exactOwner === owner || binding.owner === owner || binding.unboundAdmission && binding.observer === owner))
@@ -991,6 +1004,7 @@ export class SessionRegistry {
 
   /** Revoke a pending reopen before an explicit close can take effect. */
   cancelPendingOpen(runtime: RuntimeId, id: SessionId): void {
+    for (const waiting of this.#waitingToOpen) if (waiting.key === sessionKey(runtime, id)) waiting.wanted = false
     const key = sessionKey(runtime, id), binding = this.#coordinatedOwners.get(key)
     if (binding) this.#coordinated.detach(binding.owner, key)
   }

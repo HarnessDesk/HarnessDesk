@@ -59,7 +59,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
-import { approvedInPlace, runStopper, shownOutcome, stoppedLine } from '@harnessdesk/client/views'
+import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
 import { lifecycleWords, moreLeft } from '../lib/findings'
@@ -120,11 +120,13 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
   const declaredRole = execution.document.flow.roles.find(one => one.id === stepId)
-  const latestStepRound = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n)[0] : undefined
+  const stepRounds = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n) : []
+  const latestStepRound = stepRounds[0]
   // Keep a selected future step attached to its first/newest recorded card as
-  // the Run advances, without changing the person's retained step selection.
+  // the Run advances, without changing the person's retained step selection. A
+  // newest round that stopped before it had a card leaves the one before it.
   const selected = model.rows.find(row => row.id === selectedRow)
-    ?? (latestStepRound ? model.rows.find(row => row.round === latestStepRound.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind)) : undefined)
+    ?? stepRounds.map(round => model.rows.find(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))).find(Boolean)
   const round = execution.rounds.find(one => one.n === selected?.round)
   const card = cards.find(one => one.id === selected?.card)
   const duration = selected?.durationMs ?? (selected?.working && selected.since !== null ? Math.max(0, Date.now() - selected.since) : null)
@@ -302,7 +304,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
   const { execution } = input
   const checkout = checkoutWait(execution)
   const stopper = runStopper(execution.end)
-  const reason = checkout?.summary ?? ([execution.reason, stopper && stoppedLine(stopper)].filter(Boolean).join(' · ') || null)
+  const reason = checkout?.summary ?? (stopper ? stoppedWords(stopper, execution.reason) : execution.reason || null)
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound

@@ -27,7 +27,7 @@ export { leadWorkerCompletions } from './worker-completions.js'
 export { classifyLeadRuns, createLeadWakeGate, leadChatFingerprint, leadDeskFingerprint, LEAD_STUCK_MS, type LeadRunClass, type LeadRunReading, type LeadWakeCounts } from './wake.js'
 export { LEAD_QUIET, LEAD_REMEMBER, isLeadQuiet, leadRememberLines } from './instructions.js'
 export type { LeadLoop, LeadLoopOptions, LeadLoopState, LeadLoopClock, LeadContextPort, LeadContextRecordInput } from './loop.js'
-export { createLeadTools, LEAD_TOPICS, leadWorkerApprovalRelay } from './tools.js'
+export { createLeadTools, LEAD_TOPICS, leadToolDefinitions, leadWorkerApprovalRelay } from './tools.js'
 export type { LeadTools, LeadToolsOptions, LeadResolvedTool } from './tools.js'
 export { evaluateLeadAcceptance, leadPublicationEvidenceRevision, leadResultSummary, leadVerifyLine, LEAD_HEDGE_PHRASES, LEAD_REPAIR_INSTRUCTIONS, leadAssertionsToRerun, leadRepairInput, leadRepairDetail, leadAcceptanceObservation } from './acceptance.js'
 export type { LeadAcceptanceEvidence, LeadAcceptanceResult } from './acceptance.js'
@@ -51,6 +51,6 @@ export { leadRulesAddendum, leadEpochState, type LeadEpochHeld, LEAD_RULES_OPEN,
 export { LEAD_SETTINGS_STATUS_OPEN, LEAD_SETTINGS_STATUS_CLOSE, LEAD_SETTINGS_STATUS_BYTES, leadSettingsStatus, leadRulesHeld, type LeadRulesHeld } from './settings.js'
 export { LEAD_CLOCK_PREFIX, leadClockLine } from './clock.js'
 export { LEAD_WAKE_OPEN, LEAD_WAKE_REFERENCE, LEAD_SURFACE_LINES } from './messages.js'
-export { LEAD_CHAT_HANDLE, LEAD_CHAT_HANDLES, LeadChatUnknownError, initialLeadChatHandles, leadChatHandleBase, leadChatHandleOf, leadChatHandleText, leadChatHandleValid, leadChatIdFor, leadChatIdShaped,
+export { LEAD_CHAT_HANDLE, LEAD_CHAT_HANDLES, LEAD_PROJECT_UNKNOWN, LeadProjectUnknownError, LeadChatUnknownError, initialLeadChatHandles, leadChatHandleBase, leadChatHandleOf, leadChatHandleText, leadChatHandleValid, leadChatIdFor, leadChatIdShaped,
   leadChatNamings, leadChatHandlesAfter, parseLeadChatHandles, resolveLeadChatCall, leadChatUnknownText } from './chat-handles.js'
 export type { LeadChatHandles, LeadChatHandleEntry, LeadChatNaming } from './chat-handles.js'

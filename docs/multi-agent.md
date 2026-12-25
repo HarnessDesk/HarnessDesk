@@ -344,7 +344,7 @@ put. A card sits where its state and what the desk observed on it put it
 | Needs you | Work that cannot move without a person: stopped by hand, a stranded claim, a holder waiting on your answer, a flow step addressed to you — or finished work whose facts are not good: a check or CI that failed, CI that was cancelled, a closed pull request, a fact gone stale or one nobody can place, or nothing checked at all. The card says which — *verify out of date*, *CI unknown*, *PR #12 out of date*. |
 | In review | Finished work whose evidence is still arriving: a check running on that work, CI running, a pull request open. |
 | Ready | Finished work a current fact says is good: a fresh passing check, fresh passing CI, or a merged pull request — fresh, or final once its branch is gone after the merge. Nothing else: not a pass gone stale, not a fact restored from a backup. |
-| Set aside | Work a person abandoned. Settled, never good news, and never *Ready* whatever was observed on it; the column is drawn only while it holds something. |
+| Set aside | Work a person abandoned. Settled, never good news, and never *Ready* whatever was observed on it. Also what a run left unfinished once a newer run continues it: the card says *Left by an earlier Run*, asks for nothing and keeps nothing working, and Wrap still lists it. The column is drawn only while it holds something. |
 
 A column moves on a check, a diff, a pull request or CI — never on anybody
 saying the work is done. A message in the channel, a finish note or an outcome
@@ -640,7 +640,9 @@ conversation it continued in, and the old row folds under done as Moved.
 A switch seats a replacement for the same card rather than moving the
 seat; the round keeps both seats, the stopped one closed with `limit`, and a
 replacement must pass the run's `independentOf` check. While the question is
-open the seat's card is not re-armed. See the decision in `decisions.md`.
+open the seat's card is not re-armed. After a reset nobody said to go on at, with
+nobody there and the agent's **Work when I'm away** off, the seat stays where it is
+and the card asks whether to continue. See the decisions in `decisions.md`.
 
 Notices represent events happening *to* a member, distinct from words spoken
 by a member. Therefore, notices are never gated by the **Show answers in the

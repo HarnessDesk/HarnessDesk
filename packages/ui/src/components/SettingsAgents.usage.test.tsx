@@ -18,6 +18,7 @@ import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { accountKey } from '../lib/accounts'
 import { formatReset } from '../lib/limits'
 import { describeLane, describeLaneReset, standingSentence } from '../lib/usage'
+import { noLead } from '../test-support/no-lead'
 import { usageStandingOf } from '@harnessdesk/protocol'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -106,6 +107,7 @@ const mount = async (usage: readonly UsageReport[], limits: RateLimits | null = 
     subscribe: () => () => {},
     hostTime: () => hostClock === undefined ? { lowerMs: Date.now(), upperMs: Date.now() } : hostClock,
     getSnapshot: () => snapshot,
+    lead: noLead,
     transport: { request: vi.fn(async () => null) },
     loadAccounts: vi.fn(async () => {}),
     limitsFor: vi.fn(async () => limits),

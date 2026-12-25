@@ -1,14 +1,15 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { createLeadFixtureStore } from '../preview/frames-lead'
 import { StoreProvider } from '../state/context'
-import { LeadAutonomySection } from './LeadAutonomySettings'
+import { LeadAutonomySection, LeadDeadlineRow, LeadSettingsChanges } from './LeadAutonomySettings'
 import { LeadRulesSection } from './LeadRulesSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const clean: (() => void)[] = []
 afterEach(() => clean.splice(0).forEach(fn => fn()))
+const follow = { checks: true, reviews: true }, ownWork = <LeadAutonomySection follow={follow} setFollow={async () => {}} />
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 const mount = async (node: React.ReactNode, scene: Parameters<typeof createLeadFixtureStore>[0] = 'settings-autonomy') => {
   const store = createLeadFixtureStore(scene), box = document.createElement('div'); document.body.append(box)
@@ -23,19 +24,38 @@ const mount = async (node: React.ReactNode, scene: Parameters<typeof createLeadF
   return { box, calls }
 }
 
-it('lists the five kinds with their mode, and says what Observe does once', async () => {
-  const { box } = await mount(<LeadAutonomySection />)
-  for (const title of ['Desk-change reports', 'Stuck nudges', 'Repeat runs', 'Mention triggers', 'Morning brief']) expect(box.textContent).toContain(title)
-  expect(box.querySelectorAll('select').length).toBe(5)
-  // The caption names the Lead as the person chose to call it, the words the phone uses (#2146).
-  expect(box.textContent).toContain('Observe records what Dex would have done and does nothing.')
+it('lists what it does unasked, one row each in plain words, and what it only noted', async () => {
+  const { box } = await mount(ownWork)
+  expect([...box.querySelectorAll('select')].map(select => select.getAttribute('aria-label'))).toEqual(['Fix red checks on its pull requests', 'Answer review comments on its pull requests',
+    'Say when its work changes', 'Say when work goes quiet', 'Start repeat work', 'Answer comments that name it', 'Morning summary'])
+  expect([...box.querySelector('select[aria-label="Say when work goes quiet"]')!.querySelectorAll('option')].map(option => option.textContent)).toEqual(['Off', 'Just note it', 'Do it'])
   expect(box.textContent).not.toContain('the Lead')
-  expect(box.textContent).toContain('Would have said a run had gone quiet.')
+  expect(box.querySelector('[aria-label="Noted, not done"]')!.textContent).toContain('Would have said a run had gone quiet.')
+})
+
+it('the morning summary is one row: a time turns it on and lets the Lead send it, Off turns it off', async () => {
+  const { box, calls } = await mount(ownWork)
+  const select = () => box.querySelector<HTMLSelectElement>('select[aria-label="Morning summary"]')!
+  const pick = async (value: string) => { await act(async () => { select().value = value; select().dispatchEvent(new Event('change', { bubbles: true })) }); await settle() }
+  await pick('07:30')
+  expect(calls.filter(call => call.method === 'lead/brief/update').at(-1)!.params).toEqual({ enabled: true, at: '07:30' })
+  expect(select().value).toBe('07:30')
+  await pick('off')
+  expect(calls.filter(call => call.method === 'lead/brief/update').at(-1)!.params).toEqual({ enabled: false })
+  expect(select().value).toBe('off')
+})
+
+it('following its own pull requests is switched one at a time', async () => {
+  const setFollow = vi.fn(async () => {}), { box } = await mount(<LeadAutonomySection follow={follow} setFollow={setFollow} />)
+  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Fix red checks on its pull requests"]')!
+  expect(select.value).toBe('act')
+  await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(setFollow).toHaveBeenCalledWith({ checks: false, reviews: true })
 })
 
 it('choosing a mode is saved through the host and shown', async () => {
-  const { box, calls } = await mount(<LeadAutonomySection />)
-  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Repeat runs"]')!
+  const { box, calls } = await mount(ownWork)
+  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Start repeat work"]')!
   await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await settle()
   expect(calls.filter(call => call.method === 'lead/autonomy/set').map(call => call.params)).toEqual([{ kind: 'repeat', mode: 'off' }])
@@ -73,7 +93,7 @@ it('rules: View full prompt shows exactly what the next epoch will carry', async
 })
 
 it('a goal in hand can be given a deadline, and None clears it', async () => {
-  const { box, calls } = await mount(<LeadAutonomySection />, 'waiting')
+  const { box, calls } = await mount(<LeadDeadlineRow />, 'waiting')
   const select = box.querySelector<HTMLSelectElement>('select[aria-label="Goal deadline"]')
   expect(select, 'the row shows only while a goal is open').not.toBeNull()
   await act(async () => {
@@ -100,18 +120,17 @@ it('rules: a default updated after the edit shows the real difference, and Keep 
 })
 
 it('lists the changes the person made, newest first, with who made them and when; a new choice joins the top', async () => {
-  const { box } = await mount(<LeadAutonomySection />)
-  const changes = () => [...box.querySelectorAll('[aria-label="Autonomy changes"] [data-slot="row-title"]')].map(one => one.textContent)
-  expect(changes()).toEqual(['Stuck nudges: Act → Observe', 'How to talk to me: version 1 saved'])
+  const { box } = await mount(<>{ownWork}<LeadSettingsChanges /></>)
+  const changes = () => [...box.querySelectorAll('[aria-label="Recent changes"] [data-slot="row-title"]')].map(one => one.textContent)
+  expect(changes()).toEqual(['Say when work goes quiet: Do it → Just note it', 'How to talk to me: version 1 saved'])
   // A change applied from a proposal names the Lead as the person calls it, never a proposal id (#2167).
-  const applied = box.querySelectorAll('[aria-label="Autonomy changes"] [data-slot="row"]')[1]!
+  const applied = box.querySelectorAll('[aria-label="Recent changes"] [data-slot="row"]')[1]!
   expect(applied.textContent).toContain("Applied from Dex's proposal")
   expect(box.textContent).not.toMatch(/proposal s[0-9]/)
-  expect(box.textContent).toContain('Only you change these; Dex cannot.')
-  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Repeat runs"]')!
+  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Start repeat work"]')!
   await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await settle()
-  expect(changes()[0]).toBe('Repeat runs: Act → Off')
+  expect(changes()[0]).toBe('Start repeat work: Do it → Off')
 })
 
 it('rules: each edited section shows its version and when it changed, on its own row', async () => {
@@ -123,8 +142,8 @@ it('rules: each edited section shows its version and when it changed, on its own
 })
 
 it('a first rule change can be restored to the shipped words from its history, and every save shows in Recent changes (#2152)', async () => {
-  const { box, calls } = await mount(<><LeadRulesSection /><LeadAutonomySection /></>)
-  const ledger = () => box.querySelector('[aria-label="Autonomy changes"]')!.textContent
+  const { box, calls } = await mount(<><LeadRulesSection /><LeadSettingsChanges /></>)
+  const ledger = () => box.querySelector('[aria-label="Recent changes"]')!.textContent
   const edit = [...box.querySelectorAll<HTMLElement>('button')].filter(one => one.textContent === 'Edit')[0]!
   await act(async () => { edit.click() })
   const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!

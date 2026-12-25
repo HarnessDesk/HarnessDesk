@@ -170,7 +170,9 @@ one reported is the one that holds the account, an account-wide one before a
 model's and the last to refill (`hitLimitOf`). An account that is out is back
 when the last of its own spent limits refills, which need not be the one its
 source names, and there is no time to wait for when one of them says none
-(`accountBackAt`, for the card, carry-on and the account order alike). A limit
+(`accountBackAt`, for the card, carry-on and the account order alike). An agent
+that says only that a limit was reached, not which (`LIMIT_REACHED`), is out
+until the spent ones among its own figures refill. A limit
 for one model that names no model is still one model's, and the session and the
 whole week are the account's own whatever scope is written beside them. Figures
 of unused models alone say nothing of the account (`onlyUnusedModels`): it

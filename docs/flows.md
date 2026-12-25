@@ -561,7 +561,10 @@ order goes out, and a seat that comes back on something else is said so.
 **An agent that goes away mid-turn is a turn that ended.** When an agent's
 program exits while its Seat is working, no turn end is reported, so the host
 tells the run itself. The card goes back to the same conversation as soon as the
-agent can be reached: at once, then after 2, 10 and 30 seconds. An order the
+agent can be reached: at once, then after 2, 10 and 30 seconds. An agent whose
+program does not come up again by itself is started by the desk, once for each
+of these tries; one that was stopped on purpose is not, and a conversation
+closed or removed while its agent starts is not opened after all. An order the
 program took with it before any turn answered goes out again the same way, and
 so does one it went away in the middle of being sent; an order whose turn did
 begin is never sent a second time for the same end. All of it spends the same

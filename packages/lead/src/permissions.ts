@@ -55,7 +55,7 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
 // Detailed collection reads remain filtered to the selected project.
 const deskWideReads = new Set(['client/hello', 'library/usage', 'lead/desk/summary', 'lead/usage/summary',
   // The Lead's own ledger: titles, host stages and its notes, kept by the host, never transcripts.
-  'lead/work/list', 'lead/work/read', 'lead/work/note',
+  'lead/work/list', 'lead/work/read', 'lead/work/note', 'lead/work/check',
   // Its own memory: a proposal waits for the person in their inbox; a search reads its own notes and conversation.
   'lead/memory/propose', 'lead/memory/search',
   // How full its own conversation is: a figure, never the conversation.
@@ -113,8 +113,9 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
     const desk = parseLeadPermissionPolicy(context.desk)
     const projectPolicy = context.projectPolicy === null ? null : parseLeadPermissionPolicy(context.projectPolicy)
     const contract = context.approved === null ? null : parseLeadAcceptanceContract(context.approved.contract)
+    // An ordinary chat neither uses nor needs the approved plan, so a plan in one project never holds chats in another.
     if (request.project !== null && (context.project === null || !same(request.project, context.project) ||
-      (contract !== null && !same(request.project, contract.project)))) return deny('Project is outside the selected contract', 'project')
+      (contract !== null && !request.method.startsWith('lead/chat/') && !same(request.project, contract.project)))) return deny('Project is outside the selected contract', 'project')
     const params = record(request.params)
     // A definition's path names a skill/bundle, never a project. With no cwd the
     // host confines a global definition to its agent-owned definition directories.
@@ -128,6 +129,9 @@ const decideParsedPermission = (request: LeadPermissionRequest, context: LeadPer
       (request.method === 'workspace/open' && params.path !== request.project?.path) ||
       (request.method === 'flow/executions' && params.project !== undefined &&
         params.project !== request.project?.path))
+      return deny('Call project differs from its resolved target', 'project')
+    // A chat call's project is the folder the host resolved from the name the Lead gave; anything else is not decided here.
+    if (['lead/chat/list', 'lead/chat/start'].includes(request.method) && params.project !== undefined && params.project !== request.project?.path)
       return deny('Call project differs from its resolved target', 'project')
     if (['library/read', 'library/definition'].includes(request.method) && params.cwd !== undefined && params.cwd !== request.project?.path) return deny('Call cwd differs from its resolved target', 'project')
     if (params.run !== undefined && params.run !== request.runId) return deny('Call run differs from its resolved target', 'run')

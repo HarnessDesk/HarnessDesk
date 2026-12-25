@@ -64,6 +64,8 @@ export interface CheckRunsPort {
   changed(room: string): void
   log(message: string, details?: Readonly<Record<string, unknown>>): void
   canMutateBoard(board: string): boolean
+  /** Whether an earlier Run left this card, and a newer one goes on without it. */
+  leftBehind(room: string, card: number): boolean
 }
 
 export interface CheckRunsParts {
@@ -156,6 +158,7 @@ export class CheckRuns {
     const still = (): void => {
       if (signal.aborted) throw new Error(CLOSING)
       if (!port.canMutateBoard(room)) throw new Error('This Goal is closing or wrapped. No check starts.')
+      if (port.leftBehind(room, card)) throw new Error('An earlier Run left this card, so no check starts on it.')
     }
     still()
     const board = port.board(room)

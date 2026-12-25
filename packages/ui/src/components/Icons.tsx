@@ -56,6 +56,8 @@ import {
   LockOpen,
   Maximize2,
   MessageCircleQuestionMark,
+  CircleQuestionMark,
+  CircleX,
   MessageSquare,
   MessageSquareMore,
   MessageSquarePlus,
@@ -408,6 +410,10 @@ export const GoalIcon = icon(Target, 'GoalIcon')
 /** A plan or task list the agent is working through. */
 export const PlanIcon = icon(ListTodo, 'PlanIcon')
 export const TodoDoneIcon = animated(CircleCheckGlyph, CircleCheck, 'TodoDoneIcon')
+/** Something was looked at and it is not so. */
+export const NotSoIcon = icon(CircleX, 'NotSoIcon')
+/** Nobody can say yet: nothing shows it either way. */
+export const UnknownIcon = icon(CircleQuestionMark, 'UnknownIcon')
 export const TodoActiveIcon = animated(LoaderCircleGlyph, LoaderCircle, 'TodoActiveIcon')
 export const TodoPendingIcon = icon(Circle, 'TodoPendingIcon')
 /** A plain list item, with no state to report. */

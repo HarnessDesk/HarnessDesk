@@ -3,7 +3,7 @@ import { LeadAway } from '../components/LeadAway'
 import { LeadProactiveCard } from '../components/LeadCards'
 import { LeadCheck } from '../components/LeadCheck'
 import { LeadWork } from '../components/LeadWork'
-import { LeadCheckpointNotice, LeadContextSection } from '../components/LeadCheckpoint'
+import { LeadCheckpointNotice } from '../components/LeadCheckpoint'
 import { MentionDecisionRows, MentionStopAttention, type MentionTriageState } from '../components/MentionDecisions'
 import { LeadStatusPanel, useLeadControls } from '../components/LeadControls'
 import { PhoneAsk, PhoneSettingsSection } from '../components/PhoneSettings'
@@ -60,7 +60,6 @@ const LeadAndPhoneCoverage = () => {
       <LeadProactiveCard report={{ finding: 'The review is ready.', caveat: 'Checks still need you.', ask: 'Open changes', action: 'changes' }} />
       <LeadCheck room="coverage-check" needed revision={1} label="Dex" onError={() => {}} />
       <LeadCheckpointNotice checkpoint={{ id: leadContextFacts.checkpoints[0]!.id }} /></Section>
-    <LeadContextSection />
     <PhoneSettingsSection /><PhoneAsk />
   </StoreProvider>
 }

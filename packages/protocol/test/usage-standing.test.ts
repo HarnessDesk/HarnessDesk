@@ -450,6 +450,12 @@ test('an account that is out is back when the last limit that keeps it out refil
   assert.equal(back([session], 'session'), NOW + 2 * HOUR)
   assert.equal(back([lane()], 'spend_limit_reached'), null, 'a healthy window does not say when the money is back')
   assert.equal(back([weekly], 'spend_limit_reached'), null, 'nor does a spent one')
+  // One agent's word for a limit says only that one was reached. The spent ones among its figures say which.
+  assert.equal(back([session, lane({ id: 'weekly', usedPercent: 60, windowMinutes: 10_080, resetsAt: NOW + 70 * HOUR })], 'rate_limit_reached'), NOW + 2 * HOUR)
+  assert.equal(back([session, weekly], 'rate_limit_reached'), NOW + 70 * HOUR)
+  assert.equal(back([{ ...session, resetsAt: null }, weekly], 'rate_limit_reached'), null)
+  assert.equal(back([lane()], 'rate_limit_reached'), null, 'with nothing spent among them, nothing says when it is back')
+  assert.equal(back([lane(), { ...inactiveModel, inactive: undefined }], 'rate_limit_reached'), null, 'nor does one model that is out')
   assert.equal(back([lane(), { ...inactiveModel, inactive: undefined }], 'weekly:fable'), null, 'the account is not out')
   assert.equal(back([{ ...session, resetsAt: null }, weekly], 'session'), null, 'one that gives no time leaves none to wait for')
   // With only models reported, the first one back is enough, and one that gives no time does not hide it.

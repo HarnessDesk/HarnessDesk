@@ -1,7 +1,6 @@
 import {
-  followOf, type Approval, type ApprovalDecision, type ApprovalId, type FlowExecution, type FlowPolicy, type Intent, type SessionKey,
+  answerEffect, followOf, opensWords as opens, type Approval, type ApprovalDecision, type ApprovalId, type FlowExecution, type FlowPolicy, type Intent, type SessionKey,
 } from '@harnessdesk/protocol'
-import { wordOf } from './agents'
 import { stepName } from './flow-model'
 import { approvalChoiceOrder } from './approval-order'
 import { flowStepOf } from './board-facts'
@@ -24,12 +23,6 @@ const finished = (card: Intent | undefined): boolean => card?.state === 'done' |
 /** A card that has not finished: open, claimed or blocked. */
 export const abandonable = (card: Intent): boolean => !finished(card)
 
-/** What opening a role is, in the words a person reads: an agent's round, a check, or a step that is theirs. */
-const opens = (flow: Pick<FlowPolicy, 'roles'>, role: string): string => {
-  const kind = flow.roles.find((one) => one.id === role)?.kind
-  return kind === 'person' ? 'a step for you' : kind === 'check' ? `the ${role} check` : `a ${role} round`
-}
-
 // ------------------------------------------------------------ a person's step
 
 export interface StepAnswer {
@@ -43,21 +36,6 @@ export type StepDoor =
   | { readonly kind: 'answer'; readonly card: number; readonly answers: readonly StepAnswer[] }
   /** A review step needs the attempt it answers for, which only the board's picker records. */
   | { readonly kind: 'review' | 'decision'; readonly card: number }
-
-const answerEffect = (flow: FlowPolicy, role: string, outcome: string | null, state: FlowExecution['state']): string => {
-  const said = outcome === null ? 'Marking it done' : wordOf(outcome)
-  // The engine decides a round only while its Run is running, so an answer to a Run that is not is only recorded.
-  if (state === 'stalled') return `${said} is recorded, and no rule follows while this Run is stalled.`
-  if (state !== 'running') return `${said} is recorded, and no rule follows: this Run is ${state}.`
-  const follow = followOf(flow, role, [outcome])
-  if (follow.kind === 'opens') {
-    return follow.guarded
-      ? `${said} may open ${opens(flow, follow.role)}, depending on the Run's evidence.`
-      : `${said} opens ${opens(flow, follow.role)}.`
-  }
-  // The engine settles a Run as complete only when no rule starts from the role and the card carries an answer.
-  return !follow.ruled && outcome !== null ? `${said} finishes the Run.` : `${said} ends the Run without a next step.`
-}
 
 /**
  * The way to answer a card a Flow addressed to a person, or null when it has

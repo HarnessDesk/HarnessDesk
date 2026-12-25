@@ -230,15 +230,17 @@ export interface PhoneWorkPorts {
   readonly models: (runtime: RuntimeId) => Promise<readonly ModelInfo[]>
   /** A runtime's models only if the desk already holds them or the runtime is running; null rather than start it. */
   readonly knownModels: (runtime: RuntimeId) => Promise<readonly ModelInfo[] | null>
-  readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean, careful?: boolean) => Promise<Readonly<Record<string, OptionValue>>>
+  /** `settled` is handed the controls as the agent answered for the values returned: what the start worked out. `careful`: started from a browser. */
+  readonly newSessionValues: (runtime: RuntimeId, cwd?: string, choices?: PhoneStartChoices, cautious?: boolean, settled?: (options: readonly ConfigOption[]) => void, careful?: boolean) => Promise<Readonly<Record<string, OptionValue>>>
   /** What a start on `runtime` uses when the phone picks nothing (`phoneStartDefaults`); absent on a desk that cannot say. */
   readonly startDefaults?: (runtime: RuntimeId) => Promise<PhoneStartDefaults>
   /** The desk's saved new-session choices for `runtime`, as text: a different answer is a different set of start defaults. */
   readonly savedStartChoices?: (runtime: RuntimeId) => string
   /** Host-only receipts: invoke after preflight, immediately before the actual
-   * allocation, queue mutation, send or interrupt. Never take these from wire data. */
-  readonly create: (params: HostParams<'session/create'>, effectStarted?: EffectStarted) => Promise<HostResult<'session/create'>>
-  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: EffectStarted) => Promise<void>
+   * allocation, queue mutation, send or interrupt. Never take these from wire data.
+   * With `settled`, neither goes on with a conversation that lets the agent do more than that: they throw `StartRefused` and keep none. */
+  readonly create: (params: HostParams<'session/create'>, effectStarted?: EffectStarted, settled?: readonly ConfigOption[]) => Promise<HostResult<'session/create'>>
+  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: EffectStarted, settled?: readonly ConfigOption[]) => Promise<void>
   /**
    * `releases`: the person's own reply, which releases replies held after a stopped or failed turn and waits behind
    * them. Without it a held queue refuses the message, unless the message is a refusal's reason (`afterDeny`).
@@ -327,6 +329,13 @@ const DECISION_TTL = 24 * 60 * 60 * 1000
 
 /** A refusal the phone shows as it is. */
 export class PhoneWorkRefusal extends Error {}
+
+/** Why a start ended before its first message, and what became of its conversation. */
+export class StartRefused extends PhoneWorkRefusal {
+  constructor(readonly why: string, kept = false) {
+    super(`${why} Nothing was sent, and ${kept ? 'its chat is still in HarnessDesk on the computer' : 'no chat was kept. It can be started in HarnessDesk on the computer'}.`)
+  }
+}
 
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
@@ -492,14 +501,23 @@ export async function phoneSessionValues(
    * widens what the agent may do (any `risk` the runtime marks, such as bypassing permissions or an automatic approver) is never
    * carried into it. An ordinary choice stands in. A saved choice marked high risk is dropped from every start made here, cautious or not. */
   cautious = false,
+  /** Handed the controls as the agent answered for the values returned. */
+  settled?: (options: readonly ConfigOption[]) => void,
   /** Started from a browser: a permission pick is held to what a running session may be changed to from there. */
   careful = false,
 ): Promise<Readonly<Record<string, OptionValue>>> {
+  // Each question once: read afresh, an answer costs the agent a conversation of its own.
+  const answers = new Map<string, Promise<readonly ConfigOption[]>>()
+  const read = (values: Readonly<Record<string, OptionValue>>) => {
+    const key = JSON.stringify(Object.entries(values).sort(([a], [b]) => a < b ? -1 : 1))
+    const answer = answers.get(key) ?? resolve({ runtime, ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { values } : {}) })
+    answers.set(key, answer)
+    return answer
+  }
   if (careful && choices.permissions !== undefined && Object.keys(choices.permissions).length > 0) {
     // What the session would open on without the picks, which is what they are judged against.
     const { permissions, ...rest } = choices
-    const opens = await phoneSessionValues(runtime, cwd, preferences, resolve, rest, true)
-    const options = await resolve({ runtime, ...(cwd ? { cwd } : {}), ...(Object.keys(opens).length ? { values: opens } : {}) })
+    const options = await read(await phoneSessionValues(runtime, cwd, preferences, params => read(params.values ?? {}), rest, true))
     for (const [id, value] of Object.entries(permissions)) {
       const option = findOption(options, id)
       if (option && phonePermissionControls([option]).some(control => control.choices.some(choice => choice.value === value)) && !carefulPicks(options, option).includes(value)) return refuse(WIDER_THAN_OPENS)
@@ -516,8 +534,6 @@ export async function phoneSessionValues(
     if (typeof value !== 'string' && typeof value !== 'boolean') return refuse('Saved new-session choices need attention in Settings on the desk.')
     saved[id] = value
   }
-  const read = (values: Readonly<Record<string, OptionValue>>) => resolve({ runtime,
-    ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { values } : {}) })
   const selector = (option: ConfigOption) => option.category === 'model' || option.category === '_profile'
   const validate = (values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[], applied = false) => {
     for (const [id, value] of Object.entries(values)) {
@@ -626,11 +642,11 @@ export async function phoneSessionValues(
   let values = { ...selectors, ...dependentRecommendations(declared), ...dependentSaved }
   for (let attempt = 0; attempt < 3; attempt++) {
     // Nothing to send is nothing the start was asked to read under: `declared` is the account as it opens.
-    if (Object.keys(values).length === 0) { opensOrdinary(declared); return values }
+    if (Object.keys(values).length === 0) { opensOrdinary(declared); settled?.(declared); return values }
     const options = await read(values)
     validate(values, options, true)
     const next = { ...selectors, ...dependentRecommendations(options), ...dependentSaved }
-    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); return values }
+    if (Object.keys(next).length === Object.keys(values).length && Object.entries(next).every(([id, value]) => values[id] === value)) { opensOrdinary(options); settled?.(options); return values }
     values = next
   }
   return refuse('New-session choices changed while starting. Try again on the desk.')
@@ -818,6 +834,14 @@ export class PhoneWork {
   }
 
   /** The exact workspace-start roster, shared by host recovery candidate reads. */
+  /** The person's open projects by the name a call may use, each name one folder. */
+  openProjects(): readonly { readonly name: string; readonly root: string }[] {
+    return [...this.#projectNames()].flatMap(([name, roots]) => roots.length === 1 ? [{ name, root: roots[0]! }] : [])
+  }
+  /** The models an agent offers, as a phone's picker lists them. */
+  async modelsOf(runtime: RuntimeId): Promise<readonly { readonly id: string; readonly name: string }[]> {
+    return modelChoices(await this.#ports.models(runtime)).map(({ id, name }) => ({ id, name }))
+  }
   startableAgents(): readonly RuntimeId[] { return this.#agents(this.#ports.defaultRuntime()).filter(id => !this.#ports.agentProblem?.(id)) }
 
   /**
@@ -1529,24 +1553,24 @@ export class PhoneWork {
     const browser = this.#ports.deviceKind?.(device.id) === 'browser', held = this.#ports.heldDevice?.(device.id)
     const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', async () => {
       // From the moment a session may have been made, only its id settles the key: a second one is never made for it.
-      let began = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
+      let began = false, refused = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
       const first: AsksFirst = { now: () => { if (may && !may()) refuse(RUNS_WITHOUT_ASKING) }, whenDelivered: () => { if (may && !may()) refuse(WAITS_FOR_THE_PERSON) } }
       try { made = await this.#sessionStart(start, !browser, { careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held, undefined, first) } : {}),
-        opened: (runtime, session) => { may = this.#ports.asksFirst?.(device.id, runtime, session) } }) } catch (error) {
+        opened: (runtime, session) => { may = this.#ports.asksFirst?.(device.id, runtime, session) }, refused: () => { refused = true } }) } catch (error) {
         // Only an agent that refused to open one at all is known to have made none. One that refused what came next
         // (its effort, its mode) had made it.
         if (began && !openedNone(error)) throw new PhoneActUnsettled()
         throw error
       }
       if (made.id !== '') return made
-      if (began) throw new PhoneActUnsettled()
+      if (began && !refused) throw new PhoneActUnsettled()
       return said('failed', made.problem ?? 'The desk could not start that.')
     })
     return 'id' in answer ? answer : { id: '', ...answer }
   }
 
   /** `mark`: listed as started from a phone. `careful`: from a browser, whose permission picks never widen. */
-  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: { readonly careful?: boolean; readonly effectStarted?: EffectStarted; readonly firstMessage?: EffectStarted; readonly opened?: (runtime: RuntimeId, session: SessionId) => void } = {}): Promise<HostResult<'workspace/session/start'>> {
+  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: { readonly careful?: boolean; readonly effectStarted?: EffectStarted; readonly firstMessage?: EffectStarted; readonly opened?: (runtime: RuntimeId, session: SessionId) => void; readonly refused?: () => void } = {}): Promise<HostResult<'workspace/session/start'>> {
     let cwd: string | undefined
     if (params.project !== undefined) {
       const matches = this.#projectNames().get(params.project) ?? []
@@ -1568,11 +1592,13 @@ export class PhoneWork {
     return this.startInProject({ ...params, cautious: true, ...(from.careful ? { careful: true } : {}) }, cwd, async (id, runtime) => {
       if (id) from.opened?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
       if (id && mark) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
-    }, from.effectStarted, undefined, this.#content(params), from.firstMessage)
+    }, from.effectStarted, undefined, this.#content(params), from.firstMessage, from.refused)
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
-  async startInProject(params: { text: string; commit?: string; agent?: string; cautious?: boolean; careful?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: EffectStarted): Promise<HostResult<'workspace/session/start'>> {
+  async startInProject(params: { text: string; commit?: string; agent?: string; cautious?: boolean; careful?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: EffectStarted,
+    /** The start ended as one that would not be careful enough: nothing was sent, and its sentence says what became of the chat. */
+    refused?: () => void): Promise<HostResult<'workspace/session/start'>> {
     const preferred = this.#ports.defaultRuntime()
     const runtime = params.agent === undefined ? preferred : this.#agents(preferred).find(one => String(one) === params.agent) ?? null
     if (runtime === null && params.agent !== undefined) return { id: '', problem: 'That agent is not available on this desk. Refresh and try again.' }
@@ -1591,25 +1617,27 @@ export class PhoneWork {
       const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}),
         ...(params.permissions !== undefined && Object.keys(params.permissions).length ? { permissions: params.permissions } : {}) }
       let values: Readonly<Record<string, OptionValue>>
+      let settled: readonly ConfigOption[] | undefined
       try {
         if (choices.model !== undefined && !modelChoices(await this.#ports.models(runtime)).some(model => model.id === choices.model)) {
           return { id: '', problem: 'That model is not available on this desk. Refresh the model list and try again.' }
         }
-        values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true, params.careful === true)
+        values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true, params.cautious ? options => { settled = options } : undefined, params.careful === true)
       }
       catch (error) {
         if (choices.model !== undefined || choices.effort !== undefined || choices.permissions !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those choices are no longer available.' }
         throw error
       }
       await admit?.(undefined, runtime)
-      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted)
+      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted, settled)
       const id = `${runtime}:${session.id}`
       let started = false
       try {
         await admit?.(id, runtime)
-        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, Object.assign(() => { firstMessageStarted?.(); started = true }, firstMessageStarted?.stillAllowed ? { stillAllowed: firstMessageStarted.stillAllowed } : {}))
+        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, Object.assign(() => { firstMessageStarted?.(); started = true }, firstMessageStarted?.stillAllowed ? { stillAllowed: firstMessageStarted.stillAllowed } : {}), settled)
       }
       catch (error) {
+        if (error instanceof StartRefused) throw error
         if (error instanceof Error && /authentication required|not logged in/i.test(error.message))
           return { id, problem: 'Authentication required. Sign in on the computer or choose another agent.' }
         if (!started && error instanceof Error && error.message === RUNS_WITHOUT_ASKING) return { id, problem: `The session was created, but its first message was not sent. ${RUNS_WITHOUT_ASKING}` }
@@ -1619,6 +1647,9 @@ export class PhoneWork {
         return { id, problem: 'The session was created, but its first message could not be confirmed. Check the conversation before sending again.' }
       }
       return { id }
+    }).catch((error: unknown) => {
+      if (error instanceof StartRefused) { refused?.(); return { id: '', problem: scrub(error.message, 300) } }
+      throw error
     })
   }
 

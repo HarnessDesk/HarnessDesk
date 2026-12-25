@@ -1,4 +1,4 @@
-import { LEAD_WORK_LIMITS, leadStopTally, quoteLeadWorkText as quoted, type LeadReminder, type LeadWorkBoard, type LeadWorkCard } from '@harnessdesk/protocol'
+import { LEAD_PROOF_LIMITS, LEAD_WORK_LIMITS, leadProofCount, leadProofState, leadStopTally, leadWorkShown, quoteLeadWorkText as quoted, type LeadProofLine, type LeadReminder, type LeadWorkBoard, type LeadWorkCard } from '@harnessdesk/protocol'
 
 const bytes = (text: string): number => new TextEncoder().encode(text).byteLength
 const age = (ms: number): string => {
@@ -16,12 +16,30 @@ const STOPPED_BY = { person: 'stopped by the person', lead: 'stopped by you', un
 /** Only a chat stop names who stopped it; work the host closed for being quiet already says why in its last fact. */
 const stoppedBy = (card: LeadWorkCard): string => card.stoppedBy ? ` ${STOPPED_BY[card.stoppedBy]}`
   : card.stops?.length && card.stops.at(-1)!.at === card.closedAt ? ` ${STOPPED_BY.unseen}` : ''
+/** What shows one line, in words the Lead can repeat. An opinion always carries whose it is, and is never proof. */
+const shows = (line: LeadProofLine, version: string | null): string => {
+  const state = leadProofState(line, version), mark = line.mark
+  if (line.running) return 'being checked now'
+  if (state === 'waived') return 'not needed, the person said'
+  if (state === 'person') return 'shown: the person checked it'
+  if (mark && (state === 'shown' || state === 'failed')) return mark.kind === 'check' ? state === 'shown' ? `shown by the check ${quoted(mark.name, 80)}` : `NOT done: the check ${quoted(mark.name, 80)} failed`
+    : state === 'shown' ? 'shown: only the named files changed' : `NOT done: also changed ${mark.kind === 'files' ? mark.others.map(path => quoted(path, 80)).join(', ') : ''}`
+  if (mark?.kind === 'opinion' && (state === 'opinion' || state === 'against')) return `opinion of ${quoted(mark.agent, 80)}: ${mark.yes ? 'yes' : 'no'}${mark.said ? `, ${quoted(mark.said, 120)}` : ''}`
+  return `not shown${line.why ? `: ${quoted(line.why, LEAD_PROOF_LIMITS.whyChars)}` : state === 'old' ? ': the files changed since it was checked' : line.need === 'look' ? ': it is for the person to look at' : ' yet, the desk has still to check it'}`
+}
+const proofLine = (card: LeadWorkCard): string => {
+  const { lines, version } = card.proof!, count = leadProofCount(lines, version)
+  // Every line once the work has stopped; before that how many there are is enough.
+  return card.stage === 'working' || card.stage === 'queued' ? ` ${lines.length} lines to show`
+    : ` shows ${count.shown} of ${count.of}${lines.map(one => `\n  ${one.id} ${quoted(one.text, LEAD_PROOF_LIMITS.textChars)}: ${shows(one, version)}`).join('')}\n `
+}
 const line = (card: LeadWorkCard, now: number): string => [
   `- ${card.id} [${card.stage}] ${quoted(card.title, LEAD_WORK_LIMITS.titleChars)}`,
   card.project ? ` project ${quoted(card.project, 60)}` : '',
   card.blocker ? ` waits: ${quoted(card.blocker, 120)}` : '',
   card.after ? ` after ${card.after}` : '',
   card.fact ? ` last: ${quoted(card.fact, LEAD_WORK_LIMITS.factChars)}` : '',
+  card.proof ? proofLine(card) : leadWorkShown(card) ? ' not checked: nobody wrote down what it must show' : '',
   card.stage === 'stopped' ? stoppedBy(card) : '',
   (card.stops?.length ?? 0) > 1 ? ` ${card.stops!.length} attempts stopped (${leadStopTally(card.stops!)})` : '',
   card.remindAt ? ` check-back due ${until(card.remindAt - now)}, not fired yet` : '',

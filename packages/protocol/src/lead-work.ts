@@ -3,6 +3,7 @@
  * and issues it touches. The host owns every field except `note`, `after` and `remindAt`. A stage is derived from the
  * desk's own waiting-on-whom stages and is never written by the model. Titles, notes and facts are untrusted prose.
  */
+import { leadProofWords, parseLeadProof, parseLeadProofAsks, parseLeadProofVersion, type LeadProof, type LeadProofAsk } from './lead-proof.js'
 import { arrayOf, isNumber, isObject, isString, literalUnion, optional, ValidationError, type Validator } from './validate.js'
 
 export const LEAD_WORK_LIMITS = Object.freeze({
@@ -59,7 +60,7 @@ export const LEAD_WORK_STAGES = ['queued', 'working', 'needs-you', 'in-review', 
 export type LeadWorkGroup = 'needs-you' | 'working' | 'in-review' | 'done'
 export const LEAD_WORK_GROUPS = ['needs-you', 'working', 'in-review', 'done'] as const satisfies readonly LeadWorkGroup[]
 export const LEAD_WORK_GROUP_LABELS: Readonly<Record<LeadWorkGroup, string>> = Object.freeze({
-  'needs-you': 'Needs you', working: 'Working', 'in-review': 'In review', done: 'Done',
+  'needs-you': 'Needs you', working: 'Working', 'in-review': 'To check', done: 'Done',
 })
 export const leadWorkGroup = (stage: LeadWorkStage): LeadWorkGroup =>
   stage === 'needs-you' ? 'needs-you' : stage === 'in-review' ? 'in-review' : stage === 'done' || stage === 'stopped' ? 'done' : 'working'
@@ -92,6 +93,8 @@ export interface LeadWorkCard {
   /** The latest thing the host saw happen to it, at most 160 characters. */
   readonly fact?: string
   readonly note?: string
+  /** What the person asked for, line by line, and what shows each is done. Left out for work nobody wrote lines for: it reads "Not checked". */
+  readonly proof?: LeadProof
   readonly after?: string
   readonly remindAt?: number
   readonly links: LeadWorkLinks
@@ -147,6 +150,8 @@ export interface LeadWorkNote {
   readonly note?: string
   readonly after?: string | null
   readonly remindAt?: number | null
+  /** More the person asked for. Lines are only ever added; one already there keeps what was shown for it. */
+  readonly lines?: readonly LeadProofAsk[]
 }
 export interface LeadWorkClose { readonly id: string; readonly outcome: LeadWorkOutcome }
 
@@ -186,7 +191,7 @@ const stops: Validator<readonly LeadWorkStop[]> = (value, path = '') => {
   })(value, path)
   return out.length <= LEAD_WORK_LIMITS.stopsKept ? out : fail(path, `expected at most ${LEAD_WORK_LIMITS.stopsKept} stops`)
 }
-const cardFields = ['id', 'title', 'project', 'stage', 'group', 'blocker', 'fact', 'note', 'after', 'remindAt', 'links', 'createdAt', 'updatedAt', 'closedAt', 'outcome', 'stoppedBy', 'stops']
+const cardFields = ['id', 'title', 'project', 'stage', 'group', 'blocker', 'fact', 'note', 'after', 'remindAt', 'links', 'createdAt', 'updatedAt', 'closedAt', 'outcome', 'stoppedBy', 'stops', 'proof']
 const card = (source: Record<string, unknown>, path: string): LeadWorkCard => {
   const at = (key: string) => path ? `${path}.${key}` : key
   const stage = literalUnion(...LEAD_WORK_STAGES)(source.stage, at('stage'))
@@ -202,6 +207,7 @@ const card = (source: Record<string, unknown>, path: string): LeadWorkCard => {
     closedAt: optional(time)(source.closedAt, at('closedAt')), outcome: optional(literalUnion('done', 'dropped'))(source.outcome, at('outcome')),
     stoppedBy: optional(literalUnion('person', 'lead'))(source.stoppedBy, at('stoppedBy')),
     stops: source.stops === undefined ? undefined : stops(source.stops, at('stops')),
+    proof: source.proof === undefined ? undefined : parseLeadProof(source.proof, at('proof')),
   }
   for (const key of Object.keys(out)) if (out[key] === undefined) delete out[key]
   return out as unknown as LeadWorkCard
@@ -238,14 +244,59 @@ export const parseLeadWorkDetail: Validator<LeadWorkDetail> = (value, path = '')
 }
 /** Wire params for `lead/work/note`; at least one field besides `id`. */
 export const parseLeadWorkNote: Validator<LeadWorkNote> = (value, path = '') => {
-  const source = only(['id', 'note', 'after', 'remindAt'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
-  const out: { id: string; note?: string; after?: string | null; remindAt?: number | null } = { id: workId(source.id, at('id')) }
+  const source = only(['id', 'note', 'after', 'remindAt', 'lines'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  const out: { id: string; note?: string; after?: string | null; remindAt?: number | null; lines?: readonly LeadProofAsk[] } = { id: workId(source.id, at('id')) }
   if (source.note !== undefined) out.note = text(LEAD_WORK_LIMITS.noteChars, true)(source.note, at('note'))
   if (source.after !== undefined) out.after = source.after === null ? null : workId(source.after, at('after'))
   if (source.remindAt !== undefined) out.remindAt = source.remindAt === null ? null : time(source.remindAt, at('remindAt'))
-  if (out.note === undefined && out.after === undefined && out.remindAt === undefined) fail(path, 'expected note, after or remindAt')
+  if (source.lines !== undefined) out.lines = parseLeadProofAsks(source.lines, at('lines'))
+  if (out.note === undefined && out.after === undefined && out.remindAt === undefined && out.lines === undefined) fail(path, 'expected note, after, remindAt or lines')
   if (out.after === out.id) fail(at('after'), 'an item cannot wait for itself')
   return out
+}
+/** What finished work reads when nobody wrote down what it must show. */
+export const LEAD_NOT_CHECKED = 'Not checked'
+/** How finished work reads on one line: its count, or that nobody looked. Null while it is under way. */
+export const leadWorkShown = (card: Pick<LeadWorkCard, 'stage' | 'proof' | 'outcome' | 'links'>): string | null => {
+  if (card.stage !== 'in-review' && card.stage !== 'done' && card.stage !== 'needs-you' || card.outcome === 'dropped') return null
+  if (card.proof) return leadProofWords(card.proof)
+  // Only work a chat did can be looked at: a note or a Team has its own record.
+  return card.stage !== 'needs-you' && card.links.chats.length && !card.links.teams.length ? LEAD_NOT_CHECKED : null
+}
+/** Wire params for `lead/work/check`: one line, or every line nothing shows yet. */
+/** `asked`: the person pressed for it, so another agent reads the work again however often it already has. The Lead may not say so. */
+export interface LeadWorkCheck { readonly id: string; readonly line?: string; readonly asked?: true }
+/** Wire params for `lead/work/approve`: `seen`, `digest` and `folder` are the person's answer, exactly what the question showed: the command, its file and the folder it runs in. */
+export interface LeadWorkApprove { readonly id: string; readonly line: string; readonly seen?: string; readonly digest?: string; readonly folder?: string }
+/**
+ * The person's word on one line; `clear` takes it, or any mark, back. `version` is the card's own (`LeadProof.version`), so
+ * their word is about the files as they saw them; left out (a card with none yet), the desk reads which files those are as it is said.
+ */
+export interface LeadWorkJudge { readonly id: string; readonly line: string; readonly say: 'checked' | 'not-needed' | 'clear'; readonly version?: string }
+/**
+ * What a try at a card's lines left. `problem`: why nothing was tried. `unapproved`: the lines whose check waits for the
+ * person's approval on the computer (`lead/work/approve`).
+ */
+export interface LeadWorkProved { readonly card: LeadWorkCard; readonly problem?: string; readonly unapproved?: readonly string[] }
+const lineId: Validator<string> = (value, path = '') => {
+  const out = isString(value, path)
+  return /^line-[1-9][0-9]?$/.test(out) ? out : fail(path, 'expected a line id such as line-1')
+}
+export const parseLeadWorkCheck: Validator<LeadWorkCheck> = (value, path = '') => {
+  const source = only(['id', 'line', 'asked'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  if (source.asked !== undefined && source.asked !== true) fail(at('asked'), 'expected true')
+  return { id: workId(source.id, at('id')), ...(source.line === undefined ? {} : { line: lineId(source.line, at('line')) }), ...(source.asked === true ? { asked: true as const } : {}) }
+}
+export const parseLeadWorkApprove: Validator<LeadWorkApprove> = (value, path = '') => {
+  const source = only(['id', 'line', 'seen', 'digest', 'folder'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  if (new Set([source.seen, source.digest, source.folder].map(one => one === undefined)).size > 1) fail(path, 'expected seen, digest and folder together')
+  return { id: workId(source.id, at('id')), line: lineId(source.line, at('line')),
+    ...(source.seen === undefined ? {} : { seen: isString(source.seen, at('seen')), digest: isString(source.digest, at('digest')), folder: isString(source.folder, at('folder')) }) }
+}
+export const parseLeadWorkJudge: Validator<LeadWorkJudge> = (value, path = '') => {
+  const source = only(['id', 'line', 'say', 'version'])(value, path), at = (key: string) => path ? `${path}.${key}` : key
+  return { id: workId(source.id, at('id')), line: lineId(source.line, at('line')), say: literalUnion('checked', 'not-needed', 'clear')(source.say, at('say')),
+    ...(source.version === undefined ? {} : { version: parseLeadProofVersion(source.version, at('version')) }) }
 }
 export const parseLeadWorkClose: Validator<LeadWorkClose> = (value, path = '') => {
   const source = only(['id', 'outcome'])(value, path), at = (key: string) => path ? `${path}.${key}` : key

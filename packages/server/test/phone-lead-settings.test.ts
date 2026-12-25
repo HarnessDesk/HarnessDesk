@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { LEAD_AUTONOMY_DEFAULTS, parseLeadSettingsProposal, type LeadAutonomyView, type LeadSettingsChange, type PhoneLeadMemory, type WireNotification } from '@harnessdesk/protocol'
+import { LEAD_AUTONOMY_DEFAULTS, LEAD_REQUEST_FAILURES, leadRequestFailure, parseLeadSettingsProposal, type LeadAutonomyView, type LeadSettingsChange, type PhoneLeadMemory, type WireNotification } from '@harnessdesk/protocol'
 import { Logger } from '../src/log.js'
 import { startPhoneLink } from '../src/phone-link.js'
 import { phoneAutonomy, phoneMemory } from '../src/phone-work.js'
@@ -103,6 +103,33 @@ test('#2117 review 4: every phone answer that carries the autonomy view is the p
       const text = JSON.stringify(view)
       assert.doesNotMatch(text, /ops@acme\.dev|\/srv\/acme/, `${method} carries no address or path`)
       assert.deepEqual(view.proposals!.map(one => [one.id, one.deskOnly ?? false]), [['s1', true], ['s2', true], ['s3', false]], `${method} marks the desk-only cards`)
+    }
+  } finally { await d.done() }
+})
+
+/** What the phone app published before agents ran the Lead makes of a failure: it shows `detail`, and picks the header's words from `fix` and `cause`. */
+const olderHeader = ({ fix, cause }: { readonly fix?: string; readonly cause?: string }): string =>
+  fix === 'model-key' || cause === 'auth' ? 'needs a model key' : cause === 'provider' ? 'model service error' : cause === 'rate-limit' ? 'asked to wait' : 'couldn’t answer'
+
+test('a phone from before agents ran the Lead is never told to look for a key, and shows why a message was not taken', async () => {
+  const agent = LEAD_REQUEST_FAILURES.filter(reason => reason.startsWith('lead-request-agent-'))
+  assert.equal(agent.length, 6)
+  for (const reason of agent) {
+    const failure = leadRequestFailure(reason, 'Dex')!
+    assert.notEqual(olderHeader(failure), 'needs a model key', reason)
+    assert.match(failure.detail, /^[A-Z].* .*\.$/, `${reason} comes with its sentence`)
+  }
+  assert.equal(olderHeader(leadRequestFailure('lead-request-key-missing', 'Dex')!), 'needs a model key')
+  const codes = ['lead-agent-missing', 'lead-agent-signed-out', 'lead-agent-stopped']
+  let next = ''
+  const d = await door(() => { throw Object.assign(new Error(next), { wireCode: next }) })
+  try {
+    for (next of codes) {
+      const answer = await d.phone.request('lead/thread/send', { idempotencyKey: `say-${next}`, text: 'Hello' })
+      assert.equal(answer.ok, false)
+      assert.equal(answer.error.code, next, 'a newer phone words the code itself')
+      assert.match(answer.error.message, /\bagent (that answers|on your computer)\b/)
+      assert.doesNotMatch(answer.error.message, /lead-|\bkey\b/)
     }
   } finally { await d.done() }
 })

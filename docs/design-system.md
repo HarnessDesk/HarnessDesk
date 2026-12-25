@@ -2222,6 +2222,18 @@ The shared drop cue, thumbnails and viewer for images attached to a message.
 
 A compact attachment label with a keyboard-accessible reader for its text.
 
+### `LeadAgentPicker`
+
+`packages/ui/src/design/patterns/LeadAgentPicker.tsx`
+
+What runs the Lead, beside Send, as the session composer names its agent.
+
+### `LeadAwayAsk`
+
+`packages/ui/src/design/patterns/LeadAgentPicker.tsx`
+
+Asked once, when the Lead first has work under way: may its agent go on while nobody is there?
+
 ### `LeadAskOptions`
 
 `packages/ui/src/design/patterns/LeadAskOptions.tsx`
@@ -2279,12 +2291,6 @@ A note that belongs to the person's line above it, at that line's trailing edge.
 
 Names a block for tests and tools without adding a box of its own to the layout it sits in.
 
-### `leadRoleWord`
-
-`packages/ui/src/design/patterns/LeadPlanFlow.tsx`
-
-A plan role in the words the Lead uses everywhere: what the worker does, never which runtime does it.
-
 ### `LeadPlanFlow`
 
 `packages/ui/src/design/patterns/LeadPlanFlow.tsx`
@@ -2292,6 +2298,25 @@ A plan role in the words the Lead uses everywhere: what the worker does, never w
 An approved plan's linear flow in reading order. The Timeline owns the
 decorative connectors; role labels describe responsibility without naming
 a runtime. Labels are text, wrap whole, and cannot introduce markup.
+
+### `LeadProof`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+Finished work, read back against what the person asked for: one row for each thing, and what shows it is done.
+Without rows it is work nobody checked, and says so.
+
+### `LeadWorkMark`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+Where work stands, at the end of its row: the same marks the rest of the app draws.
+
+### `LeadJobList`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+The jobs a reply handed out, under it: who has each one, in which project, and where it stands now.
 
 ### `LeadWorking`
 
@@ -2882,6 +2907,13 @@ A state as a light. `presence` is a member's light on the corner of its
 tile — place the dot inside the tile's own positioned wrapper — ringed in
 the `ground` the tile stands on, so it reads as cut out of the tile rather
 than stuck on it.
+
+### `OutcomeMark`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+An icon that says how something came out: the glyph names it, the tone judges it. It stands where a dot or a spinner
+would, at the start or the end of a row. Name it with `aria-label` when no words beside it say the same.
 
 ### `Spinner`
 

@@ -1116,6 +1116,48 @@ it('a card of a run stopped for its person needs you, and is working again once 
   expect(column('Needs you').textContent).toContain('Needs you0')
 })
 
+it('a card a newer Run left behind is set aside, says so, and offers nothing to do about it (#2953)', async () => {
+  const flow = { format: 'agents', flow: { roles: [{ id: 'fixer', kind: 'agent' }, { id: 'referee', kind: 'person', outcomes: ['merged'] }] } }
+  const cards = [
+    intent({ id: 1, state: 'claimed', role: 'fixer', title: 'Fix the retry', claim: { runtime: 'codex', sessionId: 'c1', at: 1 } }),
+    intent({ id: 2, state: 'open', role: 'referee', title: 'Decide what lands' }),
+    intent({ id: 3, state: 'open', role: 'fixer', title: 'Mend the timeout' }),
+    intent({ id: 4, state: 'open', role: 'fixer', title: 'Log each retry' }),
+  ]
+  const run = (id: string, state: string, rounds: readonly (readonly [string, number])[], continues: string | null) => ({
+    id, goal: ROOM, version: 2, state, reason: null, operations: [], legacyRun: null, continues, document: flow,
+    rounds: rounds.map(([role, one], index) => ({ n: index + 1, role, cards: [one], seats: [], evidence: [], state: 'running', cause: 'seed' })),
+  })
+  const { store } = rig(cards, {}, observed(['verify'], []))
+  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([
+    ['run-1', run('run-1', 'stalled', [['fixer', 1], ['referee', 2], ['fixer', 4]], null)], ['run-2', run('run-2', 'running', [['fixer', 3]], 'run-1')],
+  ]) }
+  await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
+  for (const title of ['Fix the retry', 'Decide what lands']) {
+    expect(column('Set aside').textContent).toContain(title)
+    expect(card(title).textContent).toContain('Left by an earlier Run')
+    expect(card(title).textContent).not.toMatch(/Unassigned|Run stopped|Needs your answer/)
+    expect([...card(title).querySelectorAll('button')].map(one => one.textContent)).not.toContain('Answer…')
+  }
+  expect(column('Needs you').textContent).toContain('Needs you0')
+  expect(column('To do').textContent).toContain('Mend the timeout')
+  // No check is offered on it, and Hand out gives it to nobody.
+  const menu = async (id: number) => {
+    const words = (await menuItems(id)).map(one => one.textContent ?? '')
+    act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(async () => {})
+    return words.join(' | ')
+  }
+  expect(await menu(4)).not.toContain('Run verify')
+  expect(await menu(3)).toContain('Run verify')
+  await openBoardMore()
+  act(() => boardAction('Hand out').click())
+  await act(async () => {})
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Mend the timeout')
+  expect(dialog.textContent).not.toContain('Log each retry')
+})
+
 const observed = (checks: readonly string[], cards: BoardEvidence['cards']): BoardEvidence => ({
   room: ROOM,
   stamp: 1,

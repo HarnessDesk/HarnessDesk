@@ -9,6 +9,7 @@ import { overviewReport } from '../preview/team-overview-fixture'
 import { runFixture, runTeamStore } from '../preview/run-view-fixture'
 import { runTimeline } from '../lib/run-timeline'
 import { TeamRunView } from './TeamRunView'
+import { RunInspector } from './RunInspector'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 it('Try again retries the inspector’s failed review read and clears its warning', async () => {
@@ -618,6 +619,22 @@ it('opens the exact recorded person card when choosing its Flow step', async () 
     const person = view.container.querySelector<HTMLButtonElement>('button[data-step-row="person"]')!
     act(() => person.click())
     expect(select).toHaveBeenCalledWith('person-4-4')
+  } finally { view.close() }
+})
+
+it('shows an agent step’s card in Details when the step is chosen in the Flow drawing, as the timeline does (#2952)', async () => {
+  const fixture = runFixture('person'), select = vi.fn()
+  const props = { drawFlow: true, unified: true, execution: fixture.execution, model: runTimeline(fixture), onSelect: select }
+  const view = await mount(storeWith(), props)
+  try {
+    const round = fixture.execution.rounds.find(one => fixture.execution.document.flow.roles.some(role => role.id === one.role && role.kind === 'agent'))!
+    act(() => view.container.querySelector<HTMLButtonElement>(`button[data-step-row="${round.role}"]`)!.click())
+    const chosen = select.mock.calls.at(-1)![0] as string
+    const details = document.createElement('div'), root = createRoot(details)
+    act(() => root.render(<RunInspector input={fixture} seats={[]} selectedRow={chosen} inspectionOnly />))
+    const card = fixture.execution.rounds.filter(one => one.role === round.role).at(-1)!.cards[0]!
+    expect(details.textContent).toContain(`#${card} · ${fixture.cards.find(one => one.id === card)!.title}`)
+    act(() => root.unmount())
   } finally { view.close() }
 })
 

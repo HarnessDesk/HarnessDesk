@@ -187,7 +187,7 @@ const permissions = (value: string, reviewer = 'person'): ConfigOption[] => [
 const resolve = async ({ values = {} }: { values?: Readonly<Record<string, unknown>> }) => permissions(String(values['mode'] ?? 'ask'), String(values['approver'] ?? 'person'))
 /** A start from a browser, by its flag; without it a phone's. */
 const startValues = (picks: Record<string, string>, careful: boolean) =>
-  (phoneSessionValues as (...args: unknown[]) => Promise<Record<string, unknown>>)(RT, undefined, {}, resolve, { permissions: picks }, true, careful)
+  (phoneSessionValues as (...args: unknown[]) => Promise<Record<string, unknown>>)(RT, undefined, {}, resolve, { permissions: picks }, true, undefined, careful)
 
 test('a browser starts a session no wider than it would open, by the rule a running session is changed by', async t => {
   assert.equal((await startValues({ mode: 'read' }, true))['mode'], 'read', 'more careful is the browser’s to pick')
@@ -198,7 +198,7 @@ test('a browser starts a session no wider than it would open, by the rule a runn
   assert.equal((await startValues({ mode: 'edits' }, false))['mode'], 'edits')
   assert.equal((await startValues({ approver: 'agent' }, false))['approver'], 'agent')
   // Nothing is made for a start that is refused, and its key is free.
-  const { work, state } = await rig(t, { newSessionValues: ((...args: unknown[]) => (phoneSessionValues as (...of: unknown[]) => Promise<never>)(args[0], args[1], {}, resolve, args[2], args[3], args[4])) as never })
+  const { work, state } = await rig(t, { newSessionValues: ((...args: unknown[]) => (phoneSessionValues as (...of: unknown[]) => Promise<never>)(args[0], args[1], {}, resolve, args[2], args[3], args[4], args[5])) as never })
   const start = (from: object, picks: Record<string, string>, n: number) => work.sessionStart({ text: 'Hello', permissions: picks, key: key(n), ...from })
   const no = await start(BROWSER, { mode: 'edits' }, 1)
   assert.deepEqual([no.id, no.code, state.created], ['', 'failed', 0])

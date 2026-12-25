@@ -1796,9 +1796,13 @@ test('an unreadable cold identity record cannot prove sign-out or erase the last
   t.after(() => runtime.dispose())
   assert.equal((await runtime.getAccount()).unchecked, true)
   identity = DEV
-  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  const read = await runtime.getAccount()
+  assert.deepEqual([read.accounts, read.lastKnown], [[DEV], undefined])
   identity = undefined
-  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  const unread = await runtime.getAccount()
+  assert.deepEqual([unread.accounts, unread.lastKnown], [[DEV], true], 'shown, and said to be the last answer')
+  identity = DEV
+  assert.equal((await runtime.getAccount()).lastKnown, undefined, 'a record that reads again is an answer again')
   identity = null
   const empty = await runtime.getAccount()
   assert.deepEqual(empty.accounts, [])

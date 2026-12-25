@@ -71,6 +71,8 @@ export class LeadAutomaticGoals {
     send(input: LeadThreadSend, origin: LeadOrigin, project?: string, trigger?: LeadMessageTrigger): Promise<unknown>
     enabled(): boolean
     quiet(): Promise<boolean>
+    /** Whether the Lead may be woken now; a firing it may not take waits, as in quiet hours. */
+    mayWake?(): Promise<boolean>
     /** Autonomy for answers to comments that address the Lead; `off` and `observed` both mean nothing starts. */
     gateMention?(): Promise<'act' | 'off' | 'observed'>
   }) {}
@@ -81,7 +83,7 @@ export class LeadAutomaticGoals {
     const { fact } = input
     if (fact.source === 'mention' || fact.action === 'mentioned') {
       const gate = await this.port.gateMention?.() ?? 'act'
-      if (gate !== 'act') return { delivered: false, final: true, reason: gate === 'off' ? 'Mention triggers are off in Lead settings.' : 'Mention triggers are set to Observe in Lead settings.' }
+      if (gate !== 'act') return { delivered: false, final: true, reason: gate === 'off' ? 'Answering comments that name it is off in Lead settings.' : 'Answering comments that name it is set to Just note it in Lead settings.' }
     }
     const repository = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\//.exec(fact.url ?? '')?.[1]
     const origin: LeadOrigin = { source: fact.source === 'mention' ? fact.thread === 'pull-request' ? 'pull-request' : 'issue' : fact.source, event: fact.action, subject: repository ? `${repository}#${fact.subject}` : fact.subject, url: fact.url }
@@ -118,6 +120,7 @@ export class LeadAutomaticGoals {
       if (journal.state.sends.some(send => send.key === input.key)) return { delivered: true }
       if (!this.port.enabled()) return { delivered: false, reason: 'Lead is disabled; this firing waits.' }
       if (await this.port.quiet()) return { delivered: false, reason: 'Lead quiet hours hold this firing until they end.' }
+      if (this.port.mayWake && !await this.port.mayWake()) return { delivered: false, reason: 'Nobody is here, so this firing waits until somebody is.' }
       const state = journal.state
       if (!canOfferAutomaticLeadGoal(state, input.key))
         return { delivered: false, reason: 'Lead is busy; this firing waits for the active goal.' }

@@ -43,6 +43,7 @@ export interface FlowModel {
   readonly invalidPositions: boolean
 }
 
+/** The protocol's `stepName`, which a web page cannot load: it is built from this file and the protocol's types alone. */
 export const stepName = (id: string): string => {
   const words = id.replace(/[_\-\s]+/g, ' ').trim()
   return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`

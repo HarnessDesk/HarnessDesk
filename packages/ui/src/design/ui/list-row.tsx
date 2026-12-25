@@ -32,7 +32,7 @@ import { ChipLook } from './tone'
  * centre on that heading, rather than the combined heading and description.
  * This supports narrow panes whose
  * remaining text column cannot hold a readable sentence. On a small row the
- * lead is one 16px icon, so the words keep the name's own left edge.
+ * lead is one 16px icon, so the words and the metadata keep the name's own left edge.
  */
 
 /* `title` is omitted from the div's own props before being re-declared. It is
@@ -208,7 +208,7 @@ const ListRow = ({
   const facts = adaptive ? <div data-slot="list-row-heading-facts" data-placement={factsBelow ? 'below' : 'inline'}
     className={cn('flex min-w-0 flex-wrap items-center gap-2 [&>*]:shrink-0', factsBelow ? 'mt-(--hd-table-line-gap) w-full' : 'shrink-0')}>{headingFacts}</div> : null
   const Heading: React.ElementType = below ? 'div' : Fragment
-  const metadata = meta != null ? <div className="mt-1.5">{meta}</div> : null
+  const metadata = meta != null ? <div className={cn('mt-1.5', below && size === 'sm' && lead != null && 'ps-(--hd-space-6)')}>{meta}</div> : null
   const description = subtitle != null ? (
     <div
       data-slot="list-row-subtitle"
@@ -371,19 +371,24 @@ const ListRow = ({
  * the height of every other row in a card (`DockPanel`), and they stand on
  * that pitch with no gap, as the facts above them do: the trail's 28px
  * control sits inside the row's padding instead of setting its height.
+ *
+ * `surface="decision"` is a list inside a `DecisionCard`: what the decision is about, a row for each part of it. The
+ * card already insets its content, so a row adds none and starts under the card's heading. A row that carries its own
+ * detail or actions takes `subtitleLayout="below"`, which keeps its mark and its reading on the heading.
  */
 const ListRows = ({
   className,
   size = 'default',
   surface = 'default',
   ...props
-}: React.ComponentProps<'div'> & { size?: 'sm' | 'default'; surface?: 'default' | 'panel' }) => (
+}: React.ComponentProps<'div'> & { size?: 'sm' | 'default'; surface?: 'default' | 'panel' | 'decision' }) => (
   <div
     data-slot="list-rows"
-    {...(surface === 'panel' ? { 'data-surface': 'panel' } : {})}
+    {...(surface === 'default' ? {} : { 'data-surface': surface })}
     className={cn(
       'flex flex-col',
       surface === 'panel' ? undefined : size === 'sm' ? 'gap-0.5' : 'divide-y divide-(--hd-card-divider,var(--hd-border))',
+      surface === 'decision' && '[&>[data-slot=list-row]]:px-0 [&>[data-slot=list-row]]:py-(--hd-space-2)',
       surface === 'panel' && '[&>[data-slot=list-row][data-size=sm]]:mx-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]]:px-(--hd-space-2) [&>[data-slot=list-row][data-size=sm]]:py-(--hd-space-1) [&>[data-slot=list-row][data-size=sm]_[data-slot=list-row-trail]]:-my-1',
       className,
     )}

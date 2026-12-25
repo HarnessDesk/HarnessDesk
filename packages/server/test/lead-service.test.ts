@@ -475,7 +475,7 @@ const providerUntil = async (predicate: () => boolean) => {
   assert.ok(predicate(), 'provider boundary did not answer')
 }
 /** Real service, supervisor and journal; only the child pipes, broker and provider are synthetic. */
-const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: { onRequestRefused?: (refusal: any) => void; onRequestFailed?: (failure: any) => void; leadStatus?: () => Promise<any>; now?: () => number; onRequestWithheld?: (report: any) => void; resolveLead?: () => Promise<string>; holdExit?: boolean; journal?: Awaited<ReturnType<typeof createLeadJournal>>; recover?: () => Promise<void>; shutdownMs?: number; probeRuntime?: () => Promise<{ supported: true }>; prices?: Record<string, typeof providerPrice> } = {}) => {
+const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: { onRequestRefused?: (refusal: any) => void; onRequestFailed?: (failure: any) => void; agents?: unknown; leadStatus?: () => Promise<any>; now?: () => number; onRequestWithheld?: (report: any) => void; resolveLead?: () => Promise<string>; holdExit?: boolean; journal?: Awaited<ReturnType<typeof createLeadJournal>>; recover?: () => Promise<void>; shutdownMs?: number; probeRuntime?: () => Promise<{ supported: true }>; prices?: Record<string, typeof providerPrice> } = {}) => {
   const home = await mkdtemp('/tmp/hd-provider-')
   t.after(() => rm(home, { recursive: true, force: true }))
   const journal = hooks.journal ?? await createLeadJournal({ read: async () => [], append: async () => {} })
@@ -515,6 +515,7 @@ const providerRig = async (t: any, send: (request: any) => Promise<any>, hooks: 
     ...(hooks.probeRuntime ? { probeRuntime: hooks.probeRuntime } : {}),
     ...(hooks.onRequestRefused ? { onRequestRefused: hooks.onRequestRefused } : {}),
     ...(hooks.onRequestFailed ? { onRequestFailed: hooks.onRequestFailed } : {}),
+    ...(hooks.agents ? { agents: hooks.agents as never } : {}),
     ...(hooks.now ? { now: hooks.now } : {}),
     ...(hooks.onRequestWithheld ? { onRequestWithheld: hooks.onRequestWithheld } : {}),
     messagesTransport: { send }, broker: { leadStatus: hooks.leadStatus ?? (async () => ({ configured: true, protection: 'synthetic' })),
@@ -1668,6 +1669,12 @@ test('a key stored under another protection is unreadable at once, and one the k
   assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true })
   assert.deepEqual(await standing(true), { configured: true, readable: true, locked: true }, 'three tries in one moment are not yet repeated failures')
   await assert.rejects(s.service.assertPublic({ text: 'A thread' }), (error: any) => error.wireCode === 'lead-key-locked')
+  // On a signed-in agent this key is not in use, so it holds nothing up; a secret is still kept out.
+  let on = false
+  const agent = await recordedRig(t, async () => reply, { resolveLead: async () => { if (on) throw new Error('refused'); return key }, leadStatus: () => k.broker.leadStatus('anthropic'), now: () => k.state.now, agents: { active: async () => on } })
+  on = true
+  await agent.service.assertPublic({ text: 'A thread' })
+  await assert.rejects(agent.service.assertPublic({ text: 'sk-ant-oat01-' + 'EXAMPLE'.repeat(3) }), (error: any) => error.wireCode === 'lead-secret-refused')
   k.state.now += 60_000
   assert.deepEqual(await standing(), { configured: true, readable: false, locked: undefined }, 'now the key is one to enter again')
   await s.service.assertPublic({ text: 'A thread the person can read, to reach Settings' })

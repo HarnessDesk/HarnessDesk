@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 
-import { canTakeTurn, firstInPool, inPoolOrder, isPaced, movedInPool, nextInPool, readAccountPools, runtimeOut, whenOutOf } from './account-pool'
+import { canTakeTurn, firstInPool, inPoolOrder, isPaced, movedInPool, readAccountPools, runtimeOut } from './account-pool'
 
 const id = (value: string): RuntimeId => value as RuntimeId
 const info = (value: string): RuntimeInfo => ({ id: id(value) }) as unknown as RuntimeInfo
@@ -14,16 +14,10 @@ const roomy = (runtime: string): UsageReport =>
 describe('the account pool', () => {
   it('keeps only what it can read, and asks by default', () => {
     expect(readAccountPools(null)).toEqual({})
-    expect(readAccountPools({ codex: { order: ['codex-2', 3, 'codex'], whenOut: 'next' }, alpha: { whenOut: 'sometimes' }, beta: 'x' }))
-      .toEqual({ codex: { order: ['codex-2', 'codex'], whenOut: 'next' } })
-    expect(whenOutOf(undefined)).toBe('ask')
-  })
-
-  it('follows the desk where an agent sets no rule of its own, and its own rule where it does', () => {
-    expect(whenOutOf(undefined, { onLimit: 'switch', otherAgents: true })).toBe('next')
-    expect(whenOutOf({}, { onLimit: 'wait', otherAgents: true })).toBe('wait')
-    expect(whenOutOf({ whenOut: 'stop' }, { onLimit: 'switch', otherAgents: true })).toBe('stop')
-    expect(readAccountPools({ alpha: { whenOut: 'wait' } })).toEqual({ alpha: { whenOut: 'wait' } })
+    expect(readAccountPools({ codex: { order: ['codex-2', 3, 'codex'], whenOut: 'handoff' }, alpha: { whenOut: 'sometimes' }, beta: 'x' }))
+      .toEqual({ codex: { order: ['codex-2', 'codex'], whenOut: 'handoff' } })
+    // The account rule there was once: the host settles it as asking, and it is never read as a rule here.
+    expect(readAccountPools({ alpha: { order: ['alpha'], whenOut: 'next' } })).toEqual({ alpha: { order: ['alpha'] } })
   })
 
   it('orders siblings by the pool, with an account it has not heard of last', () => {
@@ -44,14 +38,6 @@ describe('the account pool', () => {
     expect(runtimeOut(id('a'), [])).toBe(false)
     expect(runtimeOut(id('a'), [spent('a')])).toBe(true)
     expect(runtimeOut(id('a'), [spent('a'), roomy('a')])).toBe(false)
-  })
-
-  it('finds the next usable account after the current one, wrapping around', () => {
-    const ordered = [info('a'), info('b'), info('c')]
-    expect(nextInPool(ordered, id('a'), (runtime) => runtime !== id('b'))?.id).toBe('c')
-    expect(nextInPool(ordered, id('c'), () => true)?.id).toBe('a')
-    expect(nextInPool(ordered, id('a'), () => false)).toBeNull()
-    expect(nextInPool(ordered, id('z'), () => true)).toBeNull()
   })
 })
 

@@ -1,10 +1,10 @@
-import { ceilingOfPermission, narrower, type Flow, type FlowEvidenceGuard, type FlowPolicy, type SeatCeiling } from '@harnessdesk/protocol'
+import { ceilingOfPermission, narrower, stepName, type Flow, type FlowEvidenceGuard, type FlowPolicy, type SeatCeiling } from '@harnessdesk/protocol'
 
 import { commandShown } from './projects'
 import { ceilingMeaning, ceilingWords, seatCeilingWords } from './agents'
 import { readGraphPositions } from './shapes'
-import { stepName, type FlowModel, type FlowStep } from './flow-view'
-export { stepName, type FlowModel, type FlowStep, type FlowRuleView, type StepKind } from './flow-view'
+import type { FlowModel, FlowStep } from './flow-view'
+export { type FlowModel, type FlowStep, type FlowRuleView, type StepKind } from './flow-view'
 
 /**
  * A Flow, read for drawing: the words on a step's card, the word above a
@@ -27,6 +27,8 @@ export interface FlowModelOptions {
    */
   readonly ceilings?: ReadonlyMap<string, SeatCeiling>
 }
+
+export { stepName }
 
 /**
  * Where a dry-run problem is, for a person starting the flow: a role's path

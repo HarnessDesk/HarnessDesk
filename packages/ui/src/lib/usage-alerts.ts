@@ -225,18 +225,14 @@ export const conditionFor = (
   nameFor: (runtime: RuntimeId) => string,
   now: number,
   /**
-   * The agent's own other accounts, in the order its pool uses them
-   * (`lib/account-pool.ts`), and whether to offer a way out at all. The optional
-   * `confirmReport` qualifies the report that actually supports a handoff,
-   * without changing the original ordering or substituting another account. Another
-   * account of the same agent is the cheaper move — same models, same tools,
-   * the conversation's own history format — so one with room is offered
-   * before the roomiest agent of any kind. A pool whose rule is "Stop" offers
-   * nothing: the person said they would rather wait. `canTake` says whether
-   * an account could take a turn at all (`canTakeTurn`); a report is cached
-   * past a sign-out, so a roomy reading alone is not somewhere to go.
+   * Whether to offer a way out at all — an agent whose rule is "Stop" offers
+   * nothing: the person said they would rather wait — and to whom. `canTake`
+   * says whether an agent may be offered and could take a turn
+   * (`canTakeTurn`); a report is cached past a sign-out, so a roomy reading
+   * alone is not somewhere to go. The optional `confirmReport` qualifies the
+   * report that actually supports a handoff, without substituting another.
    */
-  pool: { readonly prefer?: readonly RuntimeId[]; readonly offer?: boolean; readonly canTake?: (runtime: RuntimeId) => boolean; readonly confirmReport?: (report: UsageReport) => boolean } = {},
+  pool: { readonly offer?: boolean; readonly canTake?: (runtime: RuntimeId) => boolean; readonly confirmReport?: (report: UsageReport) => boolean } = {},
 ): UsageCondition | null => {
   if (runtime === null) return null
   const report = reports.find((entry) => entry.runtime === runtime)
@@ -252,28 +248,11 @@ export const conditionFor = (
     .map((entry) => ({ entry, left: leftOn(entry) }))
     .filter((option): option is { entry: UsageReport; left: number } => option.left !== null && option.left >= 20)
     .sort((a, b) => b.left - a.left)
-  // The next sibling that is not out, in the pool's order — the account
-  // "Use the next account" would move to, so "Ask me" offers the same one.
-  // `prefer` names only accounts that could take a turn (`canTakeTurn`); one
-  // with no report, or little room, is still not out, which is enough for the
-  // same agent; a stranger agent has to show its room.
-  // Searched from the account after this one, wrapping, as `nextInPool`
-  // moves: with [A, B, C] and B spent, C is next and A comes after it.
-  const order = pool.prefer ?? []
-  const at = order.indexOf(runtime)
-  const sibling = [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0))]
-    .filter((id) => id !== runtime)
-    .find((id) => {
-      const own = reports.filter((entry) => entry.runtime === id)
-      return own.length === 0 || !own.every(isBlocked)
-    })
-  const best = sibling ?? alternatives[0]?.entry.runtime
+  const best = alternatives[0]?.entry
   // Keep the original winner and its account identity; an uncertain winner
   // must not be replaced by a different account's fresher reading.
-  const confirmed = !pool.confirmReport || (sibling
-    ? reports.some((entry) => entry.runtime === sibling && !isBlocked(entry) && pool.confirmReport!(entry))
-    : alternatives[0] !== undefined && pool.confirmReport(alternatives[0].entry))
-  const handoff = pool.offer === false || !best || !confirmed ? null : { runtime: best, name: nameFor(best) }
+  const confirmed = best !== undefined && (pool.confirmReport?.(best) ?? true)
+  const handoff = pool.offer === false || !best || !confirmed ? null : { runtime: best.runtime, name: nameFor(best.runtime) }
 
   // Only an account-wide limit earns a banner. One model being spent is a
   // fact for the card, not a reason to offer someone another agent.

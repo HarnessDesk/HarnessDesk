@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { LEAD_PRESENCE_LIMITS, capLeadPushText, isLeadDigestRefId, leadDigestPushParts, leadDigestPushText, parseLeadPresenceView, parseStoredLeadDigest, type LeadAsk, type LeadAutonomyChange, type LeadDeskItem, type LeadDeskSummary, type LeadDeviceRef,
+import { LEAD_NOT_CHECKED, LEAD_PRESENCE_LIMITS, capLeadPushText, isLeadDigestRefId, leadDigestPushParts, leadDigestPushText, parseLeadPresenceView, parseStoredLeadDigest, type LeadAsk, type LeadAutonomyChange, type LeadDeskItem, type LeadDeskSummary, type LeadDeviceRef,
   type LeadMemoryEntry, type LeadReminder, type LeadWorkCard } from '@harnessdesk/protocol'
 import { leadInbox } from '../src/lead/inbox.js'
-import { LEAD_DIGEST_OBSERVER_DAILY_MICROS, LeadPresenceStore, leadRepeatsRequest, leadTurnContext, type LeadPresencePorts } from '../src/lead/presence.js'
+import { LEAD_DIGEST_OBSERVER_DAILY_MICROS, LEAD_HERE_MS, LeadPresenceStore, leadRepeatsRequest, leadTurnContext, type LeadPresencePorts } from '../src/lead/presence.js'
 
 /** An ask as these tests compare it: without the times the desk now dates it with (tested on their own below). */
 const undated = <T extends object>(ask: T): Omit<T, 'askedAt' | 'seenAt'> => {
@@ -514,11 +514,10 @@ test('an ask with no expiry stays open; the host, not the model, sets the clock'
   assert.ok(await r.store.beforeSend(desktop, 'Start it'))
 })
 
-test('the morning brief is off by default, waits for its time, once a day, and respects quiet hours', async t => {
+test('the morning brief is on by default at half past seven, waits for its time, once a day, and respects quiet hours', async t => {
   const r = await rig(t)
-  assert.deepEqual(await r.store.brief(), { enabled: false, at: '07:30' })
+  assert.deepEqual(await r.store.brief(), { enabled: true, at: '07:30' })
   assert.equal(await r.store.tick(), false)
-  await r.store.updateBrief({ enabled: true, at: '07:30' })
   await r.store.read(desktop, { active: true })
   r.setItems([work('work-2', 'needs-you', r.now())])
   assert.equal(await r.store.tick(), false, 'before the time')
@@ -532,7 +531,7 @@ test('the morning brief is off by default, waits for its time, once a day, and r
   assert.equal(r.pushes.length, 1, 'one push')
   assert.equal(await r.store.tick(), false, 'once a day')
   const push = r.pushes[0] as { phone: { title: string; body: string } }
-  assert.equal(push.phone.title, 'Dex: morning brief')
+  assert.equal(push.phone.title, 'Dex: morning summary')
   const onDesktop = (await r.store.read(desktop, { active: true })).digest!
   const onPhone = (await r.store.read(phone, { active: true })).digest!
   assert.equal(onDesktop.kind, 'brief'); assert.deepEqual(onPhone, onDesktop)
@@ -547,7 +546,7 @@ test('the morning brief is off by default, waits for its time, once a day, and r
   assert.equal(await r.store.tick(), true, 'the next day')
 })
 
-test('a brief with nothing a push counts is kept on every device and pushes nothing, not "Nothing new." (#2147)', async t => {
+test('a morning with only a note and a setting has nothing to list, and pushes nothing; asked, the day tells both (#2147)', async t => {
   let notes: LeadMemoryEntry[] = [], changes: LeadAutonomyChange[] = []
   const r = await rig(t, { memory: async () => notes, settings: async () => changes })
   await r.store.updateBrief({ enabled: true, at: '07:30' })
@@ -555,11 +554,12 @@ test('a brief with nothing a push counts is kept on every device and pushes noth
   notes = [note('m2', 'Staging listens on port 5433.', r.now() + MIN, { by: 'lead', kind: 'fact' })]
   changes = [{ at: r.now() + 2 * MIN, by: 'person', what: 'mode', kind: 'brief', from: 'off', to: 'act' }] as LeadAutonomyChange[]
   r.setNow(new Date(2026, 10, 10, 7, 31).getTime())
-  assert.equal(await r.store.tick(), true, 'the brief is made')
-  assert.equal(r.pushes.length, 0, 'and nothing is pushed')
-  const brief = (await r.store.read(phone, { active: true })).digest!
-  assert.deepEqual(brief.items.map(item => item.about), ['memory', 'setting'])
-  assert.deepEqual(leadDigestPushParts(brief), [])
+  await r.store.tick()
+  assert.equal(r.pushes.length, 0, 'nothing is pushed')
+  assert.notEqual((await r.store.read(phone, { active: true })).digest?.kind, 'brief', 'and no summary is shown')
+  const asked = (await r.store.read(desktop, { active: true, recap: true })).digest!
+  assert.deepEqual(asked.items.map(item => item.about), ['memory', 'setting'])
+  assert.deepEqual(leadDigestPushParts(asked), [], 'neither is a thing a push counts')
 })
 
 test('switching the brief on after its time does not send one at once', async t => {
@@ -1199,7 +1199,7 @@ test('the away card and "What happened?" tell one list: reminders, Teams and cha
     ['waiting', 'reminder', 'Check the release notes', 'reminder', 'remind-2'],
     ['stopped', null, 'Fix the flaky upload test', 'chat', 'codex:chat-9'],
     ['done', 'memory', 'Staging listens on port 5433.', 'memory', 'm2'],
-    ['done', 'setting', 'Morning brief, Act', 'setting', 'autonomy:brief'],
+    ['done', 'setting', 'Morning summary, Do it', 'setting', 'autonomy:brief'],
     ['done', 'setting', 'What counts as done, version 2', 'setting', 'rules:done'],
     ['done', null, 'Tidy the changelog', 'chat', 'claude:chat-3'],
   ])
@@ -1216,7 +1216,15 @@ test('the away card and "What happened?" tell one list: reminders, Teams and cha
   const away = (await r.store.awayNote())!
   for (const words of ['Needs you: ', 'Reminders that fired in that span:\n- "Check the release notes" fired ', 'Kept in memory: ', 'Settings applied: ']) assert.ok(away.includes(words), `${words} in ${away}`)
   // A push counts reminders apart from what needs the person, and leaves the person's own doings out.
-  assert.equal(leadDigestPushText(digest, 'Dex').body, '1 needs you, 1 reminder, 1 done, 1 stopped')
+  assert.equal(leadDigestPushText(digest, 'Dex').body, '1 needs you, 1 reminder, 1 finished, 1 stopped')
+  // Finished is all it says of work somebody looked at; of the rest it says that nobody did.
+  const done = digest.items.find(item => item.kind === 'done' && !item.about)!, bare = { ...done, id: 'chat:bare', fact: LEAD_NOT_CHECKED }
+  assert.equal(leadDigestPushText({ ...digest, items: [bare] }, 'Dex').body, '1 finished (not checked)')
+  assert.equal(leadDigestPushText({ ...digest, items: [done, bare] }, 'Dex').body, '2 finished (1 not checked)')
+  // Nor does it call finished what is only partly shown.
+  const partly = { ...bare, id: 'chat:partly', fact: '1 of 3 shown' }, whole = { ...bare, id: 'chat:whole', fact: '3 of 3 shown' }
+  const said = (...items: (typeof bare)[]) => leadDigestPushText({ ...digest, items }, 'Dex').body
+  assert.deepEqual([said(partly), said(whole), said(whole, partly), said(bare, partly, whole)], ['1 finished (1 of 3 shown)', '1 finished', '2 finished (1 not all shown)', '3 finished (1 not checked, 1 not all shown)'])
 })
 
 // #2188: a sitting's What happened? listed seven "Settings applied" rows for two settings, every step each took, and
@@ -1244,14 +1252,14 @@ test('#2188: settings applied are one row per setting at its latest value; a mod
   ] as LeadAutonomyChange[]
   const digest = (await r.store.read(desktop, { active: true })).digest!
   assert.deepEqual(digest.items.map(item => [item.about, item.title, item.ref?.id, item.at]), [
-    ['setting', 'Desk-change reports, Act', 'autonomy:desk-change', at(5)],
+    ['setting', 'Say when its work changes, Do it', 'autonomy:desk-change', at(5)],
     ['setting', 'How to talk to me, version 3', 'rules:talk', at(7)],
-  ], 'one row each, at its latest value and when that was applied; Stuck nudges and the morning brief ended where they began')
+  ], 'one row each, at its latest value and when that was applied; Say when work goes quiet and the morning brief ended where they began')
   assert.equal(digest.more, 0)
   assert.equal(new Set(digest.items.map(item => item.id)).size, digest.items.length)
   // What happened? and the away note read the same list.
   const recap = (await r.store.read(desktop, { recap: true })).digest!
-  assert.deepEqual(recap.items.filter(item => item.about === 'setting').map(item => item.title), ['Desk-change reports, Act', 'How to talk to me, version 3', 'Morning brief, Observe'],
+  assert.deepEqual(recap.items.filter(item => item.about === 'setting').map(item => item.title), ['Say when its work changes, Do it', 'How to talk to me, version 3', 'Morning summary, Just note it'],
     'the recap\'s day starts before the absence, where the brief was Off, so its ending at Observe is news there')
   const note = (await r.store.awayNote())!
   assert.equal(note.match(/Settings applied: /g)?.length, 2, note)
@@ -1265,13 +1273,13 @@ test('#2188: with the card dismissed, the away note judges a setting by the abse
   r.tick(40 * MIN)
   changes = [{ at: left + 5 * MIN, by: 'person', what: 'mode', kind: 'desk-change', from: 'observe', to: 'act' }] as LeadAutonomyChange[]
   const digest = (await r.store.read(desktop, { active: true })).digest!
-  assert.deepEqual(digest.items.map(item => item.title), ['Desk-change reports, Act'])
+  assert.deepEqual(digest.items.map(item => item.title), ['Say when its work changes, Do it'])
   await r.store.dismiss(desktop, digest.id)
   // After the return, the person puts it back: that is not part of the absence.
   r.tick(MIN)
   changes = [...changes, { at: r.now(), by: 'person', what: 'mode', kind: 'desk-change', from: 'act', to: 'observe' }] as LeadAutonomyChange[]
   const note = (await r.store.awayNote())!
-  assert.match(note, /Settings applied: "Desk-change reports, Act"/, 'the change inside the absence is still told, as it was applied')
+  assert.match(note, /Settings applied: "Say when its work changes, Do it"/, 'the change inside the absence is still told, as it was applied')
 })
 
 test('#2188: the item cap goes to work, not to the steps one setting took', async t => {
@@ -1655,4 +1663,48 @@ test('a recap the person asks for opens over a morning brief they have not dismi
   assert.equal(recap.kind, 'recap')
   await r.store.dismiss(desktop, recap.id)
   assert.equal((await r.store.read(desktop)).digest?.id, brief.id)
+})
+
+test('somebody is there while any device was looked at or touched lately, and their return is said once', async t => {
+  let back = 0
+  const r = await rig(t, { returned: () => { back++ } })
+  assert.equal(await r.store.here(), false, 'a desk nobody has looked at has nobody at it')
+  await r.store.read(desktop, { active: true })
+  assert.equal(await r.store.here(), true); assert.equal(back, 1)
+  r.tick(LEAD_HERE_MS - 1)
+  await r.store.read(desktop)
+  assert.equal(await r.store.here(), true, 'reading a long answer is not leaving')
+  r.tick(1)
+  assert.equal(await r.store.here(), false, 'and an open window nobody touches is not somebody')
+  await r.store.read(phone, { active: true })
+  await r.store.read(phone, { active: true })
+  assert.equal(await r.store.here(), true, 'a phone counts as much as the window')
+  assert.equal(back, 2)
+  assert.equal(await r.reopen().here(), true, 'the last look outlives a restart')
+  r.tick(LEAD_HERE_MS); r.store.touched()
+  assert.equal(await r.store.here(), true, 'so does a message of theirs count')
+  assert.equal(back, 3)
+})
+
+test('a device that only reads in the background is nobody there', async t => {
+  const r = await rig(t)
+  await r.store.read(phone)
+  assert.equal(await r.store.here(), false)
+  r.tick(MIN); await r.store.read(phone, { active: true })
+  assert.equal(await r.store.here(), true)
+  assert.equal(await r.reopen().here(), true)
+})
+
+test('finished work says in the summary how much of it is shown, and waits for the person while a line is open', async t => {
+  const r = await rig(t)
+  await r.store.read(desktop, { active: true })
+  r.tick(2 * 60 * MIN)
+  const version = 'aaaaaaa', check = { id: 'line-1', text: 'It passes', need: 'check', check: 'test', mark: { kind: 'check', passed: true, name: 'test', version, at: 1 } } as const
+  const look = { id: 'line-2', text: 'It looks right', need: 'look' } as const
+  r.setItems([work('work-1', 'in-review', r.now() - MIN, { proof: { version, lines: [check, look] } }), work('work-2', 'in-review', r.now() - 2 * MIN, { proof: { version, lines: [check] } }),
+    work('work-3', 'done', r.now() - 3 * MIN, { closedAt: r.now() - 3 * MIN, outcome: 'done', links: { chats: ['fixture:a'], teams: [], prs: [], issues: [] } })])
+  const { items } = (await r.store.read(desktop, { active: true })).digest!
+  assert.deepEqual(items.map(item => [item.kind, item.id]), [['waiting', 'work-1'], ['done', 'work-2'], ['done', 'work-3']])
+  assert.match(items[0]!.fact!, /1 of 2/); assert.match(items[1]!.fact!, /1 of 1/)
+  assert.equal(items[2]!.fact, 'Not checked', 'and one nobody wrote lines for says that')
 })

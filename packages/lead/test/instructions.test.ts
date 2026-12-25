@@ -165,6 +165,10 @@ test('the instructions tell memory from autonomy from rules, propose settings ra
   assert.match(text, /Work the person stopped is their call/)
   assert.doesNotMatch(text, /stopped twice/)
   assert.match(text, /Mark "starts":true on each option that starts or restarts a chat/)
+  // Only an answer with the mark, to a question that names the chat, is a word on the account a stuck chat goes on with.
+  const stuck = JSON.parse(/On a stuck-chat incident.*?(\{"question".*?"recommended":"reset"\})/.exec(text)![1]!) as { question: string; options: { id: string; starts?: true }[] }
+  assert.match(stuck.question, /web-opus-2/)
+  assert.deepEqual(stuck.options.map(one => [one.id, one.starts === true]), [['now', true], ['reset', true], ['stop', false]])
   // #2166: one source names the surface, the desk note on each message.
   assert.match(text, /Each person message carries a desk note naming the surface that sent it, phone or desktop window: where to press follows/)
   assert.doesNotMatch(text, /person-device/)

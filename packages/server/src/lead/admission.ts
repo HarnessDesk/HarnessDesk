@@ -68,6 +68,8 @@ export interface LeadAdmissionOptions {
   readonly readIntents: (goal: string) => readonly Pick<Intent, 'id' | 'state' | 'outcome'>[]
   readonly nextId: () => string
   /** The reserved run: automatic work does not take the last slot. */
+  /** Whether one of a step's agents may not work now because nobody is there; asked for a start the person did not make. */
+  readonly away?: (runtimes: readonly string[]) => Promise<boolean>
   readonly slots?: { admit(cause: LeadStartCause): Promise<{ readonly ok: boolean }>; hold(cause: LeadStartCause): { release(): void } | null; mark(id: string, cause: LeadStartCause): Promise<void> }
 }
 /** Installed by the trusted host on the private connection. Admission annotates
@@ -103,6 +105,7 @@ export class LeadAdmission {
     // The goal's time is up: no new step starts, as with a spent allowance.
     if (await budgets.port.deadlinePassed?.(budget.logicalGoalId)) return false
     if (this.options.slots && !(await this.options.slots.admit(params.cause ?? 'automatic')).ok) return false
+    if (await this.away(params)) return false
     const { budget: projection, budgetWorkHeld } = budgets.startBudget(journal, attempt.correlationId)
     if (projection.stop || budgetWorkHeld || projection.reservedUsdMicros > 0) return false
     // Array order is execution order. Only the host's frozen review seating can
@@ -125,6 +128,9 @@ export class LeadAdmission {
     } finally { hold.release() }
     return true
   }
+  /** Whether a start was refused because nobody is there and an agent of the step may not work alone. */
+  readonly away = async (params: HostParams<'flow/start-goal'>): Promise<boolean> =>
+    params.cause !== 'person' && await this.options.away?.(Object.values(params.seats ?? {}).flat().map(seat => String(seat.runtime))) === true
   /** Whether a start was refused because automatic work is at its cap, for the reason the Lead is told. */
   readonly capped = async (params: HostParams<'flow/start-goal'>): Promise<boolean> =>
     this.options.slots !== undefined && !(await this.options.slots.admit(params.cause ?? 'automatic')).ok

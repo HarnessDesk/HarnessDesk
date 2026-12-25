@@ -1,5 +1,5 @@
 import type {
-  LeadAutonomySet, LeadAutonomyView, LeadSettingsDecide, LeadDeadlineSet, LeadRulesUpdate, LeadRulesView, LeadBriefSettings, LeadDeviceRef, LeadPresenceView, LeadChatControl, LeadWorkBoard, LeadWorkOutcome, LeadSavedApproval, LeadChatControlList, LeadWakeRecord, HostMethodName, HostParams, HostResult, LeadAction, LeadActionInput, LeadCardDecision, LeadChanged, LeadMemory, LeadMemoryChange, LeadMemoryView, LeadPresence, LeadSchedule, LeadProgress, LeadSteer, LeadWindowProjection, LeadSettingsProjection, LeadSettingsUpdate, LeadThread, WireNotification,
+  CheckUnseen, LeadAgentChoose, LeadAgentView, LeadWorkCard, LeadWorkJudge, LeadWorkProved, LeadAutonomySet, LeadAutonomyView, LeadSettingsDecide, LeadDeadlineSet, LeadRulesUpdate, LeadRulesView, LeadBriefSettings, LeadDeviceRef, LeadPresenceView, LeadChatControl, LeadWorkBoard, LeadWorkOutcome, LeadSavedApproval, LeadChatControlList, LeadWakeRecord, HostMethodName, HostParams, HostResult, LeadAction, LeadActionInput, LeadCardDecision, LeadChanged, LeadMemory, LeadMemoryChange, LeadMemoryView, LeadPresence, LeadSchedule, LeadProgress, LeadSteer, LeadWindowProjection, LeadSettingsProjection, LeadSettingsUpdate, LeadThread, WireNotification,
 } from '@harnessdesk/protocol'
 
 interface LeadTransport {
@@ -12,6 +12,8 @@ export interface LeadState {
   readonly wakes?: readonly LeadWakeRecord[]
   /** The host's work board, the same projection the phone lists; null until it has been read. */
   readonly work?: LeadWorkBoard | null
+  /** What runs the Lead, and which agents may work while nobody is there; null until read. */
+  readonly agent?: LeadAgentView | null
   /** What the host says changed while this window was away and what became of each ask; null until read. */
   readonly away?: LeadPresenceView | null
   /** The Lead's memory: Core, Archive, the proposals waiting and the history; null until read. */
@@ -63,7 +65,7 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
       if (started !== generation) throw Object.assign(new Error('Lead settings changed. Try again.'), { code: 'lead-unavailable' })
     }
   } }
-  let state = initial(), wakeRevision = -1
+  let state = initial(), wakeRevision = -1, agentAsked = 0
   const listeners = new Set<() => void>()
   const check = () => { if (!available()) throw Object.assign(new Error('Lead is unavailable'), { code: 'lead-unavailable' }) }
   const checkRead = () => { check(); if (state.revision < 0 || state.error) throw Object.assign(new Error('Lead is unavailable'), { code: 'lead-unavailable' }) }
@@ -90,7 +92,7 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     }
     state = 'error' in projection
       ? { ...state, revision: projection.revision, canStop: undefined, wayOut: null, error: projection.error }
-      : structuredClone({ chats: state.chats, chatControlProblem: state.chatControlProblem, wakes: state.wakes ?? [], work: state.work ?? null, memory: state.memory ?? null, autonomy: state.autonomy ?? null, savedApprovals: projection.savedApprovals ?? [], revokedApprovals: projection.revokedApprovals ?? [], personActions: projection.personActions ?? [], stage: projection.stage, stageReason: projection.stageReason, revision: projection.revision, thread: projection.thread, settings: projection.settings, wayOut: projection.wayOut,
+      : structuredClone({ chats: state.chats, chatControlProblem: state.chatControlProblem, wakes: state.wakes ?? [], work: state.work ?? null, agent: state.agent ?? null, memory: state.memory ?? null, autonomy: state.autonomy ?? null, savedApprovals: projection.savedApprovals ?? [], revokedApprovals: projection.revokedApprovals ?? [], personActions: projection.personActions ?? [], stage: projection.stage, stageReason: projection.stageReason, revision: projection.revision, thread: projection.thread, settings: projection.settings, wayOut: projection.wayOut,
         requestInFlight: projection.requestInFlight, recordedStepInFlight: projection.recordedStepInFlight, activity: projection.activity, canStop: projection.canStop, waitReason: projection.waitReason, failure: projection.failure, planConsentExpiresAt: projection.planConsentExpiresAt, progress: projection.progress ?? null, team: projection.team ?? null, presence: projection.presence ?? null, steers: projection.steers ?? null, error: null })
     for (const listener of listeners) listener()
   }
@@ -98,6 +100,22 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
   const applyWork = (board: LeadWorkBoard) => {
     if (!available() || !Array.isArray(board?.items)) return
     state = { ...state, work: board }
+    for (const listener of listeners) listener()
+  }
+  // One card back from the desk: the board that follows says the same, and until then the card is not left as it was.
+  const applyCard = (card: LeadWorkCard) => {
+    if (state.work?.items.some(item => item.id === card.id)) applyWork({ ...state.work, items: state.work.items.map(item => item.id === card.id ? card : item) })
+  }
+  /** Reads who runs the Lead. Of two readings under way the one asked for last stands: a choice made meanwhile is in it. */
+  const readAgentView = async (): Promise<LeadAgentView> => {
+    const asked = ++agentAsked, view = await transport.request('lead/agent/read', {})
+    if (asked === agentAsked) applyAgent(view)
+    return view
+  }
+  // Which agents may work while nobody is there is read and set with the Lead off as well.
+  const applyAgent = (view: LeadAgentView) => {
+    if (!Array.isArray(view?.agents)) return
+    state = { ...state, agent: view }
     for (const listener of listeners) listener()
   }
   // Each view is whole; one older than what is shown never replaces it.
@@ -174,6 +192,8 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     reset(): void { ++generation; ++autonomyVersion; ++controlVersion; cancelControlRetry(); retriedControl.clear(); state = initial(); wakeRevision = -1; for (const listener of listeners) listener() },
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
     changed(notification: WireNotification): void {
+      // Another window may have made the choice: one that shows it, or is about to, reads it again.
+      if (notification.method === 'lead/agent/changed') { if (agentAsked) void readAgentView().catch(() => {}); return }
       if (!available()) return
       if (notification.method === 'lead/changed') apply(notification.params)
       else if (notification.method === 'lead/chats/controlChanged') applyChats(notification.params)
@@ -197,8 +217,6 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     /** Looking at the Lead marks this window as seen; after a long absence the host hands back one digest of what changed. */
     async readAway(options: { readonly active?: boolean; readonly recap?: boolean } = {}) { check(); const view = await transport.request('lead/presence/read', { device: device(), ...options }); applyAway(view); return view },
     async dismissDigest(digest: string) { check(); const view = await transport.request('lead/presence/dismiss', { device: device(), digest }); applyAway(view); return view },
-    async readMentionBudget() { check(); return transport.request('lead/mentionBudget/read', {}) },
-    async configureMentionBudget(dailyCapUsdMicros: number) { check(); return transport.request('lead/mentionBudget/configure', { dailyCapUsdMicros }) },
     async readBrief(): Promise<LeadBriefSettings> { check(); return transport.request('lead/brief/read', {}) },
     async updateBrief(update: { readonly enabled?: boolean; readonly at?: string }): Promise<LeadBriefSettings> { check(); return transport.request('lead/brief/update', update) },
     async readAutonomy(): Promise<LeadAutonomyView> { check(); return settled(transport.request('lead/autonomy/read', {})) },
@@ -211,6 +229,28 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     async readWork() { check(); const board = await transport.request('lead/work/list', {}); applyWork(board); return board },
     /** The person's Done or Drop. It closes the record only; chats, Teams and pull requests are left as they are. */
     async closeWork(id: string, outcome: LeadWorkOutcome) { check(); const board = await transport.request('lead/work/close', { id, outcome }); applyWork(board); return board },
+    /** Finds out what a line, or every line still open, needs. The person's press, so it may ask another agent. */
+    async checkWork(id: string, line?: string): Promise<LeadWorkProved> {
+      check(); const proved = await transport.request('lead/work/check', { id, ...(line ? { line } : {}), asked: true }); applyCard(proved.card); return proved
+    },
+    /** The person's yes to the command a line's check runs. Without `answer` the desk says what it would run, and runs nothing it has not run here before. */
+    async approveWorkCheck(id: string, line: string, answer?: { readonly seen: string; readonly digest: string; readonly folder: string }): Promise<{ readonly kind: 'proved'; readonly proved: LeadWorkProved } | { readonly kind: 'unseen'; readonly unseen: CheckUnseen }> {
+      check()
+      try {
+        const proved = await transport.request('lead/work/approve', { id, line, ...answer })
+        applyCard(proved.card); return { kind: 'proved', proved }
+      } catch (error) {
+        const refusal = error as { code?: unknown; wireCode?: unknown; data?: unknown }
+        if ((refusal.code === 'checkUnseen' || refusal.wireCode === 'checkUnseen') && refusal.data) return { kind: 'unseen', unseen: refusal.data as CheckUnseen }
+        throw error
+      }
+    },
+    /** The person's word on one line: they checked it, or it is not needed after all. */
+    async judgeWork(id: string, line: string, say: LeadWorkJudge['say'], version: string | null): Promise<LeadWorkCard> { check(); const card = await transport.request('lead/work/judge', { id, line, say, ...(version === null ? {} : { version }) }); applyCard(card); return card },
+    readAgent: (): Promise<LeadAgentView> => readAgentView(),
+    async chooseAgent(choice: LeadAgentChoose): Promise<LeadAgentView> { check(); const view = await transport.request('lead/agent/choose', choice); ++agentAsked; applyAgent(view); return view },
+    /** Whether one agent may work while nobody is there. Either answer is kept, so the question is asked once. */
+    async setAgentAway(agent: string, on: boolean): Promise<LeadAgentView> { const view = await transport.request('lead/agent/away', { agent, on }); ++agentAsked; applyAgent(view); return view },
     /** The person's cancel of a reminder that has not fired; the board comes back with it marked cancelled. */
     async cancelReminder(id: string) { check(); const board = await transport.request('lead/reminder/cancel', { id }); applyWork(board); return board },
     /** The person's clear of a reminder that fired: it leaves the board and the Lead's notes, and is never said again (#2144). */

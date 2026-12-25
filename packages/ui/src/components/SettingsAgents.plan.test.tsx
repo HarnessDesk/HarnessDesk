@@ -7,6 +7,7 @@ import { runtimeId, NO_CAPABILITIES, type AccountStatus, type PlanRead, type Run
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { noLead } from '../test-support/no-lead'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
@@ -67,6 +68,7 @@ const mount = async (report: UsageReport, readPlan: () => Promise<PlanRead>): Pr
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    lead: noLead,
     loadAccounts: vi.fn(async () => {}),
     limitsFor: vi.fn(async () => null),
     loadCarryOnPolicy: async () => ({ onLimit: 'ask', otherAgents: true }),
@@ -212,6 +214,7 @@ describe('two accounts on one runtime', () => {
       transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
       getSnapshot: () => snapshot,
+      lead: noLead,
       loadAccounts: vi.fn(async () => {}),
       limitsFor: vi.fn(async () => null),
       readPlan,

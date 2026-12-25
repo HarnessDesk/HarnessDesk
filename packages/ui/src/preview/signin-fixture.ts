@@ -255,6 +255,6 @@ export const accountPoolSeed = (): Partial<AppSnapshot> => {
     activeRuntime: second,
     accountsByRuntime: { ...seed.accountsByRuntime, [second]: { accounts: [oauth('dev@example.com', 'plus')], signInMethods: [] } },
     usage: [...seed.usage, usageReport(second, 'dev@example.com', 'plus', [{ id: 'weekly', label: 'Weekly', usedPercent: 38, windowMinutes: 10_080, resetsAt: Date.now() + 4 * 86_400_000 }])],
-    accountPools: { codex: { order: [runtimeId('codex'), second], whenOut: 'next' } },
+    accountPools: { codex: { order: [runtimeId('codex'), second] } },
   } as unknown as Partial<AppSnapshot>
 }

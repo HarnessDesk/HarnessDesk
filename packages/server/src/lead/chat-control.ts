@@ -5,7 +5,7 @@ import { readBoundedJsonResult, writeAtomicJson } from './bounded-json.js'
 
 const MAX_CHATS = 64, MAX_KEYS = 32, MAX_BYTES = 256 * 1024
 export const LEAD_CONTROL_UNREADABLE = 'The Lead chat control record cannot be read safely. Lead sends and stops are blocked. Use Reset chat control in the chat notice to recover.'
-export const LEAD_CONTROL_FULL = 'All 64 chat control slots are held by the person. Hand back a chat before the Lead starts another.'
+export const LEAD_CONTROL_FULL = 'All 64 chat control slots are in use, by chats the person holds or chats still working. Hand back a chat, or wait for one to end, before the Lead starts another.'
 /** A host-origin refusal, distinct from runtime errors or user-supplied text. */
 export class LeadChatHeldError extends Error {
   constructor() { super('The person has taken this chat over. Wait until they hand it back.'); this.name = 'LeadChatHeldError' }
@@ -33,7 +33,8 @@ export class LeadChatControlStore {
   #readFailures = 0
   #holds = new Map<string, { readonly id: string; readonly epoch: number }>()
   #epoch = 0
-  constructor(private readonly file: string) {}
+  /** `busy`: whether a chat is still working. One that is keeps its place in the record, or the cap on work nobody asked for would stop counting it. */
+  constructor(private readonly file: string, private readonly busy: (id: string) => boolean = () => false) {}
 
   get problem(): string | null { return this.#problem }
   get failure(): LeadChatControlProblem | undefined { return this.#problem ? { kind: 'invalid', message: this.#problem } : this.#readProblem ?? undefined }
@@ -82,11 +83,10 @@ export class LeadChatControlStore {
     const value = read.value
     if (!value || typeof value !== 'object' || Array.isArray(value)) return this.#unreadable()
     const record = value as Record<string, unknown>
-    // A valid matching legacy record migrates on its next write. A mismatched
-    // legacy selection is ambiguous and requires the person's explicit reset.
+    // An earlier desk's record holds the one project it had, under that project's name. It migrates on the next write.
     if (record.version === 1) {
-      if (!keysAre(record, ['version', 'project', 'chats']) || record.project !== project || !validChats(record.chats) || !await this.#canonical(project)) return this.#unreadable()
-      return new Map([[project, record.chats]])
+      if (!keysAre(record, ['version', 'project', 'chats']) || typeof record.project !== 'string' || !await this.#canonical(record.project, project) || !validChats(record.chats)) return this.#unreadable()
+      return new Map([[record.project, record.chats]])
     }
     if (record.version !== 2 || !keysAre(record, ['version', 'projects']) || !record.projects || typeof record.projects !== 'object' || Array.isArray(record.projects)) return this.#unreadable()
     const projects: Projects = new Map()
@@ -130,6 +130,25 @@ export class LeadChatControlStore {
     if (chats) this.#projects.set(project, chats.map(chat => chat.id === id ? { ...chat, holder: 'person' } : chat))
   }
   current(project: string): LeadChatControlList { return { project, chats: (this.#projects.get(project) ?? []).map(chat => this.#heldByPerson(chat.id) ? { ...chat, holder: 'person' } : chat) } }
+  /** What the window and the phones are shown: the chats of every project, the named one's first. */
+  desk(project: string): LeadChatControlList {
+    const chats = new Map(this.current(project).chats.map(chat => [chat.id, chat]))
+    for (const root of this.#projects.keys()) for (const chat of this.current(root).chats) if (!chats.has(chat.id)) chats.set(chat.id, chat)
+    return { project, chats: [...chats.values()] }
+  }
+  /** The project whose record has this chat, or null. */
+  rootOf(id: string): string | null {
+    for (const [root, chats] of this.#projects) if (chats.some(chat => chat.id === id)) return root
+    return null
+  }
+  /** Whether the Lead directs this chat now, in whichever project it is. */
+  directs(id: string): boolean {
+    if (this.#heldByPerson(id)) return false
+    for (const chats of this.#projects.values()) if (chats.some(chat => chat.id === id && chat.holder === 'lead')) return true
+    return false
+  }
+  /** The chats the Lead directs now, in every project. */
+  directed(): readonly string[] { return [...new Set([...this.#projects.values()].flat().map(chat => chat.id))].filter(id => this.directs(id)) }
   /** Chat identity is global even when its cwd or selected project changes. */
   #heldByPerson(id: string): boolean {
     for (const hold of this.#holds.values()) if (hold.id === id) return true
@@ -144,15 +163,18 @@ export class LeadChatControlStore {
   }
   async assertCanStart(project: string): Promise<void> {
     const { chats } = await this.list(project)
-    if (chats.length >= MAX_CHATS && chats.every(chat => chat.holder === 'person')) throw new Error(LEAD_CONTROL_FULL)
+    if (chats.length >= MAX_CHATS && chats.every(chat => chat.holder === 'person' || this.busy(chat.id))) throw new Error(LEAD_CONTROL_FULL)
   }
-  #write(project: string, change: (chats: readonly LeadChatControl[], projects: Projects) => readonly LeadChatControl[] | null, release?: { id: string; through: number }): Promise<boolean> {
+  /** `keep`: the chat this is written for. It has not begun, so it looks at rest, and it is never the one that makes room. */
+  #write(project: string, change: (chats: readonly LeadChatControl[], projects: Projects) => readonly LeadChatControl[] | null, release?: { id: string; through: number }, keep?: string): Promise<boolean> {
     const write = this.#tail.then(async () => {
       const projects = new Map(await this.#read(project)), next = change(projects.get(project) ?? [], projects)
       if (next === null) return false
       const bounded = [...next]
       while (bounded.length > MAX_CHATS) {
-        const index = bounded.findIndex(chat => chat.holder === 'lead')
+        const resting = bounded.findIndex(chat => chat.holder === 'lead' && chat.id !== keep && !this.busy(chat.id))
+        // The person takes a chat over whatever else runs; the Lead's own start waits for room instead.
+        const index = resting < 0 && keep === undefined ? bounded.findIndex(chat => chat.holder === 'lead') : resting
         if (index < 0) throw new Error(LEAD_CONTROL_FULL)
         bounded.splice(index, 1)
       }
@@ -188,7 +210,7 @@ export class LeadChatControlStore {
       if (!prior && chats.length >= MAX_CHATS && chats.every(chat => chat.holder === 'person')) throw new Error(LEAD_CONTROL_FULL)
       const entry: LeadChatControl = { id, holder: prior?.holder ?? 'lead', sent: [...(prior?.sent ?? []).filter(k => k !== key), key].slice(-MAX_KEYS) }
       return [...chats.filter(chat => chat.id !== id), entry]
-    })
+    }, undefined, id)
   }
   /** Only the host may admit an unrecorded chat, after finding it in its chat list. */
   async setHolder(project: string, id: string, holder: LeadChatHolder, knownChat = false): Promise<boolean> {

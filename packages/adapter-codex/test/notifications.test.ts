@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { AgentEvent } from '@harnessdesk/protocol'
-import { reduceAll, runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
+import { LIMIT_REACHED, reduceAll, runtimeId, sessionId, type Session } from '@harnessdesk/protocol'
 import type { CodexProtocol } from '@harnessdesk/codex'
 
 import { mapNotification } from '../src/mapping/notifications.js'
@@ -170,6 +170,24 @@ test('a plan that carries credits is billed windows and a balance, both', () => 
   assert.deepEqual(event?.type === 'limits/updated' ? event.limits.billing : undefined, {
     kinds: ['windows', 'balance'],
   })
+})
+
+test('a limit that was reached, with no word of which, is passed on as just that', () => {
+  const rateLimitReachedType: CodexProtocol.v2.RateLimitReachedType = LIMIT_REACHED
+  const event = mapNotification(
+    n('account/rateLimits/updated', {
+      rateLimits: {
+        limitId: 'codex',
+        limitName: null,
+        primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_793_541_600 },
+        secondary: { usedPercent: 60, windowDurationMins: 10_080, resetsAt: 1_793_786_400 },
+        credits: null,
+        planType: 'plus',
+        rateLimitReachedType,
+      },
+    }),
+  )[0]
+  assert.equal(event?.type === 'limits/updated' && event.limits.reached, LIMIT_REACHED)
 })
 
 test('unmodelled notifications produce nothing rather than noise', () => {

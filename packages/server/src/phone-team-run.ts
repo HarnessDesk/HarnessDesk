@@ -2,7 +2,7 @@ import type {
   EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunPathStep, PhoneRunPlan, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
-import { landedWords } from '@harnessdesk/protocol'
+import { landedWords, stepName as wordOf } from '@harnessdesk/protocol'
 import { approvedInPlace, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
 import { scrub, scrubText } from './phone-redact.js'
@@ -119,10 +119,7 @@ const stepKind = (policy: FlowPolicy, roleId: string): PhoneRunStep['kind'] => {
 }
 
 /** A step's name as the desk's own drawing says it: `test_review` is "Test review". */
-const stepName = (id: string): string => {
-  const words = scrub(id, 60).replace(/[_\-\s]+/g, ' ').trim()
-  return words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : 'Step'
-}
+const stepName = (id: string): string => wordOf(scrub(id, 60)) || 'Step'
 
 /** The word on the way from one step to the next: the answers that take it, and nothing where the rule names none. */
 const linkWord = (when: FlowPolicy['rules'][number]['when']): string => {

@@ -13,6 +13,8 @@ export class LeadRepeats {
     start(task: LeadScheduledTask, slot: number): Promise<{ logicalGoalId: string; approved: boolean; reason?: string }>
     /** Autonomy for scheduled goals: `off` and `observed` both mean the slot is consumed and nothing starts. */
     gate?(): Promise<'act' | 'off' | 'observed'>
+    /** Whether the Lead may be woken now. While it may not, the slot stays due and starts when somebody is back. */
+    mayWake?(): Promise<boolean>
   }) {}
   #queue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.#tail.then(operation); this.#tail = next.catch(() => {}); return next
@@ -32,6 +34,7 @@ export class LeadRepeats {
       await this.port.planner.recordRun(due.task.id, { slot: due.slot, at: now, state: 'skipped', reason: gate === 'off' ? 'Scheduled goals are off in Lead settings' : 'Scheduled goals are set to Observe in Lead settings' })
       return
     }
+    if (this.port.mayWake && !await this.port.mayWake()) return
     let result: Awaited<ReturnType<typeof this.port.start>>
     try { result = await this.port.start(due.task, due.slot) }
     catch {

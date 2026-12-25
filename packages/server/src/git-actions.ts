@@ -111,7 +111,8 @@ export const conflictedFiles = async (root: string): Promise<string[]> => {
 
 const currentBranch = async (root: string): Promise<string | null> => {
   try {
-    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim()
+    // Only its line end is taken off: Git allows a branch whose name ends in a space of another kind.
+    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).replace(/\n$/, '')
     return name.length > 0 ? name : null
   } catch {
     return null
@@ -632,11 +633,12 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
   const branch = await currentBranch(root)
-  if (expectedBranch !== undefined && branch !== expectedBranch) {
-    throw new Error('The destination branch changed. Close this question and check Changes before merging.')
-  }
+  const moved = 'The destination branch changed. Close this question and check Changes before merging.'
+  if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
   const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
+  // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
+  if (expectedBranch !== undefined && prepare && await currentBranch(root) !== expectedBranch) throw new Error(moved)
   check?.()
   try {
     await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
@@ -769,8 +771,11 @@ export const mergeVerified = async (root: string, revision: string, expectedBran
  * and only a checkout can show them.
  */
 const fastForwardWithin = async (root: string, revision: string, branch: string, prepare: () => Promise<() => void>): Promise<void> => {
-  const elsewhere = await checkedOutIn(root, branch)
-  if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  const noCheckout = async (): Promise<void> => {
+    const elsewhere = await checkedOutIn(root, branch)
+    if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  }
+  await noCheckout()
   const picked = await resolveCommitish(root, revision)
   const tip = await resolveCommitish(root, `refs/heads/${branch}`)
   if (picked === tip) return
@@ -780,6 +785,8 @@ const fastForwardWithin = async (root: string, revision: string, branch: string,
     throw new Error(`${branch} has commits the picked attempt does not have, so it cannot simply move forward to it. Check out ${branch} in Changes, merge the attempt there, then choose I merged it.`)
   }
   const check = await prepare()
+  // As in `mergeWithin`: a checkout that took the branch meanwhile would have it moved under its files.
+  await noCheckout()
   check()
   try {
     // The old tip is named, so a branch that moved since the read is refused by git itself.

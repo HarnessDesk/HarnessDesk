@@ -1,6 +1,6 @@
 import { WireCallError } from '@harnessdesk/client'
-import { leadToolDefinitions, parseLeadToolCall, LeadToolFencedError, LeadToolRefusedError } from './tools.js'
-import { LeadChatUnknownError, leadChatUnknownText } from './chat-handles.js'
+import { leadToolDefinitions, parseLeadToolCall, LeadToolFencedError, LeadToolRefusedError, leadToolMayTryAgain } from './tools.js'
+import { LEAD_PROJECT_UNKNOWN, LeadChatUnknownError, LeadProjectUnknownError, leadChatUnknownText } from './chat-handles.js'
 import { LEAD_LIMITS, clientTierFor, parseLeadAcceptanceContract, parseLeadCard,
   type LeadAsk, type LeadProactive, type LeadMessageRef, LEAD_MESSAGE_REFS_MAX, parseLeadMessageRef, parseLeadAsk, parseLeadProactiveOutput, type LeadBudgetEvent, type LeadAcceptanceContract, type LeadCard } from '@harnessdesk/protocol'
 import type { LeadMessageSurface } from '@harnessdesk/protocol'
@@ -10,12 +10,12 @@ import { LEAD_CHECKPOINT_OPEN } from './compaction.js'
 import { splitLeadOutput, stripLeadToolMarkup } from './envelope.js'
 import { leadContainsSecret, leadWithholdCredentialsReport, type LeadWithheldPiece } from './credential-screen.js'
 import { LEAD_PROVIDER_NOT_SENT, LEAD_PROVIDER_TIMEOUT, type LeadProviderNotSent } from './messages-types.js'
-import type { LeadMessagesClient, LeadMessagesOptions, LeadMessagesResult, MessagesHttpResponse, MessagesPrice,
+import type { LeadMessagesClient, LeadMessagesOptions, LeadMessagesResult, LeadProposedCard, MessagesHttpResponse, MessagesPrice,
   MessagesRedactedThinking, MessagesText, MessagesThinking, MessagesToolUse, MessagesToolResult, MessagesTurn, MessagesUsage } from './messages-types.js'
 
 /** Lead methods that write to the desk though a read tier lets them through: their result changes what the work ledger,
  * memory or settings say, so the step after them reads those again. */
-const LEAD_DESK_WRITES: ReadonlySet<string> = new Set(['lead/work/note', 'lead/memory/propose', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/autonomy/propose', 'lead/rules/propose', 'consent/policy/propose'])
+const LEAD_DESK_WRITES: ReadonlySet<string> = new Set(['lead/work/note', 'lead/work/check', 'lead/memory/propose', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/autonomy/propose', 'lead/rules/propose', 'consent/policy/propose'])
 
 /** Configuration defaults only; model choice never changes permissions or behavior. */
 export const LEAD_MESSAGES_DEFAULTS = Object.freeze({ model: 'claude-sonnet-5-5', observerModel: 'claude-haiku-5-5', hardPlanModel: 'claude-opus-5-5' })
@@ -32,6 +32,7 @@ const TOOL_ERROR = Object.freeze({
   scope: 'Tool failed: the selected project access check failed.',
   deadline: 'Tool refused: the time the person set for this goal has run out, so no new work starts for it. Tell the person, and ask whether to extend it.',
   cap: 'Tool refused: runs started without the person asking are limited, the account may be near its limit, or the Lead is still loading after a restart, so the person\'s next follow-up keeps its room. Wait for a run to finish, then try again.',
+  away: 'Tool refused: nobody is at the desk, and the person has not let this agent work while they are away. Nothing was started or sent. Offer it when they are back.',
   ask: 'Tool refused: your question to the person is still open and they have not picked an option. Do not act on what it decides; point the person to the question.',
   failed: 'Tool failed: the desk request could not complete.',
   overflow: 'Tool failed: its result exceeded the conversation limit.',
@@ -343,7 +344,7 @@ const replyRefs = (value: unknown): readonly LeadMessageRef[] => {
   }
   return out
 }
-const proposals = (text: string, outer?: string): { text: string; plan: LeadAcceptanceContract | null; cards: readonly LeadCard[]; proactive?: LeadProactive; ask?: LeadAsk; refs?: readonly LeadMessageRef[]; decoded: unknown } => {
+const proposals = (text: string, outer?: string): { text: string; plan: LeadAcceptanceContract | null; cards: readonly LeadProposedCard[]; proactive?: LeadProactive; ask?: LeadAsk; refs?: readonly LeadMessageRef[]; decoded: unknown } => {
   let decoded: unknown = null
   try { decoded = JSON.parse(text) } catch { /* prose */ }
   let prose = ''
@@ -364,8 +365,14 @@ const proposals = (text: string, outer?: string): { text: string; plan: LeadAcce
   if (source.version !== 1 || source.ask !== undefined && source.proactive !== undefined) return fail()
   if (source.cards !== undefined && (!Array.isArray(source.cards) || source.cards.length > LIMIT.blocks)) return fail()
   // A card's `at` is the desk's time, stamped when it is kept; one the model chose is dropped here.
-  const cards = source.cards === undefined ? [] : (source.cards as unknown[]).map(value => { const { at: _at, ...card } = parseLeadCard(value); return card as LeadCard })
-  if (new Set(cards.map(card => card.id)).size !== cards.length) fail()
+  // A card from the model is a summary or a wish, never something to press: the desk makes its own from what it reads.
+  // So one that does not fit is left out, and the words beside it still reach the person.
+  const cards = source.cards === undefined ? [] : (source.cards as unknown[]).flatMap((value): LeadProposedCard[] => {
+    try { const { at: _at, ...card } = parseLeadCard(value); return [card as LeadCard] }
+    catch { const wish = value as Record<string, unknown> | null; return wish?.type === 'result' && wish.publication === 'push' ? [{ type: 'result', publication: 'push' }] : [] }
+  })
+  const ids = cards.flatMap(card => 'id' in card ? [card.id] : [])
+  if (new Set(ids).size !== ids.length) fail()
   const own = source.text === undefined ? '' : stripLeadToolMarkup(string(source.text)).text
   return { text: prose && own && !prose.includes(own) ? `${prose}\n\n${own}` : prose || own,
     plan: source.plan === undefined ? null : parseLeadAcceptanceContract(source.plan), cards,
@@ -564,7 +571,7 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
     const terminalRefusal = (index: number, reason: string) => `Tool was not permitted: step ${index + 1} cannot start: step ${index}'s result ${reason === 'lead-predecessor-unavailable' ? 'was not accepted' : 'cannot be confirmed'}. Ask the person how to continue.`
     // The placeholder already pays for most diagnostics. Reserve only the extra serialized bytes.
     const extraSpace = (texts: readonly string[]) => Math.max(0, ...texts.map(text => bytes(json(text)) - bytes(json(TOOL_ERROR.refused))))
-    const errorSpace = extraSpace([...Object.values(TOOL_ERROR), policyRefusal('desk'), policyRefusal('project'), leadChatUnknownText('x'.repeat(32))])
+    const errorSpace = extraSpace([...Object.values(TOOL_ERROR), policyRefusal('desk'), policyRefusal('project'), leadChatUnknownText('x'.repeat(32)), LEAD_PROJECT_UNKNOWN])
     const refusalSpace = extraSpace([predecessorRefusal(LEAD_LIMITS.steps), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unavailable'), terminalRefusal(LEAD_LIMITS.steps, 'lead-predecessor-unverifiable')])
     const reserved = uses.map(({ use }) => Math.max(errorSpace, use.name === 'flow_start_goal' ? refusalSpace : 0))
     let available: number
@@ -610,6 +617,8 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
                 ? TOOL_ERROR.deadline
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadAskOpen'
                 ? TOOL_ERROR.ask
+              : dispatchError instanceof WireCallError && dispatchError.code === 'leadAway'
+                ? TOOL_ERROR.away
               : dispatchError instanceof WireCallError && dispatchError.code === 'leadRunCap'
                 ? TOOL_ERROR.cap
                 : TOOL_ERROR.failed
@@ -648,9 +657,10 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
             const result = { ...results[position]!, content: safeJson(executed.value, LIMIT.text), is_error: true }
             const extra = bytes(json(result)) - bytes(json(results[position]))
             if (extra <= available) { results[position] = result; available -= extra }
-            // Work that already exists: the host names the item, and the model offers to continue it in the same turn.
-            // It is not a refusal that parks the Lead for Resume. Other refusals keep their own handling.
-            if (typeof (executed.value as { ledgerItem?: unknown } | null)?.ledgerItem === 'string') transientTools.push(use.id)
+            // Work that already exists, or an agent or model this desk does not have: the host says what there is, and the
+            // model offers it in the same turn. Neither parks the Lead for Resume. Other refusals keep their own handling.
+            const told = executed.value as { ledgerItem?: unknown; unmatched?: unknown } | null
+            if (typeof told?.ledgerItem === 'string' || typeof told?.unmatched === 'string') transientTools.push(use.id)
           }
           if (executed.outcome === 'succeeded') {
             const result = { ...results[position]!, content: safeJson(executed.value ?? null, LIMIT.text), is_error: false }
@@ -665,12 +675,13 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
           }
         } catch (error) {
           // A handle the desk does not hold is the model's to correct with chat_list, never a reason to park the Lead.
-          if (error instanceof LeadToolFencedError || error instanceof LeadChatUnknownError) transientTools.push(use.id)
+          if (error instanceof LeadToolFencedError || error instanceof LeadChatUnknownError || error instanceof LeadProjectUnknownError) transientTools.push(use.id)
           const input = use.input as Record<string, unknown> | null
           const result = { ...results[position]!, content: error instanceof LeadToolRefusedError
             ? TOOL_ERROR.refused
             : error instanceof LeadChatUnknownError
               ? leadChatUnknownText(input?.id ?? input?.moveFrom)
+              : error instanceof LeadProjectUnknownError ? LEAD_PROJECT_UNKNOWN
               : TOOL_ERROR.failed }
           available -= bytes(json(result)) - bytes(json(results[position]))
           results[position] = result
@@ -678,6 +689,9 @@ export const createLeadMessages = (options: LeadMessagesOptions): LeadMessagesCl
         }
       }
     }
+    // A look that was refused, and words that do not fit a tool, did nothing: the model reads why and tries another way.
+    // Three rounds without progress still end it, and a refused start, stop or message still ends it at once.
+    for (const [position, { use }] of uses.entries()) if (results[position]!.is_error && !transientTools.includes(use.id) && leadToolMayTryAgain(use)) transientTools.push(use.id)
     return { status: parsed.stop_reason === 'max_tokens' ? 'max-tokens' : signal.aborted ? 'cancelled' : 'completed', usage: used,
       ...(predecessorReason ? { reason: predecessorReason } : {}),
       text: output.text, ...(output.ask ? { ask: output.ask } : {}), ...(output.refs ? { refs: output.refs } : {}), ...(output.proactive ? { proactive: output.proactive } : {}), proposals: { plan: output.plan, cards: output.cards }, toolResults: results, permissionDeniedTools, transientTools, deskActivityTools, succeededTools, deskChangedTools, messages: continuation }

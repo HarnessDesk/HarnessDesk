@@ -161,7 +161,7 @@ const inScope = (notification: WireNotification, views: readonly ScopeView[], sc
     case 'lead/chat/changed': {
       // Ordinary chats have no Team/Run membership. A missing or mixed scope
       // grants nothing, and aliases cannot stand in for the host's pinned root.
-      if (!scope?.project || scope.team !== undefined || scope.run !== undefined || scope.project !== notification.params.project) return false
+      if (!scope?.project || scope.team !== undefined || scope.run !== undefined || scope.chats !== 'desk' && scope.project !== notification.params.project) return false
       try { return realpathSync.native(notification.params.project) === notification.params.project } catch { return false }
     }
     case 'flow/execution-changed': return views.some(v => v.goal.id === notification.params.execution.goal) &&

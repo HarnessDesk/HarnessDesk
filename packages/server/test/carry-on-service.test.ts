@@ -2,16 +2,17 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
-import { renameSync, writeFileSync, unlinkSync, readFileSync } from 'node:fs'
+import { existsSync, renameSync, writeFileSync, unlinkSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { CarryOnChoice, CarryOnIncidentView, CarryOnItem, CarryOnOwner, CarryOnScope, ModelInfo } from '@harnessdesk/protocol'
 
-import { BACKOFF_MS, INCIDENT_LIMIT, CarryOnIncidents, type CarryOnRecord } from '../src/carry-on/incidents.js'
+import { type CarryOnAccount, BACKOFF_MS, INCIDENT_LIMIT, CarryOnIncidents, type CarryOnRecord } from '../src/carry-on/incidents.js'
 import { CarryOnService, type CarryOnPorts, type CarryOnRuntime, type CarryOnSeatPorts } from '../src/carry-on/service.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+import { WHO, told } from './fixtures/who-ran-out.js'
 
 /** The service of the design's §11.2, over fake ports, a fake clock and a fake timer. */
 
@@ -27,6 +28,8 @@ interface Rig {
   readonly rules: { scope: CarryOnScope; agent: string; choice: string }[]
   readonly timers: { at: number; run: () => void; cancelled: boolean }[]
   clock: number
+  /** Who the agent says is signed in. */
+  signedInAs: CarryOnAccount | null
   /** Runs every timer due by `clock`. */
   readonly tick: (to: number) => Promise<void>
   readonly reopen: (over?: Partial<CarryOnPorts>) => CarryOnService
@@ -38,7 +41,24 @@ const runtimes: Record<string, CarryOnRuntime> = {
   claude: { id: 'claude', agent: 'claude', name: 'Claude Code', sessionStore: null, ownSessions: false, gateway: false, signedIn: true, resume: true },
 }
 
+/**
+ * The person at the card: takes the other account of the same agent when it is listed, else the agent offered first.
+ * What the card then does is what most of these tests are about, and no rule picks an account.
+ */
+const picking = (service: CarryOnService): CarryOnService => {
+  const ended = service.ended.bind(service)
+  service.ended = async (runtime, sessionId, ...rest) => {
+    const took = await ended(runtime, sessionId, ...rest)
+    const asked = service.list().find(one => one.runtime === runtime && one.sessionId === sessionId && one.state === 'asked' && !one.note)
+    const target = asked?.others.find(one => one.sameAgent) ?? asked?.choices.target
+    if (asked && target) await service.decide({ incidentId: asked.incidentId, ...(asked.question ? { question: asked.question } : {}), choice: 'switch', target: target.runtime, always: false })
+    return took
+  }
+  return service
+}
+
 const rig = async (t: TestContext, options: {
+  /** The rule. Without one the desk asks, and the person answers at once (`picking`). */
   readonly choice?: CarryOnChoice
   readonly from?: CarryOnScope
   readonly owner?: CarryOnOwner
@@ -48,12 +68,14 @@ const rig = async (t: TestContext, options: {
   readonly dir?: string
   readonly seat?: CarryOnSeatPorts
   readonly packets?: { blind?: boolean; billing?: boolean }[]
+  /** Nobody is there and the agent's switch is off: what the desk may not do by itself. */
+  readonly away?: boolean
 } = {}): Promise<Rig> => {
   const dir = options.dir ?? await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   const file = join(dir, 'carry-on', 'incidents.json')
   const state = {
     calls: [] as string[], published: [] as Rig['published'], marks: [] as Rig['marks'], rules: [] as Rig['rules'],
-    timers: [] as Rig['timers'], clock: 1_000_000_000,
+    timers: [] as Rig['timers'], clock: 1_000_000_000, signedInAs: null as CarryOnAccount | null,
   }
   const available = options.available ?? ['codex', 'codex-2', 'claude']
   let created = 0
@@ -66,9 +88,11 @@ const rig = async (t: TestContext, options: {
       return () => { timer.cancelled = true }
     },
     owner: async () => options.owner ?? 'chat',
-    policy: () => ({ choice: options.choice ?? 'switch', from: options.from ?? 'desk', otherAgents: true }),
+    policy: () => ({ choice: options.choice ?? 'ask', from: options.from ?? 'desk', otherAgents: true }),
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
+    mayGoOn: async () => !options.away,
+    signedInAs: async () => state.signedInAs,
     rank: () => ({ tier: 1, resetsAt: null }),
     meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
@@ -78,7 +102,8 @@ const rig = async (t: TestContext, options: {
     footprint: () => 'quiet',
     close: async (runtime, id) => { state.calls.push(`close ${runtime} ${id}`) },
     resume: async (runtime, id) => { state.calls.push(`resume ${runtime} ${id}`); return `handle ${runtime} ${id}` },
-    send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted) => {
+    send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted, _unconfirmed, _removed, lastLook) => {
+      await lastLook?.()
       admitted?.(['t1'])
       // Claim before send: whatever is being sent is already on disk.
       const disk = JSON.parse(await readFile(file, 'utf8')) as { records: { state: string }[] }
@@ -97,7 +122,8 @@ const rig = async (t: TestContext, options: {
     ...(options.seat ? { seat: options.seat } : {}),
     ...over,
   })
-  const service = new CarryOnService(ports())
+  const made = (over?: Partial<CarryOnPorts>): CarryOnService => options.choice ? new CarryOnService(ports(over)) : picking(new CarryOnService(ports(over)))
+  const service = made()
   const services = new Set([service])
   t.after(async () => {
     for (const one of services) one.close()
@@ -111,14 +137,14 @@ const rig = async (t: TestContext, options: {
       for (const timer of state.timers.filter(timer => !timer.cancelled && timer.at <= to)) { timer.cancelled = true; timer.run() }
       await out.service.idle()
     },
-    reopen: (over: Partial<CarryOnPorts> = {}) => { const next = new CarryOnService(ports(over)); services.add(next); return next },
+    reopen: (over: Partial<CarryOnPorts> = {}) => { const next = made(over); services.add(next); return next },
   }) as Rig
   return out
 }
 
 const disk = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as { version: number; records: Record<string, unknown>[] }
 
-test('the claim is on disk before the continuing message is sent, and the thread moves to the sibling', async t => {
+test('the claim is on disk before the continuing message is sent, and the thread moves to the account the person picked', async t => {
   const r = await rig(t)
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
@@ -187,6 +213,365 @@ test('waiting for the reset fires just after it, never before', async t => {
   assert.deepEqual(r.calls.map(call => call.split(' ').slice(0, 3).join(' ')), ['resume codex s1', 'send codex s1'])
   assert.equal(r.marks.at(-1)?.item.phase, 'resumed')
   assert.equal(r.published.at(-1)?.incident, null)
+})
+
+const short = (calls: readonly string[]) => calls.map(call => call.split(' ').slice(0, 3).join(' '))
+
+test('at a reset nobody is there for, a rule or an unanswered card sends nothing and asks; the answer goes on where it was', async t => {
+  for (const owner of ['chat', 'seat'] as const) for (const choice of ['wait', 'ask'] as const) {
+    const r = await rig(t, { choice, resetsAt: 1_000_000_000 + HOUR, away: true, owner, ...(owner === 'seat' ? { seat: seatPorts().ports } : {}) })
+    await r.service.ended('codex', 's1', LIMIT)
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.deepEqual(r.calls, [], 'nothing leaves the desk')
+    const [view] = r.service.list()
+    assert.equal(view?.state, 'asked')
+    assert.deepEqual([view?.choices.continue, view?.choices.wait], [true, false], 'the wait is over; going on is the question now')
+    assert.equal(r.published.at(-1)?.incident?.choices.continue, true, 'every window hears of it')
+    await r.tick(1_000_000_000 + 40 * HOUR)
+    assert.deepEqual(r.calls, [], 'and it is asked once, not tried again later')
+    await r.service.decide({ incidentId: view!.incidentId, choice: 'continue', always: true })
+    await r.service.idle()
+    assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+    assert.deepEqual(r.rules, [], 'going on now is never a rule')
+    assert.equal(r.marks.at(-1)?.item.phase, 'resumed')
+  }
+})
+
+test('"Wait until reset" on the card is a yes for that one reset, through a restart, and not for the next', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = await rig(t, { dir, choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await before.service.ended('codex', 's1', LIMIT)
+  await before.service.decide({ incidentId: before.service.list()[0]!.incidentId, choice: 'wait', always: false })
+  before.service.close()
+
+  const r = await rig(t, { dir, choice: 'ask', resetsAt: 1_000_000_000 + 9 * HOUR, away: true })
+  await r.service.restore()
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+  await r.service.idle()
+  await r.service.ended('codex', 's1', { ...LIMIT, id: 'continuation-turn' })
+  await r.service.idle()
+  assert.equal((await disk(r.file)).records[0]!['agreed'], undefined)
+  await r.tick(1_000_000_000 + 9 * HOUR + 1_250)
+  assert.equal(r.calls.length, 2, 'the next limit needs its own yes')
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('a wait an older desk left behind says nothing of who chose it, so it is asked about', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = await rig(t, { dir, choice: 'wait', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await before.service.ended('codex', 's1', LIMIT)
+  before.service.close()
+  const [record] = (await disk(before.file)).records
+  assert.deepEqual([record!['state'], 'agreed' in record!], ['waiting-reset', false])
+
+  const r = await rig(t, { dir, away: true })
+  r.clock = 1_000_000_000 + 3 * HOUR
+  await r.service.restore()
+  await r.tick(r.clock)
+  assert.deepEqual(r.calls, [])
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('only the account that ran out goes on by itself, whoever is there, whatever the switch says and however the wait was chosen', async t => {
+  for (const { name, meant, now, goes } of WHO) for (const how of ['card', 'card, away', 'rule', 'no answer'] as const) {
+    const r = await rig(t, { choice: how === 'rule' ? 'wait' : 'ask', resetsAt: 1_000_000_000 + HOUR, away: how === 'card, away' })
+    r.signedInAs = meant
+    await r.service.ended('codex', 's1', LIMIT)
+    if (how.startsWith('card')) await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+    assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
+    r.signedInAs = now
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.equal(sends(r).length, goes ? 1 : 0, `${name}, ${how}`)
+    if (goes) continue
+    const { incidentId, choices, note } = r.service.list()[0]!
+    assert.deepEqual([choices.continue, note], [true, 'The account signed in may not be the one that ran out'], `${name}, ${how}`)
+    assert.ok(!r.marks.some(mark => mark.item.phase === 'resumed'), 'and the conversation does not say it went on')
+    await r.service.decide({ incidentId, choice: 'continue', always: false })
+    assert.equal(sends(r).length, told(now) || now === null ? 1 : 0, `${name}, ${how}: and it goes on when told to, on an account that can be told`)
+  }
+})
+
+test('Continue is for the account signed in when it was pressed', async t => {
+  for (const { name, meant, now, goes } of WHO.filter(one => told(one.meant) || !told(one.now))) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    const s = r.reopen({ resume: async () => { r.signedInAs = now; return 'handle' } })
+    r.signedInAs = { id: 'ran-out' }
+    await s.ended('codex', 's1', LIMIT)
+    r.clock = 1_000_000_000 + 2 * HOUR
+    r.signedInAs = meant
+    await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+    // An agent that could not say when it was pressed is asked again once the conversation is open.
+    assert.equal(sends(r).length, goes || !told(meant) && now === null ? 1 : 0, name)
+    if (sends(r).length) continue
+    const [left] = s.list()
+    assert.deepEqual([left!.state, left!.choices.continue, left!.note], ['asked', true, 'The account signed in changed, or could not be checked'], name)
+  }
+})
+
+test('Continue on an agent that names its account only once a conversation is open goes on with that one', async t => {
+  for (const atRest of [{}, null]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    const s = r.reopen({ resume: async () => { r.signedInAs = { shown: 'jane' }; return 'handle' } })
+    r.signedInAs = { shown: 'jane' }
+    await s.ended('codex', 's1', LIMIT)
+    r.clock = 1_000_000_000 + 2 * HOUR
+    r.signedInAs = atRest
+    await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+    assert.equal(sends(r).length, 1)
+  }
+})
+
+test('who ran out is who was signed in as the turn ended, not after the meter was read', async t => {
+  for (const throttled of [false, true]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+    let later: CarryOnAccount = { id: 'one' }
+    const s = r.reopen({ meter: async () => { r.signedInAs = later; return { reached: !throttled, blocked: !throttled, resetsAt: 1_000_000_000 + HOUR, known: true } } })
+    r.signedInAs = { id: 'one' }
+    if (throttled) for (const id of ['a', 'b']) {
+      await s.ended('codex', 's1', { ...LIMIT, id, error: { message: 'Too many requests', code: 'rateLimit' } })
+      r.timers.at(-1)!.cancelled = true
+    }
+    later = { id: 'two' }
+    await s.ended('codex', 's1', { ...LIMIT, id: 'c', error: { message: 'Limit', code: throttled ? 'rateLimit' : 'credits', resetsAt: 1_000_000_000 + HOUR } })
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await s.idle()
+    assert.deepEqual([sends(r).length, s.list()[0]?.choices.continue], [0, true], String(throttled))
+  }
+})
+
+test('a wait an older version left is asked about, unless its agent has no account to tell', async t => {
+  for (const [now, goes] of [[{ id: 'one' }, false], [{}, false], [null, true]] as const) for (const state of ['asked', 'waiting-reset'] as const) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+    r.signedInAs = { id: 'one' }
+    await r.service.ended('codex', 's1', LIMIT)
+    r.service.close()
+    await r.service.storageIdle()
+    const kept = await disk(r.file)
+    const { account: _account, ...older } = kept.records[0]!
+    await writeFile(r.file, JSON.stringify({ ...kept, records: [{ ...older, state }] }))
+    r.signedInAs = now
+    const next = r.reopen()
+    await next.restore()
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await next.idle()
+    assert.equal(sends(r).length, goes ? 1 : 0, JSON.stringify([now, state]))
+    if (!goes) assert.equal(next.list()[0]?.choices.continue, true)
+  }
+})
+
+test('a timer already on its way when Continue was pressed sends nothing after it', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  r.signedInAs = { id: 'one' }
+  const s = r.reopen({ resume: async (runtime, id) => {
+    r.calls.push(`resume ${runtime} ${id}`)
+    if (r.calls.length > 1) return 'handle'
+    throw new Error('It is gone.')
+  } })
+  await s.ended('codex', 's1', LIMIT)
+  r.clock = 1_000_000_000 + HOUR + 1_250
+  const timer = r.timers.findLast(one => !one.cancelled)!
+  const ranOut = (await disk(r.file)).records[0]!['account'] as CarryOnAccount
+  r.signedInAs = { id: 'two' }
+  const answer = s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+  timer.run()
+  await answer
+  await s.idle()
+  assert.deepEqual([r.calls, s.list()[0]?.state, s.list()[0]?.choices.continue], [['resume codex s1'], 'asked', true])
+  const kept = (await disk(r.file)).records[0]!['account'] as CarryOnAccount
+  assert.ok(ranOut.id && kept.id && kept.id !== ranOut.id, 'and it keeps the account it was pressed on, not the one that ran out')
+})
+
+test('a desk that quits before it has read who ran out asks at the reset, with an account to tell or none', async t => {
+  for (const later of [{ id: 'two' }, null]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    r.service.close()
+    const first = r.reopen({ signedInAs: () => new Promise(() => {}) })
+    void first.ended('codex', 's1', LIMIT)
+    while (!existsSync(r.file)) await new Promise(resolve => setTimeout(resolve, 5))
+    await first.storageIdle()
+    const [left] = (await disk(r.file)).records
+    assert.deepEqual([left!['state'], left!['account']], ['deciding', {}])
+    first.close()
+    r.signedInAs = later
+    const next = r.reopen()
+    await next.restore()
+    r.clock = 1_000_000_000 + HOUR + 1_250
+    for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= r.clock)) { timer.cancelled = true; timer.run() }
+    await next.idle()
+    assert.ok(!r.calls.some(call => call.startsWith('send')))
+    assert.equal(next.list()[0]?.choices.continue, true)
+  }
+})
+
+test('choosing to wait is for the account signed in then, or the one that ran out when it could not be read', async t => {
+  for (const [then, chosen, later, sent] of [['one', { id: 'two' }, 'two', true], ['one', { id: 'two' }, 'one', false], ['one', {}, 'one', true], ['one', {}, 'two', false], ['one', null, 'two', false]] as const) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    r.signedInAs = { id: then }
+    await r.service.ended('codex', 's1', LIMIT)
+    r.signedInAs = chosen
+    await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+    r.signedInAs = { id: later }
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.equal(r.calls.some(call => call.startsWith('send')), sent, JSON.stringify([then, chosen, later]))
+  }
+})
+
+test('a clock set back a little does not send before the reset', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+  const timer = r.timers.findLast(one => !one.cancelled)!
+  timer.cancelled = true
+  r.clock = 1_000_000_000 + HOUR - 500
+  timer.run()
+  await r.service.idle()
+  assert.deepEqual([r.calls.length, r.service.list()[0]?.state], [0, 'waiting-reset'])
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('a restart while a conversation was being opened again leaves every answer open', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  let opening = () => {}
+  const reached = new Promise<void>(resolve => { opening = resolve })
+  const stuck = r.reopen({ resume: () => { opening(); return new Promise(() => {}) } })
+  await stuck.ended('codex', 's1', LIMIT)
+  const { incidentId } = stuck.list()[0]!
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await stuck.idle()
+  void stuck.decide({ incidentId, choice: 'continue', always: false }).catch(() => {})
+  await reached
+  assert.deepEqual(((await disk(r.file)).records[0]!['reservation'] as { stage: string }).stage, 'reserved')
+
+  const service = r.reopen()
+  await service.restore()
+  assert.equal((await disk(r.file)).records[0]!['reservation'], undefined)
+  assert.equal(service.list()[0]?.choices.continue, true)
+  await service.decide({ incidentId, choice: 'continue', always: false })
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('an account removed since still says which agent ran out', async t => {
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'codex-2', 'claude'] })
+  let gone = false
+  const service = r.reopen({ describe: id => gone && id === 'codex' ? null : runtimes[id] ?? null, runtimes: () => gone ? ['codex-2', 'claude'] : ['codex', 'codex-2', 'claude'] })
+  await service.ended('codex', 's1', LIMIT)
+  await service.idle()
+  assert.ok(r.calls.some(call => call.startsWith('create claude')))
+  gone = true
+  await service.ended('claude', 'new-1', { ...LIMIT, id: 'continuation-turn' })
+  await service.idle()
+  const asked = service.list()[0]!
+  assert.deepEqual([asked.state, asked.choices.target, asked.others.map(one => [one.runtime, one.sameAgent])], ['asked', undefined, [['codex-2', true]]])
+  assert.equal(r.calls.filter(call => /codex-2/.test(call)).length, 0)
+})
+
+test('a reset further off than a timer can hold is not acted on early', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + 30 * 24 * HOUR })
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+  // `setTimeout` gives up at some 24 days: the timer fires then, whatever it was set to.
+  r.clock = 1_000_000_000 + 2_147_483_647
+  r.timers.findLast(timer => !timer.cancelled)!.run()
+  await r.service.idle()
+  assert.deepEqual([r.calls.length, r.service.list()[0]?.state], [0, 'waiting-reset'])
+  await r.tick(1_000_000_000 + 30 * 24 * HOUR + 1_250)
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('a sign-in read after the reset leaves the question whether to go on', async t => {
+  const options = { choice: 'ask' as const, resetsAt: 1_000_000_000 + HOUR, reached: true, away: true }
+  const r = await rig(t, options)
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  options.reached = false
+  await r.service.accountChanged('codex')
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('going on where the agent no longer opens says so, and every answer still works', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  let open = false
+  const service = r.reopen({ resume: async (runtime, id) => { if (!open) throw new Error('signed out'); r.calls.push(`resume ${runtime} ${id}`); return `handle ${runtime} ${id}` } })
+  await service.ended('codex', 's1', LIMIT)
+  const { incidentId } = service.list()[0]!
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await service.idle()
+  const after = await service.decide({ incidentId, choice: 'continue', always: false })
+  assert.deepEqual([after.state, after.choices.continue, after.note], ['asked', true, 'It could not be opened again; nothing was sent'])
+  assert.equal((await disk(r.file)).records[0]!['reservation'], undefined)
+  open = true
+  await service.decide({ incidentId, choice: 'continue', always: false })
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('an answer to the question before is refused by the one that follows it, whose rule is the new agent’s', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  const service = r.reopen({ policy: agent => ({ choice: 'ask', from: agent === 'claude' ? 'agent' : 'desk', otherAgents: true }) })
+  await service.ended('codex', 's1', LIMIT)
+  const first = service.list()[0]!
+  assert.equal(first.question, undefined)
+  await service.decide({ incidentId: first.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  await service.idle()
+  await service.ended('claude', 'new-1', { ...LIMIT, id: 'continuation-turn' })
+  const second = service.list()[0]!
+  assert.deepEqual([second.incidentId, second.runtime, second.question, second.state], [first.incidentId, 'claude', 1, 'asked'])
+  const stale = (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale'
+  await assert.rejects(service.decide({ incidentId: first.incidentId, choice: 'wait', always: false }), stale)
+  assert.equal((await disk(r.file)).records[0]!['agreed'], undefined)
+  // The agent it began on has another account: the person's to pick, never offered first and never a rule.
+  assert.equal(second.choices.target, undefined)
+  assert.deepEqual(second.others.map(one => [one.runtime, one.sameAgent]), [['codex-2', true]])
+  await service.decide({ incidentId: second.incidentId, question: 1, choice: 'wait', always: true })
+  assert.deepEqual(r.rules, [{ scope: 'agent', agent: 'claude', choice: 'wait' }])
+})
+
+test('a pick by the person is none of the moves a rule may make, and an answer after the reset is never a rule', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await r.service.ended('codex', 's1', LIMIT)
+  const { incidentId } = r.service.list()[0]!
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await r.service.decide({ incidentId, choice: 'switch', target: 'claude' as never, always: true })
+  await r.service.idle()
+  assert.deepEqual(r.rules, [])
+  assert.equal((await disk(r.file)).records[0]!['hops'], 0)
+})
+
+test('going on is refused before the reset, and once the conversation has moved on by itself', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await r.service.ended('codex', 's1', LIMIT)
+  const { incidentId } = r.service.list()[0]!
+  const stale = (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale'
+  await assert.rejects(r.service.decide({ incidentId, choice: 'continue', always: false }), stale)
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await r.service.personSent('codex', 's1')
+  await assert.rejects(r.service.decide({ incidentId, choice: 'continue', always: false }), stale)
+  assert.deepEqual(r.calls, [])
+})
+
+test('a message the person sends while the desk asks whether it may go on wins', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  let asked = 0
+  const service: CarryOnService = r.reopen({ mayGoOn: async () => { asked++; void service.personSent('codex', 's1'); return true } })
+  await service.ended('codex', 's1', LIMIT)
+  r.clock = 1_000_000_000 + HOUR + 1_250
+  r.timers.findLast(timer => !timer.cancelled)!.run()
+  await service.idle()
+  assert.equal(asked, 1)
+  assert.deepEqual(r.calls, [])
+  assert.equal(service.list().length, 0)
+})
+
+test('a throttle’s short pause belongs to the turn it follows, and is retried with nobody there', async t => {
+  const r = await rig(t, { choice: 'ask', reached: false, away: true })
+  await r.service.ended('codex', 's1', { id: 't1', status: 'failed', error: { message: 'Slow down.', code: 'rateLimit' } })
+  await r.tick(r.clock + BACKOFF_MS[0])
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
 })
 
 test('a reset the failure itself states is the one the card shows when the meter knows none (#2331)', async t => {
@@ -260,16 +645,58 @@ test('the person’s own message cancels the incident', async t => {
   assert.equal(r.calls.length, 0)
 })
 
-test('"Always do this" writes the level the rule was read from', async t => {
+test('"Always do this" writes the level the rule was read from: another agent, never another account', async t => {
   for (const from of ['desk', 'agent'] as const) {
     const r = await rig(t, { choice: 'ask', from })
     await r.service.ended('codex', 's1', LIMIT)
     const [view] = r.service.list()
     assert.equal(view?.alwaysScope, from)
-    assert.equal(view?.choices.target?.runtime, 'codex-2')
+    assert.equal(view?.choices.target?.runtime, 'claude')
+    assert.deepEqual(view?.others.map(one => [one.runtime, one.sameAgent]), [['codex-2', true]])
     await r.service.decide({ incidentId: view!.incidentId, choice: 'switch', always: true })
-    assert.deepEqual(r.rules, [{ scope: from, agent: 'codex', choice: 'switch' }])
-    assert.ok(r.calls.includes('resume codex-2 s1'))
+    assert.deepEqual(r.rules, [{ scope: from, agent: 'codex', choice: 'handoff' }])
+    assert.ok(r.calls.includes('create claude'))
+
+    const same = await rig(t, { choice: 'ask', from })
+    await same.service.ended('codex', 's1', LIMIT)
+    await same.service.decide({ incidentId: same.service.list()[0]!.incidentId, choice: 'switch', target: 'codex-2' as never, always: true })
+    assert.ok(same.calls.includes('resume codex-2 s1'), 'the pick is taken')
+    assert.deepEqual(same.rules, [], 'for this conversation alone, whatever a window asked for')
+  }
+})
+
+test('a rule hands over to an agent that may work now, and asks while the person is away and has not let it', async t => {
+  const here = await rig(t, { choice: 'handoff' })
+  await here.service.ended('codex', 's1', LIMIT)
+  assert.deepEqual(short(here.calls), ['create claude', 'send claude new-1'], 'past the account with room beside it')
+
+  const away = await rig(t, { choice: 'handoff', away: true })
+  await away.service.ended('codex', 's1', LIMIT)
+  const [view] = away.service.list()
+  assert.deepEqual([view?.state, view?.choices.target?.runtime, away.calls.length], ['asked', 'claude', 0])
+  await away.service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  assert.deepEqual(short(away.calls), ['create claude', 'send claude new-1'], 'the answer is its yes')
+
+  const only = await rig(t, { choice: 'handoff', available: ['codex', 'codex-2'] })
+  await only.service.ended('codex', 's1', LIMIT)
+  assert.deepEqual([only.service.list()[0]?.state, only.calls.length], ['asked', 0], 'room on another account is the person’s to use')
+})
+
+test('an answer is for one move: the next limit asks again, past the moves a rule may make', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const names = ['codex', 'codex-2', 'codex-3', 'codex-4', 'codex-5', 'codex-6']
+  let sent = 0
+  const service = r.reopen({ runtimes: () => names, describe: id => ({ ...runtimes['codex']!, id }),
+    send: async (_runtime, _id, _text, _kind, _fence, admitted, _seat, accepted) => { sent++; admitted?.([]); accepted?.(`turn-${sent}`, 'fixture-owner') } })
+  await service.ended('codex', 's1', LIMIT)
+  for (const [at, target] of names.slice(1).entries()) {
+    assert.deepEqual([service.list()[0]?.state, sent], ['asked', at])
+    const { incidentId, question } = service.list()[0]!
+    await service.decide({ incidentId, ...(question ? { question } : {}), choice: 'switch', target: target as never, always: false })
+    await service.idle()
+    assert.equal((await disk(r.file)).records[0]!['state'], 'moved', target)
+    await service.ended(target, 's1', { ...LIMIT, id: `turn-${sent}` })
+    await service.idle()
   }
 })
 
@@ -337,7 +764,7 @@ test('a throttle that becomes a limit keeps the last refusal’s stated reset (#
 })
 
 test('a handoff creates the new conversation, links both ways and follows its first turn', async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
   assert.deepEqual(r.calls.map(call => call.split(' ').slice(0, 3).join(' ')), ['create claude', 'send claude new-1'])
@@ -417,7 +844,7 @@ test('a repeated completion of the failed turn after the thread moved sends no s
   assert.equal(sends(r).length, 1, 'the first account’s turn is still fenced')
   const records = (await disk(r.file)).records
   assert.equal(records.length, 1)
-  assert.equal(records[0]!['hops'], 1)
+  assert.deepEqual([records[0]!['runtime'], records[0]!['state'], records[0]!['hops']], ['codex-2', 'moved', 0], 'the person picked it: no move of a rule’s')
 })
 
 test('a send left uncertain by a restart waits for an answer, through any later restart, never for the reset', async t => {
@@ -449,7 +876,7 @@ test('an account that ran out after the card offered it is refused as stale, bef
   t.after(() => service.close())
   await service.ended('codex', 's1', LIMIT)
   const [view] = service.list()
-  assert.equal(view?.choices.target?.runtime, 'codex-2')
+  assert.equal(view?.others[0]?.runtime, 'codex-2')
   ranks['codex-2'] = { tier: 3, resetsAt: null }
   await assert.rejects(service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'codex-2' as never, always: true }),
     (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale')
@@ -896,7 +1323,7 @@ test('a seat moves by replacement on the same thread, and its own recovery waits
 test('a candidate the run refuses for independence is skipped, with its reason on the marker', async t => {
   const seat = seatPorts({ refuse: { 'codex-2': 'it shares a provider with the work this seat must be independent of' } })
   const packets: { blind?: boolean }[] = []
-  const r = await rig(t, { owner: 'seat', seat: seat.ports, packets })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, packets, choice: 'handoff' })
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
   assert.deepEqual(seat.log, ['replace codex s1 -> claude handoff'])
@@ -906,22 +1333,38 @@ test('a candidate the run refuses for independence is skipped, with its reason o
   assert.deepEqual(packets, [{}], 'a seat that reads its siblings gets the whole packet')
 })
 
-test('a refusal at opening skips that candidate too, and spends no hop', async t => {
-  const seat = seatPorts({ refuseOnOpen: { 'codex-2': 'Its attachments do not carry over to another account.' } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
-  await r.service.ended('codex', 's1', LIMIT)
-  // The sibling failed to reopen the thread, and then failed to seat the agent again: the next candidate is taken.
-  assert.deepEqual(seat.log, ['replace codex s1 -> codex-2 sameThread', 'replace codex s1 -> codex-2 handoff', 'replace codex s1 -> claude handoff'])
+test('a rule passes over an agent that would not take the seat, and spends no hop', async t => {
+  const seat = seatPorts({ refuseOnOpen: { claude: 'Its attachments do not carry over to another agent.' } })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, choice: 'handoff' })
+  const names = ['codex', 'claude', 'grok']
+  const service = r.reopen({ runtimes: () => names, describe: id => id === 'grok' ? { ...runtimes['claude']!, id, agent: id, name: 'Grok Build' } : runtimes[id] ?? null })
+  await service.ended('codex', 's1', LIMIT)
+  assert.deepEqual(seat.log, ['replace codex s1 -> claude handoff', 'replace codex s1 -> grok handoff'])
   const [record] = (await disk(r.file)).records
   assert.equal(record!['state'], 'moved')
   assert.equal(record!['hops'], 1)
-  assert.match(String(record!['note'] ?? r.marks.find(mark => mark.item.phase === 'left')?.item.note), /skipped Codex · personal: Its attachments do not carry over/)
+  assert.match(String(record!['note'] ?? r.marks.find(mark => mark.item.phase === 'left')?.item.note), /skipped Claude Code: Its attachments do not carry over/)
+})
+
+test('an account the person picked that would not take the seat is asked about again, with why, and no other is tried', async t => {
+  const seat = seatPorts({ refuseOnOpen: { 'codex-2': 'Its attachments do not carry over to another account.' } })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  await r.service.ended('codex', 's1', LIMIT)
+  // It failed to reopen the thread, and then failed to seat the agent again.
+  assert.deepEqual(seat.log, ['replace codex s1 -> codex-2 sameThread', 'replace codex s1 -> codex-2 handoff'])
+  const [view] = r.service.list()
+  assert.deepEqual([view?.state, view?.choices.target?.runtime, view?.others.length], ['asked', 'claude', 0])
+  assert.equal(view?.note, 'Codex · personal could not take this seat: Its attachments do not carry over to another account.')
+  const [record] = (await disk(r.file)).records
+  assert.deepEqual([record!['hops'], record!['reservation']], [0, undefined], 'no move is counted, and its place in the ledger is given back')
+  await r.service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  assert.equal(seat.log.at(-1), 'replace codex s1 -> claude handoff')
 })
 
 test('no candidate passes: the seat stays stopped on its limit, and its own recovery runs', async t => {
   const why = 'it would leave a later step with no independent provider'
   const seat = seatPorts({ refuse: { 'codex-2': why, claude: why } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, choice: 'handoff' })
   assert.equal(await r.service.ended('codex', 's1', LIMIT), true)
   assert.deepEqual(seat.log, ['recover codex s1'], 'nothing opened; the stop hands the seat back to its re-arm')
   assert.equal(r.marks.at(-1)?.item.phase, 'exhausted')
@@ -986,7 +1429,7 @@ test('a seat asked is answered through the same decide, and a stop hands it back
  */
 for (const queued of [false, true]) test(`a replacement Seat’s brief never ends the watch; a limit on its ${queued ? 'queued ' : ''}continuation carries the same incident on`, async t => {
   const seat = seatPorts({ refuse: { 'codex-2': 'it shares a provider with the work this seat must be independent of' } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  const r = await rig(t, { choice: 'handoff', owner: 'seat', seat: seat.ports })
   let drain: (() => void) | null = null
   const service = r.reopen({
     send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted) => {
@@ -1511,7 +1954,7 @@ test('a stale removal for an older operation cannot change the same incident’s
 })
 
 for (const outcome of ['completed', 'limit'] as const) test(`an accepted continuation that ${outcome === 'limit' ? 'hit a limit' : 'completed'} before its receipt is reconciled by exact turn`, async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   let receipt: ((id: string, owner: string) => void) | undefined
   const completed = new Map<string, { id: string; status: string; error?: { code: string; message: string } }>()
   const service = r.reopen({
@@ -1542,7 +1985,7 @@ for (const outcome of ['completed', 'limit'] as const) test(`an accepted continu
 })
 
 test('equal turn IDs on different conversations do not hide an accepted continuation limit', async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   const service = r.reopen({ send: async (_runtime, _id, _text, _kind, _fence, admitted, _seat, accepted) => { admitted?.([]); accepted?.('t1', 'fixture-owner') }, record: () => false })
   t.after(() => service.close())
   await service.ended('codex', 's1', LIMIT); await service.idle()
@@ -1767,13 +2210,13 @@ test('a continuation rolled back during the meter read cannot trigger recovery f
   assert.equal(after['runtime'], 'codex', 'the old completion cannot move the incident to the destination')
 })
 
-for (const boundary of ['seat facts', 'sending write', 'pre-effect refusal'] as const) test(`a person during ${boundary} prevents a Seat replacement effect`, async t => {
+for (const boundary of ['the answer', 'seat facts', 'sending write', 'pre-effect refusal'] as const) test(`a person during ${boundary} prevents a Seat replacement effect`, async t => {
   const entered = deferred(), release = deferred(), seat = seatPorts()
   let facts = 0, replacements = 0
   const originalOf = seat.ports.of
   const ports: CarryOnSeatPorts = {
     ...seat.ports,
-    of: async (...args) => { facts++; if (boundary === 'seat facts' && facts === 3) { entered.resolve(); await release.promise } return originalOf(...args) },
+    of: async (...args) => { facts++; if (boundary === 'the answer' && facts === 3 || boundary === 'seat facts' && facts === 5) { entered.resolve(); await release.promise } return originalOf(...args) },
     replace: async () => { replacements++; if (boundary === 'pre-effect refusal' && replacements === 1) { entered.resolve(); await release.promise; return { refused: 'no effect', beforeEffect: true } } return { runtime: 'codex-2', sessionId: 's1' } },
   }
   const r = await rig(t, { owner: 'seat', seat: ports })

@@ -1,6 +1,6 @@
 # Plugin API surface
 
-Version 1.11.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
+Version 1.12.0. Written by `pnpm plugin-api` from the sources; do not edit it by hand.
 
 Every member a plugin can reach, one line each: what `ctx` offers (`HarnessContext`), the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json` (`PluginManifestFile`), with each named type they use from `cordis-host` and `protocol` listed under its own name. `readonly` and `?` are as declared; `{…}` is a group whose members follow it. `docs/extending.md` says what the version promises and which step a change needs.
 
@@ -224,6 +224,13 @@ readonly FindingView.related: null | string
 readonly FindingView.restored: boolean
 readonly FindingView.sequence: number
 readonly FindingView.title: string
+FlowLanded: interface
+readonly FlowLanded.apart?: true
+readonly FlowLanded.at: string
+readonly FlowLanded.branch: string
+readonly FlowLanded.inPlace?: true
+readonly FlowLanded.since: string
+readonly FlowLanded.whole?: true
 ForgeAssociatedPullRequest: type = { readonly number: number; readonly repository: string; readonly status: "found" } | { readonly status: "ambiguous" } | { readonly status: "none" } | { readonly status: "unavailable" }
 ForgeAttribute: interface
 readonly ForgeAttribute.branch: string
@@ -809,6 +816,7 @@ readonly ReviewCandidate.card: number
 readonly ReviewCandidate.evidence: readonly string[]
 readonly ReviewCandidate.holder?: string
 readonly ReviewCandidate.id: string
+readonly ReviewCandidate.landed?: FlowLanded
 readonly ReviewCandidate.outcomes?: readonly string[]
 readonly ReviewCandidate.recommended?: true
 readonly ReviewCandidate.reviewTarget?: ReviewTargetBinding

@@ -6,12 +6,13 @@ const names = ['lead/mentionBudget/read', 'lead/mentionBudget/configure', 'lead/
 const chatNames = ['lead/chat/list', 'lead/chat/read', 'lead/chat/start', 'lead/chat/send', 'lead/chat/stop']
 const request = (method: string, params: unknown) => parseClientMessage({ id: 1, method, params })
 
-const workNames = ['lead/work/list', 'lead/work/read', 'lead/work/note', 'lead/work/close']
+const workNames = ['lead/work/list', 'lead/work/read', 'lead/work/note', 'lead/work/close', 'lead/work/check', 'lead/work/approve', 'lead/work/judge']
 const presenceNames = ['lead/presence/read', 'lead/presence/dismiss', 'lead/brief/read', 'lead/brief/update']
 const autonomyNames = ['lead/autonomy/read', 'lead/autonomy/set', 'lead/rules/read', 'lead/rules/update', 'lead/deadline/set']
 
+const agentNames = ['lead/agent/read', 'lead/agent/choose', 'lead/agent/away']
 test('the closed Lead window controls validate and none is on the client surface', () => {
-  assert.deepEqual(knownMethods.filter(name => name.startsWith('lead/')).sort(), [...names, ...chatNames, 'lead/desk/summary', 'lead/usage/summary', ...workNames, ...presenceNames, ...autonomyNames, 'lead/memory/propose', 'lead/memory/search', 'lead/context/use', 'lead/inbox/read', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/reminder/clear', 'lead/autonomy/propose', 'lead/rules/propose', 'lead/settings/decide'].sort())
+  assert.deepEqual(knownMethods.filter(name => name.startsWith('lead/')).sort(), [...names, ...chatNames, 'lead/desk/summary', 'lead/usage/summary', ...workNames, ...presenceNames, ...autonomyNames, ...agentNames, 'lead/memory/propose', 'lead/memory/search', 'lead/context/use', 'lead/inbox/read', 'lead/reminder/set', 'lead/reminder/cancel', 'lead/reminder/clear', 'lead/autonomy/propose', 'lead/rules/propose', 'lead/settings/decide'].sort())
   for (const name of names) assert.equal(Object.hasOwn(CLIENT_METHODS, name), false)
   // The Lead's own two memory methods are the only memory methods its client may call.
   for (const name of ['lead/memory/propose', 'lead/memory/search']) assert.equal(Object.hasOwn(CLIENT_METHODS, name), true)
@@ -37,6 +38,15 @@ test('the closed Lead window controls validate and none is on the client surface
   assert.throws(() => request('lead/rules/propose', { section: 'talk' }))
   assert.doesNotThrow(() => request('lead/settings/decide', { id: 's2', decision: 'apply' }))
   assert.throws(() => request('lead/settings/decide', { id: 'c2', decision: 'apply' }))
+  // What runs the Lead, and whether it may work while nobody is there, are the person's: never on the Lead's own door.
+  for (const name of agentNames) assert.equal(Object.hasOwn(CLIENT_METHODS, name), false)
+  for (const use of [{ kind: 'auto' }, { kind: 'key' }, { kind: 'agent', agent: 'codex' }, { kind: 'agent', agent: 'codex', model: 'a-model' }]) assert.doesNotThrow(() => request('lead/agent/choose', { use }))
+  for (const use of [{}, { kind: 'other' }, { kind: 'agent' }, { kind: 'agent', agent: '../x' }, { kind: 'key', agent: 'codex' }, { kind: 'agent', agent: 'codex', model: 'a\nb' }]) assert.throws(() => request('lead/agent/choose', { use }))
+  for (const next of [{ kind: 'auto' }, { kind: 'wait' }, { kind: 'agent', agent: 'codex' }]) assert.doesNotThrow(() => request('lead/agent/choose', { next }))
+  assert.doesNotThrow(() => request('lead/agent/choose', { use: { kind: 'auto' }, next: { kind: 'wait' } }))
+  for (const params of [{}, { next: { kind: 'key' } }, { next: { kind: 'agent' } }, { next: { kind: 'agent', agent: 'codex', model: 'a-model' } }, { use: { kind: 'auto' }, away: true }]) assert.throws(() => request('lead/agent/choose', params))
+  assert.doesNotThrow(() => request('lead/agent/away', { agent: 'codex', on: true }))
+  for (const params of [{ agent: 'codex' }, { agent: 'codex', on: 'yes' }, { on: true }]) assert.throws(() => request('lead/agent/away', params))
   // The person's inbox is the window's and the phone's read; the Lead never reads it through its client.
   assert.equal(Object.hasOwn(CLIENT_METHODS, 'lead/inbox/read'), false)
   assert.doesNotThrow(() => request('lead/inbox/read', {}))
@@ -289,4 +299,26 @@ test('mention observer budget is a desktop-only explicit cap', () => {
   assert.doesNotThrow(() => request('lead/mentionBudget/configure', { dailyCapUsdMicros: 1000000 }))
   for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, null]) assert.throws(() => request('lead/mentionBudget/configure', { dailyCapUsdMicros: value }))
   assert.throws(() => request('lead/mentionBudget/configure', {}))
+})
+
+test('what shows finished work: the Lead may ask the desk to find it out; the command and the judgement are the person\u2019s', () => {
+  assert.equal(CLIENT_METHODS['lead/work/check' as keyof typeof CLIENT_METHODS], 'read')
+  for (const name of ['lead/work/approve', 'lead/work/judge']) assert.equal(Object.hasOwn(CLIENT_METHODS, name), false)
+  const lines = [{ text: 'Old orders keep their price', need: 'check', check: 'test' }, { text: 'Only the page changed', need: 'files', paths: ['src/refunds'] }, { text: 'Anyone can follow it', need: 'opinion' }, { text: 'It looks right', need: 'look' }]
+  assert.doesNotThrow(() => request('lead/chat/start', { text: 'Rewrite the refund page', lines }))
+  assert.doesNotThrow(() => request('lead/work/note', { id: 'work-1', lines }))
+  // A line never arrives with its own answer, and never names a file outside the project.
+  for (const line of [{ ...lines[0], mark: { kind: 'person', version: null, at: 1 } }, { text: 'x', need: 'files' }, { text: 'x', need: 'files', paths: ['../secrets'] }, { text: 'x', need: 'done' }, { text: '', need: 'look' }]) {
+    assert.throws(() => request('lead/chat/start', { text: 'Rewrite it', lines: [line] }), JSON.stringify(line))
+    assert.throws(() => request('lead/work/note', { id: 'work-1', lines: [line] }), JSON.stringify(line))
+  }
+  assert.throws(() => request('lead/work/note', { id: 'work-1', lines: Array.from({ length: 13 }, (_, n) => ({ text: `Line ${n}`, need: 'look' })) }))
+  for (const params of [{ id: 'work-1' }, { id: 'work-1', line: 'line-2' }, { id: 'work-1', line: 'line-2', asked: true }]) assert.doesNotThrow(() => request('lead/work/check', params))
+  for (const params of [{ id: 'remind-1' }, { id: 'work-1', line: 'two' }, { id: 'work-1', asked: false }]) assert.throws(() => request('lead/work/check', params))
+  assert.doesNotThrow(() => request('lead/work/approve', { id: 'work-1', line: 'line-1' }))
+  assert.doesNotThrow(() => request('lead/work/approve', { id: 'work-1', line: 'line-1', seen: 'npm test', digest: 'a'.repeat(40), folder: '/work/shop' }))
+  // A yes is to one command in one folder: none of the three comes without the others.
+  for (const part of [{ seen: 'npm test' }, { seen: 'npm test', digest: 'a'.repeat(40) }, { folder: '/work/shop' }]) assert.throws(() => request('lead/work/approve', { id: 'work-1', line: 'line-1', ...part }))
+  for (const say of ['checked', 'not-needed', 'clear']) assert.doesNotThrow(() => request('lead/work/judge', { id: 'work-1', line: 'line-4', say }))
+  assert.throws(() => request('lead/work/judge', { id: 'work-1', line: 'line-4', say: 'shown' }))
 })

@@ -2,7 +2,7 @@ import { checkoutWait, pullRequestWait, endedOnPersonAnswer, type FlowExecution,
 import { approvedInPlace } from './answer-words.js'
 import { waitingForFindings } from './run-attention.js'
 import type { ReviewPublication } from './review-publication.js'
-import { runStopper, stoppedTitle } from './run-stopper.js'
+import { ownStopReason, runStopper, stoppedTitle } from './run-stopper.js'
 import { wordOf } from './words.js'
 
 /**
@@ -93,7 +93,7 @@ export function runStory(input: RunStoryInput): RunStory {
     const stopper = runStopper(end)
     // Their own reason is not read back to the person who gave it; anyone else's is what they need to know.
     return { state: 'stopped', from: 'run', title: stopper ? stoppedTitle(stopper) : 'Run stopped',
-      detail: stopper?.who === 'person' ? null : reason(execution.reason) }
+      detail: stopper?.who === 'person' ? null : reason(stopper ? ownStopReason(execution.reason) : execution.reason) }
   }
   return { state: 'done', from: 'run', title: 'Settled', detail: 'Nothing waits.' }
 }

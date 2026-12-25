@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { gitWritePreferences, HOST_APPROVALS_FOLDERS_PREFERENCE, lanePreferences, type ApprovalsFoldersSnapshot } from '@harnessdesk/protocol'
+import { withoutAccountRules } from './carry-on/retired-rules.js'
 import { isManagedChatFolder } from './chats.js'
 
 /**
@@ -220,7 +221,7 @@ export class StateStore {
         workspaces,
         preferences:
           typeof parsed.preferences === 'object' && parsed.preferences !== null
-            ? (parsed.preferences as Record<string, unknown>)
+            ? withoutAccountRules(parsed.preferences as Record<string, unknown>)
             : {},
       }
     } catch (error) {
@@ -283,7 +284,7 @@ export class StateStore {
     }
     const before = this.chatRootsSnapshot().roots
     const approvals = this.approvalsSnapshot().folders
-    const merged = { ...this.#state.preferences, ...checked }
+    const merged = withoutAccountRules({ ...this.#state.preferences, ...checked })
     this.#state = { ...this.#state, preferences: Object.hasOwn(checked, HOST_APPROVALS_FOLDERS_PREFERENCE) ? keptApprovalsFolders(merged, this.#state.workspaces) : merged }
     this.#announceApprovals(approvals)
     const after = this.chatRootsSnapshot().roots

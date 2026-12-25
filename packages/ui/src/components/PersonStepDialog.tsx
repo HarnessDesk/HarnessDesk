@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { landedWords, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { attemptDestination, attemptLabel as labelOf, attemptLanding, changeStart, landedNote, mergeQuestion, personAnswerWords, sameCandidate, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
 import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
-import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
 import { findingState, moreLeft } from '../lib/findings'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
@@ -12,13 +11,6 @@ import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import { useFindingsLeft } from '../state/findings-left'
 import type { AppStore } from '../state/store'
-
-const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
-  a === undefined && b === undefined || !!a && !!b && a.repository === b.repository && a.number === b.number &&
-    a.head === b.head && a.baseRef === b.baseRef && a.baseTip === b.baseTip
-
-const sameCandidate = (a: ReviewCandidate, b: ReviewCandidate): boolean =>
-  a.card === b.card && a.at === b.at && a.branch === b.branch && sameTarget(a.reviewTarget, b.reviewTarget)
 
 /** One dismissed decision per window. Fresh candidate tokens are always read again. */
 const rememberedAttempts = new WeakMap<AppStore, { readonly run: string; readonly card: number; readonly attempt: ReviewCandidate }>()
@@ -80,17 +72,9 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const acceptAnswer = role.unchanged !== undefined && answer === role.unchanged
   // The checked-out branch can itself be the attempt. Resolve the destination only against a known candidate.
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
-  const lands = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
-  // What the Team already put on that branch, as the host read it. A branch checked out since then is another question.
-  const landed = lands && candidate?.landed?.branch === lands.branch ? candidate.landed : undefined
-  const destination = lands && landed?.inPlace ? { ...lands, already: true as const } : lands
+  const { destination, landed } = refs && candidate ? attemptDestination(refs, candidate) : { destination: null }
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
-  const attemptLabel = (card: number): string => {
-    const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
-    const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? reviewDialog.candidates.map(one => one.card).sort((a, b) => a - b)
-    const index = cards.indexOf(card)
-    return `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
-  }
+  const attemptLabel = (card: number): string => labelOf(role.run ? snapshot.flowExecutions.get(role.run) : undefined, reviewDialog.candidates, card)
   /* The model an attempt ran on: its conversation's while that is open, else the seat the run recorded for its card. A
      finished attempt has released its claim, so reading only the live conversation named no model (UX round 12-15, sam-46). */
   const goal = snapshot.goals.get(room)
@@ -178,13 +162,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   }
 
   // The diff is read against where the attempt would land: the destination's tip.
-  const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
-  /* Attempts that wrote an answer rather than a change: every one is the same commit, so the ids tell them apart not at
-     all, and a picked one already on the destination has nothing to merge. Choosing it records the answer as it is
-     (UX round 12-15, sam-46). */
-  const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
-    new Set(reviewDialog.candidates.map(one => one.at)).size === 1
-  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || Boolean(landed?.whole) || (landsOn !== null && selected?.at === landsOn))
+  const { landsOn, sameCommit, ...landing } = attemptLanding(refs, reviewDialog.candidates, selected, destination, landed)
+  const nothingToMerge = mergeAnswer && landing.nothingToMerge
   // Made on the destination itself, a change is compared with the commit the Team began from.
   const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
   const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
@@ -193,15 +172,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge && !landed ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
   // The card keeps the words it was made with; the heading asks what is left to answer now.
-  const read = reviewDialog.candidates.length > 0 && Boolean(refs)
-  const restLeft = reviewDialog.candidates.some(one => one.landed && !one.landed.whole && !one.landed.apart)
-  const madeThere = Boolean(refs) && reviewDialog.candidates.some(one => one.landed?.inPlace || personMergeDestination(refs!, one.branch)?.already)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
-    : mergeOffered ? intent.title
-      .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
-      .replace(/^(Merge the (?:rest of the|reviewed|picked) change) into .+$/i, '$1')
-      .replace(/^Merge the rest of the change$/, read && !restLeft ? 'Merge the reviewed change' : '$&')
-      .replace(/^Approve the reviewed change$/, read && !madeThere ? 'Merge the reviewed change' : '$&')
+    : mergeOffered ? mergeQuestion(intent.title, refs, reviewDialog.candidates)
     : intent.title
 
   const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || leftUnread || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
@@ -225,9 +197,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     : !destination ? `${candidate.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
-  const landedNote = !landed || !selected || destination?.already || (landed.whole && mergeAnswer) ? null
-    : landed.whole ? landedWords(landed)
-    : `${landedWords(landed)} ${landed.apart ? `${attemptLabel(selected.card)} was made without it.` : 'Show diff has the whole change.'}`
+  const alreadyThere = !landed || !selected || destination?.already || (landed.whole && mergeAnswer) ? null
+    : landedNote(landed, attemptLabel(selected.card), 'Show diff has the whole change.')
   const dismiss = (): void => {
     if (selected && role.run) rememberedAttempts.set(store, { run: role.run, card: intent.id, attempt: selected })
     onClose()
@@ -265,7 +236,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {record && <Note>{RECORD_REASON}</Note>}
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
         {reading && <Note role="status">{reviewDialog.loading ? 'Loading attempts…' : 'Reading the merge destination…'}</Note>}
-        {!reading && (mergeAnswer || landedNote) && <Note tone={mergeAnswer && refs && candidate && !destination && !gitError ? 'bad' : undefined}>{[landedNote, mergeAnswer ? mergeNote : null].filter(Boolean).join(' ')}</Note>}
+        {!reading && (mergeAnswer || alreadyThere) && <Note tone={mergeAnswer && refs && candidate && !destination && !gitError ? 'bad' : undefined}>{[alreadyThere, mergeAnswer ? mergeNote : null].filter(Boolean).join(' ')}</Note>}
         {answering.map(one => (
           <Fieldset key={one.id} legend={answering.length === 1 ? 'What you are answering' : `From #${one.id}`}>
             <Markdown text={(one.handoff || one.note)!} />

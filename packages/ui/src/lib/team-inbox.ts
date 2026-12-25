@@ -1,3 +1,5 @@
+import { cardsLeftBehind } from '@harnessdesk/protocol'
+
 import type { AppSnapshot } from '../state/snapshot'
 import type { AppStore } from '../state/store'
 import { INBOX_LIMIT, type InboxEntry } from './inbox'
@@ -119,6 +121,7 @@ export const teamInboxAction = (entry: InboxEntry, store: Pick<AppStore, 'openTe
 export const waitingDecisionOf = (room: string, snapshot: Pick<AppSnapshot, 'teams' | 'flowExecutions'>): number | null => {
   const runs = [...snapshot.flowExecutions.values()].filter(run => run.goal === room && (run.state === 'running' || run.state === 'stalled'))
   if (runs.length === 0) return null
-  const cards = [...(snapshot.teams.get(room)?.intents ?? [])].sort((a, b) => a.id - b.id)
+  const left = cardsLeftBehind([...snapshot.flowExecutions.values()].filter(run => run.goal === room))
+  const cards = (snapshot.teams.get(room)?.intents ?? []).filter(card => !left.has(card.id)).sort((a, b) => a.id - b.id)
   return cards.find(card => card.state === 'open' && runs.some(run => run.rounds.some(round => round.cards.includes(card.id)) && stepDoor(card, run) !== null))?.id ?? null
 }

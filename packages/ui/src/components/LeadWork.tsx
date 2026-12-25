@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
-import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadTeamKey, leadWorkOpenCount, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
-import { Button, Chip, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, Popover, ToolGroup, ToolProse, ToolSection } from '../design'
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { LEAD_WORK_GROUPS, LEAD_WORK_GROUP_LABELS, leadTeamKey, leadWorkWaiting, runtimeId, sessionId, sessionKey, type LeadReminder, type LeadWorkBoard, type LeadWorkCard, type LeadWorkGroup, type LeadWorkOutcome, type LeadWorkWaiting } from '@harnessdesk/protocol'
+import { Button, Chip, Dot, LeadWorkMark, ListRow, ListRows, Menu, MenuItem, MenuNote, MenuSeparator, LeadSlot, Popover, Text, ToolProse, ToolSection } from '../design'
+import { leadWorkLook, leadWorkShown } from '../lib/lead-proof'
 import { formatLeadRunTime } from '../lib/lead-time'
 import { useSnapshot, useStore } from '../state/context'
 import { useLeadInbox } from './use-inbox-waiting'
@@ -8,18 +9,22 @@ import { useRailLeave } from '../panels/top-bar'
 import { openExternal } from '../lib/desktop'
 import { sanitizeText } from '../lib/sanitize'
 import { leadRefusalText } from './lead-refusals'
-import { AlertIcon, BellIcon, CheckIcon, ClockIcon, ReviewIcon, CommentIcon, CrossIcon, MoreIcon, PullRequestIcon, StopIcon, TeamIcon } from './Icons'
+import { LeadAgentMark } from './LeadRunsOn'
+import { BellIcon, CheckIcon, CommentIcon, CrossIcon, MoreIcon, PlanIcon, PullRequestIcon, StopIcon, TeamIcon, TodoDoneIcon, UnknownIcon } from './Icons'
 
 /**
  * The board in its four groups, Needs you first; the phone draws the same groups from the same board. Needs you also
  * holds the Teams and chats the desk says wait on the person that no item stands for, so it counts what the header counts.
  */
-export const leadWorkGroups = (board: LeadWorkBoard, waiting: readonly LeadWorkWaiting[] = []): readonly { readonly group: LeadWorkGroup; readonly label: string; readonly items: readonly LeadWorkCard[]; readonly waiting: readonly LeadWorkWaiting[] }[] =>
-  LEAD_WORK_GROUPS.map(group => ({ group, label: LEAD_WORK_GROUP_LABELS[group], items: board.items.filter(item => item.group === group), waiting: group === 'needs-you' ? waiting : [] }))
-    .filter(entry => entry.items.length + entry.waiting.length > 0)
+export const leadWorkGroups = (board: LeadWorkBoard, waiting: readonly LeadWorkWaiting[] = [], goal?: LeadWorkGoal | null): readonly { readonly goal: LeadWorkGoal | null; readonly group: LeadWorkGroup; readonly label: string; readonly items: readonly LeadWorkCard[]; readonly waiting: readonly LeadWorkWaiting[] }[] =>
+  LEAD_WORK_GROUPS.map(group => ({ goal: goal?.group === group ? goal : null, group, label: LEAD_WORK_GROUP_LABELS[group], items: board.items.filter(item => item.group === group), waiting: group === 'needs-you' ? waiting : [] }))
+    .filter(entry => entry.goal || entry.items.length + entry.waiting.length > 0)
 
 const PULL_REQUEST = /^([\w.-]+\/[\w.-]+)#(\d+)$/
 const chatKey = (id: string) => { const at = id.indexOf(':'); return at > 0 ? { runtime: runtimeId(id.slice(0, at)), session: sessionId(id.slice(at + 1)) } : null }
+
+/** The chat that did an item's work last, or null when none did. */
+export const leadWorkChat = (card: LeadWorkCard) => { const chat = card.links.chats.at(-1); return chat ? chatKey(chat) : null }
 
 /** One item's doors: its latest chat, Team and pull request, Stop while its chat works, then the person's Done or Drop. */
 const WorkActions = ({ card, onClose }: { readonly card: LeadWorkCard; readonly onClose: (outcome: LeadWorkOutcome) => void }) => {
@@ -68,27 +73,40 @@ const reminderLine = (entry: LeadReminder): string => {
   return entry.for === 'person' ? `${fired}, not said yet` : fired
 }
 
+/** The first of the work cards' headers: where a door to a row that is gone lands, so the person is shown where it was. */
+export const LEAD_WORK_LANDING = '[data-slot="lead-work"] [data-slot="tool-section-fold"]'
 /** Reminders the person can see: every one still set, and the ones that fired in the last day. A cancelled one is gone. */
-/** The Work card's header: where a door to a row that is gone lands, so the person is shown where it was. */
-export const LEAD_WORK_LANDING = 'section[data-slot="tool-section"][aria-label="Work"] [data-slot="tool-section-fold"]'
 export const leadVisibleReminders = (board: LeadWorkBoard | null | undefined): readonly LeadReminder[] =>
   (board?.reminders ?? []).filter(entry => entry.state === 'set' || entry.state === 'fired')
+
+/** A reviewed plan in hand: which group it stands in, and where it is, in a few words. */
+export interface LeadWorkGoal { readonly title: string; readonly group: 'needs-you' | 'working'; readonly word: string }
+
+/** Whose work it is, which leads its row: the agent of its latest chat, a Team, or what else it stands on. */
+export const LeadWorkFace = ({ card }: { readonly card: LeadWorkCard }) => {
+  const chat = leadWorkChat(card)
+  return card.links.teams.length ? <TeamIcon /> : chat ? <LeadAgentMark id={String(chat.runtime)} /> : card.links.prs.length ? <PullRequestIcon /> : <PlanIcon />
+}
+/** Everything the Lead has in hand, as the rail lists it. `any` is false while there is nothing: then there is no rail. */
+export const useLeadHand = (goal?: LeadWorkGoal | null) => {
+  const store = useStore(), board = useSyncExternalStore(store.lead.subscribe, () => store.lead.state).work
+  const inbox = useLeadInbox(), goals = useSnapshot().goals, reminders = leadVisibleReminders(board)
+  // A Team is one Team whichever of its names the board and the inbox hold: its goal id or the room its board is.
+  const waiting = board ? leadWorkWaiting(board, inbox, leadTeamKey([...goals.values()].map(view => ({ goal: view.goal.id, room: view.board?.id ?? null })))) : []
+  return { board, reminders, waiting, any: !!goal || !!board && board.items.length + reminders.length + waiting.length > 0 }
+}
 
 /**
  * The Lead's work, as the host derives it from the desk: every piece of work the person asked for, grouped by who it
  * waits on. Stages are read, never set here; the only change this card makes is the person's own Done or Drop.
  */
-export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
+export const LeadWork = ({ goal }: { readonly goal?: LeadWorkGoal | null }) => {
   const store = useStore(), state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const [error, setError] = useState<string | null>(null), leave = useRailLeave()
   useEffect(() => { void store.lead.readWork().catch(() => {}) }, [store, state.revision])
-  const board = state.work, inbox = useLeadInbox(), goals = useSnapshot().goals
-  const reminders = leadVisibleReminders(board)
-  // A Team is one Team whichever of its names the board and the inbox hold: its goal id or the room its board is.
-  const waiting = board ? leadWorkWaiting(board, inbox, leadTeamKey([...goals.values()].map(view => ({ goal: view.goal.id, room: view.board?.id ?? null })))) : []
-  // Nothing tracked yet is not a card: the rail stays as it was until the Lead starts work or sets a reminder.
-  if (!board || board.items.length === 0 && reminders.length === 0 && waiting.length === 0) return empty ?? null
-  const groups = leadWorkGroups(board, waiting), open = leadWorkOpenCount(board, waiting)
+  const { board, reminders, waiting, any } = useLeadHand(goal)
+  if (!any) return null
+  const groups = leadWorkGroups(board ?? { version: 1, items: [], more: 0 }, waiting, goal)
   // Opening what a row stands for takes the person there, so a floating rail goes with them (#2175).
   const openWaiting = (entry: LeadWorkWaiting) => {
     if (entry.kind === 'team') { store.openGoal(entry.id); leave(); return }
@@ -114,27 +132,32 @@ export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
     setError(null)
     try { await store.lead.clearReminder(entry.id) } catch (failure) { setError(leadRefusalText(failure)) }
   }
-  const marks = { 'needs-you': <AlertIcon />, working: <ClockIcon />, 'in-review': <ReviewIcon />, done: <CheckIcon /> }
-  const workGroup = ({ group, label, items, waiting: others }: (typeof groups)[number]) => <ToolGroup key={group} label={label} heading={`${label} · ${items.length + others.length}`} data-work-group={group}>
-      <ListRows surface="panel">{others.map(entry => <ListRow key={`${entry.kind}:${entry.id}`} size="sm" data-work-waiting={entry.id}
-        lead={marks[group]} interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
+  const workGroup = ({ group, label, items, waiting: others, goal: plan }: (typeof groups)[number]) => {
+    const mark = (card?: LeadWorkCard) => { const look = leadWorkLook(group, card); return look && <LeadWorkMark look={look} /> }
+    return <ToolSection key={group} label={label} fold value={items.length + others.length + (plan ? 1 : 0)}>
+      <ListRows surface="panel" data-work-group={group}>
+      {/* The title has the line to itself, as every other row's has; what the plan waits on, or its step, stands under it. */}
+      {plan && <ListRow size="sm" data-work-goal="" lead={<PlanIcon />} title={sanitizeText(plan.title)} wrapTitle subtitle={plan.word === label ? undefined : plan.word} wrapSubtitle trail={mark()} />}
+      {others.map(entry => { const chat = entry.kind === 'chat' ? chatKey(entry.id) : null; return <ListRow key={`${entry.kind}:${entry.id}`} size="sm" data-work-waiting={entry.id}
+        lead={chat ? <LeadAgentMark id={String(chat.runtime)} /> : <TeamIcon />} interactive onClick={event => { if (fromRow(event)) openWaiting(entry) }}
         // Where it lives is on hover: the row says what waits, and its own page says why.
         title={<span title={entry.project ? sanitizeText(entry.project) : undefined}>{sanitizeText(entry.title)}</span>} wrapTitle
-        trail={<Button variant="muted" size="icon-xs" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
-          onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon /> : <CommentIcon />}</Button>} />)}
+        trail={<>{mark()}<Button variant="muted" size="icon-xs" aria-label={`Open ${sanitizeText(entry.title)}`} title={entry.kind === 'team' ? 'Open Team' : 'Open chat'}
+          onClick={() => openWaiting(entry)}>{entry.kind === 'team' ? <TeamIcon /> : <CommentIcon />}</Button></>} /> })}
       {items.map(card => { const door = itemDoor(card); return <ListRow key={card.id} size="sm" data-work-item={card.id}
-        lead={marks[group]} interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
+        lead={<LeadWorkFace card={card} />} interactive={!!door} onClick={door && (event => { if (fromRow(event)) door() })}
         title={<span title={card.fact ? sanitizeText(card.fact) : undefined}>{sanitizeText(card.title)}</span>} wrapTitle
-        // A reason someone waits is a fact that varies, so it earns the line; everything else stays on hover.
-        subtitle={group === 'needs-you' && card.blocker ? sanitizeText(card.blocker) : undefined} wrapSubtitle
+        // Two facts vary and earn the line: why someone waits, and how much of finished work is shown to be done.
+        subtitle={group === 'needs-you' && card.blocker ? sanitizeText(card.blocker) : leadWorkShown(card) ?? undefined} wrapSubtitle
         // A chat the person stopped is not finished: its state is a word on the label's line, not a second line. Who
         // stopped it is the host's record, said in the reader's words, as the digest and the phone say it.
-        trail={<>{card.outcome === 'dropped' ? <Chip tone="neutral">Dropped</Chip> : card.stage === 'stopped' && <Chip tone="neutral" title={stopsTitle(card)}>{card.stoppedBy === 'person' ? 'You stopped it' : 'Stopped'}</Chip>}<WorkActions card={card} onClose={outcome => { void close(card, outcome) }} /></>} /> })}</ListRows>
-    </ToolGroup>
-  return <ToolSection label="Work" fold value={open || undefined}>
+        trail={<>{card.outcome === 'dropped' ? <Chip tone="neutral">Dropped</Chip> : card.stage === 'stopped' && <Chip tone="neutral" title={stopsTitle(card)}>{card.stoppedBy === 'person' ? 'You stopped it' : 'Stopped'}</Chip>}{mark(card)}<WorkActions card={card} onClose={outcome => { void close(card, outcome) }} /></>} /> })}</ListRows>
+    </ToolSection>
+  }
+  return <LeadSlot slot="lead-work">
     {groups.filter(entry => entry.group !== 'done').map(workGroup)}
-    {reminders.length > 0 && <ToolGroup label="Reminders" heading={`Reminders · ${reminders.length}`} data-work-group="reminders">
-      <ListRows surface="panel">{reminders.map(entry => <ListRow key={entry.id} size="sm" data-work-reminder={entry.id} tabIndex={-1}
+    {reminders.length > 0 && <ToolSection label="Reminders" fold value={reminders.length}>
+      <ListRows surface="panel" data-work-group="reminders">{reminders.map(entry => <ListRow key={entry.id} size="sm" data-work-reminder={entry.id} tabIndex={-1}
         lead={<BellIcon />} title={sanitizeText(entry.text)} wrapTitle
         // When it is due, or what became of it, is the fact that varies, so it earns the line. A person's reminder says
         // Said only once the Lead's message was written; one the Lead never wrote says Missed, never Fired as if said.
@@ -144,9 +167,9 @@ export const LeadWork = ({ empty }: { readonly empty?: ReactNode }) => {
         trail={entry.state === 'set' ? <>{entry.for === 'lead' && <Chip tone="neutral" title="The Lead's own check-back: quiet hours and your autonomy settings hold it">Check-back</Chip>}
           <Button variant="muted" size="icon-xs" aria-label={`Cancel reminder: ${sanitizeText(entry.text)}`} title="Cancel reminder" onClick={() => { void cancel(entry) }}><CrossIcon /></Button></>
           : <Button variant="muted" size="icon-xs" aria-label={`Clear reminder: ${sanitizeText(entry.text)}`} title="Clear reminder" onClick={() => { void clear(entry) }}><CrossIcon /></Button>} />)}</ListRows>
-    </ToolGroup>}
+    </ToolSection>}
     {groups.filter(entry => entry.group === 'done').map(workGroup)}
-    {board.more > 0 && <ToolProse variant="note">{board.more} older closed {board.more === 1 ? 'item' : 'items'} not shown</ToolProse>}
+    {board && board.more > 0 && <ToolProse variant="note">{board.more} older closed {board.more === 1 ? 'item' : 'items'} not shown</ToolProse>}
     {error && <ToolProse variant="note">{error}</ToolProse>}
-  </ToolSection>
+  </LeadSlot>
 }

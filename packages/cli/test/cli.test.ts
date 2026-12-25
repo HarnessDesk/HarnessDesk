@@ -758,6 +758,21 @@ test('run show prints each distinct Seat report, closed roster members, allowlis
   ])
 })
 
+test('run show says who stopped a Run once, and keeps a reason somebody gave', async t => {
+  const stopped = (reason: string) => ({ ...runLoadoutFixture(), operations: [], state: 'stopped', reason, end: { kind: 'stopped', by: 'person' } })
+  for (const [reason, ending] of [['You stopped this Run. No further step starts.', /^Stopped by you$/m], ['Wrong branch', /^Stopped by you  Wrong branch$/m]] as const) {
+    const run = stopped(reason)
+    await libraryDesk(t, [], {}, {}, {
+      'client/subscribe': { baseline: 1 }, baseline: [{ method: 'flow/execution-changed', params: { execution: run } }],
+      'flow/execution': run, 'evidence/board': { seats: [], records: [] }, 'finding/list': { rows: [] }, 'finding/run': { run: run.id, goal: run.goal, rounds: [] },
+    })
+    const human = await runCli(t, ['run', 'show', run.id])
+    assert.equal(human.code, 0, human.stderr)
+    assert.match(human.stdout, ending)
+    assert.ok(JSON.parse((await runCli(t, ['run', 'show', run.id, '--json'])).stdout).reason === reason, 'the record keeps what was said')
+  }
+})
+
 test('run start --wait and run show preserve nonempty findings for one brief', async t => {
   const receipt = { run: 'brief-1234', runtime: 'runtime-a', sessionId: 'test', mode: 'read' }
   const findings = [{ kind: 'play', title: 'Menu stuck', confidence: 'sure', pictures: ['picture-1'] }]
