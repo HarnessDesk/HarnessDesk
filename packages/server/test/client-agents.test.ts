@@ -314,6 +314,96 @@ test('a task from an assistant has its name before its work begins, and one with
   assert.deepEqual(named, ['What price.js exports', 'Read price.js'])
 })
 
+test('settings that could not be read are said to be that, never told from the agent’s own file', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const client = await assistant({ settings: true })
+  const plain = agent.defaultSessionOptions.bind(agent)
+  // Only the reading a task starts by fails: what the person saved is still there to read, and is not what a task has.
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { approvals: 'never', effort: 'high' } } } })
+  agent.reading = async values => { if (values['effort'] && !values['approvals']) throw new Error('The disk is full.') }
+  assert.equal((await client.call('client/agent', { runtime: 'tuned' })).error?.message, 'The disk is full.')
+  agent.reading = null
+  await host.call('app/state/set', { patch: { draftValues: { tuned: {} } } })
+  // Its own file never asks, and new work here asks: with the second read gone, only the file's word would be left.
+  agent.defaultSessionOptions = async (cwd, values = {}) => {
+    if (Object.keys(values).length > 0) throw new Error('The disk is full.')
+    return (await plain(cwd, { approvals: 'never' })).map(one => one.id === 'approvals' ? { ...one, recommendedValue: 'some' } as ConfigOption : one)
+  }
+  const shown = await client.call('client/agent', { runtime: 'tuned' })
+  assert.equal(shown.error?.message, 'The disk is full.', JSON.stringify(shown))
+})
+
+test('a change that was kept is answered, also where the settings cannot be read again', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const client = await assistant({ settings: true })
+  const saved = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned
+  agent.reading = async () => { if (await saved()) throw new Error('The disk is full.') }
+  const { options } = ok(await client.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } }))
+  assert.equal(options.find((one: any) => one.id === 'effort').value, 'high')
+  assert.deepEqual(await saved(), { effort: 'high' })
+})
+
+test('a name the agent does not answer holds no task up, and its late answer puts no older name back', { timeout: 20_000 }, async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const peer = await assistant({ start: true })
+  const create = agent.createSession.bind(agent)
+  let answer!: () => void
+  const gate = new Promise<void>(resolve => { answer = resolve })
+  agent.createSession = async options => {
+    const session = await create(options), named = session.setTitle.bind(session)
+    session.setTitle = async title => { if (title === 'Retries') await gate; else await named(title) }
+    return session
+  }
+  const { run, sessionId } = ok(await peer.call('brief/start', { brief: 'Fix it', cwd: work, title: 'Retries' }))
+  assert.equal(agent.opened[0]!.session.sent.length, 1, 'the work began')
+  assert.equal(ok(await peer.call('brief/read', { run })).outcome, null, 'and is found under its own number')
+  const at = { runtime: agent.info.id, sessionId }
+  await host.call('session/setTitle', { ...at, title: 'The person’s own' })
+  answer(); await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal((await host.call('session/index', {})).data.find(one => one.id === sessionId)?.title, 'The person’s own')
+})
+
+test('a name that is refused, or a permission taken back while it is asked for, leaves the start as it should be', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const peer = await assistant({ start: true })
+  const create = agent.createSession.bind(agent)
+  let naming: () => Promise<void> = async () => { throw new Error('No names here.') }
+  agent.createSession = async options => { const session = await create(options); session.setTitle = () => naming(); return session }
+  ok(await peer.call('brief/start', { brief: 'Fix it', cwd: work }))
+  assert.equal(agent.opened[0]!.session.sent.length, 1)
+  const used = async () => (await host.call('app/mcpStarts/get', {})).started
+  assert.equal(await used(), 1)
+  naming = async () => { const [one] = (await host.call('assistants/state', {})).assistants; await host.call('assistants/update', { id: one!.id, permission: 'start', allowed: false }) }
+  assert.equal((await peer.call('brief/start', { brief: 'And this', cwd: work })).error?.code, 'assistantNotAllowed')
+  assert.equal(agent.opened[1]!.session.sent.length, 0, 'the work never began')
+  assert.deepEqual((await host.call('session/list', { runtime: agent.info.id })).data.map(one => String(one.id)), ['tuned-1'], 'and its conversation is gone')
+  assert.equal(await used(), 1)
+})
+
+test('a task gone on with later is named once it is under way, and a signed-out agent still says so when it is reopened', async t => {
+  const { host, agent, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const peer = await assistant({ start: true })
+  const { run, sessionId } = ok(await peer.call('brief/start', { brief: 'Fix it', cwd: work, title: 'First' }))
+  const { session } = agent.opened[0]!, at = { runtime: agent.info.id, sessionId }
+  const title = async () => (await host.call('session/list', { runtime: agent.info.id })).data.find(one => one.id === sessionId)?.title
+  session.answer('Done.')
+  ok(await peer.call('brief/start', { brief: 'And this', continue: run, title: 'Second' }))
+  assert.equal(await title(), 'Second')
+  session.answer('Done again.')
+  await host.call('session/close', at)
+  agent.resumeFailure = asSignInRefusal(new Error('Authentication required'))
+  const signedOut = await peer.call('brief/start', { brief: 'More', continue: run, title: 'Third' })
+  assert.deepEqual([signedOut.error?.code, signedOut.error?.message], ['refused',
+    'Tuned Agent is signed out. Ask the person to sign in to it in HarnessDesk: agent_sign_in brings up the page. Then call again.'])
+  assert.equal(await title(), 'Second', 'a refused one keeps the name it had')
+  // Without the mark it is a conversation that could not be reopened, in the agent's own words.
+  agent.resumeFailure = new Error('The disk is full.')
+  assert.match((await peer.call('brief/start', { brief: 'More', continue: run })).error.message, /could not reopen this conversation: The disk is full\./)
+})
+
 test('a signed-out agent says who it is and what to do next, on a start, on its settings and in a task that ended for it', async t => {
   const { host, agent, peer, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })
@@ -349,7 +439,7 @@ test('a signed-out agent says who it is and what to do next, on a start, on its 
 })
 
 test('a name the desk does not have is answered with where the names are', async t => {
-  const { host, assistant, work } = await rig(t)
+  const { host, assistant, peer: door, work } = await rig(t)
   await host.call('workspace/open', { path: work })
   const peer = await assistant({ start: true, settings: true })
   const agent = ['refused', 'No agent called nobody on this desk. agents lists the ones there are.']
@@ -359,6 +449,12 @@ test('a name the desk does not have is answered with where the names are', async
   assert.deepEqual(await said('client/agent/signIn', { runtime: 'nobody' }), agent)
   assert.deepEqual(await said('brief/start', { brief: 'Fix it', cwd: work, seat: { runtime: 'nobody' } }), agent)
   assert.deepEqual(await said('brief/read', { run: 'brief-gone' }), ['runMissing', 'There is no such task on this desk.'])
+  assert.deepEqual(await said('brief/start', { brief: 'More', continue: 'brief-gone' }),
+    ['refused', 'There is no such task on this desk to go on with. runs with all set to true lists every one.'])
+  const program = await door()
+  await program.hello()
+  assert.equal((await program.call('brief/start', { brief: 'More', continue: 'brief-gone' })).error?.message,
+    'There is no such task on this desk to go on with. harnessdesk runs --all lists every one.')
 })
 
 test('a task in a folder outside Git says its changes cannot be shown', async t => {

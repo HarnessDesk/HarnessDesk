@@ -8,7 +8,7 @@ import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js
 import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
-import { agentCalled, signInFirst, standsWide } from '../client-agents.js'
+import { agentCalled, called, signInFirst, standsWide, within } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
@@ -20,6 +20,8 @@ import { createConversation, removeConversation, sessionMethods } from './sessio
 import { sendTurn, stopAsPerson } from './turns.js'
 import { sessionCheckout } from './walkthrough.js'
 
+/** How long a task waits for its name. The caller has 30 seconds for the whole start, and an agent can take minutes to answer. */
+const NAME_MS = 3_000
 /** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
 const CHANGES_BYTES = 96 * 1024
 
@@ -125,9 +127,10 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
   const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
   // A new task is named before its work begins: Codex 0.173 did not keep a name given to a conversation already at work, and
-  // the list showed the whole brief instead (2026-12-24). For an assistant a name that does not stick refuses nothing.
+  // the list showed the whole brief instead (2026-12-24). For an assistant a name that does not stick refuses nothing, and one
+  // that does not answer holds nothing up: the agent was asked before the work, so it still gets the name first.
   if (!assistant) await name()
-  else if (!previous) await name().catch(() => {})
+  else if (!previous) await within(name, undefined, NAME_MS)
   const check = async (live: AgentSession) => {
     const record = ctx.sessions.record(at)
     if (record.running.size || record.approvals.size || record.queue.messages.length) refused('Wait for this conversation to become idle.')
@@ -152,7 +155,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)
   // One that goes on is renamed only once its turn is under way, so a refused one keeps the name it had.
-  if (assistant && previous) await name().catch(() => {})
+  if (assistant && previous) await within(name, undefined, NAME_MS)
   return receipt
 }
 
@@ -246,6 +249,7 @@ const started = async (ctx: HostContext, params: HostParams<'brief/start'>, assi
   try { return await start(ctx, params, assistant, one => { agent = one }) }
   catch (error) {
     if (assistant && THE_PERSONS.has(wireCodeOf(error))) throw error
+    if (wireCodeOf(error) === 'runMissing') return refused(`There is no such task on this desk to go on with. ${called('runs', assistant !== undefined)} ${assistant ? 'with all set to true' : '--all'} lists every one.`)
     if (agent && isSignInRefusal(error)) return refused(signInFirst(ctx, agent, 'call again', assistant !== undefined))
     return refused(error instanceof Error ? error.message : String(error))
   }

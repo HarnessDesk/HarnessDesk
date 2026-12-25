@@ -9,7 +9,7 @@ import {
 import { readRuntimeAccount } from './account-reads.js'
 import type { HostContext } from './methods/context.js'
 import { runtimeMethods } from './methods/runtimes.js'
-import { deskPhoneProjectRoots, phoneSessionValues } from './phone-work.js'
+import { deskPhoneProjectRoots, phoneSessionValues, PhoneWorkRefusal } from './phone-work.js'
 import { savedWorkspaceFolder } from './state.js'
 
 /**
@@ -30,7 +30,8 @@ const SETTABLE: ReadonlySet<string> = new Set(['model', 'thought_level', '_speed
 
 const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'refused' }) }
 
-const within = <T>(read: () => T | Promise<T>, otherwise: T, ms = READ_MS): Promise<T> => new Promise(resolve => {
+/** What a read said, or `otherwise` when it failed or took longer. The read itself is not stopped. */
+export const within = <T>(read: () => T | Promise<T>, otherwise: T, ms = READ_MS): Promise<T> => new Promise(resolve => {
   const timer = setTimeout(() => resolve(otherwise), ms)
   void Promise.resolve().then(read).then(resolve, () => resolve(otherwise)).finally(() => clearTimeout(timer))
 })
@@ -175,14 +176,22 @@ const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
   })
 }
 
+/** A read of an agent's settings that failed, said as the sign-in it wanted when that is why. */
+const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): never => {
+  if (isSignInRefusal(error)) return refused(signInFirst(ctx, runtime, 'call again'))
+  throw error
+}
+
+/** The controls as a task started now stands on them, by the reading that starts one, so the two cannot say different things. */
+const asTaskStarts = async (ctx: HostContext, runtime: AgentRuntime): Promise<readonly ConfigOption[]> =>
+  await defaultsReader(ctx, runtime.info.id)(await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], ctx.state.state.preferences,
+    async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true))
+
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
 async function starting(ctx: HostContext, runtime: AgentRuntime) {
   await ctx.runtimes.ensureStarted(runtime)
   const read = defaultsReader(ctx, runtime.info.id)
-  const declared = await read({}).catch((error: unknown) => {
-    if (isSignInRefusal(error)) return refused(signInFirst(ctx, runtime, 'call again'))
-    throw error
-  })
+  const declared = await read({}).catch(unread(ctx, runtime))
   const stored = savedDefaults(ctx, runtime.info.id)
   const saved = modelFirst(stored, declared)
   // What the person let this agent do. A model without the control, or with it turned off, says nothing about it, and the choice is kept for the ones that have it.
@@ -222,10 +231,12 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
   const { read, values, options: declared } = await starting(ctx, runtime)
   // The agent's own file, or a choice the person saved, can say "never ask" where a task here asks: an assistant is told
-  // what will hold, by the same reading that starts one. Where that refuses, so does the start, and says why.
-  const options = await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], ctx.state.state.preferences,
-    async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true).then(read)
-    .catch(() => withRecommended(read, values, declared)).catch(() => declared)
+  // what will hold. Where the desk refuses those choices, so does a start, and the settings are shown to be put right. A
+  // read that failed is said as that: what was read before it can name more access than a task has, or less.
+  const options = await asTaskStarts(ctx, runtime).catch((error: unknown) => {
+    if (error instanceof PhoneWorkRefusal) return withRecommended(read, values, declared)
+    throw error
+  }).catch(unread(ctx, runtime))
   return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 
@@ -265,6 +276,8 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
   const all = ctx.state.state.preferences['draftValues']
   await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
+  // The change is kept by now, so a read that fails here takes nothing back: the controls as they were put to the agent answer.
+  options = await within(() => asTaskStarts(ctx, runtime), options)
   return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 

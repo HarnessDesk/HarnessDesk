@@ -96,6 +96,8 @@ const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watc
 const LISTS = new Set(['input', 'seat', 'set'])
 /** One item of each list, for the refusal of a call that sent it another way. */
 const LIST_ITEM: Readonly<Record<string, string>> = { input: 'brief=Fix the login', seat: 'reviewer=agent-id', set: 'effort=low' }
+/** What an item of each list looks like. A Flow's input may be left empty; a seat or a setting is always something. */
+const itemPattern = (key: string): string => key === 'input' ? '^[^=]+=[\\s\\S]*$' : '^[^=]+=[\\s\\S]+$'
 const listForm = (key: string): string => `${key} is a list of at most 32, each name=value, for example ["${LIST_ITEM[key] ?? 'name=value'}"]`
 /**
  * What one tool leaves out of its command or insists on. A task's words come in
@@ -229,7 +231,7 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
       : { type: 'string', minLength: 1, maxLength: 4096, pattern: '^[^-]', ...description }
   }
   if (slot.switch) return { type: 'boolean', ...description }
-  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: '^[^=]+=[\\s\\S]+$' }, maxItems: 32, ...description }
+  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: itemPattern(slot.key) }, maxItems: 32, ...description }
   if (slot.key === 'timeout') return { type: 'integer', minimum: 1, maximum: MCP_RUN_WAIT_MAX, description: `${described ?? ''} From an MCP client: ${MCP_RUN_WAIT_DEFAULT} seconds when left out, and at most ${MCP_RUN_WAIT_MAX}.`.trim() }
   if (slot.key === 'kind') return { type: 'string', enum: ['skill', 'mcp'], ...description }
   return { type: 'string', minLength: 1, maxLength: 4096, ...description }
@@ -255,6 +257,7 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
     return JSON.stringify(value)
   }
   if (typeof value !== 'string' || (key === 'card' && !/^[0-9]+$/.test(value))) throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
+  if (value === '') throw new ToolInputError(`${key} is empty`)
   const allowed = schema['enum'] as readonly string[] | undefined
   if (allowed && !allowed.includes(value)) throw new ToolInputError(`${key} is one of ${allowed.join(', ')}`)
   return value
@@ -271,6 +274,7 @@ function toolOf(command: CommandLike): McpTool {
   const properties: Record<string, Record<string, unknown>> = {}
   for (const slot of slots) properties[slot.key] = propertyOf(command, slot)
   const required = slots.filter(slot => slot.required || shape?.required.includes(slot.key)).map(slot => slot.key)
+  for (const key of required) if (LISTS.has(key)) properties[key] = { ...properties[key], minItems: 1 }
   const confirms = command.flags.includes('yes')
   const description = [
     MCP_COPY[command.name]?.description ?? command.description,
@@ -309,8 +313,10 @@ function toolOf(command: CommandLike): McpTool {
           continue
         }
         if (properties[slot.key]!['type'] === 'array') {
-          if (!Array.isArray(value) || value.length > 32 || !value.every(one => typeof one === 'string' && one.indexOf('=') > 0)) throw new ToolInputError(listForm(slot.key))
-          for (const one of value as string[]) argv.push(slot.spelling!, one)
+          const form = new RegExp(itemPattern(slot.key))
+          if (!Array.isArray(value) || value.length > 32 || !value.every(one => typeof one === 'string' && form.test(one))
+            || (required.includes(slot.key) && !value.length)) throw new ToolInputError(listForm(slot.key))
+          for (const one of value as string[]) argv.push(...one.startsWith('--') ? [`${slot.spelling!}=${one}`] : [slot.spelling!, one])
           continue
         }
         const text = textOf(slot.key, properties[slot.key]!, value)

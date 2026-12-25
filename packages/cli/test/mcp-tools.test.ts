@@ -105,6 +105,29 @@ test('every argument is held to its schema before it becomes a command line, wha
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', yes: false }), ToolInputError)
 })
 
+test('a list takes what its schema says, and refuses the rest in the tool’s own words', () => {
+  const start = tools.find(tool => tool.name === 'flow_start')!, set = tools.find(tool => tool.name === 'agent_set')!
+  const itemOf = (tool: typeof start, key: string) => new RegExp((tool.inputSchema.properties[key] as { items: { pattern: string } }).items.pattern)
+  const takes = (tool: typeof start, input: Record<string, unknown>) => { try { return parseArgs(tool.toArgv(input)) } catch (error) { assert.ok(error instanceof ToolInputError, String(error)); return null } }
+  for (const [key, item, taken] of [['input', 'a=', true], ['input', 'a=b=c', true], ['input', '--example=value', true], ['input', '=b', false], ['input', 'a', false],
+    ['seat', 'w=codex', true], ['seat', '--w=codex', true], ['seat', 'w=', false]] as const) {
+    assert.equal(itemOf(start, key).test(item), taken, `${key} ${item}: the schema`)
+    assert.deepEqual(takes(start, { flow: 'f', [key]: [item] })?.[key] ?? null, taken ? [item] : null, `${key} ${item}: the call`)
+  }
+  for (const [item, taken] of [['effort=low', true], ['--effort=low', true], ['effort=', false]] as const) {
+    assert.equal(itemOf(set, 'set').test(item), taken, item)
+    assert.deepEqual(takes(set, { agent: 'a', set: [item] })?.set ?? null, taken ? [item] : null, item)
+  }
+  // A list the tool needs is never empty; one it can do without may be.
+  assert.equal(set.inputSchema.properties['set']!['minItems'], 1)
+  assert.equal(start.inputSchema.properties['input']!['minItems'], undefined)
+  assert.throws(() => set.toArgv({ agent: 'a', set: [] }), /set is a list of at most 32, each name=value, for example \["effort=low"\]/)
+  assert.ok(takes(start, { flow: 'f', input: [] }))
+  assert.throws(() => start.toArgv({ flow: 'f', title: '' }), /title is empty/)
+  assert.throws(() => tools.find(tool => tool.name === 'run_start')!.toArgv({ task: '', cwd: '/w' }), /task is empty/)
+  assert.throws(() => tools.find(tool => tool.name === 'run_show')!.toArgv({ run: '' }), /run is empty/)
+})
+
 test('a value given by position cannot be read as a flag', () => {
   const start = tools.find(tool => tool.name === 'flow_start')!
   assert.throws(() => start.toArgv({ flow: '--unattended' }), ToolInputError)

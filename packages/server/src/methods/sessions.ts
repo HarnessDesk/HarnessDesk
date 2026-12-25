@@ -295,6 +295,10 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
  * runtime's own store and the host's, opening, reopening, forking, and the
  * verbs on one conversation that are not a turn.
  */
+/** Names in the order they were asked for, and the newest each conversation's agent has answered. */
+let titlesAsked = 0
+const titled = new WeakMap<object, number>()
+
 export const sessionMethods = {
   'session/conversation': (ctx, params) => ctx.conversations.read(params),
   'session/handoffText': (ctx, params) => ctx.conversations.handoffText(params),
@@ -630,7 +634,12 @@ export const sessionMethods = {
     // bottom, which is how three conversations on one agent stayed three
     // rows all called after the agent.
     if (runtime.info.capabilities.nameHistory) {
-      await (await ctx.sessions.live(params)).setTitle(params.title)
+      const live = await ctx.sessions.live(params)
+      const asked = ++titlesAsked
+      await live.setTitle(params.title)
+      // An agent can take minutes to answer. An answer to an older name must not put it back over a newer one.
+      if ((titled.get(live) ?? 0) > asked) return null
+      titled.set(live, asked)
     } else {
       await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
     }
