@@ -13,7 +13,6 @@ import { previewStore } from '../src/preview/harness'
 import type { AppStore } from '../src/state/store'
 import { HomeTeamScene, homeTeamStore } from './home-team'
 import { HomeTileScene, useHomeTileStore, type HomeTile } from './home-tiles'
-import { HomePickScene, homePickStore } from './home-pick'
 import { homeDrawn } from './home-ready'
 import './scene.css'
 
@@ -114,10 +113,13 @@ const HomeTeam = ({ name, theme, motion }: { name: 'home-team' | 'home-team-narr
   return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomeTeamScene store={store} narrow={name === 'home-team-narrow'} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
 }
 
-const HomePick = ({ name, theme, motion }: { name: 'home-pick' | 'home-pick-narrow'; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
-  const store = useMemo(() => homePickStore(theme), [])
+/* The README's race, opening on the pick. A phone-wide window shows one attempt at a time: the picked one. */
+const HomeRace = ({ name, theme, motion }: { name: 'home-race' | 'home-race-narrow'; theme: 'light' | 'dark'; motion?: 'reduce' }) => {
+  const store = useMemo(() => { const store = withRealNamesAlways(raceStore(theme)); store.stage(3); return store }, [])
   const reduced = useReduced(motion)
-  return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}><HomePickScene store={store} narrow={name === 'home-pick-narrow'} motion={reduced ? 'reduce' : undefined} /></SceneBody></StoreProvider>
+  return <StoreProvider store={store}><SceneBody name={name} reduced={reduced} store={store}>
+    <RaceScene store={store} opening="pick" focused={name === 'home-race-narrow' ? 1 : 0} motion={reduced ? 'reduce' : undefined} />
+  </SceneBody></StoreProvider>
 }
 
 /* The home page's own scenes all carry its name. */
@@ -148,7 +150,7 @@ const HomeLimits = ({ name, theme, motion }: { name: SceneName; theme: 'light' |
 
 export const SiteScene = ({ name, theme = 'light', motion }: { name: SceneName; theme?: 'light' | 'dark'; motion?: 'reduce' }) =>
   name === 'home-team' || name === 'home-team-narrow' ? <HomeTeam name={name} theme={theme} motion={motion} />
-    : name === 'home-pick' || name === 'home-pick-narrow' ? <HomePick name={name} theme={theme} motion={motion} />
+    : name === 'home-race' || name === 'home-race-narrow' ? <HomeRace name={name} theme={theme} motion={motion} />
     : tileOf(name) === 'home-limits' ? <HomeLimits name={name} theme={theme} motion={motion} />
     : isHomeScene(name) ? <HomeTileBody name={name} theme={theme} motion={motion} />
     : name === 'hero-race' ? <Race theme={theme} motion={motion} />

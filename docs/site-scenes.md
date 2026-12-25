@@ -21,7 +21,7 @@ or `theme=dark` at the registered logical size.
 | `showcase-run` | 1260 × 520 | A Run's path drawn as it happens, ending on the step that waits for you |
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
 | `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
-| `home-pick` | 1200 × 760 | Two attempts Side by side, each in its Browser, and the pick |
+| `home-race` | 1200 × 750 | The hero race again, for the home page: it opens on the pick and then plays from the start |
 | `home-limits`, `home-switch` | 588 × 450 | What is left on each plan; a conversation that changed agent, with the work each agent did |
 | `home-point`, `home-walkthrough` | 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
 | `home-assistant` | 588 × 640 | "Allow this assistant?" |
@@ -101,18 +101,22 @@ Code finds that two people can take the last seat, Codex repairs it, and the
 merge waits for a person. A new home scene reads its words from that file, so
 the page keeps telling one story.
 
-The seats are the ones New Team can seat today. A step that writes is held to
-local edits and commits, which Codex can be held to; a step that reviews is
-held to reading, which Codex and Claude Code can be. So `home-team` seats Codex
-to write and Claude Code to review, and `home-pick` shows two Codex attempts on
-two models with Claude Code as the judge. Change the seats only when the app's
-own seating changes.
+The seats in `home-team` are the ones New Team can seat today. A step that
+writes is held to local edits and commits, which Codex can be held to; a step
+that reviews is held to reading, which Codex and Claude Code can be. So it
+seats Codex to write and Claude Code to review. Change the seats only when the
+app's own seating changes.
+
+`home-race` is not part of that story: it is the README's race, a real run
+between Codex and Claude Code that was started from the command line, with
+both games as the agents wrote them. The website's questions say that a race
+between two vendors starts there today.
 
 Each `home-*` scene has a `-narrow` twin: the same picture in a phone-wide
 window, which the website loads at 640px and below, because a wide window
 scaled to a phone can no longer be read.
 
-`home-team` and `home-pick` play a story, and both open on its last picture:
+`home-team` and `home-race` play a story, and both open on its last picture:
 the step that waits for a person, and the pick. That is the still the website
 shows before the scene has loaded, so the scene takes its place without a
 jump. Each holds it, plays the story from the start back to it, and goes

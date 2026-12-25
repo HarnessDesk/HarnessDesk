@@ -14,7 +14,7 @@ const pages = (root: HTMLElement, count: number) => {
 
 const DRAWN: Readonly<Record<string, (root: HTMLElement) => boolean>> = {
   'home-team': root => says(root, 'A decision is waiting', 'Needs you', 'Merge'),
-  'home-pick': root => says(root, 'The judge picked B', 'Attempt B') && pages(root, 1),
+  'home-race': root => says(root, 'The judge picked') && pages(root, 1),
   'home-limits': root => says(root, 'What is left', '%'),
   // The camera moves once the earlier turn has been read; the picture is drawn when it has come to rest.
   'home-switch': root => says(root, 'Switched from Codex to Claude Code', 'Done.') && (root.querySelector('[data-home-tile] > div')?.scrollTop ?? 0) > 0,

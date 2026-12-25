@@ -121,10 +121,10 @@ export const raceStore = (theme: 'light' | 'dark'): Patchable & { stage: (stage:
 const Themed = ({ children }: { children: ReactNode }) => { useTheme(); return children }
 
 /** The production Team frame, Side by side on both attempts' Browsers. */
-export const RaceFrame = ({ store }: { store: AppStore }) => {
+export const RaceFrame = ({ store, focused = 0 }: { store: AppStore; /** The attempt a window too narrow for two shows. */ focused?: 0 | 1 }) => {
   const tiles = SIDE_BY_SIDE_KEYS.slice(0, 2)
   const view = { kind: 'room' as const, room: PREVIEW_ROOM, framePage: 'room' as const, chatLayout: 'side-by-side' as const,
-    sideBySide: { tiles, focused: tiles[0], modes: Object.fromEntries(tiles.map(key => [key, 'browser' as const])) } }
+    sideBySide: { tiles, focused: tiles[focused], modes: Object.fromEntries(tiles.map(key => [key, 'browser' as const])) } }
   return <StoreProvider store={store}>
     <MountProvider scope={{ area: 'main', id: 'team-room', view }}>
       <KeyboardHereContext.Provider value={false}>

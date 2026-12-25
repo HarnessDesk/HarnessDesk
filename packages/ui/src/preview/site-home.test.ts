@@ -1,7 +1,5 @@
 import { expect, it } from 'vitest'
-import { runtimeId, sessionKey } from '@harnessdesk/protocol'
-import { HOME_PAGE_URLS, HOME_PAGES } from '../../site-demo/home-pages'
-import { homePickStore, PICK_TILES } from '../../site-demo/home-pick'
+import { HOME_PAGES } from '../../site-demo/home-pages'
 import { homeDrawn } from '../../site-demo/home-ready'
 import { short, STORY } from '../../site-demo/home-story'
 import { HOME_ROOM, SETTLED, teamAt } from '../../site-demo/home-team'
@@ -11,7 +9,7 @@ const HOME = Object.keys(SCENES).filter(name => name.startsWith('home-'))
 
 it('gives every picture of the home page a phone-wide twin', () => {
   const wide = HOME.filter(name => !name.endsWith('-narrow'))
-  expect(wide).toEqual(['home-team', 'home-pick', 'home-limits', 'home-switch', 'home-point', 'home-walkthrough', 'home-assistant'])
+  expect(wide).toEqual(['home-team', 'home-race', 'home-limits', 'home-switch', 'home-point', 'home-walkthrough', 'home-assistant'])
   for (const name of wide) {
     const twin = SCENES[`${name}-narrow` as keyof typeof SCENES]
     expect(twin, name).toBeDefined()
@@ -35,24 +33,9 @@ it('walks the Team from the first write to the step that waits for a person', ()
     .toEqual([[STORY.test, short(STORY.first)], [STORY.test, short(STORY.repaired)]])
 })
 
-it('retells the race as two Codex attempts judged by Claude Code, in the story\'s words', () => {
-  const store = homePickStore('light')
-  const snapshot = store.getSnapshot()
-  expect(PICK_TILES).toEqual([sessionKey(runtimeId('codex'), 'c1'), sessionKey(runtimeId('codex'), 'k1')])
-  for (const key of PICK_TILES) expect(snapshot.sessions.get(key)?.runtime, key).toBe('codex')
-  expect(snapshot.sessions.get(sessionKey(runtimeId('claude'), 'x1'))?.runtime).toBe('claude')
-  const said = JSON.stringify([...snapshot.sessions.values(), ...snapshot.teams.values(), ...snapshot.goals.values()])
-  for (const word of ['3D game', 'Sky Rally', 'Ninth Wave', 'demo-client']) expect(said).not.toContain(word)
-  expect(said).toContain('The page for a full class')
-  // The agents keep their own names: only the seats changed hands.
-  expect(snapshot.runtimes.map(one => [one.id, one.presentation.name])).toEqual([['codex', 'Codex'], ['claude', 'Claude Code'], ['cursor', 'Cursor']])
-})
-
-it('serves both attempts\' pages from files beside the demo', () => {
+it('serves the page the annotation picture points at from a file beside the demo', () => {
   const served = Object.keys(import.meta.glob('../../site-demo/public/home/*.html')).map(path => path.replace('../../site-demo/public/', ''))
   expect(Object.values(HOME_PAGES).sort()).toEqual(served.sort())
-  expect(Object.values(HOME_PAGE_URLS).sort()).toEqual(Object.values(HOME_PAGES).sort())
-  for (const address of Object.keys(HOME_PAGE_URLS)) expect(address).toMatch(/^http:\/\/localhost:300[02]0\/class\/wheel-saturday$/)
 })
 
 it('knows when each home scene has drawn, so none says it is ready over an empty window', () => {

@@ -381,7 +381,7 @@ try {
   const TOUR_TEXT = { 'tour-teams': 'Needs you', 'tour-run': 'Writer', 'tour-flows': 'matching Runs', 'tour-library': 'code-review', 'tour-runtimes': 'Ready', 'tour-chats': 'Chats', 'hero-race': 'To: Both',
     'showcase-run': 'Write → Check', 'showcase-board': 'Add jitter to the backoff',
     // The home page's story, each scene and its phone-wide twin by something only it draws.
-    'home-team': 'A decision is waiting', 'home-team-narrow': 'A decision is waiting', 'home-pick': 'The judge picked B', 'home-pick-narrow': 'The judge picked B',
+    'home-team': 'A decision is waiting', 'home-team-narrow': 'A decision is waiting', 'home-race': 'To: Both', 'home-race-narrow': 'The judge picked',
     'home-limits': 'What is left', 'home-limits-narrow': 'What is left', 'home-switch': 'Switched from Codex to Claude Code', 'home-switch-narrow': 'Switched from Codex to Claude Code',
     'home-point': 'The class page', 'home-point-narrow': 'The class page', 'home-walkthrough': 'Take the seat in one step', 'home-walkthrough-narrow': 'Take the seat in one step',
     'home-assistant': 'Allow this assistant?', 'home-assistant-narrow': 'Allow this assistant?' }

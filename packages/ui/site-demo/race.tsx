@@ -18,6 +18,13 @@ const SETTLED = TIMELINE[TIMELINE.length - 1]!
 
 /* Seconds into the loop the pointer arrives at the verdict's Merge button, presses it, and leaves. */
 const POINTER = { arrive: 7.0, press: 8.2, leave: 9.8 } as const
+
+/* The home page shows a still of the pick before this scene has loaded, so there the race opens on the pick,
+   holds it for HELD seconds, and only then plays from the grey blocks back to it. */
+const HELD = 4
+const FROM_PICK = { timeline: [[0, 3, 3, 3] as const, ...TIMELINE.map(([at, a, b, stage]) => [at + HELD, a, b, stage] as const)], loop: LOOP + HELD + 2,
+  pointer: { arrive: POINTER.arrive + HELD, press: POINTER.press + HELD, leave: POINTER.leave + HELD } }
+const FROM_START = { timeline: TIMELINE, loop: LOOP, pointer: POINTER }
 const MERGE = /^Merge .+ into main$/
 
 type Guest = Window & { build?: (level: number) => void }
@@ -27,7 +34,7 @@ type Guest = Window & { build?: (level: number) => void }
  * step a person takes at the end of a race. It only draws; the button is never
  * clicked, so the picture never changes the scene.
  */
-const Pointer = ({ at }: { at: () => number | null }) => {
+const Pointer = ({ at, times }: { at: () => number | null; times: typeof POINTER }) => {
   const layer = useRef<HTMLDivElement>(null)
   const pointer = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLSpanElement>(null)
@@ -50,7 +57,7 @@ const Pointer = ({ at }: { at: () => number | null }) => {
     let parked = false
     const tick = () => {
       const now = at()
-      const next = now === null ? 'hidden' : now < POINTER.arrive ? 'waiting' : now < POINTER.press ? 'moving' : now < POINTER.leave ? 'pressed' : 'hidden'
+      const next = now === null ? 'hidden' : now < times.arrive ? 'waiting' : now < times.press ? 'moving' : now < times.leave ? 'pressed' : 'hidden'
       if (next === 'moving' || next === 'pressed') place(0)
       else if (!parked) parked = place(150)
       if (next === phase) return
@@ -67,7 +74,7 @@ const Pointer = ({ at }: { at: () => number | null }) => {
     tick()
     const timer = window.setInterval(tick, 100)
     return () => { window.clearInterval(timer); window.clearTimeout(release); aura?.cancel() }
-  }, [at])
+  }, [at, times])
   return (
     <div ref={layer} aria-hidden className="pointer-events-none absolute inset-0 z-50 overflow-hidden">
       <div ref={pointer} data-race-pointer data-phase="waiting" className="absolute left-0 top-0 opacity-0" style={{ transition: 'transform 1100ms cubic-bezier(0.32, 0.72, 0.24, 1), opacity 300ms, scale 160ms' }}>
@@ -79,9 +86,18 @@ const Pointer = ({ at }: { at: () => number | null }) => {
   )
 }
 
-export const RaceScene = ({ store, motion }: { store: ReturnType<typeof raceStore>; motion?: 'reduce' }) => {
+export const RaceScene = ({ store, motion, opening = 'start', focused }: { store: ReturnType<typeof raceStore>; motion?: 'reduce'; opening?: 'start' | 'pick'; focused?: 0 | 1 }) => {
+  const play = opening === 'pick' ? FROM_PICK : FROM_START
   const started = useRef(performance.now())
-  const loopAt = useRef(() => ((performance.now() - started.current) / 1000) % LOOP)
+  const loopAt = useRef(() => ((performance.now() - started.current) / 1000) % play.loop)
+  // Opening on the pick, the loop starts when the page says the picture has come on screen.
+  useEffect(() => {
+    if (opening !== 'pick') return
+    let seen = false
+    const onScreen = (event: MessageEvent) => { if (event.data?.type === 'visible' && event.data.value === true && !seen) { seen = true; started.current = performance.now() } }
+    window.addEventListener('message', onScreen)
+    return () => window.removeEventListener('message', onScreen)
+  }, [opening])
   useEffect(() => {
     const built = new WeakMap<Window, number>()
     let stage: RaceStage | null = null
@@ -99,16 +115,16 @@ export const RaceScene = ({ store, motion }: { store: ReturnType<typeof raceStor
     const tick = () => {
       if (motion === 'reduce') return apply(SETTLED)
       const at = loopAt.current()
-      apply([...TIMELINE].reverse().find(([from]) => from <= at) ?? TIMELINE[0]!)
+      apply([...play.timeline].reverse().find(([from]) => from <= at) ?? play.timeline[0]!)
     }
     tick()
     const timer = window.setInterval(tick, 200)
     return () => window.clearInterval(timer)
-  }, [store, motion])
+  }, [store, motion, play])
   return (
     <div data-race className="relative h-full bg-background text-foreground">
-      <RaceFrame store={store} />
-      {motion === 'reduce' ? null : <Pointer at={loopAt.current} />}
+      <RaceFrame store={store} focused={focused} />
+      {motion === 'reduce' ? null : <Pointer at={loopAt.current} times={play.pointer} />}
     </div>
   )
 }

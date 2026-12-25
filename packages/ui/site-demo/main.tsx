@@ -32,7 +32,6 @@ import { FakeHostSocket, NOT_WIRED, RECORDED_PROMPT, ROOM_ID } from './fake-host
 import { guide } from './guide'
 import { isSceneName } from './scenes'
 import { RACE_PAGES } from './race-pages'
-import { HOME_PAGE_URLS } from './home-pages'
 
 const KNOBS = new URL(window.location.href).searchParams
 const VIEW = KNOBS.get('view') ?? 'hero'
@@ -62,7 +61,7 @@ HTMLElement.prototype.focus = function (options?: FocusOptions) {
 // two addresses only.
 const setIframeAttribute = Element.prototype.setAttribute
 HTMLIFrameElement.prototype.setAttribute = function (name: string, value: string) {
-  setIframeAttribute.call(this, name, name !== 'src' ? value : Object.hasOwn(RACE_PAGES, value) ? RACE_PAGES[value]! : Object.hasOwn(HOME_PAGE_URLS, value) ? HOME_PAGE_URLS[value]! : value)
+  setIframeAttribute.call(this, name, name === 'src' && Object.hasOwn(RACE_PAGES, value) ? RACE_PAGES[value]! : value)
 }
 
 // The transport constructs `new WebSocket(url)`; hand it the recording.
