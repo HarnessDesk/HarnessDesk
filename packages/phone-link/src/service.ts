@@ -344,12 +344,19 @@ export class PhoneLinkService {
     return device !== null
   }
 
-  /** The person agreed, at the desk, to today's words for a device they let in under older ones. */
+  /** One tier on or off, against what is kept at that moment. */
+  async turnTier(deviceId: string, tier: PhoneTier, on: boolean): Promise<boolean> {
+    const device = await this.registry.turnTier(deviceId, tier, on)
+    if (device) this.#changed('devices')
+    return device !== null
+  }
+
+  /** The person agreed, at the desk, to today's words for a device they let in under older ones: it may read, and no more. */
   async agree(deviceId: string): Promise<boolean> {
     const held = this.registry.get(deviceId)
     const agreement = held ? surfaceOf(this.options.surfaces, held)?.agreement : undefined
     if (!held || agreement === undefined) return false
-    const device = await this.registry.setAgreed(deviceId, agreement)
+    const device = await this.registry.agree(deviceId, agreement)
     if (device) this.#changed('devices')
     return device !== null
   }

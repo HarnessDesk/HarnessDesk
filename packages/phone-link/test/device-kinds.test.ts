@@ -113,6 +113,24 @@ describe('the device file', () => {
     assert.equal(moved.isUnknownKind(unknown.id), true)
   })
 
+  test('one switch is changed against what is kept, never against what a window had read', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const one = aBrowser('b')
+    await registry.add(one)
+    const tiers = () => registry.get(one.id)!.tiers
+    // Two windows that both read "read only" each turn one on, at once.
+    await Promise.all([registry.turnTier(one.id, 'run', true), registry.turnTier(one.id, 'answer', true)])
+    assert.deepEqual(tiers(), ['read', 'run', 'answer'])
+    // Start work is turned off while the other window still shows it on; its Answer press does not bring it back.
+    await registry.turnTier(one.id, 'run', false)
+    await registry.turnTier(one.id, 'answer', false)
+    await registry.turnTier(one.id, 'answer', true)
+    assert.deepEqual(tiers(), ['read', 'answer'])
+    // A kind's ceiling holds here too, and a device that is gone has nothing to change.
+    assert.deepEqual((await registry.turnTier(one.id, 'screen', true))?.tiers, ['read', 'answer'])
+    assert.equal(await registry.turnTier('nobody', 'run', true), null)
+  })
+
   test('a restored file cannot widen a browser past its kind, wherever in the file it puts it', async () => {
     const path = join(dir, 'devices.json')
     const wide = aBrowser('b', { tiers: ['read', 'run', 'answer', 'screen', 'signIn'] })
@@ -361,14 +379,18 @@ describe('a browser or an assistant on the link', () => {
     service.publish('work', { rows: [1] })
     assert.deepEqual((await sim.next(m => m.t === 'evt')).data, { rows: [1], may: false })
     // The same browser as a file from before those words has it: held to the older table, whatever tiers it carries.
-    await service.registry.setAgreed(sim.id, 1)
-    await service.setTiers(sim.id, ['read', 'run'])
+    await service.registry.add({ ...service.devices()[0]!, tiers: ['read', 'run', 'answer'], agreed: 1 })
     assert.equal((await sim.request('work/start', {})).error.code, 'notOnPhoneSurface')
     assert.equal(service.listening('lead'), false)
-    // Agreeing at the desk opens it for the very next call, and changes no permission.
+    // Agreeing at the desk gives reading and nothing else: what it carried from before was never asked for in these words.
     assert.equal(await service.agree(sim.id), true)
-    assert.deepEqual([service.devices()[0]!.agreed, service.devices()[0]!.tiers], [2, ['read', 'run']])
+    assert.deepEqual([service.devices()[0]!.agreed, service.devices()[0]!.tiers], [2, ['read']])
+    assert.equal((await sim.request('work/start', {})).error.code, 'tierNotGranted')
+    assert.equal(await service.turnTier(sim.id, 'run', true), true)
     assert.equal((await sim.request('work/start', {})).ok, true)
+    // Said again, by a window that had not heard, it takes nothing away.
+    assert.equal(await service.agree(sim.id), true)
+    assert.deepEqual(service.devices()[0]!.tiers, ['read', 'run'])
     assert.equal(await service.agree('nobody'), false)
     sim.close()
   })

@@ -206,12 +206,26 @@ export class DeviceRegistry {
     })
   }
 
-  /** The person agreed to today's words for a device they had let in under older ones. Its tiers stay as they are. */
-  setAgreed(id: string, agreed: number): Promise<Device | null> {
+  /** One tier on or off, the others as they are kept here: whoever asks may have read the list before it last moved. */
+  turnTier(id: string, tier: PhoneTier, on: boolean): Promise<Device | null> {
     return this.#mutate(devices => {
       const device = devices.get(id)
       if (!device) return null
-      const next = { ...device, agreed }
+      const next = { ...device, tiers: cappedTiers(kindOf(device), [...device.tiers.filter(one => one !== tier), ...(on ? [tier] : [])]) }
+      devices.set(id, next)
+      return next
+    })
+  }
+
+  /**
+   * The person agreed to today's words for a device they had let in under older ones. Those words are about reading, so
+   * it may read and no more: anything else it carried was turned on when it meant less. Agreed already, nothing moves.
+   */
+  agree(id: string, agreed: number): Promise<Device | null> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (!device || (device.agreed ?? 0) >= agreed) return device ?? null
+      const next = { ...device, agreed, tiers: cappedTiers(kindOf(device), ['read']) }
       devices.set(id, next)
       return next
     })

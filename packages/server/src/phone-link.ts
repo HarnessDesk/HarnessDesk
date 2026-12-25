@@ -34,8 +34,12 @@ export interface PhoneLinkControl {
   allow(id: string, tiers?: readonly PhoneTier[]): PhoneLinkState
   deny(id: string): PhoneLinkState
   revoke(device: string): Promise<PhoneLinkState>
-  /** A paired phone's tiers, from the window: how Use apps grants or takes back `screen`. */
-  setTiers(device: string, tiers: readonly PhoneTier[], agree?: boolean): Promise<PhoneLinkState>
+  /** A paired phone's or assistant's tiers, from the window: how Use apps grants or takes back `screen`. Refused for a browser. */
+  setTiers(device: string, tiers: readonly PhoneTier[]): Promise<PhoneLinkState>
+  /** One of a browser's switches, turned against what is kept and not what a window had read. */
+  turnTier(device: string, tier: 'run' | 'answer', on: boolean): Promise<PhoneLinkState>
+  /** The person agreed to today's words for a browser let in under older ones: it may read, and no more until they turn that on. */
+  agree(device: string): Promise<PhoneLinkState>
   /**
    * Whether a notification can reach this paired phone while its app is closed, and why not (`phone/alerts/read`).
    * `report` is what the phone says of itself; it is kept, in memory, for the phone's row in Settings › Mobile.
@@ -885,6 +889,14 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     refusalsMore: service.refusalsMore(),
   })
   const signInWatchers = new Set<() => void>()
+  const badInput = (problem: string) => Object.assign(new Error(problem), { wireCode: 'badInput' })
+  const changeBrowser = (device: string, change: (held: Device) => Promise<boolean>) => controlWork(async () => {
+    const held = service.devices().find(known => known.id === device)
+    if (!held || kindOf(held) !== 'browser' || !await change(held)) throw badInput('That browser is not paired with this computer.')
+    // An open page draws only what is granted: its snapshot, which says what that is, is made again at once.
+    feed.poke(true)
+    return state()
+  })
   const control: PhoneLinkControl = {
     state,
     pairing: (kind = 'phone') => controlWork(async () => {
@@ -929,19 +941,21 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       void unlinks?.flush()
       return state()
     }),
-    setTiers: (device, tiers, agree) => controlWork(async () => {
+    setTiers: (device, tiers) => controlWork(async () => {
       const held = service.devices().find(known => known.id === device), before = held?.tiers.includes('screen')
-      if (!await service.setTiers(device, tiers)) throw Object.assign(new Error('That phone is not paired with this computer.'), { wireCode: 'badInput' })
+      if (held && kindOf(held) === 'browser') throw badInput('A browser’s switches are changed one at a time.')
+      if (!await service.setTiers(device, tiers)) throw badInput('That phone is not paired with this computer.')
       // A phone's Use apps moves its `allowed` in `screen/state`; an open Apps page reads it again at once. Another
       // tier's change leaves `allowed` where it was and publishes nothing.
       if (before !== tiers.includes('screen')) service.publish('screenState', { v: 1 })
-      if (held && kindOf(held) === 'browser') {
-        if (agree) await service.agree(device)
-        // An open page draws only what is granted: its snapshot, which says what that is, is made again at once.
-        feed.poke(true)
-      }
       return state()
     }),
+    turnTier: (device, tier, on) => changeBrowser(device, held => {
+      // A record can carry a switch from before the words it was let in under; it is turned on again once those are agreed to.
+      if (on && !readsConversations(held)) throw badInput('Allow this browser to read conversations first.')
+      return service.turnTier(device, tier, on)
+    }),
+    agree: device => changeBrowser(device, () => service.agree(device)),
     // A plugin's note: open phones hear that notes moved and read their own; the rest get a push, unless they muted it.
     notes: (note, mutedOn) => {
       if (closed) return

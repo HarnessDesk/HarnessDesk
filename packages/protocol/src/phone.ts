@@ -32,6 +32,15 @@ export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable'
  */
 export type PhoneDeviceKind = 'phone' | 'browser' | 'assistant'
 
+/**
+ * One change to a paired browser: one of its two switches, or the person's yes to the words of today for one let in
+ * under older ones. The desk changes that against what it holds, so a window that read the list earlier undoes nothing.
+ * The yes lets it read and turns the rest off.
+ */
+export type BrowserDeviceChange =
+  | { readonly turn: { readonly tier: 'run' | 'answer'; readonly on: boolean } }
+  | { readonly agree: true }
+
 export interface PhoneDeviceView {
   readonly id: string
   /** Absent for a phone. */

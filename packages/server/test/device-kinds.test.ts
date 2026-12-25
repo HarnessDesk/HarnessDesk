@@ -413,7 +413,7 @@ test('a browser let in under older words is held to four calls and one topic, wh
   assert.ok(Object.keys(BROWSER_SURFACE.methods).every(method => PHONE_POLICY.methods[method] === 'read'), 'and each is a read on the phone’s surface too')
   assert.deepEqual(Object.keys(BROWSER_SURFACE.topics), ['workspace'])
   // Seeing this computer's apps can never be added, and a tier the desk turned on opens no call its table leaves out.
-  await desk.setTiers(sim.id, ['read', 'run', 'answer', 'screen'])
+  await running!.service.setTiers(sim.id, ['read', 'run', 'answer', 'screen'])
   assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run', 'answer'])
   assert.equal((await sim.request('workspace/team/stop', { id: 'goal-1', key: '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003' })).error.code, 'notOnPhoneSurface')
   // What is in its table works.
@@ -540,7 +540,8 @@ test('a browser let in under today’s words reads conversations, and does nothi
   for (const [method] of doing) assert.equal((await sim.request(method, {})).error.code, 'tierNotGranted', method)
   assert.deepEqual(calls.filter(method => doing.some(([one]) => one === method)), [])
   // What is not in its table is not a browser's, with everything on that can be.
-  await desk.setTiers(sim.id, ['read', 'run', 'answer', 'screen', 'signIn'])
+  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(sim.id, 'answer', true)
   assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run', 'answer'])
   const others = Object.keys(PHONE_POLICY.methods).filter(method => !Object.hasOwn(BROWSER_DESK_SURFACE.methods, method))
   for (const method of ['screen/state', 'phone/signin/start', 'workspace/session/delete', 'workspace/team/wrap', 'lead/settings/phone', 'lead/repeat/control', 'lead/steer', 'workspace/undo']) assert.ok(!Object.hasOwn(BROWSER_DESK_SURFACE.methods, method), method)
@@ -555,12 +556,12 @@ test('a switch turned on or off reaches the open page and the next call', async 
   const { sim } = await pairBrowser(desk)
   const may = async () => (await sim.request('workspace/read', {})).result.may
   assert.deepEqual(await may(), { start: false, answer: false })
-  await desk.setTiers(sim.id, ['read', 'run'])
+  await desk.turnTier(sim.id, 'run', true)
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: true, answer: false }, 'the page is told, though no work moved')
   const send = { id: 'agent-a:s1', text: 'Tests first', key: KEY }
   assert.ok((await sim.request('workspace/session/send', send)).result)
   assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/send')!.params)), { ...send, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id }, 'the desk says who asks')
-  await desk.setTiers(sim.id, ['read'])
+  await desk.turnTier(sim.id, 'run', false)
   assert.equal((await sim.request('workspace/session/send', send)).error.code, 'tierNotGranted')
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
   sim.close()
@@ -572,11 +573,14 @@ test('a browser let in under older words reads conversations once the person all
   const { sim } = await pairBrowser(desk)
   answers['workspace/thread/read'] = THREAD
   const read = () => sim.request('workspace/thread/read', { id: 'agent-a:s1' })
-  await desk.setTiers(sim.id, ['read', 'run'])
+  // A record can carry more than reading from before those words; they were never turned on for what they mean now.
+  await running!.service.setTiers(sim.id, ['read', 'run', 'answer'])
   assert.equal((await read()).error.code, 'notOnPhoneSurface')
   assert.equal(desk.state().devices[0]!.olderWords, true)
-  await desk.setTiers(sim.id, ['read'], true)
+  await assert.rejects(desk.turnTier(sim.id, 'run', true), /read conversations first/)
+  await desk.agree(sim.id)
   assert.equal(desk.state().devices[0]!.olderWords, undefined)
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read'], 'agreeing to read is agreeing to read')
   assert.equal((await read()).result.title, 'Why the count drifts')
   sim.close()
 })
@@ -640,7 +644,8 @@ test('from a browser nothing is allowed for longer than once, and what may not h
   // Held on the link, not only in the page: refused before the host hears of it.
   const desk = await online()
   const { sim } = await pairBrowser(desk)
-  await desk.setTiers(sim.id, ['read', 'run', 'answer'])
+  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(sim.id, 'answer', true)
   assert.equal((await sim.request('workspace/approval/decide', { id: 'a', session: 'agent-a:s1', allow: true, scope: 'session' })).error.code, 'notOnPhoneSurface')
   assert.equal((await sim.request('workspace/session/send', { id: 'agent-a:s1', text: 'Hello' })).error.code, 'notOnPhoneSurface')
   // A card the page was told is the computer's stays the computer's, whatever the page sends.

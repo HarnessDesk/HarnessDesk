@@ -3,7 +3,7 @@ import { HarnessDeskMobileSection } from './HarnessDeskAccount'
 import { PhoneAppRow } from './PhoneApp'
 import { useSnapshot } from '../state/context'
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceKind, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
+import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type BrowserDeviceChange, type PhoneAlerts, type PhoneAlertsReason, type PhoneDeviceKind, type PhoneDeviceView, type PhoneLinkState, type PhoneRefusalReason, type PhoneRefusalView, type PhonePairing, type PhoneStartsView, type PhoneTier, type ScreenState } from '@harnessdesk/protocol'
 import { Banner, Button, Chip, CodeText, ConfirmDialog, CopyButton, InlineParts, QrCode, Row, Rows, Section, SectionHead, Spinner, Switch, Text } from '../design'
 
 import { useStore } from '../state/context'
@@ -320,7 +320,6 @@ const PhoneStartsSettings = ({ starts, busy, onChange }: {
   </Rows>
 </Section>
 
-const withTier = (tiers: readonly PhoneTier[], tier: PhoneTier, on: boolean): PhoneTier[] => [...tiers.filter(one => one !== tier), ...(on ? [tier] : [])]
 const browserMay = (device: PhoneDeviceView): 'read' | 'more' => !device.olderWords && (device.tiers.includes('run') || device.tiers.includes('answer')) ? 'more' : 'read'
 
 export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, onCopyFailed, screen = null, screenActions, starts = null, onStarts, onSignIns, onBrowser, clock = SYSTEM_CLOCK }: {
@@ -341,7 +340,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
   /** Whether that phone may sign this computer's agents in. */
   readonly onSignIns?: (device: PhoneDeviceView, allowed: boolean) => void
   /** What a browser may do from now on; `agree`, that the person also said yes to today's words for it. */
-  readonly onBrowser?: (device: PhoneDeviceView, tiers: readonly PhoneTier[], agree?: true) => void
+  readonly onBrowser?: (device: PhoneDeviceView, change: BrowserDeviceChange) => void
   /** Where the countdown reads the time; the system clock unless a test hands it one. */
   readonly clock?: PairingClock
 }) => {
@@ -422,8 +421,8 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
         {onBrowser && (device.olderWords
           ? <Row title="Read conversations" desc="Added to browsers after you allowed this one" control={<Button variant="outline" disabled={busy} aria-label={`Let ${device.name} read conversations`} onClick={() => setAsking({ device, what: 'read' })}>Allow</Button>} />
           : <>
-            <Row title="Start work" desc={BROWSER_START_DESC} control={<Switch aria-label={`Let ${device.name} start work`} disabled={busy} checked={device.tiers.includes('run')} onCheckedChange={on => onBrowser(device, withTier(device.tiers, 'run', on))} />} />
-            <Row title="Answer" desc={BROWSER_ANSWER_DESC} control={<Switch aria-label={`Let ${device.name} answer`} disabled={busy} checked={device.tiers.includes('answer')} onCheckedChange={on => on ? setAsking({ device, what: 'answer' }) : onBrowser(device, withTier(device.tiers, 'answer', false))} />} />
+            <Row title="Start work" desc={BROWSER_START_DESC} control={<Switch aria-label={`Let ${device.name} start work`} disabled={busy} checked={device.tiers.includes('run')} onCheckedChange={on => onBrowser(device, { turn: { tier: 'run', on } })} />} />
+            <Row title="Answer" desc={BROWSER_ANSWER_DESC} control={<Switch aria-label={`Let ${device.name} answer`} disabled={busy} checked={device.tiers.includes('answer')} onCheckedChange={on => on ? setAsking({ device, what: 'answer' }) : onBrowser(device, { turn: { tier: 'answer', on: false } })} />} />
           </>)}
       </Fragment>)}</Rows>
     </Section>}
@@ -431,7 +430,7 @@ export const PhoneSettings = ({ state, pairing, error, busy, onPair, onRevoke, o
     {onSignIns && phones.length > 0 && <PhoneSignInSettings devices={phones} busy={busy} onChange={onSignIns} />}
     {screenActions && <PhoneScreenSettings screen={screen} devices={phones} busy={busy} actions={screenActions} />}
     {asking && onBrowser && <ConfirmDialog title={asking.what === 'answer' ? `Let ${asking.device.name} answer?` : `Let ${asking.device.name} read conversations?`} confirmLabel={asking.what === 'answer' ? 'Turn on' : 'Allow'} cancelLabel="Cancel" busy={busy}
-      onConfirm={() => { if (asking.what === 'answer') onBrowser(asking.device, withTier(asking.device.tiers, 'answer', true)); else onBrowser(asking.device, asking.device.tiers, true); setAsking(null) }} onCancel={() => setAsking(null)}>
+      onConfirm={() => { onBrowser(asking.device, asking.what === 'answer' ? { turn: { tier: 'answer', on: true } } : { agree: true }); setAsking(null) }} onCancel={() => setAsking(null)}>
       <Text role="prose">{asking.what === 'answer' ? BROWSER_ANSWER_WORDS : BROWSER_ALLOW_WORDS}</Text>
     </ConfirmDialog>}
     {removing && removing.kind === 'browser' && <ConfirmDialog title={`Remove ${removing.name}?`} confirmLabel="Remove browser" cancelLabel="Keep browser" tone="destructive" busy={busy}
@@ -511,7 +510,7 @@ const EnabledPhoneSettingsSection = ({ codeAsked = false, onCodeAsked }: {
     onCopyFailed={() => store.notice('warning', 'Could not copy to the clipboard.')}
     onRevoke={device => void run(() => store.phone.revoke(device.id))}
     starts={starts} onStarts={mayStart => void run(() => store.phone.setMayStart(mayStart))}
-    onBrowser={(device, tiers, agree) => void run(() => store.phone.setTiers(device.id, tiers, agree))}
+    onBrowser={(device, change) => void run(() => store.phone.changeBrowser(device.id, change))}
     onSignIns={(device, allowed) => void run(() => store.phone.setTiers(device.id,
       allowed ? [...device.tiers.filter(tier => tier !== 'signIn'), 'signIn'] : device.tiers.filter(tier => tier !== 'signIn')))}
     screen={screen} screenActions={{

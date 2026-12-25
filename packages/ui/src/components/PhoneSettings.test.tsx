@@ -1045,7 +1045,7 @@ it('a browser’s row has Start work and Answer, each on its own, and Answer ask
   const reading = show({})
   expect(reading.textContent).toContain('Read only')
   press(reading.querySelector('[aria-label="Let Jane Doe’s browser start work"]'))
-  expect(onBrowser).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b1' }), ['read', 'run'])
+  expect(onBrowser).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b1' }), { turn: { tier: 'run', on: true } })
   onBrowser.mockClear()
   press(reading.querySelector('[aria-label="Let Jane Doe’s browser answer"]'))
   // Nothing is turned on by the press itself: the dialog says what it lets the browser do.
@@ -1054,11 +1054,30 @@ it('a browser’s row has Start work and Answer, each on its own, and Answer ask
   expect(dialog.textContent).toContain('Let Jane Doe’s browser answer?')
   expect(dialog.textContent).toContain(BROWSER_ANSWER_WORDS)
   press([...dialog.querySelectorAll('button')].find(button => button.textContent === 'Turn on'))
-  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), ['read', 'answer'])
+  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), { turn: { tier: 'answer', on: true } })
   const both = show({ tiers: ['read', 'run', 'answer'] })
   expect(both.textContent).not.toContain('Read only')
   press(both.querySelector('[aria-label="Let Jane Doe’s browser answer"]'))
-  expect(onBrowser).toHaveBeenLastCalledWith(expect.anything(), ['read', 'run'])
+  expect(onBrowser).toHaveBeenLastCalledWith(expect.anything(), { turn: { tier: 'answer', on: false } })
+})
+
+it('a browser’s Answer confirmed after Start work was turned off elsewhere asks for Answer alone', async () => {
+  const request = vi.fn(async () => linked) as never
+  const phone = createPhoneState({ request })
+  await phone.changeBrowser('b1', { turn: { tier: 'answer', on: true } })
+  await phone.changeBrowser('b1', { agree: true })
+  const calls = (request as unknown as ReturnType<typeof vi.fn>).mock.calls
+  expect(calls).toEqual([['phone/device/update', { device: 'b1', turn: { tier: 'answer', on: true } }], ['phone/device/update', { device: 'b1', agree: true }]])
+  const onBrowser = vi.fn()
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box)
+  clean.push(() => { act(() => root.unmount()); box.remove() })
+  const show = (tiers: PhoneDeviceView['tiers']) => act(() => root.render(<PhoneSettings state={{ ...online, devices: [{ ...browserRow, tiers }] }} pairing={null} error={null} busy={false} onPair={vi.fn()} onRevoke={vi.fn()} onBrowser={onBrowser} />))
+  show(['read', 'run'])
+  act(() => { box.querySelector<HTMLElement>('[aria-label="Let Jane Doe’s browser answer"]')!.click() })
+  show(['read'])
+  act(() => { [...document.querySelectorAll('[role="alertdialog"] button')].find(button => button.textContent === 'Turn on')!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+  expect(onBrowser.mock.calls.map(call => call[1])).toEqual([{ turn: { tier: 'answer', on: true } }])
 })
 
 it('a browser let in under older words has no switches until it is allowed again', () => {
@@ -1072,7 +1091,7 @@ it('a browser let in under older words has no switches until it is allowed again
   const dialog = document.querySelector('[role="alertdialog"]')!
   expect(dialog.textContent).toContain(BROWSER_ALLOW_WORDS)
   act(() => { [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Allow')!.click() })
-  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), ['read'], true)
+  expect(onBrowser).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }), { agree: true })
 })
 
 it('Allow this browser? is asked from the desk’s record of the link it made, and says what a browser reads', async () => {

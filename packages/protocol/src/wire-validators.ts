@@ -1378,6 +1378,12 @@ const literalTrue: Validator<true> = (value, path = '') => {
   return true
 }
 const phoneTier = literalUnion('read', 'run', 'answer', 'screen', 'signIn')
+/** One change a call: a device's whole list, one switch of a browser's, or its older words agreed to again. */
+const phoneDeviceUpdate: Validator<HostParams<'phone/device/update'>> = (value, path = '') => {
+  const { device, tiers, turn, agree } = shape({ device: phoneText(64), tiers: optional(arrayOf(phoneTier)), turn: optional(shape({ tier: literalUnion('run', 'answer'), on: isBoolean })), agree: optional(literalTrue) })(value, path)
+  if ([tiers, turn, agree].filter(change => change !== undefined).length !== 1) throw new ValidationError(path, 'expected one change to the device')
+  return turn ? { device, turn } : agree ? { device, agree } : { device, tiers: tiers! }
+}
 
 /*
  * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
@@ -1552,7 +1558,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
     notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
     account: optional(literalUnion('signedIn', 'signedOut')) }),
-  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier), agree: optional(literalTrue) }),
+  'phone/device/update': phoneDeviceUpdate,
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),

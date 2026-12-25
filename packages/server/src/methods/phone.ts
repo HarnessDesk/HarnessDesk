@@ -27,8 +27,9 @@ export const phoneMethods = {
     return ctx.phone.alerts(params.phone, { ...(params.notifications ? { notifications: params.notifications } : {}),
       ...(typeof params.registered === 'boolean' ? { registered: params.registered } : {}), ...(params.account ? { account: params.account } : {}) })
   },
-  // The window only: Use apps on a phone's row grants or takes back the `screen` tier.
-  'phone/device/update': (ctx, params) => ctx.phone.setTiers(params.device, params.tiers, params.agree),
+  // The window only: Use apps on a phone's row grants or takes back the `screen` tier; a browser's row turns one switch.
+  'phone/device/update': (ctx, params) => 'turn' in params ? ctx.phone.turnTier(params.device, params.turn.tier, params.turn.on)
+    : 'agree' in params ? ctx.phone.agree(params.device) : ctx.phone.setTiers(params.device, params.tiers),
   'phone/sessions/list': (ctx, params) => ctx.phoneWorkspace.sessionsList(params),
   'phone/teams/list': (ctx, params) => ctx.phoneWorkspace.teamsList(params),
   'phone/dashboard/read': (ctx, params) => ctx.phoneWorkspace.dashboardRead(params),

@@ -1151,11 +1151,10 @@ export interface HostMethods {
   // Whether this computer can notify the phone that asks while its app is closed, and why not. The link names the caller.
   'phone/alerts/read': { params: { readonly device?: import('./lead-presence.js').LeadDeviceRef; readonly phone?: string } & import('./phone.js').PhoneAlertsReport; result: import('./phone.js').PhoneAlerts }
   /**
-   * The window only: a paired device's tiers, which is how the person grants or takes back Use apps (`screen`) on a
-   * phone, and Start work and Answer on a browser. `agree`: the person also agreed to today's words for a browser they
-   * had let in under older ones (`PhoneDeviceView.olderWords`).
+   * The window only. `tiers` is a phone's or an assistant's whole list, which is how the person grants or takes back Use
+   * apps (`screen`) on a phone. A browser is changed one thing at a time (`BrowserDeviceChange`); a list for one is refused.
    */
-  'phone/device/update': { params: { readonly device: string; readonly tiers: readonly PhoneTier[]; readonly agree?: true }; result: PhoneLinkState }
+  'phone/device/update': { params: { readonly device: string } & ({ readonly tiers: readonly PhoneTier[] } | import('./phone.js').BrowserDeviceChange); result: PhoneLinkState }
   /** What a paired phone reads of the person's sessions: redacted rows, counts per state, newest first. */
   'phone/sessions/list': { params: { readonly state?: PhoneSessionState; readonly limit?: number; readonly cursor?: string }; result: PhoneSessionsList }
   /** What a paired phone reads of the Teams: stage, progress, workers and cost, no paths or transcripts. */

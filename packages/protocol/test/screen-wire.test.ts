@@ -124,6 +124,13 @@ test('the switch and Use apps are the window’s, and a tier is one of the four'
   ok('phone/device/update', { device: 'AAAAAAAAAAAAAAAAAAAAAA', tiers: [] })
   refused('phone/device/update', { device: 'AAAAAAAAAAAAAAAAAAAAAA', tiers: ['admin'] })
   refused('phone/device/update', { device: 'A'.repeat(65), tiers: ['read'] })
+  // One change a call: a phone's list, one switch of a browser's, or its older words agreed to again.
+  const device = 'AAAAAAAAAAAAAAAAAAAAAA'
+  ok('phone/device/update', { device, turn: { tier: 'run', on: true } })
+  ok('phone/device/update', { device, turn: { tier: 'answer', on: false } })
+  ok('phone/device/update', { device, agree: true })
+  for (const change of [{}, { agree: false }, { turn: { tier: 'read', on: false } }, { turn: { tier: 'screen', on: true } }, { turn: { tier: 'run' } }, { tiers: ['read'], agree: true }, { turn: { tier: 'run', on: true }, agree: true }])
+    refused('phone/device/update', { device, ...change })
   for (const method of ['screen/state', 'screen/start', 'screen/settings/update', 'phone/device/update']) assert.equal(clientTierFor(method), null, method)
 })
 

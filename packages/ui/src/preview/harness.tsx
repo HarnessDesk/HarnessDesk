@@ -1035,8 +1035,15 @@ class PreviewStore {
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
     if (method === 'phone/device/update') {
-      const { device, tiers } = params as { device: string; tiers: import('@harnessdesk/protocol').PhoneTier[] }
-      return { ...this.phone.state, devices: this.phone.state.devices.map(phone => phone.id === device ? { ...phone, tiers } : phone) }
+      const change = params as import('@harnessdesk/protocol').HostParams<'phone/device/update'>
+      return { ...this.phone.state, devices: this.phone.state.devices.map(held => {
+        if (held.id !== change.device) return held
+        const { olderWords, ...known } = held
+        if ('agree' in change) return { ...known, tiers: ['read'] as const }
+        if (!('turn' in change)) return { ...held, tiers: change.tiers }
+        const { tier, on } = change.turn
+        return { ...held, tiers: [...held.tiers.filter(one => one !== tier), ...(on ? [tier] : [])] }
+      }) }
     }
     return undefined
   }
