@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { NO_PERMISSIONS, type PluginInstance } from '@harnessdesk/protocol'
+import { NO_PERMISSIONS, type ConsentMode, type PluginAction, type PluginInstance, type PluginReviewStep } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
 import { InstallPlugin } from './InstallPlugin'
@@ -120,12 +120,17 @@ it('an update shows only what it changes in the grants, grouped, with the guide 
           from: { version: '0.3.1' },
           changes: [
             { area: 'permission', change: 'added', line: 'Reach api.example.com' },
-            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone', step: { id: 'post', was: 'ask', now: 'ask' } },
             { area: 'proposal', change: 'removed', line: 'Uses the proposed API jobs' },
             { area: 'requirement', change: 'added', line: 'Needs pandoc on this computer' },
           ],
           apiStep: { from: 1, to: 2, guide: 'https://example.com/docs/plugin-api/upgrades/2.0.0.md' },
         },
+        steps: [
+          { action: { id: 'post', sentence: 'Post the count to the pull request', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }, mode: 'ask', chosen: [] },
+          // As it was: not in an update's review.
+          { action: { id: 'tidy', sentence: 'Tidy up', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: false }, mode: 'ask', chosen: [] },
+        ],
       }
     : undefined)
   const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice, checkPluginUpdates } as unknown as AppStore
@@ -136,14 +141,14 @@ it('an update shows only what it changes in the grants, grouped, with the guide 
     expect(dialog.textContent).toContain('v0.3.1 → v0.4.0')
     expect(dialog.textContent).not.toContain('Read files in the open project')
     const areas = [...dialog.querySelectorAll('[data-update-area]')].map(area => area.getAttribute('data-update-area'))
-    expect(areas).toEqual(['permission', 'action', 'proposal', 'requirement'])
+    expect(areas).toEqual(['permission', 'proposal', 'requirement'])
+    expect([...dialog.querySelectorAll('[role="group"]')].map(group => document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
+      .toEqual(['What it may do', 'Steps that wait for you', 'Proposed APIs', 'What it needs'])
     const titles = [...dialog.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)
-    expect(titles).toEqual(expect.arrayContaining([
-      'What it may do', 'Reach api.example.comNew',
-      'Steps that wait for you', 'Post the count to the pull requestChanged',
-      'Proposed APIs', 'Uses the proposed API jobsRemoved',
-      'What it needs', 'Needs pandoc on this computerNew',
-    ]))
+    expect(titles).toEqual([
+      'Reach api.example.comNew', 'Post the count to the pull requestpostCannot be undoneChanged',
+      'Uses the proposed API jobsRemoved', 'Needs pandoc on this computerNew',
+    ])
     expect(dialog.textContent).toContain('It can no longer be undone. Before: Post the count as a comment')
     expect(dialog.textContent).toContain('Made for plugin API 2, a major step from 1.')
     await act(async () => [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Read the upgrade guide')!.click())
@@ -233,7 +238,7 @@ it('a plugin that uses proposed APIs says so in its review, offers the switch, a
     const dialog = document.querySelector('[role="dialog"]')!
     const group = dialog.querySelector('[data-install-area="proposal"]')!
     expect([...group.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)).toEqual([
-      'Proposed APIs', 'Uses the proposed API jobs', 'Uses the proposed API secrets', 'Allow proposed APIs',
+      'Uses the proposed API jobs', 'Uses the proposed API secrets', 'Allow proposed APIs',
     ])
     expect(group.textContent).toContain('Lintest starts only with this on.')
     const toggle = group.querySelector<HTMLElement>('[role="switch"]')!
@@ -249,20 +254,119 @@ it('a plugin that uses proposed APIs says so in its review, offers the switch, a
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 
-it('a first install names the steps that wait for the person, and apart from them the ones that start without asking', async () => {
+/** The dialog over one answer of `plugin/inspect`, with each group's title and its rows. */
+const reviewed = async (answer: object, check: (dialog: Element, groups: Record<string, string[]>) => void | Promise<void>, purpose: 'index' | 'update' = 'index', over: Partial<ReturnType<typeof emptySnapshot>> = {}) => {
+  const box = document.createElement('div'); document.body.append(box)
+  const root = createRoot(box), snapshot = { ...empty, ...over }
+  const request = vi.fn(async () => ({ id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: ['Run commands'], alreadyInstalled: false, manifestDigest: 'd'.repeat(64), ...answer }))
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn(), readPluginIndex: vi.fn(async () => {}) } as unknown as AppStore
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose={purpose} onClose={vi.fn()} /></StoreProvider>))
+    const dialog = document.querySelector('[role="dialog"]')!
+    await check(dialog, Object.fromEntries([...dialog.querySelectorAll('[data-install-area^="steps"]')].map(group => [
+      document.getElementById(group.getAttribute('aria-labelledby')!)!.textContent!, [...group.querySelectorAll('[data-slot="row"]')].map(row => row.textContent!),
+    ])))
+  } finally { await act(async () => root.unmount()); box.remove() }
+}
+const declared = (id: string, sentence: string, defaultMode: ConsentMode = 'ask', extra: Partial<PluginAction> = {}): PluginAction => ({ id, sentence, undoable: true, audience: 'private', defaultMode, fromNowOn: true, ...extra })
+const step = (action: PluginAction, chosen: PluginReviewStep['chosen'] = [], mode = action.defaultMode): PluginReviewStep => ({ action, mode, chosen })
+
+it('a first install groups the steps by how each really starts, with its id beside the plugin’s words', async () => {
+  await reviewed({ steps: [
+    step(declared('release', 'Release {build} to everyone', 'ask', { undoable: false })), step(declared('upload', 'Upload {build} for testing', 'act')),
+    step(declared('draft', 'Draft the notes', 'observe')), step(declared('announce', 'Tell the team', 'off')),
+  ] }, (dialog, groups) => {
+    expect(groups).toEqual({
+      'Steps that wait for you': ['Release {build} to everyonereleaseCannot be undone'],
+      'Steps that start without asking you': ['Upload {build} for testingupload'],
+      'Steps the plugin is asked to try as a dry run': ['Draft the notesdraft'],
+      'Steps that are off': ['Tell the teamannounce'],
+    })
+    expect(dialog.textContent).toContain('Change how a step starts in Settings › Lead › Plugin steps.')
+  })
+  // Nothing to change where every step only waits.
+  await reviewed({ steps: [step(declared('release', 'Release'))] }, dialog => expect(dialog.textContent).not.toContain('Settings › Lead'))
+})
+
+it('a reinstall says what the person’s earlier choices do: a step that goes ahead in one project is not among those that wait', async () => {
+  const acme = '/work/acme-app', shop = '/work/shop'
+  await reviewed({ steps: [
+    step(declared('upload', 'Upload for testing'), [{ project: shop, mode: 'act' }, { project: acme, mode: 'act' }]),
+    step(declared('sync', 'Sync the folder'), [{ project: shop, mode: 'act', unsure: true }]),
+    step(declared('publish', 'Publish the page', 'act'), [{ project: acme, mode: 'ask' }]),
+    step(declared('post', 'Post the count'), [{ project: acme, mode: 'off' }]),
+    step(declared('tag', 'Tag the build', 'act'), ['a', 'b', 'c', 'd'].map(one => ({ project: `/work/${one}`, mode: 'ask' as const, lapsed: true as const }))),
+  ] }, (_dialog, groups) => expect(groups).toEqual({
+    'Steps that wait for you': ['Post the countpostOff in acme-app, as you chose before'],
+    'Steps that start without asking you': [
+      // The open project is named first.
+      'Upload for testinguploadGoes ahead without asking in acme-app and shop, as you chose before. Waits for you in other projects',
+      'Sync the foldersyncGoes ahead without asking in shop, as you chose before, unless it changed since. Waits for you in other projects',
+      'Publish the pagepublishAsks you in acme-app, as you chose before',
+      'Tag the buildtagAsks you again in a, b and 2 more',
+    ],
+  }), 'index', { workspace: { path: acme, name: 'acme-app' } as never })
+})
+
+it('an update says how a step starts from now on, also where only the person’s own choice makes the difference', async () => {
+  const project = '/work/acme-app'
+  const change = (id: string, was: ConsentMode, now: ConsentMode, extra: object = {}) => ({ area: 'action', change: 'changed', line: id, step: { id, was, now }, ...extra })
+  await reviewed({ alreadyInstalled: true, steps: [
+    step(declared('upload', 'Upload for testing', 'act')), step(declared('post', 'Post the count')),
+    step(declared('sync', 'Sync the folder'), [{ project, mode: 'ask', was: 'act', lapsed: true }]),
+    step(declared('tidy', 'Tidy up'), [{ project, mode: 'act', was: 'ask' }]),
+    step(declared('announce', 'Tell the team', 'act'), [{ project, mode: 'off', was: 'off' }]),
+  ], update: { from: { version: '0.9.0' }, changes: [
+    change('upload', 'ask', 'act', { note: 'It now offers From now on' }), change('post', 'act', 'ask', { was: 'Post the count\u2800now' }),
+    { area: 'action', change: 'removed', line: 'Tag the build', step: { id: 'tag', was: 'ask' } },
+  ] } }, (_dialog, groups) => expect(groups).toEqual({
+    'Steps that wait for you': ['Post the countpostChangedIt now waits for you. Before: Post the count\\u2800now', 'Sync the foldersyncChangedAsks you again in acme-app'],
+    'Steps that start without asking you': [
+      'Upload for testinguploadChangedIt now goes ahead without asking. It now offers From now on',
+      'Tidy uptidyChangedGoes ahead without asking in acme-app, as you chose before. Waits for you in other projects',
+    ],
+    'Steps it no longer declares': ['Tag the buildtagRemoved'],
+  }), 'update')
+  // Nothing declared differs and a step still starts otherwise: the review does not say that nothing is new.
+  await reviewed({ alreadyInstalled: true, steps: [step(declared('tidy', 'Tidy up'), [{ project, mode: 'act', was: 'ask' }])], update: { from: { version: '0.9.0' }, changes: [] } },
+    (dialog, groups) => { expect(Object.keys(groups)).toEqual(['Steps that start without asking you']); expect(dialog.textContent).not.toContain('asks for nothing new') }, 'update')
+  // A table of choices that cannot be read has every step asked about, whatever its default.
+  await reviewed({ alreadyInstalled: true, steps: [step(declared('upload', 'Upload', 'act'), [], 'ask')], update: { from: { version: '0.9.0' }, changes: [change('upload', 'ask', 'act')] } },
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that wait for you': ['UploaduploadChanged'] }), 'update')
+  // A list of steps the host refuses leaves each asked about, and still named.
+  await reviewed({ alreadyInstalled: true, update: { from: { version: '0.9.0' }, changes: [{ area: 'action', change: 'added', line: 'Upload\u202e', step: { id: 'upload', now: 'ask' } }] } },
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that wait for you': ['Upload\\u202euploadNew'] }), 'update')
+})
+
+it('a step’s words cannot hide or pass for a heading of the review', async () => {
+  await reviewed({ steps: [step(declared('one', '\u2800')), step(declared('two', 'Steps that wait for you', 'act')), step(declared('three', 'Post\u00ad the count'))] }, dialog => {
+    const titles = [...dialog.querySelectorAll('[data-slot="row-title"]')].map(title => title.textContent)
+    expect(titles).toEqual(['Run commands', '\\u2800one', 'Post\\u00ad the countthree', 'Steps that wait for youtwo'])
+    // The headings are not rows, and no row holds one: the plugin's look-alike is a line of a card, with its id, under the real one.
+    const headings = [...dialog.querySelectorAll('[role="group"]')].map(group => document.getElementById(group.getAttribute('aria-labelledby')!)!)
+    expect(headings.map(one => one.textContent)).toEqual(['This plugin will be able to', 'Steps that wait for you', 'Steps that start without asking you'])
+    expect(headings.every(one => one.closest('[data-slot="row"]') === null)).toBe(true)
+  })
+})
+
+it('a package that is refused once it was read can be read again, and installed when nothing is missing any more', async () => {
   const box = document.createElement('div'); document.body.append(box)
   const root = createRoot(box)
-  const step = { undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false } as const
-  const request = vi.fn(async () => ({ id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: ['Run commands'], alreadyInstalled: false, manifestDigest: 'd'.repeat(64),
-    actions: [{ ...step, id: 'release', sentence: 'Release {build} to everyone' }, { ...step, id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'act', fromNowOn: true }] }))
-  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn() } as unknown as AppStore
+  let refused: string | undefined = 'Shipper needs pandoc, which is not on this computer. Nothing was installed.'
+  const request = vi.fn(async () => ({ id: 'shipper', name: 'Shipper', version: '1.0.0', permissions: [], alreadyInstalled: false, manifestDigest: 'd'.repeat(64), ...(refused ? { refused } : {}) }))
+  const readPluginIndex = vi.fn(async () => {})
+  const store = { subscribe: () => () => {}, getSnapshot: () => empty, transport: { request }, loadPlugins: vi.fn(), notice: vi.fn(), readPluginIndex } as unknown as AppStore
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [data-slot="dialog-footer"] button')]
   try {
-    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:shipper@1.0.0" purpose="index" onClose={vi.fn()} /></StoreProvider>))
-    const dialog = document.querySelector('[role="dialog"]')!
-    const waits = dialog.querySelector('[data-install-area="steps"]')!, starts = dialog.querySelector('[data-install-area="steps-unasked"]')!
-    expect(waits.textContent).toBe('Steps that wait for youRelease {build} to everyoneCannot be undone')
-    expect(starts.textContent).toContain('Steps that start without asking youUpload {build} for testing')
-    expect(starts.textContent).toContain('Goes ahead without asking, until you change it in Settings › Lead › Plugin steps')
+    await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="/work/plugins/shipper" onClose={vi.fn()} /></StoreProvider>))
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('needs pandoc')
+    expect(buttons().map(button => button.textContent)).toEqual(['Try again', 'Back'])
+    refused = undefined
+    await act(async () => buttons()[0]!.click())
+    expect(request.mock.calls.map(call => (call as unknown[])[0])).toEqual(['plugin/inspect', 'plugin/inspect'])
+    expect(readPluginIndex, 'a folder is not in the index').not.toHaveBeenCalled()
+    expect(document.querySelector('[role="dialog"]')!.textContent).not.toContain('needs pandoc')
+    expect(buttons().map(button => button.textContent)).toEqual(['Install and enable', 'Back'])
   } finally { await act(async () => root.unmount()); box.remove() }
 })
 
@@ -300,7 +404,7 @@ it('a build run from source lists the proposed APIs a plugin uses, with no switc
   try {
     await act(async () => root.render(<StoreProvider store={store}><InstallPlugin source="index:lintest@1.0.0" purpose="index" onClose={vi.fn()} /></StoreProvider>))
     const group = document.querySelector('[role="dialog"] [data-install-area="proposal"]')!
-    expect([...group.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)).toEqual(['Proposed APIs', 'Uses the proposed API jobs'])
+    expect([...group.querySelectorAll('[data-slot="row-title"]')].map(row => row.textContent)).toEqual(['Uses the proposed API jobs'])
     expect(group.querySelector('[role="switch"]')).toBeNull()
   } finally { await act(async () => root.unmount()); box.remove() }
 })

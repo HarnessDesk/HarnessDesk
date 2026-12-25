@@ -15,10 +15,13 @@ import {
   type ConsentProposeResult,
   type PluginAction,
   type PluginInstance,
+  type PluginReviewStep,
+  type PluginReviewStepChoice,
+  type PluginSource,
 } from '@harnessdesk/protocol'
 
 import { repositoryRoot } from '../worktree.js'
-import { cellMode, UnreadablePolicyError, type ConsentBinding, type ConsentPolicyStore } from './store.js'
+import { cellMode, UnreadablePolicyError, type ConsentBinding, type ConsentCell, type ConsentPolicyStore } from './store.js'
 
 /**
  * Settings › Lead's table of plugin actions for one project: a row for every
@@ -95,6 +98,28 @@ export const consentBinding = (plugin: PluginInstance, action: PluginAction): Co
   }
 }
 
+/** A package being reviewed, before any of its code is on this desk. */
+export interface ReviewedPackage {
+  readonly id: string
+  readonly version?: string
+  readonly source: PluginSource
+  readonly actions: readonly PluginAction[]
+}
+
+/**
+ * Whether a lasting yes would hold for a package that is only being reviewed. What it is tied to includes the tools
+ * that take the step, which are known once the plugin runs. So where nothing known differs the yes is taken to hold:
+ * the review never says a step waits when it may start by itself. `unsure` where the code can have changed at the same
+ * source; a commit, and an npm version with its integrity, name one package.
+ */
+const heldAct = (cell: ConsentCell, next: ReviewedPackage, action: PluginAction, installed: { readonly plugin: PluginInstance; readonly action: PluginAction } | undefined): 'no' | 'yes' | 'unsure' => {
+  if (typeof cell === 'string' || cell.source !== stable(next.source)) return 'no'
+  // Given to the copy that is installed: a version or a declaration that differs from that one's ends it.
+  if (installed && cellMode(cell, consentBinding(installed.plugin, installed.action)) === 'act' &&
+    (installed.plugin.identity.version !== next.version || stable(installed.action) !== stable(action))) return 'no'
+  return next.source.kind === 'git' || (next.source.kind === 'npm' && next.source.integrity !== undefined) ? 'yes' : 'unsure'
+}
+
 /** Why a mode cannot be set for an action, as the table's refusal says it; null where it can. */
 const notOffered = (action: PluginAction, mode: ConsentMode, verb: 'set' | 'proposed'): string | null =>
   consentModeAllowed(action, mode) ? null
@@ -138,6 +163,31 @@ export class ConsentPolicy {
     }
     rows.sort((a, b) => a.pluginName.localeCompare(b.pluginName) || actionLabel(a.action.sentence).localeCompare(actionLabel(b.action.sentence)))
     return { project, rows }
+  }
+
+  /**
+   * How each step of a package would start here, before it is installed or updated. Its default holds where the person
+   * chose nothing. What they chose is kept by the plugin's id, also after an uninstall, so it decides again where it
+   * still applies, in whichever project that was.
+   */
+  async review(next: ReviewedPackage): Promise<readonly PluginReviewStep[]> {
+    const { chosen, askUnchosen } = await this.#store.plugin(next.id)
+    return next.actions.map((action) => {
+      const mode: ConsentMode = askUnchosen ? 'ask' : action.defaultMode
+      const installed = this.#find(next.id, action.id)
+      const choices = [...chosen].flatMap(([project, cells]): PluginReviewStepChoice[] => {
+        const cell = Object.hasOwn(cells, action.id) ? cells[action.id] : undefined
+        if (cell === undefined) return []
+        const picked: ConsentMode = typeof cell === 'string' ? cell : 'act', act = picked === 'act' ? heldAct(cell, next, action, installed) : 'no'
+        const holds = consentModeAllowed(action, picked) && (picked !== 'act' || act !== 'no')
+        const now: ConsentMode = holds ? picked : 'ask'
+        const before = installed && cellMode(cell, consentBinding(installed.plugin, installed.action))
+        const was = installed && before && (consentModeAllowed(installed.action, before) ? before : 'ask')
+        if (now === mode && (was === undefined || was === now)) return []
+        return [{ project, mode: now, ...(was !== undefined ? { was } : {}), ...(holds ? {} : { lapsed: true as const }), ...(now === 'act' && act === 'unsure' ? { unsure: true as const } : {}) }]
+      })
+      return { action, mode, chosen: choices.sort((a, b) => a.project.localeCompare(b.project)) }
+    })
   }
 
   async set(input: ConsentPolicySet): Promise<ConsentPolicyView> {

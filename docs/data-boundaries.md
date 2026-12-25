@@ -1049,7 +1049,8 @@ last good copy, or nothing, in its place.
   repository and nothing else; it sends no list of what is installed and
   installs nothing. (`packages/cordis-host/src/plugin-updates.ts`)
 - **The plugin index.** None is set by default. When you set an address in
-  Customize › Plugins, the host reads it at once, then when that page opens
+  Customize › Plugins, or press **Use HarnessDesk’s index** there, which sets
+  `https://harnessdesk.app/plugins.json`, the host reads it at once, then when that page opens
   and when you choose **Check for updates** or **Read again** — never on a
   timer. An `https://` index is
   one GET with no cookies, no credentials, no redirects and nothing about you

@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   describePermissions,
   permissionHint,
-  pluginStepNote,
-  type PluginAction,
+  visibleLine,
   type PluginGrantChange,
   type PluginInstance,
   type PluginReplaces,
+  type PluginReviewStep,
   type PluginSource,
   type PluginUpdateReview,
 } from '@harnessdesk/protocol'
@@ -20,6 +20,7 @@ import {
   Input,
   Field,
   InlineParts,
+  SectionHead,
   Rows,
   Row,
   Note,
@@ -27,6 +28,8 @@ import {
   Text,
 } from '../design'
 import { openExternal } from '../lib/desktop'
+import { loosestMode, startsOtherwise, stepLines, STEP_GROUPS } from '../lib/plugin-steps'
+import { projectGroupRootOf } from '../lib/projects'
 import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, FolderIcon } from './Icons'
 
@@ -80,7 +83,7 @@ interface Inspected {
   readonly replaces?: PluginReplaces
   readonly packageDigest?: string
   readonly proposedApi?: readonly string[]
-  readonly actions?: readonly PluginAction[]
+  readonly steps?: readonly PluginReviewStep[]
   readonly keptSecrets?: readonly string[]
 }
 
@@ -133,9 +136,9 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   // The host installs from the index as it last read it, so another try reads it first: that is where a refused package is put right.
   const again = useCallback(async () => {
     setBusy(true)
-    await store.readPluginIndex(true)
+    if (chosen) await store.readPluginIndex(true)
     await look()
-  }, [look, store])
+  }, [chosen, look, store])
 
   const started = useRef(false)
   useEffect(() => {
@@ -187,9 +190,14 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
       footer={
         inspected ? (
           <>
-            <Button variant="default" disabled={busy || inspected.refused !== undefined} onClick={() => void confirm()}>
-              {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
-            </Button>
+            {inspected.refused !== undefined ? (
+              // What was missing may be there now: a program installed since, or a range the project changed.
+              <Button variant="default" disabled={busy} onClick={() => void again()}>{busy ? 'Reading…' : 'Try again'}</Button>
+            ) : (
+              <Button variant="default" disabled={busy} onClick={() => void confirm()}>
+                {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
+              </Button>
+            )}
             {chosen ? (
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
             ) : (
@@ -205,7 +213,7 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             )}
           </>
         ) : <>
-          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void (chosen ? again() : look())}>
+          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void again()}>
             {busy ? 'Reading…' : chosen ? 'Try again' : 'Continue'}
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -213,6 +221,8 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
       }
     >
       {reason && <Note ink="muted">{reason}</Note>}
+      {/* Before what the package asks for, which can be longer than the dialog: it is why there is nothing to install. */}
+      {inspected?.refused && <ActionError>{inspected.refused}</ActionError>}
       {!inspected ? chosen ? (
         busy && <Note ink="muted">Reading what this plugin asks for…</Note>
       ) : (
@@ -248,16 +258,15 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
           <Text as="p" role="muted">{inspected.description ?? 'No description provided.'}</Text>
           <FromAnotherPlace inspected={inspected} />
 
-          <Rows>
-            <Row title="This plugin will be able to" />
+          <Group title="This plugin will be able to">
             {inspected.permissions.map((line, index) => {
               const hint = permissionHint(line)
               return <Row key={`${index}:${line}`} title={line} {...(hint ? { desc: hint } : {})}
                 {...(agreedLines(plugins, inspected)?.has(line) === false ? { titleChip: <Chip tone="info" variant="quiet" size="sm" label="New" /> } : {})} />
             })}
-          </Rows>
+          </Group>
 
-          {inspected.actions?.length ? <Steps actions={inspected.actions} /> : null}
+          {inspected.steps?.length ? <Steps steps={inspected.steps} /> : null}
 
           {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={inspected.proposedApi} /> : null}
 
@@ -282,7 +291,6 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         </>
       )}
 
-      {inspected?.refused && <ActionError>{inspected.refused}</ActionError>}
       {error && (
         <ActionError>{error}</ActionError>
       )}
@@ -290,17 +298,37 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   )
 }
 
-const AREAS: readonly { readonly area: PluginGrantChange['area']; readonly title: string }[] = [
-  { area: 'permission', title: 'What it may do' },
-  { area: 'action', title: 'Steps that wait for you' },
-  { area: 'proposal', title: 'Proposed APIs' },
-  { area: 'requirement', title: 'What it needs' },
-]
+/** A titled group of the review. The title is a legend over the card, never a row in it, so a line a plugin wrote cannot pass for one. */
+const Group = ({ title, children, ...data }: { title: string; children: ReactNode; 'data-install-area'?: string; 'data-update-area'?: string }) => {
+  const id = useId()
+  return <>
+    <SectionHead level="label" id={id} name={title} />
+    <Rows role="group" aria-labelledby={id} {...data}>{children}</Rows>
+  </>
+}
 
 const CHANGE_CHIP: Readonly<Record<PluginGrantChange['change'], { readonly label: string; readonly tone: 'info' | 'neutral' | 'warning' }>> = {
   added: { label: 'New', tone: 'info' },
   removed: { label: 'Removed', tone: 'neutral' },
   changed: { label: 'Changed', tone: 'warning' },
+}
+
+const ChangeChip = ({ change }: { change: PluginGrantChange['change'] }) =>
+  <Chip tone={CHANGE_CHIP[change].tone} variant="quiet" size="sm" label={CHANGE_CHIP[change].label} />
+
+/** What an update changes in one area. The steps are grouped by how they start instead (`Steps`). */
+const UpdateArea = ({ area, title, changes }: { area: Exclude<PluginGrantChange['area'], 'action'>; title: string; changes: readonly PluginGrantChange[] }) => {
+  const here = changes.filter(change => change.area === area)
+  if (here.length === 0) return null
+  return (
+    <Group title={title} data-update-area={area}>
+      {here.map((change, index) => {
+        const desc = [change.note, change.was ? `Before: ${change.was}` : undefined, change.change === 'added' ? permissionHint(change.line) : undefined]
+          .filter(Boolean).join('. ')
+        return <Row key={`${index}:${change.line}`} title={change.line} titleChip={<ChangeChip change={change.change} />} {...(desc ? { desc } : {})} />
+      })}
+    </Group>
+  )
 }
 
 /** A version or a commit, as the review's header line names it. */
@@ -326,27 +354,16 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
           <Button variant="link" size="inline" onClick={() => void openExternal(review.apiStep!.guide)}>Read the upgrade guide</Button>
         </Note>
       )}
-      {review.changes.length === 0 ? (
+      {review.changes.length === 0 && !inspected.steps?.some(startsOtherwise) ? (
         <Note ink="muted">
           {inspected.replaces ? 'It asks for the same as the installed one.' : 'This version asks for nothing new, and gives up nothing it had.'}
         </Note>
-      ) : AREAS.map(({ area, title }) => {
-        const changes = review.changes.filter(change => change.area === area)
-        if (changes.length === 0) return null
-        return (
-          <Rows key={area} data-update-area={area}>
-            <Row title={title} />
-            {changes.map((change, index) => {
-              const chip = CHANGE_CHIP[change.change]
-              const desc = [change.note, change.was ? `Before: ${change.was}` : undefined, change.change === 'added' ? permissionHint(change.line) : undefined]
-                .filter(Boolean).join('. ')
-              return <Row key={`${index}:${change.line}`} title={change.line}
-                titleChip={<Chip tone={chip.tone} variant="quiet" size="sm" label={chip.label} />}
-                {...(desc ? { desc } : {})} />
-            })}
-          </Rows>
-        )
-      })}
+      ) : <>
+        <UpdateArea area="permission" title="What it may do" changes={review.changes} />
+        <Steps steps={inspected.steps ?? []} changes={review.changes} />
+        <UpdateArea area="proposal" title="Proposed APIs" changes={review.changes} />
+        <UpdateArea area="requirement" title="What it needs" changes={review.changes} />
+      </>}
       {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={[]} /> : null}
     </>
   )
@@ -379,30 +396,55 @@ const ProposedApis = ({ inspected, names }: { inspected: Inspected; names: reado
   const offer = state?.packaged === true
   if (names.length === 0 && !offer) return null
   return (
-    <Rows data-install-area="proposal">
-      {names.length > 0 && <Row title="Proposed APIs" />}
+    <Group title="Proposed APIs" data-install-area="proposal">
       {names.map(name => <Row key={name} title={`Uses the proposed API ${name}`} />)}
       {offer && (
         <Row title="Allow proposed APIs"
           desc={`${inspected.name} starts only with this on. A proposed API can change or be removed in any update.`}
           control={<Switch aria-label="Allow proposed APIs" checked={state.allowed} onCheckedChange={next => void store.setProposedApi(next)} />} />
       )}
-    </Rows>
+    </Group>
   )
 }
 
-/** The steps a plugin declares, before the first yes: the ones that ask, and apart from them the ones that start another way. */
-const Steps = ({ actions }: { actions: readonly PluginAction[] }) => {
-  const row = (action: PluginAction) => {
-    const note = pluginStepNote(action)
-    return <Row key={action.id} title={action.sentence} {...(note ? { desc: note } : {})}
-      {...(action.undoable ? {} : { titleChip: <Chip tone="neutral" variant="quiet" size="sm" label="Cannot be undone" /> })} />
+/**
+ * The steps a plugin declares, grouped by how each will really start on this
+ * desk: its default, and the choices the person made for it before, which
+ * outlive an uninstall. An update passes its changes and lists only the steps
+ * that are new, that say something else, or that start another way than they
+ * do now. The sentence is the plugin's, so nothing in it stays hidden and its
+ * id, which the host checked, stands beside it.
+ */
+const Steps = ({ steps, changes }: { steps: readonly PluginReviewStep[]; changes?: readonly PluginGrantChange[] }) => {
+  const open = projectGroupRootOf(useSnapshot().workspace)
+  const changed = new Map((changes ?? []).flatMap(change => change.area === 'action' ? [[change.step?.id ?? change.line, change] as const] : []))
+  const listed = changes ? steps.filter(step => changed.has(step.action.id) || startsOtherwise(step)) : steps
+  const removed = [...changed.values()].filter(change => change.change === 'removed')
+  // A list of steps the host refuses leaves every one of them asked about, and none among `steps`.
+  const unread = [...changed.values()].filter(change => change.change !== 'removed' && !steps.some(step => step.action.id === change.step?.id))
+  const row = (id: string | undefined, sentence: string, chips: ReactNode, lines: readonly (string | undefined)[]) => {
+    const desc = lines.filter(Boolean).join('. ')
+    return <Row key={id ?? sentence} title={visibleLine(sentence)} titleChip={<>{id && <CodeText as="code">{id}</CodeText>}{chips}</>} {...(desc ? { desc } : {})} />
   }
-  const asked = actions.filter(action => action.defaultMode === 'ask')
-  const others = actions.filter(action => action.defaultMode !== 'ask')
   return <>
-    {asked.length > 0 && <Rows data-install-area="steps"><Row title="Steps that wait for you" />{asked.map(row)}</Rows>}
-    {others.length > 0 && <Rows data-install-area="steps-unasked"><Row title="Steps that start without asking you" />{others.map(row)}</Rows>}
+    {STEP_GROUPS.map(({ mode, title }) => {
+      const here = listed.filter(step => loosestMode(step) === mode)
+      const rest = mode === 'ask' ? unread : []
+      return here.length + rest.length > 0 && <Group key={mode} title={title} data-install-area={`steps-${mode}`}>
+        {here.map(step => {
+          const change = changed.get(step.action.id)
+          return row(step.action.id, step.action.sentence, <>
+            {!step.action.undoable && <Chip tone="neutral" variant="quiet" size="sm" label="Cannot be undone" />}
+            {changes && <ChangeChip change={change?.change ?? 'changed'} />}
+          </>, [...stepLines(step, open, change?.step), change?.note, change?.was ? `Before: ${visibleLine(change.was)}` : undefined])
+        })}
+        {rest.map(change => row(change.step?.id, change.line, <ChangeChip change={change.change} />, [change.note, change.was ? `Before: ${visibleLine(change.was)}` : undefined]))}
+      </Group>
+    })}
+    {removed.length > 0 && <Group title="Steps it no longer declares" data-install-area="steps-removed">
+      {removed.map(change => row(change.step?.id, change.line, <ChangeChip change="removed" />, []))}
+    </Group>}
+    {listed.some(step => loosestMode(step) !== 'ask' || step.chosen.length > 0) && <Note ink="muted">Change how a step starts in Settings › Lead › Plugin steps.</Note>}
   </>
 }
 

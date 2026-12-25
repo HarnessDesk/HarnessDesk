@@ -8,9 +8,9 @@ import {
   indexSpecifier,
   isFullCommit,
   parsePluginVersion as parseVersion,
-  pluginStepNote,
   readPluginActions,
   upgradeGuideUrl,
+  type PluginAction,
   type PluginGrantChange,
   type PluginIndexEntry,
   type PluginPermissions,
@@ -74,14 +74,21 @@ const permissionLines = (permissions: PluginPermissions): string[] => {
   return [...new Set(lines)]
 }
 
-const actionNote = (was: NonNullable<PluginManifest['actions']>[number], now: NonNullable<PluginManifest['actions']>[number]): string[] => {
+type Declared = NonNullable<PluginManifest['actions']>[number]
+/** What the host holds a declared step to: its default and lasting yes are not always the ones its manifest names. A list the host refuses leaves every step asked about. */
+const heldSteps = (declared: readonly Declared[]): ((id: string) => Pick<PluginAction, 'defaultMode' | 'fromNowOn'>) => {
+  const read = new Map(readPluginActions(declared).actions.map((action) => [action.id, action]))
+  return (id) => read.get(id) ?? { defaultMode: 'ask', fromNowOn: false }
+}
+
+/** What changed about a step beyond its sentence and how it starts, which the review says from the modes themselves. */
+const actionNote = (was: Declared, now: Declared, offered: { readonly was: boolean; readonly now: boolean }): string[] => {
   const notes: string[] = []
   if (was.undoable !== now.undoable) notes.push(now.undoable ? 'It can now be undone' : 'It can no longer be undone')
   if ((was.audience ?? 'public') !== (now.audience ?? 'public')) {
     notes.push((now.audience ?? 'public') === 'public' ? 'Its result is now seen by anyone' : 'Its result is now seen only by the people the project works with')
   }
-  if ((was.default ?? 'ask') !== (now.default ?? 'ask')) notes.push(`It now asks to start at ${now.default ?? 'ask'}, not ${was.default ?? 'ask'}`)
-  if ((was.fromNowOn ?? false) !== (now.fromNowOn ?? false)) notes.push(now.fromNowOn ? 'It now offers From now on' : 'It no longer offers From now on')
+  if (offered.was !== offered.now) notes.push(offered.now ? 'It now offers From now on' : 'It no longer offers From now on')
   return notes
 }
 
@@ -132,25 +139,22 @@ export const grantChanges = (
 
   const oldActions = new Map((was?.actions ?? []).map((action) => [action.id, action]))
   const newActions = new Map((next.manifest.actions ?? []).map((action) => [action.id, action]))
+  const heldBefore = heldSteps(was?.actions ?? []), heldNow = heldSteps(next.manifest.actions ?? [])
   for (const [id, action] of newActions) {
     const prior = oldActions.get(id)
-    if (!prior) {
-      // A step that starts without asking says so: its group is titled for the ones that wait.
-      const held = readPluginActions([action]).actions[0]
-      const note = held && pluginStepNote(held)
-      changes.push({ area: 'action', change: 'added', line: action.sentence, ...(note ? { note } : {}) })
-      continue
-    }
-    const notes = actionNote(prior, action)
-    if (prior.sentence !== action.sentence || notes.length > 0) {
+    const held = heldNow(id), before = heldBefore(id)
+    if (!prior) { changes.push({ area: 'action', change: 'added', line: action.sentence, step: { id, now: held.defaultMode } }); continue }
+    const notes = actionNote(prior, action, { was: before.fromNowOn, now: held.fromNowOn })
+    if (prior.sentence !== action.sentence || notes.length > 0 || before.defaultMode !== held.defaultMode) {
       changes.push({
         area: 'action', change: 'changed', line: action.sentence,
         ...(prior.sentence !== action.sentence ? { was: prior.sentence } : {}),
         ...(notes.length > 0 ? { note: notes.join('. ') } : {}),
+        step: { id, was: before.defaultMode, now: held.defaultMode },
       })
     }
   }
-  for (const [id, action] of oldActions) if (!newActions.has(id)) changes.push({ area: 'action', change: 'removed', line: action.sentence })
+  for (const [id, action] of oldActions) if (!newActions.has(id)) changes.push({ area: 'action', change: 'removed', line: action.sentence, step: { id, was: heldBefore(id).defaultMode } })
 
   const oldProposals = new Set(was?.proposedApi ?? [])
   const newProposals = new Set(next.manifest.proposedApi ?? [])

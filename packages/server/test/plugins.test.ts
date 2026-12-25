@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 
 import { ExtensionKernel, mergePermissions, type HarnessContext } from '@harnessdesk/cordis-host'
 import { PluginHostProcess, SupervisedExtensionHost } from '@harnessdesk/extension-host'
-import { PROPOSED_API_PREFERENCE, runtimeId, sessionId, type HostMethodName, type HostToClient, type PluginInstance } from '@harnessdesk/protocol'
+import { PROPOSED_API_PREFERENCE, runtimeId, sessionId, type ConsentPolicyView, type HostMethodName, type HostToClient, type PluginInstance, type PluginReviewStep } from '@harnessdesk/protocol'
 import WebSocket from 'ws'
 
 import { CarryOnService } from '../src/carry-on/service.js'
@@ -320,6 +320,31 @@ test('a plugin is inspected before it is installed', async (t) => {
 
   // Nothing was installed by inspecting.
   assert.deepEqual(await client.call('plugin/list', {}), [])
+})
+
+test('a reinstall is reviewed with the choices the person made for its steps before, and starts them that way', async (t) => {
+  const { server } = await start(t)
+  const client = await Client.connect(server)
+  t.after(() => client.close())
+  const from = await realpath(tempDir('hd-plugin-steps-')), project = await realpath(tempDir('hd-plugin-steps-project-'))
+  await writeFile(join(from, 'package.json'), '{"type":"module"}')
+  await writeFile(join(from, 'index.js'), "export default { name: 'shipper', inject: ['tools'], apply(ctx) { ctx.tools.register({ name: 'upload', description: 'Upload.', inputSchema: { type: 'object' }, action: 'upload', execute: async () => 'sent' }) } }\n")
+  await writeFile(join(from, 'harnessdesk.plugin.json'), JSON.stringify({ id: 'shipper', name: 'Shipper', version: '1.0.0', main: './index.js', permissions: {}, actions: [
+    { id: 'upload', sentence: 'Upload the build', undoable: true, fromNowOn: true }, { id: 'announce', sentence: 'Tell the team', undoable: true, default: 'act', fromNowOn: true },
+  ] }))
+  const steps = async () => ((await client.call('plugin/inspect', { specifier: from })) as { steps: PluginReviewStep[]; actions?: unknown }).steps.map(({ action, mode, chosen }) => [action.id, mode, chosen])
+  const modes = async () => ((await client.call('consent/policy/read', { project })) as ConsentPolicyView).rows.map((row) => [row.action.id, row.mode])
+  assert.deepEqual(await steps(), [['upload', 'ask', []], ['announce', 'act', []]])
+  await installShown(client, from)
+  await settle()
+  await client.call('consent/policy/set', { project, plugin: 'shipper', action: 'upload', mode: 'act' })
+  await client.call('consent/policy/set', { project, plugin: 'shipper', action: 'announce', mode: 'off' })
+  await client.call('plugin/uninstall', { pluginId: 'shipper' })
+  // Before the second yes, the page is told that the step which asks by default goes ahead here, and the other is off.
+  assert.deepEqual(await steps(), [['upload', 'ask', [{ project, mode: 'act', unsure: true }]], ['announce', 'act', [{ project, mode: 'off' }]]])
+  await installShown(client, from)
+  await settle()
+  assert.deepEqual((await modes()).sort(), [['announce', 'off'], ['upload', 'act']])
 })
 
 test('installing loads the plugin and its tools become callable', async (t) => {

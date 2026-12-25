@@ -115,12 +115,13 @@ const wordCountUpdate = {
     from: { version: '0.3.1' },
     changes: [
       { area: 'permission' as const, change: 'added' as const, line: 'Reach api.example.com' },
-      { area: 'action' as const, change: 'changed' as const, line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+      { area: 'action' as const, change: 'changed' as const, line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone', step: { id: 'post', was: 'ask' as const, now: 'ask' as const } },
       { area: 'proposal' as const, change: 'removed' as const, line: 'Uses the proposed API jobs' },
       { area: 'requirement' as const, change: 'added' as const, line: 'Needs pandoc on this computer' },
     ],
     apiStep: { from: 1, to: 2, guide: 'https://github.com/HarnessDesk/HarnessDesk/blob/main/docs/plugin-api/upgrades/2.0.0.md' },
   },
+  steps: [{ action: { id: 'post', sentence: 'Post the count to the pull request', undoable: false, audience: 'public' as const, defaultMode: 'ask' as const, fromNowOn: false }, mode: 'ask' as const, chosen: [] }],
 }
 // Allow proposed APIs: a released build with it off, unless the frame asks for a build run from source
 // or shows the plugin with secrets, which runs only with it on.

@@ -171,6 +171,21 @@ it('the index address is empty by default, and setting it hands the address to t
   expect(store.setPluginIndex).toHaveBeenCalledWith('https://example.com/plugins.json')
 })
 
+it('with no index set, one button sets HarnessDesk’s own, and nothing is set or read before it is pressed', async () => {
+  const { store } = mount({ pluginIndex: { url: null, entries: [] } })
+  const section = container.querySelector('[data-plugin-section="index"]')!
+  expect(store.setPluginIndex).not.toHaveBeenCalled()
+  expect(button('Read again', section)).toBeUndefined()
+  await act(async () => button('Use HarnessDesk’s index', section)!.click())
+  expect(store.setPluginIndex).toHaveBeenCalledOnce()
+  expect(store.setPluginIndex).toHaveBeenCalledWith('https://harnessdesk.app/plugins.json')
+  // An index of the person's own is never offered another.
+  act(() => root.unmount())
+  root = createRoot(container)
+  mount()
+  expect(button('Use HarnessDesk’s index', container.querySelector('[data-plugin-section="index"]')!)).toBeUndefined()
+})
+
 it('a git install’s page names the commit it runs and the digest it was installed with', async () => {
   mount()
   const opener = [...container.querySelectorAll('button[class*="_rowButton_"]')].find((one) => one.textContent?.includes('Release notes'))!

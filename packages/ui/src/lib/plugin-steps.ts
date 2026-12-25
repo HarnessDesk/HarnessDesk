@@ -1,0 +1,60 @@
+import { CONSENT_MODES, type ConsentMode, type PluginGrantChange, type PluginReviewStep, type PluginReviewStepChoice } from '@harnessdesk/protocol'
+
+import { folderName } from './projects'
+
+/**
+ * How a plugin's steps will start, as the review of an install or an update says it: from the mode the host will hold
+ * each to, the person's own kept choices counted in, never from the default the plugin names.
+ */
+
+/** The groups a review lists steps under, by the loosest mode one has in any project here: a step that starts by itself anywhere is never under the ones that wait. */
+export const STEP_GROUPS: readonly { readonly mode: ConsentMode; readonly title: string }[] = [
+  { mode: 'ask', title: 'Steps that wait for you' },
+  { mode: 'act', title: 'Steps that start without asking you' },
+  { mode: 'observe', title: 'Steps the plugin is asked to try as a dry run' },
+  { mode: 'off', title: 'Steps that are off' },
+]
+
+export const loosestMode = (step: PluginReviewStep): ConsentMode =>
+  [step.mode, ...step.chosen.map(choice => choice.mode)].reduce((a, b) => CONSENT_MODES.indexOf(b) > CONSENT_MODES.indexOf(a) ? b : a)
+
+/** Projects as a sentence names them, the open one first: two by name, the rest by how many. */
+const places = (projects: readonly string[], open: string | null): string => {
+  const names = [...projects].sort((a, b) => Number(b === open) - Number(a === open)).map(folderName)
+  return names.length > 2 ? `${names[0]}, ${names[1]} and ${names.length - 2} more` : names.join(' and ')
+}
+
+const choiceLine = (choice: PluginReviewStepChoice, where: string): string =>
+  choice.lapsed ? `Asks you${choice.was === 'ask' ? '' : ' again'} in ${where}`
+    : choice.mode === 'act' ? `Goes ahead without asking in ${where}, as you chose before${choice.unsure ? ', unless it changed since' : ''}`
+      : choice.mode === 'observe' ? `A dry run in ${where}, as you chose before`
+        : choice.mode === 'off' ? `Off in ${where}, as you chose before`
+          : `Asks you in ${where}, as you chose before`
+
+const ELSEWHERE: Readonly<Record<ConsentMode, string>> = {
+  ask: 'Waits for you in other projects', act: 'Goes ahead without asking in other projects', observe: 'A dry run in other projects', off: 'Off in other projects',
+}
+const NOW: Readonly<Record<ConsentMode, string>> = {
+  ask: 'It now waits for you', act: 'It now goes ahead without asking', observe: 'It now starts as a dry run', off: 'It is now off',
+}
+
+/** What the step's group does not say: a default this update changes, and the projects where the person's choice decides. */
+export const stepLines = (step: PluginReviewStep, open: string | null, change?: PluginGrantChange['step']): string[] => {
+  const lines: string[] = []
+  // A step nobody chose for is asked about whatever its default, once a table of choices could not be read: no default changes then.
+  if (change?.was !== undefined && change.was !== change.now && step.mode === change.now) lines.push(NOW[step.mode])
+  const said = new Map<string, { readonly choice: PluginReviewStepChoice; readonly projects: string[] }>()
+  for (const choice of step.chosen) {
+    const key = choiceLine(choice, '')
+    const held = said.get(key)
+    if (held) held.projects.push(choice.project)
+    else said.set(key, { choice, projects: [choice.project] })
+  }
+  for (const { choice, projects } of said.values()) lines.push(choiceLine(choice, places(projects, open)))
+  if (loosestMode(step) !== step.mode) lines.push(ELSEWHERE[step.mode])
+  return lines
+}
+
+/** Whether how a step really starts changes with this update, in any project, though the plugin declares it as before. */
+export const startsOtherwise = (step: PluginReviewStep): boolean =>
+  step.chosen.some(choice => choice.was !== undefined && choice.was !== choice.mode)

@@ -168,14 +168,30 @@ export const readPluginActions = (value: unknown): { readonly actions: readonly 
 }
 
 /**
- * What a review says beside a step whose own default is not to ask, before the person agrees to the plugin: a step that
- * starts at Act would otherwise first be known from what it did. Nothing for one that asks.
+ * A step of a package being reviewed, with how it will really start on this desk once it is installed. A choice the
+ * person made for a step is kept by the plugin's id, also after an uninstall, so a step whose default is to ask can
+ * start by itself, and one that would go ahead can be off. The host works it out (`ConsentPolicy.review`).
  */
-export const pluginStepNote = (action: Pick<PluginAction, 'defaultMode'>): string | undefined =>
-  action.defaultMode === 'act' ? 'Goes ahead without asking, until you change it in Settings › Lead › Plugin steps'
-    : action.defaultMode === 'observe' ? 'Only a dry run, until you change it in Settings › Lead › Plugin steps'
-      : action.defaultMode === 'off' ? 'Off, until you turn it on in Settings › Lead › Plugin steps'
-        : undefined
+export interface PluginReviewStep {
+  readonly action: PluginAction
+  /** How it starts in a project where the person chose nothing for it. */
+  readonly mode: ConsentMode
+  /** The projects where a choice the person made decides otherwise, or decides otherwise than it does for the installed copy. */
+  readonly chosen: readonly PluginReviewStepChoice[]
+}
+
+export interface PluginReviewStepChoice {
+  /** The project's folder. */
+  readonly project: string
+  /** The mode in force there with this package. */
+  readonly mode: ConsentMode
+  /** The mode in force there now, for a plugin that is installed. */
+  readonly was?: ConsentMode
+  /** The person's choice does not hold for this package, so the step is asked about: a lasting yes to another copy, or a mode no longer offered. */
+  readonly lapsed?: true
+  /** An Act the person gave a plugin in a folder, whose code can change in place: it is asked about if the step's tools did. */
+  readonly unsure?: true
+}
 
 /** A character that does not show, as its escape: `\u202e`, or `\u{e0041}` past the first plane. */
 const escaped = (char: string): string => {

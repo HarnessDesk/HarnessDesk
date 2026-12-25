@@ -135,12 +135,18 @@ const updateStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app(
           from: { version: '0.3.1' },
           changes: [
             { area: 'permission', change: 'added', line: 'Reach api.example.com' },
-            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone' },
+            { area: 'action', change: 'changed', line: 'Post the count to the pull request', was: 'Post the count as a comment', note: 'It can no longer be undone', step: { id: 'post', was: 'ask', now: 'ask' } },
+            { area: 'action', change: 'changed', line: 'Update the badge', note: 'It now offers From now on', step: { id: 'badge', was: 'ask', now: 'act' } },
             { area: 'proposal', change: 'removed', line: 'Uses the proposed API jobs' },
             { area: 'requirement', change: 'added', line: 'Needs pandoc on this computer' },
           ],
           apiStep: { from: 1, to: 2, guide: 'https://github.com/HarnessDesk/HarnessDesk/blob/main/docs/plugin-api/upgrades/2.0.0.md' },
         },
+        steps: [
+          { action: { id: 'post', sentence: 'Post the count to the pull request', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }, mode: 'ask', chosen: [] },
+          { action: { id: 'badge', sentence: 'Update the badge', undoable: true, audience: 'public', defaultMode: 'act', fromNowOn: true }, mode: 'act', chosen: [] },
+          { action: { id: 'comment', sentence: 'Answer a comment', undoable: true, audience: 'public', defaultMode: 'ask', fromNowOn: true }, mode: 'ask', chosen: [{ project: '/work/acme-app', mode: 'ask', was: 'act', lapsed: true }] },
+        ],
       }
     : undefined,
 }
@@ -158,21 +164,35 @@ const elsewhereStore = previewStore({ ...store.getSnapshot(), theme, plugins: [a
     : undefined,
 }
 
-/** A first install: the steps that wait and the one that starts without asking, proposed APIs in a released build with them off, and a secret kept from an earlier install. */
-const proposalsStore = previewStore({ ...store.getSnapshot(), theme, plugins: [], proposedApi: { packaged: true, saved: false, allowed: false } })
-;(proposalsStore as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = {
-  request: async (method: string) => method === 'plugin/inspect'
-    ? {
-        id: 'release-checks', name: 'Release checks', description: 'Checks a release before it goes out.', version: '1.0.0',
-        permissions: ['Reach api.example.com', 'Sign requests with the “Deploy token” secret you enter for it'],
-        actions: [
-          { id: 'release', sentence: 'Release {build} to everyone', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false },
-          { id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'act', fromNowOn: true },
-        ],
-        proposedApi: ['jobs', 'secrets'], keptSecrets: ['Deploy token'], alreadyInstalled: false, manifestDigest: 'f'.repeat(64),
-      }
-    : undefined,
+/** A plugin's steps in a review, each by how it will really start: its default, or what the person chose for it before an uninstall. */
+const STEPS = [
+  { action: { id: 'release', sentence: 'Release {build} to everyone', undoable: false, audience: 'public', defaultMode: 'ask', fromNowOn: false }, mode: 'ask', chosen: [] },
+  { action: { id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'act', fromNowOn: true }, mode: 'act', chosen: [] },
+]
+const KEPT_STEPS = [
+  STEPS[0],
+  { action: { id: 'upload', sentence: 'Upload {build} for testing', undoable: true, audience: 'private', defaultMode: 'ask', fromNowOn: true }, mode: 'ask', chosen: [{ project: '/work/acme-app', mode: 'act' }] },
+  { action: { id: 'notes', sentence: 'Draft the release notes', undoable: true, audience: 'private', defaultMode: 'observe', fromNowOn: true }, mode: 'observe', chosen: [] },
+  { action: { id: 'announce', sentence: 'Tell the team', undoable: true, audience: 'private', defaultMode: 'off', fromNowOn: true }, mode: 'off', chosen: [] },
+]
+const releaseChecks = (over: object) => ({
+  id: 'release-checks', name: 'Release checks', description: 'Checks a release before it goes out.', version: '1.0.0',
+  permissions: ['Reach api.example.com', 'Sign requests with the “Deploy token” secret you enter for it'], alreadyInstalled: false, manifestDigest: 'f'.repeat(64), ...over,
+})
+const inspecting = (answer: () => object, over: object = {}) => {
+  const fixture = previewStore({ ...store.getSnapshot(), theme, plugins: [], proposedApi: { packaged: true, saved: false, allowed: false }, ...over })
+  ;(fixture as unknown as { transport: { request: (method: string) => Promise<unknown> } }).transport = { request: async (method: string) => method === 'plugin/inspect' ? answer() : undefined }
+  return fixture
 }
+
+/** A first install: the steps that wait and the one that starts without asking, proposed APIs in a released build with them off, and a secret kept from an earlier install. */
+const proposalsStore = inspecting(() => releaseChecks({ steps: STEPS, proposedApi: ['jobs', 'secrets'], keptSecrets: ['Deploy token'] }))
+/** A reinstall: a step whose default is to ask goes ahead in the project where the person once said so. */
+const keptStore = inspecting(() => releaseChecks({ steps: KEPT_STEPS }))
+/** Refused once it was read, for what this computer lacks. */
+const refusedStore = inspecting(() => releaseChecks({ steps: STEPS, refused: 'Release checks needs pandoc, which is not on this computer. Nothing was installed.' }))
+/** Refused before it could be read. */
+const unreadStore = inspecting(() => { throw new Error('The package fetched for release-checks is not the one the index lists: its digest differs, so nothing was installed.') })
 
 /** Uninstall asked first: the saved data and stored secrets it deletes, and the choice to keep the secrets. */
 const uninstallStore = previewStore({ ...store.getSnapshot(), theme, plugins: [app('release-checks', 'Release checks', { app: undefined })] })
@@ -220,6 +240,15 @@ export const AppTierFrames = () => {
         <Mount with={proposalsStore}><Themed />{proposals && <InstallPlugin source="index:release-checks@1.0.0" purpose="index" onClose={() => setProposals(false)} />}</Mount>
       </div>
     </Frame>}
+    {([
+      ['kept', 'A reinstall — each step by how it will really start, the choices made before counted in', keptStore, 760],
+      ['unmet', 'A package refused once it was read — why, and Try again', refusedStore, 620],
+      ['unread', 'A package that could not be read — why, and Try again', unreadStore, 320],
+    ] as const).map(([name, title, fixture, height]) => show(name) && <Frame key={name} id={`app-${name}`} title={title}>
+      <div className="relative" style={{ transform: 'translateZ(0)', height }}>
+        <Mount with={fixture}><Themed />{proposals && <InstallPlugin source="index:release-checks@1.0.0" purpose="index" onClose={() => setProposals(false)} />}</Mount>
+      </div>
+    </Frame>)}
     {show('uninstall') && <Frame id="app-uninstall" title="Uninstall, asked first — the saved data and secrets it deletes, and keeping the secrets">
       <div className="relative h-[480px]" style={{ transform: 'translateZ(0)' }}>
         <Mount with={uninstallStore}><Themed />{uninstall && <UninstallPlugin pluginId="release-checks" name="Release checks" onCancel={() => setUninstall(false)} onConfirmed={() => setUninstall(false)} />}</Mount>

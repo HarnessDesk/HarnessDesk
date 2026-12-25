@@ -85,11 +85,14 @@ export const pluginMethods = {
   },
 
   'plugin/inspect': async (ctx, params) => {
-    const { secrets, ...inspected } = await ctx.extensions().inspectPlugin(params.specifier, {
+    const { secrets, actions, ...read } = await ctx.extensions().inspectPlugin(params.specifier, {
       index: savedIndex(ctx),
       ...(params.projectPlugin !== undefined ? { projectPlugin: params.projectPlugin } : {}),
       ...(params.gitCommit !== undefined ? { gitCommit: params.gitCommit } : {}),
     })
+    // How each step would start here, before it is agreed to: its default, or what the person chose for it before.
+    const steps = actions?.length ? await ctx.consent.review({ id: read.id, source: read.source, actions, ...(read.version !== undefined ? { version: read.version } : {}) }) : undefined
+    const inspected = { ...read, ...(steps ? { steps } : {}) }
     if (inspected.alreadyInstalled || !secrets?.length) return inspected
     // A secret kept when an earlier copy of this id was uninstalled is signed
     // with again where this package declares it by the same name and kind, so

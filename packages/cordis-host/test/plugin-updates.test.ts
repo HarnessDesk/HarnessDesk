@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 
-import { gitSpecifier, pluginStepNote, type PluginIndexEntry } from '@harnessdesk/protocol'
+import { gitSpecifier, type PluginIndexEntry } from '@harnessdesk/protocol'
 
 import {
   ConsentRecord,
@@ -253,13 +253,27 @@ test('a grant change names actions, proposals and requirements one by one, and a
     { manifest: now as never, bytes: raw({ ...now, requires: { os: ['darwin', 'linux'] } }) },
   )
   assert.deepEqual(changes, [
-    { area: 'action', change: 'changed', line: 'Publish the build', note: 'It can now be undone' },
-    { area: 'action', change: 'added', line: 'Post to the team channel' },
+    { area: 'action', change: 'changed', line: 'Publish the build', note: 'It can now be undone', step: { id: 'publish', was: 'ask', now: 'ask' } },
+    { area: 'action', change: 'added', line: 'Post to the team channel', step: { id: 'notify', now: 'ask' } },
     { area: 'proposal', change: 'added', line: 'Uses the proposed API screens' },
     { area: 'proposal', change: 'removed', line: 'Uses the proposed API jobs' },
     { area: 'requirement', change: 'changed', line: 'Runs only on Linux, macOS', was: 'Runs only on macOS' },
   ])
   assert.deepEqual(grantChanges({ manifest: was as never, bytes: raw(was) }, { manifest: was as never, bytes: raw(was) }), [])
+})
+
+test('a step whose default changes only in effect is a change, and one the host holds as before is none', () => {
+  const step = { id: 'upload', sentence: 'Upload the build', undoable: true, default: 'act', fromNowOn: false }
+  const steps = (...actions: object[]) => ({ manifest: { id: 'sample', name: 'Sample', actions } as never, bytes: Buffer.from('{}') })
+  const changes = (was: object[], now: object[]) => grantChanges(steps(...was), steps(...now))
+  // Act with no lasting yes allowed is held to Ask, so allowing one is what makes the step start by itself.
+  assert.deepEqual(changes([step], [{ ...step, fromNowOn: true }]), [
+    { area: 'action', change: 'changed', line: 'Upload the build', note: 'It now offers From now on', step: { id: 'upload', was: 'ask', now: 'act' } },
+  ])
+  // A public step that cannot be undone is asked about whatever it declares: nothing changes for the person.
+  const release = { id: 'release', sentence: 'Release the build', undoable: false }
+  assert.deepEqual(changes([release], [{ ...release, default: 'act', fromNowOn: true }]), [])
+  assert.deepEqual(changes([{ ...step, fromNowOn: true }], []), [{ area: 'action', change: 'removed', line: 'Upload the build', step: { id: 'upload', was: 'act' } }])
 })
 
 test('an update check asks npm for the newest version, and a source that does not answer says why without stopping the rest', async () => {
@@ -418,7 +432,7 @@ test('the review of an install names the proposed APIs the plugin uses, and of o
   assert.deepEqual(signing.secrets, [{ name: 'deploy', label: 'Deploy token', kind: 'bearer' }])
 })
 
-test('the review of a first install names the steps the plugin declares, and says which start without asking', async (t) => {
+test('the review of a first install names the steps the plugin declares, with the default the host holds each to', async (t) => {
   await withPluginsRoot(t)
   const dir = await scratch(t, 'stepping')
   await cp(FIXTURE, dir, { recursive: true })
@@ -433,12 +447,10 @@ test('the review of a first install names the steps the plugin declares, and say
   t.after(() => kernel.dispose())
   const shown = await kernel.inspectPlugin(dir)
   assert.deepEqual(shown.actions?.map(({ id, defaultMode }) => [id, defaultMode]), [['release', 'ask'], ['upload', 'act'], ['post', 'ask']])
-  assert.match(pluginStepNote(shown.actions![1]!) ?? '', /without asking/)
-  assert.equal(pluginStepNote(shown.actions![0]!), undefined)
-  // An update that adds such a step says it too, in a group titled for the steps that wait.
+  // An update that adds them carries the same defaults.
   const next = parseManifest({ ...SAMPLE, actions }, { path: join(dir, MANIFEST_FILENAME), directory: dir, source: { kind: 'local', path: dir } }).manifest
   const changes = grantChanges({ manifest: null, bytes: null }, { manifest: next, bytes: Buffer.from('{}') })
-  assert.deepEqual(changes.filter((one) => one.area === 'action').map((one) => one.note?.includes('without asking') ?? false), [false, true, false])
+  assert.deepEqual(changes.filter((one) => one.area === 'action').map((one) => one.step), [{ id: 'release', now: 'ask' }, { id: 'upload', now: 'act' }, { id: 'post', now: 'ask' }])
 })
 
 test('with nothing kept there is nothing to roll back to', async (t) => {

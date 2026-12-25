@@ -1068,7 +1068,7 @@ export class ExtensionKernel implements CapabilityRegistry {
         ...(installed?.bytes ? { baselineDigest: digestOf(installed.bytes) } : {}),
         // The review says so before it is agreed to: the plugin starts only where they are allowed.
         ...(manifest.proposedApi?.length ? { proposedApi: [...manifest.proposedApi] } : {}),
-        // The steps, as the host will hold them, so a first install says which wait for the person and which do not.
+        // The steps, as the host will hold them, so it can say how each would start before the plugin is agreed to.
         ...(manifest.actions?.length ? { actions: readPluginActions(manifest.actions).actions } : {}),
         // So the host can say which secrets kept for this id it would sign with.
         ...(permissions.secrets.length ? { secrets: permissions.secrets.map(({ name, label, kind }) => ({ name, label, kind })) } : {}),

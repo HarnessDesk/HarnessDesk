@@ -8665,7 +8665,7 @@ export class Host {
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
       pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
-      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+      consent: { view: project => this.#consentPolicy.view(project), review: next => this.#consentPolicy.review(next), set: input => this.#consentPolicy.set(input),
         propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },

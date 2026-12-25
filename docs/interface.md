@@ -2469,10 +2469,11 @@ version; **Built in**, **Not installed**, **Other version**, **Other build** or
 **Refused**) and the reason as the row's second line when the chip cannot say
 it. A row the project says where to get carries **Install**, which opens the
 usual install dialog titled **Install for this project**; a package outside
-the project's range or pinned build is refused there, with the reason, and
-Install stays off. An install or an update chosen on this page shows no address
-form: while its package is read the dialog says so, and one that is refused
-gives the reason with **Try again**. A file that does not read is one row that says what is
+the project's range or pinned build is refused there, with the reason and
+**Try again** in place of Install. An install or an update chosen on this page
+shows no address form: while its package is read the dialog says so, and one that
+cannot be read gives the reason with **Try again**. While no plugin index is set,
+its section offers one button, **Use HarnessDesk’s index**. A file that does not read is one row that says what is
 wrong with it. An installed plugin's More menu offers **Pin to this project**.
 
 Model efforts are words beside the description, and endpoint, key and preset
