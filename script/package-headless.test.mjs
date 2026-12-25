@@ -81,7 +81,7 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   await writeFile(join(fixture, 'packages/ui/dist/index.html'), 'interface')
   await mkdir(join(fixture, 'packages/cli/dist/src'), { recursive: true })
   await writeFile(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: ['dist'] }))
-  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '')
+  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '// The command.')
   const dest = join(fixture, 'stage')
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: here })
   // Only the install shell knows the version manager's folder. An SSH command does not.
@@ -151,6 +151,27 @@ test('the archive installs the harnessdesk command beside the host, and it talks
   // Installing the same archive again changes nothing and still succeeds.
   install()
   assert.equal(await readlink(command), join(dest, 'bin/harnessdesk'))
+})
+
+test('an archive whose files were lost is named at the start instead of ending as if all were well', supported, async t => {
+  const { dest, home, env, install, command } = await commandFixture(t, 'hd-empty-test-')
+  const host = join(home, '.local/bin/harnessdesk-host')
+  // An empty program runs, says nothing and succeeds. A power cut soon after unpacking leaves files like that.
+  const flushed = join(home, 'flushed')
+  await mkdir(join(home, 'tools'))
+  await writeFile(join(home, 'tools/sync'), `#!/bin/sh\n[ -L "${host}" ] || : > "${flushed}"\n`, { mode: 0o755 })
+  execFileSync('/bin/sh', [join(dest, 'install.sh')], { env: { ...env, PATH: `${join(home, 'tools')}:${env.PATH}` } })
+  await readFile(flushed)
+  for (const [link, program] of [[host, 'packages/server/dist/src/bin.js'], [command, 'packages/cli/dist/src/bin.js']]) {
+    const body = await readFile(join(dest, program), 'utf8')
+    await writeFile(join(dest, program), '')
+    const { status, stdout, stderr } = spawnSync(link, ['status'], { env, encoding: 'utf8' })
+    assert.deepEqual([status, stdout], [69, ''], program)
+    assert.match(stderr, /This archive is not complete: .* is missing or empty\. Unpack it again/)
+    assert.throws(install, error => error.status !== 0)
+    await writeFile(join(dest, program), body)
+  }
+  install()
 })
 
 test('installing the host leaves a harnessdesk command that is already there alone, and says so', supported, async t => {

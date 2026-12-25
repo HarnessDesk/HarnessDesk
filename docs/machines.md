@@ -50,6 +50,10 @@ sh ./harnessdesk-host/install.sh
 "$HOME/.local/bin/harnessdesk-host" start
 ```
 
+The installer writes the files to the disk before it says it is done. If the power goes
+before that, files can be left empty: unpack the archive again, also when the installer
+prints nothing at all.
+
 If your shell does not find `harnessdesk-host` by its name alone, sign in again or
 use the full path. Use your own version and target in the archive name. `status` prints JSON
 with the version, protocol version, port, private launch token and whether the host is
