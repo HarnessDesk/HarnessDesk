@@ -10,6 +10,7 @@ import {
   isSessionBusy,
   isSessionGone,
   sessionId as makeSessionId,
+  sessionKey,
   SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionGoneError,
@@ -19,6 +20,7 @@ import {
   type Session,
   type RuntimeId,
   type SessionId,
+  type SessionKey,
   type SessionOptions,
   type HostParams,
   type HostResult,
@@ -91,6 +93,45 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
 }
 
 const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
+
+/** The names on their way to an agent for one conversation, and the newest it has taken. Gone once none is on its way. */
+interface Renames { asked: number; open: number; taken: { readonly order: number; readonly title: string } }
+const renamesOf = new WeakMap<HostContext['registry'], Map<SessionKey, Renames>>()
+
+/**
+ * Names a conversation with the agent that keeps its name. Each name goes at once, so one the agent never answers holds
+ * no other up; an older one that settles after a newer one was taken may have replaced it, so the newer is put back.
+ */
+async function nameWithAgent(ctx: HostContext, runtime: RuntimeId, id: SessionId, title: string, send: () => Promise<void>): Promise<void> {
+  const all = renamesOf.get(ctx.registry) ?? new Map<SessionKey, Renames>()
+  renamesOf.set(ctx.registry, all)
+  const key = sessionKey(runtime, id)
+  const renames = all.get(key) ?? { asked: 0, open: 0, taken: { order: 0, title: '' } }
+  all.set(key, renames)
+  let order = ++renames.asked
+  renames.open++
+  const list = (name: string) => ctx.sessionIndex.setTitle(runtime, id, name.trim() || null)
+  try {
+    await send()
+    if (order > renames.taken.order) {
+      renames.taken = { order, title }
+      list(title)
+    }
+  } finally {
+    try {
+      // Also after a failure: a request that was given up on may still have been acted on.
+      while (order < renames.taken.order) {
+        const newest = renames.taken
+        order = newest.order
+        // Only on a handle that is open: a name must not reopen a conversation the person has closed or archived.
+        await ctx.registry.get(runtime, id)?.live?.setTitle(newest.title)
+        if (renames.taken === newest) list(newest.title)
+      }
+    } finally {
+      if (--renames.open === 0) all.delete(key)
+    }
+  }
+}
 
 const folderKey = (cwd: string): string => {
   try { return realpathSync(cwd) } catch { return resolve(cwd) }
@@ -659,11 +700,12 @@ export const sessionMethods = {
     // bottom, which is how three conversations on one agent stayed three
     // rows all called after the agent.
     if (runtime.info.capabilities.nameHistory) {
-      await (await ctx.sessions.live(params)).setTitle(params.title)
+      await nameWithAgent(ctx, runtime.info.id, makeSessionId(params.sessionId), params.title,
+        async () => (await ctx.sessions.live(params)).setTitle(params.title))
     } else {
       await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
+      ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
     }
-    ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
     return null
   },
 
