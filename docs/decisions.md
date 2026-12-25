@@ -11315,16 +11315,25 @@ person's terminal is the desk.
 - **The window's question, not a second one.** `harnessdesk-host steps answer`
   offers what `PersonStepDialog` offers and answers through the same calls
   (`flow/review/decide`, `flow/review/again`, `team/intent`). Where an attempt
-  lands, whether anything is left to merge and what each answer is called are
-  read by both from `packages/protocol/src/person-answer.ts`.
-- **It names the commit that was shown.** The attempts are read again after the
-  yes, and one that moved meanwhile is refused with nothing written.
+  lands, whether anything is left to merge, what each answer is called and what
+  the Run does after it are read by both from
+  `packages/protocol/src/person-answer.ts`.
+- **It answers for the commit that was shown.** The attempts are read again after
+  the yes, and one that moved meanwhile is refused with nothing written. *Review
+  again* is the exception and says so: the reviewer reads the branch as it is by
+  then.
+- **The branch is read once more right before the merge**, for the window too. A
+  checkout that another program switched while the merge was prepared is not
+  merged into. Git has no merge that names its destination, so the moment between
+  that reading and Git's own is left.
 - **A terminal, and not one the host opened.** An agent told to get a change
   merged can find this command, and can open a terminal to run it in. So the
   command walks up from itself and refuses when it finds the host. This stops an
   accident. A program that means to get past it can: it runs as the same user.
 - **What agents wrote is marked line by line** (`|`), so none of it can pass for a
-  line the command wrote, and the facts stand under it, next to the question.
+  line the command wrote, and the facts stand under it, next to the question. The
+  command folds long lines itself: a line the terminal folds goes on in the first
+  column, without the mark.
 - **Rejected:** letting `harnessdesk card answer` take a review step. That command
   is for scripts, and its switch lets every one of them answer.
 - **Rejected:** a flag that skips the questions. The questions are the point.

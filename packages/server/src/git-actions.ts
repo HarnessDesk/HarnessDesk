@@ -632,11 +632,12 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
   const branch = await currentBranch(root)
-  if (expectedBranch !== undefined && branch !== expectedBranch) {
-    throw new Error('The destination branch changed. Close this question and check Changes before merging.')
-  }
+  const moved = 'The destination branch changed. Close this question and check Changes before merging.'
+  if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
   const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
+  // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
+  if (expectedBranch !== undefined && prepare && await currentBranch(root) !== expectedBranch) throw new Error(moved)
   check?.()
   try {
     await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])

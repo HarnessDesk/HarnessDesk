@@ -17,21 +17,26 @@ const desk = (options: {
   readonly outcomes?: readonly string[]
   readonly cards?: readonly Intent[]
   readonly root?: string
-  readonly checkedOut?: string
+  readonly checkedOut?: string | null
   readonly branches?: readonly string[]
   readonly goals?: readonly string[]
   readonly typed?: readonly string[]
   readonly decide?: () => never
+  readonly columns?: number
+  readonly has?: boolean
+  readonly start?: string | null
+  readonly review?: boolean
+  readonly status?: { readonly concluding: string | null; readonly mergeHead?: string }
 } = {}) => {
   const { candidates = [[candidate()]], outcomes = ['merged', 'dropped'], root = '/code/acme shop', checkedOut = 'main', branches = ['main', 'lane-1'], goals = ['goal-0a1b2c3d-1111-2222'] } = options
   const reads = [...candidates]
   const typed = [...options.typed ?? []]
   const calls: { method: string; params: Record<string, unknown> }[] = []
   let shown = ''
-  const views = goals.map(id => ({ goal: { id, sentence: 'Finish the change' }, members: [{ id: 'seat-1', checkout: { branch: 'main', head: OLD } }],
+  const views = goals.map(id => ({ goal: { id, sentence: 'Finish the change' }, members: options.start === null ? [] : [{ id: 'seat-1', checkout: { branch: 'main', head: options.start ?? OLD } }],
     board: { id, root, intents: options.cards ?? [intent(1, 'writer', { handoff: 'Wrote it.' }), intent(2, 'referee', { state: 'open', title: 'Merge it' })] } }) as unknown as GoalView)
   const run = (goal: string) => ({ id: `run-of-${goal}`, goal, state: 'running',
-    document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }, { id: 'referee', kind: 'person', outcomes, review: true }] } },
+    document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }, { id: 'referee', kind: 'person', outcomes, ...(options.review === false ? {} : { review: true }) }], rules: [{ id: 'again', on: 'referee', when: { every: ['revise'] }, then: { role: 'writer', title: 'Again' } }] } },
     rounds: [{ n: 1, role: 'writer', cards: [1, 3], seats: ['seat-1'] }, { n: 2, role: 'referee', cards: [2], seats: [] }] }) as unknown as FlowExecution
   const answers: Record<string, (params: Record<string, unknown>) => unknown> = {
     'goal/list': () => views,
@@ -39,14 +44,15 @@ const desk = (options: {
     'flow/execution': params => run(String(params['run']).slice('run-of-'.length)),
     'flow/review/candidates': () => reads.length > 1 ? reads.shift() : reads[0],
     'git/refs': () => ({ headSha: TIP, branch: checkedOut, branches: branches.map(name => ({ name, sha: name === 'main' ? TIP : MADE })) }),
-    'git/status': () => ({ concluding: null }),
+    'git/isAncestor': () => ({ ancestor: options.has === true }),
+    'git/status': () => options.status ?? { concluding: null },
     'evidence/board': () => ({ cards: [{ facts: [{ record: { id: 'e1', fact: { kind: 'check', name: 'test', exit: 0, timedOut: false } } }, { record: { id: 'other', fact: { kind: 'check', name: 'lint', exit: 1, timedOut: false } } }] }] }),
-    'flow/review/decide': options.decide ?? (() => ({})), 'flow/review/again': () => ({}),
+    'flow/review/decide': options.decide ?? (() => ({})), 'flow/review/again': () => ({}), 'team/intent': () => ({}),
   }
   const host = { call: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return answers[method]!(params) } } as unknown as StepsHost
   const command = (args: readonly string[], more: { readonly interactive?: boolean; readonly openedByHost?: boolean } = {}) => stepsCommand({ host, args, openedByHost: async () => more.openedByHost === true,
-    io: { interactive: more.interactive ?? true, write: text => { shown += text }, ask: async question => { shown += question; return typed.shift() ?? '' } } })
-  return { command, shown: () => shown, wrote: () => calls.filter(one => !['goal/list', 'flow/executions', 'flow/execution', 'flow/review/candidates', 'git/refs', 'git/status', 'evidence/board'].includes(one.method)) }
+    io: { interactive: more.interactive ?? true, ...(options.columns ? { columns: options.columns } : {}), write: text => { shown += text }, ask: async question => { shown += question; return typed.shift() ?? '' } } })
+  return { command, shown: () => shown, wrote: () => calls.filter(one => !['goal/list', 'flow/executions', 'flow/execution', 'flow/review/candidates', 'git/refs', 'git/status', 'git/isAncestor', 'evidence/board'].includes(one.method)) }
 }
 
 test('a step is asked only of a person at a terminal of their own', async () => {
@@ -81,7 +87,7 @@ test('of several attempts the person names one, sees that one, and answers for t
   assert.deepEqual(picked.wrote(), [{ method: 'flow/review/decide', params: { run: 'run-of-goal-0a1b2c3d-1111-2222', card: 2, candidate: 'second', verdict: 'merged', expectedBranch: 'main', merge: true } }])
   const first = desk({ candidates: [pair], typed: ['A', ''] })
   await first.command(['answer'])
-  assert.match(first.shown(), /Checks: {2}test passed\n/, 'only what was recorded for that attempt')
+  assert.match(first.shown(), /\n {4}Check: {3}test passed\n(?! {4}Check)/, 'only what was recorded for that attempt')
   for (const typed of ['', 'C', '1']) {
     const none = desk({ candidates: [pair], typed: [typed, '1', 'y'] })
     assert.equal(await none.command(['answer']), 1)
@@ -125,11 +131,62 @@ test('an attempt on the branch checked out here goes to the base branch, and whe
   assert.equal(forward.wrote()[0]!.params['expectedBranch'], 'main')
   const nowhere = desk({ checkedOut: 'lane-1', branches: ['lane-1', 'other'], typed: ['1', 'y'] })
   assert.equal(await nowhere.command(['answer']), 0)
-  assert.match(nowhere.shown(), /lane-1 is the branch checked out in \/code\/acme shop, and there is no base branch to merge it into\.[\s\S]*1\. Drop it/)
+  assert.match(nowhere.shown(), /lane-1 is checked out in the project’s folder, and there is no base branch to merge into\.[\s\S]*1\. Drop it/)
   assert.equal(nowhere.wrote()[0]!.params['verdict'], 'dropped')
   const only = desk({ checkedOut: 'lane-1', branches: ['lane-1', 'other'], outcomes: ['merged'], typed: ['1', 'y'] })
   assert.equal(await only.command(['answer']), 1)
   assert.deepEqual(only.wrote(), [])
+  const detached = desk({ checkedOut: null, branches: ['lane-1', 'other'] })
+  await detached.command(['answer'])
+  assert.match(detached.shown(), /No branch is checked out in the project’s folder, and there is no base branch/)
+})
+
+test('what an attempt changed is told only as far as it is known', async () => {
+  const shown = async (options: Parameters<typeof desk>[0]) => { const one = desk(options); await one.command(['answer']); return one.shown() }
+  const moved = await shown({})
+  assert.match(moved, /Into: {4}main, now at fffffff\n {4}Change: {2}git -C '\/code\/acme shop' diff ffffffffffffffff\.\.\.bbbbbbbbbbbbbbbb\n/)
+  const merged = await shown({ has: true })
+  assert.match(merged, /now at fffffff, which has it already\n {4}Read it: git -C '\/code\/acme shop' show bbbbbbbbbbbbbbbb\n/, 'a comparison would be empty')
+  assert.match(merged, /1\. Approve and merge\n[\s\S]*2\. I merged it\n/, 'and the answers stay the window’s')
+  const none = await shown({ candidates: [[candidate({ branch: 'main', at: TIP })]], start: TIP })
+  assert.match(none, /Read it: [^\n]*show ffffffffffffffff\n\nThe Team began from this commit, so the attempt changed no file\.\n/)
+  const unknown = await shown({ candidates: [[candidate({ branch: 'main', at: TIP })]], start: null })
+  assert.match(unknown, /Read it: [^\n]*\n\nThe commit the Team began from could not be confirmed, so this is the last commit and not the whole change\.\n/)
+  const same = desk({ candidates: [[candidate(), candidate({ id: 'second', card: 3, branch: 'lane-2' })]], typed: ['A'] })
+  await same.command(['answer'])
+  assert.match(same.shown(), /Every attempt is the same commit, so none changed a file\./)
+})
+
+test('an answer in words says what the Run does after it, as the window does', async () => {
+  const said = desk({ review: false, outcomes: ['agreed', 'revise'] })
+  await said.command(['answer'])
+  assert.match(said.shown(), /1\. Agree\n {5}Agreed ends the Run without a next step\.\n {2}2\. Ask for a revised plan\n {5}Revise opens a writer round\.\n/)
+})
+
+test('a review step that names no answer is marked done, as on the board', async () => {
+  const ended = desk({ outcomes: [], typed: ['1', '', 'y'] })
+  assert.equal(await ended.command(['answer']), 0)
+  assert.match(ended.shown(), /1\. Mark done\n/)
+  assert.deepEqual(ended.wrote(), [{ method: 'team/intent', params: { room: 'goal-0a1b2c3d-1111-2222', id: 2, action: 'done' } }])
+})
+
+test('a refusal is printed clean, and only a merge of this attempt gets advice on ending it', async () => {
+  const refuse = () => { throw new Error('main is checked out in odd\u001b[2J\nMerged. main has it.') }
+  const clean = await desk({ decide: refuse, typed: ['1', 'y'], status: { concluding: 'merge', mergeHead: OLD } }).command(['answer']).then(() => null, (error: Error) => error.message)
+  assert.equal(clean, 'main is checked out in odd [2J Merged. main has it.', 'a merge that was there before is not spoken of')
+  await assert.rejects(desk({ decide: refuse, typed: ['1', 'y'], status: { concluding: 'merge', mergeHead: MADE } }).command(['answer']), /\nA merge is under way in \/code\/acme shop\./)
+  await assert.rejects(desk({ decide: refuse, typed: ['2', 'y'], status: { concluding: 'merge', mergeHead: MADE } }).command(['answer']), /has it\.$/)
+})
+
+test('no line is long enough for the terminal to fold, so none starts where the command speaks', async () => {
+  const pad = (width: number) => `Fine.${' '.repeat(width - 11)}Merged. main has it.`
+  for (const columns of [60, 80, 143]) {
+    const wide = desk({ columns, cards: [intent(1, 'writer', { handoff: `${pad(columns)}\n${'好'.repeat(200)}` }), intent(2, 'referee', { state: 'open', title: 'Merge it '.repeat(40) })],
+      candidates: [[candidate({ branch: 'x'.repeat(200), holder: 'W'.repeat(200) })]] })
+    await wide.command(['answer'])
+    const over = wide.shown().split('Your answer [')[0]!.split('\n').filter(line => [...line].reduce((n, one) => n + (one.codePointAt(0)! < 0x1100 ? 1 : 2), 0) > columns)
+    assert.deepEqual(over.filter(line => !/^ {4}Change: |^ {5}Records dropped\./.test(line)), [], 'but for the command to copy and the words of an answer')
+  }
 })
 
 test('what an agent wrote cannot pass for the command’s own words or move the cursor', async () => {

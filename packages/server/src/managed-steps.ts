@@ -1,5 +1,5 @@
 import {
-  attemptLabel, attemptLanding, changeStart, flowStepOf, personAnswerWords, personMergeDestination, sameCandidate,
+  answerEffect, attemptLabel, attemptLanding, changeStart, flowStepOf, personAnswerWords, personMergeDestination, sameCandidate,
   type FlowExecution, type FlowStep, type GoalView, type Intent, type ReviewCandidate,
 } from '@harnessdesk/protocol'
 
@@ -34,15 +34,14 @@ interface Choice {
   /** The question before anything is written, in full: what it changes, and where. */
   readonly confirm: string
   readonly done: string
-  /** Whether it is the one that has the host merge. */
-  readonly merges?: true
+  /** The commit it has the host merge, if it does. */
+  readonly merges?: string
   /** What more is asked once it is chosen, before the question that writes. */
   readonly more?: () => Promise<void>
   readonly answer: () => Promise<unknown>
 }
 
 const LINES_SHOWN = 60
-const LINE_SHOWN = 1000
 const UNPRINTED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u
 const yes = (answer: string) => /^y(es)?$/i.test(answer.trim())
 const short = (sha: string): string => sha.slice(0, 7)
@@ -50,10 +49,32 @@ const short = (sha: string): string => sha.slice(0, 7)
 const exact = (sha: string): string => sha.slice(0, 16)
 const folderOf = (view: GoalView): string => view.board.cwd ?? view.board.root
 
+/**
+ * A line in pieces that each fit the terminal. A line the terminal folds by itself goes on in its first column, where
+ * only this command's own words may stand. From U+1100 on a character may take two columns, so each counts as two.
+ */
+const folded = (line: string, columns: number): readonly string[] => {
+  const pieces = ['']
+  let used = 0
+  for (const one of line) {
+    const wide = one.codePointAt(0)! < 0x1100 ? 1 : 2
+    if (used + wide > columns) { pieces.push(''); used = 0 }
+    pieces[pieces.length - 1] += one
+    used += wide
+  }
+  return pieces
+}
+const columnsOf = (io: CommandIo): number => Math.max(40, io.columns || 80)
+/** A name or a title inside a line of this command's own, cut so that the line, `beside` columns longer, is not folded. */
+const brief = (io: CommandIo, text: string, beside = 34): string => {
+  const [first, ...rest] = folded(printable(text, 400), columnsOf(io) - beside)
+  return rest.length > 0 ? `${first}…` : first!
+}
+
 /** Words an agent or a Flow wrote, each line behind a mark of its own, so that none can pass for one this command wrote. */
-const relayed = (text: string, more: string): string => {
-  const lines = text.trim().split(/\r\n|[\r\n]/).map(one => one.length > LINE_SHOWN ? `${one.slice(0, LINE_SHOWN)} …` : one)
-  const shown = lines.slice(0, LINES_SHOWN).map(one => `    | ${one.replaceAll('\t', '  ').replace(new RegExp(UNPRINTED, 'gu'), '')}\n`).join('')
+const relayed = (io: CommandIo, text: string, more: string): string => {
+  const lines = text.trim().split(/\r\n|[\r\n]/).flatMap(one => folded(one.replaceAll('\t', '  ').replace(new RegExp(UNPRINTED, 'gu'), ''), columnsOf(io) - 8))
+  const shown = lines.slice(0, LINES_SHOWN).map(one => `    | ${one}\n`).join('')
   return lines.length > LINES_SHOWN ? `${shown}    (${lines.length - LINES_SHOWN} more lines: ${more})\n` : shown
 }
 
@@ -76,11 +97,11 @@ const waitingSteps = async (host: StepsHost): Promise<readonly WaitingStep[]> =>
   return found
 }
 
-const heading = (one: WaitingStep): string =>
-  `${printable(one.card.title, 200)}\n    ${printable(folderOf(one.view), 400)}\n    Team: ${printable(one.view.goal.sentence, 200)}\n`
+const heading = (io: CommandIo, one: WaitingStep): string =>
+  `${brief(io, one.card.title)}\n    ${printable(folderOf(one.view), 400)}\n    Team: ${brief(io, one.view.goal.sentence)}\n`
 
-const listed = (steps: readonly WaitingStep[]): string => steps.length === 0 ? 'No step of a Team waits for your answer.\n'
-  : `${steps.map(one => `  ${one.id}  ${heading(one)}`).join('')}Read one and answer it with "harnessdesk-host steps answer ${steps.length === 1 ? steps[0]!.id : '<id>'}".\n`
+const listed = (io: CommandIo, steps: readonly WaitingStep[]): string => steps.length === 0 ? 'No step of a Team waits for your answer.\n'
+  : `${steps.map(one => `  ${one.id}  ${heading(io, one)}`).join('')}Read one and answer it with "harnessdesk-host steps answer ${steps.length === 1 ? steps[0]!.id : '<id>'}".\n`
 
 /** One by its id as listed, or by the longer one `harnessdesk waiting` gives; the only one when none is named. */
 const pick = (steps: readonly WaitingStep[], id: string | undefined): WaitingStep => {
@@ -95,34 +116,35 @@ const pick = (steps: readonly WaitingStep[], id: string | undefined): WaitingSte
 const recorded = (title: string) => ({ confirm: `Answer "${title}"? It cannot be changed afterwards.`, done: `Answered: ${title}.` })
 
 /** What the card asks and what the work before it said, for either kind of step. */
-const context = (one: WaitingStep, attempts: readonly number[]): string => {
+const context = (io: CommandIo, one: WaitingStep, attempts: readonly number[]): string => {
   const more = (card: number) => `harnessdesk card show ${one.view.goal.id} ${card}`
   // The last paragraph tells an agent which tool ends its card. A person answers below instead.
   const detail = one.card.detail?.replace(/\n*Finish this with complete_claim [^\n]*\s*$/, '').trim()
-  let text = `\n${heading(one)}${detail ? relayed(detail, more(one.card.id)) : ''}`
+  let text = `\n${heading(io, one)}${detail ? relayed(io, detail, more(one.card.id)) : ''}`
   for (const before of one.view.board.intents) {
     if (!one.card.dependsOn.includes(before.id) || attempts.includes(before.id)) continue
     const said = before.handoff || before.note
-    text += `\n  ${printable(before.title, 200)}${before.outcome ? `: ${printable(before.outcome)}` : ''}\n${said ? relayed(said, more(before.id)) : ''}`
+    text += `\n  ${brief(io, before.title)}${before.outcome ? `: ${printable(before.outcome, 24)}` : ''}\n${said ? relayed(io, said, more(before.id)) : ''}`
   }
   return text
 }
 
 /** A step answered with one of its words: a plan's approval, a decision. */
 const plainChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep): Promise<readonly Choice[]> => {
-  io.write(context(one, []))
+  io.write(context(io, one, []))
   let feedback = ''
   const more = async () => { feedback = (await io.ask('Feedback for the step that follows, or Enter for none: ')).trim() }
+  const flow = one.run.document.format === 'agents' ? one.run.document.flow : null
   return (one.step.outcomes.length > 0 ? one.step.outcomes : [null]).map(outcome => {
     const words = outcome === null ? { title: 'Mark done' } : personAnswerWords(outcome, null)
-    return { ...words, ...recorded(words.title), more,
+    return { ...words, desc: words.desc ?? (flow ? answerEffect(flow, one.card.role ?? '', outcome, one.run.state) : undefined), ...recorded(words.title), more,
       answer: () => host.call('team/intent', { room: one.view.goal.id, id: one.card.id, action: 'done', ...(outcome === null ? {} : { outcome }), ...(feedback ? { context: feedback } : {}) }) }
   })
 }
 
-const checksOf = async (host: StepsHost, room: string, evidence: readonly string[]): Promise<string> =>
+const checksOf = async (host: StepsHost, io: CommandIo, room: string, evidence: readonly string[]): Promise<readonly string[]> =>
   (await host.call('evidence/board', { room })).cards.flatMap(card => card.facts).map(view => view.record)
-    .flatMap(({ id, fact }) => evidence.includes(id) && fact.kind === 'check' ? [`${printable(fact.name)} ${fact.timedOut ? 'timed out' : fact.exit === 0 ? 'passed' : 'failed'}`] : []).join(', ')
+    .flatMap(({ id, fact }) => evidence.includes(id) && fact.kind === 'check' ? [`${brief(io, fact.name)} ${fact.timedOut ? 'timed out' : fact.exit === 0 ? 'passed' : 'failed'}`] : [])
 
 /** A step that answers for one attempt, and may merge it: which attempt, where it goes, and what can be said of it. */
 const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep): Promise<readonly Choice[]> => {
@@ -130,13 +152,13 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   const folder = folderOf(view)
   const candidates = await host.call('flow/review/candidates', { run: run.id, card: card.id })
   const label = (candidate: ReviewCandidate) => attemptLabel(run, candidates, candidate.card)
-  io.write(context(one, candidates.map(each => each.card)))
+  io.write(context(io, one, candidates.map(each => each.card)))
   if (candidates.length === 0) throw new Error('No attempt can be picked yet. Look again in a moment.')
   for (const each of candidates) {
     const attempt = view.board.intents.find(intent => intent.id === each.card)
     const said = attempt?.handoff || attempt?.note
-    io.write(`\n  ${label(each)}${each.holder ? ` by ${printable(each.holder)}` : ''}${each.recommended ? ', picked by the review' : ''}${step.unchanged && each.unchanged ? ', no changes' : ''}\n${
-      said ? relayed(said, `harnessdesk card show ${view.goal.id} ${each.card}`) : ''}`)
+    io.write(`\n  ${label(each)}${each.holder ? ` by ${brief(io, each.holder)}` : ''}${each.recommended ? ', picked by the review' : ''}${step.unchanged && each.unchanged ? ', no changes' : ''}\n${
+      said ? relayed(io, said, `harnessdesk card show ${view.goal.id} ${each.card}`) : ''}`)
   }
   let picked = candidates[0]!
   if (candidates.length > 1) {
@@ -155,16 +177,20 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   const target = picked.reviewTarget
   const began = destination?.already && !target && !sameCommit ? changeStart(run, [...view.members, ...(view.pastMembers ?? [])], destination.branch) : null
   const from = target?.baseTip ?? (destination && !nothingToMerge ? landsOn : began)
-  const checks = picked.evidence.length > 0 ? await checksOf(host, view.goal.id, picked.evidence).catch(() => 'could not be read') : ''
-  // Only what the attempt adds: a destination that moved on since is not shown as work taken away. Without a commit it
-  // began from there is no whole change to show, and the last commit is called what it is.
-  const compared = from && from !== picked.at
+  const checks = picked.evidence.length > 0 ? await checksOf(host, io, view.goal.id, picked.evidence).catch(() => ['what was recorded could not be read']) : []
+  const has = nothingToMerge || (landsOn !== null && into !== undefined && (await host.call('git/isAncestor', { root: folder, ancestor: picked.at, descendant: landsOn }).catch(() => null))?.ancestor === true)
+  // Only what the attempt adds: a destination that moved on since is not shown as work taken away. With no commit to
+  // compare with, or on a destination that has it already, the commit is shown by itself and called no more than that.
+  const compared = from && from !== picked.at && (!has || from !== landsOn)
   const change = gitCommand(folder, compared ? `diff ${exact(from)}...${exact(picked.at)}` : `show ${exact(picked.at)}`)
-  io.write(`${candidates.length > 1 ? `\n  ${label(picked)}\n` : ''}    Commit:  ${what} on ${printable(picked.branch ?? 'no branch', 200)}\n${
-    target ? `    Reviewed: ${printable(target.repository, 200)} #${target.number}, against ${printable(target.baseRef, 200)}\n` : ''}${
-    destination ? `    Into:    ${printable(destination.branch, 200)}, now at ${landsOn ? short(landsOn) : 'no commit'}${destination.checkedOut ? `, checked out in ${printable(folder, 400)}` : ''}\n` : ''}${
-    checks ? `    Checks:  ${checks}\n` : ''}${change ? `    ${compared ? 'Change: ' : 'Its last commit:'} ${change}\n` : ''}`)
-  if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${printable(picked.branch ?? 'the branch', 200)} has moved to ${what} since. No reviewer has read ${what}.\n`)
+  io.write(`${candidates.length > 1 ? `\n  ${label(picked)}\n` : ''}    Commit:  ${what} on ${brief(io, picked.branch ?? 'no branch', 26)}\n${
+    target ? `    Reviewed: ${brief(io, `${target.repository} #${target.number}, against ${target.baseRef}`)}\n` : ''}${
+    destination ? `    Into:    ${brief(io, destination.branch)}, now at ${landsOn ? short(landsOn) : 'no commit'}${has ? ', which has it already' : ''}\n` : ''}${
+    checks.map(one => `    Check:   ${one}\n`).join('')}${change ? `    ${compared ? 'Change:  ' : 'Read it: '}${change}\n` : ''}`)
+  if (sameCommit) io.write('\nEvery attempt is the same commit, so none changed a file. Choose by what each one answered.\n')
+  else if (from === picked.at) io.write('\nThe Team began from this commit, so the attempt changed no file.\n')
+  else if (destination?.already && !from) io.write('\nThe commit the Team began from could not be confirmed, so this is the last commit and not the whole change.\n')
+  if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${brief(io, picked.branch ?? 'the branch')} has moved to ${what} since. No reviewer has read ${what}.\n`)
 
   /** The person was shown one commit, so only that one is answered for. */
   const decide = async (verdict: string, merge = false): Promise<void> => {
@@ -177,29 +203,38 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   for (const outcome of outcomes) {
     const words = personAnswerWords(outcome, { attempt: label(picked), destination })
     if (outcome !== 'merged') choices.push({ ...words, ...recorded(words.title), answer: () => decide(outcome) })
-    else if (!destination) io.write(refs ? `\n${printable(picked.branch ?? 'The attempt', 200)} is the branch checked out in ${printable(folder, 400)}, and there is no base branch to merge it into. Check out the branch it merges into, then look at this step again.\n`
+    else if (!destination) io.write(refs ? `\n${refs.branch === null ? 'No branch is checked out in the project’s folder' : `${brief(io, refs.branch)} is checked out in the project’s folder`}, and there is no base branch to merge into. Check out the branch it merges into there, then look at this step again.\n`
       : '\nWhere this would merge could not be read, so it cannot be merged from here.\n')
     else if (nothingToMerge) {
       const title = sameCommit ? `Choose ${label(picked)}` : destination.already ? words.title : 'I merged it'
       choices.push({ title, desc: destination.already && !sameCommit ? words.desc : `${into} already has it. Records merged.`, confirm: `Record that ${into} has ${what}? It cannot be changed afterwards.`, done: `Answered: ${title}. ${into} has ${what}.`, answer: () => decide(outcome) })
     } else {
-      choices.push({ ...words, confirm: `Merge ${what} into ${into}?`, done: `Merged. ${into} has ${what}.`, merges: true, answer: () => decide(outcome, true) },
+      choices.push({ ...words, confirm: `Merge ${what} into ${into}?`, done: `Merged. ${into} has ${what}.`, merges: picked.at, answer: () => decide(outcome, true) },
         { title: 'I merged it', desc: `Records merged once ${into} is seen to have it.`, confirm: `Record that ${into} has ${what}? It cannot be changed afterwards.`, done: `Answered: I merged it. ${into} has ${what}.`, answer: () => decide(outcome) })
     }
   }
-  if (picked.unreviewed) choices.push({ title: 'Review again', desc: 'The reviewer reads the branch as it is now. This step opens again after an approval.', confirm: `Send ${what} back to the reviewer?`, done: 'Sent back to the reviewer.', answer: () => host.call('flow/review/again', { run: run.id, card: card.id }) })
+  if (picked.unreviewed) choices.push({ title: 'Review again', desc: 'The reviewer reads the branch as it is now. This step opens again after an approval.', confirm: 'Send the branch back to the reviewer, as it is when it is read?', done: 'Sent back to the reviewer.', answer: () => host.call('flow/review/again', { run: run.id, card: card.id }) })
   return choices
 }
 
-/** What a merge that stopped on its conflicts leaves to the person, since the window's Changes is not there to say it. */
-const afterStoppedMerge = async (host: StepsHost, folder: string): Promise<string> => {
+/**
+ * What a merge of `at` that stopped on its conflicts leaves to the person, since the window's Changes is not there to
+ * say it. A merge of anything else was there before: it is the person's own, and not this command's to give advice on.
+ */
+const afterStoppedMerge = async (host: StepsHost, folder: string, at: string): Promise<string> => {
   const status = await host.call('git/status', { root: folder }).catch(() => null)
   const abort = gitCommand(folder, 'merge --abort')
-  return status?.concluding !== 'merge' ? '' :
+  return status?.concluding !== 'merge' || status.mergeHead !== at ? '' :
     `\nA merge is under way in ${printable(folder, 400)}. Settle its files there and commit, then answer this step with "I merged it".${abort ? ` To take the merge back instead: ${abort}` : ''}`
 }
 
-export const stepsCommand = async ({ host, io, args, openedByHost }: {
+/** A refusal can name a folder or a branch, and it is printed as it is. */
+const plainly = (host: StepsHost): StepsHost => ({ call: async (method, params) => {
+  try { return await host.call(method, params) }
+  catch (error) { throw new Error(printable(error instanceof Error ? error.message : String(error), 800)) }
+} })
+
+export const stepsCommand = async ({ host: running, io, args, openedByHost }: {
   readonly host: StepsHost
   readonly io: CommandIo
   readonly args: readonly string[]
@@ -207,12 +242,14 @@ export const stepsCommand = async ({ host, io, args, openedByHost }: {
   readonly openedByHost: () => Promise<boolean>
 }): Promise<number> => {
   const [verb, id] = args
+  const host = plainly(running)
   if ((verb !== undefined && verb !== 'answer') || args.length > 2) throw new Error(`Usage: harnessdesk-host <command>\n\n${STEPS_USAGE}`)
-  if (verb === undefined) { io.write(listed(await waitingSteps(host))); return 0 }
+  if (verb === undefined) { io.write(listed(io, await waitingSteps(host))); return 0 }
   if (!io.interactive) throw new Error('Run this in a terminal. A step is answered by a person, never by a script.')
   if (await openedByHost()) throw new Error('A program of this host opened this terminal, so an agent could be at it. Answer from a terminal of your own, or in the window.')
   const one = pick(await waitingSteps(host), id)
-  const choices = await (one.step.review || one.step.unchanged ? attemptChoices : plainChoices)(host, io, one)
+  // As on the board: a review step that names no answer has no attempt to judge, only an end.
+  const choices = await ((one.step.review && one.step.outcomes.length > 0) || one.step.unchanged ? attemptChoices : plainChoices)(host, io, one)
   const left = 'Nothing was answered. The step still waits.\n'
   if (choices.length > 0) io.write(`\n${choices.map((each, index) => `  ${index + 1}. ${printable(each.title, 200)}${each.desc ? `\n     ${printable(each.desc, 400)}` : ''}\n`).join('')}\n`)
   const typed = choices.length === 0 ? '' : (await io.ask(`Your answer [1-${choices.length}], or Enter to leave it: `)).trim()
@@ -221,7 +258,7 @@ export const stepsCommand = async ({ host, io, args, openedByHost }: {
   if (!choice || !yes(await io.ask(`${printable(choice.confirm, 400)} [y/N] `))) { io.write(left); return 1 }
   try { await choice.answer() }
   catch (error) {
-    throw new Error(`${error instanceof Error ? error.message : String(error)}${choice.merges ? await afterStoppedMerge(host, folderOf(one.view)) : ''}`)
+    throw new Error(`${error instanceof Error ? error.message : String(error)}${choice.merges ? await afterStoppedMerge(host, folderOf(one.view), choice.merges) : ''}`)
   }
   io.write(`${printable(choice.done, 400)}\n`)
   return 0

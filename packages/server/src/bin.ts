@@ -117,7 +117,7 @@ const main = async (): Promise<number> => {
   if (asking) {
     const { runningManagedHost } = await import('./managed-host.js')
     return managedCommand({ host: await runningManagedHost(home), command, args: positionals.slice(1), localOnly: values['local-only'] === true,
-      io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine } })
+      io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine, columns: process.stdout.columns } })
   }
 
   const serveHost = async (management?: ManagedDoor, key?: Buffer) => {

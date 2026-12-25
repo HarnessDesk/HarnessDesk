@@ -1,5 +1,6 @@
 import type { SeatRecord } from './evidence.js'
-import type { FlowExecution, ReviewCandidate } from './flow-policy.js'
+import { followOf } from './flow-follow.js'
+import type { FlowExecution, FlowPolicy, ReviewCandidate } from './flow-policy.js'
 import { mergeBranchFor } from './merge-branch.js'
 import type { GitRefsSummary } from './wire.js'
 
@@ -119,4 +120,26 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
   if (outcome === 'disagree') return { title: 'Disagree' }
   if (outcome === 'approve') return { title: 'Approve' }
   return { title: stepName(outcome) }
+}
+
+/** What opening a role is, in the words a person reads: an agent's round, a check, or a step that is theirs. */
+export const opensWords = (flow: Pick<FlowPolicy, 'roles'>, role: string): string => {
+  const kind = flow.roles.find((one) => one.id === role)?.kind
+  return kind === 'person' ? 'a step for you' : kind === 'check' ? `the ${role} check` : `a ${role} round`
+}
+
+/** What a Run does after a person's answer, read from its own frozen Flow: the host's reply to the answer says nothing of it. */
+export const answerEffect = (flow: FlowPolicy, role: string, outcome: string | null, state: FlowExecution['state']): string => {
+  const said = outcome === null ? 'Marking it done' : stepName(outcome)
+  // The engine decides a round only while its Run is running, so an answer to a Run that is not is only recorded.
+  if (state === 'stalled') return `${said} is recorded, and no rule follows while this Run is stalled.`
+  if (state !== 'running') return `${said} is recorded, and no rule follows: this Run is ${state}.`
+  const follow = followOf(flow, role, [outcome])
+  if (follow.kind === 'opens') {
+    return follow.guarded
+      ? `${said} may open ${opensWords(flow, follow.role)}, depending on the Run's evidence.`
+      : `${said} opens ${opensWords(flow, follow.role)}.`
+  }
+  // The engine settles a Run as complete only when no rule starts from the role and the card carries an answer.
+  return !follow.ruled && outcome !== null ? `${said} finishes the Run.` : `${said} ends the Run without a next step.`
 }

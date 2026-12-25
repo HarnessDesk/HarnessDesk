@@ -41,13 +41,16 @@ export async function readProcessParents(): Promise<string> {
   return stdout
 }
 
-/** A process's parent, or 0 when it cannot be read. From /proc on Linux, since a small server may have no `ps`. */
+/** A process's parent, or 0 when it has ended or is not this user's to read. From /proc on Linux, since a small server may have no `ps`. */
 const parentOf = async (pid: number): Promise<number> => {
-  try {
-    if (process.platform !== 'linux') return Number((await exec('ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 2_000 })).stdout)
-    // The name comes second, in brackets, and can hold a bracket of its own.
-    return Number(/\) \S (\d+) [^)]*$/.exec(await readFile(`/proc/${pid}/stat`, 'utf8'))?.[1] ?? 0)
-  } catch { return 0 }
+  // The name comes second, in brackets, and can hold a bracket of its own.
+  if (process.platform === 'linux') return Number(/\) \S (\d+) [^)]*$/.exec(await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => ''))?.[1] ?? 0)
+  try { return Number((await exec('ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 10_000 })).stdout) }
+  catch (error) {
+    // 1 is its answer for a process that is gone. A `ps` that did not answer has said nothing, and none is no "no".
+    if ((error as { readonly code?: unknown }).code === 1) return 0
+    throw new Error('It could not be told which program opened this terminal. Try again.')
+  }
 }
 
 /**

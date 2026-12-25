@@ -33,6 +33,8 @@ export interface CommandIo {
   /** Whether a person is at the other end: a QR is drawn and questions are asked only then. */
   readonly interactive: boolean
   readonly ask: (question: string) => Promise<string>
+  /** How wide the terminal is, where it is known. */
+  readonly columns?: number
   readonly now?: () => number
 }
 
