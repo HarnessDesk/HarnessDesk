@@ -11,6 +11,7 @@ export interface OverlayCheckHistory {
 }
 export interface FlowOverlayInput {
   readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly continued?: boolean
   readonly pendingConsent?: readonly LiveFlowConsent[] | null
   readonly sessions?: ReadonlyMap<SessionKey, Session>
   readonly model: FlowModel
@@ -20,8 +21,9 @@ export interface FlowOverlayInput {
 }
 
 /** The Run's recorded journey, never a prediction from the current answers. */
-export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
+export const flowOverlay = ({ execution, continued, model, cards, attempts, sessions, pendingConsent, waitingSeats }: FlowOverlayInput): FlowOverlay => {
   const pending = pendingFlowCards(execution, pendingConsent)
+  const ended = continued || execution.state === 'settled' || execution.state === 'stopped'
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
   const byCard = new Map(cards.map(card => [card.id, card]))
   const checkOperations = execution.operations.filter(one => one.kind === 'check')
@@ -36,10 +38,9 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     if (step.kind === 'job' || step.kind === 'consent') {
       const events = execution.steps?.filter(event => latest?.cards.includes(event.card) && event.role === step.id)
       const terminal = events?.reverse().find(event => event.phase === 'terminal')
-      const stopped = execution.state === 'stopped' || execution.state === 'settled'
       steps.set(step.id, { seats: [], runs: visits.length, durationMs: null, since: null,
         state: !latest ? 'future' : terminal ? (terminal.output.outcome === 'yes' || terminal.output.outcome === 'succeeded' ? 'done' : 'stopped')
-          : latest.cards.some(id => pending.has(id)) ? 'waiting' : stopped ? 'stopped' : execution.state === 'stalled' ? 'blocked' : 'working',
+          : ended ? 'stopped' : latest.cards.some(id => pending.has(id)) ? 'waiting' : execution.state === 'stalled' ? 'blocked' : 'working',
         line: terminal ? hostOutcomeWords(terminal.output) : null })
       continue
     }
@@ -48,7 +49,6 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const current = retry ?? latest
     const held = current?.cards.map(id => byCard.get(id)) ?? []
     const answered = held.length > 0 && held.every(card => card?.state === 'done' || card?.state === 'abandoned')
-    const ended = execution.state === 'settled' || execution.state === 'stopped'
     // A stop gives up the cards nobody answered: that step was cut short, not done.
     const givenUp = execution.state === 'stopped' && held.length > 0 && held.every(card => card?.state === 'abandoned')
     const timingOf = (card: Intent) => runCardTiming(execution, card, step.kind === 'check'

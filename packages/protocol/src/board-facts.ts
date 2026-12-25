@@ -82,9 +82,9 @@ export interface FlowStep {
   readonly continued?: true
 }
 
-/** Whether a newer Run took over from this one: its cards stay readable, and nothing waits on them any more. */
-const continuedBy = (execution: Pick<FlowExecution, 'id'>, executions: readonly Pick<FlowExecution, 'continues'>[]): boolean =>
-  executions.some((other) => Boolean(other.continues) && other.continues === execution.id)
+/** The Run that took over from this one, among the Team's executions. */
+export const continuedBy = <T extends Pick<FlowExecution, 'continues'>>(execution: Pick<FlowExecution, 'id'>, executions: readonly T[]): T | undefined =>
+  executions.find((other) => Boolean(other.continues) && other.continues === execution.id)
 
 /**
  * The cards of every Run that a newer Run continues. They ask for nothing and keep nothing working. One that the newer

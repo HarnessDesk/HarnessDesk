@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import {
   cardsLeftBehind,
   checkoutWait,
+  continuedBy,
   endedOnPersonAnswer,
   flowStepOf,
   currentTurn,
@@ -420,6 +421,7 @@ export const TeamRoomPane = ({
     })
   }, [store, room])
   const timelineRun = runs.find(one => one.id === chosenRun) ?? flowExecution
+  const continuation = timelineRun ? continuedBy(timelineRun, runs) : undefined
   const timelineCards = timelineRun?.rounds.flatMap(one => one.cards).join(',') ?? ''
   const [timelinePending, setTimelinePending] = useState(false)
   const [timelineReadError, setTimelineReadError] = useState<string | null>(null)
@@ -1170,7 +1172,7 @@ export const TeamRoomPane = ({
     : (!detailsRun || detailsRun.id === flowExecution?.id) ? goal?.goal.at ?? null : null
   const detailsPullRequest = runPullRequest(detailsRun, snapshot.boardEvidence.get(room))
   const earlierRun = !!detailsRun && detailsRun.id !== flowExecution?.id
-  const recorded = record || earlierRun
+  const recorded = record || earlierRun || Boolean(continuation)
   const detailsSeatCosts = detailsRun ? runSeatCosts(detailsRun, allSeats.map(seat => ({
     id: seat.record.id, cost: teamSeatCost({ team: room, report: report?.goal === room ? report : null }, seat.record.id,
       snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)?.capabilities.metered),
@@ -1256,7 +1258,7 @@ export const TeamRoomPane = ({
   const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
   const seatCount = earlierRun ? historicalSeats.length : seatRows.length
   const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
-  const detailState = detailsRun && runStateWord(detailsRun)
+  const detailState = detailsRun && runStateWord(detailsRun, false, Boolean(continuation))
   const sourceSubject = originStatus && originSubject(originStatus)
   const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
@@ -1452,9 +1454,11 @@ export const TeamRoomPane = ({
 
               <TeamRunView key={timelineRun.id} insight={report} execution={timelineRun} unified recordRequest={recordRequest} lead={seatNotices} introduction={timelineRun.id === flowExecution?.id ? workSummary : undefined}
                 waitingSeats={waitingSeats}
-                waiting={!record && timelineRun.id === flowExecution?.id && (pendingApproval !== null || needsYou)}
+                waiting={!record && !continuation && timelineRun.id === flowExecution?.id && (pendingApproval !== null || needsYou)}
+                continued={Boolean(continuation)}
+                continuationAction={continuation && <Button variant="outline" size="sm" onClick={() => setChosenRun(continuation.id)}>Open Run {runs.indexOf(continuation) + 1}</Button>}
                 stopRefusal={record ? RECORD_REASON : undefined}
-                onStop={!record ? () => setStoppingRun(timelineRun.id) : undefined}
+                onStop={!record && !continuation ? () => setStoppingRun(timelineRun.id) : undefined}
                 continuesNumber={timelineRun.continues ? runs.findIndex(one => one.id === timelineRun.continues) + 1 || undefined : undefined}
                 onRunAgain={goal?.goal.state === 'open' ? () => setAgain(timelineRun) : undefined}
                 onWrap={!wrapDisabled ? () => setWrapping(true) : undefined}
@@ -1462,7 +1466,7 @@ export const TeamRoomPane = ({
                 onReviewCheck={() => { const check = timelineRun.operations.find(one => one.kind === 'check' && one.state === 'uncertain'); if (check?.card != null) setRetryCheck({ run: timelineRun.id, card: check.card }) }}
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}
                 onOpenSeat={show} onPickAttempt={openDecision} number={runs.findIndex(one => one.id === timelineRun.id) + 1}
-                model={runTimelineOf(heldClient, timelineRun, { sessions: snapshot.sessions, waitingSeats,
+                model={runTimelineOf(heldClient, timelineRun, { continued: Boolean(continuation), sessions: snapshot.sessions, waitingSeats,
                   wrapWaits: wrapWaits && timelineRun.id === flowExecution?.id,
                   evidence: snapshot.boardEvidence.get(room),
                   findingRun: snapshot.findingRuns.get(timelineRun.id),

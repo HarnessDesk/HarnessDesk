@@ -695,6 +695,42 @@ it('keeps the full stalled reason on Run and routes the other destinations there
   expect(execution.reason).toBe(reason)
 })
 
+it('shows a stalled Run as history after a newer Run continues it', async () => {
+  const definition: FlowExecution['document'] = { ...FLOW_DOCUMENT, flow: { ...FLOW_DOCUMENT.flow,
+    roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [], isolate: false, grant: 'read', independentOf: [] }],
+  } }
+  const earlier: FlowExecution = { version: 2, id: 'earlier-run', goal: ROOM, document: definition, startedAt: 1,
+    state: 'stalled', end: { kind: 'stalled' }, operations: [], legacyRun: null,
+    rounds: [{ n: 1, role: 'reviewer', cards: [1], seats: ['reviewer'], state: 'running', cause: 'seed', evidence: [] }],
+    reason: 'The agent for card #1 stopped and did not come back.' }
+  const later: FlowExecution = { ...earlier, id: 'later-run', startedAt: 2, continues: earlier.id,
+    state: 'settled', end: { kind: 'complete' }, reason: null, rounds: [] }
+  const card = { ...state.intents[0]!, role: 'reviewer', state: 'open' as const, claim: null }
+  const { store } = rig([], [], { members: [], intents: [card] }, GOAL, new Map([[earlier.id, earlier], [later.id, later]]))
+  Object.assign(store, { loadFindings: vi.fn().mockResolvedValue(undefined) })
+  await render(store)
+  const chooser = container.querySelector<HTMLSelectElement>('select[aria-label="Choose a Run"]')!
+  expect(chooser.value).toBe(later.id)
+  await act(async () => { chooser.value = earlier.id; chooser.dispatchEvent(new Event('change', { bubbles: true })) })
+
+  expect.soft(container.querySelector('[data-slot="run-need"]')).toBeNull()
+  expect.soft(container.querySelector('[data-slot="run-ending"]')?.textContent ?? '').toContain(earlier.reason)
+  expect.soft(container.querySelector('[data-slot="flow-step"][data-step="reviewer"]')?.getAttribute('data-state')).toBe('stopped')
+  expect.soft(container.textContent).not.toContain('Run again…')
+  expect.soft(container.textContent).not.toContain('Stop run…')
+  const inspector = container.querySelector('[data-slot="run-inspector"]')!
+  expect.soft(inspector.textContent).toContain(earlier.reason)
+  expect.soft(inspector.textContent).not.toContain('Needs you')
+  expect.soft(teamFact('State')?.textContent).not.toContain('Needs you')
+
+  const continuedBy = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open Run 2')
+  expect.soft(continuedBy).toBeDefined()
+  if (continuedBy) {
+    await act(async () => continuedBy.click())
+    expect(chooser.value).toBe(later.id)
+  }
+})
+
 it('offers the interrupted-check recovery only once on the Run page', async () => {
   const execution: FlowExecution = { version: 2, id: 'interrupted-run', goal: ROOM, document: FLOW_DOCUMENT, state: 'stalled', end: { kind: 'stalled' }, rounds: [], operations: [{ key: 'check:1', kind: 'check', state: 'uncertain', card: 1, seat: null }], legacyRun: null, reason: 'This check was interrupted. Review it before running it again.' }
   const { store } = rig(undefined, undefined, {}, GOAL, new Map([[execution.id, execution]]))
