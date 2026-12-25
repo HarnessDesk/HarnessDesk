@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { mock, test, type TestContext } from 'node:test'
 
 import { SessionGoneError } from '@harnessdesk/protocol'
 
@@ -21,7 +21,25 @@ rules: []
 const AGENTS = [agent('writer', ['done'])]
 const WAITS = { reopenWaitsMs: [20, 20, 20], orderBeginMs: 60 }
 
-const started = async (t: TestContext, options: object = {}) => {
+/*
+ * The desk's own waits run out only while a test is waiting (`until`, `quiet`).
+ * On a busy machine they would otherwise run out between two of its steps.
+ */
+const deskWaits = new Set([...WAITS.reopenWaitsMs, WAITS.orderBeginMs])
+let waiting = false
+const whileWaiting = async (wait: () => Promise<void>): Promise<void> => {
+  waiting = true
+  try { await wait() } finally { waiting = false }
+}
+const setTimer = globalThis.setTimeout
+mock.method(globalThis, 'setTimeout', (run: () => void, ms?: number) => {
+  if (ms === undefined || !deskWaits.has(ms)) return setTimer(run, ms)
+  const timer = setTimer(() => { if (waiting) run(); else timer.refresh() }, ms)
+  return timer
+})
+
+const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orderBeginMs?: number } = {}) => {
+  for (const ms of [...options.reopenWaitsMs ?? [], options.orderBeginMs ?? WAITS.orderBeginMs]) deskWaits.add(ms)
   const rig = await goalRig(t, { executionOptions: { ...WAITS, ...options } })
   const run = await rig.start(WRITE, AGENTS)
   await rig.flows.flush()
@@ -37,14 +55,14 @@ const started = async (t: TestContext, options: object = {}) => {
   return { rig, run, orders, read, ended, stopped }
 }
 
-const until = async (what: string, reached: () => boolean): Promise<void> => {
+const until = (what: string, reached: () => boolean): Promise<void> => whileWaiting(async () => {
   const deadline = Date.now() + 20_000
   while (!reached()) {
     if (Date.now() > deadline) throw new Error(`never reached: ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await new Promise((resolve) => setTimer(resolve, 5))
   }
-}
-const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+})
+const quiet = (ms: number): Promise<void> => whileWaiting(() => new Promise((resolve) => { setTimer(resolve, ms) }))
 /** Every order from here on begins a turn as it is taken, as an agent's does. */
 const takesOrders = (rig: Awaited<ReturnType<typeof goalRig>>): void => {
   let turn = 100
