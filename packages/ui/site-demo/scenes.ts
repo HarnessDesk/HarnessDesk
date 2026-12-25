@@ -29,7 +29,7 @@ export const SCENES = {
   'home-walkthrough': { width: 588, height: 400 },
   'home-assistant': { width: 588, height: 540 },
   'home-assistant-narrow': { width: 440, height: 560 },
-  'home-limits-narrow': { width: 520, height: 400 },
+  'home-limits-narrow': { width: 588, height: 400 },
   'home-switch-narrow': { width: 440, height: 470 },
   'home-point-narrow': { width: 440, height: 400 },
   'home-walkthrough-narrow': { width: 440, height: 400 },
