@@ -3432,7 +3432,8 @@ worked on the project's own branch, as in a project with only `main`, has
 nothing to merge: the card reads **Approve the reviewed change**, **Approve**
 records the answer, **Show diff** compares the work with the commit the Team
 began from, and **Drop it** says that the change stays on that branch. The
-timeline, the card and the phone then say **Approved**, never **Merged**.
+timeline, the card, the Team's chat and the phone then say **Approved**, never
+**Merged**.
 
 A writer can also commit on that branch in one round and on a branch of its own
 in the next. Part of the change is then there already, whatever is answered, and
@@ -3843,7 +3844,7 @@ that cannot stops when its current turn ends. Interruption is best effort;
 if it fails, the turn finishes and nothing follows it. The note is optional
 and limited to 4,096 characters. Cards, findings and recorded cost are kept,
 and the timeline reads **Stopped by you**. A Run somebody else stopped names
-them there, in the Teams list and at its end: **By an assistant** with the name
+them there, in the Teams list, in Details and at its end: **By an assistant** with the name
 the assistant gave, **By the Lead** or **By the desk**, with their reason. A
 stop of yours from elsewhere adds **From the command line** or **From a phone**.
 A claimed card in an ended Run

@@ -54,7 +54,7 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
   const landed = merge?.landed
   const stays = landed ? `Revision ${shortSha(landed.at)} stays on ${landed.branch}` : null
   if (outcome === 'merged' && merge?.destination?.already) {
-    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Records merged.` }
+    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Nothing is merged.` }
   }
   if (outcome === 'dropped' && merge?.destination?.already) {
     return { title: 'Drop it', desc: `Records dropped. ${stays ?? `The change stays on ${merge.destination.branch}`}.` }
