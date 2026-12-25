@@ -291,6 +291,8 @@ test('a member whose agent is merely down is kept, and answers when it is back',
   const { client, runtime, room, member, peers, close } = await boot()
   try {
     const waiting = await member()
+    // Down, and it stays down: asked to start again, it does not come up.
+    runtime.start = async () => { throw new Error('it fell over') }
     runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'it fell over' })
     assert.deepEqual((await peers()).map((peer) => peer.sessionId), [waiting], 'detached by the crash, still listed')
     await client.call('team/post', { room: room.id, text: 'Still there?' })
