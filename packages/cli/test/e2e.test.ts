@@ -1379,6 +1379,22 @@ test('a command that prints until it is stopped ends when nobody reads it any mo
   for (const child of children) assert.deepEqual([await child.exit, child.output().stderr], [130, ''])
 })
 
+test('watch exits quietly when its output stream reports ENOTCONN', async t => {
+  const folder = await mkdtemp('/tmp/hd-unread-')
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const preload = join(folder, 'disconnected-reader.mjs')
+  // Raise the error as soon as watch can handle an interruption, before it needs a desk.
+  await writeFile(preload, `
+process.on('newListener', event => {
+  if (event === 'SIGINT') queueMicrotask(() => {
+    process.stdout.emit('error', Object.assign(new Error('write ENOTCONN'), { code: 'ENOTCONN' }))
+  })
+})
+`)
+  const child = launch(t, folder, folder, ['watch', '--json'], undefined, preload)
+  assert.deepEqual([await child.exit, child.output().stderr], [130, ''])
+})
+
 test('the tools server ends when its client no longer reads, though its input stays open', async t => {
   const folder = await mkdtemp('/tmp/hd-unread-')
   t.after(() => rm(folder, { recursive: true, force: true }))
