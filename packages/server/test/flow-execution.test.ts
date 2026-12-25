@@ -1,6 +1,6 @@
 import { seatRefused } from '../src/flow-execution.js'
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { join } from 'node:path'
 
 import type { TeamEntry, TeamSignal } from '@harnessdesk/protocol'
@@ -2481,6 +2481,77 @@ rules:
   await deciding
   await again
   assert.equal(rig.board(run.goal).intents.find(card => card.id === referee.id)?.state, 'abandoned')
+})
+
+/** A Run whose third step was being opened when a save failed: `at` says which save, as a stopped desk would leave it. */
+const halfOpened = async (t: TestContext, at: (run: StoredFlowExecution) => boolean) => {
+  const rig = await goalRig(t)
+  rig.heads.set('/repo', { at: 'a'.repeat(40), dirty: false })
+  const entry = agent('reviewer', ['approve'])
+  const reviewer = { ...entry, definition: { ...entry.definition!, ceiling: 'read' as const, produces: ['review' as const] } }
+  const run = await rig.start(`
+version: 2
+name: Hand over what was approved
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read }
+  finisher: { kind: agent, uses: finisher, grant: read }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review, on: writer, then: { role: reviewer, title: Read the committed work } }
+  - { id: hand-over, on: reviewer, when: { evidence: [{ review: approve }] }, then: { role: finisher, title: Finish it } }
+`, [agent('writer', ['done']), reviewer, agent('finisher', ['done'])])
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const scope = rig.sessionOf('seat-2')
+  const [candidate] = await rig.review.candidates(2, scope)
+  await rig.review.record({ intent: 2, candidate: candidate!.id, verdict: 'approve' }, scope)
+  rig.files.failOnce = at
+  await rig.team.complete(2, { outcome: 'approve' }, scope)
+  await rig.flows.flush()
+  assert.equal(rig.files.failOnce, null, 'the save did fail')
+  const read = () => {
+    const now = rig.flows.executionsFor(run.goal)[0]!, last = now.rounds.at(-1)!
+    return { state: now.state, reason: now.reason, round: [last.n, last.state], cards: last.cards,
+      board: rig.board(run.goal).intents.filter((card) => card.role === 'finisher').length, seats: opens(rig.events).length }
+  }
+  const wake = async () => { await rig.flows.wakeEvidence(run.goal); await rig.flows.flush() }
+  const review = rig.facts.get(run.goal)!.find((one) => one.fact.kind === 'review')!
+  return { rig, run, read, wake, review }
+}
+const WAITS_FOR_REVIEW = /^Rule hand-over: Waiting for .*review/
+
+test('a step stopped while it opened says what it waits for, seats nobody, and opens once when that is there again (#2945)', async (t) => {
+  for (const [at, cards, round] of [
+    [(one: StoredFlowExecution) => one.rounds.length === 3 && one.rounds[2]!.cards.length > 0, [], 'waiting-evidence'],
+    [(one: StoredFlowExecution) => one.seatPlans?.['3'] !== undefined, [3], 'opening'],
+  ] as const) {
+    const { rig, read, wake, review } = await halfOpened(t, at)
+    assert.deepEqual([read().round, read().cards], [[3, 'opening'], cards])
+    rig.staleFacts.add(review.id)
+    for (let looks = 0; looks < 2; looks += 1) {
+      await wake()
+      const held = read()
+      assert.match(held.reason ?? '', WAITS_FOR_REVIEW)
+      assert.deepEqual({ ...held, reason: null }, { state: 'running', reason: null, round: [3, round], cards, board: 1, seats: 2 })
+    }
+    await rig.restart()
+    await rig.flows.resume()
+    await rig.flows.flush()
+    assert.match(read().reason ?? '', WAITS_FOR_REVIEW, 'and after a restart')
+    rig.staleFacts.clear()
+    await wake()
+    assert.deepEqual(read(), { state: 'running', reason: null, round: [3, 'running'], cards: [3], board: 1, seats: 3 })
+  }
+})
+
+test('a step stopped while it opened, whose rule no longer applies, ends the Run with why (#2945)', async (t) => {
+  const { rig, run, read, wake, review } = await halfOpened(t, (one) => one.rounds.length === 3 && one.rounds[2]!.cards.length > 0)
+  rig.facts.set(run.goal, rig.facts.get(run.goal)!.map((one) => one === review ? { ...one, fact: { ...one.fact, verdict: 'request-changes' } as typeof one.fact } : one))
+  await wake()
+  assert.equal(read().state, 'stalled')
+  assert.equal(read().reason, 'HarnessDesk stopped while it opened this step, and the step’s rule no longer applies. Start the Run again to go on.')
+  assert.equal(read().seats, 2)
 })
 
 const LAND_END = `
