@@ -7,6 +7,7 @@ import * as fs from 'node:fs/promises'
 import { connect as connectSocket } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { CLIENT_METHODS, type ClientMethodName, type HostParams, type HostToClient } from '@harnessdesk/protocol'
 import { WireCallError, type ClientTransport } from './index.js'
@@ -134,6 +135,33 @@ export async function resolveDesk(options: { home?: string; env?: Environment } 
 export const packagedApp = (execPath = process.execPath, platform: NodeJS.Platform = process.platform): string | null => {
   const app = dirname(dirname(dirname(execPath)))
   return platform === 'darwin' && app.endsWith('.app') && basename(dirname(dirname(execPath))) === 'Contents' ? app : null
+}
+
+/**
+ * The HarnessDesk build this program came with, or `null` when nothing here says: the app it is packed in, the
+ * background host's archive, or a checkout. A desk says its own in the pointer; the two differ when one app is open
+ * and another was installed since.
+ */
+export async function ownVersion(from: { readonly module?: string; readonly resources?: string | undefined } =
+  { resources: (process as { resourcesPath?: string }).resourcesPath }): Promise<string | null> {
+  const packages = resolve(dirname(from.module ?? fileURLToPath(import.meta.url)), '../../..')
+  const read = async (path: string) => { try { return await fs.readFile(path, 'utf8') } catch { return null } }
+  const packed = async (path: string) => {
+    try { return (JSON.parse(await read(path) ?? '{}') as { version?: string }).version ?? null } catch { return null }
+  }
+  // Electron reads inside its archive as it reads a folder, also when it runs as Node.
+  return (from.resources ? await packed(join(from.resources, 'app.asar', 'package.json')) : null)
+    ?? ((await read(join(packages, 'server/host-version')))?.trim() || null)
+    ?? await packed(join(packages, 'desktop/package.json'))
+}
+
+/** Which of two HarnessDesk versions was released first: below, at or above zero, or `null` when one cannot be read. */
+export function versionOrder(a: string, b: string): number | null {
+  const parts = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(version)?.slice(1).map(part => part === undefined ? Infinity : Number(part))
+  const one = parts(a), other = parts(b)
+  if (!one || !other) return null
+  const at = one.findIndex((part, index) => part !== other[index])
+  return at < 0 ? 0 : Math.sign(one[at]! - other[at]!)
 }
 
 /**

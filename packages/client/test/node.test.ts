@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocketServer } from 'ws'
-import { findDesks, openDesk, packagedApp, resolveDesk, localTransport, canonicalProject, type DeskPointer } from '../src/node.js'
+import { findDesks, openDesk, ownVersion, packagedApp, resolveDesk, localTransport, canonicalProject, versionOrder, type DeskPointer } from '../src/node.js'
 import { WireCallError } from '../src/index.js'
 
 const rig = async () => {
@@ -156,6 +156,28 @@ test('only the app this program ships inside can be opened, and only on macOS', 
   assert.equal(packagedApp('/Applications/HarnessDesk.app/Contents/MacOS/HarnessDesk', 'darwin'), '/Applications/HarnessDesk.app')
   for (const path of ['/opt/homebrew/bin/node', '/Applications/HarnessDesk.app/Contents/node', '/x/Demo.app/Other/MacOS/Demo']) assert.equal(packagedApp(path, 'darwin'), null, path)
   assert.equal(packagedApp('/Applications/HarnessDesk.app/Contents/MacOS/HarnessDesk', 'linux'), null)
+})
+
+test('this program knows which build it came with: the app, the background host’s archive, or a checkout', async t => {
+  const root = await fs.mkdtemp('/tmp/hd-own-'); t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const module = join(root, 'packages/client/dist/src/node.js')
+  const write = async (path: string, text: string) => { await fs.mkdir(join(root, path, '..'), { recursive: true }); await fs.writeFile(join(root, path), text) }
+  assert.equal(await ownVersion({ module, resources: undefined }), null)
+  await write('packages/desktop/package.json', '{ "version": "0.8.0-beta.9" }')
+  assert.equal(await ownVersion({ module, resources: undefined }), '0.8.0-beta.9')
+  await write('packages/server/host-version', '0.8.0\n')
+  assert.equal(await ownVersion({ module, resources: undefined }), '0.8.0')
+  assert.equal(await ownVersion({ module, resources: join(root, 'Resources') }), '0.8.0', 'a development Electron has no packed app')
+  await write('Resources/app.asar/package.json', '{ "version": "0.8.1" }')
+  assert.equal(await ownVersion({ module, resources: join(root, 'Resources') }), '0.8.1')
+  assert.equal(await ownVersion(), (JSON.parse(await fs.readFile(new URL('../../../desktop/package.json', import.meta.url), 'utf8')) as { version: string }).version)
+})
+
+test('versions are ordered as released, a beta before its release, and an unreadable one is not ordered', () => {
+  const released = ['0.7.3', '0.8.0-beta.1', '0.8.0-beta.3', '0.8.0-beta.4', '0.8.0-beta.10', '0.8.0', '0.8.1-beta.1', '0.10.0']
+  released.forEach((a, i) => released.forEach((b, j) => assert.equal(versionOrder(a, b), Math.sign(i - j), `${a} and ${b}`)))
+  assert.equal(versionOrder('fixture', '0.8.0'), null)
+  assert.equal(versionOrder('0.8.0', ''), null)
 })
 
 test('openDesk finds a running desk without opening anything, and opens the app for the home it was given', async t => {

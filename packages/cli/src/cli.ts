@@ -1,7 +1,7 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
 import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
@@ -804,6 +804,32 @@ async function teamIdOf(client: Client, value: string): Promise<string> {
   return matches[0]!.id
 }
 
+/**
+ * A refusal that only means the open desk and this command are from different builds, said as that: both versions and
+ * the one step that ends it. An older desk refuses a field it does not know, or lacks a method. Anything else, and
+ * two builds whose order cannot be told, keeps the desk's own words.
+ */
+async function apart(error: unknown, desk: string, io: CommandIo): Promise<unknown> {
+  if (!(error instanceof WireCallError)) return error
+  const unknownField = error.code === 'badRequest' && error.message.endsWith(': unexpected field')
+  if (!unknownField && error.code !== 'deskTooOld' && error.code !== 'incompatible') return error
+  const own = await ownVersion()
+  const order = own === null ? null : versionOrder(desk, own)
+  const both = `HarnessDesk ${desk} is open, and this command is from ${own}.`
+  const assistant = io.surface === 'mcp'
+  if (order === -1) {
+    // Closed, the desk is opened by connect, which opens the app this command is in.
+    const step = packagedApp() === null
+      ? assistant ? `Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.` : `Quit HarnessDesk and open ${own} or later, then run this again.`
+      : assistant ? `Ask the person to quit HarnessDesk, then call connect: it opens ${own}.` : `Quit HarnessDesk, then run harnessdesk connect: it opens ${own}.`
+    return new WireCallError('deskTooOld', `${both} ${step}`)
+  }
+  if (order === 1 && error.code === 'incompatible') {
+    return new WireCallError('incompatible', `${both} ${assistant ? 'Ask the person to start a new session with you, which starts the newer command.' : 'Install the command again from HarnessDesk’s menu.'}`)
+  }
+  return error
+}
+
 async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscribe?: HostParams<'client/subscribe'>, onTransport?: (transport: ClientTransport) => void,
   policy: { outliveRestart?: boolean; signal?: AbortSignal } = {}): Promise<Client> {
   // The command line keeps the desk it found for the whole invocation. An MCP
@@ -816,7 +842,7 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   io.signal?.addEventListener('abort', () => { client?.close(); connecting?.close() }, { once: true })
   const cancelled = () => { if (io.signal?.aborted) throw new WireCallError('interrupted', 'The call was cancelled.') }
   cancelled()
-  client = await connect({
+  const connected = await connect({
     rawNotifications: true,
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
@@ -839,9 +865,12 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
         onMessage: listener => transport.onMessage(message => { trace('receive', message); listener(message) }),
       } satisfies ClientTransport
     },
-  })
+  }).catch(async (error: unknown) => { throw await apart(error, pointer.hostVersion, io) })
+  client = connected
   try { cancelled() } catch (error) { client.close(); throw error }
-  return client
+  return Object.assign(Object.create(connected) as Client, {
+    call: ((...request) => connected.call(...request).catch(async (error: unknown) => { throw await apart(error, connected.hello.hostVersion, io) })) as Client['call'],
+  })
 }
 
 /** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
