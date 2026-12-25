@@ -273,3 +273,62 @@ test('a desk that closes while a conversation is opening records no ending and h
     assert.equal(orders(), 1)
   }
 })
+
+test('an idle signal during a pause does not have the card sent again at its release, and a turn that ended does (#2920)', async (t) => {
+  for (const ends of [false, true]) {
+    const rig = await goalRig(t, { executionOptions: { ...WAITS, orderBeginMs: 2_000 } })
+    const run = await rig.startTriggered(WRITE, AGENTS)
+    await rig.flows.resumeTriggered(run.id)
+    await rig.flows.flush()
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    await rig.flows.resume()
+    await rig.flows.flush()
+    const orders = () => rig.events.filter((one) => one === 'order:seat-1').length
+    const sent = orders()
+    await rig.flows.holdTriggered(run.id, 'Every trigger is paused. Resume triggers to continue.')
+    if (ends) rig.lastTurns.set('seat-1', 'turn-2')
+    const { runtime, sessionId } = rig.sessionOf('seat-1')
+    await rig.flows.reArm(runtime, sessionId)
+    await rig.flows.resumeTriggered(run.id)
+    await rig.flows.flush()
+    assert.equal(orders(), sent + (ends ? 1 : 0))
+  }
+})
+
+test('the order a start sends is watched when an earlier one was begun and ended, or a message was on its way (#2920)', async (t) => {
+  for (const before of ['begun', 'busy'] as const) {
+    const { rig, orders, read, ended } = await started(t)
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    await ended()
+    if (before === 'begun') rig.lastTurns.set('seat-1', 'turn-2')
+    else rig.busySeats.add('seat-1')
+    await rig.flows.resume()
+    await rig.flows.flush()
+    rig.busySeats.delete('seat-1')
+    assert.equal(orders(), before === 'begun' ? 3 : 2)
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().reason, NOT_BEGUN)
+  }
+})
+
+test('a card somebody blocked before its Seat began stops the Run with their reason (#2920)', async (t) => {
+  const { rig, run, read } = await started(t)
+  await rig.restart()
+  rig.lastTurns.set('seat-1', 'turn-1')
+  await rig.flows.resume()
+  await rig.flows.flush()
+  await rig.team.intentAction(run.goal, 1, 'block', 'Wait for the new design')
+  await until('the Run stopped', () => read().state !== 'running')
+  assert.match(read().reason ?? '', /^Card #1 was deliberately blocked outside its Seat: Wait for the new design\./)
+})
+
+test('an agent’s own handoff never changes the word it answered in the reason its Run ended', async (t) => {
+  const rig = await goalRig(t)
+  const run = await rig.start(WRITE, [agent('writer', ['merged'])])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'merged', handoff: JSON.stringify({ comparisonMerge: { already: true } }) }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  assert.match(rig.executions.runs().find((one) => one.id === run.id)!.reason ?? '', /answered merged; /)
+})

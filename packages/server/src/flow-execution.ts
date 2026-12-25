@@ -941,6 +941,11 @@ const realPathOf = async (path: string): Promise<string> => {
 }
 
 const done = (card: Intent | undefined): boolean => card?.state === 'done' || card?.state === 'abandoned'
+/** Whether somebody other than the card's own Seat blocked it, and what the Run says of it. */
+const blockedOutside = (card: Intent, seat: SeatRecord | null): boolean =>
+  card.state === 'blocked' && card.blockedBy === 'hand' && (!seat || !blockedByCaller(card, seat.session))
+const BLOCKED_OUTSIDE = (card: Intent): string =>
+  `Card #${card.id} was deliberately blocked outside its Seat: ${card.blockedReason ?? 'no reason given'}. It is not being handed its card again.`
 
 interface CardDispatch {
   readonly run: string
@@ -3057,7 +3062,8 @@ export class FlowExecutions {
   /** Stops the run for a person, reason persisted before anyone is told. */
   async #stall(id: string, reason: string, end: FlowExecutionEnd = { kind: 'stalled' }): Promise<void> {
     const run = this.#get(id)
-    if (run.state !== 'running') return
+    // What fails because the desk is closing is not the Run's: its next start takes it up.
+    if (run.state !== 'running' || this.#disposed) return
     await this.#put({ ...run, state: 'stalled', reason, end })
     this.#port.log('a flow run stalled', { run: id, reason })
     this.#team.nudgeRoom(run.goal)
@@ -5525,7 +5531,9 @@ export class FlowExecutions {
       // a person — so the reason points straight at the card, by name, and
       // the word that did it.
       const cards = this.#team.stateFor(run.goal).intents.filter((card) => last.cards.includes(card.id))
-      const answered = cards.map((card) => `"${card.title}" (#${card.id}) answered ${shownOutcome(card) ?? 'nothing'}`).join(', ')
+      // Only a person's step carries the desk's receipt; an agent's handoff is its own words.
+      const byPerson = policyOf(run).roles.find((role) => role.id === last.role)?.kind === 'person'
+      const answered = cards.map((card) => `"${card.title}" (#${card.id}) answered ${(byPerson ? shownOutcome(card) : card.outcome) ?? 'nothing'}`).join(', ')
       const from = cards.length > 1 ? 'them' : 'it'
       const why = (found.decision.passed ?? []).map((one) => `${one.rule} did not apply: ${one.reason}`).join('; ')
       const rules = policyOf(run).rules.filter((rule) => rule.on === last.role)
@@ -6141,14 +6149,16 @@ export class FlowExecutions {
     if (holder && !holder.closed && await this.#port.carryOnHolds?.(holder.session.runtime, holder.session.sessionId)) return
     const held = { pending: false }
     if ((run.intake || run.lead) && !await this.#mayDispatch(id, held)) {
-      await this.#noteHeld(id, operation, held.pending)
+      // A card that already went out for this turn is not owed again when the hold is released.
+      if (holder && this.#unbegun(holder)) { if (why !== 'turn-ended') this.#watchBegin(id, operation) }
+      else await this.#noteHeld(id, operation, held.pending)
       return
     }
     const seat = this.#port.seatOf(operation.seat!)
     const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === operation.card)
     if (!card || done(card)) return
-    if (card.state === 'blocked' && card.blockedBy === 'hand' && (!seat || !blockedByCaller(card, seat.session))) {
-      await this.#stall(id, `Card #${card.id} was deliberately blocked outside its Seat: ${card.blockedReason ?? 'no reason given'}. It is not being handed its card again.`)
+    if (blockedOutside(card, seat)) {
+      await this.#stall(id, BLOCKED_OUTSIDE(card))
       return
     }
     const restarted = why === 'relaunched' ? ' after the desk restarted' : ''
@@ -6175,15 +6185,18 @@ export class FlowExecutions {
         )
       return
     }
+    // The card already went out for the turn this Seat ended last: that order is the one, and a start looks whether it begins.
+    const starting = this.#starting.has(String(seat.id))
+    if ((why !== 'released' || starting) && this.#unbegun(seat)) {
+      if (why !== 'turn-ended') this.#watchBegin(id, operation)
+      return
+    }
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
     // Its conversation is being tried again already, and the card goes out once that opens: asking now would spend that wait.
     if (!again.reopened && this.#reopening.has(String(seat.id))) return
-    // The card already went out for the turn this Seat ended last: that order is the one, and a start looks whether it begins.
-    if (why !== 'released' && this.#unbegun(seat)) {
-      if (why === 'relaunched') this.#watchBegin(id, operation)
-      return
-    }
+    // The card a start handed out was begun, and that turn has ended: the Seat is like any other again.
+    if (why === 'turn-ended' && !again.reopened && this.#sentAfter.has(String(seat.id))) this.#starting.delete(String(seat.id))
     const found = this.#cardOf(run.goal, card.id)
     if (!found || found.run.id !== run.id) {
       if (why === 'relaunched') await this.#stall(id, `Card #${card.id} no longer matches a Seat of its round, so it was not handed back after the desk restarted.`)
@@ -6293,8 +6306,7 @@ export class FlowExecutions {
     const sent = this.#sentAfter.get(key)
     if (sent === undefined) return false
     const last = this.#port.lastTurn?.(seat) ?? null
-    if (last !== sent) { this.#starting.delete(key); return false }
-    return last !== null || this.#starting.has(key)
+    return last === sent && (last !== null || this.#starting.has(key))
   }
 
   /**
@@ -6322,6 +6334,7 @@ export class FlowExecutions {
       const card = owed()
       if (!card) return
       if (waits || this.#port.busy?.(seat)) { this.#watchBegin(id, operation); return }
+      if (blockedOutside(card, seat)) { await this.#stall(id, BLOCKED_OUTSIDE(card)); return }
       await this.#stall(id, `Card #${card.id} was handed back to its Seat while the desk was starting, and the Seat took it but did not begin. Open its conversation to see why.`)
     })
   }
@@ -6387,10 +6400,7 @@ export class FlowExecutions {
     let running: string
     try {
       running = await this.#port.reseat(seat)
-      // A desk that closed meanwhile hands nothing out; its next start does.
-      if (this.#disposed) return false
     } catch (error) {
-      if (this.#disposed) return false
       if (why === 'turn-ended' && ended) {
         // A turn that began meanwhile hands the card back at its own end.
         if (this.#port.busy?.(seat)) return false
@@ -6417,7 +6427,8 @@ export class FlowExecutions {
       await this.#stall(id, `The Seat for card #${cardId} came back on ${running}, not ${seat.seatLabel}, so it was not handed its card again.`)
       return false
     }
-    return true
+    // A desk that closed meanwhile hands nothing out; its next start does.
+    return !this.#disposed
   }
 
   // --------------------------------------------------------------- restart
