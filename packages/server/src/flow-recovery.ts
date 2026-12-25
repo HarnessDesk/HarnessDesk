@@ -48,6 +48,8 @@ const stoppedVia = (value: unknown): boolean => object(value) && (value['via'] =
   (text(value['client']) && value['client'] !== '' && (value['via'] === 'cli' || value['via'] === 'mcp' ||
     (value['via'] === 'phone' && (value['name'] === undefined || text(value['name']))))))
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
+/** A branch and the commit it stood on. */
+const commitOn = (value: unknown): boolean => object(value) && text(value['branch']) && value['branch'] !== '' && text(value['at']) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value['at'])
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -345,7 +347,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       ? (startedBy['name'] !== undefined && !text(startedBy['name'])) || (startedBy['request'] !== undefined && (!text(startedBy['request']) || !startedBy['request']))
       : startedBy['name'] !== undefined || startedBy['request'] !== undefined))) bad('names who started it in a way it cannot describe')
   const startedOn = raw['startedOn']
-  if (startedOn !== undefined && (!object(startedOn) || !text(startedOn['branch']) || !startedOn['branch'] || !text(startedOn['at']) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(startedOn['at']))) {
+  if (startedOn !== undefined && !commitOn(startedOn)) {
     bad('names where it began in a way it cannot describe')
   }
   const reserving = raw['reserving']
@@ -386,7 +388,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
       (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
-      (round['inPlace'] !== undefined && round['inPlace'] !== true)) bad('has a round it cannot describe')
+      (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')

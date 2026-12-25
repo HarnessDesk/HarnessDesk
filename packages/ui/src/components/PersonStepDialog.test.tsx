@@ -295,8 +295,8 @@ it('offers no comparison when no record says where the first agent began', async
    repair alone, compared it with the tip that held the fix, and said that dropping merged nothing (#2932). */
 it('says what the Team already put on the branch, and compares the whole change with where the Run began', async () => {
   const landed = { branch: 'main', at: 'c1c1c1c'.padEnd(40, '0'), since: 'd'.repeat(40) }
-  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the reviewed change into main', false, undefined, landed)
-  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the rest of the reviewed change')
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the change into main', false, undefined, landed)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the rest of the change')
   await r.choose()
   const said = 'This Team’s revision c1c1c1c is already on main. Show diff has the whole change.'
   expect(document.body.textContent, 'before an answer is picked').toContain(said)
@@ -308,6 +308,12 @@ it('says what the Team already put on the branch, and compares the whole change 
   expect(document.body.textContent).toContain(`${said} The answer is saved only after the picked commit is verified on main.`)
   await act(async () => button('Show diff').click())
   expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+})
+
+/* main was put back after the card was made: the card keeps its words, and the question is asked as it is now. */
+it.each(['Merge the rest of the change into main', 'Approve the reviewed change'])('asks for the whole merge under "%s" once nothing of it is on the branch', async (title) => {
+  await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, title)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the reviewed change')
 })
 
 it('says that an attempt was made without what the Team put on the branch', async () => {

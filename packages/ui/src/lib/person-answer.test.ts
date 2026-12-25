@@ -63,7 +63,7 @@ describe('where part of the change is on the branch already', () => {
   it('names it in the words HarnessDesk’s own Flows carry', () => {
     expect(landedWords(landed)).toBe('This Team’s revision c1c1c1c is already on main.')
     expect(mergeWordsLanded(own, landed)).toEqual({
-      title: 'Merge the rest of the reviewed change into {{merge.into}}',
+      title: 'Merge the rest of the change into {{merge.into}}',
       detail: 'This Team’s revision c1c1c1c is already on {{merge.into}}. Merge revision {{evidence.review.short}} on {{evidence.review.branch}} to add the rest, or drop it: c1c1c1c stays on {{merge.into}}. Findings still open: {{findings.open}}.',
     })
   })

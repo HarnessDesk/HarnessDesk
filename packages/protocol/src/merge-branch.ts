@@ -59,7 +59,7 @@ export const mergeWordsLanded = (words: { readonly title: string; readonly detai
   const inPlace = landed.whole && words.detail ? mergeWordsInPlace(words.detail) : words.detail
   if (inPlace && inPlace !== words.detail) return { title: mergeWordsInPlace(words.title), detail: inPlace }
   const title = landed.whole ? mergeWordsInPlace(words.title) : landed.apart ? words.title
-    : words.title.replace(/^Merge the (reviewed|picked) change into (\{\{\s*merge\.into\s*\}\})$/, 'Merge the rest of the $1 change into $2')
+    : words.title.replace(/^Merge the (?:reviewed|picked) change into (\{\{\s*merge\.into\s*\}\})$/, 'Merge the rest of the change into $1')
   const own = /^Merge (revision \{\{\s*evidence\.review\.short\s*\}\}) on (\{\{\s*evidence\.review\.branch\s*\}\}) into (\{\{\s*merge\.into\s*\}\}), or drop it\./
   const detail = words.detail ?? ''
   if (!own.test(detail)) return { title, detail: [detail, said].filter(Boolean).join('\n\n') }

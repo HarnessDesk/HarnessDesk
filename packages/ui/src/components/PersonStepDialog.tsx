@@ -183,10 +183,13 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   // With part of it landed, the destination's tip would leave that part out of the comparison.
   const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge && !landed ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
+  // The card keeps the words it was made with. With nothing of the Team's on the branch by now, the question is the whole merge.
+  const wholeMerge = refs && reviewDialog.candidates.length > 0 && reviewDialog.candidates.every(one => !one.landed && !personMergeDestination(refs, one.branch)?.already)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
       .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
-      .replace(/^(Merge the (?:rest of the )?(?:reviewed|picked) change) into .+$/i, '$1')
+      .replace(/^(Merge the (?:rest of the|reviewed|picked) change) into .+$/i, '$1')
+      .replace(/^(?:Merge the rest of the|Approve the reviewed) change$/, wholeMerge ? 'Merge the reviewed change' : '$&')
     : intent.title
 
   const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))

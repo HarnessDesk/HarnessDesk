@@ -2848,13 +2848,13 @@ export class FlowExecutions {
     const landed = await this.#landed(run, candidates)
     return candidates.map((candidate, index) => {
       const one = candidate.reviewTarget ? null : landed[index]
-      return one ? { ...candidate, landed: { ...one, ...(one.whole && this.askedInPlace(id, card) ? { inPlace: true as const } : {}) } } : candidate
+      return one ? { ...candidate, landed: { ...one, ...(one.whole && this.askedInPlace(id, card, one) ? { inPlace: true as const } : {}) } } : candidate
     })
   }
 
-  /** Whether a person's card asked for an approval of work that was on its destination already. */
-  askedInPlace(id: string, card: number): boolean {
-    return this.#runs.get(id)?.rounds.some((round) => round.inPlace && round.cards.includes(card)) ?? false
+  /** Whether a person's card asked to approve this commit where it already was: on this branch, and no other. */
+  askedInPlace(id: string, card: number, on: { readonly branch: string; readonly at: string }): boolean {
+    return this.#runs.get(id)?.rounds.some((round) => round.cards.includes(card) && round.inPlace?.branch === on.branch && round.inPlace.at === on.at) ?? false
   }
 
   /**
@@ -4220,15 +4220,23 @@ export class FlowExecutions {
     let mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
       ? await this.#port.mergeInto?.(run.goal, evidence['review.branch'] ?? null).catch(() => null) ?? MERGE_INTO_WORDS
       : null
+    // A person's card the board kept and the Run did not, when the desk stopped between the two: it is the one asked, in its own words.
+    const kept = role.kind === 'person' ? board.intents.find((one) => one.dispatch === `${id}:${round.n}:0`) : undefined
     // The Team worked on that branch itself: the card asks for an answer, not for a merge into the same branch.
     if (mergeInto !== null && mergeInto === evidence['review.branch']) {
       then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
-    } else if (role.kind === 'person' && role.outcomes.includes('merged')) {
+    } else if (role.kind === 'person' && role.outcomes.includes('merged') && !kept) {
       const landed = await this.#landedBefore(run, dependsOn)
       if (landed && !landed.onIt) {
         then = { ...then, ...mergeWordsLanded(then, landed) }
         mergeInto = landed.branch
-        if (landed.whole) round = { ...round, inPlace: true }
+      }
+      // Kept before the card is: what the person approves is the commit that was there when they were asked.
+      const inPlace = landed && !landed.onIt && landed.whole ? { branch: landed.branch, at: landed.at } : undefined
+      if (inPlace?.at !== round.inPlace?.at || inPlace?.branch !== round.inPlace?.branch) {
+        const { inPlace: _before, ...rest } = round
+        round = inPlace ? { ...rest, inPlace } : rest
+        run = await this.#put(this.#round(run, round))
       }
     }
     /* Each card's own part of an agreed split, read from what the agreeing
@@ -4273,7 +4281,7 @@ export class FlowExecutions {
         ...(mergeInto === null ? {} : { 'merge.into': mergeInto }),
       }
       const answers = role.kind === 'agent' ? roleAnswers(policy, role.id, bindings[index]!.agent.answers) : role.kind === 'person' ? role.outcomes : []
-      const title = render(then.title, vars as Record<string, string>)
+      const title = kept?.title ?? render(then.title, vars as Record<string, string>)
       // Keep stored recipe bytes stable; the current host brief gives checks
       // their revision-bound instructions once, including for older recipes.
       const brief = repairing ? then.detail?.replace('Fix only the failed assertions listed; leave the passed ones. Re-run only the failed and errored checks.', LEAD_REPAIR_INSTRUCTIONS) : then.detail

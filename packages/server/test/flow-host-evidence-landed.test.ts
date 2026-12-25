@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -44,7 +45,7 @@ const movedAway = async (t: TestContext) => {
 test('a Team that moves to its own branch in a later round says what it already put on main', E2E, async (t) => {
   const { d, run, before, fix, repair, card } = await movedAway(t)
   assert.deepEqual((await execution(d, run.id)).startedOn, { branch: 'main', at: before }, 'the Run keeps where it began')
-  assert.equal(card.title, 'Merge the rest of the reviewed change into main')
+  assert.equal(card.title, 'Merge the rest of the change into main')
   assert.ok(card.detail?.startsWith(`This Team’s revision ${fix.slice(0, 7)} is already on main. ` +
     `Merge revision ${repair.slice(0, 7)} on repair to add the rest, or drop it: ${fix.slice(0, 7)} stays on main. Findings still open: 0.`), card.detail ?? '')
   const [candidate] = await candidatesOf(d, run, card)
@@ -82,7 +83,7 @@ test('a writer that commits on main and then makes a branch in the same card is 
   await write(d, card, 'and its test', 'committed')
   await review(d, await reviewer(d, run), 'approve')
   const step = await asked(d, run, 'referee')
-  assert.equal(step.title, 'Merge the rest of the reviewed change into main')
+  assert.equal(step.title, 'Merge the rest of the change into main')
   assert.ok(step.detail?.startsWith(`This Team’s revision ${fix.slice(0, 7)} is already on main.`), step.detail ?? '')
   assert.deepEqual((await candidatesOf(d, run, step))[0]?.landed, { branch: 'main', at: fix, since: before })
 })
@@ -107,6 +108,28 @@ test('a writer that names a branch after committing on main leaves nothing to me
   await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main' })
   await settled(d, run.id)
   assert.equal(JSON.parse((await board(d, run.goal)).find(one => one.id === step.id)!.handoff!).comparisonMerge.already, true, 'approved there, not merged')
+})
+
+/* What was approved in place is that commit on that branch. The same card answered for another branch is a merge there. */
+test('a change merged into another branch than the one it was already on is recorded as merged', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await writeFile(join(cwd, 'first.txt'), 'the fix\n')
+  await git(cwd, 'add', 'first.txt')
+  await git(cwd, 'commit', '-q', '-m', 'the fix')
+  await git(cwd, 'checkout', '-q', '-b', 'named-later')
+  await d.host.teamPlane.complete(card.id, { outcome: 'committed' }, scopeOf(card))
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  assert.equal(step.title, 'Approve the reviewed change')
+  await git(d.root, 'checkout', '-q', '-b', 'release', before)
+  await git(d.root, 'merge', '-q', '--no-ff', '-m', 'Take the fix', 'named-later')
+  const [candidate] = await candidatesOf(d, run, step)
+  assert.equal(candidate?.landed, undefined, 'the answer lands on release now')
+  await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'release' })
+  await settled(d, run.id)
+  assert.equal(JSON.parse((await board(d, run.goal)).find(one => one.id === step.id)!.handoff!).comparisonMerge.already, undefined)
 })
 
 /* The person merged the branch outside the question. That is a merge, and the answer still says so. */
@@ -165,9 +188,8 @@ test('a commit another person made on main is not called the Team’s', E2E, asy
   assert.match((await execution(d, run.id)).reason ?? '', /answered dropped; this run is complete\.$/)
 })
 
-/* A Run that began before the desk kept where it started reads as it did, and does not break. */
-test('a Run without its start reads as before', E2E, async (t) => {
-  const { d, run, fix, repair, card } = await movedAway(t)
+/** The desk stops, its one Run's file is changed, and another desk opens the same home. */
+const reopened = async (t: TestContext, d: Desk, change: (kept: Record<string, unknown>) => void): Promise<Desk> => {
   await d.host.dispose()
   const folder = join(d.stateDir, 'flows-v2')
   let changed = 0
@@ -175,7 +197,7 @@ test('a Run without its start reads as before', E2E, async (t) => {
     if (!name.endsWith('.json')) continue
     const kept = JSON.parse(await readFile(join(folder, name), 'utf8')) as Record<string, unknown>
     if (!('startedOn' in kept)) continue
-    delete kept['startedOn']
+    change(kept)
     await writeFile(join(folder, name), JSON.stringify(kept))
     changed += 1
   }
@@ -184,12 +206,34 @@ test('a Run without its start reads as before', E2E, async (t) => {
   for (const runtime of d.runtimes) host.register(runtime)
   await host.start()
   t.after(() => host.dispose())
-  const later: Desk = { ...d, host }
+  return { ...d, host }
+}
+
+/* The desk stopped after the board kept the person's card and before the Run did, and main was put back meanwhile. The
+   card is the one already asked, not another card for the same step. */
+test('a card the desk had already asked is found again after a restart, whatever main says by then', E2E, async (t) => {
+  const { d, run, before, card } = await movedAway(t)
+  const later = await reopened(t, d, (kept) => {
+    const rounds = kept['rounds'] as Record<string, unknown>[]
+    Object.assign(rounds.at(-1)!, { state: 'opening', cards: [] })
+    for (const one of kept['operations'] as Record<string, unknown>[]) if (one['key'] === `round:${rounds.length}`) one['state'] = 'prepared'
+    execFileSync('git', ['-C', d.root, 'branch', '-f', 'main', before])
+  })
+  const again = await asked(later, run, 'referee')
+  assert.deepEqual([again.id, again.title, again.detail], [card.id, card.title, card.detail])
+  assert.equal((await execution(later, run.id)).state, 'running')
+  assert.equal((await candidatesOf(later, run, again))[0]?.landed, undefined, 'and the answer is read as main is now')
+})
+
+/* A Run that began before the desk kept where it started reads as it did, and does not break. */
+test('a Run without its start reads as before', E2E, async (t) => {
+  const { d, run, fix, repair, card } = await movedAway(t)
+  const later = await reopened(t, d, (kept) => { delete kept['startedOn'] })
   const old = await execution(later, run.id)
   assert.deepEqual([old.state, old.startedOn], ['running', undefined])
   const [candidate] = await candidatesOf(later, run, card)
   assert.deepEqual([candidate?.at, candidate?.landed], [repair, undefined])
-  await host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
+  await later.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
   await settled(later, run.id)
   assert.match((await execution(later, run.id)).reason ?? '', /answered dropped; this run is complete\.$/)
   assert.equal(await git(d.root, 'rev-parse', 'main'), fix)

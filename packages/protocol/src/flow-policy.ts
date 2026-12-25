@@ -178,8 +178,8 @@ export interface FlowRoundState {
   readonly cause: string
   /** Card whose revision needs a person to provide pull request evidence. */
   readonly pullRequestWait?: number
-  /** The change a person's round asks about was whole on its destination when the round opened, though its branch has another name: the answer approves it there (#2932). */
-  readonly inPlace?: true
+  /** What a person's round asked to approve where it already was: the commit and the branch it was whole on when the round opened, though the change's own branch has another name (#2932). */
+  readonly inPlace?: FlowStartedOn
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }
