@@ -14,11 +14,11 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[], left?: object | 'failed') => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[], left?: object | 'failed' | (() => Promise<object>), mode: 'review' | 'answer' = 'review') => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
-  const execution = { ...input.execution, ...(left ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } as never } : {}), document: { ...input.execution.document, flow: { ...input.execution.document.flow,
-    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true, ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
+  const execution = { ...input.execution, ...(mode === 'answer' ? { goal: 'room' } : {}), ...(left ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } as never } : {}), document: { ...input.execution.document, flow: { ...input.execution.document.flow,
+    roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], ...(mode === 'review' ? { review: true } : {}), ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
   } } }
   const sourceIntent = input.cards.find(one => one.id === 6)!
   const intent = title ? { ...sourceIntent, title } : sourceIntent
@@ -26,7 +26,7 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
   const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
-  const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
+  let snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
     ...(opened ? { goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: opened }]]) } : {}),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
     ...(seated ? {
@@ -37,15 +37,18 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
-    if (method === 'finding/list' && left && left !== 'failed') return left
+    if (method === 'finding/list' && left && left !== 'failed') return typeof left === 'function' ? await left() : left
     throw new Error(method)
   })
   const decideFlowReview = vi.fn(async () => execution), onClose = vi.fn()
-  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
+  const listeners = new Set<() => void>()
+  const store = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
     decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn(), readFinding: vi.fn(async () => ({ finding: LEFT, records: [], seat: null, next: null, problem: null })) } as unknown as AppStore
-  await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={onClose} /></StoreProvider>))
+  await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode={mode} onClose={onClose} /></StoreProvider>))
   const choose = async () => { await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))!.click()) }
-  return { choose, decideFlowReview, onClose, request, store }
+  // The ledger moved: what `finding/changed` leaves in the window's own state.
+  const moved = () => act(async () => { snapshot = { ...snapshot, findingRevisions: new Map([['room', (snapshot.findingRevisions.get('room') ?? 0) + 1]]) }; for (const one of listeners) one() })
+  return { choose, decideFlowReview, onClose, request, store, moved }
 }
 
 it('holds the answer choices until it can name the verified destination', async () => {
@@ -296,11 +299,12 @@ const LEFT = { id: 'f1', origin: { goal: 'room', run: 'run-comparison', round: 2
   body: 'Two items of 0.1 and 0.2 print 0.30000000000000004.', category: 'ordinary', blocking: false, related: null, anchor: { path: 'src/total.js', line: 4, side: 'RIGHT' },
   lifecycle: { state: 'open', confirmed: false, repairs: [] }, sequence: 1, evidence: [], posted: [], restored: false, problem: null }
 const page = (over: object = {}) => ({ goal: 'room', stamp: 's', rows: [LEFT], next: null, totals: { all: 3, open: 1, blocking: 0 }, problem: null, ...over })
-const asked = (left?: object | 'failed') => rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, left)
+const asked = (left?: Parameters<typeof rig>[10], mode: 'review' | 'answer' = 'review') => rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, left, mode)
+const lists = (r: Awaited<ReturnType<typeof rig>>) => r.request.mock.calls.filter(([method]) => method === 'finding/list').length
 
 it('names the findings an answer leaves open, and opens one to read it whole', async () => {
   const r = await asked(page())
-  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', filter: 'open' })
+  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', run: 'run-comparison', filter: 'open' })
   const row = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent?.includes('Totals are not rounded to cents'))!
   expect(row.textContent).toContain('src/total.js:4')
   expect(row.textContent).toContain('Advisory')
@@ -313,8 +317,49 @@ it('says how many more are open than one page names, and says so when they canno
   await asked(page({ next: 'more', totals: { all: 60, open: 12, blocking: 0 } }))
   expect(document.body.textContent).toContain('11 more are in this Team’s Findings.')
   act(() => root.render(null))
-  await asked('failed')
+  // It could not be read: that is said, it can be asked again, and the answer stays the person's to give.
+  const r = await asked('failed')
   expect(document.body.textContent).toContain('The findings that are still open could not be read.')
+  await act(async () => button('Try again').click())
+  expect(lists(r)).toBe(2)
+  await r.choose()
+  await drop()
+  expect(button('Record answer').disabled).toBe(false)
+})
+
+const drop = () => act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Drop it'))!.click())
+
+it('takes no answer until the findings it leaves open can be named', async () => {
+  let land!: (page: object) => void
+  const r = await asked(() => new Promise<object>(resolve => { land = resolve }))
+  await r.choose()
+  await drop()
+  expect(document.body.textContent).toContain('Reading the findings that are still open…')
+  expect(button('Record answer').disabled).toBe(true)
+  await act(async () => land(page()))
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  expect(button('Record answer').disabled).toBe(false)
+})
+
+it('reads the findings again when the ledger moves, and drops an answer to the older question', async () => {
+  const landing: ((page: object) => void)[] = []
+  const r = await asked(() => new Promise<object>(resolve => { landing.push(resolve) }))
+  await act(async () => landing[0]!(page()))
+  await r.moved()
+  // The list it has stays up while the newer one is read.
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  await r.moved()
+  await act(async () => landing[2]!(page({ rows: [{ ...LEFT, id: 'f2', title: 'A discount below zero is accepted' }] })))
+  await act(async () => landing[1]!(page()))
+  expect(document.body.textContent).toContain('A discount below zero is accepted')
+  expect(document.body.textContent).not.toContain('Totals are not rounded to cents')
+})
+
+it('names them for a step answered in words too, and shows a path without control characters', async () => {
+  const r = await asked(page({ rows: [{ ...LEFT, anchor: { ...LEFT.anchor, path: 'src/\u0007total.js' } }] }), 'answer')
+  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', run: 'run-comparison', filter: 'open' })
+  expect(document.body.textContent).toContain('Totals are not rounded to cents')
+  expect(document.body.textContent).toContain('src/total.js:4')
 })
 
 it('says nothing of findings when none is open, or when the Run keeps none', async () => {

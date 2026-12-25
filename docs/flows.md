@@ -394,7 +394,10 @@ cannot hold the repair, its re-review and the handoff after it; and a
 declined exception does not count. When it is passed over, the next rule
 fires as it would have, and a card may say how many findings are open with
 `{{findings.open}}`, so nothing is dropped without being counted. The
-writer reads what it was sent back for with `list_findings`.
+writer reads what it was sent back for with `list_findings`. `finding/list`
+with a `run` answers with that run's own open findings by the same rule, a
+losing attempt's and a declined exception left out, so the list a person reads
+beside such a card is what its number counts.
 
 ### The brief input
 

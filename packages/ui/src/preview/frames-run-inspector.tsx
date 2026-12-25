@@ -20,6 +20,9 @@ const CatalogueTeamRunView = (props: ComponentProps<typeof TeamRunView>) => <Top
 
 export const RUN_INSPECTOR_STATES = ['run', 'card', 'check', 'check-attempts', 'check-refused', 'check-stopped', 'check-running', 'attempts-reading', 'attempts-failed', 'attempts-incomplete', 'attempts-new-check-reading', 'person', 'findings', 'findings-reading', 'findings-failed', 'empty', 'pending', 'failed', 'narrow'] as const
 export type InspectorScene = typeof RUN_INSPECTOR_STATES[number]
+/** The host's list for the Run whose person is asked: what their answer leaves open. */
+const openNow = runFixture('findings').findings!.filter(one => !one.lifecycle.confirmed)
+const LEFT_OPEN = { read: 'done' as const, again: () => {}, page: { goal: openNow[0]!.ownerGoal, stamp: 'left', rows: openNow, next: null, totals: { all: openNow.length + 1, open: openNow.length, blocking: 0 }, problem: null } }
 export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
   // A check that ran twice, one whose Run has ended, and one whose attempts are not here yet: each is its own Run on the rig.
   const attemptsScene = scene === 'check-attempts' || scene === 'attempts-reading' || scene === 'attempts-failed' || scene === 'attempts-incomplete' || scene === 'attempts-new-check-reading'
@@ -59,7 +62,7 @@ export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
   return <CatalogueRunWorkspace model={runTimeline(input)} number={1} selectedRow={selected} onSelect={setSelected}
     pending={scene === 'pending' || scene === 'findings-reading'}
     problem={scene === 'failed' ? 'Review details could not be read.' : scene === 'findings-failed' ? 'The desk did not answer. Check the connection and try again.' : null}
-    inspector={{ input, findingsRead: unread, ...(scene === 'person' ? { onAnswer: async () => {}, onPickAttempt: () => {} } : {}), ...(attemptsRead ? { attemptsRead } : {}), publication: { round: 3, state: 'local', reason: 'Posting is off for this Team.', pr: null, cards: [3] },
+    inspector={{ input, findingsRead: unread, ...(scene === 'person' ? { onAnswer: async () => {}, onPickAttempt: () => {}, findingsLeft: LEFT_OPEN } : {}), ...(attemptsRead ? { attemptsRead } : {}), publication: { round: 3, state: 'local', reason: 'Posting is off for this Team.', pr: null, cards: [3] },
       seats: [{ id: 'seat-0', name: 'Alpha', override: 'Balanced · Medium', cost: { unit: 'turns', value: 4, estimated: false }, onOpen: () => {} }, { id: 'seat-1', name: 'Beta', override: 'Careful · High', cost: { unit: 'money', value: 0.42, estimated: true }, onOpen: () => {} }],
     }} />
 }
