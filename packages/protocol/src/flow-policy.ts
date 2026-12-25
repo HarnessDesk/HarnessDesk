@@ -178,6 +178,8 @@ export interface FlowRoundState {
   readonly cause: string
   /** Card whose revision needs a person to provide pull request evidence. */
   readonly pullRequestWait?: number
+  /** The change a person's round asks about was whole on its destination when the round opened, though its branch has another name: the answer approves it there (#2932). */
+  readonly inPlace?: true
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }
@@ -437,10 +439,12 @@ export interface FlowStartedOn {
  * Work of a Run's own that is already on the branch a person's answer merges
  * into, put there by an earlier round or before its writer moved to a branch
  * of its own. `at` is the newest such commit and `since` the commit the branch
- * stood on when the Run began. `apart` when the attempt was made without it.
+ * stood on when the Run began.
  */
 export interface FlowLanded extends LandedRevision {
   readonly since: string
+  /** With `whole`: it was there when the person was asked, so the answer approves it. Absent, a person merged it since. */
+  readonly inPlace?: true
 }
 
 /**

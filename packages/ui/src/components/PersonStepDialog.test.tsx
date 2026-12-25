@@ -203,7 +203,7 @@ it('keeps its own words on the primary button while the attempts load, and says 
 it('says a change merged outside the question is already there, and records that', async () => {
   const r = await rig(undefined, 'merged', false, { ...REFS, headSha: SHAPE_REV[1]! })
   await r.choose()
-  expect(document.body.textContent).toContain('main is already at Attempt B, so nothing is left to merge.')
+  expect(document.body.textContent).toContain('main already has Attempt B, so nothing is left to merge.')
   expect(document.body.textContent).not.toContain('changed no files')
   await act(async () => button('I merged it').click())
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
@@ -316,10 +316,27 @@ it('says that an attempt was made without what the Team put on the branch', asyn
   await r.choose()
   expect(document.body.textContent).toContain('This Team’s revision c1c1c1c is already on main. Attempt B was made without it.')
   expect(document.body.textContent).toContain('Merges Attempt B into main, then records merged.')
+  // Neither comparison holds the other's change, so both can be read.
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.filter(([method]) => method === 'git/diffRange').at(-1)?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')].at(-1)!.click())
+  await act(async () => button('Show c1c1c1c').click())
+  expect(r.request.mock.calls.filter(([method]) => method === 'git/diffRange').at(-1)?.[1]).toMatchObject({ from: landed.since, to: landed.at })
+})
+
+it('leaves a merge made outside the question the person’s own', async () => {
+  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, landed)
+  await r.choose()
+  expect(document.body.textContent).toContain(`This Team’s revision ${SHAPE_REV[1]!.slice(0, 7)} is already on main.`)
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
+  expect(document.body.textContent).toContain('main already has Attempt B, so nothing is left to merge.')
+  await act(async () => button('I merged it').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
 })
 
 it('asks for an answer, not a merge, when the whole change is on the branch under another name', async () => {
-  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const }
+  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const, inPlace: true as const }
   const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Approve the reviewed change', false, undefined, landed)
   await r.choose()
   expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([

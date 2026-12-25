@@ -385,7 +385,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     if (!object(round) || !integer(round['n']) || numbers.has(round['n'] as number) || !text(round['role']) ||
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
-      (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1))) bad('has a round it cannot describe')
+      (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
+      (round['inPlace'] !== undefined && round['inPlace'] !== true)) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')

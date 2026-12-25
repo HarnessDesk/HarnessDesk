@@ -3442,7 +3442,9 @@ revision 38de143 is already on main**, **Drop it** says that the revision stays,
 and so does the Run's reason after a drop. **Show diff** compares the whole
 change with the commit the Run started on, which the Run keeps. A phone and an
 assistant read the same sentence beside the step. An attempt made without that
-part is said to be, and one that is there whole asks for an approval, as above.
+part is said to be, with a second comparison for what is there, and one that is
+there whole asks for an approval, as above. A change the person merged outside
+the question stays a merge: **I merged it**, recorded **Merged**.
 A Run begun before HarnessDesk kept its start reads as it did (#2932).
 
 When the reviewer's provider, or the writer's, cannot be read, **One question

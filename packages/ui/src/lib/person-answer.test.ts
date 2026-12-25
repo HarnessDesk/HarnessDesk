@@ -64,13 +64,13 @@ describe('where part of the change is on the branch already', () => {
     expect(landedWords(landed)).toBe('This Team’s revision c1c1c1c is already on main.')
     expect(mergeWordsLanded(own, landed)).toEqual({
       title: 'Merge the rest of the reviewed change into {{merge.into}}',
-      detail: 'This Team’s revision c1c1c1c is already on main. Merge revision {{evidence.review.short}} on {{evidence.review.branch}} to add the rest, or drop it: c1c1c1c stays on {{merge.into}}. Findings still open: {{findings.open}}.',
+      detail: 'This Team’s revision c1c1c1c is already on {{merge.into}}. Merge revision {{evidence.review.short}} on {{evidence.review.branch}} to add the rest, or drop it: c1c1c1c stays on {{merge.into}}. Findings still open: {{findings.open}}.',
     })
   })
   it('does not call an attempt made without it the rest of it', () => {
     expect(mergeWordsLanded(own, { ...landed, apart: true })).toEqual({
       title: own.title,
-      detail: 'This Team’s revision c1c1c1c is already on main. The change under review was made without it. Merge revision {{evidence.review.short}} on {{evidence.review.branch}} into {{merge.into}}, or drop it: c1c1c1c stays on {{merge.into}}. Findings still open: {{findings.open}}.',
+      detail: 'This Team’s revision c1c1c1c is already on {{merge.into}}. The change under review was made without it. Merge revision {{evidence.review.short}} on {{evidence.review.branch}} into {{merge.into}}, or drop it: c1c1c1c stays on {{merge.into}}. Findings still open: {{findings.open}}.',
     })
   })
   it('asks for an answer where nothing is left to add', () => {
@@ -78,11 +78,11 @@ describe('where part of the change is on the branch already', () => {
       title: 'Approve the reviewed change',
       detail: 'Revision {{evidence.review.short}} is already on {{merge.into}}, where this Team worked. Approve it, or drop it. Findings still open: {{findings.open}}.',
     })
-    expect(mergeWordsLanded({ title: 'Ship it' }, { ...landed, whole: true }).detail).toBe('This Team’s revision c1c1c1c is already on main.')
+    expect(mergeWordsLanded({ title: 'Ship it' }, { ...landed, whole: true }).detail).toBe('This Team’s revision c1c1c1c is already on {{merge.into}}.')
   })
   it('leaves a project’s own words alone, and adds the sentence', () => {
-    expect(mergeWordsLanded({ title: 'Ship it', detail: 'Ship {{evidence.review.short}}.' }, landed)).toEqual({ title: 'Ship it', detail: 'Ship {{evidence.review.short}}.\n\nThis Team’s revision c1c1c1c is already on main.' })
-    expect(mergeWordsLanded({ title: 'Ship it' }, landed)).toEqual({ title: 'Ship it', detail: 'This Team’s revision c1c1c1c is already on main.' })
+    expect(mergeWordsLanded({ title: 'Ship it', detail: 'Ship {{evidence.review.short}}.' }, landed)).toEqual({ title: 'Ship it', detail: 'Ship {{evidence.review.short}}.\n\nThis Team’s revision c1c1c1c is already on {{merge.into}}.' })
+    expect(mergeWordsLanded({ title: 'Ship it' }, landed)).toEqual({ title: 'Ship it', detail: 'This Team’s revision c1c1c1c is already on {{merge.into}}.' })
   })
   it('says what each answer leaves there', () => {
     const merge = { attempt: 'Attempt A', destination: { branch: 'main', checkedOut: true }, landed }
@@ -90,6 +90,8 @@ describe('where part of the change is on the branch already', () => {
     expect(personAnswerWords('merged', { ...merge, landed: { ...landed, apart: true } }).desc).toBe('Merges Attempt A into main, then records merged.')
     expect(personAnswerWords('dropped', merge)).toEqual({ title: 'Drop it', desc: 'Records dropped. Revision c1c1c1c stays on main; the rest is not merged, and the attempt’s branch is left as it is.' })
     expect(personAnswerWords('dropped', { ...merge, landed: { ...landed, apart: true } }).desc).toBe('Records dropped. Revision c1c1c1c stays on main; the attempt is not merged, and its branch is left as it is.')
+    expect(personAnswerWords('merged', { ...merge, landed: { ...landed, whole: true } }).desc).toBe('Attempt A is already on main. Records merged.')
+    expect(personAnswerWords('dropped', { ...merge, landed: { ...landed, whole: true } }).desc).toBe('Records dropped. Revision c1c1c1c stays on main.')
     expect(personAnswerWords('dropped', { ...merge, destination: { branch: 'main', checkedOut: true, already: true } }).desc).toBe('Records dropped. Revision c1c1c1c stays on main.')
   })
 })

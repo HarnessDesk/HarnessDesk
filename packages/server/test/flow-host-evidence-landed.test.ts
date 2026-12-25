@@ -103,10 +103,23 @@ test('a writer that names a branch after committing on main leaves nothing to me
   assert.equal(step.title, 'Approve the reviewed change')
   assert.ok(step.detail?.startsWith(`Revision ${fix.slice(0, 7)} is already on main, where this Team worked. Approve it, or drop it.`), step.detail ?? '')
   const [candidate] = await candidatesOf(d, run, step)
-  assert.deepEqual([candidate?.branch, candidate?.landed], ['named-later', { branch: 'main', at: fix, since: before, whole: true }])
-  await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'dropped' })
+  assert.deepEqual([candidate?.branch, candidate?.landed], ['named-later', { branch: 'main', at: fix, since: before, whole: true, inPlace: true }])
+  await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main' })
   await settled(d, run.id)
-  assert.match((await execution(d, run.id)).reason ?? '', new RegExp(`answered dropped; revision ${fix.slice(0, 7)} stays on main;`))
+  assert.equal(JSON.parse((await board(d, run.goal)).find(one => one.id === step.id)!.handoff!).comparisonMerge.already, true, 'approved there, not merged')
+})
+
+/* The person merged the branch outside the question. That is a merge, and the answer still says so. */
+test('a change the person merged by hand is said to be there, and is recorded as merged', E2E, async (t) => {
+  const { d, run, before, fix, repair, card } = await movedAway(t)
+  assert.equal((await candidatesOf(d, run, card))[0]?.landed?.at, fix)
+  await git(d.root, 'checkout', '-q', 'main')
+  await git(d.root, 'merge', '-q', '--no-ff', '-m', 'Take the repair', 'repair')
+  const [candidate] = await candidatesOf(d, run, card)
+  assert.deepEqual(candidate?.landed, { branch: 'main', at: repair, since: before, whole: true })
+  await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main' })
+  await settled(d, run.id)
+  assert.equal(JSON.parse((await board(d, run.goal)).find(one => one.id === card.id)!.handoff!).comparisonMerge.already, undefined)
 })
 
 test('an attempt made without what the Team put on main says so', E2E, async (t) => {

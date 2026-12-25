@@ -2518,6 +2518,7 @@ export class Host {
       },
       lead: this.#leadBudgets,
       phoneDoneEnabled: () => this.#phoneDoneEnabled(),
+      records: (goal) => this.#evidence.recordsForGoal(goal),
       facts: async (goal) => {
         const state = this.#goalState(goal)
         return this.#evidence.factsForGoal(goal, await projectOf(state.cwd ?? state.root, state.root))

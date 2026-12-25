@@ -54,7 +54,8 @@ export const landedWords = ({ branch, at }: LandedRevision): string => `This Tea
  * a project's own title is left alone, and its detail gets the sentence.
  */
 export const mergeWordsLanded = (words: { readonly title: string; readonly detail?: string | null }, landed: LandedRevision): { readonly title: string; readonly detail: string } => {
-  const short = landed.at.slice(0, 7), said = landedWords(landed)
+  // The card is told the branch as a value: a name may hold the braces its words use.
+  const short = landed.at.slice(0, 7), said = landedWords({ ...landed, branch: '{{merge.into}}' })
   const inPlace = landed.whole && words.detail ? mergeWordsInPlace(words.detail) : words.detail
   if (inPlace && inPlace !== words.detail) return { title: mergeWordsInPlace(words.title), detail: inPlace }
   const title = landed.whole ? mergeWordsInPlace(words.title) : landed.apart ? words.title

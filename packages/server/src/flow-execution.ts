@@ -1003,6 +1003,8 @@ export interface FlowExecutionsOptions {
    * evidence plane attached never fabricates a match.
    */
   readonly facts?: (goal: string) => Promise<readonly EvidenceView[]>
+  /** The same facts as they were written, judged against nothing: for a reader that looks at the commits itself. */
+  readonly records?: (goal: string) => Promise<readonly EvidenceRecord[]>
   /**
    * Phase 8: how a trigger's run is compiled — the same frozen closure its
    * arm consented to, re-read — which Goal a trigger made, and the gate every
@@ -1078,6 +1080,7 @@ export class FlowExecutions {
   readonly #hostJobs = new Map<string, AbortController>()
   readonly #now: () => number
   readonly #facts: FlowExecutionsOptions['facts'] | null
+  readonly #records: FlowExecutionsOptions['records'] | null
   readonly #lead: FlowLeadGuard | null
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
@@ -1160,6 +1163,7 @@ export class FlowExecutions {
     this.#now = options.now ?? now
     this.#phoneDoneEnabled = options.phoneDoneEnabled ?? (() => false)
     this.#facts = options.facts ?? null
+    this.#records = options.records ?? null
     this.#lead = options.lead ?? null
     this.#triggered = options.triggered ?? null
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
@@ -2787,43 +2791,46 @@ export class FlowExecutions {
 
   /**
    * What of this Run's own is already on the branch an answer would merge
-   * `attempt` into (#2932): a writer that worked on that branch in one round
-   * and on its own in the next has landed the first, whatever is answered.
-   * Read from the changes the desk recorded for its writers, and only for one
-   * seated on that branch: a lane of its own that later takes the branch in
-   * has made nothing there. Null when there is none, when the answer lands
-   * elsewhere, and for a Run that does not say where it began.
+   * each attempt into (#2932): a writer that worked on that branch in one
+   * round and on its own in the next has landed the first, whatever is
+   * answered. Read from the changes the desk recorded for its writers, and
+   * only for one seated on that branch: a lane of its own that later takes the
+   * branch in has made nothing there. Null when there is none, when the answer
+   * lands elsewhere, and for a Run that does not say where it began.
    */
-  async #landed(run: StoredFlowExecution, attempt: { readonly branch: string | null; readonly at: string | null }): Promise<FlowLanded | null> {
-    const began = run.startedOn
-    if (!began || !this.#port.landedOn || !this.#facts || this.#targetPr(run) !== null) return null
+  async #landed(run: StoredFlowExecution, attempts: readonly { readonly branch: string | null; readonly at: string | null }[]): Promise<readonly (FlowLanded | null)[]> {
+    const began = run.startedOn, none = attempts.map(() => null)
+    if (!began || !this.#port.landedOn || !this.#records || this.#targetPr(run) !== null) return none
     try {
-      if (await this.#port.mergeInto?.(run.goal, attempt.branch) !== began.branch) return null
+      const here = await Promise.all(attempts.map(async ({ branch }) => await this.#port.mergeInto?.(run.goal, branch) === began.branch))
+      if (!here.includes(true)) return none
       await this.#port.settledDiffsFor?.(run.goal)
-      const made = (await this.#facts(run.goal)).flatMap(({ record }) => {
+      const made = (await this.#records(run.goal)).flatMap((record) => {
         const { fact, card } = record
         if (fact.kind !== 'diff' || record.restored || card?.board !== run.goal || fact.from === null || fact.to === null || fact.from === fact.to || !this.#writer(run, card.id)) return []
         const seat = this.#seatForCard(run, card.id).seat
         return record.checkout?.branch === began.branch || seat?.checkout.branch === began.branch ? [{ from: fact.from, to: fact.to }] : []
       })
       const at = made.length > 0 ? await this.#port.landedOn(run.goal, began, made) : null
-      if (at === null) return null
-      const apart = attempt.at !== null && await this.#port.holds?.(run.goal, attempt.at, at) === false
-      return { branch: began.branch, at, since: began.at, ...(apart ? { apart: true as const } : attempt.at === at ? { whole: true as const } : {}) }
+      if (at === null) return none
+      return await Promise.all(attempts.map(async (attempt, index) => !here[index] ? null : {
+        branch: began.branch, at, since: began.at,
+        ...(attempt.at === at ? { whole: true as const } : attempt.at !== null && await this.#port.holds?.(run.goal, attempt.at, at) === false ? { apart: true as const } : {}),
+      }))
     } catch (error) {
       this.#port.log('what a Team already put on its destination could not be read', { run: run.id, error: error instanceof Error ? error.message : String(error) })
-      return null
+      return none
     }
   }
 
-  /** The same for the work a person's card waits on. `inPlace`: that work is itself on the branch, so nothing is left to add. */
-  async #landedBefore(run: StoredFlowExecution, dependsOn: readonly number[]): Promise<FlowLanded & { readonly inPlace: boolean } | null> {
+  /** The same for the work a person's card waits on. `onIt`: that work is on a branch of that very name, so the card's own words already say so. */
+  async #landedBefore(run: StoredFlowExecution, dependsOn: readonly number[]): Promise<FlowLanded & { readonly onIt: boolean } | null> {
     if (!run.startedOn) return null
     const { subjects, unsettled } = await this.#closure(run, dependsOn, true)
     const subject = subjects.length === 1 ? subjects[0] : undefined
     const branch = subject?.checkout.branch ?? unsettled[0]?.checkout?.branch ?? null
-    const landed = await this.#landed(run, { branch, at: subject?.at ?? null })
-    return landed && { ...landed, inPlace: branch === landed.branch }
+    const [landed] = await this.#landed(run, [{ branch, at: subject?.at ?? null }])
+    return landed ? { ...landed, onIt: branch === landed.branch } : null
   }
 
   /** What a phone is told beside a person's open step. */
@@ -2834,14 +2841,20 @@ export class FlowExecutions {
     return card ? this.#landedBefore(run, card.dependsOn) : null
   }
 
-  /** Each attempt offered to a person, with what of the Run's own is already where its answer merges. */
-  async withLanded(id: string, candidates: readonly ReviewCandidate[]): Promise<readonly ReviewCandidate[]> {
+  /** Each attempt a person's card offers, with what of the Run's own is already where its answer merges. */
+  async withLanded(id: string, card: number, candidates: readonly ReviewCandidate[]): Promise<readonly ReviewCandidate[]> {
     const run = this.#runs.get(id)
-    if (!run?.startedOn) return candidates
-    return Promise.all(candidates.map(async (candidate) => {
-      const landed = candidate.reviewTarget ? null : await this.#landed(run, candidate)
-      return landed ? { ...candidate, landed } : candidate
-    }))
+    if (!run?.startedOn || candidates.length === 0) return candidates
+    const landed = await this.#landed(run, candidates)
+    return candidates.map((candidate, index) => {
+      const one = candidate.reviewTarget ? null : landed[index]
+      return one ? { ...candidate, landed: { ...one, ...(one.whole && this.askedInPlace(id, card) ? { inPlace: true as const } : {}) } } : candidate
+    })
+  }
+
+  /** Whether a person's card asked for an approval of work that was on its destination already. */
+  askedInPlace(id: string, card: number): boolean {
+    return this.#runs.get(id)?.rounds.some((round) => round.inPlace && round.cards.includes(card)) ?? false
   }
 
   /**
@@ -3628,11 +3641,6 @@ export class FlowExecutions {
     const policy = policyOf(run)
     // Visible and fixed for the life of the run: board-only unless the policy said members.
     this.#team.setMessaging(run.goal, policy.messaging === 'members')
-    // Kept before anything of this Run can move the branch, and never read again (#2932).
-    if (run.startedOn === undefined && run.rounds.length === 0) {
-      const startedOn = await this.#port.startOf?.(run.goal).catch(() => null)
-      if (startedOn) await this.#put({ ...this.#get(id), startedOn })
-    }
     await this.#open(id, policy.seed, { key: 'seed', evidence: [] }, [])
   }
 
@@ -4156,7 +4164,9 @@ export class FlowExecutions {
       if (!heldRepair && !await this.#mayDispatch(id)) throw new StopPending()
     }
     if (!existing) {
-      run = await this.#put(this.#operation(this.#round(run, round), `round:${round.n}`, { kind: 'round', state: 'prepared', card: null, seat: null }))
+      // Where the Run began, kept with its first round: before anything of it can move the branch, and never read again (#2932).
+      const startedOn = run.rounds.length === 0 && !run.startedOn ? await this.#port.startOf?.(run.goal).catch(() => null) : null
+      run = await this.#put(this.#operation(this.#round(startedOn ? { ...run, startedOn } : run, round), `round:${round.n}`, { kind: 'round', state: 'prepared', card: null, seat: null }))
     }
     // Cards, each under its dispatch key: a replay finds them rather than adding more.
     const bindings = role.kind === 'agent' ? bindingsFor(run, role.id) : []
@@ -4207,7 +4217,7 @@ export class FlowExecutions {
       ? (run.findings && this.#findingsGate ? (await this.#findingsGate(id))?.open ?? 0 : 0)
       : null
     /* `{{merge.into}}`: the branch the person's answer merges into, read where the answer's own dialog reads it. */
-    const mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
+    let mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
       ? await this.#port.mergeInto?.(run.goal, evidence['review.branch'] ?? null).catch(() => null) ?? MERGE_INTO_WORDS
       : null
     // The Team worked on that branch itself: the card asks for an answer, not for a merge into the same branch.
@@ -4215,7 +4225,11 @@ export class FlowExecutions {
       then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
     } else if (role.kind === 'person' && role.outcomes.includes('merged')) {
       const landed = await this.#landedBefore(run, dependsOn)
-      if (landed && !landed.inPlace) then = { ...then, ...mergeWordsLanded(then, landed) }
+      if (landed && !landed.onIt) {
+        then = { ...then, ...mergeWordsLanded(then, landed) }
+        mergeInto = landed.branch
+        if (landed.whole) round = { ...round, inPlace: true }
+      }
     }
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round

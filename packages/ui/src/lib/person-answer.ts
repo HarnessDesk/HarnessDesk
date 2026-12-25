@@ -61,6 +61,7 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
   }
   if (outcome === 'merged' && merge) {
     const what = merge.attempt ?? 'the picked attempt'
+    if (landed?.whole) return { title: 'Approve and merge', desc: `${what[0]!.toUpperCase()}${what.slice(1)} is already on ${landed.branch}. Records merged.` }
     return {
       title: 'Approve and merge',
       desc: merge.destination ? `Merges ${landed && !landed.apart ? 'the rest of ' : ''}${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
@@ -68,7 +69,7 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
   }
   if (outcome === 'accepted') return { title: 'Accept' }
   if (outcome === 'dropped' && stays) {
-    return { title: 'Drop it', desc: `Records dropped. ${stays}; ${landed?.apart ? 'the attempt is not merged, and its branch' : 'the rest is not merged, and the attempt’s branch'} is left as it is.` }
+    return { title: 'Drop it', desc: landed?.whole ? `Records dropped. ${stays}.` : `Records dropped. ${stays}; ${landed?.apart ? 'the attempt is not merged, and its branch' : 'the rest is not merged, and the attempt’s branch'} is left as it is.` }
   }
   if (outcome === 'dropped') return { title: 'Drop it', desc: 'Records dropped. Nothing is merged, and the attempt’s branch is left as it is.' }
   if (outcome === 'request-changes') return { title: 'Request changes' }

@@ -538,7 +538,7 @@ export class Flows implements TeamFlows {
 
   async personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
     const candidates = await this.#review?.personCandidates(run, card) ?? []
-    return this.#executions?.withLanded(run, candidates) ?? candidates
+    return this.#executions?.withLanded(run, card, candidates) ?? candidates
   }
 
   /** What of a Run's own is already on the branch its person's open step would merge into (#2932). */
@@ -580,7 +580,7 @@ export class Flows implements TeamFlows {
         : await this.#port.verifyPersonMerge(stored.goal, picked.at, expectedBranch)
       context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now(),
         // The Team worked on this branch itself: the answer approves the change there, and nothing was merged.
-        ...(!merge && picked.branch === merged.branch ? { already: true } : {}) } })
+        ...(!merge && (picked.branch === merged.branch || this.#executions?.askedInPlace(run, card)) ? { already: true } : {}) } })
     }
     return this.#review.decidePerson(stored.goal, run, card, candidate, verdict, async () => {
       const key = `${run}:${card}`
