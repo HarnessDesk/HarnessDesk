@@ -353,7 +353,11 @@ export class PhoneLinkService {
   /** When a device last said anything on a connection it has now; null without one. */
   #heardAt(deviceId: string): number | null {
     let at: number | null = null
-    for (const endpoint of this.#endpoints) if (endpoint.open && endpoint.device?.id === deviceId && endpoint.heardAt !== null) at = Math.max(at ?? 0, endpoint.heardAt)
+    for (const endpoint of this.#endpoints) {
+      if (!endpoint.open || endpoint.device?.id !== deviceId) continue
+      const heard = endpoint.heardAt(this.#now())
+      if (heard !== null) at = Math.max(at ?? 0, heard)
+    }
     return at
   }
 
@@ -517,7 +521,7 @@ export class PhoneLinkService {
     // A browser left when it last said something: what its switches count from is never the moment the desk noticed.
     const id = endpoint.device!.id, held = this.registry.get(id)
     if (this.#closed || !held) return
-    const saved = kindOf(held) === 'browser' ? this.registry.left(id, endpoint.heardAt ?? 0, this.#now()) : this.registry.touch(id, this.#now())
+    const saved = kindOf(held) === 'browser' ? this.registry.left(id, endpoint.heardAt(this.#now()) ?? 0, this.#now()) : this.registry.touch(id, this.#now())
     void saved.then(() => this.#changed('devices'), error => {
       this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
     })

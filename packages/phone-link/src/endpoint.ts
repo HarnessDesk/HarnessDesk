@@ -166,7 +166,11 @@ export class PhoneEndpoint {
 
   get device(): Device | null { return this.#device }
   /** When this device last said something here, its sign-in included; null before that. */
-  get heardAt(): number | null { return this.#heardAt }
+  heardAt(now: number): number | null {
+    // Heard while the clock was ahead: as long ago as can be told is now, or that time would count again once it came.
+    if (this.#heardAt !== null && this.#heardAt > now) this.#heardAt = now
+    return this.#heardAt
+  }
   get open(): boolean { return this.#stage === 'open' }
   get closed(): boolean { return this.#stage === 'closed' }
 

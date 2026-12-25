@@ -644,6 +644,63 @@ test('a browser that resumes a queue holds only what it let go, never a timed me
   assert.deepEqual([said, Boolean(host.registry.queuedHold(record(), three!.id)), Boolean(host.registry.queuedHold(record(), tomorrow!.id))], [['One', 'Two'], true, false])
 })
 
+test('a Send now the agent or the desk refuses leaves every waiting reply as it was', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run', 'answer'])
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const record = () => host.registry.get(at.runtime, at.sessionId)!
+  const holds = () => record().queue.messages.map(message => host.registry.queuedHold(record(), message.id))
+  const now = (reply: string) => host.call('workspace/session/queue', { id: made.id, action: 'now', reply, ...PHONE })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Tomorrow' }], sendAt: Date.now() + 86_400_000 })
+
+  // The turn is one the agent cannot add to at this moment.
+  const steer = live.steer
+  live.steer = async () => { throw new Error('no turn is currently running') }
+  const before = record().queue.messages
+  await assert.rejects(now(before[1]!.id))
+  assert.deepEqual([record().queue.messages, holds()], [before, [undefined, undefined]])
+  live.steer = steer
+
+  // One that waits for the agent to be done is not sent now, and the stopped replies beside it keep what they had.
+  const one = () => {}
+  host.registry.enqueue(record(), 'fixed', [{ type: 'text', text: 'Walk me through it' }], undefined, Object.assign(async () => {}, { fixedQueueEntry: true as const }))
+  host.registry.holdQueued(record(), one, before[0]!.id)
+  await host.call('turn/interrupt', at)
+  await until(async () => record().queue.status === 'paused' || null, 'the queue to stop')
+  const stopped = record().queue
+  await assert.rejects(now('fixed'), /waits until the agent is done/)
+  assert.deepEqual([record().queue, holds()], [stopped, [one, undefined, undefined]])
+})
+
+test('replies that go after a browser’s reason for declining are held to that browser too', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run', 'answer'])
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Two' }] })
+  // This agent ends its turn when it is told no.
+  void live.askApproval(approvalId('ask-1')).then(() => live.interrupt())
+  const need = await until(async () => (await host.call('workspace/thread/read', { id: made.id })).turns.find(turn => turn.type === 'approval'), 'the question')
+  await host.call('workspace/approval/decide', { id: need.id, session: made.id, allow: false, reason: 'Not that folder', ...PHONE })
+  await until(async () => said.length === 1 || null, 'the reason to go')
+  assert.match(said[0]!, /Not that folder/)
+  setTiers(['read'])
+  live.finish()
+  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
+  await until(async () => queue().status === 'paused' || null, 'the queue to stop')
+  assert.deepEqual([said.length, queue().messages.length], [1, 2])
+  assert.match(queue().reason ?? '', /may not start work any more/)
+})
+
 test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')

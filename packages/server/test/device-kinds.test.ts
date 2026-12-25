@@ -649,6 +649,21 @@ test('a browser’s connection the computer slept through does not count as thir
   sim.close()
 })
 
+test('a silent connection from while the clock was ahead has its thirty days, and no more', async () => {
+  const day = 24 * 60 * 60_000
+  away += 20 * day
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  // The clock is put right, and the connection stays open without a word.
+  away -= 20 * day
+  await running!.service.restUnused()
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run'])
+  for (const days of [10, 11, 10]) { away += days * day; await running!.service.restUnused() }
+  assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read'], ['run']])
+  sim.close()
+})
+
 test('releasing a waiting reply says which browser asked', async () => {
   const desk = await online()
   const { sim } = await pairBrowser(desk)

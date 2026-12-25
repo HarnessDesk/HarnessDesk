@@ -128,6 +128,9 @@ desk and not only in the page:
   queue stops with the reply in it and says why. It stops as well when the browser
   has lost Start work or was removed. The person sends it on: Send now at the
   computer or on a phone, or Continue on a phone.
+  Resuming a stopped queue answers for the replies it lets go, and for no others:
+  a message timed for later keeps the person's time, and a Send now that is
+  refused leaves every waiting reply where it was.
 - **Words for a turn that is running** need a turn that has asked from its
   beginning: an agent may keep to what a turn began on. The browser may make the
   session more careful, and then write to its next turn. A browser that may also

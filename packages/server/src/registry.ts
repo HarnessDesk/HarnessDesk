@@ -719,15 +719,6 @@ export class SessionRegistry {
     holds.set(id, hold)
   }
 
-  /**
-   * Holds what resuming a paused queue lets go. A message timed for later was never stopped, and one in a queue that
-   * is not paused goes by itself: neither is sent on by whoever resumes, so neither is held to what they may do.
-   */
-  holdResumed(record: SessionRecord, hold: (joins?: boolean) => void): void {
-    if (record.queue.status !== 'paused') return
-    const now = Date.now()
-    for (const message of record.queue.messages) if (isDueQueued(message, now)) this.holdQueued(record, hold, message.id)
-  }
 
   /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */
   releaseHolds(record: SessionRecord, id?: string): void {
@@ -835,7 +826,16 @@ export class SessionRegistry {
     record.queue = { ...record.queue, status: 'paused', reason }
   }
 
-  resumeQueue(record: SessionRecord): void {
+  /**
+   * Lets a stopped queue go on. `hold` is what whoever resumed it may do, when that is not everything: the replies this
+   * lets go are held to it. A message whose time has not come goes at the time the person gave it, and one in a queue
+   * that is not paused goes by itself: neither is this one's to answer for. One already held stays held as it was.
+   */
+  resumeQueue(record: SessionRecord, hold?: (joins?: boolean) => void): void {
+    if (hold && record.queue.status === 'paused') {
+      const now = Date.now()
+      for (const message of record.queue.messages) if (isDueQueued(message, now) && !this.queuedHold(record, message.id)) this.holdQueued(record, hold, message.id)
+    }
     record.queue = { ...record.queue, status: 'waiting', reason: null }
   }
 
@@ -857,6 +857,22 @@ export class SessionRegistry {
     messages[index] = sending
     record.queue = { ...record.queue, messages }
     return sending
+  }
+
+  /** Where one waiting message stands, to put it back there when sending it now is refused: its place, its time, its hold. */
+  queuedPlace(record: SessionRecord, id: string): () => void {
+    const at = record.queue.messages.findIndex((message) => message.id === id)
+    const sendAt = record.queue.messages[at]?.sendAt
+    const ahead = new Set(record.queue.messages.slice(0, at).map((message) => message.id))
+    const hold = this.queuedHold(record, id)
+    return () => {
+      if (!record.queue.messages.some((message) => message.id === id)) return
+      const messages = record.queue.messages.map((message) => message.id === id && sendAt !== undefined ? { ...message, sendAt } : message)
+      record.queue = { ...record.queue, messages }
+      this.moveQueued(record, id, messages.filter((message) => ahead.has(message.id)).length)
+      if (hold) this.holdQueued(record, hold, id)
+      else this.releaseHolds(record, id)
+    }
   }
 
   /** Takes a message's time off, so it goes in turn like any other: what Send now means for a timed one. */
