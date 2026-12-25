@@ -382,7 +382,9 @@ export class LeadControls {
     return this.#projection()
   }) }
   /** `automaticTrigger` describes the event an automatic goal opened on; the journal keeps it with the model's text (#2183). */
-  send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger) { return this.#queue(async () => {
+  send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger,
+    /** Asked right before the message is written down, and before a goal is opened for it: throws when who sent it may no longer. */
+    stillAllowed?: () => void) { return this.#queue(async () => {
     const input = parseLeadThreadSend(value), { journal, service } = this.options
     // The trigger only describes the turn: what fails it is dropped, never a reason to refuse the send (#2183).
     const trigger = automaticOrigin ? fitLeadTrigger(automaticTrigger) : undefined
@@ -427,6 +429,7 @@ export class LeadControls {
       if (this.#continuation) await this.#continuation
       // The person's own message moves the thread on: what it stood on is kept first, where it happened. Only once
       // nothing above can still refuse the message, so a refused one writes nothing.
+      stillAllowed?.()
       if (!origin) await this.#keepStanding()
       await journal.beginGoal(this.options.nextId(), this.options.now())
     }
@@ -441,6 +444,7 @@ export class LeadControls {
     const resume = !newGoal && this.#resumable(journal.state)
     if (journal.state.phase === 'waiting-for-user' && (journal.state.recoveryBlocked ||
       journal.state.consent && journal.state.consent.expiresAt <= this.options.now())) throw leadRefusal('lead-no-person-wait')
+    if (!newGoal) stillAllowed?.()
     if (!origin && !newGoal) await this.#keepStanding()
     return this.#commitRequest(async committed => {
       // The surface stays with the person's message (#2166): a tool continuation and every later turn read it there.

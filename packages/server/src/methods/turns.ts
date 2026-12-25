@@ -1,4 +1,4 @@
-import type { DispatchAdmission } from '../dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from '../dispatch-admission.js'
 import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId as makeSessionId } from '@harnessdesk/protocol'
 
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
@@ -25,7 +25,7 @@ const typedAnswersFit = (ctx: HostContext, params: HostParams<'approval/respond'
 
 /** Host callers may scope the actual handle after dispatch reopens it. */
 export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>,
-  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: () => void): Promise<HostResult<'turn/send'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, effectStarted?: EffectStarted): Promise<HostResult<'turn/send'>> {
   // An unopened conversation is resolved by dispatch; it cannot have earned a
   // person-turn marker at admission. Do not force it open just to take a snapshot.
   const existing = person ? ctx.registry.get(params.runtime, params.sessionId) : undefined
@@ -40,7 +40,7 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
 }
 
 /** Shared ordinary queue dispatch. Only host callers can supply the effect receipt. */
-export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue'>, effectStarted?: () => void,
+export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue'>, effectStarted?: EffectStarted,
   admitLive?: DispatchAdmission<AgentSession>, person = false): Promise<HostResult<'turn/queue'>> {
   ctx.sessions.assertDispatchable(params)
   const record = ctx.sessions.record(params)

@@ -1,4 +1,4 @@
-import { flowMethods } from './flows.js'
+import { flowMethods, retryFlowCheck } from './flows.js'
 import { sessionMethods } from './sessions.js'
 import { turnMethods } from './turns.js'
 import type { HostMethodTable } from './context.js'
@@ -67,7 +67,7 @@ export const phoneWorkspaceMethods = {
     if (bound.at === null) throw new Error('This check’s checkout is on no commit. Run it again on the desk.')
     return { token: preview.token, command: bound.command.run, commit: bound.at, timeout: bound.command.timeout }
   }),
-  'workspace/team/check/retry': (ctx, params) => ctx.phoneWork.teamCheckRetry(params, (run, card, token) => flowMethods['flow/check/retry'](ctx, { run, card, token })),
+  'workspace/team/check/retry': (ctx, params) => ctx.phoneWork.teamCheckRetry(params, (run, card, token, stillAllowed) => retryFlowCheck(ctx, { run, card, token }, stillAllowed)),
   'workspace/session/changes': (ctx, params) => ctx.phoneWork.sessionChanges(params, (address, session) => sessionChanges(ctx, address, session)),
   'workspace/thread/photos': (ctx, params) => ctx.phoneWork.threadPhotos(params),
   'workspace/thread/read': (ctx, params) => ctx.phoneWork.threadReadForPhone(params),

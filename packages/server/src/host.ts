@@ -9,7 +9,7 @@ import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, to
 import { askedByLine } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
-import type { DispatchAdmission } from './dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
@@ -1724,7 +1724,7 @@ export class Host {
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
     this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
-    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'))
+    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'), undefined, line => this.#logger.warn(line))
     this.#assistantStarts = new AssistantStarts(join(this.#state.directory, 'assistant-starts.json'), this.#mcpStarts, device => this.#deviceMayRun(device))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
@@ -8637,15 +8637,19 @@ export class Host {
       // One inbox for the bell and the phone: the Lead's window, the desk's needs-you work, and the kept notices.
       leadInbox: () => this.#leadInboxRead(),
       leadThreadSend: async (params) => {
+        const held = params.device?.id.startsWith('phone:') ? this.#heldBrowser(params.device.id.slice('phone:'.length)) : undefined
+        // The Lead's own refusals are a closed list, so why this one stopped is kept here and said in its place.
+        let gone: unknown
+        const still = held && (() => { try { held() } catch (error) { gone = error; throw error } })
         // A text that answers the question just asked is checked against its expiry first, and its receipt names this device.
         const answered = await this.leadPresence.beforeSend(params.device, params.text, params.ask)
         try {
-          const receipt = await (await this.#leadWindow()).send(params)
+          const receipt = await (await this.#leadWindow()).send(params, undefined, undefined, undefined, still)
           if (answered) await answered(true, receipt.messageId).catch(() => {})
           return receipt
         } catch (error) {
           if (answered) await answered(false).catch(() => {})
-          throw error
+          throw gone ?? error
         }
       },
       leadApprovalRevoke: async params => (await this.#leadWindow()).revokeApproval(params),
@@ -14220,7 +14224,7 @@ export class Host {
    * fence before and after reopening it and is counted as dispatching; sending through it is that same dispatch, not
    * a second one asking the same question again.
    */
-  async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
+  async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
     const key = recordKey(record)
     // The mark is owned: only the send that set it may take it off. A send
@@ -14255,6 +14259,7 @@ export class Host {
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
         admitLive?.assertDispatch?.()
+        effectStarted?.stillAllowed?.()
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
@@ -18599,6 +18604,22 @@ export class Host {
   }
 
   /**
+   * For a browser, whether it may still do what it asked for: a browser, under the pairing it asked with, that may
+   * start work. One that is gone may not. Undefined for any other device. The words are the ones a Flow start uses.
+   */
+  #heldBrowser(device: string): (() => void) | undefined {
+    const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+    if (row ? row.kind !== 'browser' : !this.#browsersHeld.has(device)) return undefined
+    const pairing = row?.createdAt ?? null
+    return () => {
+      const now = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if (now?.kind !== 'browser' || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
+        throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' })
+      }
+    }
+  }
+
+  /**
    * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
    * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
    */
@@ -18722,7 +18743,7 @@ export class Host {
       assistant: this.#flowDoorFor('assistant', this.#assistantStarts),
     }
     // A device that is not on the list is a phone's, whose door refuses what is not paired.
-    const kindOf = (device: string) => this.#phoneLink?.state().devices.find(one => one.id === device)?.kind ?? 'phone'
+    const kindOf = (device: string) => this.#phoneLink?.state().devices.find(one => one.id === device)?.kind ?? (this.#browsersHeld.has(device) ? 'browser' : 'phone')
     const projectRoots = () => {
       const roots = deskPhoneProjectRoots(this.#state)
       const opened = new Set(roots.map(root => worktreePathKey(root)))
@@ -18745,13 +18766,14 @@ export class Host {
       flowDoor: doors.phone,
       flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
       deviceKind: kindOf,
+      heldDevice: device => this.#heldBrowser(device),
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
-      steerTurn: async ({ runtime, sessionId, text }) => {
+      steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
         // Refused here, the words never left the desk.
         try {
           if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
@@ -18759,7 +18781,7 @@ export class Host {
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach({ runtime, sessionId })
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
+        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
@@ -18889,9 +18911,9 @@ export class Host {
         if (!known) return null
         return this.#runtimeCache.get(String(runtime)).models ?? (known.health().state === 'ready' ? this.call('runtime/models', { runtime }) : null)
       },
-      newSessionValues: async (runtime, cwd, choices, cautious) => {
+      newSessionValues: async (runtime, cwd, choices, cautious, careful) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious)
+        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious, careful)
       },
       startDefaults: async runtime => {
         await this.#ensureStarted(this.#runtime({ runtime }))
@@ -19015,6 +19037,9 @@ export class Host {
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
 
+  /** Every browser this desk has had on its list while it ran: a call of one that was removed meanwhile is still a browser's. */
+  readonly #browsersHeld = new Set<string>()
+
   /** What each paired device is, when it is known without waiting: from the phone link while it runs, else from the saved list once read. */
   #deviceKinds(): DeviceKinds | null {
     return this.#phoneLink ? deviceKindsOf(this.#phoneLink.state().devices) : this.#savedDeviceKinds
@@ -19062,7 +19087,9 @@ export class Host {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
     this.assistants.follow(control)
-    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
+    const browsers = () => { for (const one of control.state().devices) if (one.kind === 'browser') this.#browsersHeld.add(one.id) }
+    browsers()
+    const unsubscribe = control.onChange(() => { browsers(); this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
     const detachSignIns = this.#phoneSignIns.attach(control.signIns)

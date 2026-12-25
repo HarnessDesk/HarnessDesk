@@ -7,7 +7,7 @@ import type { CeilingLevel } from './evidence.js'
 import type { LeadStage } from './lead-stage.js'
 import type { LeadTaskRepeat, LeadThreadState } from './lead.js'
 import type {
-  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
+  BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
   PhoneWorkThread, PhoneWorkTurn,
 } from './phone.js'
 import type { UsageStandingStatus } from './usage.js'
@@ -62,7 +62,8 @@ export interface BrowserDeskSnapshot extends BrowserWorkSnapshot {
   readonly items: readonly BrowserDeskItem[]
   readonly projects: readonly string[]
   readonly agents: readonly BrowserAgentChoice[]
-  readonly startDefaults?: PhoneStartDefaults
+  /** Its permission controls list only what this browser may pick: what a session would open on, or more careful. */
+  readonly startDefaults?: Omit<PhoneStartDefaults, 'permissions'> & { readonly permissions?: readonly Omit<PhonePermissionControl, 'careful'>[] }
   readonly usage?: readonly BrowserAllowance[]
   readonly usageLoading?: true
   readonly capabilities: BrowserCapabilities

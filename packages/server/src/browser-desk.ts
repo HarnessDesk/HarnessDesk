@@ -1,5 +1,6 @@
 import {
   CEILING_LEVELS,
+  PHONE_START_KEY,
   RUNTIME_BRAND_KEY,
   type BrowserAgent, type BrowserAgentChoice, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
@@ -52,10 +53,16 @@ const agentChoice = byAgent(shape<BrowserAgentChoice>({
   // Why is a sentence of the agent's own, which can name an account.
   unavailable: maybe(value => typeof value === 'string' && value ? true : undefined),
 }))
-const permission = shape<PhonePermissionControl>({
+const permission = shape<Omit<PhonePermissionControl, 'careful'>>({
   id: str, name: str, hint: maybe(str), value: str, choices: list(shape<PhonePermissionControl['choices'][number]>({ value: str, name: str, hint: maybe(str) })),
 })
-const startDefaults = shape<PhoneStartDefaults>({ model: maybe(str), effort: maybe(effort), permissions: maybe(list(permission)) })
+/** Only what this browser may pick; a control that leaves it nothing to choose is not offered. */
+const startPermission: Cut<Omit<PhonePermissionControl, 'careful'>> = value => {
+  const from = record(value), may = list(str)(from?.['careful']) ?? [], made = permission(from)
+  const choices = made?.choices.filter(choice => may.includes(choice.value)) ?? []
+  return made && choices.length > 1 ? { ...made, choices } : undefined
+}
+const startDefaults = shape<NonNullable<BrowserDeskSnapshot['startDefaults']>>({ model: maybe(str), effort: maybe(effort), permissions: maybe(list(startPermission)) })
 const allowance = byAgent(shape<BrowserAllowance>({
   id: str, name: str, brand: maybe(brand), standing: maybe(standing),
   lanes: value => value === undefined ? [] : list(shape<BrowserAllowance['lanes'][number]>({ label: str, left: maybe(num), resetsAt: maybe(num) }))(value),
@@ -71,12 +78,14 @@ const grantsOf = (tiers: readonly PhoneTier[]): BrowserGrants => ({ start: tiers
 /** The phone's snapshot as this browser is sent it, with what the person has turned on for it. */
 export const browserDeskSnapshot = (snapshot: unknown, tiers: readonly PhoneTier[]): BrowserDeskSnapshot => {
   const from = record(snapshot) ?? {}
+  const may = grantsOf(tiers), able = capabilities(from['capabilities']) ?? { startSession: false, attach: false, chooseModel: false, chooseAgent: false, choosePermissions: false }
   const defaults = startDefaults(from['startDefaults']), usage = list(allowance)(record(from['usage'])?.['runtimes'])
   return {
-    deskName: str(from['deskName']) ?? '', may: grantsOf(tiers), items: list(deskItem)(from['items']) ?? [], projects: list(str)(from['projects']) ?? [],
+    deskName: str(from['deskName']) ?? '', may, items: list(deskItem)(from['items']) ?? [], projects: list(str)(from['projects']) ?? [],
     agents: list(agentChoice)(from['agents']) ?? [], ...(defaults ? { startDefaults: defaults } : {}), ...(usage ? { usage } : {}), ...(from['usageLoading'] === true ? { usageLoading: true } : {}),
     // The phones' switch for starting a Flow is not this browser's: its own row says whether it may.
-    capabilities: { ...(capabilities(from['capabilities']) ?? { startSession: false, attach: false, chooseModel: false, chooseAgent: false, choosePermissions: false }), startFlow: (list(str)(from['projects']) ?? []).length > 0 },
+    // A reason goes to the agent as a message of its own, so a browser gives one only where it may do both.
+    capabilities: { ...able, startFlow: (list(str)(from['projects']) ?? []).length > 0, denyWithReason: able.denyWithReason === true && may.start && may.answer },
   }
 }
 const sessionsPage = shape<BrowserSessionsPage>({ items: list(deskItem), nextCursor: orNull(str) })
@@ -139,6 +148,18 @@ const flowPreview = shape<BrowserFlowPreview>({
   budget: shape<BrowserFlowPreview['budget']>({ rounds: num, withoutProgress: num }), startsLeft: num, notes: list(str),
 })
 const refused = shape<{ readonly key: string; readonly problem: string; readonly code: string }>({ key: str, problem: str, code: str })
+const problem = shape<{ readonly problem: string; readonly code: string }>({ problem: str, code: str })
+/** What a start came to: its id, or none and why. */
+const started = shape<{ readonly id: string; readonly run?: string; readonly problem?: string; readonly code?: string }>({ id: str, run: maybe(str), problem: maybe(str), code: maybe(str) })
+const sent: Cut<unknown> = value => problem(value) ?? shape<{ readonly queued?: boolean }>({ queued: maybe(bool) })(value)
+const steered: Cut<unknown> = value => shape<{ readonly state: 'added' }>({ state: word('added') })(value) ?? problem(value)
+const retried: Cut<unknown> = value => shape<{ readonly key: string; readonly state: 'started'; readonly run: string }>({ key: str, state: word('started'), run: str })(value) ?? refused(value)
+/** The Lead keeps its own record of a message's key, and answers a repeat from it. */
+const told = shape<{ readonly messageId: string; readonly revision: number }>({ messageId: str, revision: num })
+const stopped = shape<{ readonly state: 'stopped' | 'not-running' }>({ state: word('stopped', 'not-running') })
+const receipt = shape<{ readonly state: string; readonly id?: string; readonly run?: string; readonly problem?: string; readonly code?: string }>({
+  state: word('unknown', 'previewed', 'starting', 'started', 'failed'), id: maybe(str), run: maybe(str), problem: maybe(str), code: maybe(str),
+})
 
 // ------------------------------------------------------------------- the Lead
 
@@ -210,7 +231,8 @@ const schedule = shape<BrowserLeadSchedule>({
 
 /**
  * An answer passed on as the phone has it: its whole type is about the one thing asked for, made field by field for a
- * phone already, with no account, no money and no name a person typed for an agent.
+ * phone already, with no account, no money and no name a person typed for an agent. Never one the desk keeps under a
+ * key and may answer from its record: those are cut by name, whatever is in the record.
  */
 const WHOLE: Cut<unknown> = value => value ?? null
 /** Nothing of the answer is the page's: it reads the state again. */
@@ -235,7 +257,7 @@ const CALLS: Readonly<Record<string, Call>> = {
   'workspace/team/changes': read(WHOLE),
   'workspace/team/findings': read(WHOLE),
   'workspace/team/flows': read(WHOLE),
-  'workspace/team/receipt': read(WHOLE),
+  'workspace/team/receipt': read(receipt),
   'consent/pending/read': read(WHOLE),
   'lead/thread/read': read(lead),
   'lead/schedule/read': read(schedule),
@@ -244,9 +266,9 @@ const CALLS: Readonly<Record<string, Call>> = {
   'phone/cards/media': read(WHOLE),
   'phone/unpair': read(DONE),
 
-  'workspace/session/start': run(WHOLE),
-  'workspace/session/send': run(WHOLE),
-  'workspace/session/steer': run(WHOLE),
+  'workspace/session/start': run(started),
+  'workspace/session/send': run(sent),
+  'workspace/session/steer': run(steered),
   'workspace/session/queue': run(WHOLE),
   'workspace/session/option': run(DONE),
   'workspace/session/rename': run(DONE),
@@ -255,11 +277,11 @@ const CALLS: Readonly<Record<string, Call>> = {
   'workspace/session/task/stop': run(WHOLE),
   'workspace/stop': run(WHOLE),
   'workspace/team/preview': run(value => flowPreview(value) ?? refused(value)),
-  'workspace/team/start': run(WHOLE),
-  'workspace/team/stop': run(WHOLE),
+  'workspace/team/start': run(started),
+  'workspace/team/stop': run(stopped),
   'workspace/team/check/preview': run(WHOLE),
-  'workspace/team/check/retry': run(WHOLE),
-  'lead/thread/send': run(WHOLE),
+  'workspace/team/check/retry': run(retried),
+  'lead/thread/send': run(told),
   'lead/stop': run(lead),
   'lead/resume': run(lead),
   'phone/cards/press': run(WHOLE),
@@ -312,19 +334,22 @@ export const browserDeskResult = (method: string, result: unknown, tiers: readon
 }
 
 /** The calls that happen once per key. A page's link can drop between a press and its answer, so it always sends one. */
-const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send'])
+const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send', 'workspace/session/steer', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/check/retry'])
+const isKey = (value: unknown): boolean => typeof value === 'string' && PHONE_START_KEY.test(value)
 
 /**
  * What a browser may not ask for in a call it may make, as the sentence the page shows; null lets the call through.
  * Each is held here and not only left off the page: the page is served by our site, and the computer does not take
  * its word for what it leaves off.
  */
-export const browserRefusal = (method: string, params: unknown): string | null => {
+export const browserRefusal = (method: string, params: unknown, tiers: readonly PhoneTier[]): string | null => {
   const asked = record(params) ?? {}
-  if (KEYED.has(method) && asked['key'] === undefined) return 'Send a key with this, so it happens once.'
   // The one start without a key is a plan made at the desk, which a page does not offer.
-  if (method === 'workspace/team/start' && (asked['key'] === undefined || asked['flow'] === 'plan')) return 'Look at the Flow before you start it.'
+  if (method === 'workspace/team/start' && (!isKey(asked['key']) || asked['flow'] === 'plan')) return 'Look at the Flow before you start it.'
+  if (KEYED.has(method) && !isKey(asked['key'])) return 'Send a key with this, so it happens once.'
   if (method === 'workspace/approval/decide') {
+    // The reason follows the refusal as a message to the agent.
+    if (asked['reason'] !== undefined && asked['reason'] !== null && !tiers.includes('run')) return 'Refuse this without a reason, or turn on Start work for this browser at the computer.'
     if (asked['scope'] !== undefined && asked['scope'] !== 'once') return 'From a browser, a command is allowed once. Choose more on the computer.'
     if (asked['notice'] !== undefined) return 'That is not something a browser can send.'
   }

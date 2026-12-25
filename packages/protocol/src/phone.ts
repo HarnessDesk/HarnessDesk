@@ -799,6 +799,11 @@ export interface PhonePermissionControl {
   readonly hint?: string
   readonly value: string
   readonly choices: readonly PhonePermissionChoice[]
+  /**
+   * Which of `choices` a paired browser may pick: `value`, and what is more careful than it by the rule a running
+   * session's control is changed by. A browser is sent those choices and not this list; a phone picks as before.
+   */
+  readonly careful?: readonly string[]
 }
 
 /**

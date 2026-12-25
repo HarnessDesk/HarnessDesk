@@ -309,6 +309,8 @@ const PUSH_METHODS = new Set([...WORKSPACE_METHODS, 'lead/changed', 'lead/presen
  */
 const PHONE_DEVICE_METHODS = new Set([
   'consent/pending/answer',
+  // A refusal's reason is a message of its own, asked about under the device that sends it.
+  'workspace/approval/decide',
   'lead/presence/read', 'lead/presence/dismiss', 'lead/thread/send', 'lead/settings/decide',
   // The screen session belongs to the phone that started it, so every screen call says which phone is asking.
   // Disconnect names the phone that asks, so a phone can never remove another.
@@ -328,7 +330,7 @@ const PHONE_DEVICE_METHODS = new Set([
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,
@@ -399,6 +401,8 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     void work.finally(() => controls.delete(work)).catch(() => {})
     return work
   }
+  /** What the device may do at this moment: a switch can have been turned since its call arrived, and one that is gone may do nothing. */
+  const grantsNow = (device: Device): readonly PhoneTier[] => service.devices().find(one => one.id === device.id)?.tiers ?? []
   const call = async (method: string, params: unknown, device: Device): Promise<unknown> => {
     if (closed || options.available?.() === false) throw new PhoneCallError('phone-link-unavailable', 'Mobile is unavailable until feature settings are repaired.')
     let parsed
@@ -406,7 +410,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
     const assistant = kindOf(device) === 'assistant'
     if (assistant) params = assistantParams(method, params)
     const browser = kindOf(device) === 'browser', desk = browser && readsConversations(device)
-    const refusal = phoneActionRefusal(method, params) ?? (desk ? browserRefusal(method, params) : null)
+    const refusal = phoneActionRefusal(method, params) ?? (desk ? browserRefusal(method, params, grantsNow(device)) : null)
     if (refusal) throw new PhoneCallError('notOnPhoneSurface', refusal)
     // Who is asking is what the link proved, never what the phone's request says about itself, and a request that
     // leaves its params out says it all the same: these methods never run without the phone's own name.
@@ -439,14 +443,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
         // Decided only where the page was offered it, by the reading the page is given. The browser is asked about
         // again after that read: what it may do can have been taken back meanwhile.
         const offered = browserMayDecide(await host.call('lead/thread/read', {}), parsed.params)
-        const now = service.devices().find(one => one.id === device.id)
         if (!offered) throw new PhoneCallError('notOnPhoneSurface', DECIDE_AT_DESK)
-        if (!now?.tiers.includes('answer')) throw new PhoneCallError('tierNotGranted', 'This browser was not allowed to do that.')
+        if (!grantsNow(device).includes('answer')) throw new PhoneCallError('tierNotGranted', 'This browser was not allowed to do that.')
       }
       if (method === 'consent/pending/read' || method === 'consent/pending/answer') {
         const settled = await phoneConsentCall({
           read: run => host.call('consent/pending/read', run === undefined ? {} : { run }),
-          answer: choice => host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) }),
+          answer: choice => {
+            // The step was read first, and the browser's Answer can have been turned off meanwhile.
+            if (browser && !grantsNow(device).includes('answer')) throw new PhoneCallError('tierNotGranted', 'This browser was not allowed to do that.')
+            return host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) })
+          },
         }, device.tiers, method, parsed.params)
         return desk ? browserDeskResult(method, settled, device.tiers) : settled
       }

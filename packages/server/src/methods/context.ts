@@ -1,5 +1,5 @@
 import type { OpenAuthority } from '../open-coordinator.js'
-import type { DispatchAdmission } from '../dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { Assistants } from '../assistants.js'
@@ -728,7 +728,7 @@ export interface HostContext {
      * inside `sessions.dispatch` passes the conversation it was handed as `held`: the send is that dispatch, and the
      * Wrap fence is not asked a second time.
      */
-    sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
+    sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
       admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null): Promise<TurnId>
     /**
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`

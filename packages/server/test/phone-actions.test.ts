@@ -73,6 +73,8 @@ const desk = async () => {
     worker: true, leadSteers: [] as string[],
     /** The worker took the words and the Lead could not say so: what its steer throws after they went. */
     leadUnsure: null as Error | null,
+    /** For a browser: whether it may still start work, asked right before an effect. */
+    held: undefined as (() => void) | undefined,
   }
   let attached: PhoneLinkControl | null = null
   const acts = new PhoneActs(join(dir, 'phone-acts.json'), () => state.now)
@@ -80,7 +82,7 @@ const desk = async () => {
   const work = new PhoneWork({
     workspace: { workItems: async () => [], workUsage: async () => undefined, workSessions: () => ({ items: [], nextCursor: null }) },
     teamRun: async team => team === TEAM ? state.team : null,
-    acts, steers: () => state.steers, leadHolds: () => state.leadHolds,
+    acts, heldDevice: () => state.held, steers: () => state.steers, leadHolds: () => state.leadHolds,
     steerTurn: async ({ text }) => {
       state.steerCalls++
       const answers = state.steerAnswers
@@ -528,6 +530,24 @@ test('a review’s findings are read as named fields, what holds the round first
     assert.deepEqual(phoneFindings(ledger.map(id => finding(id, { title: 'Read again', sequence: 9 }))).map(one => one.id), sent, 'the same finding keeps its id')
     assert.deepEqual(sent.map(id => [scrub(id, 128), scrubText(id)]), sent.map(id => [id, id]))
     assert.ok(!JSON.stringify(sent).includes('finding-'), 'the ledger’s id is not sent')
+  } finally { await d.done() }
+})
+
+test('a check is not run again for a browser that may no longer start work, and its key stays free', async () => {
+  const d = await desk()
+  try {
+    const phone = await d.pair(), ask = (method: string) => phone.request(method, { id: TEAM, check: 'verify', key: key(1) })
+    let may = true
+    d.state.held = () => { if (!may) throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' }) }
+    await ask('workspace/team/check/preview')
+    may = false
+    const no = await ask('workspace/team/check/retry')
+    assert.equal(no.error?.code, 'tierNotGranted', JSON.stringify(no))
+    assert.deepEqual(d.state.retries, [])
+    may = true
+    await ask('workspace/team/check/preview')
+    assert.equal((await ask('workspace/team/check/retry')).result.state, 'started')
+    assert.equal(d.state.retries.length, 1)
   } finally { await d.done() }
 })
 

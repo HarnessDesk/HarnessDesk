@@ -1305,7 +1305,7 @@ export interface HostMethods {
    * means the refusal went but the reason did not, so the phone keeps the words for the person to send (#2702).
    */
   'workspace/approval/decide': {
-    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string }
+    params: { readonly id: string; readonly session: string; readonly allow: boolean; readonly scope?: 'once' | 'session'; readonly notice?: string; readonly reason?: string } & PhoneCaller
     result: { readonly unsentReason?: true }
   }
   /**

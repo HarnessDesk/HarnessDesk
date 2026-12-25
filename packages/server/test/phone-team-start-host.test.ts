@@ -9,6 +9,8 @@ import { approvalId, type FlowExecution, type GoalView, type PhoneDeviceKind, ty
 
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
+import { PhoneActs } from '../src/phone-acts.js'
+import { PhoneStarts } from '../src/phone-starts.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -356,6 +358,18 @@ test('a paired browser starts a saved Flow by Start work on its own row, not the
   // Its start is one of the day's, which phones and browsers share, and it is no phone's on the list.
   assert.equal((await host.call('phone/starts/get', {})).started, 1)
   assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === first.id)?.team?.run?.fromPhone, undefined)
+  // Start work taken back while the desk was writing down a stop: the Run goes on.
+  const { claimStop } = PhoneStarts.prototype, claimed = t.mock.method(PhoneStarts.prototype, 'claimStop', async function (this: PhoneStarts, ...given: Parameters<typeof claimStop>) {
+    const claim = await claimStop.apply(this, given)
+    setTiers(['read'])
+    return claim
+  })
+  const stop = { id: first.id, run: first.run!, key: KEY.replace(/11$/, '23'), ...PHONE }
+  await assert.rejects(host.call('workspace/team/stop', stop), { wireCode: 'tierNotGranted' })
+  assert.notEqual((await host.call('flow/execution', { run: first.run! })).state, 'stopped')
+  claimed.mock.restore()
+  setTiers(['read', 'run'])
+  assert.deepEqual(await host.call('workspace/team/stop', stop), { state: 'stopped' })
   // Taken away: the next one is refused at once. And what a phone may start is still the phones' switch.
   setTiers(['read', 'answer'])
   assert.equal(((await host.call('workspace/team/preview', { ...asked, key: KEY.replace(/11$/, '22'), revision: choice.revision })) as { code?: string }).code, 'off')
@@ -422,3 +436,39 @@ test('a phone that loses its right while its start is being prepared gets no Tea
   assert.equal((await host.call('phone/starts/get', {})).started, before + 1)
 })
 
+test('a browser that may no longer start work, or is gone, makes no session and sends no words, whatever it was let do when it asked', async (t) => {
+  const { host, runtime, project, setTiers, setKind, setPaired } = await desk(t)
+  setKind('browser')
+  const create = t.mock.method(runtime, 'createSession')
+  const start = (n: string) => host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY.replace(/11$/, n), ...PHONE })
+  const made = await start('31')
+  assert.ok(made.id, JSON.stringify(made))
+  assert.equal(create.mock.callCount(), 1)
+  // What the person does while the desk is still working on a call that had been let in.
+  let meanwhile = () => {}
+  const { once } = PhoneActs.prototype
+  t.mock.method(PhoneActs.prototype, 'once', function (this: PhoneActs, ...given: Parameters<typeof once>) {
+    const act = given[4]
+    given[4] = (async () => { meanwhile(); return act() }) as typeof act
+    return once.apply(this, given)
+  })
+  let n = 40
+  for (const [why, taken, back] of [
+    ['Start work off', () => setTiers(['read', 'answer']), () => setTiers(['read', 'run', 'answer'])],
+    ['removed', () => setPaired(null), () => setPaired(1)],
+    ['paired again', () => setPaired(2), () => setPaired(1)],
+  ] as const) {
+    meanwhile = taken
+    const key = String(n++)
+    await assert.rejects(start(key), { wireCode: 'tierNotGranted' }, why)
+    back()
+    await assert.rejects(host.call('workspace/session/send', { id: made.id, text: 'Tests first', key: KEY.replace(/11$/, String(n++)), ...PHONE }), { wireCode: 'tierNotGranted' }, why)
+    back()
+  }
+  assert.equal(create.mock.callCount(), 1)
+  assert.doesNotMatch(JSON.stringify(await host.call('workspace/thread/read', { id: made.id, ...PHONE })), /Tests first/)
+  // A phone is asked when its call arrives, as it was.
+  setKind('phone')
+  meanwhile = () => setTiers(['read'])
+  assert.ok((await start('60')).id)
+})

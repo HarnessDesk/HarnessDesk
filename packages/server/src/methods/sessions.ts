@@ -24,6 +24,7 @@ import {
   type HostResult,
 } from '@harnessdesk/protocol'
 
+import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
 import * as gitOps from '../git-ops.js'
 import { projectRootsWith } from '../project-repositories.js'
@@ -202,7 +203,7 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
-export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: () => void,
+export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
   attached?: (live: AgentSession) => void,
   /** Host-only proof of the opening choices before a brief becomes usable. */

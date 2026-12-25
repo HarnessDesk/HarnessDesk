@@ -636,11 +636,11 @@ test('from a browser nothing is allowed for longer than once, and what may not h
     ['workspace/approval/decide', { id: 'a', session: 's', allow: true, scope: 'session' }], ['workspace/approval/decide', { id: 'a', session: 's', allow: true, notice: 'n' }],
     ['consent/pending/answer', { id: 'c', answer: 'approve', fromNowOn: true }], ['lead/action/perform', { id: 'w1', contractDigest: 'd', choice: 'yes-goal' }],
     ['lead/card/decide', { cardType: 'budget-change', choice: 'approve' }], ['lead/card/decide', { cardType: 'permission-change', choice: 'approve' }], ['lead/card/decide', { cardType: 'result', choice: 'accept-open-pr' }], ['lead/card/decide', {}],
-  ] as const) assert.equal(typeof browserRefusal(method, params), 'string', `${method} ${JSON.stringify(params)}`)
+  ] as const) assert.equal(typeof browserRefusal(method, params, ['read', 'run', 'answer']), 'string', `${method} ${JSON.stringify(params)}`)
   for (const [method, params] of [
     ['workspace/session/send', { id: 's', text: 'Hello', key: KEY }], ['workspace/approval/decide', { id: 'a', session: 's', allow: true, scope: 'once' }], ['workspace/approval/decide', { id: 'a', session: 's', allow: false }],
     ['consent/pending/answer', { id: 'c', answer: 'approve' }], ['lead/action/perform', { id: 'w1', contractDigest: 'd', choice: 'yes-once' }], ['lead/card/decide', { cardType: 'plan', choice: 'approve' }],
-  ] as const) assert.equal(browserRefusal(method, params), null, `${method} ${JSON.stringify(params)}`)
+  ] as const) assert.equal(browserRefusal(method, params, ['read', 'run', 'answer']), null, `${method} ${JSON.stringify(params)}`)
   // Held on the link, not only in the page: refused before the host hears of it.
   const desk = await online()
   const { sim } = await pairBrowser(desk)
