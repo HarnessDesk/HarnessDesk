@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 import { bareToolName, DESK_TOOL_CEILINGS } from '@harnessdesk/protocol'
 
@@ -80,7 +82,7 @@ export const guardrailsPlugin: HarnessPlugin = {
          cleared everyone's, and concurrent calls from different conversations
          all incremented the same total. */
       const sessions = new PerSession(() => ({
-        counts: new Map<string, number>(),
+        counts: new Map<string, { count: number; digest?: string }>(),
         last: '',
         streak: 0,
         callsThisTurn: 0,
@@ -126,8 +128,10 @@ export const guardrailsPlugin: HarnessPlugin = {
           // An observation made after other work checks what changed. Only
           // actions accumulate repeats across intervening calls.
           const inspection = inspectionTools.has(bareToolName(invocation.toolName))
-          const seen = inspection ? 0 : (state.counts.get(key) ?? 0) + 1
-          if (!inspection) state.counts.set(key, seen)
+          const repeat = state.counts.get(key) ?? { count: 0 }
+          if (!inspection) repeat.count += 1
+          state.counts.set(key, repeat)
+          const seen = repeat.count
 
           // Ask once at the threshold, so one loop produces one prompt.
           if (state.streak === repeatThreshold || (seen === repeatThreshold * 4 && state.streak < repeatThreshold)) {
@@ -139,6 +143,29 @@ export const guardrailsPlugin: HarnessPlugin = {
             }
           }
           return
+        },
+      })
+
+      ctx.hooks.register({
+        event: 'postToolUse',
+        handle: ({ toolName, arguments: args, result, scope }) => {
+          if (!toolName || !result) return
+          const state = sessions.get(scope)
+          try {
+            const key = callSignature(toolName, args)
+            const repeat = state.counts.get(key)
+            if (!repeat) return
+            const digest = createHash('sha256').update(JSON.stringify(result)).digest('hex').slice(0, 32)
+            // The next check runs before its answer arrives. Start the count
+            // over when an observed answer shows the tool made progress.
+            if (repeat.digest !== undefined && repeat.digest !== digest) {
+              repeat.count = 1
+              if (state.last === key) state.streak = 1
+            }
+            repeat.digest = digest
+          } catch {
+            // An answer we cannot compare leaves the call counted by its arguments.
+          }
         },
       })
     },

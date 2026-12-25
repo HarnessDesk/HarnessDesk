@@ -223,6 +223,35 @@ test('repeated identical calls escalate to the user, once', async (t) => {
   assert.equal((await call()).decision, 'allow')
 })
 
+test('repeated screenshots ask only after the picture stops changing', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+
+  const call = { toolName: 'browser_screenshot', arguments: {}, scope: {} }
+  const before = () => kernel.runHooks({ ...call, event: 'preToolUse' })
+  const after = (frame: number) => kernel.runHooks({
+    ...call,
+    event: 'postToolUse',
+    result: { ok: true, content: [
+      { type: 'text', text: 'Moving page' },
+      { type: 'image', url: `data:image/png;base64,${Buffer.from([frame]).toString('base64')}` },
+    ] },
+  })
+
+  for (let frame = 1; frame <= 12; frame += 1) {
+    assert.equal((await before()).decision, 'allow', `capture ${frame} of the moving page`)
+    await after(frame)
+  }
+
+  assert.equal((await before()).decision, 'allow', 'the second call with the same picture is allowed')
+  await after(12)
+  assert.equal((await before()).decision, 'ask', 'the third call asks after two matching pictures')
+  await after(12)
+  assert.equal((await before()).decision, 'allow', 'the same loop asks once')
+})
+
 test('observations separated by other tool calls only trip the consecutive limit', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())
