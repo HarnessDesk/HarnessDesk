@@ -2303,7 +2303,23 @@ is asked again on a short schedule from the moment the desk starts
 (`retryDelaysMs`), which a quit ends. Each runtime is judged after its own start
 only, up to the deadline every start has, because one agent that never answers
 `initialize` must not turn the look off for the others. A missing program is not
-on the schedule: what it waits for is a PATH.
+on the schedule: what it waits for is a PATH, or a person.
+
+**A person coming back is the sign that something was installed.** The page that
+says "not installed" gives a command and sends the person to a terminal. In a
+walk of 0.8.0-beta.4 a Codex installed that way was still "not installed" half a
+minute after the return, until its page in Settings was opened. Nothing on the
+machine says that an install is done, but coming back to the window does. So each
+return reads the PATH again (an installer may have written a new folder into the
+shell's files) and asks again the runtimes that read `notInstalled`, `unreadable`
+or `versionTooOld`, which are what a terminal can fix (`runtime/lookAgain`). It
+looks before it asks (`canRunProgram`): a program that is still missing shows
+nothing, so its row does not flicker each time the window comes forward. The two
+pages that list what is installed, the welcome and Settings › Runtimes › Add a
+runtime, read their list again on the same return. The welcome also looks every
+ten seconds while it is in front and a program is missing, since a person who uses
+the desk's own terminal never leaves the window. A runtime that failed for a
+reason of its own is not asked: coming back changes nothing about it.
 
 *Open:* the install lookup that picks which copy of an ACP agent runs
 (`installs/locate.ts`) has the same shape — an unreadable copy is never chosen,

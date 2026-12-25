@@ -1836,7 +1836,9 @@ that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
-Ready or the reason it cannot run. Below it, the
+Ready or the reason it cannot run. A runtime installed from a terminal is found
+when the person comes back to the window, here and on every page that calls it
+**Not installed**, without a restart. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. Last, while the draft
@@ -3418,7 +3420,11 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 **Merge the reviewed change into main** (the branch the answer's dialog merges
 into, named when the card is made) hands the reviewed revision to you: merge it
 there, or drop it. The card, its detail and the dialog's button name one
-destination, so none of them speaks of publishing (UX round 12-15).
+destination, so none of them speaks of publishing (UX round 12-15). A Team that
+worked on the project's own branch, as in a project with only `main`, has
+nothing to merge: the card reads **Approve the reviewed change**, **Approve**
+records the answer, **Show diff** compares the work with the commit the Team
+began from, and **Drop it** says that the change stays on that branch.
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when

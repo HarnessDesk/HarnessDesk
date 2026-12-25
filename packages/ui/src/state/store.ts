@@ -228,7 +228,7 @@ import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
 import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
 import { invalidateInstalledAgents } from '../lib/first-run'
-import { readyInsteadOf } from '../lib/readiness'
+import { canBeFixedInATerminal, readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
@@ -4313,6 +4313,24 @@ export class AppStore {
     const runtime = this.#snapshot.runtimes.find((entry) => entry.id === this.#snapshot.activeRuntime)
     if (!runtime || !isStale(runtime)) return
     await this.refreshCatalog()
+  }
+
+  #lookingAgain: Promise<void> | null = null
+
+  /**
+   * The machine may have changed while the person was away: the host reads the
+   * PATH again and asks again the runtimes that had no program they could run.
+   * Settles once that PATH is read, so a list of what is installed can be read
+   * after it. Several askers at once share one look.
+   */
+  lookAgain(): Promise<void> {
+    return this.#lookingAgain ??= this.transport.request('runtime/lookAgain', {})
+      .then(() => {}, () => {}).finally(() => { this.#lookingAgain = null })
+  }
+
+  /** The focus-return version: only when a runtime here says that something is missing, or too old. */
+  async lookAgainIfMissing(): Promise<void> {
+    if (this.#snapshot.runtimes.some((entry) => canBeFixedInATerminal(this.#snapshot.healthByRuntime[entry.id]))) await this.lookAgain()
   }
 
   async healthFor(runtime: RuntimeId): Promise<RuntimeHealth | null> {

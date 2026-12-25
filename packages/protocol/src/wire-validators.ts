@@ -1708,6 +1708,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'runtime/health': shape({ runtime: isString }),
   'diagnostics/bundle': isObject,
   'runtime/warm': shape({ runtime: isString }),
+  'runtime/lookAgain': shape({}),
   'runtime/models': shape({ runtime: isString }),
   'runtime/account': shape({ runtime: isString, background: optional(isBoolean) }),
   'runtime/limits': shape({ runtime: isString }),
