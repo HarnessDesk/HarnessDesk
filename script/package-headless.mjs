@@ -95,8 +95,12 @@ launcher=$archive/bin/harnessdesk-host
 # and it starts with that Node after a restart too. A shell with no Node installs with the recorded one.
 HARNESSDESK_INSTALL_NODE=$(node -p process.execPath 2>/dev/null || true)
 export HARNESSDESK_INSTALL_NODE
+# An older Node stops at an option the launchers give it, before the program can say what it needs.
+case "$(node -p process.version 2>/dev/null || true)" in
+  v?.*|v1?.*|v20.*|v21.*) echo "HarnessDesk host requires Node.js 22.19 or later. Install it, then run install.sh again." >&2; exit 69 ;;
+esac
 "$launcher" --help >/dev/null
-for part in bin/harnessdesk packages/cli/dist/src/bin.js packages/server/host-version packages/ui/dist/index.html; do
+for part in bin/harnessdesk-host bin/harnessdesk packages/cli/dist/src/bin.js packages/server/host-version packages/ui/dist/index.html; do
   if [ ! -s "$archive/$part" ]; then echo "This archive is not complete: $part is missing or empty. Unpack it again." >&2; exit 1; fi
 done
 "$archive/bin/harnessdesk" --help >/dev/null
@@ -105,7 +109,8 @@ if [ -n "$HARNESSDESK_INSTALL_NODE" ]; then
   mv -f "$archive/node-path.$$" "$archive/node-path"
 fi
 unset HARNESSDESK_INSTALL_NODE
-# What was just unpacked may be in memory only. It is on the disk before a command or a service points at it.
+# What was just unpacked may be in memory only. The machine is asked to write it before a command or a service points at
+# it. It is no reason to refuse where that cannot be asked.
 sync -f "$archive" 2>/dev/null || sync 2>/dev/null || true
 link=$HOME/.local/bin/harnessdesk-host
 command=$HOME/.local/bin/harnessdesk

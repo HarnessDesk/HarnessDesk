@@ -171,7 +171,26 @@ test('an archive whose files were lost is named at the start instead of ending a
     assert.throws(install, error => error.status !== 0)
     await writeFile(join(dest, program), body)
   }
+  // A launcher that is empty cannot speak for itself.
+  for (const name of ['harnessdesk-host', 'harnessdesk']) {
+    const body = await readFile(join(dest, 'bin', name), 'utf8')
+    await writeFile(join(dest, 'bin', name), '')
+    assert.throws(install, error => error.status === 1 && error.stderr.includes(`bin/${name} is missing or empty`), name)
+    await writeFile(join(dest, 'bin', name), body)
+  }
   install()
+})
+
+test('an older Node is told which one is needed, not which option it does not know', supported, async t => {
+  const { dest, home, env } = await commandFixture(t, 'hd-old-node-')
+  await mkdir(join(home, 'old'))
+  for (const [version, refused] of [['v18.19.1', true], ['v20.10.0', true], ['v22.19.0', false], ['v26.0.0', false]]) {
+    // It answers for its version, and stops at an option as Node 18 does.
+    await writeFile(join(home, 'old/node'), `#!/bin/sh\ncase "$2" in process.version) echo ${version}; exit ;; esac\n${refused ? 'echo "bad option: $1" >&2; exit 9' : `exec "${process.execPath}" "$@"`}\n`, { mode: 0o755 })
+    const { status, stderr } = spawnSync('/bin/sh', [join(dest, 'install.sh')], { env: { ...env, PATH: `${join(home, 'old')}:${env.PATH}` }, encoding: 'utf8' })
+    assert.equal(status, refused ? 69 : 0, version + stderr)
+    if (refused) assert.match(stderr, /^HarnessDesk host requires Node\.js 22\.19 or later\..*\n$/)
+  }
 })
 
 test('installing the host leaves a harnessdesk command that is already there alone, and says so', supported, async t => {

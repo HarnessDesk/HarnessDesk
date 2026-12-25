@@ -50,9 +50,9 @@ sh ./harnessdesk-host/install.sh
 "$HOME/.local/bin/harnessdesk-host" start
 ```
 
-The installer writes the files to the disk before it says it is done. If the power goes
-before that, files can be left empty: unpack the archive again, also when the installer
-prints nothing at all.
+Before it says it is done, the installer asks the machine to write the files to its disk.
+If the power goes before that, files can be left empty: unpack the archive again, also
+when the installer prints nothing at all.
 
 If your shell does not find `harnessdesk-host` by its name alone, sign in again or
 use the full path. Use your own version and target in the archive name. `status` prints JSON
@@ -97,8 +97,8 @@ harnessdesk-host phone on
 harnessdesk-host phone pair
 ```
 
-That reaches it from the same network. A server you rent is on its provider's own
-network, so your phone cannot reach the address in its code: go on to
+That reaches it from the same network. A server you rent is usually on its provider's own
+network, and your phone cannot reach the address in its code: go on to
 [your HarnessDesk account](#from-anywhere-else) before you pair.
 
 `phone pair` draws a code in the terminal. Scan it with the HarnessDesk app,
@@ -222,12 +222,14 @@ Look at what is running first: stopping the host ends its work. The unit starts
 the host once, when the machine starts. It does not bring back a host that you
 stopped or that failed later.
 
-**After a power cut it may stay down.** The lock that the host left can look like
-a host that still runs. `harnessdesk-host start` then says "The host did not
-start", and the host's log, `~/.harnessdesk-host/logs/host.ndjson`, says "Another
-desk holds this state directory". If `harnessdesk-host status` says that no host
-is running, move `desk-writer.lock` out of the data directory and start the host
-again.
+**After a power cut it starts again by itself** on Linux, when its data directory is on
+the machine's own disk (ext4, XFS, Btrfs, ZFS or F2FS). Anywhere else, or when the power
+went while the host was starting, the lock that it left can keep it down.
+`harnessdesk-host start` then says "The host did not start", and the host's log,
+`~/.harnessdesk-host/logs/host.ndjson`, says "Another desk holds this state directory",
+"The desk writer lock is unreadable" or "Desk writer recovery is already held". If
+`harnessdesk-host status` says that no host is running, move `desk-writer.lock`, and
+`desk-writer-recovery` if it is there, out of the data directory and start the host again.
 
 ## Replace it with a newer version
 
@@ -276,8 +278,8 @@ host. For Claude Code, once its own command is installed there:
 ```
 
 `cursor`, `dsh`, `gemini`, `openclaw` and `hermes` work the same way.
-[Getting started](getting-started.md) has the row for any other agent. `harnessdesk
-agents` shows what the host found.
+[Getting started](getting-started.md) shows how to write a row for any other agent.
+`harnessdesk agents` shows what the host found.
 
 An agent on the machine signs in with its own tool, there. `ssh` in and run its
 command, or let a paired phone do it: turn on `phone sign-ins <id>` for that
