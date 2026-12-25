@@ -86,11 +86,19 @@ projection, built by naming what goes in (`browserWorkSnapshot`):
 
 - the desk's name;
 - for each row: `id`, `kind`, `title`, `project`, `archived`, `phase`, `line`,
-  `updatedAt`, and a Team's run as `{ id, state, needs }`.
+  `updatedAt`, a Team's `agents` and its run as `{ id, state, needs, path }`.
+
+`agents` is what the row's marks are drawn from: `{ name, brand }` for each
+different agent in the Team, in seat order and at most eight, where `brand` is
+the key of a mark and is left out when there is none. A Team that has no Run
+has them too. `path` is the Team's progress: `{ name, state }` for each step of
+its Flow, at most 40, where `state` is `done`, `working`, `waiting` (for the
+person), `blocked`, `stopped` or `future`. It is derived on the host by the
+rule the desk's own Teams board follows.
 
 Nothing else of the phone's snapshot reaches a browser: not usage, the Lead's
-board, its autonomy table or memory, models, agents, plugin jobs, a seat or a
-cost. The event ring holds one payload per event, the phone's, so a browser's
+board, its autonomy table or memory, models, the agents this desk has, plugin
+jobs, a cost, or anything more of a seat than its agent's name and mark. The event ring holds one payload per event, the phone's, so a browser's
 event is cut from it for each connection as it is sent and again on resume,
 and a repeat that changes nothing for that browser is not sent.
 
@@ -98,8 +106,14 @@ A Team's run page (`workspace/team/run/read`) is cut the same way
 (`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
 without the name of whoever started the Run (`startedByName`) and without
 each need's `session` and `request`, the ids the answer calls take and a
-browser can never make. A field added to the phone's page later reaches no
-browser unless it is named there. The one answer a browser gets whole is the
+browser can never make. Its `plan` is the Flow the Run follows, so that a page
+can draw the steps that have not opened yet: `steps` (`{ name, kind, count }`,
+`count` only above one), `links` (`{ from, to, word }`, two places in `steps`
+and the answers that take that way) and `start`. Each opened step says its
+place there in `at`. A plan carries no command, agent, title, input or grant,
+and a Flow of more than 40 steps or 120 links has none. A field added to the
+phone's page later reaches no browser unless it is named there. A desk older
+than `agents`, `path`, `plan` and `at` sends none of them. The one answer a browser gets whole is the
 Team's change (`workspace/team/changes`): that is the content the person
 asked to read, and it carries nothing about anything else.
 

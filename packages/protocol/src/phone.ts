@@ -1226,8 +1226,18 @@ export interface BrowserWorkItem {
   readonly phase: PhoneWorkPhase
   readonly line: string
   readonly updatedAt: number
-  /** A Team's latest Flow run in its light form, without who started it. */
-  readonly team?: { readonly run?: { readonly id: string; readonly state: PhoneRunState; readonly needs: number } }
+  /** A Team's display labels and latest Run. Older desks may omit this or either part. */
+  readonly team?: {
+    /** Up to eight distinct agent labels, in seat order, even before a Run. Absent on older desks. */
+    readonly agents?: readonly { readonly name: string; readonly brand?: string }[]
+    readonly run?: {
+      readonly id: string
+      readonly state: PhoneRunState
+      readonly needs: number
+      /** Recorded progress in Flow order, as on a phone. Absent on older desks. */
+      readonly path?: readonly PhoneRunPathStep[]
+    }
+  }
 }
 
 /**
@@ -1264,6 +1274,8 @@ export interface BrowserTeamRun {
   readonly state: PhoneRunState
   readonly reason?: string
   readonly needs: readonly BrowserRunNeed[]
+  /** Bounded display data for the whole Flow, shared with phones. Absent on older desks. */
+  readonly plan?: PhoneRunPlan
   readonly steps: readonly PhoneRunStep[]
   readonly subject: PhoneTeamRun['subject']
   readonly checks: readonly PhoneRunCheck[]
@@ -1486,12 +1498,39 @@ export interface PhoneStartReceipt {
 
 export type PhoneRunState = 'running' | 'needs-you' | 'checks-failed' | 'changes-requested' | 'ready' | 'stopped' | 'done'
 
+/**
+ * One step's recorded progress in the order the Flow declares its steps, as the desk's Teams board reads it. `waiting`
+ * is a step that waits for the person; `blocked` one that waits for evidence or stands in a stalled Run.
+ */
+export interface PhoneRunPathStep {
+  readonly name: string
+  readonly state: 'done' | 'working' | 'waiting' | 'blocked' | 'stopped' | 'future'
+}
+
+/** The Flow's labels and named routes, with indexes into `steps`. */
+export interface PhoneRunPlan {
+  readonly steps: readonly {
+    readonly name: string
+    readonly kind: PhoneRunStep['kind']
+    /** Seat count, sent only above one. */
+    readonly count?: number
+  }[]
+  readonly links: readonly {
+    readonly from: number
+    readonly to: number
+    readonly word?: string
+  }[]
+  readonly start: number
+}
+
 export interface PhoneTeamRunLight {
   /** The Run ID. */
   readonly id: string
   readonly state: PhoneRunState
   /** How many things wait on the person. */
   readonly needs: number
+  /** Up to 40 step labels and states, shared with browsers. Absent on older desks. */
+  readonly path?: readonly PhoneRunPathStep[]
   readonly fromPhone?: true
 }
 
@@ -1508,8 +1547,10 @@ export interface PhoneRunNeed {
   readonly risk?: 'low' | 'high'
 }
 
-/** One round the Run opened. A Run's later steps depend on answers, so none is listed ahead. */
+/** One round the Run opened. Future steps are described in the optional plan. */
 export interface PhoneRunStep {
+  /** Index in the plan, sent to phones and browsers when the plan is available. Absent on older desks. */
+  readonly at?: number
   readonly n: number
   readonly role: string
   readonly kind: 'agent' | 'check' | 'person' | 'host'
@@ -1567,6 +1608,10 @@ export interface PhoneTeamRun {
   readonly state: PhoneRunState
   readonly reason?: string
   readonly needs: readonly PhoneRunNeed[]
+  /** The same recorded progress as the row. Absent on older desks. */
+  readonly path?: readonly PhoneRunPathStep[]
+  /** The declared steps and links, also sent to browsers. Absent on older desks or over 40 steps or 120 links. */
+  readonly plan?: PhoneRunPlan
   readonly steps: readonly PhoneRunStep[]
   /** The commit the Run's change is on now. Null before a writer commits, while uncommitted work remains, or with several candidates. */
   readonly subject: { readonly commit: string | null; readonly branch?: string; readonly candidates: number }

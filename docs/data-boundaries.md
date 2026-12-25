@@ -450,11 +450,14 @@ with **Show link** and reaching this computer through the account's relay only.
 It is granted reading and nothing else, and is sent less than a phone: the
 desk's name and, for each row of the work, its id, whether it is a session or
 a Team, its title, project name, archived mark, phase, one status line, when
-it last changed, and a Team's run id, state and count of things waiting. It
-can also read one Team's run, cut by name too (without the name of whoever
+it last changed, the names and marks of a Team's agents, and a Team's run id,
+state, count of things waiting and the name and standing of each step of its
+Flow. It can also read one Team's run, cut by name too (with every step's name
+and kind, how many agents work on it and which answer leads where; without the name of whoever
 started it and without the ids a phone's answers take), and that Team's change
 as a phone reads it, and remove itself. It is sent no usage, no Lead board, memory or autonomy, no
-models or agents, no seat, cost or plugin job, and no notification. The desk
+list of models or agents, nothing more of a seat than its agent's name and mark
+(and, in a run, its model), no cost or plugin job, and no notification. The desk
 tells a device its kind and grants as it pairs or signs in. A pairing code
 says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
 off), a phone with Run can start a Flow saved in an open project as a Team run

@@ -130,9 +130,9 @@ export const deskPhoneProjectRoots = (state: StateStore, platform: NodeJS.Platfo
 
 /** What the host gathers of a Team's latest Flow run, for `phoneTeamRun` to read. */
 export interface PhoneTeamRunSource {
-  readonly facts: Omit<PhoneRunFacts, 'asks'>
-  /** The Team's open seats: their conversations, and the name each is listed under. */
-  readonly seats: readonly { readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
+  readonly facts: Omit<PhoneRunFacts, 'asks' | 'waiting'>
+  /** The Team's open seats: the seat's id, its conversation, and the name it is listed under. */
+  readonly seats: readonly { readonly id: string; readonly runtime: RuntimeId; readonly session: SessionId; readonly name: string }[]
   /** The writing seat's conversation, when the Run's change is in exactly one checkout. */
   readonly writer: { readonly runtime: RuntimeId; readonly session: SessionId } | null
 }
@@ -1194,12 +1194,18 @@ export class PhoneWork {
     return needs.slice(0, RUN_ASKS)
   }
 
+  /** The seats that hold an approval or a question now, answerable from a phone or not. */
+  #waiting(source: PhoneTeamRunSource): ReadonlySet<string> {
+    return new Set(source.seats.filter(seat => this.#ports.isSeat?.(seat.runtime, seat.session) === true &&
+      this.#ports.live(seat.runtime, seat.session).pending.length > 0).map(seat => seat.id))
+  }
+
   /** `brief`: for the snapshot, which may take a git read or an evidence read made a moment ago; a page reads fresh. */
   async #teamRun(team: string, brief = false): Promise<{ readonly run: PhoneTeamRun; readonly source: PhoneTeamRunSource }> {
     const read = this.#ports.teamRun
     if (!read || !identifier(team)) return refuse(NO_TEAM_RUN)
     const source = await guarded(() => read(team, brief))
-    const run = source ? phoneTeamRun({ ...source.facts, asks: this.#asks(source) }) : null
+    const run = source ? phoneTeamRun({ ...source.facts, asks: this.#asks(source), waiting: this.#waiting(source) }) : null
     if (!source || !run) return refuse(NO_TEAM_RUN)
     return { run, source }
   }

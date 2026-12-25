@@ -18505,7 +18505,7 @@ export class Host {
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
       seats: members.map(seat => ({
-        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        id: seat.id, runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
         name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,

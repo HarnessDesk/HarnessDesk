@@ -644,7 +644,7 @@ const teamRun = (records: EvidenceRecord[] = [], commit: string | null = null): 
     records, subject: { commit, branch: commit ? 'hd/goal-1' : null, candidates: 1 },
     seat: () => ({ role: 'writer', agent: { name: 'Agent A', model: 'Model One' } }),
   },
-  seats: [{ runtime: RT, session: SEAT, name: 'writer' }],
+  seats: [{ id: 'seat-writer', runtime: RT, session: SEAT, name: 'writer' }],
   writer: null,
 })
 
@@ -659,7 +659,8 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
         checks: [{ name: 'verify', command: 'pnpm test', state: 'not-run', exit: null, commit: null }] })
     // The list carries the same Run in its light form, so the list and the page agree.
     const item = (await reader.request('workspace/read', {})).result.items.find((one: PhoneWorkItem) => one.id === TEAM)
-    assert.deepEqual(item.team.run, { id: 'run-1', state: 'running', needs: 0, fromPhone: true })
+    assert.deepEqual(item.team.run, { id: 'run-1', state: 'running', needs: 0, fromPhone: true,
+      path: [{ name: 'Writer', state: 'working' }, { name: 'Verify', state: 'future' }, { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' }] })
     // A read-only phone reads; it does not stop. A Team it names that has no Run is refused in a sentence.
     assert.equal((await reader.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(9) })).error.code, 'tierNotGranted')
     const missing = await reader.request('workspace/team/run/read', { id: 'goal-unknown' })
@@ -711,7 +712,9 @@ test('a Run that needs its person says so first, and the phone answers the seat 
     assert.deepEqual({ kind: need.kind, title: need.title, session: need.session, risk: need.risk }, { kind: 'approval', title: 'writer: Run a command', session: `${RT}:${SEAT}`, risk: 'high' })
     assert.match(need.detail, /pnpm install/)
     assert.ok(!JSON.stringify(run).includes('/home/'), 'nothing of the desk’s paths')
-    assert.equal((await phone.request('workspace/read', {})).result.items[0].team.run.state, 'needs-you', 'the list says the same')
+    const row = (await phone.request('workspace/read', {})).result.items[0].team.run
+    assert.equal(row.state, 'needs-you', 'the list says the same')
+    assert.deepEqual(row.path[0], { name: 'Writer', state: 'waiting' }, 'and the step that seat works on waits, as on the desk’s board')
     // A Team seat takes allow once or deny from a phone, never a grant for the session.
     const grant = await phone.request('workspace/approval/decide', { id: need.request, session: need.session, allow: true, scope: 'session' })
     assert.equal(grant.ok, false)
@@ -735,7 +738,8 @@ test('a check that failed on the commit the change is on is said as failed, with
     assert.deepEqual([run.state, run.landing, run.subject.commit], ['checks-failed', 'not-ready', COMMIT])
     assert.deepEqual(run.checks[0], { name: 'verify', command: 'pnpm test', state: 'failed', exit: 1, outcome: 'fail', commit: COMMIT, at: 5 }, 'that it failed, and nothing it printed')
     const listed = (await phone.request('workspace/read', {})).result
-    assert.deepEqual(listed.items[0].team.run, { id: 'run-1', state: 'checks-failed', needs: 0, fromPhone: true })
+    assert.deepEqual(listed.items[0].team.run, { id: 'run-1', state: 'checks-failed', needs: 0, fromPhone: true,
+      path: [{ name: 'Writer', state: 'done' }, { name: 'Verify', state: 'done' }, { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' }] })
     for (const sent of [run, listed]) assert.ok(!JSON.stringify(sent).includes('not ok 3') && !JSON.stringify(sent).includes('1 failed'))
     phone.close()
   } finally { await d.done() }
@@ -1564,7 +1568,7 @@ test('the list’s row follows what an open page reads, when nothing told the ph
     const page = (await phone.request('workspace/team/run/read', { id: TEAM })).result
     assert.notEqual(page.state, 'running')
     const sent = await phone.next(m => m.t === 'evt' && m.topic === 'workspace')
-    assert.deepEqual(rowOf(sent.data), { id: page.run, state: page.state, needs: page.needs.length, fromPhone: true })
+    assert.deepEqual(rowOf(sent.data), { id: page.run, state: page.state, needs: page.needs.length, path: page.path, fromPhone: true })
     // And only once: the same page read again finds the list agreeing, and sends nothing.
     await quiet()
     phone.inbox.length = 0

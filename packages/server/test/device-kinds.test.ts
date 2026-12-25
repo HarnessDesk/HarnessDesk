@@ -90,8 +90,8 @@ const snapshotOf = (over: { usage?: number; title?: string } = {}) => ({
     { id: 'goal-1', kind: 'team', title: over.title ?? 'Fix the reconnect banner', project: 'acme-app', stage: 'working', stageReason: 'running', phase: 'running', line: 'Building', updatedAt: 40,
       by: 'Dex', cost: { micros: 1200 }, unread: true,
       team: { stage: 'build', startedAt: 1, reviewers: 1, spent: { micros: 1200 }, roomId: 'room-1', waiting: 'writer is waiting for your approval.',
-        workers: [{ id: 'seat-1', session: 'agent-a:s1', title: 'writer', seat: { name: 'Agent A' }, status: 'waiting', cost: { micros: 1200 } }],
-        run: { id: 'flow-run-1', state: 'needs-you', needs: 1, fromPhone: true } } },
+        workers: [{ id: 'seat-1', session: 'agent-a:s1', title: 'writer', seat: { name: 'Agent A', model: 'worker-only-model', brand: 'agentmark' }, status: 'waiting', cost: { micros: 1200 } }],
+        run: { id: 'flow-run-1', state: 'needs-you', needs: 1, fromPhone: true, path: [{ name: 'Build', state: 'waiting', laterField: 'later-value' }] } } },
     { id: 'agent-a:s9', kind: 'session', title: 'Tidy the settings page', project: 'acme-app', archived: true, stage: 'idle', stageReason: 'idle', phase: 'done', line: 'Archived', updatedAt: 30,
       agent: { name: 'Agent A', model: 'Model One' }, fromPhone: true, canDelete: true, cost: { micros: 9 } },
   ],
@@ -112,7 +112,7 @@ const snapshotOf = (over: { usage?: number; title?: string } = {}) => ({
 const BROWSER_VIEW = {
   deskName: 'Studio',
   items: [
-    { id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', phase: 'running', line: 'Building', updatedAt: 40, team: { run: { id: 'flow-run-1', state: 'needs-you', needs: 1 } } },
+    { id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', phase: 'running', line: 'Building', updatedAt: 40, team: { agents: [{ name: 'Agent A', brand: 'agentmark' }], run: { id: 'flow-run-1', state: 'needs-you', needs: 1, path: [{ name: 'Build', state: 'waiting' }] } } },
     { id: 'agent-a:s9', kind: 'session', title: 'Tidy the settings page', project: 'acme-app', archived: true, phase: 'done', line: 'Archived', updatedAt: 30 },
   ],
 }
@@ -166,9 +166,15 @@ const RUN_PAGE = {
     { kind: 'desk', title: 'Merge the change' },
   ],
   steps: [
-    { n: 1, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
-    { n: 2, role: 'verify', kind: 'check', state: 'running' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex', laterField: 'later-value' }, laterField: 'later-value' },
+    { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
+  plan: {
+    steps: [{ name: 'Implement', kind: 'agent', count: 2 }, { name: 'Verify', kind: 'check' },
+      { name: 'Decide', kind: 'person', title: 'later-value', grant: 'later-value', agent: 'later-value' }],
+    links: [{ from: 0, to: 1, word: 'committed', command: 'later-value' }, { from: 1, to: 2 }, { from: 2, to: 3 }],
+    start: 0,
+  },
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1, laterField: 'later-value' },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000, laterField: 'later-value' }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
@@ -179,9 +185,14 @@ const RUN_PAGE_FOR_A_BROWSER = {
   state: 'needs-you', reason: 'Waiting for an answer',
   needs: [{ kind: 'approval', title: 'Run the tests', detail: 'pnpm test', risk: 'high' }, { kind: 'desk', title: 'Merge the change' }],
   steps: [
-    { n: 1, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
-    { n: 2, role: 'verify', kind: 'check', state: 'running' },
+    { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
+    { n: 2, at: 1, role: 'verify', kind: 'check', state: 'running' },
   ],
+  plan: {
+    steps: [{ name: 'Implement', kind: 'agent', count: 2 }, { name: 'Verify', kind: 'check' }, { name: 'Decide', kind: 'person' }],
+    links: [{ from: 0, to: 1, word: 'committed' }, { from: 1, to: 2 }],
+    start: 0,
+  },
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1 },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000 }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false }],
@@ -435,7 +446,7 @@ test('a browser is sent the desk’s name and each row’s named fields, by the 
   assert.deepEqual(toBrowser.data, BROWSER_VIEW)
   assert.equal(toBrowser.seq, toPhone.seq, 'one event, cut for the browser as it is sent')
   // Nothing a browser is sent names what the rest of the snapshot holds.
-  for (const leak of ['usage', 'memory', 'autonomy', 'models', 'agents', 'pluginJobs', 'workWaiting', 'capabilities', 'workers', 'Agent A', 'dev@example.com', 'Prefers small commits', 'fromPhone', 'cost', 'roomId', 'waiting for your approval']) {
+  for (const leak of ['usage', 'memory', 'autonomy', 'models', 'worker-only-model', 'agent-a:s1', 'seat-1', '"status"', 'later-value', 'pluginJobs', 'workWaiting', 'capabilities', 'workers', '"model"', 'dev@example.com', 'Prefers small commits', 'fromPhone', 'cost', 'roomId', 'waiting for your approval']) {
     assert.ok(!JSON.stringify(toBrowser).includes(leak), leak)
   }
   // A change that is nothing to a browser (usage moved) reaches the phone and is not sent to the browser.
@@ -1219,4 +1230,36 @@ test('the account’s list of what it links here reaches the window with what th
   live = [{ id: P }, { id: X, kind: 'browser' }]
   detach()
   assert.deepEqual(kindsSent(await host.accountForWindow(listed)).map(([, kind]) => kind), ['phone', undefined, 'browser'])
+})
+
+test('a Team without a Run still lists just its first eight distinct agent labels in seat order', () => {
+  const workers = Array.from({ length: 10 }, (_, i) => ({
+    seat: { name: `Agent ${i}`, model: 'private-model', brand: i === 0 ? 'Invalid-Key' : 'agentmark' },
+    title: 'private-title', status: 'private-status', cost: 'private-cost', session: 'private-session',
+  }))
+  const snapshot = browserWorkSnapshot({ items: [
+    { id: 'team', kind: 'team', phase: 'running', updatedAt: 1, team: { workers: [workers[0], workers[0], ...workers.slice(1)] } },
+    { id: 'thread', kind: 'session', phase: 'running', updatedAt: 1, team: { workers } },
+  ] })
+  assert.deepEqual(snapshot.items[0]?.team, { agents: [
+    { name: 'Agent 0' }, ...Array.from({ length: 7 }, (_, i) => ({ name: `Agent ${i + 1}`, brand: 'agentmark' })),
+  ] })
+  assert.equal(snapshot.items[1]?.team, undefined)
+  assert.ok(!JSON.stringify(snapshot).includes('private-'))
+})
+
+test('a browser drops invalid plan indexes without renumbering steps', () => {
+  const plan = RUN_PAGE.plan
+  const page = browserTeamRun({ ...RUN_PAGE, plan: {
+    ...plan,
+    links: [{ from: -1, to: 0 }, { from: 0, to: '1' }, { from: 1, to: 2, word: [] }, { from: 1.5, to: 2 }],
+  }, steps: [{ ...RUN_PAGE.steps[0], at: 3 }, { ...RUN_PAGE.steps[1], at: 0.5 }] })
+  assert.deepEqual(page.plan?.links, [{ from: 1, to: 2 }])
+  assert.ok(page.steps.every(step => step.at === undefined))
+  for (const invalid of [
+    { ...plan, start: 3 },
+    { ...plan, steps: [null, ...plan.steps] },
+    { ...plan, steps: Array(41).fill(plan.steps[0]) },
+    { ...plan, links: Array(121).fill(plan.links[0]) },
+  ]) assert.equal(browserTeamRun({ ...RUN_PAGE, plan: invalid }).plan, undefined)
 })

@@ -175,7 +175,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/preview` | Run | What starting one would do: the seats and the agent each would get, each check's command as it will run, the Flow's loop limit, the starts left today. Spends nothing. |
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
-| `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, its checks and reviews, whether it waits for a merge. |
+| `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, the Flow's plan, its checks and reviews, whether it waits for a merge. |
 | `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
 | `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
@@ -290,8 +290,16 @@ its person is listed by the Inbox as that Team, which is what raises the
 phone's notification; opening it opens the Team.
 
 The Team's item in the snapshot carries the same derivation in a light form
-(`team.run`: the Run ID, the state, how many things wait), for the most
-recently changed Teams, so the list never says more than the page.
+(`team.run`: the Run ID, the state, how many things wait, and `path`, where
+each step of the Flow stands), for the most recently changed Teams, so the list
+never says more than the page.
+
+`path` follows the rule the desk's own Teams board follows: a step is read from
+its latest round, and is `waiting` only while it waits for the person. `plan`,
+on the page, is the Flow's steps in order with what leads to what, so the steps
+that have not opened can be drawn; it holds names, kinds, counts and answers
+and nothing else, and a Flow of more than 40 steps or 120 links has none. Both
+are left out by an older desk.
 
 The page is answered from what is true when it is asked: the commit the
 change is on is read from the checkout at that moment. The desk tells a phone

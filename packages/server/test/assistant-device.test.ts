@@ -37,8 +37,8 @@ const PHONE_ANSWERS: Readonly<Record<string, unknown>> = {
     items: [
       { id: 'goal-1', kind: 'team', title: 'Fix the reconnect banner', project: 'acme-app', stage: 'working', stageReason: hidden('stage'), phase: 'needsYou', line: hidden('line'), updatedAt: 40,
         by: hidden('person'), agent: { name: hidden('agent') }, cost: { micros: 1200 }, unread: true, path: hidden('path'), branch: hidden('branch'), later: hidden('added later'),
-        team: { stage: 'build', startedAt: 1, waiting: hidden('waiting'), roomId: hidden('room'), workers: [{ id: 's', title: hidden('seat') }],
-          run: { id: 'flow-1', state: 'needs-you', needs: 2, fromPhone: true, reason: hidden('reason'), later: hidden('added later') } } },
+        team: { stage: 'build', startedAt: 1, waiting: hidden('waiting'), roomId: hidden('room'), workers: [{ id: 's', title: hidden('seat'), seat: { name: hidden('worker agent'), brand: 'agentmark' } }], agents: [{ name: hidden('worker agent') }],
+          run: { id: 'flow-1', state: 'needs-you', needs: 2, fromPhone: true, path: [{ name: hidden('path step'), state: 'working' }], reason: hidden('reason'), later: hidden('added later') } } },
       { id: 'agent-a:s1', kind: 'session', title: hidden('conversation'), project: 'acme-app', phase: 'running', line: hidden('line'), updatedAt: 30 },
       // A Team in a folder an assistant may not work in: its goal and state, and not what the folder is called.
       { id: 'goal-3', kind: 'team', title: 'Sort the notes', project: hidden('home folder'), phase: 'done', line: '', updatedAt: 20 },
@@ -60,7 +60,7 @@ const PHONE_ANSWERS: Readonly<Record<string, unknown>> = {
   'workspace/team/run/read': {
     run: 'flow-1', team: 'goal-1', flow: { name: 'Write, check and review', later: hidden('added later') }, startedBy: 'other', startedByName: hidden('phone'), startedAt: 10, endedAt: 20,
     state: 'checks-failed', reason: hidden('reason'), needs: [{ kind: 'approval', title: hidden('need'), detail: hidden('command'), session: hidden('session'), request: 'r1' }, { kind: 'desk', title: hidden('need') }],
-    steps: [{ role: hidden('role') }], subject: { commit: hidden('commit'), branch: hidden('branch'), candidates: 1 }, checks: [{ name: hidden('check'), tail: hidden('output') }],
+    steps: [{ role: hidden('role'), at: 0 }], plan: { steps: [{ name: hidden('plan step'), kind: 'agent' }], links: [{ from: 0, to: 0, word: hidden('rule word') }], start: 0 }, subject: { commit: hidden('commit'), branch: hidden('branch'), candidates: 1 }, checks: [{ name: hidden('check'), tail: hidden('output') }],
     reviews: [{ role: hidden('role'), verdict: hidden('review') }], landing: 'not-ready', later: hidden('added later'),
   },
   'phone/unpair': { later: hidden('added later') },
