@@ -147,7 +147,7 @@
 /* A step of a Run wears StateMark's marks on the rail: a check, a turning ring,
    an orange or a red dot. desk: a filled 20px disc → a 20px place holding the
    12px mark, the same one the steps above it wear. */
-.flat > .indicator {
+.timeline > .item.flat > .indicator {
   display: inline-flex;
   align-items: center;
   justify-content: center;

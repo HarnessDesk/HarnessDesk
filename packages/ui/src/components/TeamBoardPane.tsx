@@ -671,7 +671,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
               const outcome = intent.state === 'done' && !reason ? intent.outcome : null
-              return [copy.holderName, copy.note, reason, stateWords,
+              return [copy.holderName, copy.note, reason, stateWords, intent.role && stepName(intent.role),
                 outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
             }} renderRow={(intent, columns) => (

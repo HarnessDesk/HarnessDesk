@@ -291,9 +291,9 @@ const toolbarStepper = (toolbar: HTMLElement): ((width: number) => ToolbarStep) 
       }
     }
     if (trackName === 'agent') {
-      // What the agent's mark, name and chevron take, without the fixed place
-      // kept so a longer name does not move the row. A fitted track measures
-      // only that; its whole place stays as last read.
+      // What the agent's mark, name and chevron take, beside the whole place a
+      // fold gives back. A fitted track measures only the first; its whole
+      // place stays as last read.
       if (track.hasAttribute('data-fitted')) {
         measuredWidths.set('agent-fitted', width)
         continue

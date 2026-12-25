@@ -211,6 +211,21 @@ it('reveals the requested task in columns and list without refocusing on an ordi
   expect(document.activeElement).toBe(filter)
 })
 
+it('finds a job by its role as shown and as written in the Flow', async () => {
+  const { store } = rig([intent({ id: 1, role: 'red-team' }), intent({ id: 2, title: 'Second card', role: 'writer' })])
+  await render(store)
+  await chooseBoardView('List')
+  const filter = container.querySelector<HTMLInputElement>('input[placeholder="Filter jobs"]')!
+  const search = (word: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, word)
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  for (const word of ['red team', 'red-team']) {
+    await search(word)
+    expect([...container.querySelectorAll('tr[data-job]')].map(one => one.getAttribute('data-job')), word).toEqual(['1'])
+  }
+})
+
 it('B6 registers New job and Board/List in the shell with content facts', async () => {
   const { store } = rig([intent({})])
   await render(store)

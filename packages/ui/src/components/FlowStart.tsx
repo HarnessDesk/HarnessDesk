@@ -914,11 +914,14 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const optional = hasJudge && role.id === 'judge' && !editingDisabled
     const controls = { label, root, optional, seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
+    // Whose instructions the seat reads, beside the step's name as the Judge row says it.
+    const instructions = previewAgentName(preview, seat, roster)
     return {
       key: `${role.id}-${seat.index}`,
       title: label,
+      instructions,
       mark,
-      badge: repeatsInReviewLoop ? <Chip tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
+      badge: repeatsInReviewLoop ? <Chip variant="quiet" tone="neutral" size="sm" title="Each review round starts with a fresh session.">Fresh each round</Chip> : undefined,
       picker: <div className={styles.roleControls}>
         <TeamSeatControls flowRole={role.id} {...controls} instructions={instructionControl(seat)} disabled={disabled} onChange={next => { if (hasJudge && role.id === 'judge') chooseJudge(next); else if (next) chooseSeat(seat, next) }} />
         {alternative && <Button variant="secondary" size="sm" disabled={disabled} onClick={() => chooseSeat(seat, { runtime: alternative.id })}>Use {alternative.presentation.name}</Button>}
@@ -963,7 +966,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       const content = seatContent(seat)
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
-      key: 'judge-pending', title: 'Judge', mark: <AgentIcon size={16} />, badge: undefined, problem: null,
+      key: 'judge-pending', title: 'Judge', instructions: null, mark: <AgentIcon size={16} />, badge: undefined, problem: null,
       picker: <TeamSeatControls label="Judge" root={root} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
     }] : []))
   return <div className={styles.flow}>
@@ -971,8 +974,12 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     {hasJudge && <Note>Each attempt must commit its file changes locally before it can finish.</Note>}
     <section aria-label="Who does what" className={styles.flow}>
       {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
-        {assignments.map(one => <Row key={one.key} mark={one.mark} title={one.title} desc={one.problem ?? undefined} control={one.picker}
-          titleChip={sameRace && one.key === sameRaceKey ? <Chip tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : one.badge} />)}
+        {assignments.map(one => <Row key={one.key} mark={one.mark} desc={one.problem ?? undefined} control={one.picker}
+          title={<span className={styles.roleTitle}>
+            {one.title}
+            {one.instructions && <Text as="span" role="meta">{one.instructions}</Text>}
+            {sameRace && one.key === sameRaceKey ? <Chip variant="quiet" tone="neutral" size="sm" title={SAME_RACE}>Same setup</Chip> : one.badge}
+          </span>} />)}
       </Rows></Fieldset>}
       {validation}
       <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} listPlacement="summary" tabStops={false} title="How it runs" />

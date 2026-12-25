@@ -146,6 +146,20 @@ it('does not strip an instruction-shaped paragraph that is not the last one', ()
     expect(view.container.textContent).toContain('Then say what you changed.')
   } finally { view.close() }
 })
+it.each([
+  ['a Run no rule continues', 'running', { state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'unclear' } }, 'Needs you'],
+  ['a Run at its round limit', 'running', { state: 'stopped', end: { kind: 'budget', budget: 'rounds', limit: 3 } }, 'Needs you'],
+  ['a finished Run', 'running', { state: 'settled', end: { kind: 'complete' } }, 'Done'],
+  ['a Run waiting for your answer', 'person', {}, 'Needs you'],
+  ['a Run at work', 'running', {}, 'Running'],
+] as const)('gives %s the word the other Team pages use', (_, scene, patch, word) => {
+  const fixture = runFixture(scene)
+  const view = render({ input: { ...fixture, execution: { ...fixture.execution, ...patch } as typeof fixture.execution } })
+  try {
+    const run = [...view.container.querySelectorAll('[data-slot="tool-section"]')].find(one => /^Run/.test(one.textContent ?? ''))
+    expect(run?.textContent?.startsWith(`Run${word}`)).toBe(true)
+  } finally { view.close() }
+})
 it('shows that a checkout waits for you and how to proceed in Run Details', () => {
   const fixture = runFixture('running')
   const view = render({ input: { ...fixture, execution: {

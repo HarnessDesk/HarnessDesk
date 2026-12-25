@@ -283,6 +283,8 @@ for (const theme of ['light', 'dark'] as const) {
     const active = timeline.locator('[data-state="active"] > [data-slot="timeline-indicator"] > *')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     expect(await active.evaluate(el => getComputedStyle(el).animationName)).not.toBe('none')
+    // The ring turns by itself: a turning place would add its speed to it.
+    expect(await active.evaluate(el => getComputedStyle(el.parentElement!).animationName)).toBe('none')
     await page.emulateMedia({ reducedMotion: 'reduce' })
     expect(await active.evaluate(el => getComputedStyle(el).animationName)).toBe('none')
     await expect(page.locator('#run-view-stalled [data-row="check-4-4"]')).toHaveAttribute('data-state', 'warning')

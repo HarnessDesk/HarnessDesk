@@ -179,7 +179,7 @@ it('lists each step with its agent as a row above the drawing, and the drawing s
   expect(document.querySelector('[aria-label="Effort for Writes"]')).toBeNull()
 })
 
-it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('uses the same checked instruction name in the picker and the dry report (%s)', async variant => {
+it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('uses the same checked instruction name on the row, in the picker and in the dry report (%s)', async variant => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   const saved = AGENT('builder', 'Earlier builder')
@@ -202,6 +202,7 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
     vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
+  expect(container.querySelector('[aria-label="Who does what"] [data-slot="row-title"]')?.textContent).toContain(name)
   expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — writer`)
   await act(async () => configure.click())
   const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!.selectedOptions[0]!
@@ -1452,8 +1453,8 @@ it('says when both attempts run one setup and gives the last attempt another mod
   const note = [...container.querySelectorAll('*')].filter(node => node.textContent?.startsWith('Both attempts run the same agent')).at(-1)!
   expect(graph.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const rows = [...container.querySelectorAll('[data-slot="row"]')]
-  expect(rows.find(row => row.textContent?.startsWith('Attempt B'))?.querySelector('[data-slot="row-title-chip"]')?.textContent).toBe('Same setup')
-  expect(rows.find(row => row.textContent?.startsWith('Attempt A'))?.querySelector('[data-slot="row-title-chip"]')).toBeNull()
+  expect(rows.find(row => row.textContent?.startsWith('Attempt B'))?.querySelector('[data-slot="row-title"] [data-slot="chip"]')?.textContent).toBe('Same setup')
+  expect(rows.find(row => row.textContent?.startsWith('Attempt A'))?.querySelector('[data-slot="row-title"] [data-slot="chip"]')).toBeNull()
   const vary = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use another model for Attempt B')!
   await act(async () => vary.click())
   const next = onPolicy.mock.calls.at(-1)![0] as FlowPolicy
