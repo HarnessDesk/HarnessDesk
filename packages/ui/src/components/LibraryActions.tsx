@@ -423,11 +423,14 @@ const AgentPick = ({
 export const ImportDialog = ({
   library,
   columns,
+  failed = null,
   onClose,
   onPlan,
 }: {
   library: Library
   columns: readonly LibraryColumn[]
+  /** Why the last reading failed: `columns` are then from an earlier one and count nothing. */
+  failed?: string | null
   onClose: () => void
   onPlan: (title: string, intents: readonly LibraryIntent[]) => void
 }) => {
@@ -520,11 +523,11 @@ export const ImportDialog = ({
     return (
       <Dialog title="Import between runtimes" onClose={onClose} footer={
         <>
-          <Button variant="default" onClick={() => { onClose(); (shell.openAddRuntime ?? shell.openRuntimes)() }}>Add a runtime…</Button>
+          {failed === null && <Button variant="default" onClick={() => { onClose(); (shell.openAddRuntime ?? shell.openRuntimes)() }}>Add a runtime…</Button>}
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
       }>
-        <Text as="p">{columns[0] ? `Importing needs two runtimes, and only ${columns[0].label} is added.` : 'Importing needs two runtimes, and none is added.'}</Text>
+        <Text as="p">{failed !== null ? `The library could not be read: ${failed}` : columns[0] ? `Importing needs two runtimes, and only ${columns[0].label} is added.` : 'Importing needs two runtimes, and none is added.'}</Text>
       </Dialog>
     )
   }
@@ -830,12 +833,17 @@ export const LibraryFlows = ({
   library,
   columns,
   cwd,
+  loading = false,
+  failed = null,
   onApplied,
 }: {
   flow: LibraryFlow | null
   setFlow: (next: LibraryFlow | null) => void
   library: Library | null
   columns: readonly LibraryColumn[]
+  /** The page is reading again, so `library` is the reading before; `failed` is why the last one did not arrive. */
+  loading?: boolean
+  failed?: string | null
   cwd?: string | undefined
   onApplied: () => void
 }) => {
@@ -861,9 +869,10 @@ export const LibraryFlows = ({
     return <LibraryGithub library={library} columns={columns} onClose={() => setFlow(null)} onPlan={toPlan} />
   }
   if (flow.type === 'import') {
-    if (library === null) return null
+    // Too few runtimes is only true of a reading made since the last one was added.
+    if (library === null || (loading && columns.length < 2)) return null
     return (
-      <ImportDialog library={library} columns={columns} onClose={() => setFlow(null)} onPlan={toPlan} />
+      <ImportDialog library={library} columns={columns} failed={failed} onClose={() => setFlow(null)} onPlan={toPlan} />
     )
   }
   if (flow.type === 'resolve') {
