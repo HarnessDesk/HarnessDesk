@@ -608,6 +608,42 @@ test('a waiting reply goes only while the browser that sent it on may, the ones 
   assert.deepEqual(queue().messages, before)
 })
 
+test('a browser that resumes a queue holds only what it let go, never a timed message or one that goes by itself', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const record = () => host.registry.get(at.runtime, at.sessionId)!
+  const held = () => record().queue.messages.filter(message => host.registry.queuedHold(record(), message.id)).length
+  const type = (text: string, sendAt?: number) => host.call('turn/queue', { ...at, input: [{ type: 'text', text }], ...(sendAt ? { sendAt } : {}) })
+  const resume = () => host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+
+  // Not paused: the person's reply goes when the turn ends, whoever presses Continue and whatever the setting is then.
+  await type('One')
+  await resume()
+  assert.equal(held(), 0)
+  await live.setOption(HOST_APPROVALS_OPTION_ID, 'allow')
+  live.finish()
+  await until(async () => said.length === 1 || null, 'the person’s own reply to go')
+  await live.setOption(HOST_APPROVALS_OPTION_ID, 'ask')
+
+  // Paused: the reply that was stopped is the browser's to answer for, and the one for tomorrow stays the person's.
+  await type('Two'); await type('Three'); await type('Tomorrow', Date.now() + 86_400_000)
+  await host.call('turn/interrupt', at)
+  live.finish()
+  await until(async () => record().queue.status === 'paused' || null, 'the queue to stop')
+  await resume()
+  await until(async () => said.length === 2 || null, 'the first stopped reply to go')
+  const [three, tomorrow] = await until(async () => record().queue.messages.length === 2 ? record().queue.messages : null, 'two replies to be left')
+  assert.equal(typeof tomorrow!.sendAt, 'number')
+  assert.deepEqual([said, Boolean(host.registry.queuedHold(record(), three!.id)), Boolean(host.registry.queuedHold(record(), tomorrow!.id))], [['One', 'Two'], true, false])
+})
+
 test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')

@@ -19000,7 +19000,7 @@ export class Host {
         const record = this.registry.get(params.runtime, params.sessionId)
         if (releases && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
-          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered)
+          if (effectStarted?.whenDelivered) this.registry.holdResumed(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
@@ -19017,7 +19017,7 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
-          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered)
+          if (effectStarted?.whenDelivered) this.registry.holdResumed(record, effectStarted.whenDelivered)
           else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
@@ -19049,8 +19049,10 @@ export class Host {
           this.#noteReach(params)
           effectStarted?.()
           // Sent now from a held queue, it lets the rest go after it: those are sent on by the same hand.
-          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered, record.queue.status === 'paused' ? undefined : reply.id)
-          else this.registry.releaseHolds(record, reply.id)
+          if (effectStarted?.whenDelivered) {
+            this.registry.holdResumed(record, effectStarted.whenDelivered)
+            this.registry.holdQueued(record, effectStarted.whenDelivered, reply.id)
+          } else this.registry.releaseHolds(record, reply.id)
           await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
           return
         }

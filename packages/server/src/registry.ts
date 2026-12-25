@@ -712,11 +712,21 @@ export class SessionRegistry {
 
   queuedHold(record: SessionRecord, id: string): ((joins?: boolean) => void) | undefined { return this.#queuedHolds.get(record)?.get(id) }
 
-  /** Holds one waiting message, or every one, to `hold`. */
-  holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id?: string): void {
+  /** Holds one waiting message to `hold`. */
+  holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id: string): void {
     let holds = this.#queuedHolds.get(record)
     if (!holds) this.#queuedHolds.set(record, holds = new Map())
-    for (const message of record.queue.messages) if (id === undefined || message.id === id) holds.set(message.id, hold)
+    holds.set(id, hold)
+  }
+
+  /**
+   * Holds what resuming a paused queue lets go. A message timed for later was never stopped, and one in a queue that
+   * is not paused goes by itself: neither is sent on by whoever resumes, so neither is held to what they may do.
+   */
+  holdResumed(record: SessionRecord, hold: (joins?: boolean) => void): void {
+    if (record.queue.status !== 'paused') return
+    const now = Date.now()
+    for (const message of record.queue.messages) if (isDueQueued(message, now)) this.holdQueued(record, hold, message.id)
   }
 
   /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */
