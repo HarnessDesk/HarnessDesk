@@ -1,5 +1,5 @@
 import { RuntimeSkillRows } from './RuntimeSkills'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import {
   runtimeId,
@@ -230,9 +230,15 @@ const mcpListTest = (entry: LibraryEntry, cwd: string | undefined, home: string 
   return copy ? <McpConnectionTest key={copy.path} compact name={entry.name} path={copy.path} cwd={cwd} readBy={copy.readBy} home={home} /> : undefined
 }
 
-interface LibrarySectionProps { readonly id?: string; readonly section: LibraryKind; readonly onSection: (kind: LibraryKind) => void; readonly importIntent: number }
+interface LibrarySectionProps {
+  readonly id?: string
+  readonly section: LibraryKind
+  readonly onSection: (kind: LibraryKind) => void
+  readonly importIntent: number
+  readonly lastHandledImport?: RefObject<number>
+}
 export const LibrarySection = (props: LibrarySectionProps) => <LibraryBody {...props} />
-const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: LibrarySectionProps) => {
+const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent, lastHandledImport }: LibrarySectionProps) => {
   const { active } = useDestinationPage()
   const alive = useRef(active)
   alive.current = active
@@ -290,7 +296,8 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
   const flow = held.owner === id ? held.flow : null
   const setReading = useCallback((next: string | null) => setHeld(prev => ({ owner: id, reading: next, flow: prev.owner === id ? prev.flow : null })), [id])
   const setFlow = useCallback((next: LibraryFlow | null) => setHeld(prev => ({ owner: id, reading: prev.owner === id ? prev.reading : null, flow: next })), [id])
-  const lastImport = useRef(0)
+  const localLastImport = useRef(0)
+  const lastImport = lastHandledImport ?? localLastImport
   useEffect(() => {
     if (!active) setHeld(prev => ({ ...prev, reading: null, flow: null }))
   }, [active])
@@ -300,7 +307,7 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
     if (!active || importIntent === 0 || importIntent === lastImport.current) return
     lastImport.current = importIntent
     setFlow({ type: 'import' })
-  }, [active, importIntent])
+  }, [active, importIntent, lastImport, setFlow])
   /** `''` is every Agent; otherwise `${origin}:${id}` of one on the current roster. */
   const [agentFilter, setAgentFilter] = useState('')
   /** `${kind}:${name}` -> every Agent (winner, never a shadowed origin) that declared it. Bounded to the visible roster — never a background scan of every repository. */
