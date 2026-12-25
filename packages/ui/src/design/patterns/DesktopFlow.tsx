@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react'
 import { sanitizeHtml } from '../../lib/sanitize'
 import { FlowGraph as Drawing, type FlowGraphProps } from './FlowGraph'
 import { FlowStepRow as StepRow } from './FlowStepRow'
-import { FlowWordsContext } from './flow-words'
+import { FlowWordsContext } from '../../lib/flow-words'
 
 const transcriptWords = (value: string): string => {
   const box = document.createElement('template')

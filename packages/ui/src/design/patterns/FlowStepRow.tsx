@@ -3,7 +3,7 @@ import { PluginIcon, ShieldIcon, AgentIcon, TerminalIcon, UserIcon } from '../..
 import { formatDuration } from '../../lib/duration'
 import { ROLE_KIND_WORDS, outcomeWord, type FlowStepRun, type FlowStep, type StepKind } from '../../lib/flow-view'
 import { sanitizeText } from '../../lib/sanitize-text'
-import { FlowWordsContext } from './flow-words'
+import { FlowWordsContext } from '../../lib/flow-words'
 import { ListRow } from '../ui/list-row'
 import { TimelineItem } from '../ui/timeline'
 import type { Tint, Tone } from '../ui/tone'
