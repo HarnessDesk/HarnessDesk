@@ -374,6 +374,56 @@ test('a scan that lands late restates the money without asking again', async () 
   usage.dispose()
 })
 
+test('a scan still being settled when its agent is replaced leaves the new account alone', async () => {
+  const seen: UsageReport[] = []
+  let account = 'first', scanned = false
+  let entered!: () => void, release!: () => void
+  const settling = new Promise<void>(resolve => { entered = resolve }), held = new Promise<void>(resolve => { release = resolve })
+  const usage = new UsageService({
+    runtimes: () => [runtime(METERED)],
+    meters: new Map([[METERED, { ...meter, read: async () => ({ ...(await meter.read())!, account }) }]]),
+    spend: { spendFor: () => scanned ? money(12.5) : null },
+    overlay: async report => { if (scanned && report.account === 'first') { entered(); await held } return report },
+    onReport: report => seen.push(report),
+  })
+  await usage.reports()
+  scanned = true
+  const settled = usage.settleLedger()
+  await settling
+  await usage.unregister(METERED)
+  account = 'second'
+  assert.equal((await usage.reports())[0]?.account, 'second')
+  release()
+  await settled
+  assert.equal(usage.cached(METERED)?.account, 'second')
+  assert.deepEqual(seen.map(report => report.account), ['first', 'second'])
+  usage.dispose()
+})
+
+test('removing one account of an agent keeps the other account’s reading and saved history', async t => {
+  const { UsageHistory } = await import('../src/usage/history.js')
+  const path = join(tempDir('hd-usage-two-accounts-'), 'history')
+  const kept = runtimeId('metered-2')
+  const reads: string[] = []
+  const metered = (id: RuntimeId): [RuntimeId, UsageMeter] => [id, { ...meter, read: async () => {
+    reads.push(id)
+    return { ...(await meter.read())!, account: id, fetchedAt: 100_000 }
+  } }]
+  let agents = [runtime(METERED), runtime(kept)]
+  const usage = new UsageService({ runtimes: () => agents, meters: new Map([metered(METERED), metered(kept)]),
+    now: () => 110_000, onReport: () => {}, historyPath: path, historyAllowed: id => agents.some(agent => agent.info.id === id) })
+  t.after(() => usage.dispose())
+  await usage.reports()
+  await usage.flushHistory()
+  agents = [runtime(kept)]
+  await usage.unregister(METERED)
+  assert.deepEqual((await usage.reports()).map(report => report.account), [kept])
+  assert.deepEqual(reads, [METERED, kept], 'the kept account is not asked again')
+  const saved = new UsageHistory(path, () => 110_000)
+  assert.equal((await saved.read(kept))?.lanes[0]?.usedPercent, 40)
+  assert.equal(await saved.read(METERED), null)
+})
+
 test('money alone earns a card for an agent that had nothing to report', async () => {
   const seen: UsageReport[] = []
   let scanned = false

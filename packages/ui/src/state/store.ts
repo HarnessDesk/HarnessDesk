@@ -540,6 +540,11 @@ export class AppStore {
   #flowGeneration = 0
   /** Usage pushes land per runtime, before a slow sibling lets the batch reply return. */
   readonly #usageEvents = new Map<RuntimeId, number>()
+  /**
+   * Counts an agent's removals and additions, so an answer asked for before one is not kept after it. A sync does not
+   * count: a request made while the link was down is only sent, and answered, after the sync that reconnecting brings.
+   */
+  readonly #usageOwners = new Map<RuntimeId, number>()
 
   #keepCaptureHealth(health: import('@harnessdesk/protocol').CaptureHealth): void {
     if (health.revision < (this.#snapshot.provenanceRevision.get(health.project) ?? -1)) return
@@ -2231,6 +2236,7 @@ export class AppStore {
           this.#accountOwners.set(info.id, (this.#accountOwners.get(info.id) ?? 0) + 1)
           this.#historyRemovedRuntimes.delete(info.id)
           if (!this.#snapshot.runtimes.some((entry) => entry.id === info.id)) {
+            this.#usageOwners.set(info.id, (this.#usageOwners.get(info.id) ?? 0) + 1)
             this.#patch({ runtimes: [...this.#snapshot.runtimes, info] })
             const removedDefault = this.#removedDefault
             if (removedDefault?.runtime === info.id) {
@@ -2262,6 +2268,7 @@ export class AppStore {
           for (const key of this.#transcriptReceipts.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptReceipts.delete(key)
           for (const key of this.#transcriptTouches.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptTouches.delete(key)
           this.#accountOwners.set(runtime, (this.#accountOwners.get(runtime) ?? 0) + 1)
+          this.#usageOwners.set(runtime, (this.#usageOwners.get(runtime) ?? 0) + 1)
           // In-flight searches include this runtime's response. Invalidate
           // the request before filtering visible history so a late response
           // cannot put this runtime's rows back. A combined search is then
@@ -2296,6 +2303,8 @@ export class AppStore {
             historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
             accountsByRuntime,
             healthByRuntime,
+            usage: this.#snapshot.usage.filter((report) => report.runtime !== runtime),
+            usageAsked: (this.#snapshot.usageAsked ?? []).filter((id) => id !== runtime),
             activeRuntime,
             defaultRuntime,
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
@@ -4392,11 +4401,13 @@ export class AppStore {
    */
   async loadUsage(): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reports = await this.transport.request('usage/reports', {})
-      const unchanged = (runtime: RuntimeId): boolean => this.#usageEvents.get(runtime) === events.get(runtime)
-      this.#patch({ usageAsked: this.#askedAlso(asking, reports), usage: [
+      const unchanged = (runtime: RuntimeId): boolean =>
+        this.#usageOwners.get(runtime) === owners.get(runtime) && this.#usageEvents.get(runtime) === events.get(runtime)
+      this.#patch({ usageAsked: this.#askedAlso(asking, reports, owners), usage: [
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
         ...reports.filter((report) => unchanged(report.runtime)),
       ] })
@@ -4442,11 +4453,13 @@ export class AppStore {
    */
   /**
    * `usageAsked` with the agents one answered read covered added: the host answers only once every agent's read has
-   * settled, so each agent the window knew when it asked was asked, and so was each agent the answer names.
+   * settled. A reply counts only for the registrations it covered when sent.
    */
-  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[]): readonly RuntimeId[] {
+  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[], owners: ReadonlyMap<RuntimeId, number>): readonly RuntimeId[] {
     const asked = new Set(this.#snapshot.usageAsked ?? [])
-    for (const id of [...asking, ...reports.map((report) => report.runtime)]) asked.add(id)
+    for (const id of [...asking, ...reports.map((report) => report.runtime)]) {
+      if (this.#usageOwners.get(id) === owners.get(id)) asked.add(id)
+    }
     return [...asked]
   }
 
@@ -4519,6 +4532,7 @@ export class AppStore {
   /** Asks the sources again — one agent, or all of them. */
   async refreshUsage(runtime?: RuntimeId): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = runtime ? [runtime] : this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reply = await this.transport.request(
@@ -4527,7 +4541,9 @@ export class AppStore {
       )
       // A newer push owns that runtime, even if this older batch still has
       // its former account. Unrelated runtimes in the reply still land.
-      const reports = reply.filter((report) => this.#usageEvents.get(report.runtime) === events.get(report.runtime))
+      const reports = reply.filter((report) =>
+        this.#usageOwners.get(report.runtime) === owners.get(report.runtime) &&
+        this.#usageEvents.get(report.runtime) === events.get(report.runtime))
       /* One account however it is spelled, as in `usage/updated` (review of
          #216). The account is quoted, for the reason `laneKey` quotes it: a
          `:` in a name would otherwise let one account's key read as another's
@@ -4540,7 +4556,7 @@ export class AppStore {
       const usage = [...kept, ...reports]
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
-      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
+      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply, owners) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#startOnReadyRuntime()
