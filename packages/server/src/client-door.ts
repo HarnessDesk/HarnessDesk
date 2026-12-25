@@ -567,6 +567,9 @@ export const openClientDoor = async (options: ClientDoorOptions, filesystem: Cli
               // Any other start through this door says it came from the command line; the Lead's door stamps nothing.
               : parsed.method === 'flow/start-goal' && !policy
               ? await options.host.clientFlowStart(request as HostParams<'flow/start-goal'>, who.client, 'cli')
+              : parsed.method === 'flow/execution/stop'
+              ? await options.host.clientFlowStop(request as HostParams<'flow/execution/stop'>,
+                policy ? { via: 'lead' } : { via: who.surface === 'mcp' || assistant !== null ? 'mcp' : 'cli', client: who.client })
               : parsed.method === 'team/intent'
               ? await options.host.clientIntent(request as HostParams<'team/intent'>, who.client, who.surface)
               : parsed.method === 'flow/preview' && policy?.preview

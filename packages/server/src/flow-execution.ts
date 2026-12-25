@@ -34,6 +34,7 @@ import type {
   FlowAsk,
   FlowExecution,
   FlowExecutionEnd,
+  FlowStoppedVia,
   FlowDocument,
   FlowOperation,
   FlowPolicy,
@@ -5582,8 +5583,9 @@ export class FlowExecutions {
     }
   }
 
-  async stop(id: string, why = 'the person stopped this flow', by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stop(id: string, why = 'the person stopped this flow', by: 'person' | 'desk' = 'person', via?: FlowStoppedVia): Promise<FlowExecution> {
     this.#get(id)
+    const end: FlowExecutionEnd = { kind: 'stopped', by, ...(via && by === 'person' ? { via } : {}) }
     this.#stopRequests.set(id, (this.#stopRequests.get(id) ?? 0) + 1)
     const withdrawal = this.#hostSteps?.consent?.withdraw?.(id)
     this.#hostJobs.get(id)?.abort()
@@ -5598,13 +5600,13 @@ export class FlowExecutions {
         this.#interruptRunChecks(id)
         const tasks = [...this.#checking].filter(([, run]) => run === id).map(([task]) => task)
         const before = this.#get(id)
-        await this.#finish(id, 'stopped', why, { kind: 'stopped', by })
+        await this.#finish(id, 'stopped', why, end)
         if (by === 'person' && before.mentionStopOnce && before.state === 'stopped') await this.#finishCleanup(before, 'stopped', id, true)
         await this.#abandonStoppedPeople(id)
         const current = this.#get(id)
         if (by === 'person' && current.mentionStopOnce) {
           const { mentionStopOnce: _oldStop, ...ordinary } = current
-          await this.#put({ ...ordinary, reason: why, end: { kind: 'stopped', by: 'person' } }, undefined, true)
+          await this.#put({ ...ordinary, reason: why, end }, undefined, true)
         }
         return tasks
       })
@@ -5636,7 +5638,7 @@ export class FlowExecutions {
             const terminal = run.steps?.find(step => step.phase === 'terminal' && round.cards.includes(step.card))
             if (terminal?.phase === 'terminal' && terminal.output.outcome !== 'yes') await this.#completeHost(terminal.output)
             else if (this.#hostJobs.get(id)?.signal.aborted) {
-              await this.#finish(id, 'stopped', why, { kind: 'stopped', by })
+              await this.#finish(id, 'stopped', why, end)
               await this.#abandonStoppedPeople(id)
             } else await this.#advance(id)
             return

@@ -291,7 +291,11 @@ export type FlowExecutionEnd =
   | FlowStepEnd
   | { readonly kind: 'complete' }
   | { readonly kind: 'unrouted'; readonly card: number; readonly outcome: string }
-  | { readonly kind: 'stopped'; readonly by: 'person' | 'desk' }
+  /**
+   * `by` is what the engine acts on: a stop somebody asked for, or the desk's own. `via` says who asked and through
+   * which door, stamped by the host. Absent when it was the person in the window, and on older records.
+   */
+  | { readonly kind: 'stopped'; readonly by: 'person' | 'desk'; readonly via?: FlowStoppedVia }
   | { readonly kind: 'budget'; readonly which: 'rounds' | 'without-progress'; readonly used: number }
   | { readonly kind: 'stalled' }
 
@@ -300,6 +304,13 @@ export type FlowStartedBy =
   | { readonly via: 'cli' | 'mcp'; readonly client: string }
   /** A paired device, by its id here: a phone, or an assistant connected through the account. */
   | { readonly via: 'phone' | 'assistant'; readonly client: string; readonly name?: string; readonly request?: string }
+
+/** Through which door a Run was stopped, when it was not the window (`FlowExecutionEnd`). */
+export type FlowStoppedVia =
+  | { readonly via: 'cli' | 'mcp'; readonly client: string }
+  /** A paired phone, by its id here and what it was called. */
+  | { readonly via: 'phone'; readonly client: string; readonly name?: string }
+  | { readonly via: 'lead' }
 
 /**
  * A flow run as execution state attached to one Goal. Its membership is the

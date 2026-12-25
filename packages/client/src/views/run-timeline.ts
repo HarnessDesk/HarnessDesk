@@ -4,6 +4,7 @@ import { reviewPublication, runPublication, type ReviewPublication } from './rev
 import { wordOf } from './words.js'
 import { pendingFlowCards, runNeedsAttention } from './run-attention.js'
 import { runStory } from './run-story.js'
+import { runStopper, stoppedTitle } from './run-stopper.js'
 import { reviewRound, roundWords } from './review-round.js'
 
 export const hostOutcomeWords = (output: import('@harnessdesk/protocol').FlowStepOutput): string => {
@@ -174,7 +175,7 @@ const endTitle = (execution: FlowExecution, publicationNeedsYou: boolean, cards:
     case 'unrouted': return runStory({ execution, cards }).title
     case 'budget': return execution.end.which === 'rounds' ? 'Round budget reached' : 'Rounds without progress reached'
     case 'complete': return publicationNeedsYou ? 'Needs you' : 'Settled'
-    case 'stopped': return execution.end.by === 'person' ? 'Stopped by you' : 'Stopped by the desk'
+    case 'stopped': return stoppedTitle(runStopper(execution.end)!)
     default: return execution.state === 'stalled' || publicationNeedsYou ? 'Needs you' : execution.state === 'stopped' ? 'Stopped' : 'Settled'
   }
 }

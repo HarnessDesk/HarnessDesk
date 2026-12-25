@@ -1,6 +1,7 @@
 import { checkoutWait, pullRequestWait, endedOnPersonAnswer, type FlowExecution, type Intent } from '@harnessdesk/protocol'
 import { waitingForFindings } from './run-attention.js'
 import type { ReviewPublication } from './review-publication.js'
+import { runStopper, stoppedTitle } from './run-stopper.js'
 import { wordOf } from './words.js'
 
 /**
@@ -88,9 +89,10 @@ export function runStory(input: RunStoryInput): RunStory {
   if (publication?.needsYou) return { state: 'needs-you', title: publication.label, from: 'review',
     detail: reason(input.findingReason) ?? `${publication.label} still needs your attention.` }
   if (end?.kind === 'stopped' || execution.state === 'stopped') {
-    const byPerson = end?.kind === 'stopped' && end.by === 'person'
-    return { state: 'stopped', from: 'run', title: byPerson ? 'Stopped by you' : end?.kind === 'stopped' ? 'Stopped by the desk' : 'Run stopped',
-      detail: byPerson ? null : reason(execution.reason) }
+    const stopper = runStopper(end)
+    // Their own reason is not read back to the person who gave it; anyone else's is what they need to know.
+    return { state: 'stopped', from: 'run', title: stopper ? stoppedTitle(stopper) : 'Run stopped',
+      detail: stopper?.who === 'person' ? null : reason(execution.reason) }
   }
   return { state: 'done', from: 'run', title: 'Settled', detail: 'Nothing waits.' }
 }

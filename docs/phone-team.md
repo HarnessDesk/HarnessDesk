@@ -283,6 +283,14 @@ at.
 started in the window, and `other` for every other origin: a trigger, the MCP
 door, and the Lead, which the host reports for the Run itself.
 
+A Run that was stopped also says who stopped it. `stoppedBy` is `person` for a
+stop from the window, a command line or a phone, `assistant` for one an MCP
+client asked for (with `stoppedByName`, the name the client gave), `lead` for
+the Lead's and `desk` for the desk's own. The host stamps it from the
+connection, as it does `startedBy`; no call can say it for itself. The field is
+absent on a Run that is going or ended any other way, and a Run stopped before
+the desk kept this reads `person` or `desk`.
+
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once
 or deny from a phone, never a grant for the session. A Team that comes to need

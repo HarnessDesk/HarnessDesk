@@ -23,6 +23,7 @@ import type {
   FlowPermission,
   FlowSeat,
   FlowSeatRecord,
+  FlowStoppedVia,
   Intent,
   ReviewCandidate,
   ReviewInput,
@@ -635,9 +636,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', via?: FlowStoppedVia): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by)
+    const stopped = await this.#executions.stop(id, why, by, via)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }

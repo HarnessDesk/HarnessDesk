@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import { endedOnPersonAnswer, type FlowExecution } from '@harnessdesk/protocol'
 import { runNeedsAttention } from '../../src/views/run-attention.js'
 import { runStory, stepsNotReached } from '../../src/views/run-story.js'
+import { runStopper, stoppedLine } from '../../src/views/run-stopper.js'
 
 /** The Alignment Flow's shape: propose, a person aligns, then build. */
 const alignment = (patch: Partial<FlowExecution> = {}): FlowExecution => ({
@@ -43,6 +44,13 @@ describe('runStory', () => {
     assert.equal(runStory({ execution: alignment() }).state, 'working')
     assert.deepEqual(runStory({ execution: alignment({ state: 'settled', end: { kind: 'complete' } }) }), { state: 'done', from: 'run', title: 'Settled', detail: 'Nothing waits.' })
     assert.deepEqual(runStory({ execution: alignment({ state: 'stopped', end: { kind: 'stopped', by: 'person' } }) }), { state: 'stopped', from: 'run', title: 'Stopped by you', detail: null })
+    // Somebody else's stop is named as theirs, and its reason is news to the person (#2902).
+    const by = (end: FlowExecution['end']) => { const { title, detail } = runStory({ execution: alignment({ state: 'stopped', end, reason: 'Not needed now' }) }); return [title, detail, stoppedLine(runStopper(end)!)] }
+    assert.deepEqual(by({ kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'Example assistant@2.1.0' } }), ['Stopped by an assistant', 'Not needed now', 'By an assistant · Example assistant'])
+    assert.deepEqual(by({ kind: 'stopped', by: 'person', via: { via: 'lead' } }), ['Stopped by the Lead', 'Not needed now', 'By the Lead'])
+    assert.deepEqual(by({ kind: 'stopped', by: 'person', via: { via: 'cli', client: 'harnessdesk@1.0.0' } }), ['Stopped by you', null, 'By you · From the command line'])
+    assert.deepEqual(by({ kind: 'stopped', by: 'person', via: { via: 'phone', client: 'device-1', name: 'Jane’s phone' } }), ['Stopped by you', null, 'By you · From a phone'])
+    assert.deepEqual(by({ kind: 'stopped', by: 'desk' }), ['Stopped by the desk', 'Not needed now', 'By the desk'])
     assert.deepEqual(runStory({ execution: alignment({ state: 'stalled', end: { kind: 'budget', which: 'rounds', used: 3 }, reason: 'Rule x: Three rounds used.' }),
       reasonWords: text => text.replace(/^Rule x: /, '') }), { state: 'needs-you', from: 'run', title: 'Round budget reached', detail: 'Three rounds used.' })
     assert.equal(runStory({ execution: alignment({ state: 'settled', end: { kind: 'complete' } }), publication: { label: 'Not posted', tone: 'warning', needsYou: true }, findingReason: 'Post it.' }).title, 'Not posted')

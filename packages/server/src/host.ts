@@ -36,7 +36,7 @@ import { leadPublicationPorts } from './lead/pr-publication.js'
 import { LeadPersonActions } from './lead/person-actions.js'
 import { LeadChatWatches } from './lead/chat-watches.js'
 import { leadChatCandidates, readLeadChatLimits } from './lead/chat-candidates.js'
-import type { RateLimits, WrapChoices } from '@harnessdesk/protocol'
+import type { FlowStoppedVia, RateLimits, WrapChoices } from '@harnessdesk/protocol'
 import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
@@ -6454,6 +6454,11 @@ export class Host {
    */
   clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp', stillAllowed?: () => void): Promise<FlowExecution> {
     return startGoal(this.#context, params, { via, client }, stillAllowed)
+  }
+
+  /** A flow stop that came through the client door, recorded with who asked for it. The host's word, as a start's origin is. */
+  clientFlowStop(params: HostParams<'flow/execution/stop'>, via: FlowStoppedVia): Promise<FlowExecution> {
+    return this.#flows.stopRun(params.run, params.reason, 'person', via)
   }
 
   /**
@@ -18750,7 +18755,7 @@ export class Host {
       flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
-      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      stopTeamRun: async (run, reason, via) => { await this.#flows.stopRun(run, reason, 'person', via) },
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,

@@ -160,7 +160,7 @@ const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
 /** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
 const RUN_PAGE = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you', reason: 'Waiting for an answer', laterField: 'later-value',
+  state: 'needs-you', reason: 'Waiting for an answer', stoppedBy: 'assistant', stoppedByName: 'Jane’s helper', laterField: 'later-value',
   needs: [
     { kind: 'approval', title: 'Run the tests', detail: 'pnpm test', session: 'agent-a:s1', request: 'approval-7', risk: 'high', laterField: 'later-value' },
     { kind: 'desk', title: 'Merge the change' },
@@ -176,7 +176,7 @@ const RUN_PAGE = {
 }
 const RUN_PAGE_FOR_A_BROWSER = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review' }, startedBy: 'phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you', reason: 'Waiting for an answer',
+  state: 'needs-you', reason: 'Waiting for an answer', stoppedBy: 'assistant',
   needs: [{ kind: 'approval', title: 'Run the tests', detail: 'pnpm test', risk: 'high' }, { kind: 'desk', title: 'Merge the change' }],
   steps: [
     { n: 1, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
@@ -399,7 +399,7 @@ test('a browser is allowed as a browser, reads only, and is held to four calls a
   // ids the answer calls take, which a browser can never make; and a field it does not name stays behind.
   const page = (await sim.request('workspace/team/run/read', { id: 'goal-1' })).result
   assert.deepEqual(page, RUN_PAGE_FOR_A_BROWSER)
-  for (const kept of ['startedByName', 'Jane’s phone', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
+  for (const kept of ['startedByName', 'Jane’s phone', 'stoppedByName', 'Jane’s helper', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
   sim.close()
 })
 

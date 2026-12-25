@@ -925,6 +925,11 @@ rules:
   const stopped = launch(t, directory, d.stateDir, ['run', 'stop', run.id, '--reason', 'Stop proof', '--yes', '--json'])
   assert.equal(await stopped.exit, 0, stopped.output().stderr)
   assert.equal(stopped.lines()[0].state, 'stopped')
+  assert.deepEqual([stopped.lines()[0].end.by, stopped.lines()[0].end.via.via], ['person', 'cli'])
+  // In words, who stopped it is said with it, here and by a wait on a Run that was stopped (#2902).
+  const told = launch(t, directory, d.stateDir, ['run', 'stop', run.id, '--reason', 'Again', '--yes'])
+  assert.equal(await told.exit, 0, told.output().stderr)
+  assert.equal(told.output().stdout.trim(), `${run.id}  stopped  By you · From the command line  Stop proof`)
   assert.equal((await flowRig.execution(d, run.id)).state, 'stopped')
   assert.ok((await flowRig.board(d, run.goal)).every(one => one.role !== 'reviewer'))
   const second = await flowRig.start(d, source, {})
@@ -1005,11 +1010,11 @@ test('status and run show replay the window stream, including check evidence, pa
   const home = await realpath(directory)
   const socket = join(directory, `${createHash('sha256').update(home).digest('hex').slice(0, 16)}.sock`)
   const server = createServer(), sockets = new WebSocketServer({ noServer: true })
-  let stopped = false
+  let stopped = false, byAssistant = false
   let omittedMethod: string | undefined
   const unexpectedMethods: string[] = []
   const currentRun = () => stopped ? { ...replay.execution, state: 'stopped', currentEndedAt: 500,
-    end: { kind: 'stopped', by: 'person' }, reason: 'Pause the demo.' } : replay.execution
+    end: { kind: 'stopped', by: 'person', ...(byAssistant ? { via: { via: 'mcp', client: 'Example assistant@2.1.0' } } : {}) }, reason: 'Pause the demo.' } : replay.execution
   server.on('upgrade', (req, socket, head) => sockets.handleUpgrade(req, socket, head, ws => {
     ws.on('message', raw => {
       const request = JSON.parse(raw.toString())
@@ -1062,6 +1067,14 @@ test('status and run show replay the window stream, including check evidence, pa
   const ended = launch(t, directory, home, ['run', 'show', 'demo-run'])
   assert.equal(await ended.exit, 0, ended.output().stderr)
   assert.ok(ended.output().stdout.includes('Stopped by you  This desk only  Pause the demo.'))
+  byAssistant = true
+  const other = launch(t, directory, home, ['run', 'show', 'demo-run'])
+  assert.equal(await other.exit, 0, other.output().stderr)
+  assert.ok(other.output().stdout.includes('Stopped by an assistant  Example assistant  This desk only  Pause the demo.'), other.output().stdout)
+  const waited = launch(t, directory, home, ['run', 'wait', 'demo-run'])
+  assert.equal(await waited.exit, 7, waited.output().stderr)
+  assert.equal(waited.output().stdout.trim(), 'demo-run  stopped  By an assistant · Example assistant  Pause the demo.')
+  byAssistant = false
   assert.deepEqual(unexpectedMethods, [])
   omittedMethod = 'session/loadout'
   const unknown = launch(t, directory, home, ['run', 'show', 'demo-run', '--seats'])

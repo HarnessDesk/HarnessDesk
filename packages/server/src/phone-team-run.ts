@@ -2,6 +2,7 @@ import type {
   EvidenceRecord, FlowExecution, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
+import { runStopper } from '@harnessdesk/client/views'
 
 import { scrub, scrubText } from './phone-redact.js'
 
@@ -254,6 +255,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
 
   const by = execution.startedBy
   const startedByName = by?.via === 'phone' ? scrub(by.name ?? '', 40) : ''
+  const stopper = runStopper(execution.end)
+  const stoppedByName = scrub(stopper?.name ?? '', 40)
   const reason = !running || state === 'needs-you' ? scrub(execution.reason ?? '', 240) : ''
   const branch = subject.branch ? scrub(subject.branch, 120) : ''
   return {
@@ -264,6 +267,7 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     ...(execution.startedAt !== undefined ? { startedAt: execution.startedAt } : {}),
     ...(!running && execution.currentEndedAt ? { endedAt: execution.currentEndedAt } : {}),
     state, ...(reason ? { reason } : {}),
+    ...(stopper ? { stoppedBy: stopper.who, ...(stoppedByName ? { stoppedByName } : {}) } : {}),
     needs, steps,
     subject: { commit: subject.commit, ...(branch ? { branch } : {}), candidates: subject.candidates },
     checks, reviews, landing,

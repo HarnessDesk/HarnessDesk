@@ -3821,7 +3821,11 @@ then lists its open Seats: an Agent that can be interrupted stops now; one
 that cannot stops when its current turn ends. Interruption is best effort;
 if it fails, the turn finishes and nothing follows it. The note is optional
 and limited to 4,096 characters. Cards, findings and recorded cost are kept,
-and the timeline reads **Stopped by you**. A claimed card in an ended Run
+and the timeline reads **Stopped by you**. A Run somebody else stopped names
+them there, in the Teams list and at its end: **By an assistant** with the name
+the assistant gave, **By the Lead** or **By the desk**, with their reason. A
+stop of yours from elsewhere adds **From the command line** or **From a phone**.
+A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
 Work's current step and the card's inspector read the same state.
