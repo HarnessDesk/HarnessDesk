@@ -197,15 +197,17 @@ it('names a second stop at the same step and points at the desk log, without off
   expect(button('Resume')).toBeUndefined()
   expect(box.textContent).not.toContain('{label}')
 })
-it('offers the rail toggle only where a shell draws the rail', async () => {
-  expect((await mount()).box.querySelector('[aria-label="Toggle rail"]')).toBeNull()
-  expect((await mount(leadProjection(), false, true)).box.querySelector('[aria-label="Toggle rail"]')).not.toBeNull()
+it('offers the rail toggle only where a shell draws the rail, and only while something is in hand', async () => {
+  const waiting = leadProjection({ thread: { ...leadProjection().thread!, state: 'awaiting-plan', cards: [leadPlan] } })
+  expect((await mount(waiting)).box.querySelector('[aria-label="Toggle rail"]')).toBeNull()
+  expect((await mount(leadProjection(), false, true)).box.querySelector('[aria-label="Toggle rail"]')).toBeNull()
+  expect((await mount(waiting, false, true)).box.querySelector('[aria-label="Toggle rail"]')).not.toBeNull()
 })
-it('shows initial allowances in the rail, not the composer, and disables Send during requestInFlight', async () => {
+it('has no rail and no allowance on screen before there is work, and disables Send during requestInFlight', async () => {
   const { box, update } = await mount()
-  const rail = box.querySelector('[data-testid="lead-rail"]')!
-  expect(rail.querySelector('[aria-label="Limits"]')?.textContent).toContain('$5'); expect(rail.textContent).toContain('4 rounds')
-  expect(box.querySelector('form[aria-label="Lead composer"]')?.textContent).not.toContain('$5')
+  expect(box.querySelector('[data-testid="lead-rail"]')?.textContent ?? '').toBe('')
+  expect(box.querySelector('[data-work-rail-toggle]')).toBeNull()
+  expect(box.textContent).not.toMatch(/\$5|4 rounds/)
   await input(box.querySelector('textarea')!, 'Inspect the empty state')
   expect(button('Send').disabled).toBe(false)
   await update({ requestInFlight: true })
@@ -242,7 +244,7 @@ it.each([false, true])('clears the key before submit and never resends it, refus
 })
 it('explains that widening asks for approval and renders the returned request', async () => {
   const { store } = await mount()
-  await act(async () => button('Settings').click())
+  await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click())
   const select = document.querySelector<HTMLSelectElement>('[aria-label="Permission mode"]')!
   expect(select).not.toBeNull()
   await act(async () => { select.value = 'manage'; select.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -294,7 +296,7 @@ it('#2105: a tap on a question a newer one replaced says so, not that it expired
   expect(box.querySelector('[role="alert"]')?.textContent).toBe('A newer question replaced this one. Nothing was done.')
 })
 it('unchanged settings groups cannot be saved', async () => {
-  await mount(); await act(async () => button('Settings').click())
+  await mount(); await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click())
   expect(button('Save permissions').disabled).toBe(true); expect(button('Save allowances').disabled).toBe(true)
 })
 it('requires confirmation before removing a key and shows removal errors in front', async () => {
@@ -388,7 +390,7 @@ it('retries expiry reads with bounded backoff until the host reflects expiry', a
 
 it('puts a declined widening back to what holds, rather than leaving it as the draft', async () => {
   const { store, update } = await mount()
-  await act(async () => button('Settings').click())
+  await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click())
   const select = document.querySelector<HTMLSelectElement>('[aria-label="Permission mode"]')!, rounds = document.querySelector<HTMLInputElement>('[aria-label="Round allowance"]')!
   const before = select.value, cap = rounds.value, state = store.lead.state, policy = state.settings!.policy, caps = state.settings!.caps
   await act(async () => { select.value = 'manage'; select.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -402,12 +404,13 @@ it('puts a declined widening back to what holds, rather than leaving it as the d
 })
 
 it('refreshes settings drafts when the projection changes underneath them and clears section refusals on leaving', async () => {
-  const { store, box, update } = await mount(); await act(async () => button('Settings').click())
+  const { store, box, update } = await mount(); await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click())
   const select = document.querySelector<HTMLSelectElement>('[aria-label="Permission mode"]')!
   await act(async () => { select.value = 'manage'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await update({ settings: { ...store.lead.state.settings!, policy: { ...store.lead.state.settings!.policy, revision: 2, mode: 'plan' } } })
   expect(select.value).toBe('plan'); expect(button('Save permissions').disabled).toBe(true)
   vi.spyOn(store.lead, 'updateSettings').mockRejectedValue({ code: 'lead-operation-refused' })
+  await act(async () => button('Lead').click())
   await act(async () => button('Replace…').click()); await input(document.querySelector<HTMLInputElement>('input[type="password"]')!, 'synthetic-key')
   await act(async () => button('Save').click()); expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1)
   await act(async () => button('Back').click()); expect(box.querySelector('[role="alert"]')).toBeNull()
@@ -460,7 +463,7 @@ it('formats renewal notices and settings expiry with the Lead date-aware minute 
   const expiry = 1792328434567, base = leadProjection()
   const { box } = await mount({ ...base, planConsentExpiresAt: expiry, wayOut: 'decide-plan', thread: { ...base.thread, contract: leadPlan.contract, cards: [leadPlan] } })
   expect(box.textContent?.split(formatLeadConsentTime(expiry)!).length).toBe(2)
-  await act(async () => button('Settings').click()); expect(document.body.textContent).toContain(formatLeadConsentTime(expiry))
+  await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click()); expect(document.body.textContent).toContain(formatLeadConsentTime(expiry))
 })
 it('explains a blocked renewal even without a Resume way out', async () => {
   const { box } = await mount({ ...leadProjection(), wayOut: null, waitReason: 'lead-renewal-blocked' })
@@ -474,16 +477,17 @@ it('says an approved goal has not started, and offers Resume, when the Lead ende
   expect(button('Resume')).toBeDefined()
   expect(box.textContent).not.toContain('The Lead is waiting for you to continue.')
 })
-it('names the key row once and puts the allowance note on its spending limit row', async () => {
+it('names the key row once, shows no spend, and keeps the limits on their own page', async () => {
   await mount(); await act(async () => button('Settings').click())
-  const rows = [...document.querySelectorAll('[data-slot="row"]')]
-  expect(rows.some(row => row.textContent?.startsWith('Key'))).toBe(true)
-  expect(rows.some(row => row.textContent?.startsWith('Reported spend'))).toBe(false)
-  expect(rows.find(row => row.textContent?.startsWith('Spending limit'))?.textContent).toContain('Stops when reported spend reaches the limit.')
+  const rows = () => [...document.querySelectorAll('[data-slot="row"]')]
+  expect(rows().filter(row => row.textContent?.startsWith('Key'))).toHaveLength(1)
+  expect(rows().some(row => /^(Reported spend|Spending limit)/.test(row.textContent ?? ''))).toBe(false)
+  await act(async () => button('Limits and permissions').click())
+  expect(rows().find(row => row.textContent?.startsWith('Spending limit'))?.textContent).toContain('Stops when reported spend reaches the limit.')
 })
 
 it('turns the spending limit Off through its own method, then saves rounds against the dollars that left', async () => {
-  const base = leadProjection(), { request, update } = await mount(base); await act(async () => button('Settings').click())
+  const base = leadProjection(), { request, update } = await mount(base); await act(async () => button('Settings').click()); await act(async () => button('Limits and permissions').click())
   const off = { ...base, revision: base.revision + 1, settings: { ...base.settings, spendLimitUsdMicros: null, caps: { ...base.settings.caps, usdMicros: LEAD_LIMITS.maxUsdMicros } } }
   request.mockImplementation(async method => (method === 'lead/spendLimit/set' ? off : base) as never)
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Spending limit"]')!.click())
@@ -506,28 +510,22 @@ it('turns the spending limit Off through its own method, then saves rounds again
   expect(request).toHaveBeenCalledWith('lead/spendLimit/set', { usdMicros: 2_500_000, expectedRevision: expect.any(Number) })
 })
 
-it('uses unconstrained Lead settings groups and trailing Save rows', async () => {
-  const { request } = await mount()
-  request.mockImplementation(async (method) => method === 'lead/mentionBudget/read' ? {
-    enabled: false, dailyCapUsdMicros: 0, day: '2026-11-18', spentUsdMicros: 0, reservedUsdMicros: 0,
-    uncertainUsdMicros: 0, remainingUsdMicros: 0, compacted: { spentUsdMicros: 0, uncertainUsdMicros: 0, periods: [] },
-  } as never : leadProjection() as never)
+it('settings are a short first page; the seldom-used ones each open their own, with unconstrained groups and trailing Save rows', async () => {
+  await mount()
   await act(async () => button('Settings').click())
-  const groups = [...document.querySelectorAll('[data-slot="rows"]')]
-  expect(groups).toHaveLength(7)
-  expect(groups[0]?.textContent).toContain('Enable Lead')
-  expect(groups[0]?.parentElement?.getAttribute('data-slot')).not.toBe('section')
-  for (const group of groups.slice(1)) {
-    expect(group.parentElement?.getAttribute('data-slot')).toBe('section')
+  const more = document.querySelector('[data-slot="rows"][aria-label="More"]')!
+  expect([...more.querySelectorAll('button')].map(node => node.textContent)).toEqual(['What Dex remembers', 'Repeat work', 'How Dex works with you', 'Limits and permissions'])
+  expect(document.body.textContent).not.toMatch(/Permission mode|Round allowance/)
+  await act(async () => button('Limits and permissions').click())
+  const groups = [...document.querySelectorAll('[data-slot="section"] > [data-slot="rows"]')]
+  expect(groups.length).toBeGreaterThanOrEqual(2)
+  for (const group of groups) {
     expect(group.parentElement?.hasAttribute('data-sizing')).toBe(false)
     expect(group.parentElement?.hasAttribute('style')).toBe(false)
     expect(group.hasAttribute('style')).toBe(false)
   }
   expect(leadSettingsSource).not.toMatch(/\b(?:sizing|height|minHeight|maxHeight)\s*[:=]/)
-  const budget = groups.find(group => group.textContent?.includes('Daily amount in dollars'))!
-  for (const name of ['Daily budget', 'Budget day', 'Known spend', 'Held', 'Unconfirmed', 'Remaining']) expect(budget.textContent).toContain(name)
-  for (const name of ['Save permissions', 'Save allowances', 'Save daily budget']) expect(button(name).closest('[data-slot="row"]')).not.toBeNull()
-  expect(budget.contains(button('Save daily budget'))).toBe(false)
+  for (const name of ['Save permissions', 'Save allowances']) expect(button(name).closest('[data-slot="row"]')).not.toBeNull()
 })
 
 it.each(['2', 'Escape'])('guards typed-through %s after explicit decision navigation takes focus', async key => {
@@ -1255,14 +1253,14 @@ it('#2147: a reminder door works on every click: closing the rail and clicking a
   expect(row()).not.toBeNull()
   expect(document.activeElement, 'and focuses the row again').toBe(row())
 })
-it('#2187: a reminder door into a folded Work card unfolds it and focuses the reminder', async () => {
+it('#2187: a reminder door into a folded Reminders card unfolds it and focuses the reminder', async () => {
   const projection = leadProjection(), { store, box, request } = await mount(projection, false, true)
   request.mockImplementation(async (method: string) => (method === 'lead/work/list' ? leadWorkFixture : projection) as never)
   await act(async () => { await store.lead.readWork() })
   if (!pageRailOpen(store.getSnapshot().workbench, 'lead')) await act(async () => store.togglePageRail('lead'))
-  const fold = () => box.querySelector<HTMLElement>('[data-testid="lead-rail"] section[aria-label="Work"] [data-slot="tool-section-fold"]')!
+  const fold = () => box.querySelector<HTMLElement>('[data-testid="lead-rail"] section[aria-label="Reminders"] [data-slot="tool-section-fold"]')!
   await act(async () => { fold().click() })
-  expect(fold().getAttribute('aria-expanded'), 'the person folded the Work card').toBe('false')
+  expect(fold().getAttribute('aria-expanded'), 'the person folded the card').toBe('false')
   await act(async () => openLeadRefTarget(store, { kind: 'reminder', id: 'remind-1' }))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   const row = box.querySelector<HTMLElement>('[data-testid="lead-rail"] [data-work-reminder="remind-1"]')!
@@ -1270,14 +1268,14 @@ it('#2187: a reminder door into a folded Work card unfolds it and focuses the re
   expect(row.closest('[hidden]')).toBeNull()
   expect(document.activeElement).toBe(row)
 })
-it('#2147: a door to a reminder cancelled since lands on the Work card, not nowhere', async () => {
+it('#2147: a door to a reminder cancelled since lands on the list of work, not nowhere', async () => {
   const projection = leadProjection(), { store, box, request } = await mount(projection, false, true)
   request.mockImplementation(async (method: string) => (method === 'lead/work/list' ? leadWorkFixture : projection) as never)
   await act(async () => { await store.lead.readWork() })
   await act(async () => openLeadRefTarget(store, { kind: 'reminder', id: 'remind-99' }))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(pageRailOpen(store.getSnapshot().workbench, 'lead')).toBe(true)
-  const work = box.querySelector('[data-testid="lead-rail"] section[aria-label="Work"] [data-slot="tool-section-fold"]')
+  const work = box.querySelector('[data-testid="lead-rail"] [data-slot="lead-work"] [data-slot="tool-section-fold"]')
   expect(work).not.toBeNull()
   expect(document.activeElement).toBe(work)
 })

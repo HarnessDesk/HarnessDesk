@@ -6,7 +6,7 @@ import { createLeadJournal, initialLeadState, type LeadJournal, type LeadPermiss
 import { canonicalTranscriptBody, runtimeId, sessionId, turnId, type AgentError, type WireNotification } from '@harnessdesk/protocol'
 import { TranscriptStore } from '../src/transcripts.js'
 import { LeadFileJournal } from '../src/lead/journal.js'
-import { evidenceDesk } from './fixtures/evidence-desk.js'
+import { evidenceDesk, personLooks } from './fixtures/evidence-desk.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 
 const policySnapshot = (r: { journal: { state: { policy: unknown; budget: { caps: unknown } | null; workerApprovals: unknown } } }) => JSON.stringify([r.journal.state.policy, r.journal.state.budget?.caps, r.journal.state.workerApprovals])
@@ -43,6 +43,9 @@ const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidence
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => { modelRequests++; return { status: 'completed', text: '' } }, stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
+  // These chats go on by themselves after a reset, which an agent does only when the person switched it on for that.
+  await desk.host.call('lead/agent/away', { agent: String(desk.runtime.info.id), on: true })
   const notifications: WireNotification[] = [], prompts: string[] = []
   desk.host.addBroadcaster(notification => { notifications.push(notification) })
   desk.runtime.onSend = (_session, text) => { prompts.push(text) }
@@ -61,7 +64,7 @@ const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidence
   const incident = () => notifications.filter(one => one.method === 'lead/chat/changed' && one.params.incident)
   const start = () => execute({ method: 'lead/chat/start', params: { text: 'Add the helper\n\nPreserve its API.' } })
   const fail = (id: string, code: AgentError['code']) => desk.runtime.sessions.get(id.slice(id.indexOf(':') + 1))!.fail('Synthetic provider failure', code)
-  const stored = async () => JSON.parse(await readFile(join(desk.stateDir, 'lead', 'incidents.json'), 'utf8'))
+  const stored = async () => JSON.parse(await readFile(join(desk.stateDir, 'lead', 'incidents', `${project.id}.json`), 'utf8'))
   return { ...desk, now, idle, advance, nextRetry, initialPolicy, onResolve: (hook: typeof resolveHook) => { resolveHook = hook }, project, journal, service, notifications, prompts, execute, start, fail, incident, stored, disk, models: () => modelRequests }
 }
 
@@ -233,7 +236,7 @@ test('an overdue-on-restart reset fires exactly once through journal.execute wit
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before restart')
   await r.stop()
   const disk = await r.stored(); disk.records[0].resetsAt = r.now() - 2000; disk.records[0].nextAt = r.now() - 1000
-  await writeFile(join(r.stateDir, 'lead', 'incidents.json'), JSON.stringify(disk))
+  await writeFile(join(r.stateDir, 'lead', 'incidents', `${r.project.id}.json`), JSON.stringify(disk))
   const next = await rig(t, r), policy = next.initialPolicy
   await next.nextRetry()
   await after(next, () => next.prompts.length === 1 ? true : null, 'one overdue retry')
@@ -263,7 +266,7 @@ test('a person-chosen reset retry uses the deterministic host continue and a new
   r.fail(created.id, 'credits')
   await after(r, () => r.incident().length === 2 ? true : null, 'retry failure wakes again')
   // Use an exhausted quota incident to give the next chosen retry a future provider reset.
-  const file = join(r.stateDir, 'lead', 'incidents.json')
+  const file = join(r.stateDir, 'lead', 'incidents', `${r.project.id}.json`)
   await r.stop()
   const disk = await r.stored(); disk.records[0].kind = 'quota'; disk.records[0].resetsAt = r.now() + 2000
   await writeFile(file, JSON.stringify(disk))

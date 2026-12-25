@@ -7,7 +7,7 @@ import { initialLeadState, reduceLeadBudget } from '@harnessdesk/lead'
 const rig = async (t: TestContext) => {
   const { LeadChatIncidents } = await import('../src/lead/' + 'incidents.js')
   const home = await mkdtemp('/tmp/hd-incidents-'), file = join(home, 'incidents.json')
-  let now = 1000, allowed = true, busy = false, personRevision = 0
+  let now = 1000, allowed = true, busy = false, personRevision = 0, alone = true
   let entered!: () => void
   const retryEntered = new Promise<void>(resolve => { entered = resolve })
   let retryHook: (() => Promise<void | 'not-started' | 'busy'>) | undefined, retryCurrent: (() => boolean) | undefined
@@ -18,12 +18,12 @@ const rig = async (t: TestContext) => {
   const before = JSON.stringify(state)
   const ports = { file, project: 'fixture-project', now: () => now, personRevision: () => personRevision,
     schedule: (run: () => void, delay: number) => { scheduled.set(run, now + delay); return () => { scheduled.delete(run) } },
-    problem: (reason: string) => { problems.push(reason) }, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
+    problem: (reason: string) => { problems.push(reason) }, mayContinue: async () => alone, busy: () => busy, allowed: async () => allowed, retry: async (id: string, current: () => boolean, started: () => void) => { retryCurrent = current; retries.push(id); entered(); const result = await retryHook?.(); if (result !== 'not-started' && result !== 'busy' && current()) started(); return result },
     publish: async (incident: any) => { wakes.push(incident) } }
   let service = new LeadChatIncidents(ports)
   t.after(async () => { service.close(); await service.idle(); await rm(home, { recursive: true, force: true }) })
   return { retryEntered, answer: () => { personRevision++ }, get service() { return service }, retries, wakes, scheduled, state, before, file,
-    problems, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
+    problems, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
     elapse: (ms: number) => { now += ms },
     currentRetry: () => retryCurrent?.(),
     onRetry: (hook: () => Promise<void | 'not-started' | 'busy'>) => { retryHook = hook },
@@ -55,6 +55,20 @@ test('quota waits on the named provider window, retries twice, then asks; waitin
   await r.service.ended('fixture:chat', 'turn-4', null)
   assert.equal(r.service.get('fixture:chat')?.state, 'cleared')
   assert.equal(JSON.stringify(r.state), r.before)
+})
+
+test('an agent not switched on to work alone is not sent on when its allowance is back: the person is asked', async t => {
+  const r = await rig(t)
+  r.stayAsleep()
+  const limits = { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
+  await r.service.ended('fixture:chat', 'turn-1', { code: 'rateLimit', message: 'Quota' }, limits)
+  assert.equal(r.service.get('fixture:chat')?.state, 'waiting-reset', 'nobody is asked before there is something to decide')
+  await r.advance(5999)
+  assert.deepEqual(r.retries, [])
+  assert.equal(r.service.get('fixture:chat')?.state, 'asked')
+  assert.equal(r.wakes.length, 1); assert.equal(r.wakes[0]!.attempts, 0, 'it was never tried')
+  r.answer()
+  assert.ok(await r.service.beginRetry('fixture:chat'), 'their own go-ahead still sends it on')
 })
 
 test('restart mid-wait and overdue restart claim exactly one retry', async t => {

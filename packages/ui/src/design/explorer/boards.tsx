@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import { approvalId, runtimeId, sessionKey, sessionId, turnId, type AgentItem, type FileChange, type SessionId, type SessionQueue, type Turn } from '@harnessdesk/protocol'
 
-import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoPendingIcon, UsageIcon, UserIcon } from '../../components/Icons'
+import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, NotSoIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoDoneIcon, TodoPendingIcon, UnknownIcon, UsageIcon, UserIcon } from '../../components/Icons'
 import { libraryNoticeResults } from '../../preview/notice-fixture'
 import { MessageQueue } from '../../components/MessageQueue'
 import { RuntimeMark } from '../../components/BrandIcons'
@@ -96,6 +96,7 @@ import {
   Keycap,
   Dialog,
   Dot,
+  OutcomeMark,
   NativeSelect,
   PatchHeader,
   Row,
@@ -404,6 +405,12 @@ const StateBoard = () => (
         <Dot state="unknown" />
         <Dot state="starting" />
         <Dot state="signin" pulse />
+      </Case>
+      <Case label="outcome mark">
+        <OutcomeMark tone="success" aria-label="Done"><TodoDoneIcon size={16} /></OutcomeMark>
+        <OutcomeMark tone="danger" aria-label="Failed"><NotSoIcon size={16} /></OutcomeMark>
+        <OutcomeMark tone="warning" aria-label="Not shown"><UnknownIcon size={16} /></OutcomeMark>
+        <OutcomeMark aria-label="Not needed"><TodoDoneIcon size={16} /></OutcomeMark>
       </Case>
       <Case label="chip">
         <Chip state="ready" />

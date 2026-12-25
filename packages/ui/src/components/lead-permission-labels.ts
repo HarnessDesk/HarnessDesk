@@ -40,6 +40,7 @@ const LEAD_METHOD_LABELS: Readonly<Record<LeadMethod, { readonly permission: str
   'lead/work/list': { permission: 'List tracked work', activity: 'Checking the work list' },
   'lead/work/read': { permission: 'Read a work item', activity: 'Reading a work item' },
   'lead/work/note': { permission: 'Note on a work item', activity: 'Noting progress' },
+  'lead/work/check': { permission: 'Find out whether finished work is done', activity: 'Checking what is done' },
   'lead/memory/propose': { permission: 'Offer a note to keep', activity: 'Offering a note to keep' },
   'lead/memory/search': { permission: 'Search its notes and earlier conversation', activity: 'Looking back' },
   'lead/reminder/set': { permission: 'Set a reminder', activity: 'Setting a reminder' },

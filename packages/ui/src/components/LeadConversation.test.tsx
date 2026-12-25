@@ -97,6 +97,7 @@ it('keeps disabled Lead settings discoverable without reading enabled-only data'
 })
 it('a widening save shows the waiting line and Open lands on its decision message', async () => {
   const { box } = await mount('settings', true, [leadPlan])
+  await act(async () => button(box, 'Limits and permissions').click())
   await fill(box.querySelector('[aria-label="Round allowance"]')!, '10')
   await act(async () => button(box, 'Save allowances').click())
   expect(box.textContent).toContain('Waiting for your approval in the conversation')
@@ -120,7 +121,6 @@ it('shows Name once with a distinct accessible choice label', async () => {
   const { box } = await mount('settings')
   expect(box.querySelector('[aria-label="Lead identity"]')).not.toBeNull()
   expect([...box.querySelectorAll('[data-slot="section"]')].filter(node => node.textContent?.startsWith('Who runs your desk'))).toHaveLength(1)
-  expect(box.textContent).toContain('Only the name and the look differ.')
   expect([...box.querySelectorAll('[aria-label="Lead identity"] [role="radio"]')].map(node => node.getAttribute('aria-label'))).toEqual(['Dex', 'Lex'])
 })
 it('uses a neutral Lead label until the stored Lex preference loads', async () => {

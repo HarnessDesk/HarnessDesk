@@ -946,6 +946,7 @@ test('every call the child makes to the host sends an argument count the table a
   await ports.resolveTool({} as any); await ports.freezePlan({}); await ports.readEvidence('run-1')
   await ports.transport.send({ requestId: 'request-1', body: '{}' } as any); await ports.transport.send({ requestId: 'request-1', body: '{}', withheld: [{}] } as any)
   await ports.context.record({} as any); await ports.context.read(1); await ports.context.compact('due'); await ports.context.memoryStatus()
+  await ports.context.mayWake()
   for (const call of sent) assert.ok(leadRpcArgsFit(call.operation as any, call.count), `${call.operation} sent ${call.count}`)
   assert.deepEqual([...new Set(sent.map(call => call.operation))].sort(), [...LEAD_RPC_OPERATIONS].sort(), 'every operation was driven')
   assert.ok(sent.some(call => call.operation === 'appendReply' && call.count === 4))

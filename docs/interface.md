@@ -3877,11 +3877,53 @@ When the Lead automatically opens a chat on a named account, it checks that
 account's remaining allowance before creating the chat. A cached window that
 has already reset cannot by itself hold up the work.
 
+The Lead runs on an agent that is signed in on this computer, and needs no key. The chip beside Send names that
+agent and its model; its menu lists the desk's agents, one entry for all accounts of one agent, and choosing one takes
+effect at the next message. An agent that can't be held to managing only is greyed out with **Can't be kept from
+reading your files**: it can still work for the Lead. With nobody signed in, the composer's place holds a **Sign in to …**
+button for each agent that can run it, and **Use an API key…**. A saved key keeps working as before.
+
+When the agent that runs the Lead has used up its allowance, another vendor's agent takes over and the conversation
+says so in one line; with none to take over, a notice says when it is back. A second account of the same agent never
+takes over. Check it, I checked it, Not needed, Open and Stop are the desk's own, so they answer while nobody can run the
+Lead. An agent that reaches for anything but the Lead's tools is stopped, and the notice says to choose another.
+
+An agent works for the Lead while nobody is there only if the person switched that agent on. Somebody is there when a
+window or a paired phone was touched in the last ten minutes, or a message of theirs is still being answered. The first time
+the Lead has work under way it asks once, for the agent that runs it: **Let Codex work when you're away?**, with **Allow
+Codex** and **Only when I write**. Without it, what is running finishes and notices still arrive; the Lead checks and starts
+the next step when somebody is back. A chat that ran out of its allowance is then brought to the person when the allowance
+is back, and does not go on by itself. The desk offers no such switch for an agent whose adapter says it may not be
+left alone, and shows **Only while you're here** in its place.
+
+The Lead can start and follow chats in every open project at the same time. Each piece of work names its project, and
+a project closed on the desk is out of its reach. When the person names an agent or a model for a task, the chat
+starts on exactly that one; a name that fits nothing on this desk starts nothing, and the reply lists what there is.
+
+**Finished work is read back line by line.** Before a chat starts, the Lead writes what the person asked for as up to
+twelve short lines, and what would show each one: one of the project's checks, the files that changed, another agent's
+opinion, or the person's own look. When the chat ends the desk finds out, and the card under the reply gives one row to
+each line. The heading's aside counts them: *2 of 3 shown*.
+
+| mark | reads | who says so |
+|---|---|---|
+| green check | Test passed · Files checked | the desk's own record, on the files as they are now |
+| person | You checked it | the person |
+| speech bubble | Beta: yes | another vendor's agent, under its name. An opinion, never a tick |
+| red cross | Test failed · Other files changed | the desk's own record |
+| question mark | Not shown · Changed since it was checked | nobody yet, or what was shown was true of an earlier version |
+| grey check | Not needed | the person |
+
+A line nothing shows carries **Check it**, **I checked it** and **Not needed**, and only the first such line's button is
+filled. A line another agent said yes to carries them too, never filled. A check this computer has not run before shows its whole command first. The Lead can ask for a line to be
+checked and can add lines; it can't write a mark, take one off or remove a line. Work nobody wrote lines for reads
+**Not checked**, with **Ask Dex to check it**. No surface calls work simply done.
+
 Lead is one ongoing conversation. Questions, explanations and clarifications receive ordinary replies; they do not require a plan. A simple task can run in one ordinary chat, using the desk's selected agent and saved session permissions. Lead can find, read, message and stop ordinary chats in its selected project. Their approvals remain with the person. Ordinary chats have their own session spend; the Lead allowance covers its replies and reviewed Flow runs. The limits popover explains that distinction.
 
 While an ordinary reply is in flight the composer offers Stop reply. A completed reply leaves no planning banner or invented goal. Formal reviewed work retains its plan and approval cards. A setup failure keeps the composer available and explains the needed change without Resume; a new message carries that failure back to Lead so it can adjust. Transient interruptions retain Resume. A delegated chat waiting for a provider reset remains working while the host tries at most two continues. Exhausted retries or a credit failure bring the existing structured ask: retry, move to an available agent, or stop. A chosen move retains the old chat and carries the original request and a bounded progress digest into the new one. Person-held chats stay untouched. Tracked ordinary chat state changes coalesce into a background check; results and decisions can return to the same Lead conversation, while unchanged work stays quiet.
 
-After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, or a setting was applied. When nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead. A scheduled morning brief also needs activity to report. A recap opens whenever the person asks for one.
+After half an hour in which no window or phone was looked at, the next look shows a **While you were away** card when something finished, stopped or came to need the person in that span, a reminder fired, a note was kept in memory, or a setting was applied. When nothing did, there is no card, and the Lead, asked, says the same and names the span. A window counts as looked at only while the person touches it (for two minutes after) or brings it forward. **What happened?** is a top-bar tool on the Lead's page, shown once the thread has a message, and brings the last day's card into the thread in one click; it sits in the bar rather than in the rail, which a narrow window draws over the thread. While the desk reads, its icon turns to a spinner and its name to **Reading…**. The card and the recap list, each under its own heading, Needs you (the Lead's work and any Team or chat on the desk that came to need the person), Reminders, Stopped or stuck, Done (work and chats that finished), Kept in memory and Settings applied; each row opens what it names, a reminder the Lead's Work list at that reminder and a note or a setting its row in Settings › Lead. A scheduled morning summary also needs activity to report. It is on by default, at 7:30 AM; the desk makes the list itself, and the Lead adds words to it only while somebody is there or its agent may work without anybody. A recap opens whenever the person asks for one.
 
 If a chat start or send loses its response after the effect may have begun, Lead waits with `lead-chat-effect-uncertain`. The notice says to inspect that chat on the desk and offers **Start new request**, using the existing person Stop action. Resume is unavailable. Sending before that acknowledgement returns specific feedback and leaves the draft intact. After successful Stop, the next separately typed person message starts a fresh logical goal; the original operation remains uncertain in the journal and is never replayed. Flow recovery, cleanup and allowance fences still apply.
 
@@ -3910,19 +3952,12 @@ composer says Message Dex… or Message Lex…; Enter sends, Shift+Enter adds a
 line, and Send waits for the host's in-flight request. The Lead remains a
 host-owned thread, never a Session.
 
-The Lead page has the session's right rail, open until closed from its top-bar
-toggle and floating over the conversation where the window is too narrow. Its
-sections read the current goal back: **Goal**, **Plan** (each step as a checklist
-item, the running step active, with a Waiting for you or Needs you word while
-the plan or a question waits on the person), **Workers** (the roles the running
-step seats, in the plan card's words — Write, Review — never a runtime; before
-the run starts, every role the plan seats; while the goal waits or after it
-stops, no card, since the projection does not say which step it is on) and
-**Limits**. **Work** brings items that need attention forward. Before a goal, the Goal line says "Send a goal." or, with no folder open, "Open a folder, then send a goal." Limits shows the round allowance and the spending limit when one is set. Its pencil opens
-the limits popover: tightening applies at once, raising asks on a card in the
-conversation. The plan's decision stays in the conversation; the rail only reads
-it back, and before approval it reads the latest plan card, the one the
-conversation is asking about. Where it floats it is open by default too, like
+The Lead page has the session's right rail while there is work in hand, and no rail and no toggle otherwise. It is one
+list of work in groups: **Needs you**, **Working**, **To check** and **Done**, each piece under its title with its project
+and its agent's mark, and finished work with its count (*2 of 3 shown*). A plan in hand is one row of it: what it waits on, or
+the step it is at. Its steps and its decision are in the conversation. The top bar says **1 needs you** when something waits on the person. Reminders stand
+under the work. What the Lead costs, its limits and who works in which role are not in the rail: the limits are in
+Settings › Lead, and spend is in Dashboard and Usage. Where the rail floats it is open by default too, like
 the session rail; its toggle puts it away, and so do Escape and a press anywhere
 outside it, as for the floating sidebar, so what it lay over answers the next
 press. A press inside it, or a menu it opened, keeps it. Each Work row opens
@@ -4042,9 +4077,13 @@ The plan notice for a reviewer the desk can't confirm as independent says so in
 those words, and says to restart HarnessDesk after adding an agent: the Lead reads
 the desk's agents when it starts, and its instructions do not change while it runs.
 
-Settings › Lead always opens its enable control. Once enabled, its groups are Name,
-Provider key, Mention assessments, Allowances, Permissions, Triggers and Memory. The chosen name saves immediately and changes
-no authority. A stored key written under another protection, or one the keychain
+Settings › Lead always opens its enable control. Once enabled, its first page is **Who runs your desk** (the name),
+**Runs on** and **When it runs out**, **Work when I'm away** with one switch for each agent and one for each entry the person added of the same agent, **On its own** (what it may do
+unasked, each Off, Just note it or Do it) and **Always allowed**. Four rows open the pages behind it: what it
+remembers, repeating work, its instructions, and limits and permissions. The chosen name saves immediately and changes
+no authority. Only the person can change who runs the Lead and who may work while they are away: the Lead can
+neither do it nor propose it, and a phone can only read it. The API key group is there once a key is stored or
+**Use an API key…** is chosen. A stored key written under another protection, or one the keychain
 has refused on repeated tries, reads **Can't be read on this computer** on the Key
 row, with **Enter again…**, never Configured; a keychain that refused once is not
 called that. The uncontrolled key input is emptied before its exclusive request,
@@ -4052,9 +4091,8 @@ including refusal; removing a key asks for confirmation. Changed authority group
 have a trailing Save. Tightening applies immediately; widening creates a decision
 message and shows Waiting for your approval in the conversation with an Open
 button that lands on that decision. Consent expiry remains a settings fact.
-Mention assessments have a separate daily dollar cap, Off until the person saves
-an amount. The section shows known spend, held funds, unconfirmed amounts and
-remaining funds, and can turn the budget off without changing past receipts.
+A comment that names the Lead is read by it only within a daily amount set earlier; this page no longer offers to set one.
+Without it, such a comment waits in the conversation as a question for the person, and turning **Answer comments that name it** off stops that too.
 
 The followed PR row opens its pull request and shows number, checks, review and
 a branch-ownership chip. Your branch means automatic repairs are paused. Outside
@@ -4077,17 +4115,17 @@ wait explains a failed, withdrawn, abandoned or unverified repair. Missing CI
 runs keep a published repair waiting. Turning following off before dispatch
 withdraws that repair without spending its automatic repair allowance.
 
-Settings › Lead › Triggers has Follow my pull requests switches for Checks failed
-and Review comment; each defaults on and saves independently to settings.follow.
+Settings › Lead › On its own has **Fix red checks on its pull requests** and **Answer review comments on its pull
+requests**; each defaults on and saves independently to settings.follow.
 Open a goal when is a read-only list of project declarations with opens.lead
 true, using the arm preview's lead.summary. Each opens the project's returned
 trigger-file path. This page neither edits nor arms declarations.
 
-Settings › Lead › Rules holds three sections of the person's own words, each
+Settings › Lead › How Dex works with you holds three sections of the person's own words, each
 versioned. A section's dialog lists its versions, newest first, each with
 Restore but the one in force; while the person's words are in force, a last
 **Shipped words** row restores the default, so even a first change can be
-rolled back. A restore saves a new version. Settings › Lead › Autonomy lists
+rolled back. A restore saves a new version. The same page lists
 **Recent changes**, newest first: every mode change, every saved rule version
 (a restore and a reset included) and every deadline, read again whenever the
 desk says autonomy changed. A proposal card for a rule section shows the words
@@ -4128,7 +4166,7 @@ same card Approve a step and puts the facts under the sentence; it never offers
 From now on, and a step with a value it would cut short says to review it on the
 desk.
 
-Settings › Lead › Memory says the Lead reads Core at the start of each conversation and searches Archive when it needs to. Its header holds Export (the notes as JSON) and Forget all, whose confirmation says it also empties the conversation copy the Lead searches and that the Lead's journal keeps its record. A switch, Keep the Lead's notes without asking, lets facts and lessons skip To review; an Add a note field adds the person's own note. To review lists waiting proposals with Keep, Edit and No; Core shows how much of its 6 KB is used, with a warning tone past 90%; Archive follows; each note offers Edit, Archive or Move to Core, and Forget, whose confirmation says what goes (the note, every saved version, passages that quote it) and what stays (the conversation it came from, the Lead's journal), since it cannot be undone, with a chip when the Lead wrote it or when the current plan cites it. History lists the last eight changes, and Undo on any change that can be undone. A Forget is its own row (You · 1 forgotten); a change whose words it took out keeps its counts under a Forgotten chip and can no longer be undone, so the list never reads only no change. When the desk could not hand the latest change to the Lead, an error banner at the top says the Lead still reads the version before it. In the Lead's thread, the same proposals sit under the reply they came with.
+Settings › Lead › What Dex remembers says the Lead reads Core at the start of each conversation and searches Archive when it needs to. Its header holds Export (the notes as JSON) and Forget all, whose confirmation says it also empties the conversation copy the Lead searches and that the Lead's journal keeps its record. A switch, Keep the Lead's notes without asking, lets facts and lessons skip To review; an Add a note field adds the person's own note. To review lists waiting proposals with Keep, Edit and No; Core shows how much of its 6 KB is used, with a warning tone past 90%; Archive follows; each note offers Edit, Archive or Move to Core, and Forget, whose confirmation says what goes (the note, every saved version, passages that quote it) and what stays (the conversation it came from, the Lead's journal), since it cannot be undone, with a chip when the Lead wrote it or when the current plan cites it. History lists the last eight changes, and Undo on any change that can be undone. A Forget is its own row (You · 1 forgotten); a change whose words it took out keeps its counts under a Forgotten chip and can no longer be undone, so the list never reads only no change. When the desk could not hand the latest change to the Lead, an error banner at the top says the Lead still reads the version before it. In the Lead's thread, the same proposals sit under the reply they came with.
 
 A phone start uses the selected runtime’s saved new-session choices after validating them against the current adapter. Replies use the ordinary turn queue while an agent is busy. If creation succeeds but the first message cannot be confirmed, the response retains the session id and a warning; the phone opens that conversation with the draft instead of starting another session on retry.
 

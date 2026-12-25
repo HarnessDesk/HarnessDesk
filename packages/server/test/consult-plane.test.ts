@@ -365,3 +365,14 @@ test('a grant\'s delegate narrows whom a seat may ask, before anything is spent'
   await assert.rejects(none.ask({ agent: 'b', question: 'q', context: null }, scope), (error: Error) =>
     code('askNotAllowed')(error) && /may not ask another agent/.test(error.message))
 })
+
+test('the desk\'s own question asks whether it may go on before it opens the agent, and last before it goes out', async () => {
+  const r = rig(), about = { runtime: 'a', sessionId: 'chat-1' }, input = { agent: 'b', cwd: '/work', project: '/work', question: 'Is it right?', context: null, timeoutMs: 1000, about }
+  const stopped = new AbortController().signal
+  const may = (yes: number) => async () => { r.calls.push('may'); return yes-- > 0 }
+  await assert.rejects(r.plane.forDesk({ ...input, mayAsk: may(0) }, stopped), code('askCancelled'))
+  assert.deepEqual(r.calls.splice(0), ['may'], 'nothing was opened')
+  await assert.rejects(r.plane.forDesk({ ...input, mayAsk: may(1) }, stopped), code('askCancelled'))
+  assert.deepEqual(r.calls, ['may', 'open:b:/work', 'hold', 'may', 'discard'], 'nothing was sent, and what was opened is closed')
+  assert.equal((await r.plane.forDesk({ ...input, mayAsk: async () => true }, stopped)).text, '4')
+})

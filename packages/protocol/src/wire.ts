@@ -1315,13 +1315,18 @@ export interface HostMethods {
   }
   /** Ordinary sessions in the host-selected Lead project. Transcripts are untrusted observations. A chat's `handle` is
    * the short name the host gave it for the Lead (`web-opus-2`): unique on the desk, never moved, never given again. Every
-   * `lead/chat/*` call takes it where it takes the id; the host turns it into the id before anything is decided. */
+   * `lead/chat/*` call takes it where it takes the id; the host turns it into the id before anything is decided.
+   * `project` names one of the person's open projects; left out, it is the Lead's selected one. The host turns the name
+   * into the project's folder the same way, and refuses a name no open project has. */
   'lead/chat/list': {
-    params: { readonly cursor?: string; readonly limit?: number }
+    params: { readonly cursor?: string; readonly limit?: number; readonly project?: string }
     result: { readonly items: readonly { readonly id: string; readonly handle?: string; readonly title: string; readonly state: 'running' | 'waiting' | 'idle'; readonly stage?: LeadStage; readonly updatedAt: number }[]; readonly nextCursor: string | null }
   }
   'lead/chat/read': { params: { readonly id: string }; result: PhoneWorkThread & { readonly handle?: string; readonly omittedSourceTurns: number; readonly omittedPhoneEntries: number; readonly truncated: boolean } }
-  'lead/chat/start': { params: { readonly text: string; readonly commit?: string; readonly quote?: readonly string[]; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly agent?: string; readonly moveFrom?: string; readonly ledgerItem?: string }; result: { readonly id: string; readonly handle?: string; readonly problem?: string; readonly ledgerItem?: string; readonly account?: string } }
+  'lead/chat/start': { params: { readonly text: string; readonly commit?: string; readonly quote?: readonly string[]; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly agent?: string; readonly model?: string; readonly project?: string; readonly lines?: readonly import('./lead-proof.js').LeadProofAsk[]; readonly moveFrom?: string; readonly ledgerItem?: string }
+    /** `project`, `agent` and `model` are the names the chat started under: `project` when it is not the selected one, the other two when one of them was asked for.
+     * `unmatched` is which name fits nothing on this desk (`check`: a line names a check the project does not have): nothing started, and `problem` lists what there is. */
+    result: { readonly id: string; readonly handle?: string; readonly problem?: string; readonly ledgerItem?: string; readonly account?: string; readonly project?: string; readonly agent?: string; readonly model?: string; readonly unmatched?: 'agent' | 'model' | 'check' } }
   'lead/chat/send': { params: { readonly id: string; readonly text: string; readonly effectId?: string; readonly cause?: 'person' | 'automatic'; readonly retryAt?: 'reset' }; result: { readonly queued?: boolean } }
   /** Window only. Which Lead-touched chats the person holds, and the keys of what the Lead sent. */
   'lead/chats/resetControl': { params: Record<string, never>; result: LeadChatControlList }
@@ -1399,7 +1404,9 @@ export interface HostMethods {
   /** Opens HarnessDesk's own install page with the source filled in. The person reads what the plugin asks for, and installs it or not. */
   'client/plugin/install': { params: { readonly source: string }; result: { readonly opened: true } }
   'client/subscribe': {
-    params: { readonly topics: readonly ClientTopic[]; readonly scope?: { readonly team?: GoalId; readonly run?: string; readonly project?: string } }
+    params: { readonly topics: readonly ClientTopic[]; readonly scope?: { readonly team?: GoalId; readonly run?: string; readonly project?: string
+      /** With `project` alone, and only on the Lead's own connection: the chats it follows in every project, not this one's. */
+      readonly chats?: 'desk' } }
     result: { readonly baseline: number }
   }
   'flow/executions': {
@@ -4039,6 +4046,20 @@ export interface HostMethods {
   /** The Lead's only write: a note, what the item waits for, and when to remind it. Never a stage. */
   'lead/work/note': { params: import('./lead-work.js').LeadWorkNote; result: import('./lead-work.js').LeadWorkCard }
   /** The person's Done or Drop, from the window or the phone. */
+  /**
+   * Finds out whether a card's lines are done: runs the project checks a person approved, compares the changed files,
+   * or asks another vendor's agent. Answers when it is known, or after a few seconds with the lines still `running`;
+   * the board is pushed when they end. It never runs a command nobody approved on this machine.
+   */
+  'lead/work/check': { params: import('./lead-work.js').LeadWorkCheck; result: import('./lead-work.js').LeadWorkProved }
+  /**
+   * Security-critical, and a window's alone: the person's approval of the project check a line names, then its run.
+   * Without `seen` and `digest`, or when the file changed since, it is refused `checkUnseen` with the command as data,
+   * exactly as `evidence/check/run` is.
+   */
+  'lead/work/approve': { params: import('./lead-work.js').LeadWorkApprove; result: import('./lead-work.js').LeadWorkProved }
+  /** The person's own word on a line: they checked it, or it is not needed. Never the Lead's to call. */
+  'lead/work/judge': { params: import('./lead-work.js').LeadWorkJudge; result: import('./lead-work.js').LeadWorkCard }
   'lead/work/close': { params: import('./lead-work.js').LeadWorkClose; result: import('./lead-work.js').LeadWorkBoard }
   /** What waits on the person and the notices kept for them: the one inbox the desktop's bell and the phone list. */
   'lead/inbox/read': { params: Record<string, never>; result: import('./lead-inbox.js').LeadInbox }
@@ -4052,6 +4073,11 @@ export interface HostMethods {
   /** Off, Observe or Act for each thing the Lead does unasked; Observe only records. Read on the phone too. */
   'lead/autonomy/read': { params: Record<string, never>; result: import('./lead-autonomy.js').LeadAutonomyView }
   'lead/autonomy/set': { params: import('./lead-autonomy.js').LeadAutonomySet; result: import('./lead-autonomy.js').LeadAutonomyView }
+  /** What runs the Lead: a signed-in agent or the key. The person's choice, made at the desk; the running request stops first. */
+  'lead/agent/read': { params: Record<string, never>; result: import('./lead-agent.js').LeadAgentView }
+  'lead/agent/choose': { params: import('./lead-agent.js').LeadAgentChoose; result: import('./lead-agent.js').LeadAgentView }
+  /** Whether one agent may work for the Lead while nobody is there. Off until the person switches it on. */
+  'lead/agent/away': { params: import('./lead-agent.js').LeadAgentAwaySet; result: import('./lead-agent.js').LeadAgentView }
   /** The three sections the person writes, with versions; an edit reaches the model at its next epoch. */
   'lead/rules/read': { params: Record<string, never>; result: import('./lead-autonomy.js').LeadRulesView }
   'lead/rules/update': { params: import('./lead-autonomy.js').LeadRulesUpdate; result: import('./lead-autonomy.js').LeadRulesView }
@@ -4451,6 +4477,8 @@ export type WireNotification =
   | { readonly method: 'host/shutdown'; readonly params: { readonly reason: string } }
   /** The Lead's work board moved: a stage, a link, a note or a close. The whole board, which is small. */
   | { readonly method: 'lead/work/changed'; readonly params: import('./lead-work.js').LeadWorkBoard }
+  /** What runs the Lead changed: the person's choice in some window, or an away switch. Windows read `lead/agent/read` again; a phone reads it on the settings. */
+  | { readonly method: 'lead/agent/changed'; readonly params: Record<string, never> }
   /** A digest was made for the devices (the morning brief), or an ask's state moved. Clients read `lead/presence/read` again. */
   | { readonly method: 'lead/presence/changed'; readonly params: { readonly notice?: import('./lead-presence.js').LeadPushNotice } }
   /** The Lead's memory changed: an entry, a proposal or a version. Clients read `lead/memory/view` again. */

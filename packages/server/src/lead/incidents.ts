@@ -19,6 +19,8 @@ interface Ports {
   readonly allowed: (id: string) => Promise<boolean>
   /** The mutation gate may be briefly closed while observations remain readable. */
   readonly admit?: (id: string) => Promise<boolean>
+  /** Whether the desk may go on with this chat by itself. When it may not, the time comes and the person is asked. */
+  readonly mayContinue?: (id: string, kind: LeadChatIncident['kind']) => Promise<boolean>
   readonly busy?: (id: string) => boolean
   readonly personRevision?: () => number
   readonly goalStartedSeq?: () => number
@@ -107,12 +109,13 @@ export class LeadChatIncidents {
       this.#timers.delete(record.chatId)
       // Admission can await host lookups. It must not hold the ledger writer needed by Stop.
       const admission = Promise.resolve().then(() => (this.ports.admit ?? this.ports.allowed)(record.chatId)).catch(() => false)
-      const claimed = admission.then(allowed => this.#queue(async () => {
+      const claimed = admission.then(async allowed => ({ allowed, alone: !allowed || await (this.ports.mayContinue?.(record.chatId, record.kind) ?? Promise.resolve(true)).catch(() => false) })).then(({ allowed, alone }) => this.#queue(async () => {
         if (this.#closed || generation !== this.#generation || this.#records.get(record.chatId) !== record) return false
         if (this.ports.now() < record.nextAt!) { this.#arm(record); return false }
         if (this.ports.busy?.(record.chatId) || !allowed) {
           return this.#defer(record, !allowed)
         }
+        if (!alone) return this.#ask(record)
         const claim: StoredIncident = { ...record, state: 'retrying', nextAt: null, attempts: record.attempts + 1, lastAt: this.ports.now(), personRevision: this.ports.personRevision?.() }
         await this.#save(claim)
         return claim

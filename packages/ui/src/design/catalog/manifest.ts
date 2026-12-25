@@ -808,7 +808,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'QrCode': ['QrCode'],
   'CodeBlock': ['CodeBlock'],
   'CommandPalette': ['CommandPaletteControls', 'CommandPaletteDivider', 'CommandPaletteEmpty', 'CommandPaletteFooter', 'CommandPaletteKeyHint', 'CommandPalettePanel', 'CommandPaletteResult', 'CommandPaletteResults', 'CommandPaletteSearch'],
-  'DecisionCard': ['DecisionCard', 'DecisionCardContent'],
+  'DecisionCard': ['DecisionActionGroup', 'DecisionCard', 'DecisionCardContent'],
   'ComparisonDecision': ['ComparisonDecision'],
   'ComparisonNotice': ['ComparisonNotice'],
   'ComparisonSummary': ['ComparisonSummary'],
@@ -858,7 +858,7 @@ const PATTERN_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   'RefusedAction': ['RefusedAction'],
   'SeatList': ['SeatList'],
   'SelectionAction': ['SelectionAction'],
-  'Settings': ['AppIcon', 'PersonFace', 'AccountMark', 'Chip', 'Clipped', 'CodeText', 'DescLine', 'DescLines', 'DetailMark', 'Dot', 'Face', 'Field', 'FileButton', 'FormStack', 'InlineCommand', 'InlineName', 'InlineParts', 'Keycap', 'MetaList', 'Monogram', 'NavigationGroupHeader', 'NavigationList', 'Note', 'NoteList', 'ProcessResourcesTable', 'Row', 'RowAction', 'RowButton', 'RowChoice', 'RowInput', 'RowMark', 'RowValue', 'Rows', 'Search', 'SectionHead', 'SubRows', 'Segmented', 'SegmentedReadout', 'SettingsBack', 'Spinner', 'Text', 'TextMark'],
+  'Settings': ['AppIcon', 'PersonFace', 'AccountMark', 'Chip', 'Clipped', 'CodeText', 'DescLine', 'DescLines', 'DetailMark', 'Dot', 'Face', 'Field', 'FileButton', 'FormStack', 'InlineCommand', 'InlineName', 'InlineParts', 'Keycap', 'MetaList', 'Monogram', 'NavigationGroupHeader', 'NavigationList', 'Note', 'NoteList', 'OutcomeMark', 'ProcessResourcesTable', 'Row', 'RowAction', 'RowButton', 'RowChoice', 'RowInput', 'RowMark', 'RowValue', 'Rows', 'Search', 'SectionHead', 'SubRows', 'Segmented', 'SegmentedReadout', 'SettingsBack', 'Spinner', 'Text', 'TextMark'],
   'SettingsChoices': ['AccentChoices', 'PictureChoices', 'RingChoices'],
   'SettingsRowMenu': ['SettingsRowMenu'],
   'SidebarMenuState': ['SidebarMenuState', 'ROW_STATE_TITLE'],
@@ -890,10 +890,6 @@ export const CATALOG_EXPORT_EXEMPTIONS = [
   {
     export: 'packages/ui/src/design/patterns/AgentCard.tsx#AgentCardModeContext',
     reason: 'AgentCardModeContext carries the card presentation mode; the registered AgentCard renders its full and facts-only anatomy.',
-  },
-  {
-    export: 'packages/ui/src/design/patterns/LeadPlanFlow.tsx#leadRoleWord',
-    reason: 'leadRoleWord maps a plan role to its word without rendering; the registered LeadPlanFlow shows those words on its worker rows.',
   },
   {
     export: 'packages/ui/src/design/ui/dialog.tsx#renderShellSlot',

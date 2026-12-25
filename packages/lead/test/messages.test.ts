@@ -227,6 +227,14 @@ test('history, unknown request fields, secrets and oversized input are refused b
   }
 })
 
+test('a card that does not fit is left out and the words still arrive; a wish to push is kept as a wish', async () => {
+  const reply = async (cards: unknown[]) => { const s = await setup([message([{ type: 'text', text: JSON.stringify({ version: 1, type: 'lead-output', text: 'Nothing is pushed.', cards }) }])]); return s.client.request(input, new AbortController().signal) as Promise<any> }
+  const odd = await reply([{ kind: 'result', title: 'Publish it', publication: 'push' }, 7, null])
+  assert.equal(odd.status, 'completed'); assert.equal(odd.text, 'Nothing is pushed.'); assert.deepEqual(odd.proposals.cards, [])
+  const wish = await reply([{ type: 'result', publication: 'push', outcome: 'reviewed', summary: 'All passed' }])
+  assert.deepEqual(wish.proposals.cards, [{ type: 'result', publication: 'push' }], 'and none of what the model says of the result')
+})
+
 test('decoded proposal text cannot leak the supplied credential', async () => {
   const envelope = JSON.stringify({ version: 1, type: 'lead-output', text: key }).replace(key, key.split('').map(char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
   const s = await setup([message([{ type: 'text', text: envelope }])])
@@ -1262,6 +1270,8 @@ test('a request the host never made is settled at zero under its own cause: the 
   for (const [wireCode, reason] of [
     ['lead-provider-key-missing', 'lead-messages-key-missing'], ['lead-provider-key-unreadable', 'lead-messages-key-unreadable'], ['lead-provider-key-locked', 'lead-messages-key-locked'],
     ['lead-provider-unreachable', 'lead-messages-unreachable'], ['lead-provider-not-sent', 'lead-messages-unsent'],
+    ['lead-provider-agent-missing', 'lead-messages-agent-missing'], ['lead-provider-agent-signed-out', 'lead-messages-agent-signed-out'], ['lead-provider-agent-limit', 'lead-messages-agent-limit'],
+    ['lead-provider-agent-away', 'lead-messages-agent-away'], ['lead-provider-agent-breach', 'lead-messages-agent-breach'], ['lead-provider-agent-failed', 'lead-messages-agent-failed'],
   ] as const) {
     const s = await setup([async () => { throw Object.assign(new Error(wireCode), { wireCode }) }, message()])
     assert.deepEqual(await s.client.request(input, new AbortController().signal), { status: 'failed', reason, unbilled: true }, wireCode)
@@ -1272,7 +1282,7 @@ test('a request the host never made is settled at zero under its own cause: the 
     // Nothing was spent, so the next request is admitted and answered.
     assert.equal((await s.client.request(input, new AbortController().signal)).status, 'completed')
   }
-  assert.deepEqual(Object.values(lead.LEAD_PROVIDER_NOT_SENT).sort(), ['lead-completion-stale', 'lead-messages-held', 'lead-messages-key-locked', 'lead-messages-key-missing', 'lead-messages-key-unreadable', 'lead-messages-unreachable', 'lead-messages-unsent', 'lead-messages-unsent'])
+  assert.deepEqual(Object.values(lead.LEAD_PROVIDER_NOT_SENT).sort(), ['lead-completion-stale', 'lead-messages-agent-away', 'lead-messages-agent-breach', 'lead-messages-agent-failed', 'lead-messages-agent-limit', 'lead-messages-agent-missing', 'lead-messages-agent-signed-out', 'lead-messages-held', 'lead-messages-key-locked', 'lead-messages-key-missing', 'lead-messages-key-unreadable', 'lead-messages-unreachable', 'lead-messages-unsent', 'lead-messages-unsent'])
 })
 
 test('a request that timed out after it was handed over names the timeout and keeps its billing unknown', async () => {

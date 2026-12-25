@@ -54,7 +54,7 @@ export const useLeadPresence = (enabled: boolean): void => {
 export const leadDigestNote = (digest: LeadDigest): string =>
   digest.more > 0 ? leadDigestMore(digest.more) : ''
 export const leadDigestTitle = (digest: LeadDigest): string =>
-  digest.kind === 'brief' ? 'Morning brief' : digest.kind === 'recap' ? 'What happened' : `While you were away · ${clock(digest.from)}–${clock(digest.to)} ${zone(digest.to)}`.trim()
+  digest.kind === 'brief' ? 'Morning summary' : digest.kind === 'recap' ? 'What happened' : `While you were away · ${clock(digest.from)}–${clock(digest.to)} ${zone(digest.to)}`.trim()
 
 /**
  * The digest's items in the order the person acts on them: Needs you, Reminders, Stopped or stuck and Done, then what was

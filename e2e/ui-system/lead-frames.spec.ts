@@ -11,8 +11,7 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
   const frame = page.locator(`[data-frame-id="lead-${scene}"]`)
   await expect(frame).toBeVisible()
   if (scene === 'settings-triggers') {
-    await page.getByText('Triggers', { exact: true }).scrollIntoViewIfNeeded()
-    await expect(page.getByRole('switch', { name: 'Checks failed' })).toBeChecked()
+    await page.getByText('A goal opens when', { exact: true }).scrollIntoViewIfNeeded()
     await expect(page.getByRole('button', { name: 'Checks failed on acme/widgets' })).toBeVisible()
   } else if (scene === 'pending-plan') await expect(frame.locator('[data-slot="lead-plan-flow"]')).toBeVisible()
   else if (scene === 'result-person-gate' || scene === 'push-card') {
@@ -34,7 +33,7 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
   else if (scene === 'handback-limit') await expect(frame.locator('[data-lead-card="handback-limit"]')).toContainText('Automatic repairs reached their limit')
   else if (scene === 'autonomy-proposal') {
     const cards = frame.locator('[data-slot="lead-settings-proposals"]')
-    await expect(cards).toContainText('Desk-change reports: Act → Observe')
+    await expect(cards).toContainText('Say when its work changes: Do it → Just note it')
     await expect(cards).toContainText('Takes effect at once')
     await expect(cards.getByRole('button', { name: 'Apply', exact: true })).toHaveCount(2)
     // The card sits inside the thread, under the reply's text: same left edge, never past the right.
@@ -45,13 +44,14 @@ for (const theme of ['light', 'dark']) for (const scene of scenes) test(`Lead sy
     await expect(cards.getByLabel('What changes in How to talk to me')).toContainText('+ Lead every report with the conclusion.')
   }
   else if (scene === 'settings-autonomy') {
+    await frame.getByRole('button', { name: 'How Dex works with you', exact: true }).click()
     // A first change can be rolled back: the shipped words close the section's history, with Restore (#2152).
     await frame.getByRole('button', { name: 'Edit', exact: true }).first().click()
     const versions = page.getByRole('dialog').getByLabel('Versions of How to talk to me')
     await expect(versions.locator('[data-slot="row"]').filter({ hasText: 'Shipped words' }).getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
     await page.getByRole('dialog').screenshot({ path: join(process.env.LEAD_D_FRAMES_DIR ?? info.outputPath('frames'), `settings-rules-dialog-${theme}.png`), animations: 'disabled' })
     await page.keyboard.press('Escape')
-    await frame.getByLabel('Autonomy changes').scrollIntoViewIfNeeded()
+    await frame.getByRole('region', { name: 'Recent changes' }).scrollIntoViewIfNeeded()
   }
   else if (scene === 'settings-memory') {
     // After Forget, history says what was forgotten and what each change did (#2152).
@@ -117,36 +117,58 @@ for (const theme of ['light', 'dark']) test(`an unavailable Lead has one runtime
   await frame.screenshot({ path: info.outputPath(`runtime-unavailable-${theme}.png`), animations: 'disabled' })
 })
 
-for (const theme of ['light', 'dark']) test(`the Lead's rail carries its goal, plan, workers and limits in ${theme}`, async ({ page }, info) => {
+for (const theme of ['light', 'dark']) test(`the Lead's rail is one list of work, there while there is some, in ${theme}`, async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/preview.html?lead-synthetic=app-shell&theme=${theme}`)
   const frame = page.locator('[data-frame-id="lead-app-shell"]')
   const rail = frame.locator('[data-frame-region="rail"]')
   await expect(frame.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-rail-open', 'true')
-  for (const label of ['Goal', 'Plan', 'Workers', 'Limits']) await expect(rail.getByRole('region', { name: label })).toBeVisible()
-  await expect(rail.getByRole('region', { name: 'Plan' })).toContainText('Waiting for you')
-  const limits = rail.getByRole('region', { name: 'Limits' })
-  await expect(limits).toContainText('16 rounds')
-  await expect(limits).not.toContainText('Spending limit')
+  // The plan in hand is one row of the list, under what it waits on: not a card for each of its parts.
+  await expect(rail.getByRole('region', { name: 'Needs you' })).toContainText('Approve the plan')
+  for (const label of ['Goal', 'Plan', 'Workers', 'Limits']) await expect(rail.getByRole('region', { name: label, exact: true })).toHaveCount(0)
   await expect(frame.getByText('Up to 16 rounds · demo', { exact: true })).toBeVisible()
-  await expect(rail.getByRole('button', { name: 'Change limits' })).toBeVisible()
   await expect(frame.getByRole('form', { name: 'Lead composer' })).not.toContainText('Up to')
   await frame.getByRole('button', { name: 'Toggle rail' }).click()
   await expect(frame.locator('[data-slot="fixed-shell"]')).toHaveAttribute('data-rail-open', 'false')
   await frame.getByRole('button', { name: 'Toggle rail' }).click()
   await frame.screenshot({ path: info.outputPath(`app-shell-rail-${theme}.png`), animations: 'disabled' })
+  // With nothing in hand there is no list, and no button for one.
+  await page.goto(`/preview.html?lead-synthetic=agent-home&lead-view=window&theme=${theme}`)
+  await expect(page.getByText("Hi, I'm Dex", { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Toggle rail' })).toHaveCount(0)
 })
 
-for (const theme of ['light', 'dark']) test(`a capped Lead shows the limit without a spend meter in ${theme}`, async ({ page }) => {
+for (const theme of ['light', 'dark']) test(`a capped Lead shows the limit on its plan, without a spend meter, in ${theme}`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/preview.html?lead-synthetic=app-shell-limited&theme=${theme}`)
   const frame = page.locator('[data-frame-id="lead-app-shell-limited"]')
-  const limits = frame.getByRole('region', { name: 'Limits' })
-  await expect(limits).toContainText('4 rounds')
-  await expect(limits).toContainText('Spending limit')
-  await expect(limits).toContainText('$5.00')
-  await expect(limits.getByRole('progressbar')).toHaveCount(0)
   await expect(frame.getByText('Up to $5.00 · 4 rounds · demo', { exact: true })).toBeVisible()
+  await expect(frame.getByRole('progressbar')).toHaveCount(0)
+})
+
+for (const theme of ['light', 'dark']) test(`finished work says what is shown, and only the desk's record is a tick, in ${theme}`, async ({ page }, info) => {
+  for (const width of [1440, 420]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`/preview.html?lead-synthetic=work-proof&lead-view=window&theme=${theme}`)
+    const card = page.locator('[data-lead-proof="work-1"]')
+    await expect(card).toContainText('2 of 5 shown')
+    await expect(card.locator('[data-proof="shown"]')).toHaveCount(2)
+    const opinion = card.locator('[data-proof="opinion"]')
+    await expect(opinion).toContainText('Beta: yes')
+    await expect(opinion.locator('.lucide-circle-check')).toHaveCount(0)
+    await expect(card.locator('[data-proof="missing"]').first().getByRole('button', { name: /^Check it/ })).toBeVisible()
+    expect(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+    if (width === 1440) await card.screenshot({ path: info.outputPath(`work-proof-${theme}.png`), animations: 'disabled' })
+  }
+})
+
+for (const theme of ['light', 'dark']) test(`the agent that runs the Lead is named beside Send in ${theme}`, async ({ page }) => {
+  await page.goto(`/preview.html?lead-synthetic=agent-home&lead-view=window&theme=${theme}`)
+  const composer = page.getByRole('form', { name: 'Lead composer' })
+  const chip = composer.getByRole('button', { name: 'Alpha Large' })
+  await expect(chip).toHaveAttribute('title', 'Dex runs on Alpha')
+  await chip.click()
+  await expect(page.getByRole('menu')).toContainText('Use an API key…')
 })
 
 for (const theme of ['light', 'dark']) test(`#2168: What happened? is one click in the Lead's top bar, never under the rail, in ${theme}`, async ({ page }, info) => {

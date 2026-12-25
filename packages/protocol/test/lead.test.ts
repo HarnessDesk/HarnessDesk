@@ -631,14 +631,16 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
   assert.equal(said('lead-request-uncertain').detail, "The request was interrupted before an answer came back. Try again.")
   // Rule 8: a sentence about the model service never carries a runtime's or a provider's brand.
   for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.doesNotMatch(said(reason).detail, /anthropic|claude|openai|codex|cursor/i, reason)
-  // A key the person must enter first is the fix a surface offers in place of Resume; no other failure names one.
-  for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.equal(said(reason).fix, protocol.leadWaitNeedsKey(reason) ? 'model-key' : undefined, reason)
+  // A key to enter, or an agent to sign in to, comes first: it is the fix a surface offers in place of Resume. No other failure names one.
+  for (const reason of protocol.LEAD_REQUEST_FAILURES) assert.equal(said(reason).fix, protocol.leadWaitNeedsKey(reason) ? 'model-key' : protocol.leadWaitNeedsAgent(reason) ? 'agent' : undefined, reason)
+  assert.deepEqual([...protocol.LEAD_AGENT_WAITS], ['lead-request-agent-missing', 'lead-request-agent-breach'])
   assert.deepEqual([...protocol.LEAD_KEY_WAITS], ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'])
   // The kind of cause, for a surface that marks a failure by kind: one for each named cause, none for the rest.
   assert.deepEqual(Object.fromEntries(protocol.LEAD_REQUEST_FAILURES.flatMap(reason => said(reason).cause ? [[reason.slice(13), said(reason).cause]] : [])), {
     'key-missing': 'auth', 'key-unreadable': 'auth', 'key-locked': 'auth', 'key-refused': 'auth', unreachable: 'network', 'provider-error': 'provider',
-    'timed-out': 'timeout', 'rate-limited': 'rate-limit', rejected: 'request', 'too-long': 'request' })
-  for (const reason of protocol.LEAD_KEY_WAITS) assert.equal(protocol.leadWaitNeedsChange(reason), true, `${reason} offers no Resume`)
+    'timed-out': 'timeout', 'rate-limited': 'rate-limit', rejected: 'request', 'too-long': 'request',
+    'agent-missing': 'auth', 'agent-signed-out': 'auth', 'agent-limit': 'rate-limit', 'agent-failed': 'provider' })
+  for (const reason of [...protocol.LEAD_KEY_WAITS, ...protocol.LEAD_AGENT_WAITS]) assert.equal(protocol.leadWaitNeedsChange(reason), true, `${reason} offers no Resume`)
   // A keystore that did not release the key may release it next time: it keeps Resume, and names no fix.
   for (const reason of ['lead-request-key-locked', 'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out', 'lead-request-rate-limited', 'lead-request-rejected']) assert.equal(protocol.leadWaitNeedsChange(reason), false, `${reason} may be tried again`)
 })
@@ -648,7 +650,12 @@ test('a rate limit given up on says how long the model service asked to wait, wh
   assert.equal(waited.detail, 'The model service is limiting requests and asked for a wait of about 2 minutes, so Dex stopped. Try again after that.')
   assert.equal(waited.retryAt, 1_000_000)
   assert.equal(protocol.leadRequestFailure('lead-request-rate-limited', 'Dex', null)!.retryAt, undefined)
-  // The wait belongs to the rate limit alone.
+  // An agent whose allowance ran out says when it has room again, when it said.
+  const spent = protocol.leadRequestFailure('lead-request-agent-limit', 'Dex', { retryAt: 2_000_000, waitMs: 7_200_000 })!
+  assert.equal(spent.detail, 'The agent that runs Dex has used up its allowance. It has room again in about 2 hours.')
+  assert.equal(spent.retryAt, 2_000_000)
+  assert.equal(protocol.leadRequestFailure('lead-request-agent-limit', 'Dex')!.detail, 'The agent that runs Dex has used up its allowance. Try again later, or choose another agent in Settings › Lead.')
+  // The wait belongs to these two alone.
   assert.equal(protocol.leadRequestFailure('lead-request-unreachable', 'Dex', { retryAt: 1, waitMs: 1 })!.retryAt, undefined)
   assert.deepEqual([1, 45_000, 89_000, 90_000, 3_600_000, 5_400_000, 7_200_000].map(protocol.leadWaitWords), ['1 second', '45 seconds', '89 seconds', '2 minutes', '60 minutes', '2 hours', '2 hours'])
   assert.equal(protocol.leadRateLimitStep(20_000), 'Waiting 20 seconds for the model service, then trying again')

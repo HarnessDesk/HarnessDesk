@@ -156,7 +156,8 @@ let harnesses = 0
 const filler = (n: number) => ` Notes for item ${n}: ${'the build log said nothing new; '.repeat(40)}`
 
 test('a 400-turn conversation with tool calls and desk wakes keeps a fact from turn 5 and the approved plan, keeps its cache prefix steady, and stays bounded', async t => {
-  const lead1 = await harness(t, { window: 40_000, plan: true })
+  // A small window, so the store prunes and compacts many times: room for the fixed instructions and about as much talk.
+  const lead1 = await harness(t, { window: 44_000, plan: true })
   for (let n = 1; n <= 199; n++) {
     const words = n === 3 ? `Remember: the code word is heron-42.${filler(n)}` : n % 3 === 0 ? `Check the chats.${filler(n)}` : `Message ${n}.${filler(n)}`
     assert.equal(await lead1.say(words), n !== 3 && n % 3 === 0 ? 'Two chats are open.' : 'Noted.')
@@ -199,7 +200,7 @@ test('a 400-turn conversation with tool calls and desk wakes keeps a fact from t
   // The wake ledger carries the counts, and the facts the settings page shows agree.
   assert.ok(lead1.journal.state.wakes.every(wake => wake.tokens && wake.tokens.cacheRead >= 0))
   const facts = lead1.store.facts()
-  assert.ok(facts.cacheHitRate! > 0.7 && facts.usedTokens! < 40_000 * 0.85 && facts.checkpoints.length === Math.min(8, applied.length))
+  assert.ok(facts.cacheHitRate! > 0.7 && facts.usedTokens! < 44_000 * 0.85 && facts.checkpoints.length === Math.min(8, applied.length))
   // Desk context never reaches the stored conversation; only its stub does.
   const stored = JSON.stringify(lead1.store.turns)
   assert.ok(!lead1.store.turns.some(turn => turn.content.some(block => block.type === 'text' && block.text.startsWith('Desk observation:'))), 'desk observations are stubbed')
@@ -217,7 +218,8 @@ test('a checkpoint the model cannot write falls back to the desk\'s own, keeps t
   assert.equal(applied.type === 'context-compaction-applied' && applied.fallback, true)
   const opening = lead1.store.turns[0]!.content[0]
   assert.ok(opening?.type === 'text' && opening.text.includes('kind="desk"') && opening.text.includes('- work-7'), 'the ledger ids survive the fallback')
-  assert.equal(lead1.journal.state.messages.at(-1)?.checkpoint?.fallback, true)
+  // The mark stands before the reply when the line was crossed as that request was made, and after it otherwise.
+  assert.equal(lead1.journal.state.messages.findLast(message => message.checkpoint)?.checkpoint?.fallback, true)
   // The breaker stays open after a desk-written checkpoint: the next compaction asks the model once, not three times.
   // Two more turns give it something to fold, however much of the window the standing instructions take. Whether that is
   // enough still depends on how long the Lead's prompt is, so talk on until there is, and count only checkpoint requests.

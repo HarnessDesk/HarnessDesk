@@ -2270,12 +2270,6 @@ A note that belongs to the person's line above it, at that line's trailing edge.
 
 Names a block for tests and tools without adding a box of its own to the layout it sits in.
 
-### `leadRoleWord`
-
-`packages/ui/src/design/patterns/LeadPlanFlow.tsx`
-
-A plan role in the words the Lead uses everywhere: what the worker does, never which runtime does it.
-
 ### `LeadPlanFlow`
 
 `packages/ui/src/design/patterns/LeadPlanFlow.tsx`
@@ -2873,6 +2867,13 @@ A state as a light. `presence` is a member's light on the corner of its
 tile — place the dot inside the tile's own positioned wrapper — ringed in
 the `ground` the tile stands on, so it reads as cut out of the tile rather
 than stuck on it.
+
+### `OutcomeMark`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+An icon that says how something came out: the glyph names it, the tone judges it. It stands where a dot or a spinner
+would, at the start or the end of a row. Name it with `aria-label` when no words beside it say the same.
 
 ### `Spinner`
 

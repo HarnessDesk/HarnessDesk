@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import type { TestContext } from 'node:test'
 import { createLeadJournal, type LeadJournalRecord, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
-import { evidenceDesk } from './evidence-desk.js'
+import { evidenceDesk, personLooks } from './evidence-desk.js'
 
 /** The real host and its context, an ordinary fake runtime and a journaled Lead; no child, model or vendor traffic. */
 export const rig = async (t: TestContext, prior?: { readonly stateDir: string; readonly repo: Awaited<ReturnType<typeof evidenceDesk>>['repo']; readonly records: LeadJournalRecord[] }) => {
@@ -25,6 +25,7 @@ export const rig = async (t: TestContext, prior?: { readonly stateDir: string; r
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
   let attempt = records.length
   const execute = (call: LeadPermissionCall) => journal.execute({ id: `attempt-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
     async parsed => ({ value: await desk.host.call(parsed.method, parsed.params as never), identity: null }))

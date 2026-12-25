@@ -320,7 +320,7 @@ test('a request is held to the Lead’s mention setting: off or observe refuses 
       enabled: () => true, quiet: async () => false, gateMention: async () => gate })
     const result = await owner.offerTrigger({ key: `request-${gate}`, project: s.project.path, sentence: 'unused', fact: { ...request, body: 'add a test', author: null, authorWrites: true } })
     assert.equal(result.delivered, false); assert.equal(result.final, true)
-    assert.match(result.reason, gate === 'off' ? /Mention triggers are off/ : /set to Observe/)
+    assert.match(result.reason, gate === 'off' ? /comments that name it is off/ : /set to Just note it/)
   }
   assert.equal(s.requests(), 0)
   assert.equal(s.journal.state.messages.filter(message => message.role === 'user').length, 0)

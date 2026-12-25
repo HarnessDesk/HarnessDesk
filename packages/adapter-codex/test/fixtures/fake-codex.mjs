@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { scriptedFlow, scriptedFlowPrompt } from './scripted-flow.mjs'
+import { scriptedManager, scriptedWorker } from './fake-manager.mjs'
 
 // A real file on disk, so the adapter's icon inlining is exercised rather than
 // mocked. Codex resolves an installed package's icon to an absolute path.
@@ -1515,6 +1516,11 @@ const fuzzy = (query, candidate) => {
   return indices
 }
 
+// Null unless a test or a rig scripts one; see `fake-manager.mjs`.
+const manager = scriptedManager({ send, notify })
+const managerThreads = new Set()
+const worker = scriptedWorker({ send, notify })
+
 let currentRequest = null
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
@@ -1535,6 +1541,7 @@ rl.on('line', (line) => {
   // Client answering one of our server-initiated requests.
   if (message.id !== undefined && message.method === undefined) {
     if (flowWorker?.answer(message)) return
+    if (manager?.answered(message) || worker?.answered(message)) return
     if (typeof message.result?.errorMessage === 'string') {
       notify('warning', {
         threadId: THREAD,
@@ -1678,7 +1685,9 @@ rl.on('line', (line) => {
       loadMcpChild(THREAD, params.config ?? {})
       gitSteerEnvironments.set(THREAD, params.config?.['shell_environment_policy.set'] ?? {})
       logThread(method, params)
-      const result = { ...startResponse(), thread: thread({ preview: '', cwd: settingsState.cwd }) }
+      const managed = manager !== null && params?.ephemeral === true
+      if (managed) managerThreads.add(THREAD)
+      const result = { ...startResponse(), thread: thread({ preview: '', cwd: settingsState.cwd }), ...(managed ? manager.started(THREAD, params) : {}) }
       const announced = thread()
       afterHold(process.env.FAKE_CODEX_HOLD_THREAD_OPEN, () => {
         if (process.env.FAKE_CODEX_PROCESS_CALLS) {
@@ -2689,6 +2698,14 @@ rl.on('line', (line) => {
       return
 
     case 'turn/start': {
+      if (managerThreads.has(params.threadId)) {
+        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }))
+        return
+      }
+      if (worker) {
+        void worker.turn(params.threadId, params.input ?? [], turnId => send({ id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }), cwdByThread.get(params.threadId))
+        return
+      }
       THREAD = params.threadId
       TURN = `turn-${THREAD}`
       workingThreads.add(THREAD)
@@ -2959,6 +2976,11 @@ rl.on('line', (line) => {
       return
 
     case 'turn/interrupt':
+      if (worker) {
+        send({ id, result: {} })
+        worker.interrupted(params.threadId)
+        return
+      }
       if (flowWorker) {
         send({ id, result: {} })
         flowWorker.interrupt(params.threadId)

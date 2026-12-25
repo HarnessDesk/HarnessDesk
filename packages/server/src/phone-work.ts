@@ -751,6 +751,14 @@ export class PhoneWork {
   }
 
   /** The exact workspace-start roster, shared by host recovery candidate reads. */
+  /** The person's open projects by the name a call may use, each name one folder. */
+  openProjects(): readonly { readonly name: string; readonly root: string }[] {
+    return [...this.#projectNames()].flatMap(([name, roots]) => roots.length === 1 ? [{ name, root: roots[0]! }] : [])
+  }
+  /** The models an agent offers, as a phone's picker lists them. */
+  async modelsOf(runtime: RuntimeId): Promise<readonly { readonly id: string; readonly name: string }[]> {
+    return modelChoices(await this.#ports.models(runtime)).map(({ id, name }) => ({ id, name }))
+  }
   startableAgents(): readonly RuntimeId[] { return this.#agents(this.#ports.defaultRuntime()).filter(id => !this.#ports.agentProblem?.(id)) }
 
   /**

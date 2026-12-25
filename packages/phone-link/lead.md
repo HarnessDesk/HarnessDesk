@@ -375,7 +375,7 @@ When the Lead's own request could not be made, or failed, the window carries `fa
 | `failure.reason` | a `lead-request-…` code, the same as `waitReason` | The cause, as a code. Never shown. |
 | `failure.detail` | one sentence, at most 400 characters | The desk's words for the cause and what to do. Show it as it is. |
 | `failure.cause` | `auth`, `network`, `provider`, `timeout`, `rate-limit`, `request`; optional | The kind of cause, for an icon or a short word. Absent when the reason has none. |
-| `failure.fix` | `model-key`; optional | The person must enter the model key in Settings › Lead on the computer before another try can work. `wayOut` is then `null`: offer no Resume. |
+| `failure.fix` | `model-key` or `agent`; optional | What the person must put right on the computer before another try can work: the model key, or the agent that runs the Lead (sign in to it, or choose another). `wayOut` is then `null`: offer no Resume. |
 | `failure.retryAt` | milliseconds since 1970; optional | With `lead-request-rate-limited` only: when the wait the model service asked for ends. `detail` already says how long. |
 
 The reasons, with their `cause`, whether anything was spent, and the way out:
@@ -392,6 +392,12 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 | `lead-request-rate-limited` | `rate-limit` | nothing | `resume` |
 | `lead-request-unreachable` | `network` | nothing | `resume` |
 | `lead-request-timed-out` | `timeout` | unknown; the amount held is counted | `resume` |
+| `lead-request-agent-missing` | `auth` | nothing | `null`, `fix: agent` (no agent signed in here can run the Lead) |
+| `lead-request-agent-signed-out` | `auth` | nothing | `resume` (sign in to it on the computer first) |
+| `lead-request-agent-limit` | `rate-limit` | nothing | `resume`; `retryAt` when the agent said when it has room again |
+| `lead-request-agent-breach` | none | nothing | `null`, `fix: agent` (it reached for more than managing and was stopped) |
+| `lead-request-agent-failed` | `provider` | nothing | `resume` |
+| `lead-request-agent-away` | none | nothing | `null` (nobody was here; the next message goes on) |
 | `lead-request-uncertain` | none | unknown; the amount held is counted | `resume` |
 | `lead-request-failed`, `lead-request-refused`, `lead-request-invalid-response`, `lead-request-max-tokens` | none | as settled | `resume` |
 | `lead-request-unsent`, `lead-request-unsent-again`, `lead-request-held`, `lead-request-held-again`, `lead-request-withheld` | none | nothing | `null` |
@@ -399,6 +405,8 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 A phone that does not know a reason shows `detail`; one that reads no `failure` at all falls back to its own generic sentence for `waitReason`. A desk older than these reasons sends `lead-request-failed` or `lead-request-uncertain` with their older sentences, and no `cause`, `fix` or `retryAt`.
 
 `lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`; `lead-key-unreadable` when a key is stored and this computer cannot read it (enter it again on the computer); `lead-key-locked` when the computer's keychain did not release the key this time (unlock the computer and try again; the key is fine). While the keychain is locked `lead/thread/read` refuses with `lead-key-locked` too. `settings.key.unreadable` is `true` in the unreadable case only and absent otherwise; `settings.key.configured` stays `true`.
+
+The Lead runs on a signed-in agent when no key is stored, or when the person chose one. `settings.runsOn` then says which: `name` (`null` while none can), `problem` (`missing`, `signed-out`, `limit`, `stopped` or `failed`) and `retryAt` with `limit`. A missing key is then no reason to refuse, so never ask for one: read `runsOn` first. A send is refused with `lead-agent-missing`, `lead-agent-signed-out` or `lead-agent-stopped` when no agent can take it. Say to sign in to an agent on the computer. Which agent runs the Lead, and which may work while nobody is there, is chosen on the computer only.
 
 While a rate-limited request waits to be sent again, `activity.step` reads `Waiting 20 seconds for the model service, then trying again`; it returns to the model's step when the request goes out.
 
@@ -744,7 +752,7 @@ are excluded; Stop during a reset wait cancels its retry.
 ]}
 ```
 
-Draw four groups in `LEAD_WORK_GROUPS` order, Needs you first: `needs-you`, `working`, `in-review`, `done`, labelled Needs you, Working, In review and Done. Items arrive already grouped and ordered; never re-derive a group from `stage`, prose or links. `blocker` is the host's reason an item waits and earns a visible line under Needs you; `fact`, `note` and `after` are optional detail. Titles, notes and facts pass the same scrub as every other phone string. `more` counts closed items left out of Done.
+Draw four groups in `LEAD_WORK_GROUPS` order, Needs you first: `needs-you`, `working`, `in-review`, `done`, labelled Needs you, Working, To check and Done. Items arrive already grouped and ordered; never re-derive a group from `stage`, prose or links. `blocker` is the host's reason an item waits and earns a visible line under Needs you; `fact`, `note` and `after` are optional detail. Titles, notes and facts pass the same scrub as every other phone string. `more` counts closed items left out of Done.
 
 The person's Done or Drop closes an item and nothing else; its chats, Teams and pull requests are left as they are:
 
@@ -755,6 +763,24 @@ The person's Done or Drop closes an item and nothing else; its chats, Teams and 
 ```json
 {"method":"lead/work/close","params":{"id":"work-4","outcome":"dropped"}}
 ```
+
+An item a chat worked on can carry `proof`: what the person asked for, line by line, and what shows each is done.
+
+```json
+{"proof":{"version":"3f2a9c1","lines":[
+  {"id":"line-1","text":"Coupons apply at checkout","need":"check","check":"test","mark":{"kind":"check","passed":true,"name":"test","version":"3f2a9c1","at":1767229200000}},
+  {"id":"line-2","text":"The total never goes below zero","need":"opinion","mark":{"kind":"opinion","yes":true,"agent":"Beta","said":"It is clamped before tax.","version":"3f2a9c1","at":1767229200000}},
+  {"id":"line-3","text":"The field looks right on a phone","need":"look"}]}}
+```
+
+A mark counts only while its `version` is the proof's `version`; otherwise the line reads Changed since it was checked. Draw a tick for a `check` or `files` mark that passed and for a `person` mark, and never for an `opinion`, which is another agent's word under its name and leaves the line for the person to settle. A line with no mark reads Not shown, with `why` when the desk tried and could not show it; beside a mark `why` is what a later try came to, drawn as *Tried again: …* after the mark's own words. The count is *2 of 3 shown*: `check`, `files` and `person` marks that hold, of every line not `waived`. A finished item with no `proof` reads Not checked. Never call an item done without one of these beside it. `running` marks a line being found out now.
+
+| Method | Required tier | Params | Result |
+| --- | --- | --- | --- |
+| `lead/work/check` | `run` | `id`, `line?` (every line not shown yet without it), `asked?` (`true` when the person pressed for it) | `card`, `problem?` (why nothing was tried), `unapproved?` (lines whose check waits for approval on the computer) |
+| `lead/work/judge` | `run` | `id`, `line`, `say` (`checked`, `not-needed` or `clear`), and `version`: the `proof.version` the card showed, left out when that is null | `LeadWorkCard` |
+
+`lead/work/check` answers when it is known, or after a few seconds with the lines still `running`; the board follows on the `workspace` topic. It never runs a command nobody approved on that computer, and approving one is not offered to a phone: say which computer to go to.
 
 A close is never undone by later desk activity. An unknown id refuses with `notFound`. The phone has no way to note on an item or set its stage: notes are the Lead's, stages the host's.
 
@@ -772,13 +798,13 @@ The host builds one digest for a device that has been away, and keeps what each 
 {"version":1,"digest":{"version":1,"id":"away-1767200000000-1767210800000","kind":"away","from":1767200000000,"to":1767210800000,"items":[{"kind":"waiting","id":"work-4","title":"Rename the status column","fact":"An approval waits for you"},{"kind":"done","id":"work-1","title":"Update the onboarding copy"}],"more":0,"spentUsdMicros":1200000},"asks":[{"id":"message-4","status":"answered","answer":{"option":"Start it","by":"iPhone","at":1767209000000}},{"id":"message-7","status":"expired","expiresAt":1767205000000}],"brief":{"enabled":false,"at":"07:30"}}
 ```
 
-Draw the digest card at the top of the Lead thread when `digest` is not null: its items in the order Needs you, Stopped or stuck, Done, a `more` note when `more > 0`, and the optional `summary` above them. `spentUsdMicros` and `summaryUsdMicros` stay in the answer for a client's own use; the card does not show them. Dismissing sends `lead/presence/dismiss` with the card's `id`; the same digest stays on the desktop. `kind` is `away`, `recap` or `brief` (the title is While you were away, What happened or Morning brief).
+Draw the digest card at the top of the Lead thread when `digest` is not null: its items in the order Needs you, Stopped or stuck, Done, a `more` note when `more > 0`, and the optional `summary` above them. `spentUsdMicros` and `summaryUsdMicros` stay in the answer for a client's own use; the card does not show them. Dismissing sends `lead/presence/dismiss` with the card's `id`; the same digest stays on the desktop. `kind` is `away`, `recap` or `brief` (the title is While you were away, What happened or Morning summary).
 
 While the app is open, read `lead/presence/read` with `active: true` about every 30 seconds (and when the app returns to the front), so the desk never offers back what the phone watched; a read made while the app is in the background sends `active: false`. The `presence` topic (read tier) carries `{"v":1}` and no text whenever an ask was answered or expired elsewhere or a brief arrived: read the view again when it comes. It also comes when the Lead is turned off on the desk (or a feature problem stops it); the read is then refused with `lead-unavailable`, which is how the phone learns the Lead is off. Turning the Lead on sends the Lead itself on the `lead` topic, the same projection `lead/thread/read` answers, so a phone that last heard the Lead was off shows it again without asking. A question whose `expiresAt` has passed offers no answer from that moment, even before the next read.
 
 `asks` says what became of each question by the id of the message that carries it. `open` offers its options. `expired` offers none and reads "Expired · nothing was done"; answering it refuses with `lead-ask-expired`; a question another device already answered refuses with `lead-ask-answered`, naming that device, even when its answer is already in the thread. When the text is a tapped option, send `ask` with `lead/thread/send`: the `id` of the message that carries the question. Without it the host can only judge the newest open question, and a tap that arrives after another device's answer would pass as plain words. An `ask` that names no question the thread holds is refused with `lead-ask-expired`; plain text that equals an option of the newest question is refused the same way, but only while that question is still the Lead's last message and its answer or expiry is under ten minutes old; after that it is an ordinary message. Show the refusal as a sentence ("This question was already answered. Nothing was done."), and for typed text add "If you meant something else, say it in other words." `answered` is a receipt: the option, the device label and the time. The thread itself is not changed. Send `lead/thread/send` as before; the host records the receipt.
 
-The morning brief is a push on the `notices` topic: kind `message`, `deep` is `lead`, the title at most 80 and the body at most 240 characters. Opening it shows the brief digest through `lead/presence/read`. Turning the brief on and choosing its time is the desktop's (`lead/brief/update` is not offered to the phone); the phone reads `brief` to show whether it is on.
+The morning summary is a push on the `notices` topic: kind `message`, `deep` is `lead`, the title at most 80 and the body at most 240 characters. It is on by default. Its words say *finished*, never *done*, and name how much is not shown (*1 finished (1 of 3 shown)*, *3 finished (1 not checked, 1 not all shown)*): the card says it for each. Opening it shows the brief digest through `lead/presence/read`. Turning it on or off and choosing its time is the desktop's (`lead/brief/update` is not offered to the phone); the phone reads `brief` to show whether it is on.
 
 ## Memory
 

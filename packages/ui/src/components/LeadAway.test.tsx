@@ -37,7 +37,7 @@ it('orders a digest by what the person acts on: Needs you, then Stopped or stuck
   const digest = leadPresenceFixture(1_000_000_000_000).digest!
   expect(leadDigestSections(digest).map(section => section.label)).toEqual(['Needs you', 'Reminders', 'Stopped or stuck', 'Done', 'Kept in memory', 'Settings applied'])
   expect(leadDigestTitle(digest)).toMatch(/^While you were away · \d\d:\d\d–\d\d:\d\d/)
-  expect(leadDigestTitle({ ...digest, kind: 'brief' })).toBe('Morning brief')
+  expect(leadDigestTitle({ ...digest, kind: 'brief' })).toBe('Morning summary')
 })
 
 it('shows the host digest at the top, names this window to the host, and replaces the browser-local seen path', async () => {
@@ -76,7 +76,7 @@ it('reminders fired, notes kept and settings applied are their own groups; the h
   const row = (id: string) => card.querySelector<HTMLElement>(`[data-digest-item^="${id}"]`)!
   expect(row('remind-1').textContent).toBe('Check the review on the retry list')
   expect(row('m2').textContent).toBe('Release notes go in CHANGELOG.md under Unreleased.')
-  expect(row('setting:autonomy:brief:').textContent).toBe('Morning brief, Act')
+  expect(row('setting:autonomy:brief:').textContent).toBe('Morning summary, Do it')
   expect(card.textContent).toContain('Reminders')
   expect(card.textContent).toContain('Kept in memory')
   expect(card.textContent).toContain('Settings applied')
@@ -202,7 +202,7 @@ it('a morning brief has one way to be dismissed, not two', async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const card = box.querySelector('[data-slot="lead-away"]')!
-  expect(card.textContent).toContain('Morning brief')
+  expect(card.textContent).toContain('Morning summary')
   expect(card.querySelectorAll('button[aria-label*="ismiss"]')).toHaveLength(1)
   expect([...card.querySelectorAll('button')].some(button => button.textContent === 'Got it')).toBe(false)
 })

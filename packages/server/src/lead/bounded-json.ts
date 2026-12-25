@@ -13,14 +13,15 @@ export const readBoundedJsonResult = async (file: string, maxBytes: number): Pro
     try {
       const stat = await handle.stat()
       if (!stat.isFile() || stat.size > maxBytes) return { kind: 'unreadable' }
-      const bytes = Buffer.alloc(maxBytes + 1)
+      const bytes = Buffer.alloc(stat.size + 1)
       let length = 0
       while (length < bytes.length) {
         const read = await handle.read(bytes, length, bytes.length - length, length)
         if (read.bytesRead === 0) break
         length += read.bytesRead
       }
-      if (length > maxBytes) return { kind: 'unreadable' }
+      // These files are replaced whole, never added to: one that grew while it was read is read again.
+      if (length > stat.size) return { kind: 'io', code: 'EAGAIN' }
       return { kind: 'value', value: JSON.parse(bytes.subarray(0, length).toString('utf8')) }
     } finally { await handle.close() }
   } catch (error) {

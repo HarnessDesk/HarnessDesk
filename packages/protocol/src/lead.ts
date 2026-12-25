@@ -385,7 +385,7 @@ export interface LeadMessageWake { readonly kind: 'reminder'; readonly reminder:
 export type LeadThreadState = 'draft' | 'planning' | 'awaiting-plan' | 'running' | 'waiting-for-user' | 'following' | 'accepted' | 'declined' | 'stopped'
 export const LEAD_MANAGEMENT_REASONS = [
   'lead-predecessor-unavailable', 'lead-predecessor-unverifiable', 'lead-renewal-blocked',
-  'lead-disabled', 'lead-key-changed', 'lead-host-shutdown', 'lead-worker-completion-unconfirmed', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
+  'lead-disabled', 'lead-key-changed', 'lead-agent-changed', 'lead-host-shutdown', 'lead-worker-completion-unconfirmed', 'lead-child-exited', 'lead-child-exited-again', 'lead-ownership-withdrawn',
   'lead-result-awaiting-person', 'lead-handback-limit', 'lead-handback-pending', 'lead-publication-needs-you', 'lead-pr-head-changed', 'lead-pr-branch-rewritten', 'lead-result-revisions-exhausted', 'lead-start-binding-failed', 'lead-plan-refused', 'lead-activity-failed', 'lead-subscription-failed', 'lead-tools-refused',
   'lead-repair-failed', 'lead-repair-withdrawn', 'lead-repair-abandoned', 'lead-repair-unverified', 'lead-repair-recovery-failed',
   'lead-card-too-large', 'lead-send-deadline', 'lead-request-refused', 'lead-request-rate-limited', 'lead-request-failed', 'lead-request-max-tokens', 'lead-request-invalid-response', 'lead-request-cancelled', 'lead-request-uncertain',
@@ -393,6 +393,8 @@ export const LEAD_MANAGEMENT_REASONS = [
   // Why a request was not made, or failed, by its cause: each one is a sentence that says what to do (lead-recovery.ts).
   'lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-locked', 'lead-request-key-refused', 'lead-request-rejected', 'lead-request-too-long',
   'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out',
+  // The same, for a Lead that runs on a signed-in agent.
+  'lead-request-agent-missing', 'lead-request-agent-signed-out', 'lead-request-agent-limit', 'lead-request-agent-breach', 'lead-request-agent-failed', 'lead-request-agent-away',
   'lead-worker-audit-failed', 'lead-chat-effect-uncertain', 'lead-run-not-started', 'lead-budget-unknown', 'lead-plan-unseatable', 'lead-plan-not-independent',
 ] as const
 export interface LeadThread {
@@ -464,7 +466,20 @@ export interface LeadPullRequest {
   readonly review?: import('./intake.js').TriggerReview | null
   readonly state: 'open' | 'merged' | 'closed'; readonly check: ObservedPullCheck | null; readonly at: number
 }
+/** Why an agent cannot answer for the Lead. `stopped`: the desk stopped it for reaching past its tools. */
+export const LEAD_AGENT_PROBLEMS = ['missing', 'signed-out', 'limit', 'stopped', 'failed'] as const
+export type LeadAgentProblem = typeof LEAD_AGENT_PROBLEMS[number]
+/** The signed-in agent that runs the Lead, when one does. `name` is its own presentation name, null until one is known. */
+export interface LeadRunsOn {
+  readonly name: string | null
+  readonly problem?: LeadAgentProblem
+  /** With `limit`: when it has room again, epoch ms, when known. */
+  readonly retryAt?: number
+}
 export interface LeadSettingsProjection {
+  /** Present when a signed-in agent runs the Lead. `key` then says nothing is missing, for a reader that knows only keys,
+   * and `model` is the agent's own model, or its name while that is not known. */
+  readonly runsOn?: LeadRunsOn
   readonly unavailable?: 'runtime'
   /** Why no runtime passed the capability probe; present only with `unavailable`. */
   readonly unavailableReason?: string
@@ -603,7 +618,7 @@ export interface LeadNameReceipt {
 export const LEAD_CONTROL_REFUSALS = ['lead-runtime-unsupported', 'lead-unavailable', 'lead-operation-refused', 'lead-secret-refused', 'lead-revision-stale',
   'lead-approval-not-live', 'lead-no-person-wait', 'lead-plan-pending', 'lead-card-stale', 'lead-card-decided', 'lead-worker-approval',
   'lead-gate-changed', 'lead-gate-save-failed', 'lead-settings-combination', 'lead-evidence-read-refused',
-  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-secret-in-thread',
+  'lead-change-pending', 'lead-card-too-large', 'lead-projection-failed', 'lead-key-missing', 'lead-key-unreadable', 'lead-key-locked', 'lead-agent-missing', 'lead-agent-signed-out', 'lead-agent-stopped', 'lead-secret-in-thread',
   'lead-chat-effect-uncertain', 'lead-thread-closed', 'lead-budget-stopped', 'lead-protection-unavailable', 'lead-request-in-flight', 'lead-project-missing', 'lead-steer-unavailable', 'lead-repeat-missing', 'lead-repeat-quiet', 'lead-repeat-cleanup-pending', 'lead-ask-expired', 'lead-ask-answered', 'lead-slot-reserved', 'lead-rules-stale', 'lead-rule-empty', 'lead-rule-version-missing', 'lead-deadline-goal', 'lead-deadline-past',
   'lead-memory-missing', 'lead-memory-stale', 'lead-memory-full', 'lead-memory-core-full', 'lead-memory-instruction-refused', 'lead-ask-replaced',
   'lead-proposal-missing', 'lead-proposal-decided', 'lead-proposal-desk-only'] as const
@@ -1073,12 +1088,13 @@ export const migrateLeadThread: Validator<LeadThread> = (value, path = '') => {
   }
 }
 export const parseLeadSettingsProjection: Validator<LeadSettingsProjection> = omitUnset(object<LeadSettingsProjection>({
+  runsOn: optional(omitUnset(object<LeadRunsOn>({ name: nullable(text(120)), problem: optional(literalUnion(...LEAD_AGENT_PROBLEMS)), retryAt: optional(integer(0, Number.MAX_SAFE_INTEGER)) }), ['problem', 'retryAt'])),
   unavailable: optional(literalUnion('runtime')), unavailableReason: optional(text(LEAD_LIMITS.unavailableReasonChars)),
   version, name: literalUnion('dex', 'lex'), nameChosen: optional(isBoolean), model: opaque, modelName: optional(opaque), key: omitUnset(object({ configured: isBoolean, protection: literalUnion('encrypted', 'unavailable'), unreadable: optional(isBoolean) }), ['unreadable']),
   policy: parseLeadPermissionPolicy, caps: parseLeadCaps, follow: (value, path) => value === undefined ? { checks: true, reviews: true } : parseLeadFollowPreferences(value, path),
   // Zero is only an older desk's closed allowance carried over; a person sets 1 or more.
   spendLimitUsdMicros: optionalNullable(micros),
-}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros', 'modelName'])
+}), ['nameChosen', 'unavailable', 'unavailableReason', 'spendLimitUsdMicros', 'modelName', 'runsOn'])
 export const parseLeadHostProjection: Validator<LeadHostProjection> = object({
   version, revision, thread: parseLeadThread, settings: parseLeadSettingsProjection,
 })
@@ -1190,6 +1206,8 @@ export interface LeadDeskSummary {
   readonly sessionsScanned: number
   readonly projectsMore: number
   readonly projects: readonly (LeadDeskTotals & { readonly project: string | null })[]
+  /** The names of the person's open projects, quiet ones included: what a chat start or list takes as `project`. At most fifty. */
+  readonly open?: readonly string[]
   /** Newest first among scanned sessions and Teams, default eight, at most twenty. */
   readonly recent: readonly LeadDeskItem[]
   /** Up to twenty working items, including those outside recent. */

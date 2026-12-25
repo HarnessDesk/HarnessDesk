@@ -590,11 +590,11 @@ elsewhere is written just after); a window the host cannot record is streamed
 where it is. The list empties as windows are restored. See
 [this computer's apps on a phone](phone-screen.md).
 
-### Optional Lead provider requests
+### Optional Lead requests
 
 Lead requires Settings › Lead › Enable Lead (or the launch default
-`HARNESSDESK_LEAD=1` when no explicit choice exists), a configured provider key
-and a runtime whose permission model blocks the network for its restricted
+`HARNESSDESK_LEAD=1` when no explicit choice exists), a signed-in agent that can be
+held to managing or a configured provider key, and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
 uses the same pinned SHA-256 verification and continues if the fetch fails.
@@ -602,7 +602,21 @@ Packing the macOS app for the architecture the build machine is not downloads
 that architecture's agent SDK package from the npm registry and checks it
 against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
-results to the configured provider transport. When asked to manage project chats,
+results to whoever runs the Lead: a session of the signed-in agent the person chose, over that
+agent's own sign-in and connection, or the configured provider transport when it runs on a
+key. An agent's session sends what that agent's own program sends in any conversation, and
+the desk adds nothing to it: no sign-in, account address or key is read or passed on, and
+its program is started with the machine's own variables (path, home, locale, proxy and
+certificates) and the ones that say where its sign-in is, and nothing else of the person's
+environment. Codex also reads the `AGENTS.md` (or the `AGENTS.override.md` in its place) in
+the person's own Codex folder, as it does in every conversation. It
+runs in an empty folder the desk owns and is given no file, shell, web or tool server.
+When one agent runs out, another vendor's agent the person signed in may receive the
+same conversation; Settings › Lead › When it runs out names it or turns that off. While
+nobody is there nothing is sent unless the person switched that agent on. A line of
+finished work that asks for another agent's opinion opens one read-only session of an
+agent the person signed in, in that work's folder, with the work's title and the lines
+asked about. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.
 Chat reads are bounded to 12,000 serialized bytes, with separate counts for
 omitted raw source turns (`omittedSourceTurns`) and projected phone entries

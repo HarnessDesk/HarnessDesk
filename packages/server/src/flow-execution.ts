@@ -237,6 +237,8 @@ export interface FlowLeadGuard {
   canRerunChecks?(run: StoredFlowExecution): Promise<boolean>
   /** Host second-look authority and atomic admission, including terminal spend reopening. */
   prepareSecondLook?(run: StoredFlowExecution, key: string, round: number): Promise<void>
+  /** Whether that round's worker may still work, asked right before the run is changed: a no leaves the run as it stopped. */
+  mayReopen?(run: StoredFlowExecution): Promise<boolean>
   prepareRepair?(run: StoredFlowExecution, key: string, round: number): Promise<void>
   validateStart?(binding: FlowLeadBinding): Promise<void>
   bind(run: StoredFlowExecution): Promise<void>
@@ -3906,6 +3908,9 @@ export class FlowExecutions {
       await this.#lead.prepareSecondLook(run, stopKey, existing?.n ?? run.rounds.length + 1)
       const admission = await this.#leadGate(id)
       if (!admission.ok) throw new Error(admission.reason)
+      // The claim and the metering took their time, and the person may have left. Once the round is written its work is
+      // under way and finishes, so one found open here is not asked about again.
+      if (!existing && await this.#lead.mayReopen?.(run) === false) throw new Error('lead-second-look-away')
       if (this.#stopRequests.has(id)) throw new StopPending()
       run = await this.#put({ ...this.#get(id), state: 'running', reason: null })
       // Fresh metering after the state change covers this reopened execution.

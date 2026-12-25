@@ -23,6 +23,8 @@ export interface LeadHandbackPort {
   now(): number
   /** Membership, recovery, spend and original immutable run bindings, read afresh. */
   gate(operation: LeadHandback): Promise<string | null>
+  /** Whether a new repair round has to wait: nobody is there, and an agent on it may not work alone. */
+  hold?(operation: LeadHandback): Promise<boolean>
   round(run: string): number
   /** Opens held cards only. Must reconcile on operation.key and operation.round. */
   open(operation: LeadHandback): Promise<number>
@@ -125,6 +127,7 @@ export class LeadHandbacks {
       journal.state.phase === 'awaiting-plan' || journal.state.recoveryBlocked || journal.state.budget?.stop ||
       leadBudgetWorkHeld(journal.state.budget, this.port.now()) || await this.port.gate(op)) return
     if (op.stage === 'prepared') {
+      if (await this.port.hold?.(op)) return
       if (await this.port.open(op) !== op.round) throw new Error('lead-handback-round-changed')
       await journal.handback({ ...op, stage: 'running' })
       op = journal.state.handbacks.at(-1)!

@@ -93,6 +93,13 @@ export const LEAD_PROVIDER_NOT_SENT = Object.freeze({
   'lead-provider-key-unreadable': 'lead-messages-key-unreadable',
   'lead-provider-key-locked': 'lead-messages-key-locked',
   'lead-provider-unreachable': 'lead-messages-unreachable',
+  // The Lead runs on a signed-in agent, and it did not answer. No request of the desk's was billed by anyone.
+  'lead-provider-agent-missing': 'lead-messages-agent-missing',
+  'lead-provider-agent-signed-out': 'lead-messages-agent-signed-out',
+  'lead-provider-agent-limit': 'lead-messages-agent-limit',
+  'lead-provider-agent-breach': 'lead-messages-agent-breach',
+  'lead-provider-agent-failed': 'lead-messages-agent-failed',
+  'lead-provider-agent-away': 'lead-messages-agent-away',
   'lead-completion-stale': 'lead-completion-stale',
 } as const)
 export type LeadProviderNotSent = keyof typeof LEAD_PROVIDER_NOT_SENT
@@ -136,6 +143,9 @@ export interface LeadMessagesOptions {
    * is uncertain; the journal records that outcome before this request completes. */
   readonly dispatch: (call: LeadPermissionCall, correlationId: string, signal: AbortSignal) => ReturnType<LeadDispatch>
 }
+/** The model's wish for a push card. The desk makes the card itself, from what it reads, or none. */
+export interface LeadPushWish { readonly type: 'result'; readonly publication: 'push' }
+export type LeadProposedCard = LeadCard | LeadPushWish
 export type LeadMessagesStatus = 'completed' | 'max-tokens' | 'refused' | 'cancelled' | 'uncertain' | 'rate-limited' | 'failed' | 'invalid-response'
 export interface LeadMessagesResult {
   readonly ask?: import('@harnessdesk/protocol').LeadAsk
@@ -150,7 +160,7 @@ export interface LeadMessagesResult {
    * processing. Its cost is known to be nothing, and no model turn happened. */
   readonly unbilled?: true
   readonly text?: string
-  readonly proposals?: { readonly plan: LeadAcceptanceContract | null; readonly cards: readonly LeadCard[] }
+  readonly proposals?: { readonly plan: LeadAcceptanceContract | null; readonly cards: readonly LeadProposedCard[] }
   /** Correlations refused by the permission gate, independent of static tool errors. */
   readonly permissionDeniedTools?: readonly string[]
   /** Only synchronization fences, failed read dispatches and successful results

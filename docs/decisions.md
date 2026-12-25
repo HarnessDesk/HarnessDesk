@@ -11626,3 +11626,64 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## The Lead runs on a signed-in agent — 2026-12-24
+
+The Lead needed a model key, so a person who had signed in to an agent still met a key
+form on its first page. It now runs on an agent signed in on the computer, and a key is one way
+among others.
+
+- **The loop, the gate and the journal stay the desk's.** An agent only answers the
+  requests the provider used to answer. When it calls a tool the call waits, and the
+  desk checks, records and runs it as before. Rejected: giving the agent the desk's
+  tools directly as a tool server. That is a second path for permissions and recovery,
+  and the desk could no longer say what the Lead did.
+- **Only an agent that can be held to managing may run it.** No shell, files, web or
+  tool server, read back from the agent's own answer before a word is sent, and one
+  step outside ends the session. An agent that can't be held is listed greyed out with
+  the reason, and can still work for the Lead.
+- **An agent's own program answers, each held in its own adapter.** Codex and Claude are the
+  two that can be held so far. Rejected: reading an agent's sign-in and calling its
+  service from the desk, which would hand the desk a sign-in that isn't its own.
+- **An agent runs the Lead on its sign-in, never on a key.** Its program gets only the
+  machine's own variables and where its sign-in is, so choosing an agent can't quietly be
+  billed to a key. Rejected: letting the agent decide as it does in a terminal, and taking
+  out the names we know, because that list is never complete.
+- **One agent, not one account.** When it runs out, another vendor's agent takes over.
+  Rejected: switching to a second account of the same agent. An agent of the same brand
+  that was added by itself has a switch of its own: a brand is a name anybody can write.
+- **Nobody there, nobody works, until the person says so for that agent.** The question is
+  asked once, when it first matters, and is off until answered. A rule that always allows
+  something does not count as an answer. Rejected: one switch for everything, which
+  would allow an agent the person never thought about.
+- **One Lead for every project.** Rejected: one for each project. The person would have
+  to remember which one to ask, and nothing would see across them.
+
+## Finished work says what is shown, line by line — 2026-12-24
+
+"Done" was the worker's own word. The Lead now writes down what the person asked for as
+short lines before the work starts, and the desk finds out which of them hold.
+
+- **Only the desk writes a mark.** The Lead writes the lines and may ask for a try. It
+  can't choose the command, tick a line or take one away. The rule holds in the wire,
+  not in its instructions.
+- **A tick means the desk's own record or the person's word.** Another agent's opinion is
+  a speech bubble under its name and is counted apart. Rejected: counting two agents
+  that agree as proof.
+- **A mark belongs to one version of the files.** An agent's chat usually leaves its work
+  uncommitted, so the version is the commit plus the changes on top of it. Any later change
+  makes the mark old.
+- **Nothing shown is said, with a way to find out.** *Not shown* and *Not checked* carry
+  their buttons. Rejected: leaving such lines out, which reads as done.
+- **Pictures are not in it yet.** A line about how something looks is the person's to
+  judge.
+
+## The Lead's page is a conversation and one list — 2026-12-24
+
+- **The first page asks what to do**, with the agent that will answer beside Send. The key
+  form, the context gauge, cache figures and the money block are gone from the screens.
+- **The rail is one list of work** in four groups, and is there only while there is work.
+  Goal, Plan, Workers and Limits were four cards about one thing.
+- **Unasked work is said in plain words**: Off, Just note it, Do it.
+- **The morning summary is on by default.** The desk makes it from its own records, so it
+  costs nothing. It says nothing on a day with nothing to say.

@@ -149,7 +149,7 @@ test('mention: only a mention is gated; Off and Observe start nothing, Act offer
     const delivery = await goals.offerTrigger({ key: `k-${mode}`, project: '/workspace/acme-web', sentence: '@lead look', fact: fact as any })
     if (mode === 'act') assert.equal(sent > 0 || delivery.delivered || (delivery as any).reason !== undefined, true)
     else {
-      assert.deepEqual(delivery, { delivered: false, final: true, reason: mode === 'off' ? 'Mention triggers are off in Lead settings.' : 'Mention triggers are set to Observe in Lead settings.' })
+      assert.deepEqual(delivery, { delivered: false, final: true, reason: mode === 'off' ? 'Answering comments that name it is off in Lead settings.' : 'Answering comments that name it is set to Just note it in Lead settings.' })
       assert.equal(sent, 0)
     }
     assert.equal(wakes(r.journal).length, mode === 'observe' ? 1 : 0)
@@ -498,4 +498,14 @@ test('when the Lead last answered the person with its settings is kept across a 
   await r.store.markSettingsShown(4_000)
   assert.equal(await r.store.settingsShownAt(), 5_000, 'a late, older reply never moves it back')
   assert.equal(await r.make().settingsShownAt(), 5_000, 'a restart reads it from the file')
+})
+
+test('work that starts by itself waits when nobody is there and its agent was not switched on; the person never waits', async () => {
+  const slots = new LeadSlots({ automaticLive: () => 0, mark: async () => {}, limit: 3, away: async runtime => {
+    if (runtime === 'broken') throw new Error('unreadable')
+    return runtime === 'one' ? 'Nobody is at the desk.' : null } })
+  assert.deepEqual(await slots.admit('automatic', 'one'), { ok: false, reason: 'Nobody is at the desk.' })
+  assert.equal((await slots.checkHeadroom('two')).ok, true)
+  assert.equal((await slots.checkHeadroom('broken')).ok, false, 'an answer that cannot be read is no')
+  assert.deepEqual(await slots.admit('person', 'one'), { ok: true })
 })

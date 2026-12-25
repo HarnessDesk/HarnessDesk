@@ -5,6 +5,17 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## Unreleased
+
+- **Dex works without an API key.** It runs on an agent you are already signed in to: Codex or Claude. Claude runs it only while you are there. The name beside Send says which one, and a click changes it. A key you saved keeps working.
+- **Finished work shows what was checked.** Dex writes down what you asked for, line by line, and each line says what shows it is done: a check your computer ran, the files that changed, another agent's opinion, or your own look. A line nothing shows says Not shown, with Check it beside it. Dex can't tick a line itself.
+- **Work in several projects at once.** Dex can start and follow tasks in every project you have open, and keeps them in one list: Needs you, Working, To check and Done.
+- **Say which agent or model to use.** "Use Opus for this" starts on Opus. If this computer has no such model, nothing starts and Dex says what there is.
+- **When an agent's allowance runs out, another agent can take over for Dex.** You choose which, or have it wait. It never moves to a second account of the same agent.
+- **You decide which agents work while you're away.** It is off for each agent until you allow it. Without it, what is running finishes and you still get notices. Claude Code works for Dex only while you're here.
+- **The morning summary is on by default.** At 7:30 AM Dex tells you what finished, what waits for you and what stopped, and says nothing when there is nothing to tell. Turn it off in Settings › Lead.
+- **Lead settings are shorter.** The first page is who runs it, who may work while you're away and what it may do on its own. The rest is one click further.
+
 ## 0.8.0-beta.5 — 2026-12-25
 
 This beta fixes what we found walking through the whole app, from a computer with no agents to a finished Team. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

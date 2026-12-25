@@ -126,6 +126,14 @@ export const Dot = ({
   )
 }
 
+/**
+ * An icon that says how something came out: the glyph names it, the tone judges it. It stands where a dot or a spinner
+ * would, at the start or the end of a row. Name it with `aria-label` when no words beside it say the same.
+ */
+export const OutcomeMark = ({ tone = 'neutral', className, ...props }: ComponentProps<'span'> & { tone?: Tone }) => (
+  <span {...(props['aria-label'] ? { role: 'img' } : { 'aria-hidden': true })} {...props} data-slot="outcome-mark" data-tone={tone} className={cx('inline-flex shrink-0', inkTone({ tone }), className)} />
+)
+
 const SPINNER_TONE: Record<Tone, string> = {
   neutral: 'border-t-(--hd-muted-foreground)',
   brand: 'border-t-(--hd-primary)',

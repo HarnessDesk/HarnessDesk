@@ -201,7 +201,7 @@ test.describe('preview coverage', () => {
       } finally { await page.context().close() }
     })
 
-    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
+    for (const query of ['lead-synthetic=handback-running', 'lead-synthetic=app-shell', 'lead-synthetic=result-person-gate', 'lead-synthetic=memory-proposal', 'lead-synthetic=autonomy-proposal', 'lead-synthetic=settings-configured', 'lead-synthetic=settings-autonomy', 'lead-synthetic=settings-plugin-steps', 'lead-synthetic=work-ledger', 'lead-synthetic=first-name', 'lead-synthetic=opening-jobs', 'lead-synthetic=wake-ledger', 'lead-synthetic=agent-home', 'lead-synthetic=agent-needed', 'lead-synthetic=agent-first-wake', 'lead-synthetic=agent-stand-in', 'lead-synthetic=agent-out', 'lead-synthetic=work-proof', 'lead-synthetic=settings-agents', 'lead-chat=lead', 'desk-account=pending', 'desk-account=settings']) test(`coverage Lead and account scene: ${query}`, async () => {
       test.setTimeout(360_000)
       // These app scenes own timers and subscriptions, so each gets its own context.
       // Use the configured base URL: the inventory page starts on about:blank.
@@ -215,7 +215,17 @@ test.describe('preview coverage', () => {
           await status.scrollIntoViewIfNeeded()
           expect((await collectCoverage(page)).covered).toContain('components/LeadPullRequestStatus.tsx#LeadPullRequestStatus')
         }
-        if (query === 'lead-synthetic=settings-configured') await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
+        if (['lead-synthetic=settings-configured', 'lead-synthetic=settings-autonomy'].includes(query)) {
+          // The pages behind Settings › Lead, each opened from its row and left by its Back. The second scene has a goal in
+          // hand and settings that were changed before.
+          for (const title of ['What Dex remembers', 'Repeat work', 'How Dex works with you', 'Limits and permissions']) {
+            await page.getByRole('button', { name: title, exact: true }).click()
+            await settleCoveragePage(page)
+            for (const component of (await collectCoverage(page)).covered) covered.add(component)
+            if (title !== 'Limits and permissions') await page.getByRole('button', { name: 'Lead', exact: true }).click()
+          }
+          await expect(page.getByRole('combobox', { name: 'Permission mode', exact: true })).toBeVisible()
+        }
         if (query === 'lead-synthetic=settings-plugin-steps') await expect(page.getByRole('combobox', { name: 'Release build to everyone (Shipper)', exact: true })).toBeVisible()
         // The Lead's offered note sits under the reply it came with, with Keep, Edit and No.
         if (query === 'lead-synthetic=memory-proposal') await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible()
@@ -223,7 +233,7 @@ test.describe('preview coverage', () => {
         if (query === 'lead-synthetic=autonomy-proposal') await expect(page.locator('[data-slot="lead-settings-proposals"]').getByRole('button', { name: 'Apply', exact: true })).toHaveCount(2)
         // A reply that names work carries links under it: the pull request the desk has for the work it names.
         // The scene's later reminder reply names the same work, so look under the reply that names it first.
-        if (query === 'lead-synthetic=work-ledger') await expect(page.locator('article').filter({ hasText: 'The keyboard work is running in its chat' }).locator('[data-slot="lead-refs"]').getByRole('button', { name: 'Fix the retry status list', exact: true })).toBeVisible()
+        if (query === 'lead-synthetic=work-ledger') await expect(page.locator('article').filter({ hasText: 'The keyboard work is running in its chat' }).getByRole('button', { name: /^Fix the retry status list/ })).toBeVisible()
         await settleCoveragePage(page)
         for (const component of (await collectCoverage(page)).covered) covered.add(component)
         if (query === 'desk-account=settings') {

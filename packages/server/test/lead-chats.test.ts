@@ -415,6 +415,18 @@ test('queued Lead replies recheck the holder before delivery', async t => {
 })
 
 
+test('news queued while the person was there is not delivered to an agent that may not work alone', async t => {
+  const r = await rig(t); r.row('own')
+  let gone = false
+  ;(r.ports as any).away = async () => gone ? 'Nobody is there.' : null
+  const params = { id: 'fixture:own', text: 'Continue' }
+  r.authorize('lead/chat/send', params); await r.service.send(params)
+  gone = true; await assert.rejects(r.queuedScope()(r.root), /Nobody is there/)
+  gone = false; await r.queuedScope()(r.root)
+  r.authorize('lead/chat/send', params); await r.service.send({ ...params, cause: 'person' } as never)
+  gone = true; await r.queuedScope()(r.root)
+})
+
 test('take over during the last queued policy check wins before delivery', async t => {
   const r = await rig(t); r.row('own')
   const params = { id: 'fixture:own', text: 'Continue' }
@@ -685,18 +697,6 @@ test('recovery refuses agents outside the live candidate list and any move from 
 })
 
 
-test('a project change cancels pending retries and leaves no old-project incident or wake in the new scope', async t => {
-  const r = await rig(t, true); r.row('own'); r.holders.set('fixture:own', 'lead')
-  await r.service.read({ id: 'fixture:own' })
-  await r.service.changed(runtimeId('fixture'), sessionId('own'), { id: 'one', status: 'failed', items: [], error: { code: 'network', message: 'Offline' } } as any)
-  assert.equal(r.service.incidents.get('fixture:own')?.state, 'waiting-reset')
-  Object.assign(r.project, { id: 'other-project', path: r.foreign })
-  await r.service.projectChanged(); await r.service.restore()
-  assert.equal(r.service.incidents.get('fixture:own'), undefined)
-  assert.deepEqual(await r.service.activities(), [])
-  assert.equal(r.published.length, 0)
-})
-
 test('take over during an activity scope check suppresses the pending wake', async t => {
   const r = await rig(t); r.row('own'); r.holders.set('fixture:own', 'lead')
   await r.service.read({ id: 'fixture:own' })
@@ -714,12 +714,12 @@ for (const broken of ['{private truncated', 'mixed']) test(`chat wakes and activ
     { chatId: 'fixture:bad', lastError: { code: 'new-code', message: 'private' } },
     { chatId: 'fixture:old', turnId: 'old', kind: 'credits', state: 'asked', attempts: 0, firstAt: 1, lastAt: 1, nextAt: null, resetsAt: null, lastError: { code: 'credits', message: 'No credit' } },
   ] }) : broken)
-  await r.service.projectChanged(); await r.service.restore()
-  if (broken === 'mixed') assert.equal(r.service.incidents.get('fixture:old')?.state, 'asked')
-  r.row('own'); r.holders.set('fixture:own', 'lead'); await r.service.read({ id: 'fixture:own' })
-  await r.service.changed(runtimeId('fixture'), sessionId('own'), { id: 'new', status: 'failed', items: [], error: { code: 'credits', message: 'No credit' } } as any)
+  const service = r.restart(); t.after(() => service.close()); await service.restore()
+  if (broken === 'mixed') assert.equal(service.incidents.get('fixture:old')?.state, 'asked')
+  r.row('own'); r.holders.set('fixture:own', 'lead'); await service.read({ id: 'fixture:own' })
+  await service.changed(runtimeId('fixture'), sessionId('own'), { id: 'new', status: 'failed', items: [], error: { code: 'credits', message: 'No credit' } } as any)
   assert.equal(r.published.at(-1)?.incident?.state, 'asked')
-  assert.equal((await r.service.activities()).length, 1)
+  assert.equal((await service.activities()).length, 1)
 })
 
 test('a Lead retry after an ask resets attempts and an identical new-turn failure wakes again', async t => {
@@ -1007,24 +1007,6 @@ test('a move refused before allocation reports no empty chat was kept', async t 
   assert.equal(r.index.get(runtimeId('fixture'), sessionId('created')), null)
 })
 
-
-test('a withdrawn terminal observation cannot stop a replacement project incident', async t => {
-  const r = await rig(t, true); r.row('own'); r.holders.set('fixture:own', 'lead'); await r.service.read({ id: 'fixture:own' })
-  await r.service.incidents.ended('fixture:own', 'one', { code: 'network', message: 'Offline' })
-  let release!: () => void, entered!: () => void, hold = true
-  const held = new Promise<void>(resolve => { release = resolve }), entering = new Promise<void>(resolve => { entered = resolve })
-  r.onCwd(async () => { if (hold) { entered(); await held } })
-  const changing = r.service.changed(runtimeId('fixture'), sessionId('own'), { id: 'two', status: 'completed', items: [] } as any)
-  try {
-    await entering; hold = false
-    r.project.path = r.foreign; await r.service.projectChanged(); r.row('own', r.foreign)
-    await r.service.read({ id: 'fixture:own' })
-    await r.service.incidents.ended('fixture:own', 'new-project', { code: 'network', message: 'Offline in the new project' })
-    release(); await changing
-    assert.equal(r.service.incidents.get('fixture:own')?.state, 'waiting-reset')
-    assert.equal(r.scheduled.size, 1)
-  } finally { release(); await changing }
-})
 
 test('a start with no agent goes to the account pacing chose, and the result names it', async t => {
   const r = await rig(t)

@@ -136,6 +136,9 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/wrap': 'run',
     // The person's Done or Drop on a Lead work item: it closes the record, never a chat, Team or pull request.
     'lead/work/close': 'run',
+    // What is done, line by line: the desk's own look, and the person's word. Approving a command stays at the computer.
+    'lead/work/check': 'run',
+    'lead/work/judge': 'run',
     'lead/thread/send': 'run',
     'lead/stop': 'run',
     'lead/resume': 'run',
