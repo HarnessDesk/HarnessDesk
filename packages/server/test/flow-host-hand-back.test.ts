@@ -134,14 +134,51 @@ test('an agent whose program goes away while it is being briefed gets its first 
   await settled(1)
 })
 
+test('an agent that does not come up again by itself is started by the desk, and gets its card back once', { timeout: 120_000 }, async (t) => {
+  const { runtime, first, working, settled } = await briefed(t)
+  const starts = { asked: 0 }
+  const start = runtime.start.bind(runtime)
+  runtime.start = async () => { starts.asked += 1; await start() }
+  first.finish()
+  await working(1)
+  crash(runtime, 'each')
+  await working(2)
+  await settled(2)
+  assert.equal(starts.asked, 1)
+})
+
+test('an agent that stops at every start is asked once for each try, and then its Run stops and says why', { timeout: 120_000 }, async (t) => {
+  const { d, run, runtime, orders, first, working, settled } = await briefed(t)
+  const starts = { asked: 0 }
+  runtime.start = async () => {
+    starts.asked += 1
+    runtime.setHealth({ state: 'starting' })
+    runtime.setHealth({ state: 'unavailable', reason: 'spawnFailed', message: 'The agent did not start.' })
+    throw new Error('The agent did not start.')
+  }
+  first.finish()
+  await working(1)
+  await settled(1)
+  crash(runtime, 'each')
+  const stopped = await whenChanged(d, async () => {
+    const now = await execution(d, run.id)
+    return now.state === 'stalled' ? now : null
+  }, 'the Run stopped')
+  assert.match(stopped.reason ?? '', /^The agent stopped while it was working on card #1, and did not come back: .*The agent did not start\./)
+  assert.equal(starts.asked, 4, 'at once, and after each of the three waits')
+  assert.equal(orders.length, 1, 'nothing was sent to an agent that was not there')
+})
+
 test('an agent that is up again only after the second try still gets its card back (#2935)', { timeout: 120_000 }, async (t) => {
   const { d, run, runtime, first, working, settled } = await briefed(t)
   first.finish()
   await working(1)
+  const start = runtime.start.bind(runtime)
+  runtime.start = async () => { throw new Error('The agent did not start.') }
   crash(runtime, 'each')
   await new Promise((resolve) => setTimeout(resolve, 4_000))
   assert.equal((await execution(d, run.id)).state, 'running', 'an agent that is down is waited for')
-  runtime.setHealth({ state: 'ready' })
+  runtime.start = start
   await working(2)
   await settled(2)
 })

@@ -664,6 +664,8 @@ test('a runtime going unhealthy detaches its sessions and tells the client', asy
     options: { cwd: '/w' },
   })) as Session
 
+  const startAgain = harness.runtime.start.bind(harness.runtime)
+  harness.runtime.start = async () => { throw new Error('boom') }
   harness.runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'boom' })
   await client.until(() =>
     client.notifications.some((m) => 'method' in m && m.method === 'runtime/healthChanged'),
@@ -671,12 +673,32 @@ test('a runtime going unhealthy detaches its sessions and tells the client', asy
 
   // The transcript survives; only the live handle is gone.
   assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))?.live, null)
-  // And an agent that is *down* is not a restart to heal: reopening a
+  // And an agent that will not start again is said to be down: reopening a
   // conversation into nothing would only fail later and less clearly.
   await assert.rejects(
     () => client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] }),
     /is not running: boom/,
   )
+  // Once it does start, the same message goes through.
+  harness.runtime.start = startAgain
+  await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] })
+  assert.ok(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))?.live)
+})
+
+test('an agent that was stopped, rather than one whose program ended, is not started by opening its conversation', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  let starts = 0
+  harness.runtime.start = async () => { starts += 1 }
+  harness.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'stopped' })
+  await assert.rejects(
+    () => client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] }),
+    /is not running: stopped/,
+  )
+  assert.equal(starts, 0)
 })
 
 test('sign-in is relayed to the runtime, and its outcome arrives as an event', async (t) => {

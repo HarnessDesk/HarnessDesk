@@ -632,6 +632,9 @@ export class PreviewFileTooLargeError extends Error {
 }
 
 const START_TIMEOUT_MS = 15_000
+
+/** Why an agent is not up, where opening one of its conversations is reason enough to ask it again. `unknown` may be a stop. */
+const ASKED_AT_OPEN: ReadonlySet<UnavailableReason> = new Set(['crashed', 'spawnFailed', 'unreadable', 'notInstalled'])
 /** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
 const ASSISTANT_TOOL_MS = 5 * 60_000
 /**
@@ -1135,6 +1138,8 @@ export class Host {
   /** Managed removals already stopping when host shutdown begins. */
   readonly #removalDisposals = new Set<Promise<void>>()
   readonly #coldRuntimes = new Set<string>()
+  /** Agents whose start `#startForOpen` asked for and stopped waiting on: the next open waits as long again, never for good. */
+  readonly #startingForOpen = new Set<string>()
   readonly #runtimeSources = new Map<string, AgentRuntime>()
   readonly #runtimeCache: RuntimeCache
   readonly #observingRuntimes = new Map<string, Promise<void>>()
@@ -4613,6 +4618,24 @@ export class Host {
     if (runtime.health().state === 'ready') return
     await this.#beginRuntimeStart(runtime, false)
     check()
+  }
+
+  /**
+   * Opening a conversation asks an agent whose program ended, or would not come up when last asked, to start: once for
+   * each open, and waited for no longer than any start (`#startOne`). An agent connected over ACP never starts itself
+   * again. One that was stopped, or that this desk will not run, is left as it is.
+   */
+  async #startForOpen(runtime: AgentRuntime): Promise<void> {
+    if (!this.#asksAtOpen(runtime)) return
+    const id = String(runtime.info.id)
+    this.#startingForOpen.add(id)
+    await this.#startOne(runtime)
+    if (!this.#startingRuntimes.has(id)) this.#startingForOpen.delete(id)
+  }
+
+  #asksAtOpen(runtime: AgentRuntime): boolean {
+    const health = runtime.health()
+    return this.#startingForOpen.has(String(runtime.info.id)) || (health.state === 'unavailable' && ASKED_AT_OPEN.has(health.reason))
   }
 
   async #waitForRuntimeStop(runtime: AgentRuntime): Promise<void> {
@@ -13561,8 +13584,10 @@ export class Host {
   }
 
   #coordinatedReopen<U>(runtime: AgentRuntime, id: SessionId, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
-    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U> {
+    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>, asked = false): Promise<U> {
     if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
+    // Before the open is admitted: an agent that starts ends every open it was already in the middle of.
+    if (!asked && this.#asksAtOpen(runtime)) return this.#startForOpen(runtime).then(() => this.#coordinatedReopen(runtime, id, optionsOf, complete, true))
     const hostKey = String(sessionKey(runtime.info.id, id))
     const observedOwner = runtime.resumeOwner(id)
     let held = this.#hostReopenWork.get(hostKey)
@@ -13601,7 +13626,7 @@ export class Host {
         check()
         const health = runtime.health()
         const runtimeKey = String(runtime.info.id)
-        const mayStart = health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey)
+        const mayStart = !this.#startingForOpen.has(runtimeKey) && (health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey))
         if (health.state !== 'ready' && mayStart) {
           const starting = this.#beginRuntimeStart(runtime, false)
           const waiting = { promise: starting, admission }
@@ -13676,7 +13701,10 @@ export class Host {
     cleanup?: (live: AgentSession, error: unknown, priorLive: boolean) => Promise<void>): Promise<{ live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }> {
     const priorLive = !!this.registry.get(runtime.info.id, id)?.live
     check()
-    if (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id))) await this.#ensureStarted(runtime)
+    // A coordinated reopen (`start`) has asked already.
+    if (!start) await this.#startForOpen(runtime)
+    if (!this.#startingForOpen.has(String(runtime.info.id)) &&
+      (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)))) await this.#ensureStarted(runtime)
     check()
     const name = runtime.info.presentation.name
     const health = runtime.health()
