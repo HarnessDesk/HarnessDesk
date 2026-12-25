@@ -477,10 +477,40 @@ test('a browser that may no longer start work, or is gone, makes no session and 
   }
   assert.equal(create.mock.callCount(), 1)
   assert.doesNotMatch(JSON.stringify(await host.call('workspace/thread/read', { id: made.id, ...PHONE })), /Tests first/)
-  // A phone is asked when its call arrives, as it was.
+  // Words a phone sends to a session it has are asked about when its call arrives, as they were.
   setKind('phone')
   meanwhile = () => setTiers(['read'])
-  assert.ok((await start('60')).id)
+  assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'Tests next', key: KEY.replace(/11$/, '60'), ...PHONE }).then(() => 'sent'), 'sent')
+})
+
+test('a phone that may no longer run things, is gone or has paired again while its start is prepared makes no session', async (t) => {
+  const { host, runtime, project, setTiers, setPaired, setKind } = await desk(t)
+  setKind(undefined) // as a phone paired before kinds were kept
+  const create = t.mock.method(runtime, 'createSession')
+  let meanwhile = () => {}
+  const defaults = t.mock.method(runtime, 'defaultSessionOptions', async () => { meanwhile(); return [] })
+  let n = 40
+  for (const keyed of [true, false]) {
+    const start = () => host.call('workspace/session/start', { text: 'Fix the banner', project, ...(keyed ? { key: KEY.replace(/11$/, String(n++)) } : {}), ...PHONE })
+    for (const [why, taken] of [['Run off', () => setTiers(['read', 'answer'])], ['removed', () => setPaired(null)], ['paired again', () => setPaired(2)]] as const) {
+      const before = create.mock.callCount(), asked = defaults.mock.callCount()
+      meanwhile = taken
+      await assert.rejects(start(), { wireCode: 'tierNotGranted', message: 'This phone is no longer allowed to start work on this computer.' }, why)
+      assert.ok(defaults.mock.callCount() > asked, 'it was taken back while the start was prepared')
+      assert.equal(create.mock.callCount(), before, why)
+      setTiers(['read', 'run', 'answer']); setPaired(1)
+    }
+    meanwhile = () => {}
+    assert.ok((await start()).id, 'one that may is started')
+  }
+  // Taken back once the session is made: its first message stays here.
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const make = runtime.createSession.bind(runtime)
+  t.mock.method(runtime, 'createSession', async (...given: Parameters<typeof make>) => { const made = await make(...given); setTiers(['read']); return made })
+  const late = await host.call('workspace/session/start', { text: 'Not sent', project, ...PHONE })
+  assert.ok(late.id && late.problem, JSON.stringify(late))
+  assert.deepEqual(said, [])
 })
 
 test('a browser with Start work alone reaches a session only while it asks, at the moment the words would go', async (t) => {

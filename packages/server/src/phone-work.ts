@@ -153,6 +153,8 @@ export interface PhoneWorkPorts {
    * throws when it may not. Undefined for any other device, which is asked nothing more than when its call arrived.
    */
   readonly heldDevice?: (device: string) => (() => void) | undefined
+  /** The same for a new conversation, asked of a phone as well as a browser. */
+  readonly heldSessionStart?: (device: string) => (() => void) | undefined
   /**
    * For a browser: whether its words may reach this session now, asked again each time. One that may start work and
    * not answer writes only where every approval is left to someone who may. `joins`: into the turn that is running.
@@ -1546,11 +1548,12 @@ export class PhoneWork {
 
   /** A start, once per key when there is one. A key in use elsewhere, or a start that may have been made, is said and not tried again. */
   async sessionStart(params: HostParams<'workspace/session/start'>): Promise<HostResult<'workspace/session/start'>> {
-    const { key, device: _device, phone: _phone, ...start } = params
-    if (key === undefined) return this.#sessionStart(start, true)
+    const { key, device: _device, phone, ...start } = params
+    const held = phone === undefined ? undefined : this.#ports.heldSessionStart?.(phone)
+    if (key === undefined) return this.#sessionStart(start, true, held ? { effectStarted: stillHeld(held), firstMessage: stillHeld(held) } : {})
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Start this on the desk.')
-    const browser = this.#ports.deviceKind?.(device.id) === 'browser', held = this.#ports.heldDevice?.(device.id)
+    const browser = this.#ports.deviceKind?.(device.id) === 'browser'
     const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', async () => {
       // From the moment a session may have been made, only its id settles the key: a second one is never made for it.
       let began = false, refused = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
