@@ -10169,6 +10169,15 @@ computer stays in view: Codex states that Workspace write asks before each
 edit where its Windows sandbox is not ready as one option note under the
 list, rather than as that row's second line.
 
+On Linux the system may not let that sandbox start at all: a new Ubuntu 24.04
+does not. Codex has no call that says so, and its cards ask to "retry without
+sandbox" as if the command were at fault. So the adapter has Codex run a
+program that does nothing inside the sandbox, in the background, when it is up
+and as each turn starts, and such a card then says what stands in the way. The
+card and not a note under the list: it is where the person decides, a phone
+shows it, and an open list would go on saying it after the fix, which needs no
+restart.
+
 The same audit found menus whose rows grew a line only while something
 ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
 moment printed every hover at once. Changing what `disabled` does would have

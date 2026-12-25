@@ -286,20 +286,42 @@ host. For Claude Code, once its own command is installed there:
 [Getting started](getting-started.md) shows how to write a row for any other agent.
 `harnessdesk agents` shows what the host found.
 
+### If Codex's sandbox cannot start
+
 Codex runs its commands in a sandbox of its own, and a new Ubuntu 24.04 machine
-refuses to start it: each command fails or asks to run without the sandbox, and the
-agent says that loopback networking could not be set up. Let that one program through,
-as [its own guide](https://developers.openai.com/codex/concepts/sandboxing) says to:
+refuses to start it. You see it in one of these ways:
+
+- A command fails at once with `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`.
+- A card, on the desktop or on your phone, asks to retry without the sandbox and says
+  that the computer the agent runs on does not let its sandbox start.
+
+Let that one program through, as
+[its own guide](https://developers.openai.com/codex/concepts/sandboxing) says to.
+If `/etc/apparmor.d/bwrap-userns-restrict` is there already, these commands leave it alone:
+somebody has decided about it, so find out what first.
 
 ```sh
 sudo apt install bubblewrap apparmor-profiles
-sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
-sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+test ! -e /etc/apparmor.d/bwrap-userns-restrict &&
+  sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ &&
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 codex sandbox -- /bin/true && echo "The sandbox works."
 ```
 
-The system's own limit stays on for every other program, and the host does not have to
-be started again. From Ubuntu 25.04 on, installing `bubblewrap` is enough.
+The system's own limit stays on for every other program, the rule holds after a
+restart, and the host does not have to be started again. From Ubuntu 25.04 on,
+installing `bubblewrap` is enough.
+
+To take back the rule you added:
+
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict &&
+  sudo rm /etc/apparmor.d/bwrap-userns-restrict
+```
+
+The two packages can stay: without the rule the sandbox does not start again.
+
+### Sign them in
 
 An agent on the machine signs in with its own tool, there. `ssh` in and run its
 command, or let a paired phone do it: turn on `phone sign-ins <id>` for that

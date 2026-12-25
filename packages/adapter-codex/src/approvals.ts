@@ -19,6 +19,7 @@ import {
   mapUserInputApproval,
   toUserInputResponse,
 } from './mapping/approvals.js'
+import type { SandboxCheck } from './sandbox-check.js'
 
 /**
  * The approval queue.
@@ -60,7 +61,15 @@ export class ApprovalRouter {
   readonly #pending = new Map<string, Entry>()
   #generation = generation()
 
-  constructor(private readonly emit: (event: AgentEvent) => void) {}
+  constructor(
+    private readonly emit: (event: AgentEvent) => void,
+    private readonly sandbox?: Pick<SandboxCheck, 'explain'>,
+  ) {}
+
+  /** Codex asks to go on without its sandbox and does not say when it never started. The card does. */
+  #explained(approval: Approval): Approval {
+    return approval.reason && this.sandbox ? { ...approval, reason: this.sandbox.explain(approval.reason) } : approval
+  }
 
   /** The approval id for a request of the current app-server process: its number, named for the process. */
   #key(requestId: string | number): string {
@@ -83,13 +92,13 @@ export class ApprovalRouter {
             ? lookupCommand(request.params.threadId, request.params.itemId)
             : undefined
         const mapped = mapCommandApproval(key, request.params, running)
-        this.#enqueue(key, mapped.approval, mapped.raw, responder)
+        this.#enqueue(key, this.#explained(mapped.approval), mapped.raw, responder)
         return true
       }
       case 'item/fileChange/requestApproval': {
         const changes = lookupChanges(request.params.threadId, request.params.itemId) ?? []
         const mapped = mapFileChangeApproval(key, request.params, changes)
-        this.#enqueue(key, mapped.approval, mapped.raw, responder)
+        this.#enqueue(key, this.#explained(mapped.approval), mapped.raw, responder)
         return true
       }
       case 'item/permissions/requestApproval': {

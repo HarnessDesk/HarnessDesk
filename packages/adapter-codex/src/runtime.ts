@@ -105,6 +105,7 @@ import {
 } from './mapping/options.js'
 import { CODEX_RUNTIME_ID, mapSession, mapSummary } from './mapping/session.js'
 import { isClosingRefusal, ThreadReleases } from './releases.js'
+import { SandboxCheck } from './sandbox-check.js'
 import { ReviewTurns } from './review-turns.js'
 import { findRollout, salvageSession } from './salvage.js'
 import { CodexSession } from './session.js'
@@ -293,6 +294,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly #logger: CodexLogger | undefined
   readonly #approvals: ApprovalRouter
   readonly #catalog: CodexCatalog
+  readonly #sandbox: SandboxCheck
   /** Codex's filesystem view; see `RuntimeFiles` for what it is and is not. */
   readonly files: CodexFiles
   /** Sandboxed processes over `command/exec`; see `RuntimeProcesses`. */
@@ -467,6 +469,7 @@ export class CodexRuntime implements AgentRuntime {
     }
     this.#server = new CodexAppServer(serverOptions)
     this.#catalog = new CodexCatalog(this.#server)
+    this.#sandbox = new SandboxCheck(this.#server)
     this.files = new CodexFiles(this.#server)
     this.processes = new CodexProcesses(this.#server, (session) =>
       this.#sessions.get(session)?.permissionProfile(),
@@ -475,7 +478,7 @@ export class CodexRuntime implements AgentRuntime {
     this.tasks = new CodexTasks(this.#server, (sessionId, tasks) =>
       this.#emit({ type: 'session/tasks', sessionId, tasks }),
     )
-    this.#approvals = new ApprovalRouter((event) => this.#emit(event))
+    this.#approvals = new ApprovalRouter((event) => this.#emit(event), this.#sandbox)
 
     this.#disposeServer.push(
       this.#server.onNotification((notification) => {
@@ -490,6 +493,7 @@ export class CodexRuntime implements AgentRuntime {
             if (call.thread === id || call.root === id) call.controller.abort()
           }
         }
+        if (notification.method === 'turn/started') this.#sandbox.ask()
         if (this.#releases.ends(notification)) return
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
@@ -2638,6 +2642,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#discoveredFailure = null
     }
     if (state.type === 'ready') this.#version = state.installation.version
+    if (state.type === 'ready') this.#sandbox.ask()
+    else this.#sandbox.forget()
     if (state.type !== 'ready') {
       // A restarted app-server has no memory of live threads or watches. Drop
       // the handles so the host resumes rather than sending turns into a dead
