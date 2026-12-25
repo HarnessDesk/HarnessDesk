@@ -548,6 +548,17 @@ export class SerialRun {
 
 export const CORRUPT_RUN = 'A saved flow run could not be read. Restore its state file before starting another run.'
 
+/**
+ * A browser's stamp as the file has it. A build that knows phones and not browsers refuses a Run whose door it cannot
+ * name, and passes over a field it does not know: so the file says a paired phone's door, and beside it which device.
+ */
+const browserOriginOnDisk = (by: NonNullable<FlowExecution['startedBy']>) => ({ ...by, via: 'phone' as const, device: 'browser' as const })
+/** The stamp as this build has it, from either spelling. */
+export const originFromDisk = (startedBy: unknown): unknown => {
+  const { device, ...by } = (startedBy ?? {}) as Record<string, unknown>
+  return by['via'] === 'phone' && device === 'browser' ? { ...by, via: 'browser' } : startedBy
+}
+
 /** `flows-v2/` under the host's state: one file per run, written whole, synced and renamed into place. */
 export class ExecutionFiles {
   constructor(readonly dir: string) {}
@@ -563,7 +574,7 @@ export class ExecutionFiles {
     const temporary = `${target}.${process.pid}.${Date.now()}.writing`
     const handle = await open(temporary, 'wx', 0o600)
     try {
-      await handle.writeFile(JSON.stringify(run.mentionStopOnce ? { ...run, version: 3 } : run), 'utf8')
+      await handle.writeFile(JSON.stringify({ ...run, ...(run.mentionStopOnce ? { version: 3 } : {}), ...(run.startedBy?.via === 'browser' ? { startedBy: browserOriginOnDisk(run.startedBy) } : {}) }), 'utf8')
       await handle.sync()
     } finally {
       await handle.close()

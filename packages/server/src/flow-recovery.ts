@@ -8,7 +8,7 @@ import {
 import { flowInputDigest, flowOperation, frozenStepInput } from './flow-host-steps.js'
 
 import { compileFlowPolicy, overrideFlowSeats, parseFlowPolicy } from './flow-policy.js'
-import { flowRevision, sourceDigest, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
+import { flowRevision, originFromDisk, sourceDigest, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
 import { findingJournalOf } from './findings/journal.js'
 import { publicationOf } from './findings/publication.js'
 import { isRevisionName } from './git-revision.js'
@@ -332,7 +332,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     !['logicalGoalId', 'contractDigest', 'startId', 'stepId'].every(key => text(lead[key]) && lead[key] !== '') ||
     !/^[a-f0-9]{64}$/.test(String(lead['contractDigest'])) ||
     lead['base'] !== undefined && (!text(lead['base']) || !/^[a-f0-9]{40,64}$/.test(lead['base'])))) bad('has unreadable Lead authority')
-  const startedBy = raw['startedBy']
+  const startedBy = originFromDisk(raw['startedBy'])
   if (startedBy !== undefined && startedBy !== null && (!object(startedBy) || (startedBy['via'] !== 'cli' && startedBy['via'] !== 'mcp' && startedBy['via'] !== 'phone' && startedBy['via'] !== 'browser' && startedBy['via'] !== 'assistant') ||
     !text(startedBy['client']) || !startedBy['client'] ||
     // A paired device's start also says what the device was called and which request it was; neither is ever on another door's stamp.
@@ -539,7 +539,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     if (raw['brief'] !== brief) bad('brief does not match its frozen input')
   }
   const selected = (compiled as unknown as StoredFlowExecution['compiled']).pluginSource
-  const run = { ...raw, version: 2, ...(selected && raw['stepProject'] === undefined ? { stepProject: selected.root } : {}) } as unknown as StoredFlowExecution
+  const run = { ...raw, version: 2, ...(startedBy ? { startedBy } : {}), ...(selected && raw['stepProject'] === undefined ? { stepProject: selected.root } : {}) } as unknown as StoredFlowExecution
   if (!validSteps(run)) bad('has an inconsistent host step journal')
   return run
 }
