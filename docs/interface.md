@@ -2661,18 +2661,21 @@ spends nothing new, and with no reset known the conversation stays stopped.
 Another account of the same agent is always the person's own pick, from that
 list, for that one time. It is never the answer offered first, and while
 **Always do this** is ticked its row is held and says **You pick an account each
-time**. A desk that had such a rule from before asks instead, and one line in the
+time**. An agent stands for one account there, the first in the person's order that
+is signed in: when that one is out the agent is not offered, and one that already ran
+out on this conversation is not offered again. Their other accounts are in the list. A desk that had such a rule from before asks instead, and one line in the
 bell says so.
 
 **Continue with another agent** moves the work by itself to the other agent with
-the most room, up to three times for one conversation, while the person is there
+the most room, up to three times for one conversation, not counting the person's own
+picks, while the person is there
 or to an agent that has **Work when I'm away** on. Otherwise the card asks. With
 no agent to take it, it waits for a known reset. A Seat whose replacement would
 not start asks again and says why.
 
 When the reset comes, the conversation goes on by itself, once and on the same
 account, in three cases: the person chose **Wait until reset** on that card, which
-is their yes for that one reset; they are there, because a window was used or a
+is their yes for that one reset and the account signed in then; they are there, because a window was used or a
 message sent from a paired phone in the last ten minutes; or the agent has **Work
 when I'm away** on. Otherwise nothing is sent, whatever the rule says, and the card
 asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the

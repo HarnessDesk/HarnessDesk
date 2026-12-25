@@ -11707,7 +11707,13 @@ it, for the Lead alone.
   happens when an account runs out, and on the Lead's. Rejected: a second switch for
   ordinary chats, which would be two answers to one question.
 - **Being there is using a window.** A window says so at most once a minute, while it is
-  used, and nothing of it is kept. An open window nobody touches is not somebody there.
+  used, and nothing of it is kept. An open window nobody touches is not somebody there,
+  nor is one where a card opened and took the focus.
+- **A yes is for the account that ran out.** With somebody else signed in when the reset
+  comes, the desk asks. It keeps a digest to tell them apart, never a name.
+- **An answer is to one question.** A conversation that went on and ran out again asks anew,
+  and an answer still on its way to the question before is refused. A box ticked before
+  the reset is not a rule after it.
 - **A wait an older version left behind is asked about.** It does not say who chose it.
 - **A throttle's pause is not a reset.** A minute or five after "too many requests", the
   same turn is tried again; no allowance came back and no new work starts.
@@ -11725,6 +11731,11 @@ after another by itself. Which account does the work is the person's to say, eac
 - **No "always" for it, anywhere.** Not on the card, not for the desk, not for one agent.
   While the box is ticked, its row says why it can't be picked. The host holds the same
   line: a pick of another account never writes a rule, whatever a window asks for.
+- **An agent stands for one account.** The first signed in, in the person's order: when it
+  is out, the agent is. Two moves in a row would otherwise come back to the first agent's
+  second account, and of two accounts elsewhere the one that resets sooner would be taken.
+  The banner and a new session follow the same line. A signed-out account does give way to
+  the next: it isn't one the person uses.
 - **It holds for every agent alike.** The desk compares the two accounts' agent and
   nothing else, so no agent is named and none is an exception.
 - **"Continue with another agent" is a rule of its own.** It used to be the second half

@@ -12,15 +12,13 @@ const within = async <T>(read: () => Promise<T>, timeoutMs: number): Promise<T |
   } finally { clearTimeout(timer) }
 }
 
-/** The agent an account belongs to. */
-const agentOf = (runtime: AgentRuntime): string => String(runtime.info.slot?.agent ?? runtime.info.id)
-
 /**
  * Where a chat that ran out could go on, for the person to pick from: other agents first, then the other accounts of
  * the same agent. Read-through only: never starts a runtime or shadows its account/configuration.
  */
 export const leadChatCandidates = async (runtimes: readonly AgentRuntime[], exclude: string | undefined,
-  latest: ReadonlyMap<string, RateLimits>, timeoutMs = READ_DEADLINE_MS): Promise<readonly (LeadChatCandidate & { readonly agent: string })[]> => {
+  latest: ReadonlyMap<string, RateLimits>, /** The agent an account belongs to: the host knows, a runtime does not. */ agentOf: (runtime: AgentRuntime) => string,
+  timeoutMs = READ_DEADLINE_MS): Promise<readonly (LeadChatCandidate & { readonly agent: string })[]> => {
   const source = exclude?.slice(0, exclude.indexOf(':'))
   const stuck = runtimes.find(runtime => runtime.info.id === source), same = (runtime: AgentRuntime) => stuck !== undefined && agentOf(runtime) === agentOf(stuck)
   const rest = runtimes.filter(runtime => runtime.info.id !== source)

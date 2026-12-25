@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   CarryOnStaleError,
@@ -23,6 +23,7 @@ import {
 
 import {
   CONTINUE_TEXT,
+  agentsTried,
   chooseModel,
   decide,
   limitCauseOf,
@@ -128,6 +129,8 @@ export interface CarryOnPorts {
    * are away. Asked when a reset comes that nobody said to go on at.
    */
   readonly mayGoOn: (runtime: string) => Promise<boolean>
+  /** Who is signed in to it now, as one opaque value; null when the agent does not say. */
+  readonly signedInAs: (runtime: string) => Promise<string | null>
   /** A fresh meter read of one account, null when it has none. */
   readonly meter: (runtime: string) => Promise<CarryOnMeter | null>
   readonly models: (runtime: string) => Promise<readonly ModelInfo[]>
@@ -225,8 +228,8 @@ export interface EndedTurn {
 const firstReset = (now: number, ...readings: readonly (number | null | undefined)[]): number | null =>
   readings.find((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > now) ?? null
 
-/** Moves this incident has made. A rule stops at `CARRY_ON_HOPS`; the person's own picks go on, up to what a record holds. */
-const nextHop = (record: CarryOnRecord): number => Math.min(CARRY_ON_HOPS_KEPT, record.hops + 1)
+/** Moves a rule has made for this incident, which stops at `CARRY_ON_HOPS`. The person's own pick is not one of them. */
+const nextHop = (record: CarryOnRecord, picked?: true): number => picked ? record.hops : Math.min(CARRY_ON_HOPS_KEPT, record.hops + 1)
 
 const joinNotes = (...notes: readonly (string | undefined)[]): string | undefined => {
   const kept = notes.filter((one): one is string => !!one)
@@ -389,12 +392,12 @@ export class CarryOnService {
     }).join('; ')
   }
 
-  #target(candidate: CarryOnCandidate, mode: CarryOnMode | null, stuckAgent: string): CarryOnTarget {
+  #target(candidate: CarryOnCandidate, mode: CarryOnMode | null, stuckAgent: string, before: ReadonlySet<string>): CarryOnTarget {
     const state = targetStateOf(candidate)
     return {
       runtime: runtimeId(candidate.runtime), name: candidate.name, ...(candidate.account ? { account: candidate.account } : {}),
       mode: mode ?? (candidate.agent === stuckAgent && candidate.sameThread ? 'sameThread' : 'handoff'),
-      tier: candidate.tier, ...(state ? { state } : {}), ...(candidate.agent === stuckAgent ? { sameAgent: true as const } : {}),
+      tier: candidate.tier, ...(state ? { state } : {}), ...(before.has(candidate.agent) ? { sameAgent: true as const } : {}),
     }
   }
 
@@ -402,15 +405,15 @@ export class CarryOnService {
     let target: CarryOnTarget | undefined, others: CarryOnTarget[] = [], wait = record.resetsAt !== null && record.resetsAt > this.#now()
     if (record.state === 'asked') {
       const { otherAgents } = this.ports.policy(record.agent)
-      const action = decide(this.#input(record, 'ask', record.alwaysScope, otherAgents), this.#now())
+      const input = this.#input(record, 'ask', record.alwaysScope, otherAgents), action = decide(input, this.#now()), before = agentsTried(input)
       if (action.kind === 'ask') {
-        target = action.target ? this.#target(action.target, action.mode, record.agent) : undefined
-        others = action.others.map(candidate => this.#target(candidate, null, record.agent))
+        target = action.target ? this.#target(action.target, action.mode, record.agent, before) : undefined
+        others = action.others.map(candidate => this.#target(candidate, null, record.agent, before))
         wait = action.wait
       }
     }
     return {
-      incidentId: record.incidentId, runtime: runtimeId(record.runtime), sessionId: makeSessionId(record.sessionId), owner: record.owner,
+      incidentId: record.incidentId, ...(record.question ? { question: record.question } : {}), runtime: runtimeId(record.runtime), sessionId: makeSessionId(record.sessionId), owner: record.owner,
       state: record.state, cause: record.cause, from: record.from,
       ...(record.to ? { to: record.to } : {}), ...(record.mode ? { mode: record.mode } : {}),
       ...(record.link ? { link: { runtime: runtimeId(record.link.runtime), sessionId: makeSessionId(record.link.sessionId) } } : {}),
@@ -513,10 +516,21 @@ export class CarryOnService {
   async #due(runtime: string, sessionId: string, incident: string, fence: Fence): Promise<void> {
     const record = this.#incidents.get(runtime, sessionId)
     if (!record || record.incidentId !== incident || (record.state !== 'waiting-reset' && record.state !== 'asked') || record.uncertain) return
-    const may = record.throttle || record.agreed || await this.ports.mayGoOn(runtime).catch(() => false)
+    // A timer holds some 24 days: one for a later reset looks again rather than act before it.
+    if (record.nextAt !== null && record.nextAt - this.#now() > 1_000) { this.#arm(record); return }
+    // A yes was for the account that ran out: with somebody else signed in now it says nothing.
+    const now = record.agreed && record.agreedFor ? await this.#who(record) : undefined
+    const other = !!now && now !== record.agreedFor
+    const may = record.throttle || record.agreed && !other || await this.ports.mayGoOn(runtime).catch(() => false)
     if (!fence()) return
     if (may) await this.#goOn(record, fence)
-    else await this.#settle(record, { state: 'asked', nextAt: null })
+    else await this.#settle(record, { state: 'asked', nextAt: null, agreed: undefined, agreedFor: undefined, ...(other ? { note: 'Another account is signed in than when you chose to wait' } : {}) })
+  }
+
+  /** The account signed in now, as a digest that means nothing outside this incident. */
+  async #who(record: CarryOnRecord): Promise<string | undefined> {
+    const name = await this.ports.signedInAs(record.runtime).catch(() => null)
+    return name ? createHash('sha256').update(`${record.incidentId}\0${name}`).digest('hex').slice(0, 32) : undefined
   }
 
   async #goOn(record: CarryOnRecord, fence: Fence): Promise<void> {
@@ -833,7 +847,8 @@ export class CarryOnService {
    */
   async accountChanged(runtime: string): Promise<void> {
     if (this.#closed) return
-    const asked = () => this.#incidents.all().filter(record => record.runtime === runtime && record.state === 'asked' && record.owner !== 'lead')
+    // Past its reset the account has room, and the card asks whether to go on: only an answer clears that.
+    const asked = () => this.#incidents.all().filter(record => record.runtime === runtime && record.state === 'asked' && record.owner !== 'lead' && !this.#back(record))
     if (asked().length === 0) return
     const meter = await this.ports.meter(runtime).catch(() => null)
     if (!meter || meter.known !== true || meter.blocked || meter.reached || this.#closed) return
@@ -853,6 +868,8 @@ export class CarryOnService {
       const stale = (current: CarryOnRecord | undefined) => new CarryOnStaleError(
         'This question has already been answered or has changed.', { incident: current && current.owner !== 'lead' ? this.#view(current) : null })
       if (!record || record.state !== 'asked' || record.owner === 'lead') throw stale(record)
+      // The same incident may ask again after it went on: an answer to the question before is not one to this.
+      if ((decision.question ?? 0) !== (record.question ?? 0)) throw stale(record)
       const fence = this.#fence(record.runtime, record.sessionId)
       if (decision.choice === 'continue') {
         if (!this.#back(record)) throw stale(record)
@@ -869,15 +886,17 @@ export class CarryOnService {
         if (!pick || !pick.signedIn || pick.tier >= 3) throw stale(record)
       }
       if (decision.choice === 'wait' && !(record.resetsAt !== null && record.resetsAt > this.#now())) throw stale(record)
-      const action: CarryOnAction = decision.choice === 'stop' ? { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
-        : decide(await this.#inputFor(record, decision.choice, record.alwaysScope, otherAgents, decision.target), this.#now())
+      const input = decision.choice === 'stop' ? null : await this.#inputFor(record, decision.choice, record.alwaysScope, otherAgents, decision.target)
+      const action: CarryOnAction = input ? decide(input, this.#now()) : { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
       const kind = action.kind === 'move' ? 'move' : action.kind === 'wait' ? 'wait' : action.kind === 'stop' ? 'stop' : undefined
       // Choosing to wait is the yes for this one reset, and is kept with it.
-      const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true } : record
+      const agreedFor = action.kind === 'wait' ? await this.#who(record) : undefined
+      const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true, ...(agreedFor ? { agreedFor } : {}) } : record
       const reserved = kind ? await this.#reserve(agreed, kind === 'move' ? 2 : 1, kind) : record
       if (!reserved) return this.#view(record)
-      // Another account of the same agent is this conversation's answer alone: no rule moves work there.
-      const rule = decision.choice !== 'switch' ? decision.choice : action.kind === 'move' && action.target.agent !== record.agent ? 'handoff' : null
+      // Another account of an agent that ran out is this conversation's answer alone: no rule moves work there.
+      // Nor is an answer after the reset, which is for this once.
+      const rule = this.#back(record) ? null : decision.choice !== 'switch' ? decision.choice : action.kind === 'move' && !agentsTried(input!).has(action.target.agent) ? 'handoff' : null
       if (decision.always && rule) {
         try { await this.ports.writeRule(record.alwaysScope, record.agent, rule) }
         catch { this.ports.problem?.('The carry-on rule could not be saved.') }
@@ -966,7 +985,7 @@ export class CarryOnService {
     // Preserve unknown accepted legacy fields; explicitly reset the previous incident's known transient fields.
     const claimed = await this.#put({
       ...previous, to: undefined, toRuntime: undefined, mode: undefined, link: undefined, watch: undefined,
-      turnStartedAt: undefined, note: undefined, uncertain: undefined, agreed: undefined, throttle: undefined, backoff: undefined, model: undefined,
+      turnStartedAt: undefined, note: undefined, uncertain: undefined, agreed: undefined, agreedFor: undefined, question: undefined, throttle: undefined, backoff: undefined, model: undefined,
       ...(waiting?.length ? { unwritten: waiting } : {}),
       incidentId: randomUUID(), runtime, sessionId, owner, state: 'deciding', cause, turnId, agent,
       from: side(described, runtime, model), ...(model ? { model } : {}),
@@ -986,10 +1005,12 @@ export class CarryOnService {
     const model = this.ports.modelOf(runtime, sessionId)
     const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
-    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, ...kept } = prior
+    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, agreedFor: _f, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId
     const claimed = await this.#put({
       ...kept, runtime, sessionId, state: 'deciding', cause, turnId, agent, from: side(described, runtime, model), ...(model ? { model } : {}),
+      // A new question, about this agent: an answer to the last one does not fit it, nor does the place its rule was read from.
+      question: (prior.question ?? 0) + 1, alwaysScope: rule.from,
       resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null, nextAt: null, lastAt: now, tried,
       handled: [...(prior.handled ?? [carryOnTurnKey(prior.runtime, prior.sessionId, prior.turnId)]), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     } as CarryOnRecord, moved ? { runtime: prior.runtime, sessionId: prior.sessionId } : undefined)
@@ -1022,7 +1043,7 @@ export class CarryOnService {
         {
           const reserved = await this.#reserve(record, 2, 'move')
           if (!reserved) return record
-          return reserved.owner === 'seat' ? this.#moveSeat(reserved, action.target, action.mode, fence) : this.#move(reserved, action.target, action.mode, fence)
+          return reserved.owner === 'seat' ? this.#moveSeat(reserved, action.target, action.mode, fence, action.picked) : this.#move(reserved, action.target, action.mode, fence, action.picked)
         }
     }
   }
@@ -1032,7 +1053,7 @@ export class CarryOnService {
     const at = { runtime: record.runtime, sessionId: record.sessionId }
     const reserved = record.throttle ? record : await this.#reserve(record, 1, 'retry')
     if (!reserved) return
-    let sending = await this.#settle(reserved, { state: 'sending', nextAt: null, turnStartedAt: this.#now(), agreed: undefined })
+    let sending = await this.#settle(reserved, { state: 'sending', nextAt: null, turnStartedAt: this.#now(), agreed: undefined, agreedFor: undefined })
     if (!fence()) { await this.#settleReserved(sending, { state: 'cleared', nextAt: null, throttle: undefined, note: PERSON_FIRST }); return }
     let admitted = false
     try {
@@ -1061,12 +1082,14 @@ export class CarryOnService {
         sending = await this.#cancelStaged(sending)
         await this.#settleReserved(sending, { state: 'cleared', nextAt: null, throttle: undefined, note: PERSON_FIRST }); return
       }
+      // Before its marker is staged nothing can have been sent: the question stands, with every answer still open.
+      if (sending.reservation?.stage === 'reserved') { await this.#settleReserved(sending, { state: 'asked', nextAt: null, note: 'It could not be opened again; nothing was sent' }); return }
       await this.#settle(sending, { state: 'asked', nextAt: null, uncertain: true,
         note: admitted ? 'The retry may have been sent; its marker remains protected.' : 'The retry could not be confirmed; its marker remains protected.' })
     }
   }
 
-  async #move(record: CarryOnRecord, target: CarryOnCandidate, mode: CarryOnMode, fence: Fence): Promise<CarryOnRecord> {
+  async #move(record: CarryOnRecord, target: CarryOnCandidate, mode: CarryOnMode, fence: Fence, picked?: true): Promise<CarryOnRecord> {
     const from = { runtime: record.runtime, sessionId: record.sessionId }
     const destination = this.ports.describe(target.runtime)
     const models = await this.ports.models(target.runtime).catch((): readonly ModelInfo[] => [])
@@ -1083,7 +1106,7 @@ export class CarryOnService {
     const tried = [...new Set([...record.tried, record.runtime, target.runtime])].slice(-16)
     // The send is guarded: on disk before it leaves, so a restart asks rather than resends.
     let current = await this.#settle(record, {
-      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record),
+      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record, picked),
       ...(chosen.note ? { note: chosen.note } : {}),
     })
     /**
@@ -1199,7 +1222,7 @@ export class CarryOnService {
    * only, for a seat whose role reads blind. A candidate the run refuses now is
    * skipped, and the rule decides again as if it had been tried.
    */
-  async #moveSeat(record: CarryOnRecord, target: CarryOnCandidate, mode: CarryOnMode, fence: Fence): Promise<CarryOnRecord> {
+  async #moveSeat(record: CarryOnRecord, target: CarryOnCandidate, mode: CarryOnMode, fence: Fence, picked?: true): Promise<CarryOnRecord> {
     const seat = this.ports.seat
     const from = { runtime: record.runtime, sessionId: record.sessionId }
     if (!seat) return this.#act(record, { kind: 'stop', phase: 'stopped', note: 'this desk cannot replace a seat' }, fence)
@@ -1218,7 +1241,7 @@ export class CarryOnService {
     const blind = (await seat.of(from.runtime, from.sessionId).catch(() => null))?.blind === true
     if (!fence()) return this.#settleReserved(record, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
     let current = await this.#settle(record, {
-      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record), ...(note ? { note } : {}),
+      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record, picked), ...(note ? { note } : {}),
     })
     if (!fence()) return this.#settleReserved(current, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
     const ask = (how: CarryOnMode) => seat.replace(from, { runtime: target.runtime, mode: how, ...(chosen.model ? { model: chosen.model } : {}) })

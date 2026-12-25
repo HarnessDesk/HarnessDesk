@@ -5631,7 +5631,7 @@ export class Host {
         busy: id => this.#leadChatBusy(id),
         candidates: exclude => leadChatCandidates(this.#phoneWorkView().startableAgents().flatMap(id => {
           const runtime = this.#runtimes.get(id); return runtime ? [runtime] : []
-        }), exclude, this.#leadChatLimits),
+        }), exclude, this.#leadChatLimits, runtime => this.#agentOf(runtime)),
         limits: async id => {
           const runtime = runtimeId(id.slice(0, id.indexOf(':')))
           const cached = this.#leadChatLimits.get(runtime), agent = this.#runtimes.get(runtime)
@@ -8168,6 +8168,26 @@ export class Host {
     return `${this.#carryOnHandle(live)}@${this.registry.opens(runtime, id).opened}`
   }
 
+  /** The agent an account belongs to: several of one agent are runtimes of their own. */
+  #agentOf(runtime: AgentRuntime): string { return String(this.#infoOf(runtime).slot?.agent ?? runtime.info.id) }
+
+  /** The same list, with the accounts of one agent in the person's own order; the agents keep their places. */
+  #inAccountOrder(all: readonly AgentRuntime[]): AgentRuntime[] {
+    const saved = this.#state.state.preferences['accountPools']
+    const pools = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved as Record<string, { readonly order?: unknown } | undefined> : {}
+    const own = new Map<string, AgentRuntime[]>()
+    for (const runtime of all) { const agent = this.#agentOf(runtime), list = own.get(agent); if (list) list.push(runtime); else own.set(agent, [runtime]) }
+    for (const [agent, list] of own) {
+      const order = pools[agent]?.order
+      const rank = (runtime: AgentRuntime) => {
+        const at = Array.isArray(order) ? order.indexOf(String(runtime.info.id)) : -1
+        return at === -1 ? Number.MAX_SAFE_INTEGER : at
+      }
+      list.sort((a, b) => rank(a) - rank(b))
+    }
+    return all.map(runtime => own.get(this.#agentOf(runtime))!.shift()!)
+  }
+
   #buildCarryOn(): CarryOnService {
     const preferences = () => this.#state.state.preferences
     const pools = () => {
@@ -8175,7 +8195,7 @@ export class Host {
       return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, { readonly order?: unknown; readonly whenOut?: string } | undefined> : {}
     }
     const runtimeOf = (id: string) => this.#runtimes.get(runtimeId(id))
-    const agentOf = (runtime: AgentRuntime) => String(this.#infoOf(runtime).slot?.agent ?? runtime.info.id)
+    const agentOf = (runtime: AgentRuntime) => this.#agentOf(runtime)
     const key = (runtime: string, sessionId: string) => ({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
     const cannotStart = (runtime: AgentRuntime) => {
       const health = runtime.health()
@@ -8202,30 +8222,30 @@ export class Host {
         if (!runtime) return null
         const info = this.#infoOf(runtime), agent = agentOf(runtime)
         const siblings = [...this.#runtimes.values()].filter(one => agentOf(one) === agent)
-        const report = this.#usageService.cached(runtime.info.id)
         const account = info.slot?.gateway?.name ?? (siblings.length > 1 ? `account ${siblings.indexOf(runtime) + 1}` : undefined)
         return {
           id, agent, name: info.presentation.name, ...(account ? { account } : {}),
           sessionStore: runtime.sessionStore ?? null, ownSessions: info.slot?.ownSessions === true, gateway: info.slot?.gateway !== undefined,
           // A runtime not started yet is started by the resume or create that uses it; one that cannot start at all is
-          // as good as signed out, and the meter's own refusal is the one sign-out signal the host holds without asking.
-          signedIn: !cannotStart(runtime) && report?.error?.needsSignIn !== true,
+          // as good as signed out. What the desk last read of the account says the rest, without asking.
+          signedIn: !cannotStart(runtime) && !this.#needsSignIn(runtime.info.id),
           resume: info.capabilities.resume === true,
         }
       },
-      runtimes: () => {
-        const all = [...this.#runtimes.values()]
-        // Within one agent, the person's own pool order; across agents, as the desk lists them.
-        const rank = (runtime: AgentRuntime) => {
-          const order = pools()[agentOf(runtime)]?.order
-          const at = Array.isArray(order) ? order.indexOf(String(runtime.info.id)) : -1
-          return at === -1 ? Number.MAX_SAFE_INTEGER : at
-        }
-        return all.map((runtime, at) => ({ runtime, at })).sort((a, b) =>
-          agentOf(a.runtime) === agentOf(b.runtime) ? rank(a.runtime) - rank(b.runtime) || a.at - b.at : a.at - b.at)
-          .map(({ runtime }) => String(runtime.info.id))
-      },
+      // Within one agent, the person's own pool order; across agents, as the desk lists them.
+      runtimes: () => this.#inAccountOrder([...this.#runtimes.values()]).map(runtime => String(runtime.info.id)),
       mayGoOn: id => this.#mayGoOn(id),
+      signedInAs: async id => {
+        const runtime = runtimeOf(id)
+        if (!runtime?.info.capabilities.account) return null
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000); timer.unref() })
+        try {
+          const read = await Promise.race([runtime.getAccount(), late])
+          const names = (read?.accounts ?? []).filter(one => !one.anonymous).map(one => `${one.kind} ${one.email ?? one.label}`)
+          return names.length ? names.sort().join('\n') : null
+        } finally { clearTimeout(timer) }
+      },
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
         let timer: ReturnType<typeof setTimeout> | undefined

@@ -107,7 +107,7 @@ export interface CarryOnTarget {
   /** The pacing tier: 0 room with a known reset, 1 room with the reset unknown, 2 nearly spent, 3 out. */
   readonly tier: 0 | 1 | 2 | 3
   readonly state?: CarryOnTargetState
-  /** Another account of the agent that ran out: picked by hand each time, never the first answer and never a rule. */
+  /** Another account of an agent that already ran out here: picked by hand each time, never the first answer and never a rule. */
   readonly sameAgent?: true
 }
 
@@ -120,6 +120,8 @@ export interface CarryOnKey {
 /** One incident, as the renderer sees it: no email and no paths. */
 export interface CarryOnIncidentView {
   readonly incidentId: string
+  /** Which question of this incident it is: one that went on and reached a limit again asks anew. Absent for the first. */
+  readonly question?: number
   readonly runtime: RuntimeId
   readonly sessionId: SessionId
   readonly owner: CarryOnOwner
@@ -165,6 +167,8 @@ export type CarryOnDecisionChoice = (typeof CARRY_ON_DECISIONS)[number]
 /** The person's answer to an `asked` incident. */
 export interface CarryOnDecision {
   readonly incidentId: string
+  /** The `question` the card showed. An answer to an earlier one is refused: it was about another limit. */
+  readonly question?: number
   readonly choice: CarryOnDecisionChoice
   /** A runtime from the card's candidates; absent takes the top one. The host checks it, not the validator. */
   readonly target?: RuntimeId

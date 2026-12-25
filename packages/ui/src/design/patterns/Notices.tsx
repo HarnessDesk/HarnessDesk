@@ -466,7 +466,9 @@ export const DecisionNotice = ({
   /** Said under the answers, such as the reason the last one was refused. */
   children?: ReactNode
 }) => {
-  const [remember, setRemember] = useState(false)
+  const [ticked, setRemember] = useState(false)
+  // Without its box on screen there is nothing to remember, whatever was ticked before.
+  const remember = always !== undefined && ticked
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null)
   const hintId = useId()
   const lead: NoticeMessage = { id: 'decision', tone, title: message, ...(mark ? { mark } : {}) }

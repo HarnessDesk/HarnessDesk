@@ -26,7 +26,6 @@ it('an open window nobody touches says nothing; one in use says so at most once 
   vi.advanceTimersByTime(60 * PERSON_HERE_EVERY_MS)
   expect(personHere).not.toHaveBeenCalled()
   press(); press()
-  window.dispatchEvent(new Event('pointermove'))
   expect(personHere).toHaveBeenCalledTimes(1)
   vi.advanceTimersByTime(PERSON_HERE_EVERY_MS)
   expect(personHere, 'and not again until it is used again').toHaveBeenCalledTimes(1)
@@ -43,4 +42,15 @@ it('a hidden window is not somebody there, and a clock set back does not silence
   vi.setSystemTime(Date.now() - 3_600_000)
   press()
   expect(personHere).toHaveBeenCalledTimes(2)
+})
+
+it('focus moved by the page, or a page moving under a resting pointer, is nobody', () => {
+  const field = document.body.appendChild(document.createElement('input'))
+  field.focus()
+  const move = (x: number) => window.dispatchEvent(new MouseEvent('pointermove', { screenX: x, screenY: 5 }))
+  move(5); move(5)
+  expect(personHere).not.toHaveBeenCalled()
+  move(6)
+  expect(personHere).toHaveBeenCalledTimes(1)
+  field.remove()
 })

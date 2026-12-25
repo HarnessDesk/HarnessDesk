@@ -27,6 +27,8 @@ interface Rig {
   readonly rules: { scope: CarryOnScope; agent: string; choice: string }[]
   readonly timers: { at: number; run: () => void; cancelled: boolean }[]
   clock: number
+  /** Who the agent says is signed in. */
+  signedInAs: string | null
   /** Runs every timer due by `clock`. */
   readonly tick: (to: number) => Promise<void>
   readonly reopen: (over?: Partial<CarryOnPorts>) => CarryOnService
@@ -48,7 +50,7 @@ const picking = (service: CarryOnService): CarryOnService => {
     const took = await ended(runtime, sessionId, ...rest)
     const asked = service.list().find(one => one.runtime === runtime && one.sessionId === sessionId && one.state === 'asked' && !one.note)
     const target = asked?.others.find(one => one.sameAgent) ?? asked?.choices.target
-    if (asked && target) await service.decide({ incidentId: asked.incidentId, choice: 'switch', target: target.runtime, always: false })
+    if (asked && target) await service.decide({ incidentId: asked.incidentId, ...(asked.question ? { question: asked.question } : {}), choice: 'switch', target: target.runtime, always: false })
     return took
   }
   return service
@@ -72,7 +74,7 @@ const rig = async (t: TestContext, options: {
   const file = join(dir, 'carry-on', 'incidents.json')
   const state = {
     calls: [] as string[], published: [] as Rig['published'], marks: [] as Rig['marks'], rules: [] as Rig['rules'],
-    timers: [] as Rig['timers'], clock: 1_000_000_000,
+    timers: [] as Rig['timers'], clock: 1_000_000_000, signedInAs: null as string | null,
   }
   const available = options.available ?? ['codex', 'codex-2', 'claude']
   let created = 0
@@ -89,6 +91,7 @@ const rig = async (t: TestContext, options: {
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
     mayGoOn: async () => !options.away,
+    signedInAs: async () => state.signedInAs,
     rank: () => ({ tier: 1, resetsAt: null }),
     meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
@@ -270,6 +273,91 @@ test('a wait an older desk left behind says nothing of who chose it, so it is as
   assert.equal(r.service.list()[0]?.choices.continue, true)
 })
 
+test('a yes to waiting is for the account that ran out, not for one signed in since', async t => {
+  for (const [later, sent] of [['jane', true], ['other', false], [null, true]] as const) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+    r.signedInAs = 'jane'
+    await r.service.ended('codex', 's1', LIMIT)
+    await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+    assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
+    r.signedInAs = later
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.equal(r.calls.length > 0, sent, String(later))
+    if (!sent) assert.deepEqual([r.service.list()[0]?.choices.continue, r.service.list()[0]?.note], [true, 'Another account is signed in than when you chose to wait'])
+  }
+})
+
+test('a reset further off than a timer can hold is not acted on early', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + 30 * 24 * HOUR })
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.service.decide({ incidentId: r.service.list()[0]!.incidentId, choice: 'wait', always: false })
+  // `setTimeout` gives up at some 24 days: the timer fires then, whatever it was set to.
+  r.clock = 1_000_000_000 + 2_147_483_647
+  r.timers.findLast(timer => !timer.cancelled)!.run()
+  await r.service.idle()
+  assert.deepEqual([r.calls.length, r.service.list()[0]?.state], [0, 'waiting-reset'])
+  await r.tick(1_000_000_000 + 30 * 24 * HOUR + 1_250)
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('a sign-in read after the reset leaves the question whether to go on', async t => {
+  const options = { choice: 'ask' as const, resetsAt: 1_000_000_000 + HOUR, reached: true, away: true }
+  const r = await rig(t, options)
+  await r.service.ended('codex', 's1', LIMIT)
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  options.reached = false
+  await r.service.accountChanged('codex')
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('going on where the agent no longer opens says so, and every answer still works', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  let open = false
+  const service = r.reopen({ resume: async (runtime, id) => { if (!open) throw new Error('signed out'); r.calls.push(`resume ${runtime} ${id}`); return `handle ${runtime} ${id}` } })
+  await service.ended('codex', 's1', LIMIT)
+  const { incidentId } = service.list()[0]!
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await service.idle()
+  const after = await service.decide({ incidentId, choice: 'continue', always: false })
+  assert.deepEqual([after.state, after.choices.continue, after.note], ['asked', true, 'It could not be opened again; nothing was sent'])
+  assert.equal((await disk(r.file)).records[0]!['reservation'], undefined)
+  open = true
+  await service.decide({ incidentId, choice: 'continue', always: false })
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+})
+
+test('an answer to the question before is refused by the one that follows it, whose rule is the new agent’s', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  const service = r.reopen({ policy: agent => ({ choice: 'ask', from: agent === 'claude' ? 'agent' : 'desk', otherAgents: true }) })
+  await service.ended('codex', 's1', LIMIT)
+  const first = service.list()[0]!
+  assert.equal(first.question, undefined)
+  await service.decide({ incidentId: first.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  await service.idle()
+  await service.ended('claude', 'new-1', { ...LIMIT, id: 'continuation-turn' })
+  const second = service.list()[0]!
+  assert.deepEqual([second.incidentId, second.runtime, second.question, second.state], [first.incidentId, 'claude', 1, 'asked'])
+  const stale = (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale'
+  await assert.rejects(service.decide({ incidentId: first.incidentId, choice: 'wait', always: false }), stale)
+  assert.equal((await disk(r.file)).records[0]!['agreed'], undefined)
+  // The agent it began on has another account: the person's to pick, never offered first and never a rule.
+  assert.equal(second.choices.target, undefined)
+  assert.deepEqual(second.others.map(one => [one.runtime, one.sameAgent]), [['codex-2', true]])
+  await service.decide({ incidentId: second.incidentId, question: 1, choice: 'wait', always: true })
+  assert.deepEqual(r.rules, [{ scope: 'agent', agent: 'claude', choice: 'wait' }])
+})
+
+test('a pick by the person is none of the moves a rule may make, and an answer after the reset is never a rule', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await r.service.ended('codex', 's1', LIMIT)
+  const { incidentId } = r.service.list()[0]!
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await r.service.decide({ incidentId, choice: 'switch', target: 'claude' as never, always: true })
+  await r.service.idle()
+  assert.deepEqual(r.rules, [])
+  assert.equal((await disk(r.file)).records[0]!['hops'], 0)
+})
+
 test('going on is refused before the reset, and once the conversation has moved on by itself', async t => {
   const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
   await r.service.ended('codex', 's1', LIMIT)
@@ -419,7 +507,8 @@ test('an answer is for one move: the next limit asks again, past the moves a rul
   await service.ended('codex', 's1', LIMIT)
   for (const [at, target] of names.slice(1).entries()) {
     assert.deepEqual([service.list()[0]?.state, sent], ['asked', at])
-    await service.decide({ incidentId: service.list()[0]!.incidentId, choice: 'switch', target: target as never, always: false })
+    const { incidentId, question } = service.list()[0]!
+    await service.decide({ incidentId, ...(question ? { question } : {}), choice: 'switch', target: target as never, always: false })
     await service.idle()
     assert.equal((await disk(r.file)).records[0]!['state'], 'moved', target)
     await service.ended(target, 's1', { ...LIMIT, id: `turn-${sent}` })
@@ -571,7 +660,7 @@ test('a repeated completion of the failed turn after the thread moved sends no s
   assert.equal(sends(r).length, 1, 'the first account’s turn is still fenced')
   const records = (await disk(r.file)).records
   assert.equal(records.length, 1)
-  assert.equal(records[0]!['hops'], 1)
+  assert.deepEqual([records[0]!['runtime'], records[0]!['state'], records[0]!['hops']], ['codex-2', 'moved', 0], 'the person picked it: no move of a rule’s')
 })
 
 test('a send left uncertain by a restart waits for an answer, through any later restart, never for the reset', async t => {
@@ -1156,7 +1245,7 @@ test('a seat asked is answered through the same decide, and a stop hands it back
  */
 for (const queued of [false, true]) test(`a replacement Seat’s brief never ends the watch; a limit on its ${queued ? 'queued ' : ''}continuation carries the same incident on`, async t => {
   const seat = seatPorts({ refuse: { 'codex-2': 'it shares a provider with the work this seat must be independent of' } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  const r = await rig(t, { choice: 'handoff', owner: 'seat', seat: seat.ports })
   let drain: (() => void) | null = null
   const service = r.reopen({
     send: async (runtime, id, text, _kind, _stillOurs, admitted, _seat, accepted) => {

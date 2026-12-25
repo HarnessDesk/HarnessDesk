@@ -49,7 +49,7 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
     setBusy(true)
     setError(null)
     try {
-      await send({ incidentId: incident.incidentId, choice, always, ...(target ? { target } : {}) })
+      await send({ incidentId: incident.incidentId, ...(incident.question ? { question: incident.question } : {}), choice, always, ...(target ? { target } : {}) })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -78,7 +78,9 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
   const info = snapshot.runtimes.find(entry => entry.id === incident.runtime)
   const detail = [billing ? CARRY_ON_BILLING_LINE : carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
   return (
+    // A question of its own starts afresh: a box ticked for the one before does not carry over.
     <DecisionNotice
+      key={`${incident.question ?? 0}${back ? ':back' : ''}`}
       message={message ?? `${carryOnAskedText(incident, carryOnName(incident.from))}.`}
       detail={detail}
       {...(info ? { mark: <RuntimeMark runtime={info} size={14} /> } : {})}

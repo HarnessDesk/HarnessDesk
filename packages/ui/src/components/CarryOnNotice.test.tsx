@@ -170,6 +170,21 @@ it('once the limit has reset it offers going on where it is, for this once, with
   expect([...document.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual(['Beta', 'Alpha · personal'])
 })
 
+it('a box ticked before the reset, or for the question before, is not sent with an answer that shows no box', async () => {
+  vi.setSystemTime(new Date(2026, 10, 11, 17, 0))
+  const { decide } = mount(incident())
+  await act(async () => container.querySelector<HTMLElement>('[data-slot="checkbox"]')!.click())
+  mount(incident({ choices: { ...incident().choices, wait: false, continue: true } }), decide)
+  await act(async () => button('Stop')!.click())
+  expect(decide).toHaveBeenLastCalledWith({ incidentId: 'incident-1', choice: 'stop', always: false })
+
+  mount(incident(), decide)
+  await act(async () => container.querySelector<HTMLElement>('[data-slot="checkbox"]')!.click())
+  mount(incident({ question: 1 }), decide)
+  await act(async () => button('Stop')!.click())
+  expect(decide, 'and the answer says which question it is to').toHaveBeenLastCalledWith({ incidentId: 'incident-1', question: 1, choice: 'stop', always: false })
+})
+
 it('lists only places that can take the work, each kind under its own heading, and switches to the one picked', async () => {
   const TEAM = runtimeId('runtime-a3')
   const { decide } = mount(incident({ others: [

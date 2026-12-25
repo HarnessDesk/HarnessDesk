@@ -57,11 +57,13 @@ test('carryOn/list takes nothing', () => {
 
 test('carryOn/decide takes an incident, a choice, an optional target and always', () => {
   const params = request('carryOn/decide', { incidentId: 'inc-1', choice: 'switch', target: 'codex-2', always: true }).params as HostParams<'carryOn/decide'>
-  assert.deepEqual(params, { incidentId: 'inc-1', choice: 'switch', target: 'codex-2', always: true })
+  assert.deepEqual(params, { incidentId: 'inc-1', question: undefined, choice: 'switch', target: 'codex-2', always: true })
   assert.doesNotThrow(() => request('carryOn/decide', { incidentId: 'inc-1', choice: 'wait', always: false }))
+  assert.doesNotThrow(() => request('carryOn/decide', { incidentId: 'inc-1', question: 2, choice: 'wait', always: false }))
   for (const bad of [
     { incidentId: '', choice: 'stop', always: false },
     { incidentId: 'inc-1', choice: 'ask', always: false },
+    { incidentId: 'inc-1', question: -1, choice: 'stop', always: false },
     { incidentId: 'inc-1', choice: 'switch' },
     { incidentId: 'inc-1', choice: 'switch', always: 'yes' },
     { incidentId: 'x'.repeat(301), choice: 'stop', always: false },

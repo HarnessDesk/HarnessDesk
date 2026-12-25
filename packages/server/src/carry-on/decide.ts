@@ -12,7 +12,7 @@ import type { CarryOnCause, CarryOnChoice, CarryOnMode, CarryOnScope, CarryOnTar
  * accounts share their conversations — the very thread.
  */
 
-/** Moves a rule may make for one incident before it gives up. */
+/** Moves a rule may make for one incident before it gives up. The person's own picks are not counted. */
 export const CARRY_ON_HOPS = 3
 /** What a continued conversation is sent: the words the Lead's retry already uses. */
 export const CONTINUE_TEXT = 'Continue from where you stopped.'
@@ -72,7 +72,7 @@ export type CarryOnAction =
       readonly wait: boolean
       readonly scope: CarryOnScope
     }
-  | { readonly kind: 'move'; readonly target: CarryOnCandidate; readonly mode: CarryOnMode }
+  | { readonly kind: 'move'; readonly target: CarryOnCandidate; readonly mode: CarryOnMode; /** The person picked it: none of the moves a rule may make. */ readonly picked?: true }
   | { readonly kind: 'wait'; readonly resetsAt: number }
   | { readonly kind: 'stop'; readonly phase: 'stopped' | 'exhausted'; readonly note: string }
 
@@ -96,19 +96,30 @@ const modeOf = (candidate: CarryOnCandidate, stuckAgent: string): CarryOnMode =>
 export const targetStateOf = (candidate: CarryOnCandidate): CarryOnTargetState | undefined =>
   !candidate.signedIn ? 'signedOut' : candidate.gateway ? 'apiKey' : candidate.tier >= 2 ? 'nearlyOut' : undefined
 
-/** The other agent the card offers first, and a rule takes: the best one with room. Never an account of the same agent. */
-const bestOther = (input: DecideInput, may: (runtime: string) => boolean = () => true): CarryOnCandidate | null => input.otherAgents
-  ? ranked(input.candidates.filter(candidate => candidate.agent !== input.stuck.agent && automatic(candidate, input.tried) && may(candidate.runtime)))[0] ?? null
-  : null
+/** The agents this conversation has already run out or been tried on: the one it is on now, and those before it. */
+export const agentsTried = (input: Pick<DecideInput, 'stuck' | 'candidates' | 'tried'>): ReadonlySet<string> =>
+  new Set([input.stuck.agent, ...input.candidates.filter(candidate => input.tried.includes(candidate.runtime)).map(candidate => candidate.agent)])
 
-/** The question: another agent first, the reset, and everything else the person can pick, the same agent's accounts last. */
+/**
+ * The other agent the card offers first, and a rule takes: the best one with room. Each agent stands for one account,
+ * the first signed in in the person's order: when that one is out, the agent is. Never an agent tried before, whose
+ * other accounts are the person's to pick.
+ */
+const bestOther = (input: DecideInput, may: (runtime: string) => boolean = () => true): CarryOnCandidate | null => {
+  if (!input.otherAgents) return null
+  const seen = new Set(agentsTried(input))
+  const firsts = input.candidates.filter(candidate => candidate.signedIn && !seen.has(candidate.agent) && seen.add(candidate.agent))
+  return ranked(firsts.filter(candidate => automatic(candidate, input.tried) && may(candidate.runtime)))[0] ?? null
+}
+
+/** The question: another agent first, the reset, and everything else the person can pick, accounts of an agent that ran out last. */
 const ask = (input: DecideInput, wait: boolean): Extract<CarryOnAction, { kind: 'ask' }> => {
   const target = bestOther(input)
   // One this incident already went to is never offered: a switch refuses it, so the card would offer a dead end.
   // A restart that left a send to it unconfirmed says so in the incident's note instead.
   const rest = ranked(input.candidates.filter(candidate => candidate.runtime !== input.stuck.runtime && candidate !== target &&
     candidate.resume && candidate.tier < 3 && !candidate.refused && !input.tried.includes(candidate.runtime) && (input.otherAgents || candidate.agent === input.stuck.agent)))
-  const same = (candidate: CarryOnCandidate) => candidate.agent === input.stuck.agent
+  const before = agentsTried(input), same = (candidate: CarryOnCandidate) => before.has(candidate.agent)
   return { kind: 'ask', target, mode: target ? modeOf(target, input.stuck.agent) : null,
     others: [...rest.filter(candidate => !same(candidate)), ...rest.filter(same)], wait, scope: input.from }
 }
@@ -138,7 +149,7 @@ export const decide = (input: DecideInput, now: number): CarryOnAction => {
       // run out since the card was drawn is not. With none named, it is the one the card offered first.
       const picked = input.target === undefined ? bestOther(input) : input.candidates.find(candidate => candidate.runtime === input.target)
       if (picked && picked.signedIn && picked.resume && picked.tier < 3 && !picked.refused && !input.tried.includes(picked.runtime))
-        return { kind: 'move', target: picked, mode: modeOf(picked, input.stuck.agent) }
+        return { kind: 'move', target: picked, mode: modeOf(picked, input.stuck.agent), picked: true }
       return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
     }
   }

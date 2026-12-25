@@ -1729,6 +1729,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'carryOn/list': goalShape({}),
   'carryOn/decide': goalShape({
     incidentId: atMost(300, isFilled),
+    question: optional(nonNegativeSafeInteger),
     choice: literalUnion(...CARRY_ON_DECISIONS),
     target: optional(atMost(300, isFilled)),
     always: isBoolean,
