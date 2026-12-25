@@ -19054,13 +19054,13 @@ export class Host {
           else this.registry.releaseHolds(record, reply.id)
           try {
             await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
-          } catch (error) {
-            // Not sent: the reply is as much this browser's as it was before.
-            if (hold && this.registry.queuedHold(record, reply.id) === hold) {
+          } finally {
+            // Not sent, and waiting still: it is as much this browser's as it was before.
+            const waits = record.queue.messages.some(message => message.id === reply.id && message.state === 'queued')
+            if (hold && waits && this.registry.queuedHold(record, reply.id) === hold) {
               if (had) this.registry.holdQueued(record, had, reply.id)
               else this.registry.releaseHolds(record, reply.id)
             }
-            throw error
           }
           return
         }

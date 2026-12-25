@@ -655,6 +655,13 @@ test('a Send now that is refused leaves no waiting reply to answer for', async (
   assert.equal(had.filter(hold => hold === one).length, 1)
   await assert.rejects(now('fixed'), /waits until the agent is done/)
   assert.deepEqual([record().queue, holds()], [stopped, had])
+
+  // Not taken on its way, with nothing running: it waits as the person's, not as the browser's.
+  const tomorrow = record().queue.messages.find(message => message.id === before[1]!.id)!
+  runtime.onSend = () => { throw new Error('nothing goes here') }
+  await now(tomorrow.id)
+  assert.equal(record().queue.status, 'paused')
+  assert.deepEqual(holds().filter(Boolean), [one])
 })
 
 test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {

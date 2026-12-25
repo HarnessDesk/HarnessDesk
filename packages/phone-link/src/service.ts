@@ -520,7 +520,8 @@ export class PhoneLinkService {
     // Another connection of the same phone that is still open says it is connected, whatever this one writes.
     // A browser left when it last said something: what its switches count from is never the moment the desk noticed.
     const id = endpoint.device!.id, held = this.registry.get(id)
-    if (this.#closed || !held) return
+    // As the desk closes too, or the hours since it was last written down would be missing from a browser's thirty days.
+    if (!held || (this.#closed && kindOf(held) !== 'browser')) return
     const saved = kindOf(held) === 'browser' ? this.registry.left(id, endpoint.heardAt(this.#now()) ?? 0, this.#now()) : this.registry.touch(id, this.#now())
     void saved.then(() => this.#changed('devices'), error => {
       this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
