@@ -81,11 +81,11 @@ const brief = (io: CommandIo, text: string, beside = 34): string => {
   return rest.length > 0 ? `${first!.trimEnd()}…` : first!
 }
 /**
- * A branch as Git has it. One that does not print as it is can look like another one, so its odd characters are spelled
- * out: a merge is agreed to by this name.
+ * A branch as Git has it. One with a character that is not seen, or that another spelling prints alike, can pass for
+ * another branch, so such a name is spelled out: a merge is agreed to by it.
  */
 const branchName = (name: string): string =>
-  printable(name, Infinity) === name ? name : name.replace(/[^\x21-\x7e]/gu, one => `\\u{${one.codePointAt(0)!.toString(16)}}`)
+  /^[\x21-\x7e\p{L}\p{M}\p{N}]+$/u.test(name) && !/\p{Default_Ignorable_Code_Point}/u.test(name) && name.normalize('NFC') === name ? name : name.replace(/[^\x21-\x7e]/gu, one => `\\u{${one.codePointAt(0)!.toString(16)}}`)
 
 /** Words an agent or a Flow wrote, each line behind a mark of its own, so that none can pass for one this command wrote. */
 const relayed = (io: CommandIo, text: string, more: string): string => {

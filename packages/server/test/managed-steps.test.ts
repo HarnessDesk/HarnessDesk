@@ -219,6 +219,16 @@ test('a branch that prints like another one is spelled out where the person agre
   assert.match(said.shown(), /Merge bbbbbbb into release\/\\u\{212a\}\? \[y\/N\] Merged\. release\/\\u\{212a\} has/)
   assert.doesNotMatch(said.shown(), /release\/[K\u212a]/)
   assert.equal(said.wrote()[0]!.params['expectedBranch'], odd, 'and Git is given its own name')
+  for (const unseen of ['\u00a0', '\ufe0f', '\u034f', '\u3164', '\u2800', '\u{e0100}', '\u200b']) {
+    const beside = desk({ checkedOut: `main${unseen}`, branches: [`main${unseen}`, 'main', 'lane-1'], typed: ['1', 'n'] })
+    await beside.command(['answer'])
+    assert.match(beside.shown(), /Merge bbbbbbb into main\\u\{[0-9a-f]+\}\? /)
+  }
+  for (const plain of ['main', '发布/税', 'größe', 'हिन्दी']) {
+    const seen = desk({ checkedOut: plain, branches: [plain, 'lane-1'], typed: ['1', 'n'] })
+    await seen.command(['answer'])
+    assert.ok(seen.shown().includes(`Merge bbbbbbb into ${plain}? `), plain)
+  }
   const long = `release/${'x'.repeat(200)}/${'y'.repeat(200)}/A`
   const whole = desk({ checkedOut: long, branches: [long, 'lane-1'], typed: ['1', 'n'] })
   await whole.command(['answer'])
