@@ -5,6 +5,24 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.8.0-beta.5 — 2026-12-25
+
+This beta fixes what we found walking through the whole app, from a computer with no agents to a finished Team. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+- **New Team shows its whole Flow.** The Flow was cut off at both sides. It is now drawn as on the Team's own page, with every step's choice of agent in one list above it.
+- **A run says the same thing on every page.** Run history could say Running while the panel said Needs you, and Settled where other pages say Done.
+- **Your answer in a Flow looks like a choice.** The dialog now shows which option is selected.
+- **The jobs list is easier to read.** Roles and answers have plain names, and the buttons line up.
+- **Names stay readable in Split.** An agent's name was cut to two letters. The model's name now gives way first, and the full name is there when you point at it.
+- **The message box spaces its controls evenly.** When an agent has only one mode, it is shown as a word and no longer looks like a menu.
+- **Findings show which filter is on.**
+- **An agent in a Flow gets its card back once, not twice.** When its turn ended without an answer, one turn used up two of its tries.
+- **An agent you install in a terminal is found when you come back to the window.** HarnessDesk used to go on saying Not installed until you opened that agent in Settings.
+- **The install commands in Add a runtime have a Copy button**, and Settings › General has Get help.
+- **A Team's reviewed work can be approved in a project with one branch.** The last step used to ask for a merge into a base branch that did not exist, and only Drop it was left. Show diff now compares with where the Team began.
+- **Start from a Flow on an empty Teams page opens the Flows.**
+- **The list of agents stays put.** It no longer empties or goes back to an older state when one reading of it fails or ends late.
+
 ## 0.8.0-beta.4 — 2026-12-25
 
 Three things lead this beta. You can start and follow a Team from your phone, an assistant you already use can work with HarnessDesk once you allow it, and a Linux machine with no screen can be reached from your phone. All three are off until you turn them on. The phone app is still in testing and not in the App Store yet. If you are on an earlier beta with Updates to get set to Beta, this version arrives by itself.
