@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 const source = fileURLToPath(new URL('./browser-cookie-persistence.mjs', import.meta.url))
-const present = pid => { try { process.kill(-pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; throw error } }
+// EPERM is macOS's answer for a group that has ended and is not reaped yet.
+const present = pid => { try { process.kill(-pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; if (error.code === 'EPERM') return true; throw error } }
 const nodeFixture = (original, child) => {
   // The synthetic executable is Node, not Electron: only Electron accepts
   // --no-sandbox. Production still passes its normal Linux argument.

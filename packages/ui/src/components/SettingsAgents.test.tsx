@@ -86,6 +86,7 @@ const mount = async (
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
     agentCatalog,
+    lookAgain: vi.fn(async () => {}),
     addAgent,
     addAgentTelling: async (request: unknown) => {
       const added = await addAgent(request)
@@ -185,6 +186,53 @@ it.each([true, false])('says a runtime works without its program only when this 
   await mount([{ ...CATALOG[0]!, requires: { command: 'one', found: false, carried } }])
   const row = [...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Agent One'))!
   expect(row.textContent!.includes('Works without one installed')).toBe(carried)
+})
+
+it('reads this Mac again when the person comes back from the terminal, and keeps the list when it cannot', async () => {
+  const missing = { ...CATALOG[0]!, available: false, reason: 'one is not installed on this machine.', requires: { command: 'one', found: false, installCommand: 'npm install -g one' } }
+  const { store, agentCatalog } = await mount([missing])
+  expect(button('Install required')).toBeTruthy()
+
+  // A read that failed answers an empty list, which is no news about this Mac.
+  agentCatalog.mockResolvedValueOnce([])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Install required')).toBeTruthy()
+
+  agentCatalog.mockResolvedValue([CATALOG[0]!])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(store.lookAgain).toHaveBeenCalledTimes(2)
+  expect(button('Install required')).toBeUndefined()
+  expect(button('Add')?.disabled).toBe(false)
+})
+
+it('an older, slower reading does not put a missing agent back over what a later one found', async () => {
+  const missing = { ...CATALOG[0]!, available: false, reason: 'one is not installed on this machine.', requires: { command: 'one', found: false, installCommand: 'npm install -g one' } }
+  const { agentCatalog } = await mount([missing])
+  let slow!: (value: typeof CATALOG) => void
+  agentCatalog.mockImplementationOnce(() => new Promise(resolve => { slow = resolve as typeof slow }))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  agentCatalog.mockResolvedValue([CATALOG[0]!])
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(button('Install required')).toBeUndefined()
+  await act(async () => { slow([missing] as never) })
+  expect(button('Install required')).toBeUndefined()
+  expect(button('Add')?.disabled).toBe(false)
+})
+
+it('keeps the list when reading it after Add fails, and lets a reading that began before still bring the news', async () => {
+  const missing = { ...CATALOG[1]!, key: 'agent-four', name: 'Agent Four', available: false, registered: false, reason: 'four is not installed on this machine.', requires: { command: 'four', found: false, installCommand: 'npm install -g four' } }
+  const { agentCatalog } = await mount([CATALOG[0]!, missing])
+  let slow!: (value: readonly AgentTemplateInfo[]) => void
+  agentCatalog.mockImplementationOnce(() => new Promise(resolve => { slow = resolve as typeof slow }))
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  agentCatalog.mockResolvedValueOnce([])
+  await act(async () => { button('Add')!.click() })
+  expect(container.textContent).toContain('Agent Four')
+  expect(button('Install required')).toBeTruthy()
+  // Added is a fact of the Add, not of the reading after it.
+  expect([...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Agent One'))?.textContent).toContain('Added')
+  await act(async () => { slow([{ ...CATALOG[0]!, registered: true }, { ...missing, available: true, reason: undefined, requires: { command: 'four', found: true } } as AgentTemplateInfo]) })
+  expect(button('Install required')).toBeUndefined()
 })
 
 it('a template that cannot be added has no live button', async () => {
@@ -454,6 +502,15 @@ it('keeps Try again when a search is still typed and the re-read after an add fa
   })
   expect(container.textContent).toContain('could not be reached')
   expect(button('Try again')).toBeDefined()
+})
+
+it('keeps an agent found on this Mac, as added, when reading the registry after its Add fails', async () => {
+  const { acpRegistry } = await mount([CATALOG[2]!], [{ id: 'goose', name: 'Goose', version: '1.0.0', run: 'binary', available: true, registered: false, installed: { path: '/usr/local/bin/goose', version: '1.0.0', channelLabel: 'Homebrew' } }])
+  const row = () => [...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Goose'))
+  acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
+  await act(async () => { row()!.querySelector('button')!.click() })
+  expect(acpRegistry).toHaveBeenCalledTimes(2)
+  expect(row()?.textContent).toContain('Added')
 })
 
 it('search appears with the long list and narrows it to the words a person knows', async () => {

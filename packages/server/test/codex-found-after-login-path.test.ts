@@ -197,3 +197,34 @@ test('and when nothing announces the PATH, the desk asks that Codex again on its
   await until(() => runtime.health().state === 'ready', `the desk never asked again: ${JSON.stringify(runtime.health())}`)
   assert.equal(runtime.info.version, 'codex-cli 0.149.0')
 })
+
+test('a Codex installed while the window was elsewhere is found on the return, without a restart', { skip: process.platform === 'win32', timeout: 30_000 }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hd-codex-return-'))
+  const tools = join(root, 'tools')
+  await mkdir(tools)
+  const launched = process.env['PATH']
+  process.env['PATH'] = tools
+  const runtime = new CodexRuntime({
+    binaryPath: null, discovery: { locations: [] }, clientName: 'harnessdesk-test', codexHome: join(root, 'codex'),
+  })
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')), version: '9.9.9', catalogRefreshMs: 0, retryDelaysMs: [] })
+  host.register(runtime)
+  t.after(async () => {
+    await host.dispose()
+    process.env['PATH'] = launched
+    await rm(root, { recursive: true, force: true })
+  })
+  const reason = () => { const health = runtime.health(); return health.state === 'unavailable' ? health.reason : health.state }
+  await host.start()
+  await until(() => reason() === 'notInstalled', 'the first look did not finish')
+  assert.equal(await runtime.canRunProgram(), false)
+
+  const codex = join(tools, 'codex')
+  await writeFile(codex, `#!/bin/sh\nexec '${process.execPath}' '${FAKE}' "$@"\n`)
+  await chmod(codex, 0o755)
+  assert.equal(await runtime.canRunProgram(), true)
+  assert.equal(reason(), 'notInstalled', 'a look by itself changes nothing that is shown')
+
+  await host.call('runtime/lookAgain', {})
+  await until(() => reason() === 'ready', 'the installed Codex was not found')
+})

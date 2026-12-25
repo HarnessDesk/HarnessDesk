@@ -64,7 +64,7 @@ const ConversationEmptySection = ({
     className={cn(
       'flex w-full max-w-md flex-col [&>p]:m-0',
       spacing === 'tight' ? 'gap-2' : 'gap-4',
-      align === 'center' ? 'items-center text-center [&>[data-slot=inline-parts]]:justify-center' : 'items-stretch text-left',
+      align === 'center' ? 'items-center text-center [&>p]:text-balance [&>[data-slot=inline-parts]]:justify-center' : 'items-stretch text-left',
       className,
     )}
     {...props}

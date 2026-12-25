@@ -2332,6 +2332,43 @@ export class AcpRuntime implements AgentRuntime {
     return this.#discoveredFailure ?? this.#health
   }
 
+  /**
+   * What stands between this runtime and its program, or null when nothing
+   * does, and the launch that was decided on the way.
+   *
+   * 'recheck' runs the host's install scan: a --version probe per copy found,
+   * and possibly a registry version lookup. It skips start-only preflight
+   * checks and changes nothing about what the connection will spawn. A caller
+   * bounds it (`boundedProgramLookup`), a required CLI's resolver included.
+   */
+  async #lookForProgram(): Promise<{ readonly failure: RuntimeHealth | null; readonly launch: AcpLaunchDecision | null | undefined }> {
+    const launch = await this.#config.resolveLaunch?.('recheck')
+    if (launch && 'blocked' in launch) return { failure: { state: 'unavailable', ...launch.blocked }, launch }
+    const command = launch?.command ?? this.#config.command
+    const env = { ...process.env, ...this.#programEnvironment(launch) }
+    // ACP has no general version command. The shared PATH walk checks
+    // file type and executability without launching an ACP session.
+    if (!whichOnPath(command, { env })) {
+      return {
+        failure: this.#missingProgramFailure(command, `${this.#name}'s program could not be found or executed: ${command}.`),
+        launch,
+      }
+    }
+    const spec = this.#config.executable
+    if (this.#config.cliRequired && spec && !launch?.unified && !launch?.executable && !(await this.#resolveExecutable(spec))) {
+      // The resolver answers null for a copy below the version floor as
+      // well as for an absent one, so the message may not claim which:
+      // "missing" alone reads an installed-but-too-old CLI as absent.
+      return { failure: this.#programFailure(`${this.#name}'s required CLI is missing or not a usable version: ${spec.command}.`), launch }
+    }
+    return { failure: null, launch }
+  }
+
+  async canRunProgram(): Promise<boolean> {
+    if (this.#disposed) return false
+    return boundedProgramLookup(this.#lookForProgram()).then(({ failure }) => failure === null, () => false)
+  }
+
   async discoverProgram(): Promise<void> {
     const before = this.#health
     const ready = before.state === 'ready' && this.#config.accountDependsOnLaunch
@@ -2341,33 +2378,9 @@ export class AcpRuntime implements AgentRuntime {
     let discoveredLaunch: AcpLaunchDecision | null | undefined
     try {
       if (ready) { await this.#recheckLaunch(); return }
-      // 'recheck' runs the host's install scan: a --version probe per copy
-      // found, and possibly a registry version lookup. It skips start-only
-      // preflight checks. Bound the whole ask, including a required CLI's
-      // existing resolver, without changing what the connection will spawn.
-      const lookup = async (): Promise<RuntimeHealth | null> => {
-        const decision = discoveredLaunch = await this.#config.resolveLaunch?.('recheck')
-        if (decision && 'blocked' in decision) return { state: 'unavailable', ...decision.blocked }
-        const command = decision?.command ?? this.#config.command
-        const env = { ...process.env, ...this.#programEnvironment(decision) }
-        // ACP has no general version command. The shared PATH walk checks
-        // file type and executability without launching an ACP session.
-        if (!whichOnPath(command, { env })) {
-          return this.#missingProgramFailure(
-            command,
-            `${this.#name}'s program could not be found or executed: ${command}.`,
-          )
-        }
-        const spec = this.#config.executable
-        if (this.#config.cliRequired && spec && !decision?.unified && !decision?.executable && !(await this.#resolveExecutable(spec))) {
-          // The resolver answers null for a copy below the version floor as
-          // well as for an absent one, so the message may not claim which:
-          // "missing" alone reads an installed-but-too-old CLI as absent.
-          return this.#programFailure(`${this.#name}'s required CLI is missing or not a usable version: ${spec.command}.`)
-        }
-        return null
-      }
-      failure = await boundedProgramLookup(lookup())
+      const looked = await boundedProgramLookup(this.#lookForProgram())
+      failure = looked.failure
+      discoveredLaunch = looked.launch
       settled = true
     } catch (error) {
       // An inconclusive scan says nothing about whether the program exists.
@@ -5196,17 +5209,18 @@ export class AcpRuntime implements AgentRuntime {
     // Not "select it again": that restarts one that crashed, not one that never came up. The next open always asks.
     // A bridge runs on the app's own program, which is not a command a person can run to see why.
     const run = command === process.execPath ? null : /\s/.test(command) ? `"${command}"` : command
-    const look = (what: string): string => run
-      ? `Run \`${run}\` in a terminal to see ${what}, then restart HarnessDesk.`
+    // One that needs a missing program is asked again when the person comes back from that terminal; the other is not.
+    const look = (what: string, then: string): string => run
+      ? `Run \`${run}\` in a terminal to see ${what}, then ${then}.`
       : 'Restart HarnessDesk to try again.'
     return error instanceof AcpError && error.exitCode === COMMAND_NOT_FOUND
       ? {
           state: 'unavailable',
           reason: 'unreadable',
           message: `${this.#name} is installed, but a program it needs to start was not found (exit code ${COMMAND_NOT_FOUND}).`,
-          remediation: look('which one'),
+          remediation: look('which one', 'return here'),
         }
-      : { state: 'unavailable', reason: 'spawnFailed', message, remediation: look('why') }
+      : { state: 'unavailable', reason: 'spawnFailed', message, remediation: look('why', 'restart HarnessDesk') }
   }
 
   /**

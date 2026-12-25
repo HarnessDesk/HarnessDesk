@@ -154,7 +154,8 @@ it('points an empty Teams page at Flows, where a Team with set roles starts',asy
  await act(async()=>root.render(<StoreProvider store={store}><PageScope><TestPage/></PageScope></StoreProvider>))
  expect(container.textContent).toContain('one agent writing and another reviewing')
  await act(async()=>button('Start from a Flow').click())
- expect(open).toHaveBeenCalledWith(expect.objectContaining({kind:'flows',id:null,origin:null}))
+ // The list of Flows: with a root and no id the same page is a blank editor for a new one (2026-12-24, a walk with a project open).
+ expect(open).toHaveBeenCalledWith({kind:'flows',root:null,id:null,origin:null})
 })
 it('keeps the empty state behind a successful desk-wide read and retries a failed first list',async()=>{
  const store=new AppStore('ws://localhost:0/')

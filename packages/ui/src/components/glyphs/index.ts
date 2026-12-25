@@ -19,6 +19,8 @@
  * rest at zero offset, matching its plain drawing before the lazy swap.
  * Brain and Summary inherit the frame's stroke width rather than overriding
  * the caller's drawing with the upstream fixed-width stroke variants/paths.
+ * Archive's and Arrow up's paths, whose motion is their own shape, start at
+ * `normal`; without it the first motion has no shape to leave from.
  * Everything else — the paths, the variants, the timings — is upstream's.
  * The six unmatched Settings drawings use `lucide-motion`, which moves
  * Lucide's original SVG root through the same player without copied paths.

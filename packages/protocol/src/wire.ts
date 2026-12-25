@@ -1614,6 +1614,14 @@ export interface HostMethods {
   }
   /** Begin a costly or unmeasured start on intent, without waiting. */
   'runtime/warm': { params: { readonly runtime: RuntimeId }; result: null }
+  /**
+   * The person is back at the window, perhaps from a terminal where they
+   * installed something. Reads the PATH again, and asks again the runtimes that
+   * had no program they could run. Answers once the PATH is read, so what is on
+   * this machine can be listed after it; the runtimes report by
+   * `runtime/healthChanged`.
+   */
+  'runtime/lookAgain': { params: Record<string, never>; result: null }
   'runtime/models': { params: { readonly runtime: RuntimeId }; result: readonly ModelInfo[] }
   'runtime/account': { params: { readonly runtime: RuntimeId; readonly background?: boolean }; result: AccountStatus }
   'runtime/limits': { params: { readonly runtime: RuntimeId }; result: RateLimits | null }

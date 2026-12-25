@@ -15,6 +15,7 @@ import { afterPaint } from '../lib/after-paint'
 import { guestPainter } from '../lib/guest-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
 import { useFrontBrowserHandoffs } from '../lib/browser-handoff-front'
+import { onWindowReturn } from '../lib/window-return'
 import { windowTitleOf } from '../lib/window-title'
 import { startTrayUpdates } from '../lib/tray'
 import { accountsOnRuntime, hasCompletedTurn } from '../lib/readiness'
@@ -554,18 +555,13 @@ export const App = () => {
 
   // A window coming back after a while re-asks the agent what it offers —
   // the user may have upgraded it in the meantime, or the vendor added a
-  // model — but only when the last answer is old enough to doubt.
-  useEffect(() => {
-    const back = (): void => {
-      if (document.visibilityState === 'visible') void store.refreshCatalogIfStale()
-    }
-    window.addEventListener('focus', back)
-    document.addEventListener('visibilitychange', back)
-    return () => {
-      window.removeEventListener('focus', back)
-      document.removeEventListener('visibilitychange', back)
-    }
-  }, [store])
+  // model — but only when the last answer is old enough to doubt. A runtime
+  // that was missing is looked for on every return: the page sent the person
+  // to a terminal to install it, and this is them coming back.
+  useEffect(() => onWindowReturn(() => {
+    void store.refreshCatalogIfStale()
+    void store.lookAgainIfMissing()
+  }), [store])
 
   // The window title tracks the session so it is meaningful in Mission Control
   // and the Window menu. Those places cannot ellipsize, and an untitled
