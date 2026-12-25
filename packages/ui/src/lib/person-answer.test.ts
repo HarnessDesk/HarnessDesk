@@ -22,7 +22,7 @@ describe('personMergeDestination', () => {
     // The only branch there is can only be the project's own, whatever it is called.
     expect(personMergeDestination(refs('work', ['work']), 'work')).toEqual({ branch: 'work', checkedOut: true, already: true })
     const merge = { attempt: 'Attempt A', destination: { branch: 'main', checkedOut: true, already: true as const } }
-    expect(personAnswerWords('merged', merge)).toEqual({ title: 'Approve', desc: 'Already on main, where the Team worked. Records merged.' })
+    expect(personAnswerWords('merged', merge)).toEqual({ title: 'Approve', desc: 'Already on main, where the Team worked. Nothing is merged.' })
     expect(personAnswerWords('dropped', merge)).toEqual({ title: 'Drop it', desc: 'Records dropped. The change stays on main.' })
   })
 })

@@ -57,7 +57,7 @@ import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Ch
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
-import { shownOutcome } from '@harnessdesk/client/views'
+import { approvedInPlace, runStopper, shownOutcome, stoppedLine } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
 import { lifecycleWords } from '../lib/findings'
@@ -206,7 +206,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
         // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
         ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
           {abandon}</ToolBodyPinnedFoot>
-        : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
+        : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome && approvedInPlace(card) ? 'approved' : one)).join(' · ') : 'Not recorded'}</Words></Section>}
       {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card)!)}</Words>
         {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
         {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
@@ -288,7 +288,8 @@ const HEAD_STATUS = 20
 const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution } = input
   const checkout = checkoutWait(execution)
-  const reason = checkout?.summary ?? execution.reason
+  const stopper = runStopper(execution.end)
+  const reason = checkout?.summary ?? ([execution.reason, stopper && stoppedLine(stopper)].filter(Boolean).join(' · ') || null)
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound
