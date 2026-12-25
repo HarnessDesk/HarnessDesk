@@ -2605,8 +2605,11 @@ export interface HostMethods {
    * is not added to the opened workspaces, and the host's workspace and its plugins' scope stay where they were.
    */
   'workspace/repositories/pick': { params: { readonly root: string }; result: { readonly path: string } | null }
-  /** Opening a folder adds it as a project. With `listed` it adds nothing: one that is no longer a project, or whose folder is another by now, is refused. */
-  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true }; result: WorkspaceEntry }
+  /**
+   * Opening a folder adds it as a project. With `listed`, a folder that is no longer open or has changed is refused.
+   * With `restore`, a project removed since the host started returns its former entry without opening it.
+   */
+  'workspace/open': { params: { readonly path: string; readonly expectedFolder?: WorkspaceFolderBinding; readonly listed?: true; readonly restore?: true }; result: WorkspaceEntry }
   'workspace/pick': { params: Record<string, never>; result: WorkspaceEntry | null }
   /** Removes a folder from the opened-workspaces list. The folder itself is untouched. */
   'workspace/forget': { params: { readonly path: string }; result: null }

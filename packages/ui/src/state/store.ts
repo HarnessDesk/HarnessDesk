@@ -11967,7 +11967,7 @@ export class AppStore {
       try {
         // This repairs host state only: the chosen pane and layout stay put.
         const expectedFolder = workspaceFolderAt(this.#snapshot.workspace, path)
-        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+        await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder, restore: true } : {}) })
       } catch (error) {
         if (workspaceForActions(this.#snapshot)?.path === path) this.resultNotice('error', describe(error))
       } finally {
