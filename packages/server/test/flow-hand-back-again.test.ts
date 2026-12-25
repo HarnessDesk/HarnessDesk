@@ -146,17 +146,52 @@ test('a desk that starts sends one order for one ended turn, and the turn that b
   assert.equal(read().state, 'running')
 })
 
-test('an order accepted while the desk starts and never begun is sent again (#2920)', async (t) => {
+const NOT_BEGUN = 'Card #1 was handed back to its Seat while the desk was starting, and the Seat took it but did not begin. Open its conversation to see why.'
+
+test('an order accepted while the desk starts and never begun stops the Run and says so, whichever sent it (#2920)', async (t) => {
+  for (const first of ['turn-ended', 'start'] as const) {
+    const { rig, orders, read, ended } = await started(t)
+    await rig.restart()
+    rig.lastTurns.set('seat-1', 'turn-1')
+    if (first === 'turn-ended') await ended()
+    await rig.flows.resume()
+    await rig.flows.flush()
+    if (first === 'start') await ended()
+    assert.equal(orders(), 2, `${first}: one order for the ended turn`)
+    assert.equal(read().state, 'running')
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().state, 'stalled')
+    assert.equal(read().reason, NOT_BEGUN)
+    assert.equal(orders(), 2, `${first}: and never a second`)
+  }
+})
+
+test('the card a start handed back is answered by the turn that begins (#2920)', async (t) => {
   const { rig, orders, read, ended } = await started(t)
   await rig.restart()
   rig.lastTurns.set('seat-1', 'turn-1')
+  await rig.flows.resume()
+  await rig.flows.flush()
+  await ended()
+  rig.busySeats.add('seat-1')
+  rig.lastTurns.set('seat-1', 'turn-2')
+  await quiet(150)
+  assert.equal(read().state, 'running')
+  assert.equal(orders(), 2)
+})
+
+test('a start leaves a conversation that is being tried again to that try (#2919)', async (t) => {
+  const { rig, orders, read, ended } = await started(t, { reopenWaitsMs: [150] })
+  await rig.restart()
+  rig.lastTurns.set('seat-1', 'turn-1')
+  let left = 1
+  let asked = 0
+  rig.onReseat = () => { asked += 1; if (left > 0) { left -= 1; throw refusal('notRunning', 'the agent is not running') } }
   await ended()
   await rig.flows.resume()
   await rig.flows.flush()
-  assert.equal(orders(), 2)
-  await until('the order sent again', () => orders() === 3)
-  await rig.flows.flush()
+  assert.equal(asked, 1, 'the start asks nothing of its own')
+  assert.equal(orders(), 1)
+  await until('the card sent again', () => orders() === 2)
   assert.equal(read().state, 'running')
-  await quiet(150)
-  assert.equal(orders(), 3, 'once')
 })
