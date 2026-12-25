@@ -19140,17 +19140,22 @@ export class Host {
   }
 
   /**
-   * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
-   * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
-   * accounts this is.
+   * An agent's name for a phone that signs agents in, with a number where the agent has several accounts: never whose
+   * account it is. Accounts that all show the agent's own name have the numbers Usage gives them (`seatRows`), so the
+   * two pages mean the same account by the same number; one Usage does not list comes after those it does. An account
+   * may carry a name a person typed for it, and nothing tells that name from one the desk gave: Usage has no number for
+   * such an account, and its place on the desk is told instead.
    */
   #nameWithoutAccount(info: RuntimeInfo): string {
-    const slot = this.options.accounts?.slotOf(info)
-    if (!slot?.removable || !slot.asksName) return info.presentation.name
-    const original = this.#runtimes.get(slot.agent)
-    const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
-    const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
-    return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
+    const accounts = this.options.accounts, slot = accounts?.slotOf(info), name = info.presentation.name
+    // Its own record cannot be read, and the name it carries is still the one typed for it.
+    if (!slot && accounts?.isAccountRow?.(info)) return 'Agent'
+    if (!slot || (slot.asksName && !slot.removable)) return name
+    const own = [...this.#runtimes.values()].map(one => one.info).filter(one => accounts?.slotOf(one)?.agent === slot.agent).map(one => one.id)
+    if (slot.asksName) return `${this.#agentNamed(info.id)} (account ${own.indexOf(info.id) + 1})`
+    if (own.length < 2) return name
+    const listed = this.#trackedUsage(this.#cachedUsage()).map(report => report.runtime).filter(id => this.#runtimes.get(id)?.info.presentation.name === name)
+    return `${name} (account ${[...new Set([...listed, ...own])].indexOf(info.id) + 1})`
   }
 
   /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
