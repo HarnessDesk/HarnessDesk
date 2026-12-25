@@ -845,6 +845,11 @@ export const TeamRoomPane = ({
      already held its commit. The record says which answer was chosen, in no Git words (UX round 12-15, sam-54). */
   const chosenChange = mergeReceipt ? comparisonTimeline?.rows.find(one => one.card === mergeReceipt.card)?.change : undefined
   const choseOnly = Boolean(mergeReceipt) && mergeReceipt!.commit === mergeReceipt!.revision && (!chosenChange || chosenChange.files === 0)
+  const comparisonChecks = mergeReceipt ? comparisonTimeline?.rows.filter(one => one.kind === 'check') : undefined
+  // The person step records what landed. The judge's earlier pick carries the reason.
+  const agentJudge = mergeReceipt && comparisonTimeline ? [...comparisonTimeline.rows].reverse().find(one => one.kind === 'card'
+    && one.pick?.attempts.some(attempt => attempt.card === mergeReceipt.card)) : undefined
+  const judgeReason = agentJudge && (intents.find(card => card.id === agentJudge.card)?.note?.trim() || agentJudge.summary)
   const comparisonCosts = flowExecution ? runSeatCosts(flowExecution, overview.seats.map(one => ({id:one.seat, cost:one.cost}))) : null
   const chosenAttempt = comparison?.kind === 'picked' ? comparison.judge.pick?.attempts.find(one => one.card === (comparisonChoice.id === comparisonId ? comparisonChoice.card : null)) ?? comparison.attempt : null
   const comparisonLetters = new Map(comparisonTimeline?.rows.flatMap(row => {
@@ -1498,19 +1503,30 @@ export const TeamRoomPane = ({
                 <span>{new Date(mergeReceipt.at).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'})}</span>
               </>}
               attempts={<Rows>
-                {comparisonTimeline?.rows.filter(one => one.attempt).map(one => <Row key={one.id}
-                  mark={<Chip size="sm" tone={one.card === mergeReceipt.card ? 'brand' : 'neutral'}>{one.attempt?.replace(/^Attempt /, '')}</Chip>}
-                  title={<>{sanitizeText(seats.find(seat => seat.record.id === one.seat)?.name ?? one.attempt ?? 'Attempt')} · {one.card === mergeReceipt.card ? choseOnly ? 'chosen' : `${mergeReceipt.already ? 'approved, already in' : 'merged into'} ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
-                  desc={one.card === mergeReceipt.card && choseOnly ? undefined : one.card === mergeReceipt.card ? <>{shortSha(mergeReceipt.commit)}{one.change && <> · {one.change.files} files · <ChangeStats added={one.change.added} removed={one.change.removed} /></>}</> : 'The attempt stays in this Run'}
-                  control={<Button size="sm" variant="outline" onClick={() => {
-                    setChosenRun(flowExecution!.id)
-                    setSelectedRunRows(was => new Map(was).set(flowExecution!.id, one.id))
-                    show('run')
-                  }}>{one.card === mergeReceipt.card && !choseOnly ? 'View change' : 'Open it'}</Button>}
-                />)}
+                {comparisonTimeline?.rows.filter(one => one.attempt).map(one => {
+                  const seat = allSeats.find(seat => seat.record.id === one.seat)
+                  const peer = seat?.key ? memberOf(seat.key) : null
+                  const runtimeName = snapshot.runtimes.find(runtime => runtime.id === seat?.record.session?.runtime)?.presentation.name
+                  const agent = peer?.agent ?? runtimeName ?? seat?.name ?? one.attempt ?? 'Attempt'
+                  const model = peer?.model ?? recordedSeatModel(seat && seatIdentity(seat)?.seatLabel, runtimeName)
+                  const kept = one.card === mergeReceipt.card
+                  return <Row key={one.id}
+                    mark={<Chip size="sm" tone={kept ? 'brand' : 'neutral'}>{one.attempt?.replace(/^Attempt /, '')}</Chip>}
+                    title={<>{sanitizeText(agent)}{model && ` · ${sanitizeText(model)}`} · {kept ? choseOnly ? 'chosen' : `${mergeReceipt.already ? 'approved, already in' : 'merged into'} ${sanitizeText(mergeReceipt.branch)}` : 'not kept'}</>}
+                    desc={kept && choseOnly ? undefined : kept ? <>{shortSha(mergeReceipt.commit)}{one.change && <> · {one.change.files} {one.change.files === 1 ? 'file' : 'files'} · <ChangeStats added={one.change.added} removed={one.change.removed} /></>}</> : 'The attempt stays in this Run'}
+                    control={<Button size="sm" variant="outline" onClick={() => {
+                      setChosenRun(flowExecution!.id)
+                      setSelectedRunRows(was => new Map(was).set(flowExecution!.id, one.id))
+                      show('run')
+                    }}>{kept && !choseOnly ? 'View change' : 'Open it'}</Button>}
+                  />
+                })}
               </Rows>}
-              checks={<>{comparisonTimeline?.rows.filter(one => one.kind === 'check').map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>)}</>}
-              judge={comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">{comparison?.kind === 'picked' && comparison.judge.kind === 'person' ? 'Chosen by a person, who gave no reason' : 'Reason not recorded'}</Text>}
+              checks={comparisonChecks?.length ? comparisonChecks.map(one => <Text key={one.id} role="meta" as="div">{one.on ? `${sanitizeText(one.on)}: ` : ''}{sanitizeText(one.title)} · {sanitizeText(one.status ?? 'Result not recorded')}</Text>) : null}
+              judge={judgeReason ? <>
+                <Text role="prose" as="div">“{sanitizeText(judgeReason)}”</Text>
+                <Text role="meta">{choseOnly ? 'Chosen by a person' : mergeReceipt.already ? 'Approved by a person' : 'Merged by a person'}</Text>
+              </> : comparison?.kind === 'picked' && comparison.reason ? <Text role="prose">“{sanitizeText(comparison.reason)}”</Text> : <Text role="meta">{comparison?.kind === 'picked' && comparison.judge.kind === 'person' ? 'Chosen by a person, who gave no reason' : 'Reason not recorded'}</Text>}
               onShowAttempts={() => setAttemptsShown(mergeReceipt.run)}
               onRaceAgain={flowExecution && goal?.goal.state === 'open' ? () => setAgain(flowExecution) : undefined}
             /> : <RoomMessagesHeld.Provider value={!messaging}><SideBySide

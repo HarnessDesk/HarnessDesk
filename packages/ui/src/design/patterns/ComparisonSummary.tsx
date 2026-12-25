@@ -22,7 +22,7 @@ export const ComparisonSummary = ({ title, meta, attempts, checks, judge, onShow
     </div>
     {attempts}
     <Card spacing="compact"><CardContent inset="none"><KeyValue variant="panel">
-      <KeyValueRow label="Checks" variant="panel">{checks}</KeyValueRow>
+      {checks && <KeyValueRow label="Checks" variant="panel">{checks}</KeyValueRow>}
       <KeyValueRow label="Judge" variant="panel">{judge}</KeyValueRow>
     </KeyValue></CardContent></Card>
     <div className="flex flex-wrap gap-2">

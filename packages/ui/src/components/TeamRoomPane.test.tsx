@@ -5183,6 +5183,54 @@ it('opens only the two comparison attempts, leaving its agent judge off the init
   expect(container.querySelectorAll('[data-slot="side-by-side-tile"]')).toHaveLength(2)
 })
 
+it.each([
+  { withChecks: false, files: 1, fileLabel: '1 file' },
+  { withChecks: true, files: 2, fileLabel: '2 files' },
+])('keeps the judge and attempt identities in a merge receipt with $fileLabel', async ({ withChecks, files, fileLabel }) => {
+  const { comparisonVerdictStore } = await import('../preview/comparison-verdict-fixture')
+  const store = comparisonVerdictStore('merged')
+  const snapshot = store.getSnapshot()
+  const run = snapshot.flowExecutions.get('run-comparison')!
+  if (run.document.format !== 'agents') throw new Error('Expected a comparison Flow')
+  const room = run.goal
+  const evidence = snapshot.boardEvidence.get(room)!
+  const review = evidence.cards.find(one => one.card === 5)!.facts[0]!
+  if (review.record.fact.kind !== 'review') throw new Error('Expected a recorded pick')
+  const reason = 'Attempt A keeps retries inside the client.'
+  const team = snapshot.teams.get(room)!
+  const board = { ...team, intents: team.intents.filter(card => withChecks || card.role !== 'verify').map(card =>
+    card.id === 5 ? { ...card, note: reason } : card) }
+  const goal = snapshot.goals.get(room)!
+  const execution = { ...run, rounds: run.rounds.filter(round => withChecks || round.role !== 'verify'),
+    document: { ...run.document, flow: { ...run.document.flow, roles: run.document.flow.roles.map(role =>
+      role.kind === 'person' ? { ...role, unchanged: 'accepted' } : role) } } }
+  const mergedReview = { ...review, record: { ...review.record, id: 'merge-review', card: { board: room, id: 6 },
+    fact: { ...review.record.fact, verdict: 'merged', by: 'person' } } } as typeof review
+  vi.spyOn(store, 'getSnapshot').mockReturnValue({ ...snapshot,
+    flowExecutions: new Map([[run.id, execution]]),
+    teams: new Map([[room, board]]), goals: new Map([[room, { ...goal, board }]]),
+    boardEvidence: new Map([[room, { ...evidence, cards: [
+      ...evidence.cards.filter(one => withChecks || (one.card !== 3 && one.card !== 4)).map(one => one.card !== 1 ? one : {
+        ...one, facts: one.facts.map(view => view.record.fact.kind !== 'diff' ? view : {
+          ...view, record: { ...view.record, fact: { ...view.record.fact, files } },
+        }),
+      }),
+      { card: 6, running: [], facts: [mergedReview] },
+    ] }]]),
+  })
+  await render(store, room)
+  const side = row('Side by side'); await act(async () => side.click())
+  const receipt = container.querySelector('[data-slot="comparison-summary"]')!
+  expect(receipt.querySelector('h2')?.textContent).toBe('A is in main')
+  expect.soft(receipt.textContent).toContain(`“${reason}”`)
+  expect.soft(receipt.textContent).toContain('Merged by a person')
+  expect.soft(receipt.textContent).toContain('Assistant A · Model A · merged into main')
+  expect.soft(receipt.textContent).toContain('Assistant B · Model B · not kept')
+  expect.soft(receipt.textContent).toContain(` · ${fileLabel} · `)
+  expect.soft(receipt.textContent?.includes('Checks')).toBe(withChecks)
+  if (withChecks) expect(receipt.textContent).toContain('pnpm test')
+})
+
 it.each([1, 2])('keeps %s removed comparison tiles off the grid after remount', async count => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
   const execution = { version: 2, id: 'comparison-grid-choice', goal: ROOM, state: 'running', reason: null, legacyRun: null, operations: [], rounds: [],
