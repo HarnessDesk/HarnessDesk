@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, readlink, rm, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -73,29 +74,45 @@ export const processStart = async (
 const LOCAL_DISKS: ReadonlySet<string | undefined> = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs'])
 
 /**
+ * Every mount as this kernel sees it, asked for by a program of its own. The list covers every disk of the machine, so
+ * one that hangs can hold the read up for good. Here it would keep one of the few file threads, and keep the host from
+ * ending. The other program is left to wait alone.
+ */
+export const listMounts = (limit = 2_000, program = 'cat', args: readonly string[] = ['/proc/self/mountinfo']): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const child = execFile(program, args, { maxBuffer: 16 * 1024 * 1024 }, (error, text) => {
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(text)
+    })
+    const timer = setTimeout(() => {
+      reject(new Error('The list of mounts took too long.'))
+      child.kill('SIGKILL')
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      child.unref()
+    }, limit)
+  })
+
+/**
  * Whether an open file is on a disk that one machine mounts at a time. False whenever that cannot be told. The name is
  * the one this kernel mounted it by: `statfs` can repeat what a file server says of its own disk. The file stays open
- * meanwhile, so its mount keeps its number, whatever is mounted over its folder. The list covers every disk of the
- * machine, so one that hangs could hold it up: past the limit it cannot be told, and the host starts all the same.
+ * meanwhile, so its mount keeps its number, whatever is mounted over its folder.
  */
 export const onLocalDisk = async (
   handle: { readonly fd: number },
   platform: NodeJS.Platform = process.platform,
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
-  limit = 2_000,
+  mounts: () => Promise<string> = () => listMounts(),
 ): Promise<boolean> => {
   if (platform !== 'linux') return false
-  let timer: NodeJS.Timeout | undefined
-  const late = new Promise<string>(resolve => { timer = setTimeout(resolve, limit, '') })
   try {
     const id = /^mnt_id:\t(\d+)$/m.exec(await read(`/proc/self/fdinfo/${handle.fd}`))?.[1]
     // Six fields, any number of optional ones, a dash, and the name. A space inside a path is written as \040.
-    const mount = (await Promise.race([read('/proc/self/mountinfo'), late])).split('\n').map(line => line.split(' ')).find(fields => fields[0] === id) ?? []
+    const mount = (await mounts()).split('\n').map(line => line.split(' ')).find(fields => fields[0] === id) ?? []
     return LOCAL_DISKS.has(mount[mount.indexOf('-', 6) + 1])
   } catch {
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -104,23 +121,26 @@ export const onLocalDisk = async (
  * gives the same low ones out again, even to the host that then starts, which would meet its own old lock at every boot.
  * A number no process has here is taken as ended, as it always was, even when the lock is from another machine or
  * container. A number that is alive here counts as running unless the lock shows that it now means another process,
- * which can be told only on the same machine and in the same container.
+ * which can be told only on the same machine and in the same container, and only by a boot and a tick that are whole.
  */
 const ended = async (
   owner: Writer,
   startOf: (pid: number) => Promise<Start | null>,
   localDisk: () => Promise<boolean>,
-): Promise<boolean> => {
-  if (dead(owner.pid)) return true
+): Promise<false | 'free' | 'another'> => {
+  if (dead(owner.pid)) return 'free'
   const { space, boot, tick, localDisk: ownersDisk } = owner.start ?? {}
   const here = await startOf(process.pid)
-  if (!here || space !== here.space || typeof boot !== 'string' || !boot || typeof tick !== 'string' || !tick) return false
+  if (!here || space !== here.space || typeof boot !== 'string' || !/^[\da-f-]{36}$/.test(boot) ||
+    typeof tick !== 'string' || !/^\d+$/.test(tick)) return false
   // Two machines made from one image can have the same id, and their boots differ while both run. So another boot is an
   // earlier one only where both had this lock on a disk of their own: one that is local here can be shared from here.
-  if (boot !== here.boot) return ownersDisk === true && await localDisk()
+  if (boot !== here.boot) return ownersDisk === true && await localDisk() && 'another'
   const now = await startOf(owner.pid)
-  return now !== null && now.tick !== tick
+  return now !== null && now.tick !== tick && 'another'
 }
+
+const HELD = 'Another desk holds this state directory. Close it before opening this desk.'
 
 export async function acquireDeskWriter(
   home: string,
@@ -154,12 +174,11 @@ export async function acquireDeskWriter(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const lock = await open(file, 'r')
-    let observed: Writer
+    let observed: Writer, number: Awaited<ReturnType<typeof ended>>
     try {
       observed = ownerOf(await lock.readFile('utf8'))
-      if (!await ended(observed, startOf, () => localDisk(lock))) {
-        throw new Error('Another desk holds this state directory. Close it before opening this desk.')
-      }
+      number = await ended(observed, startOf, () => localDisk(lock))
+      if (!number) throw new Error(HELD)
     } finally {
       await lock.close()
     }
@@ -169,11 +188,13 @@ export async function acquireDeskWriter(
       throw new Error('Desk writer recovery is already held. Repair desk-writer-recovery before retrying.')
     }
     try {
-      // The same lock is still the same process's, and that one has ended. Nothing is asked between this and its removal.
+      // The same lock is still the same process's, and that one has ended. Nothing is waited for between this and its removal.
       const current = ownerOf(await readFile(file, 'utf8'))
       if (current.token !== observed.token) {
         throw new Error('The desk writer changed during recovery. Close the other desk and retry.')
       }
+      // A number that was free was all there was to go by, so it has to be free still.
+      if (number === 'free' && !dead(observed.pid)) throw new Error(HELD)
       await rm(file)
       await create()
     } finally {

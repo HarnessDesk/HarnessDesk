@@ -10891,7 +10891,8 @@ one. What comes back is what a locked host can do.
   shared folder mounted over the data folder in the instant between the last look
   at an old lock and its removal, which goes by path as it always did.
 - **Still for a hand:** a cut while the lock is being written, or while an old one
-  is being taken over. Both are short, and neither is guessed at.
+  is being taken over. Both are short, two seconds longer while another disk of the
+  machine hangs, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,6 +15,9 @@ const running = async (t: TestContext): Promise<number> => {
   await once(child, 'spawn')
   return child.pid!
 }
+
+/** Two boots, as the kernel writes them. */
+const EARLIER = '0a1b2c3d-0000-4000-8000-000000000001', BOOT = '0a1b2c3d-0000-4000-8000-000000000002'
 
 test('a second writer refuses and an ordinary release admits the next one', async () => {
   const home = tempDir('hd-goal-writer-')
@@ -49,10 +52,10 @@ test('a lock is left over when its number means another process now, and only wh
   // The number is a running process's, as after a power cut.
   const pid = await running(t)
   const left = (start: unknown) => JSON.stringify({ version: 1, pid, token: 'left', startedAt: 1, start })
-  const was = { space: 'machine', boot: 'boot-1', tick: '71', localDisk: true }
-  const same = { ...was, boot: 'boot-2' }
-  const now = { space: 'machine', boot: 'boot-2', tick: '80' }
-  const me = { space: 'machine', boot: 'boot-2', tick: '90' }
+  const was = { space: 'machine', boot: EARLIER, tick: '71', localDisk: true }
+  const same = { ...was, boot: BOOT }
+  const now = { space: 'machine', boot: BOOT, tick: '80' }
+  const me = { space: 'machine', boot: BOOT, tick: '90' }
   type Look = typeof now | null
   const acquire = (number: Look, { mine = me, disk = true }: { mine?: Look, disk?: boolean } = {}) =>
     acquireDeskWriter(home, undefined, async asked => asked === pid ? number : mine, async () => disk)
@@ -65,7 +68,9 @@ test('a lock is left over when its number means another process now, and only wh
     ['another machine from the same image, which has the folder from this file server over the network', { ...was, localDisk: undefined }, now],
     ['another machine from the same image, whose disk this one has over the network', was, now, { disk: false }],
     ['a lock from before locks said this', undefined, now],
-    ['a start that is none', 'boot-1', now],
+    ['a start that is none', EARLIER, now],
+    ['a boot that is not one', { ...was, boot: 'boot-1' }, now],
+    ['a tick that is no number', { ...same, tick: 'unknown' }, now],
     ['an empty start', null, now],
     ['no boot', { ...was, boot: undefined }, now],
     ['an empty boot', { ...was, boot: '' }, now],
@@ -103,12 +108,12 @@ test('a lock that is replaced while its owner is looked up is left alone', async
   const file = join(home, 'desk-writer.lock')
   const pid = await running(t)
   const lock = (token: string, boot: string) => JSON.stringify({ version: 1, pid, token, startedAt: 1, start: { space: 'machine', boot, tick: '71', localDisk: true } })
-  await writeFile(file, lock('left', 'boot-1'))
+  await writeFile(file, lock('left', EARLIER))
   let asked = 0
   await assert.rejects(acquireDeskWriter(home, undefined, async () => {
     // Asked for its own start first, then again to compare: by then another desk has the place.
-    if (++asked === 2) await writeFile(file, lock('new', 'boot-2'))
-    return { space: 'machine', boot: 'boot-2', tick: '90' }
+    if (++asked === 2) await writeFile(file, lock('new', BOOT))
+    return { space: 'machine', boot: BOOT, tick: '90' }
   }, async () => true), /changed during recovery/)
   assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'new')
   assert.deepEqual(await readdir(home), ['desk-writer.lock'])
@@ -140,14 +145,30 @@ test('a process start is read past the program\'s name, and is nothing where it 
   assert.equal(await startOf(71, 'linux', { ...files, '/proc/self': String(process.pid + 1) }), null)
 })
 
+test('a free number that is given out again before the lock is taken over counts as running', async t => {
+  const home = tempDir('hd-goal-writer-given-')
+  const file = join(home, 'desk-writer.lock')
+  // The owner may run where its number means nothing here, on a folder that both have.
+  const text = JSON.stringify({ version: 1, pid: 999_999_999, token: 'left', startedAt: 1 })
+  await writeFile(file, text)
+  let asked = 0
+  t.mock.method(process, 'kill', () => {
+    if (++asked === 1) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' })
+    return true
+  })
+  await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
+  assert.equal(await readFile(file, 'utf8'), text)
+  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+})
+
 test('the disk is asked of the lock that is read, and of the one that is written before it says so', async t => {
   const home = tempDir('hd-goal-writer-disk-')
   const file = join(home, 'desk-writer.lock')
-  const left = JSON.stringify({ version: 1, pid: await running(t), token: 'left', startedAt: 1, start: { space: 'machine', boot: 'boot-1', tick: '71', localDisk: true } })
+  const left = JSON.stringify({ version: 1, pid: await running(t), token: 'left', startedAt: 1, start: { space: 'machine', boot: EARLIER, tick: '71', localDisk: true } })
   await writeFile(file, left)
   const old = (await stat(file)).ino
   const asked: { ino: number, size: number }[] = []
-  const lease = await acquireDeskWriter(home, undefined, async () => ({ space: 'machine', boot: 'boot-2', tick: '90' }), async lock => {
+  const lease = await acquireDeskWriter(home, undefined, async () => ({ space: 'machine', boot: BOOT, tick: '90' }), async lock => {
     const { ino, size } = await lock.stat()
     return asked.push({ ino, size }) > 0
   })
@@ -161,11 +182,14 @@ test('only a file system that this kernel has on a disk of its own is a local on
 146 21 0:41 / /mnt rw,relatime - tmpfs shm rw
 `
   const files = { '/proc/self/fdinfo/7': 'pos:\t0\nflags:\t02400001\nmnt_id:\t46\nino:\t12\n', '/proc/self/mountinfo': table('ext4') }
-  const on = (changed: Partial<typeof files> = {}, platform: NodeJS.Platform = 'linux') => onLocalDisk({ fd: 7 }, platform, async path => {
-    const text = { ...files, ...changed }[path as keyof typeof files]
-    if (text === undefined) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
-    return text
-  })
+  const on = (changed: Partial<typeof files> = {}, platform: NodeJS.Platform = 'linux') => {
+    const read = async (path: string) => {
+      const text = { ...files, ...changed }[path as keyof typeof files]
+      if (text === undefined) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+      return text
+    }
+    return onLocalDisk({ fd: 7 }, platform, read, () => read('/proc/self/mountinfo'))
+  }
   for (const name of ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs']) {
     assert.equal(await on({ '/proc/self/mountinfo': table(name) }), true, name)
     assert.equal(await on({ '/proc/self/mountinfo': table(name) }, 'darwin'), false, name)
@@ -192,14 +216,14 @@ test('only a file system that this kernel has on a disk of its own is a local on
   })) assert.equal(await on(changed), false, why)
 })
 
-test('another disk that hangs does not keep a host from starting', { timeout: 10_000 }, async () => {
-  // The list of mounts covers every disk, so reading it can wait for one that has nothing to do with this folder.
-  const asked: string[] = []
-  assert.equal(await onLocalDisk({ fd: 7 }, 'linux', path => {
-    asked.push(path)
-    return path === '/proc/self/fdinfo/7' ? Promise.resolve('mnt_id:\t46\n') : new Promise(() => {})
-  }, 20), false)
-  assert.deepEqual(asked, ['/proc/self/fdinfo/7', '/proc/self/mountinfo'])
+test('a list of mounts that never comes is given up, and does not keep the host from ending', async () => {
+  // The shell is killed. What it started goes on and holds the output, as a program does that waits for a broken disk.
+  const { status, stdout } = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const { listMounts } = await import(${JSON.stringify(new URL('../src/goals/writer-lease.js', import.meta.url).href)})
+    console.log(await listMounts(200, 'sh', ['-c', 'sleep 20 & wait']).catch(error => error.message))
+    console.log(await listMounts(20_000, 'sh', ['-c', 'echo mounts']))
+    console.log(await listMounts(20_000, 'no-such-program').catch(error => error.code))`], { encoding: 'utf8', timeout: 15_000 })
+  assert.deepEqual([status, stdout], [0, 'The list of mounts took too long.\nmounts\n\nENOENT\n'])
 })
 
 test('on Linux a lock says which process really took it, and one with its number from another start is left over', async t => {
@@ -225,7 +249,7 @@ test('on Linux a lock says which process really took it, and one with its number
   const second = await acquireDeskWriter(home)
   await first.release()
   // An earlier boot counts on a disk of this machine's own, and on nothing else, whatever the lock says.
-  await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, boot: 'an earlier one', localDisk: true } }))
+  await writeFile(file, JSON.stringify({ ...owner, token: 'left', start: { ...owner.start, boot: EARLIER, localDisk: true } }))
   if (localDisk) await (await acquireDeskWriter(home)).release()
   else await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
   await second.release()
