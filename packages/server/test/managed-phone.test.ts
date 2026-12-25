@@ -52,6 +52,8 @@ test('phone access is off on a new background host, and only its person’s comm
   await ok('start')
   assert.match(await ok('phone'), /Phone access is off/)
   assert.match(await ok('assistants'), /No assistant/)
+  assert.match(await ok('steps'), /No step of a Team waits/)
+  assert.match((await cli(['steps', 'answer'])).err, /Run this in a terminal/)
   assert.ok(!(await readdir(home)).some(name => name.startsWith('phone')), 'nothing of the phone link exists yet')
   const refused = await cli(['phone', 'pair'])
   assert.equal(refused.code, 1)

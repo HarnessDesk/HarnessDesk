@@ -1,21 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { attemptLabel as labelOf, attemptLanding, changeStart, personAnswerWords, personMergeDestination, sameCandidate, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
 import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
-import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppStore } from '../state/store'
-
-const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
-  a === undefined && b === undefined || !!a && !!b && a.repository === b.repository && a.number === b.number &&
-    a.head === b.head && a.baseRef === b.baseRef && a.baseTip === b.baseTip
-
-const sameCandidate = (a: ReviewCandidate, b: ReviewCandidate): boolean =>
-  a.card === b.card && a.at === b.at && a.branch === b.branch && sameTarget(a.reviewTarget, b.reviewTarget)
 
 /** One dismissed decision per window. Fresh candidate tokens are always read again. */
 const rememberedAttempts = new WeakMap<AppStore, { readonly run: string; readonly card: number; readonly attempt: ReviewCandidate }>()
@@ -72,12 +64,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
   const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
-  const attemptLabel = (card: number): string => {
-    const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
-    const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? reviewDialog.candidates.map(one => one.card).sort((a, b) => a - b)
-    const index = cards.indexOf(card)
-    return `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
-  }
+  const attemptLabel = (card: number): string => labelOf(role.run ? snapshot.flowExecutions.get(role.run) : undefined, reviewDialog.candidates, card)
   /* The model an attempt ran on: its conversation's while that is open, else the seat the run recorded for its card. A
      finished attempt has released its claim, so reading only the live conversation named no model (UX round 12-15, sam-46). */
   const goal = snapshot.goals.get(room)
@@ -165,13 +152,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   }
 
   // The diff is read against where the attempt would land: the destination's tip.
-  const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
-  /* Attempts that wrote an answer rather than a change: every one is the same commit, so the ids tell them apart not at
-     all, and a picked one already on the destination has nothing to merge. Choosing it records the answer as it is
-     (UX round 12-15, sam-46). */
-  const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
-    new Set(reviewDialog.candidates.map(one => one.at)).size === 1
-  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected?.at === landsOn))
+  const { landsOn, sameCommit, ...landing } = attemptLanding(refs, reviewDialog.candidates, selected, destination)
+  const nothingToMerge = mergeAnswer && landing.nothingToMerge
   // Made on the destination itself, a change is compared with the commit the Team began from.
   const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
   const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined

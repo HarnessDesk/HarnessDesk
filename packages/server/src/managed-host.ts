@@ -59,7 +59,7 @@ const readState = async (file: string): Promise<OwnerState | null> => {
       if (!info.isFile() || (info.mode & 0o777) !== 0o600 || info.uid !== process.getuid?.() || info.size > 2048) return null
       const record = JSON.parse(await handle.readFile('utf8')) as OwnerState
       return typeof record.version === 'string' && Number.isSafeInteger(record.protocolVersion) &&
-        Number.isInteger(record.port) && record.port > 0 && record.port <= 65535 &&
+        Number.isInteger(record.port) && record.port > 0 && record.port <= 65535 && Number.isInteger(record.pid) &&
         typeof record.control === 'string' && secretFormat.test(record.control) &&
         typeof record.token === 'string' && secretFormat.test(record.token) ? record : null
     } finally { await handle.close() }
@@ -78,9 +78,9 @@ const controlRequest = async (record: OwnerState, stop = false): Promise<boolean
 }
 
 /** The host running in this home, as its own command line reaches it; null when none answers. */
-export const runningManagedHost = async (home: string): Promise<{ readonly port: number; readonly token: string } | null> => {
+export const runningManagedHost = async (home: string): Promise<{ readonly port: number; readonly token: string; readonly pid: number } | null> => {
   const record = await readState(join(home, stateName))
-  return record && await controlRequest(record) ? { port: record.port, token: record.token } : null
+  return record && await controlRequest(record) ? { port: record.port, token: record.token, pid: record.pid } : null
 }
 
 /**

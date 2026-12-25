@@ -1,5 +1,18 @@
-import { mergeBranchFor, type FlowExecution, type GitRefsSummary, type SeatRecord } from '@harnessdesk/protocol'
-import { stepName } from './flow-model'
+import type { SeatRecord } from './evidence.js'
+import type { FlowExecution, ReviewCandidate } from './flow-policy.js'
+import { mergeBranchFor } from './merge-branch.js'
+import type { GitRefsSummary } from './wire.js'
+
+/*
+ * What a person's step asks and what each answer does to Git. The window's dialog and the terminal of a host with no
+ * window ask the same question, so both read it here.
+ */
+
+/** A step's or an answer's id, as a person reads it. */
+export const stepName = (id: string): string => {
+  const words = id.replace(/[_\-\s]+/g, ' ').trim()
+  return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
+}
 
 /**
  * Where a person's merge answer merges: the branch checked out in the Team's
@@ -23,6 +36,41 @@ export interface MergeDestination {
 export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: string | null | undefined): MergeDestination | null => {
   const branch = mergeBranchFor(refs.branch, refs.branches.map(one => one.name), attemptBranch)
   return branch === null ? null : { branch, checkedOut: branch === refs.branch, ...(branch === attemptBranch ? { already: true as const } : {}) }
+}
+
+/** Where picking an attempt leaves Git, read before a merge answer is offered. */
+export interface AttemptLanding {
+  /** The destination's tip, which the attempt is compared with. */
+  readonly landsOn: string | null
+  /**
+   * Attempts that wrote an answer rather than a change: every one is the same commit, so the ids tell them apart not
+   * at all, and choosing one records its answer as it is (UX round 12-15, sam-46).
+   */
+  readonly sameCommit: boolean
+  /** The picked attempt is already on its destination, so a merge answer has nothing to merge. */
+  readonly nothingToMerge: boolean
+}
+
+export const attemptLanding = (refs: GitRefsSummary | null, candidates: readonly ReviewCandidate[], selected: ReviewCandidate | undefined, destination: MergeDestination | null): AttemptLanding => {
+  const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
+  const sameCommit = candidates.length > 1 && !candidates.some(one => one.reviewTarget) && new Set(candidates.map(one => one.at)).size === 1
+  const nothingToMerge = selected !== undefined && !selected.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected.at === landsOn))
+  return { landsOn, sameCommit, nothingToMerge }
+}
+
+const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
+  a === undefined && b === undefined || !!a && !!b && a.repository === b.repository && a.number === b.number &&
+    a.head === b.head && a.baseRef === b.baseRef && a.baseTip === b.baseTip
+
+/** Whether an attempt read again is the one the person was shown. Its id is minted at each read, so it never says. */
+export const sameCandidate = (a: ReviewCandidate, b: ReviewCandidate): boolean =>
+  a.card === b.card && a.at === b.at && a.branch === b.branch && sameTarget(a.reviewTarget, b.reviewTarget)
+
+/** An attempt by its place among the cards of its round, or among those offered when that round is not known. */
+export const attemptLabel = (execution: Pick<FlowExecution, 'rounds'> | undefined, candidates: readonly ReviewCandidate[], card: number): string => {
+  const cards = execution?.rounds.find(one => one.cards.includes(card))?.cards ?? candidates.map(one => one.card).sort((a, b) => a - b)
+  const index = cards.indexOf(card)
+  return `Attempt ${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index + 1}`
 }
 
 /**

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
@@ -38,4 +39,26 @@ export function startedByAgent(table: string, pid: number, agents: readonly numb
 export async function readProcessParents(): Promise<string> {
   const { stdout } = await exec('ps', ['-axo', 'pid=,ppid=,tty='], { timeout: 2_000, maxBuffer: 4 * 1024 * 1024 })
   return stdout
+}
+
+/** A process's parent, or 0 when it cannot be read. From /proc on Linux, since a small server may have no `ps`. */
+const parentOf = async (pid: number): Promise<number> => {
+  try {
+    if (process.platform !== 'linux') return Number((await exec('ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 2_000 })).stdout)
+    // The name comes second, in brackets, and can hold a bracket of its own.
+    return Number(/\) \S (\d+) [^)]*$/.exec(await readFile(`/proc/${pid}/stat`, 'utf8'))?.[1] ?? 0)
+  } catch { return 0 }
+}
+
+/**
+ * Whether `ancestor` started this process, directly or through others, a terminal of its own or not. The walk ends at
+ * a parent that cannot be read: it is somebody else's, or gone.
+ */
+export async function startedBy(ancestor: number, pid = process.pid): Promise<boolean> {
+  const seen = new Set<number>()
+  for (let at = pid; at > 1 && !seen.has(at); at = await parentOf(at)) {
+    if (at === ancestor) return true
+    seen.add(at)
+  }
+  return false
 }

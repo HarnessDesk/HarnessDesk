@@ -151,6 +151,29 @@ host is signed in as, `account cancel` ends a sign-in that is waiting, and
 reached. Signing in does not turn on `reachable`, and `reachable` does not turn
 on `phone`: each is its own choice.
 
+## Finish a Team there
+
+A phone shows a Team's work and answers its agents, but a step a Flow leaves to you, a
+merge above all, is decided at the computer. With no window, decide it in your own terminal
+on that machine:
+
+```sh
+harnessdesk-host steps
+harnessdesk-host steps answer <id>
+```
+
+`steps` lists what waits. `steps answer` shows what the step asks, what the agents wrote,
+the commit, the branch it would merge into and the Git command that prints the change. Then
+it offers the answers the window offers, and asks once more before it writes anything. Enter
+leaves the step as it is.
+
+If a merge stops on a conflict, nothing is answered. Settle the files in the project's
+folder and commit, then answer the step again with **I merged it**.
+
+It asks only at a terminal, and refuses one that a program of the host opened, so a script
+or an agent does not answer for you by accident. That is no lock: the agents run as the same
+user as the host. Over `ssh`, sign in first, or add `-t` to run it as one command.
+
 ## Encrypted storage
 
 A desktop keeps secrets under the system keychain. A machine with no screen

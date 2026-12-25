@@ -1,4 +1,4 @@
-import { ceilingOfPermission, narrower, type Flow, type FlowEvidenceGuard, type FlowPolicy, type SeatCeiling } from '@harnessdesk/protocol'
+import { ceilingOfPermission, narrower, stepName, type Flow, type FlowEvidenceGuard, type FlowPolicy, type SeatCeiling } from '@harnessdesk/protocol'
 
 import { commandShown } from './projects'
 import { ceilingMeaning, ceilingWords, seatCeilingWords } from './agents'
@@ -71,10 +71,7 @@ export interface FlowModelOptions {
   readonly ceilings?: ReadonlyMap<string, SeatCeiling>
 }
 
-export const stepName = (id: string): string => {
-  const words = id.replace(/[_\-\s]+/g, ' ').trim()
-  return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
-}
+export { stepName }
 
 /**
  * Where a dry-run problem is, for a person starting the flow: a role's path

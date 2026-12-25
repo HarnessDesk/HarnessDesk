@@ -5,6 +5,8 @@ import { renderUnicodeCompact } from 'uqr'
 import { WebSocket } from 'ws'
 
 import { assistantsCommand } from './managed-assistants.js'
+import { stepsCommand } from './managed-steps.js'
+import { startedBy } from './own-agents.js'
 
 /**
  * `harnessdesk-host phone …` and `harnessdesk-host account …`: what Settings › Mobile and the account page do, for a
@@ -354,16 +356,18 @@ const accountCommand = async (host: HostConnection, args: readonly string[], io:
 }
 
 export const managedCommand = async (options: {
-  readonly host: { readonly port: number; readonly token: string } | null
-  readonly command: 'phone' | 'account' | 'assistants'
+  readonly host: { readonly port: number; readonly token: string; readonly pid: number } | null
+  readonly command: 'phone' | 'account' | 'assistants' | 'steps'
   readonly args: readonly string[]
   readonly localOnly?: boolean
   readonly io: CommandIo
 }): Promise<number> => {
-  if (!options.host) throw new Error('The host is not running. Start it with "harnessdesk-host start".')
-  const connection = await HostConnection.open(options.host)
+  const { host } = options
+  if (!host) throw new Error('The host is not running. Start it with "harnessdesk-host start".')
+  const connection = await HostConnection.open(host)
   try {
     return options.command === 'phone' ? await phoneCommand(connection, options.args, options.io)
+      : options.command === 'steps' ? await stepsCommand({ host: connection, io: options.io, args: options.args, openedByHost: () => startedBy(host.pid) })
       : options.command === 'assistants' ? await assistantsCommand({ host: connection, io: options.io, args: options.args })
       : await accountCommand(connection, options.args, options.io, options.localOnly === true)
   } finally { connection.close() }
