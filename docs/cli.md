@@ -59,7 +59,7 @@ Every command ends with one of these. A command's own section lists the codes th
 | 3 | No desk: none is running for this home. |
 | 4 | Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, something the person has not allowed this assistant, or a start with none left for the day), or its socket failed the ownership check. The desk's error code is printed on stderr. |
 | 5 | A wait ended on a person card, a question, a tool approval or evidence needing attention. |
-| 6 | Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs. |
+| 6 | Incompatible: the desk speaks a different protocol version, or is older than this command line and does not know a method or a field the command needs. |
 | 7 | The run stopped, failed or stalled. |
 | 8 | The wait timed out. |
 | 130 | Interrupted with Ctrl-C (SIGINT). |
@@ -657,7 +657,7 @@ Needs the **run** tier.
 
 **With `--json`**
 
-Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
+Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.
 
 **Exit codes**
 

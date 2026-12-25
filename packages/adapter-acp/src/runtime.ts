@@ -54,6 +54,7 @@ import {
   type CeilingLevel,
   NO_CAPABILITIES,
   NoModelsAvailableError,
+  asSignInRefusal,
   noModelsAvailableMessage,
   DESK_TOOL_CEILINGS,
   type InstallationCheck,
@@ -4278,8 +4279,7 @@ export class AcpRuntime implements AgentRuntime {
       // it says about the sign-in, so neither classification can hide the
       // other.
       if (servers.length === 0 || !REFUSES_TOOL_SERVER.test(message)) {
-        if (isAuthRefusal(error)) this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, 'refusal')
-        throw error
+        throw this.#sayAuth(error, authGeneration)
       }
       // Two opens can race into the same refusal — the eager probe and the
       // first real session — and the flag flips once, so the announcement
@@ -4303,8 +4303,7 @@ export class AcpRuntime implements AgentRuntime {
         return claim(result, false)
       } catch (again) {
         if (!canOpen()) throw new Error('The reopen was given up.')
-        if (isAuthRefusal(again)) this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(again) }, 'refusal')
-        throw again
+        throw this.#sayAuth(again, authGeneration)
       }
     } finally {
       if (forking) {
@@ -4357,6 +4356,13 @@ export class AcpRuntime implements AgentRuntime {
     // A changed record or an explicit successful login can lift it instead.
     this.#observeAuth(authGeneration, { state: 'observed' }, 'open')
     return result
+  }
+
+  /** A failed open, noted and marked when it was for want of a sign-in; any other comes back as it was. */
+  #sayAuth(error: unknown, authGeneration: AuthWorld): unknown {
+    if (!isAuthRefusal(error)) return error
+    this.#observeAuth(authGeneration, { state: 'required', message: describeAcp(error) }, 'refusal')
+    return asSignInRefusal(error as Error)
   }
 
   /** An open or prompt the agent refused for want of a sign-in, noted; false for any other failure. */

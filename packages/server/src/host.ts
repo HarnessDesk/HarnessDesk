@@ -148,6 +148,8 @@ import {
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
+  isSignInRefusal,
+  asSignInRefusal,
   OptionRefusedError,
   refuseOptionValue,
   reopenRefusedByAgent,
@@ -13704,11 +13706,12 @@ export class Host {
       // caller can tell without reading English. Anything else is a reopen
       // that merely failed.
       const sentence = this.#cannotReopen(runtime, error)
-      throw isFolderGone(error)
+      const failed = isFolderGone(error)
         ? new SessionFolderGoneError(sentence, folderGoneOf(error))
         : isSessionGone(error) || reopenRefusedByAgent(error)
           ? new SessionGoneError(sentence)
           : new Error(sentence)
+      throw isSignInRefusal(error) ? asSignInRefusal(failed) : failed
     }
     return { live, reopened, priorLive }
   }

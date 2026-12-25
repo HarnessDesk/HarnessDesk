@@ -1,4 +1,4 @@
-import { clientAgent, clientAgents, clientProjects, setClientAgent } from '../client-agents.js'
+import { agentCalled, clientAgent, clientAgents, clientProjects, setClientAgent } from '../client-agents.js'
 import { clientPlugin, clientPlugins, setClientPlugin, useClientPlugin } from '../client-plugins.js'
 import type { MethodsUnder } from './context.js'
 
@@ -13,7 +13,7 @@ export const clientMethods = {
   'client/agent': clientAgent,
   'client/agent/set': setClientAgent,
   'client/agent/signIn': (ctx, params) => {
-    ctx.assistants.show({ page: 'signIn', runtime: ctx.runtimes.resolve(params).info.id })
+    ctx.assistants.show({ page: 'signIn', runtime: agentCalled(ctx, params.runtime).info.id })
     return { opened: true }
   },
   'client/projects': clientProjects,

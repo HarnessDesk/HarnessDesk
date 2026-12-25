@@ -94,7 +94,7 @@ test('plugins are listed with what an assistant can use of each, and never with 
   const git = Object.fromEntries(ok(await reader.call('client/plugin', { plugin: 'git' })).tools.map((one: any) => [one.name, one.refused]))
   assert.deepEqual(Object.entries(git).filter(([, refused]) => refused === undefined).map(([name]) => name).filter(name => /push|create|update|merge|review|comment|settle/.test(name)), [])
   assert.equal(git['git_status'], undefined)
-  no(await reader.call('client/plugin', { plugin: 'gone' }), /No plugin called gone/, 'notFound')
+  no(await reader.call('client/plugin', { plugin: 'gone' }), /No plugin called gone on this desk\. plugins lists the ones there are\./, 'notFound')
 })
 
 test('a tool runs in the project named, or the one the window has open, and nowhere else', async t => {

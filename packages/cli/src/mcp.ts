@@ -48,8 +48,22 @@ const STRUCTURED: ReadonlySet<McpVersion> = new Set(['2025-11-25', '2025-06-18']
 /** The version agreed for a client's request: its own when this server speaks it, otherwise the latest. */
 export const negotiate = (requested: unknown): McpVersion =>
   MCP_VERSIONS.find(one => one === requested) ?? MCP_VERSIONS[0]
+/** Said after a refusal that leaves the caller not knowing what became of its call, by the code the refusal leads with. */
+const UNFINISHED: Readonly<Record<string, string>> = {
+  disconnected: 'The connection ended during this call: HarnessDesk closed, or the person changed what you may do. Call connect. Before you start anything again, call runs with all set to true: it may have started, or ended.',
+  deadline: 'HarnessDesk may still be working on it. Before you start anything again, call runs with all set to true.',
+}
 /** How `run wait` ended, by its exit code. These are answers, not failures. */
 const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needsPerson', 7: 'stoppedOrStalled', 8: 'timeout' }
+
+/** What to do after a wait that ended before the work did. The answer to an agent is the person's, never the caller's. */
+function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null): string | undefined {
+  if (ended === 'timeout') return 'It has not ended yet. Call run_wait again.'
+  if (ended !== 'needsPerson') return undefined
+  const what = value?.['outcome'] === 'asked' ? 'The agent has a question.' : value?.['outcome'] === 'blocked' ? 'The agent asks to be allowed something.' : null
+  return what ? `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
+    : 'The Flow needs the person: reason says what for. Tell them, and call run_wait again once it is done.'
+}
 
 interface Message { readonly id?: string | number | null; readonly method?: string; readonly params?: Record<string, unknown> }
 type Content = { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: true }
@@ -139,13 +153,16 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     if (signal.aborted || exit === 130 || exit === 143) return { content: [] }
     const parsed = parse(out)
     if (waits && Object.hasOwn(WAIT_ENDINGS, exit)) {
-      const value = { ...(parsed ?? {}), exit, ended: WAIT_ENDINGS[exit]! }
+      const ended = WAIT_ENDINGS[exit]!, next = afterWait(ended, parsed)
+      const value = { ...(parsed ?? {}), exit, ended, ...(next ? { next } : {}) }
       return structured(JSON.stringify(value), value)
     }
     if (exit !== 0) {
       // The refusal leads, so its code is the first thing read; what the command said before it follows.
       const said = err.at(-1)?.trim() || out.trim()
-      const before = [err.slice(0, -1).join('').trim(), exit === 3 && tool.command !== 'connect' ? 'HarnessDesk is closed. Call connect to open it.' : ''].filter(Boolean).join('\n\n')
+      const next = exit === 3 && tool.command !== 'connect' ? 'HarnessDesk is closed. Call connect to open it.'
+        : Object.hasOwn(UNFINISHED, said.split(':', 1)[0]!) ? UNFINISHED[said.split(':', 1)[0]!] : ''
+      const before = [err.slice(0, -1).join('').trim(), next].filter(Boolean).join('\n\n')
       return { content: [{ type: 'text', text: `exit ${exit}: ${said}${before ? `\n\n${before}` : ''}` }], isError: true }
     }
     return parsed ? structured(out.trimEnd(), parsed) : { content: [{ type: 'text', text: out }] }
