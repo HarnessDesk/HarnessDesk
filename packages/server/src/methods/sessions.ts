@@ -10,6 +10,7 @@ import {
   isSessionBusy,
   isSessionGone,
   sessionId as makeSessionId,
+  sessionKey,
   SessionContinuationAvailableError,
   SessionFolderGoneError,
   SessionGoneError,
@@ -19,6 +20,7 @@ import {
   type Session,
   type RuntimeId,
   type SessionId,
+  type SessionKey,
   type SessionOptions,
   type HostParams,
   type HostResult,
@@ -91,6 +93,7 @@ const setOptionForCaller = (acquire: () => Promise<AgentSession>, optionId: stri
 }
 
 const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
+const pendingRenames = new WeakMap<HostContext['registry'], Map<SessionKey, Promise<null>>>()
 
 const folderKey = (cwd: string): string => {
   try { return realpathSync(cwd) } catch { return resolve(cwd) }
@@ -645,26 +648,43 @@ export const sessionMethods = {
 
   'session/setTitle': async (ctx, params) => {
     const root = ctx.conversations.read(params)?.segments[0]
-    if (root) {
-      await ctx.names.set(root.runtime, root.sessionId, params.title)
-      ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
+    const address = root ?? params
+    const key = sessionKey(address.runtime, address.sessionId)
+    let pending = pendingRenames.get(ctx.registry)
+    if (!pending) {
+      pending = new Map()
+      pendingRenames.set(ctx.registry, pending)
+    }
+    const previous = pending.get(key) ?? Promise.resolve()
+    // A slow agent can apply an older name after a newer one if both are in flight.
+    const rename = previous.catch(() => {}).then(async () => {
+      if (root) {
+        await ctx.names.set(root.runtime, root.sessionId, params.title)
+        ctx.sessionIndex.setTitle(root.runtime, root.sessionId, params.title.trim() || null)
+        return null
+      }
+      const runtime = ctx.runtimes.resolve(params)
+      if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
+      // The runtime's own name when it keeps one, the host's when it does
+      // not. Never both: see `SessionNames`. ACP has no way to name a
+      // session at all, so this used to reach the adapter and throw — the
+      // rename was offered, went through the store, and failed at the
+      // bottom, which is how three conversations on one agent stayed three
+      // rows all called after the agent.
+      if (runtime.info.capabilities.nameHistory) {
+        await (await ctx.sessions.live(params)).setTitle(params.title)
+      } else {
+        await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
+      }
+      ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
       return null
+    })
+    pending.set(key, rename)
+    try {
+      return await rename
+    } finally {
+      if (pending.get(key) === rename) pending.delete(key)
     }
-    const runtime = ctx.runtimes.resolve(params)
-    if (runtime.historyAuthorityKnown?.() === false) await ctx.runtimes.ensureStarted(runtime)
-    // The runtime's own name when it keeps one, the host's when it does
-    // not. Never both: see `SessionNames`. ACP has no way to name a
-    // session at all, so this used to reach the adapter and throw — the
-    // rename was offered, went through the store, and failed at the
-    // bottom, which is how three conversations on one agent stayed three
-    // rows all called after the agent.
-    if (runtime.info.capabilities.nameHistory) {
-      await (await ctx.sessions.live(params)).setTitle(params.title)
-    } else {
-      await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
-    }
-    ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
-    return null
   },
 
   'session/settings': async (ctx, params) => {

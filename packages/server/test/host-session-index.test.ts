@@ -438,6 +438,44 @@ test('accepted agent titles replace an already-titled desk row', async (t) => {
   })
 })
 
+test('renames reach the agent in request order for each conversation', { timeout: 5_000 }, async (t) => {
+  const root = tempDir('hd-index-rename-order-')
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+  const firstStarted = deferred(), releaseFirst = deferred()
+  t.after(async () => { releaseFirst.resolve(); await host.dispose() })
+  const runtime = new FakeRuntime({ capabilities: { nameHistory: true } })
+  host.register(runtime)
+  await host.start()
+  const create = () => host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+  const session = await create()
+  const other = await create()
+  const live = runtime.sessions.get(String(session.id))!
+  const setTitle = live.setTitle.bind(live)
+  live.setTitle = async title => {
+    if (title === 'First name') {
+      firstStarted.resolve()
+      await releaseFirst.promise
+    }
+    if (title === 'Refused name') throw new Error('Agent refused the name')
+    await setTitle(title)
+  }
+  const rename = (sessionId: typeof session.id, title: string) =>
+    host.call('session/setTitle', { runtime: runtime.info.id, sessionId, title })
+  const first = rename(session.id, 'First name')
+  await firstStarted.promise
+  await Promise.all([
+    first,
+    assert.rejects(rename(session.id, 'Refused name'), /Agent refused the name/),
+    rename(session.id, 'Latest name'),
+    rename(other.id, 'Other conversation').then(() => releaseFirst.resolve()),
+  ])
+
+  assert.equal(live.title, 'Latest name', 'the older rename must not overwrite the newer one')
+  assert.equal((await host.call('session/index', {})).data.find(row => row.id === session.id)?.title, 'Latest name')
+  assert.deepEqual(runtime.titles, ['Other conversation', 'First name', 'Latest name'])
+})
+
 test('an accepted native title clear removes the indexed title', async (t) => {
   const root = tempDir('hd-index-title-clear-')
   const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
