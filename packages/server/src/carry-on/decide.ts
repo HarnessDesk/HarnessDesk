@@ -4,18 +4,15 @@ import type { CarryOnCause, CarryOnChoice, CarryOnMode, CarryOnScope, CarryOnTar
  * What to do when a conversation reaches its usage limit — the pure half.
  *
  * No I/O: the service gathers the candidates, their pacing tier and the reset,
- * and this answers. The order is the owner's rule: another account of the
- * same agent first, then another agent, every switch announced. A same-agent
- * account keeps the model, the tools and — for agents whose accounts share
- * their conversations — the very thread. A reset retry beats another agent
- * only when it is soon, because a handoff loses the agent's working context.
- * And the choice is made before any timer is set, so a conversation never
- * waits for a reset while a usable account sits idle.
+ * and this answers. The order is the owner's rule: another agent is what the
+ * desk offers first, and what a rule may take, when that agent may work now.
+ * Another account of the same agent is only ever the person's pick, for one
+ * conversation: it is on the card's list, never its first answer, and no rule
+ * takes it. Picked, it keeps the model, the tools and — for agents whose
+ * accounts share their conversations — the very thread.
  */
 
-/** One Codex five-hour window: a reset closer than this is worth waiting for rather than handing off. */
-export const SOON_MS = 5 * 60 * 60 * 1000
-/** Moves one incident may make before it gives up. */
+/** Moves a rule may make for one incident before it gives up. */
 export const CARRY_ON_HOPS = 3
 /** What a continued conversation is sent: the words the Lead's retry already uses. */
 export const CONTINUE_TEXT = 'Continue from where you stopped.'
@@ -47,8 +44,8 @@ export interface CarryOnCandidate {
 }
 
 export interface DecideInput {
-  /** The rule that applies, already resolved by `carryOnFor`, or the person's own answer. */
-  readonly choice: CarryOnChoice
+  /** The rule that applies, already resolved by `carryOnFor`, or the person's own answer; `switch` is only an answer. */
+  readonly choice: CarryOnChoice | 'switch'
   readonly from: CarryOnScope
   readonly otherAgents: boolean
   readonly stuck: { readonly runtime: string; readonly agent: string }
@@ -62,6 +59,8 @@ export interface DecideInput {
   readonly overBudget?: boolean
   /** The person picked this runtime on the card. */
   readonly target?: string
+  /** The runtimes that may start work now: the person is there, or lets that agent work while they are away. */
+  readonly mayWork?: readonly string[]
 }
 
 export type CarryOnAction =
@@ -97,12 +96,21 @@ const modeOf = (candidate: CarryOnCandidate, stuckAgent: string): CarryOnMode =>
 export const targetStateOf = (candidate: CarryOnCandidate): CarryOnTargetState | undefined =>
   !candidate.signedIn ? 'signedOut' : candidate.gateway ? 'apiKey' : candidate.tier >= 2 ? 'nearlyOut' : undefined
 
-/** The best automatic candidate, by the owner's order: same agent, then (if allowed) the best of each other agent. */
-const best = (input: DecideInput): { readonly same: CarryOnCandidate | null; readonly other: CarryOnCandidate | null } => {
-  const usable = ranked(input.candidates.filter(candidate => candidate.runtime !== input.stuck.runtime && automatic(candidate, input.tried)))
-  const same = usable.find(candidate => candidate.agent === input.stuck.agent) ?? null
-  const other = input.otherAgents ? usable.find(candidate => candidate.agent !== input.stuck.agent) ?? null : null
-  return { same, other }
+/** The other agent the card offers first, and a rule takes: the best one with room. Never an account of the same agent. */
+const bestOther = (input: DecideInput, may: (runtime: string) => boolean = () => true): CarryOnCandidate | null => input.otherAgents
+  ? ranked(input.candidates.filter(candidate => candidate.agent !== input.stuck.agent && automatic(candidate, input.tried) && may(candidate.runtime)))[0] ?? null
+  : null
+
+/** The question: another agent first, the reset, and everything else the person can pick, the same agent's accounts last. */
+const ask = (input: DecideInput, wait: boolean): Extract<CarryOnAction, { kind: 'ask' }> => {
+  const target = bestOther(input)
+  // One this incident already went to is never offered: a switch refuses it, so the card would offer a dead end.
+  // A restart that left a send to it unconfirmed says so in the incident's note instead.
+  const rest = ranked(input.candidates.filter(candidate => candidate.runtime !== input.stuck.runtime && candidate !== target &&
+    candidate.resume && candidate.tier < 3 && !candidate.refused && !input.tried.includes(candidate.runtime) && (input.otherAgents || candidate.agent === input.stuck.agent)))
+  const same = (candidate: CarryOnCandidate) => candidate.agent === input.stuck.agent
+  return { kind: 'ask', target, mode: target ? modeOf(target, input.stuck.agent) : null,
+    others: [...rest.filter(candidate => !same(candidate)), ...rest.filter(same)], wait, scope: input.from }
 }
 
 export const decide = (input: DecideInput, now: number): CarryOnAction => {
@@ -113,31 +121,24 @@ export const decide = (input: DecideInput, now: number): CarryOnAction => {
       return { kind: 'stop', phase: 'stopped', note: input.from === 'agent' ? 'set to stop for this agent' : 'set to stop at a usage limit' }
     case 'wait':
       return resetKnown ? { kind: 'wait', resetsAt: input.resetsAt! } : { kind: 'stop', phase: 'stopped', note: 'no reset time known' }
-    case 'ask': {
-      const { same, other } = best(input)
-      const target = same ?? other
-      // One this incident already went to is never offered: a switch refuses it, so the card would offer a dead end.
-      // A restart that left a send to it unconfirmed says so in the incident's note instead.
-      const others = ranked(input.candidates.filter(candidate => candidate.runtime !== input.stuck.runtime && candidate !== target &&
-        candidate.resume && candidate.tier < 3 && !candidate.refused && !input.tried.includes(candidate.runtime) && (input.otherAgents || candidate.agent === input.stuck.agent)))
-      return { kind: 'ask', target, mode: target ? modeOf(target, input.stuck.agent) : null, others, wait: resetKnown, scope: input.from }
+    case 'ask':
+      return ask(input, resetKnown)
+    case 'handoff': {
+      if (input.hops >= CARRY_ON_HOPS) return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
+      const target = bestOther(input, runtime => input.mayWork?.includes(runtime) === true)
+      if (target) return { kind: 'move', target, mode: 'handoff' }
+      // What is left is the person's: an agent that may not work while they are away, or another account of this one.
+      const question = ask(input, resetKnown)
+      if (question.target || question.others.length) return question
+      if (resetKnown) return { kind: 'wait', resetsAt: input.resetsAt! }
+      return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
     }
     case 'switch': {
-      if (input.hops >= CARRY_ON_HOPS) return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
-      if (input.target !== undefined) {
-        const picked = input.candidates.find(candidate => candidate.runtime === input.target)
-        // The person chose it on the card: a nearly spent or API-key account is theirs to spend; signed out or
-        // run out since the card was drawn is not.
-        if (picked && picked.signedIn && picked.resume && picked.tier < 3 && !picked.refused && !input.tried.includes(picked.runtime))
-          return { kind: 'move', target: picked, mode: modeOf(picked, input.stuck.agent) }
-        return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
-      }
-      const { same, other } = best(input)
-      if (same) return { kind: 'move', target: same, mode: modeOf(same, input.stuck.agent) }
-      // A reset that is soon beats a handoff: waiting loses nothing, a handoff loses the agent's working context.
-      if (resetKnown && input.resetsAt! - now <= SOON_MS) return { kind: 'wait', resetsAt: input.resetsAt! }
-      if (other) return { kind: 'move', target: other, mode: 'handoff' }
-      if (resetKnown) return { kind: 'wait', resetsAt: input.resetsAt! }
+      // The person chose it on the card, however many moves came before: a nearly spent or API-key account is theirs to spend; signed out or
+      // run out since the card was drawn is not. With none named, it is the one the card offered first.
+      const picked = input.target === undefined ? bestOther(input) : input.candidates.find(candidate => candidate.runtime === input.target)
+      if (picked && picked.signedIn && picked.resume && picked.tier < 3 && !picked.refused && !input.tried.includes(picked.runtime))
+        return { kind: 'move', target: picked, mode: modeOf(picked, input.stuck.agent) }
       return { kind: 'stop', phase: 'exhausted', note: NO_ROOM }
     }
   }

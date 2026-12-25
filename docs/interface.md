@@ -2636,27 +2636,39 @@ An agent with several accounts lists them under its row in the order they are
 used, each with its plan, **Default** on the one new sessions run as, and what
 is left or **Limit reached**. On the agent's page each account's menu offers
 **Move up** and **Move down**, and **When an account runs out** chooses
-**Follow the desk setting** (the default), **Use the next account**, **Ask me**,
-**Wait until it resets** or **Stop** for that agent alone — shown on every
+**Follow the desk setting** (the default), **Ask me**, **Continue with another
+agent**, **Wait until it resets** or **Stop** for that agent alone — shown on every
 agent's page, with one account too, since a rule set earlier still applies.
-Use the next account also moves new sessions to the next account in that order with room, once, and
-says so in a notice that can be muted as *Account switches*.
+No rule moves work to another account of the same agent, and an account that
+runs out leaves the account new sessions use where the person put it.
 
 A running conversation that reaches its usage limit carries on by that rule, or
 by **Settings › Permissions › When a usage limit is reached** where the agent
-sets none: **Ask me** (the default), **Switch to another account**, **Wait until
-it resets** or **Stop**, with **Use other agents too** (on by default) letting a
-switch continue in a new conversation with another agent when no account of the
-same agent has room. Ask me puts a card over the conversation's composer: the
-account that ran out, when it resets, and **Switch to …** or **Continue in …**
-naming where it would go, **Wait until reset** and **Stop**, with a link that
+sets none: **Ask me** (the default), **Continue with another agent**, **Wait until
+it resets** or **Stop**, with **Use other agents too** (on by default) saying
+whether another agent may be offered at all; turning it off turns that rule back
+to Ask me. Ask me puts a card over the conversation's composer: the
+account that ran out, when it resets, and **Continue in …** naming the other
+agent with the most room, **Wait until reset** and **Stop**, with a link that
 lists the rest by what they are — **Other account…**, **Other agent…**, or
-**Choose another…** with the two under their own headings — offering only the
-ones that can take the work now (an account nearly spent or on an API key wears
-a chip; one signed out or with no room is left out), and **Always do this** to keep the answer as
-the rule, for the desk or for that agent as the card says. Without the box the
-next limit asks again. An unanswered card spends nothing new, and with no reset
-known the conversation stays stopped.
+**Choose another…** with the two under their own headings, agents first —
+offering only the ones that can take the work now (an account nearly spent or on
+an API key wears a chip; one signed out or with no room is left out), and
+**Always do this** to keep the answer as the rule, for the desk or for that agent
+as the card says. Without the box the next limit asks again. An unanswered card
+spends nothing new, and with no reset known the conversation stays stopped.
+
+Another account of the same agent is always the person's own pick, from that
+list, for that one time. It is never the answer offered first, and while
+**Always do this** is ticked its row is held and says **You pick an account each
+time**. A desk that had such a rule from before asks instead, and one line in the
+bell says so.
+
+**Continue with another agent** moves the work by itself to the other agent with
+the most room, up to three times for one conversation, while the person is there
+or to an agent that has **Work when I'm away** on. Otherwise the card asks. With
+no agent to take it, it waits for a known reset. A Seat whose replacement would
+not start asks again and says why.
 
 When the reset comes, the conversation goes on by itself, once and on the same
 account, in three cases: the person chose **Wait until reset** on that card, which

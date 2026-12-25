@@ -380,7 +380,6 @@ import {
   overageCovering as usageOverageCovering,
   paceRankOf,
   reachedLaneOf,
-  whenOutForChoice,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
@@ -8387,7 +8386,7 @@ export class Host {
         const current = preferences()
         const patch = scope === 'desk'
           ? { [CARRY_ON_PREFERENCE]: { ...carryOnPolicyOf(current), onLimit: choice } }
-          : { accountPools: { ...pools(), [agent]: { ...pools()[agent], whenOut: whenOutForChoice(choice) } } }
+          : { accountPools: { ...pools(), [agent]: { ...pools()[agent], whenOut: choice } } }
         await this.call('app/state/set', { patch })
       },
     })

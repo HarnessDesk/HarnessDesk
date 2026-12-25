@@ -48,10 +48,10 @@ const incident = (patch: Partial<CarryOnIncidentView> = {}): CarryOnIncidentView
   from: { name: 'Alpha', account: 'work', model: 'model-large' },
   resetsAt: RESET.getTime(),
   openedAt: Date.now(),
-  choices: { target: { runtime: SIBLING, name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0 }, wait: true },
+  choices: { target: { runtime: OTHER, name: 'Beta', mode: 'handoff', tier: 0 }, wait: true },
   others: [
-    { runtime: OTHER, name: 'Beta', mode: 'handoff', tier: 2, state: 'nearlyOut' },
     { runtime: runtimeId('runtime-c1'), name: 'Gamma', mode: 'handoff', tier: 1, state: 'signedOut' },
+    { runtime: SIBLING, name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0, sameAgent: true },
   ],
   alwaysScope: 'desk',
   ...patch,
@@ -76,12 +76,12 @@ const mount = (view: CarryOnIncidentView | null, decide = vi.fn(async () => view
 
 const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === label)
 
-it('names the stuck account and where "Switch now" goes, from the names the host gave, never a runtime id', () => {
+it('names the stuck account and where the first answer goes, from the names the host gave, never a runtime id', () => {
   mount(incident())
   const text = container.textContent ?? ''
   expect(text).toContain('Alpha · work reached its usage limit.')
   expect(text).toContain(`Resets at ${clock(RESET)}`)
-  expect(button('Switch to Alpha · personal')).toBeDefined()
+  expect(button('Continue in Beta')).toBeDefined()
   expect(button('Wait until reset')?.disabled).toBe(false)
   expect(button('Stop')).toBeDefined()
   expect(text).toContain('Always do this')
@@ -94,10 +94,27 @@ it('a reset on another day names its day as well as its time', () => {
   expect(container.textContent).toContain(`Resets at ${later.toLocaleDateString(undefined, { weekday: 'short' })} ${clock(later)}`)
 })
 
-it('a handoff says it continues with the other agent, and an agent-level rule names its scope', () => {
-  mount(incident({ choices: { target: { runtime: OTHER, name: 'Beta', mode: 'handoff', tier: 0 }, wait: true }, alwaysScope: 'agent' }))
-  expect(button('Continue in Beta')).toBeDefined()
+it('an agent-level rule names its scope', () => {
+  mount(incident({ alwaysScope: 'agent' }))
   expect(container.textContent).toContain('Always do this for Alpha')
+})
+
+it('another account of the same agent is only in the list, and never "always"', async () => {
+  const { choices: _choices, ...rest } = incident()
+  const { decide } = mount({ ...rest, choices: { wait: true } })
+  expect([...container.querySelectorAll('button')].map(one => one.textContent), 'waiting is offered first').toEqual(['Wait until reset', 'Stop', 'Other account…'])
+  await act(async () => container.querySelector<HTMLElement>('[data-slot="checkbox"]')!.click())
+  await act(async () => button('Other account…')!.click())
+  const row = () => document.querySelector<HTMLElement>('[role="menuitem"]')!
+  expect(row().textContent).toContain('You pick an account each time')
+  await act(async () => row().click())
+  expect(decide).not.toHaveBeenCalled()
+
+  mount({ ...rest, incidentId: 'incident-2', choices: { wait: true } }, decide)
+  await act(async () => button('Other account…')!.click())
+  expect(row().textContent).toBe('Alpha · personal')
+  await act(async () => row().click())
+  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-2', choice: 'switch', always: false, target: SIBLING })
 })
 
 it('cannot wait for a reset nobody knows, and says so once', () => {
@@ -120,17 +137,17 @@ it('a billing refusal says what to do, and offers no wait for a reset that is no
   expect(container.textContent).not.toContain('usage limit')
   expect(container.textContent).not.toContain('reset')
   expect(button('Wait until reset')).toBeUndefined()
-  expect(button('Switch to Alpha · personal')).toBeDefined()
+  expect(button('Continue in Beta')).toBeDefined()
   expect(button('Stop')).toBeDefined()
 })
 
-it('"Switch to B" sends B, with the box as ticked, and says a refusal beside the buttons', async () => {
+it('"Continue in B" sends B, with the box as ticked, and says a refusal beside the buttons', async () => {
   const decide = vi.fn(async () => { throw new Error('That account no longer has room.') })
   mount(incident(), decide)
   await act(async () => container.querySelector<HTMLElement>('[data-slot="checkbox"]')!.click())
-  await act(async () => button('Switch to Alpha · personal')!.click())
+  await act(async () => button('Continue in Beta')!.click())
   // The target the button names goes with the answer, so the host refuses a stale one rather than pick another.
-  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', always: true, target: SIBLING })
+  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', always: true, target: OTHER })
   expect(container.textContent).toContain('That account no longer has room.')
 })
 
@@ -150,35 +167,36 @@ it('once the limit has reset it offers going on where it is, for this once, with
   await act(async () => button('Continue')!.click())
   expect(decide).toHaveBeenLastCalledWith({ incidentId: 'incident-1', choice: 'continue', always: false })
   await act(async () => button('Choose another…')!.click())
-  expect([...document.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual(['Alpha · personal', 'BetaNearly out'])
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual(['Beta', 'Alpha · personal'])
 })
 
 it('lists only places that can take the work, each kind under its own heading, and switches to the one picked', async () => {
   const TEAM = runtimeId('runtime-a3')
   const { decide } = mount(incident({ others: [
-    { runtime: TEAM, name: 'Alpha', account: 'team', mode: 'sameThread', tier: 2, state: 'nearlyOut' },
-    { runtime: OTHER, name: 'Beta', mode: 'handoff', tier: 1 },
     { runtime: runtimeId('runtime-c1'), name: 'Gamma', mode: 'handoff', tier: 1, state: 'signedOut' },
     { runtime: runtimeId('runtime-d1'), name: 'Delta', mode: 'handoff', tier: 3 },
+    { runtime: runtimeId('runtime-e1'), name: 'Epsilon', mode: 'handoff', tier: 1 },
+    // One of its accounts keeps its own conversations: still an account, though it goes on in a new one.
+    { runtime: TEAM, name: 'Alpha', account: 'team', mode: 'handoff', tier: 2, state: 'nearlyOut', sameAgent: true },
   ] }))
   // Accounts and agents both: the link names neither alone.
   await act(async () => button('Choose another…')!.click())
   const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   // Signed out and out of room are left out: the answer would only be refused.
-  expect(rows.map(row => row.textContent)).toEqual(['Alpha · teamNearly out', 'Beta'])
+  expect(rows.map(row => row.textContent)).toEqual(['Epsilon', 'Alpha · teamNearly out'])
   const headings = [...document.querySelectorAll<HTMLElement>('[data-menu-group]')].map(node => node.textContent)
-  expect(headings).toEqual(['Accounts', 'Agents'])
+  expect(headings).toEqual(['Agents', 'Accounts'])
   await act(async () => rows[1]!.click())
-  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', always: false, target: OTHER })
+  expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'switch', always: false, target: TEAM })
 })
 
 it('names the link for what it lists, and has none when nothing else can take the work', () => {
-  mount(incident({ others: [{ runtime: OTHER, name: 'Beta', mode: 'handoff', tier: 1 }] }))
+  mount(incident({ others: [{ runtime: runtimeId('runtime-e1'), name: 'Epsilon', mode: 'handoff', tier: 1 }] }))
   expect(button('Other agent…')).toBeDefined()
-  mount(incident({ others: [{ runtime: runtimeId('runtime-a3'), name: 'Alpha', account: 'team', mode: 'sameThread', tier: 1 }] }))
+  mount(incident({ others: [{ runtime: runtimeId('runtime-a3'), name: 'Alpha', account: 'team', mode: 'sameThread', tier: 1, sameAgent: true }] }))
   expect(button('Other account…')).toBeDefined()
   mount(incident({ others: [{ runtime: runtimeId('runtime-c1'), name: 'Gamma', mode: 'handoff', tier: 1, state: 'signedOut' }] }))
-  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Switch to Alpha · personal', 'Wait until reset', 'Stop'])
+  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Continue in Beta', 'Wait until reset', 'Stop'])
 })
 
 it('shows only an ordinary chat that is waiting for an answer', () => {

@@ -8,7 +8,6 @@ import {
   chooseModel,
   decide,
   limitCauseOf,
-  SOON_MS,
   type CarryOnCandidate,
   type DecideInput,
 } from '../src/carry-on/decide.js'
@@ -27,42 +26,72 @@ const other = (over: Partial<CarryOnCandidate> = {}): CarryOnCandidate => ({
   sameThread: false, gateway: false, signedIn: true, resume: true, ...over,
 })
 const input = (over: Partial<DecideInput> = {}): DecideInput => ({
-  choice: 'switch', from: 'desk', otherAgents: true, stuck: { runtime: 'codex', agent: 'codex' }, resetsAt: null,
-  candidates: [], tried: [], hops: 0, ...over,
+  choice: 'handoff', from: 'desk', otherAgents: true, stuck: { runtime: 'codex', agent: 'codex' }, resetsAt: null,
+  candidates: [], tried: [], hops: 0, mayWork: ['codex-2', 'codex-3', 'claude', 'claude-2'], ...over,
 })
+const pick = (target: string, over: Partial<DecideInput> = {}): DecideInput => input({ choice: 'switch', target, ...over })
 
-test('1: ask offers the sibling and the wait when a reset is known', () => {
-  const action = decide(input({ choice: 'ask', candidates: [sibling()], resetsAt: NOW + HOUR }), NOW)
+test('1: ask offers another agent first, the same agent’s other account last, and the wait when a reset is known', () => {
+  const second = other({ runtime: 'claude-2', resetsAt: NOW + 6 * HOUR })
+  const action = decide(input({ choice: 'ask', candidates: [sibling(), second, other()], resetsAt: NOW + HOUR }), NOW)
   assert.equal(action.kind, 'ask')
   if (action.kind !== 'ask') return
-  assert.equal(action.target?.runtime, 'codex-2')
-  assert.equal(action.mode, 'sameThread')
+  assert.equal(action.target?.runtime, 'claude')
+  assert.equal(action.mode, 'handoff')
+  assert.deepEqual(action.others.map(one => one.runtime), ['claude-2', 'codex-2'])
   assert.equal(action.wait, true)
   assert.equal(action.scope, 'desk')
+  const alone = decide(input({ choice: 'ask', candidates: [sibling()] }), NOW)
+  assert.ok(alone.kind === 'ask' && alone.target === null && alone.others[0]?.runtime === 'codex-2', 'on its own it is still only in the list')
 })
 
-test('2: switch to a sibling over the same store keeps the thread', () => {
-  assert.deepEqual(decide(input({ candidates: [sibling()] }), NOW), { kind: 'move', target: sibling(), mode: 'sameThread' })
+test('2: another account over the same store, picked by the person, keeps the thread', () => {
+  assert.deepEqual(decide(pick('codex-2', { candidates: [sibling()] }), NOW), { kind: 'move', target: sibling(), mode: 'sameThread' })
 })
 
-test('3: a sibling with its own conversations is a handoff, even of the same agent', () => {
+test('3: one with its own conversations is a handoff, even of the same agent', () => {
   const own = sibling({ tier: 1, sameThread: false, resetsAt: null })
-  assert.deepEqual(decide(input({ candidates: [own] }), NOW), { kind: 'move', target: own, mode: 'handoff' })
+  assert.deepEqual(decide(pick('codex-2', { candidates: [own] }), NOW), { kind: 'move', target: own, mode: 'handoff' })
 })
 
-test('4: a soon reset beats a lossy handoff when the sibling is nearly spent', () => {
-  const action = decide(input({ candidates: [sibling({ tier: 2 }), other()], resetsAt: NOW + HOUR }), NOW)
-  assert.deepEqual(action, { kind: 'wait', resetsAt: NOW + HOUR })
+test('no rule takes another account of the same agent: with room only there, it asks', () => {
+  const far = NOW + 8 * HOUR
+  for (const resetsAt of [null, far]) {
+    const action = decide(input({ candidates: [sibling()], resetsAt }), NOW)
+    assert.ok(action.kind === 'ask' && action.target === null && action.others[0]?.runtime === 'codex-2' && action.wait === (resetsAt !== null))
+  }
+  const both = decide(input({ candidates: [sibling(), other()], resetsAt: far }), NOW)
+  assert.deepEqual(both, { kind: 'move', target: other(), mode: 'handoff' })
+  // And an answer that names nobody takes what the card offered first, never the account.
+  assert.ok(decide(input({ choice: 'switch', candidates: [sibling()] }), NOW).kind === 'stop')
+  assert.deepEqual(decide(input({ choice: 'switch', candidates: [sibling(), other()] }), NOW), { kind: 'move', target: other(), mode: 'handoff' })
 })
 
-test('5: a far reset hands off to another agent', () => {
-  const action = decide(input({ candidates: [other()], resetsAt: NOW + 8 * HOUR }), NOW)
-  assert.deepEqual(action, { kind: 'move', target: other(), mode: 'handoff' })
+test('a rule hands over only to an agent that may work now, and asks about one that may not', () => {
+  const resetsAt = NOW + 8 * HOUR
+  const asked = decide(input({ candidates: [other()], resetsAt, mayWork: [] }), NOW)
+  assert.ok(asked.kind === 'ask' && asked.target?.runtime === 'claude' && asked.wait)
+  const unread = decide({ ...input({ candidates: [other()] }), mayWork: undefined }, NOW)
+  assert.equal(unread.kind, 'ask', 'not knowing is not a yes')
+  const second = other({ runtime: 'claude-2', resetsAt: NOW + 3 * HOUR })
+  const action = decide(input({ candidates: [other(), second], resetsAt, mayWork: ['claude-2'] }), NOW)
+  assert.ok(action.kind === 'move' && action.target.runtime === 'claude-2')
+  // The person's own answer is its yes.
+  assert.equal(decide(pick('claude', { candidates: [other()], mayWork: [] }), NOW).kind, 'move')
 })
 
-test('6: with other agents off, a far reset is waited for', () => {
-  const action = decide(input({ otherAgents: false, candidates: [other()], resetsAt: NOW + 8 * HOUR }), NOW)
-  assert.deepEqual(action, { kind: 'wait', resetsAt: NOW + 8 * HOUR })
+test('4 and 5: the rule does what it says, however soon the reset', () => {
+  for (const hours of [1, 8]) assert.deepEqual(decide(input({ candidates: [sibling(), other()], resetsAt: NOW + hours * HOUR }), NOW),
+    { kind: 'move', target: other(), mode: 'handoff' })
+  // With nobody to hand it to, a known reset is waited for.
+  assert.deepEqual(decide(input({ candidates: [other({ tier: 3 })], resetsAt: NOW + HOUR }), NOW), { kind: 'wait', resetsAt: NOW + HOUR })
+})
+
+test('6: with other agents off, none is offered, and a rule that needs one asks', () => {
+  assert.deepEqual(carryOnFor({ onLimit: 'handoff', otherAgents: false }, {}), { choice: 'ask', from: 'desk' })
+  assert.deepEqual(carryOnFor({ onLimit: 'stop', otherAgents: false }, { whenOut: 'handoff' }), { choice: 'ask', from: 'agent' })
+  const action = decide(input({ choice: 'ask', otherAgents: false, candidates: [other(), sibling()], resetsAt: NOW + 8 * HOUR }), NOW)
+  assert.ok(action.kind === 'ask' && action.target === null && action.others.map(one => one.runtime).join() === 'codex-2')
 })
 
 test('7: nothing with room and no reset is exhausted', () => {
@@ -72,17 +101,17 @@ test('7: nothing with room and no reset is exhausted', () => {
 })
 
 test('8: an API-key account is never taken automatically, though the card lists it', () => {
-  const gateway = sibling({ gateway: true })
-  const action = decide(input({ candidates: [gateway] }), NOW)
-  assert.equal(action.kind, 'stop')
-  if (action.kind === 'stop') assert.equal(action.phase, 'exhausted')
-  const asked = decide(input({ choice: 'ask', candidates: [gateway] }), NOW)
-  assert.ok(asked.kind === 'ask' && asked.target === null && asked.others.some(one => one.runtime === gateway.runtime))
+  const gateway = other({ gateway: true })
+  for (const choice of ['handoff', 'ask'] as const) {
+    const asked = decide(input({ choice, candidates: [gateway] }), NOW)
+    assert.ok(asked.kind === 'ask' && asked.target === null && asked.others.some(one => one.runtime === gateway.runtime))
+  }
 })
 
-test('9: a signed-out agent is not a candidate; the reset is waited for', () => {
-  const action = decide(input({ candidates: [other({ signedIn: false })], resetsAt: NOW + 2 * HOUR }), NOW)
-  assert.deepEqual(action, { kind: 'wait', resetsAt: NOW + 2 * HOUR })
+test('9: with no other agent at all, a far reset is waited for; a signed-out one is asked about', () => {
+  assert.deepEqual(decide(input({ resetsAt: NOW + 8 * HOUR }), NOW), { kind: 'wait', resetsAt: NOW + 8 * HOUR })
+  const action = decide(input({ candidates: [other({ signedIn: false })], resetsAt: NOW + 8 * HOUR }), NOW)
+  assert.ok(action.kind === 'ask' && action.target === null)
 })
 
 test('10: wait with no reset known stops, and says why', () => {
@@ -97,17 +126,17 @@ test('11: stop stops, whatever has room', () => {
   if (action.kind === 'stop') assert.equal(action.phase, 'stopped')
 })
 
-test('12: an agent set to "next" switches even under a desk-wide ask', () => {
-  const rule = carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'ask' }, { whenOut: 'next' })
-  assert.deepEqual(rule, { choice: 'switch', from: 'agent' })
-  assert.deepEqual(decide(input({ ...rule, candidates: [sibling()] }), NOW), { kind: 'move', target: sibling(), mode: 'sameThread' })
+test('12: an agent set to continue with another one does, even under a desk-wide ask', () => {
+  const rule = carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'ask' }, { whenOut: 'handoff' })
+  assert.deepEqual(rule, { choice: 'handoff', from: 'agent' })
+  assert.deepEqual(decide(input({ ...rule, candidates: [other()] }), NOW), { kind: 'move', target: other(), mode: 'handoff' })
 })
 
 test('13: an agent with no rule of its own follows the desk', () => {
-  const rule = carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'switch' }, {})
-  assert.deepEqual(rule, { choice: 'switch', from: 'desk' })
-  assert.equal(carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'switch' }, { whenOut: 'sometimes' }).from, 'desk')
-  assert.deepEqual(decide(input({ ...rule, candidates: [sibling()] }), NOW), { kind: 'move', target: sibling(), mode: 'sameThread' })
+  const rule = carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'handoff' }, {})
+  assert.deepEqual(rule, { choice: 'handoff', from: 'desk' })
+  assert.equal(carryOnFor({ ...DEFAULT_CARRY_ON, onLimit: 'handoff' }, { whenOut: 'sometimes' }).from, 'desk')
+  assert.deepEqual(decide(input({ ...rule, candidates: [other()] }), NOW), { kind: 'move', target: other(), mode: 'handoff' })
 })
 
 test('14: a model the sibling does not list becomes its default, and the marker says so', () => {
@@ -123,12 +152,14 @@ test('14: a model the sibling does not list becomes its default, and the marker 
   assert.deepEqual(chooseModel('gpt-small', models, false), { model: 'gpt-small' })
 })
 
-test('15: three hops is the cap', () => {
-  const action = decide(input({ candidates: [sibling()], hops: CARRY_ON_HOPS }), NOW)
+test('15: three hops is the cap for a rule, not for the person', () => {
+  const action = decide(input({ candidates: [other()], hops: CARRY_ON_HOPS }), NOW)
   assert.equal(action.kind, 'stop')
   if (action.kind === 'stop') assert.equal(action.phase, 'exhausted')
-  // And a candidate already tried is not taken again.
-  assert.equal(decide(input({ candidates: [sibling()], tried: ['codex-2'] }), NOW).kind, 'stop')
+  assert.equal(decide(pick('claude', { candidates: [other()], hops: CARRY_ON_HOPS }), NOW).kind, 'move')
+  // And a candidate already tried is not taken again, by either.
+  assert.equal(decide(input({ candidates: [other()], tried: ['claude'] }), NOW).kind, 'stop')
+  assert.equal(decide(pick('claude', { candidates: [other()], tried: ['claude'] }), NOW).kind, 'stop')
 })
 
 test('16: a rate limit the meter does not confirm is a throttle, not an incident', () => {
@@ -148,37 +179,35 @@ test('17: no code at all is a limit only when a fresh meter reads blocked', () =
   assert.equal(limitCauseOf({}, { reached: false, blocked: false }), null)
   assert.equal(limitCauseOf({}, null), null)
   // And a limit read that way is carried on like any other.
-  assert.equal(decide(input({ candidates: [sibling()] }), NOW).kind, 'move')
+  assert.equal(decide(input({ candidates: [other()] }), NOW).kind, 'move')
 })
 
-test('tier 0 is ranked by the soonest reset, and the edge of "soon" is inclusive', () => {
-  const later = sibling({ runtime: 'codex-3', resetsAt: NOW + 4 * HOUR })
-  const sooner = sibling({ runtime: 'codex-2', resetsAt: NOW + HOUR })
+test('tier 0 is ranked by the soonest reset', () => {
+  const later = other({ runtime: 'claude-2', resetsAt: NOW + 4 * HOUR })
+  const sooner = other({ runtime: 'claude', resetsAt: NOW + HOUR })
   const action = decide(input({ candidates: [later, sooner] }), NOW)
-  assert.ok(action.kind === 'move' && action.target.runtime === 'codex-2')
-  assert.equal(decide(input({ candidates: [other()], resetsAt: NOW + SOON_MS }), NOW).kind, 'wait')
-  assert.equal(decide(input({ candidates: [other()], resetsAt: NOW + SOON_MS + 1 }), NOW).kind, 'move')
+  assert.ok(action.kind === 'move' && action.target.runtime === 'claude')
 })
 
 test('a person’s pick on the card may spend a nearly-out or API-key account, never a signed-out one', () => {
   const nearly = sibling({ tier: 2 })
-  assert.deepEqual(decide(input({ candidates: [nearly], target: 'codex-2' }), NOW), { kind: 'move', target: nearly, mode: 'sameThread' })
-  assert.equal(decide(input({ candidates: [sibling({ signedIn: false })], target: 'codex-2' }), NOW).kind, 'stop')
+  assert.deepEqual(decide(pick('codex-2', { candidates: [nearly] }), NOW), { kind: 'move', target: nearly, mode: 'sameThread' })
+  assert.equal(decide(pick('codex-2', { candidates: [sibling({ signedIn: false })] }), NOW).kind, 'stop')
 })
 
 test('a person’s pick that has since run out is not taken', () => {
   const out = sibling({ tier: 3 })
-  assert.equal(decide(input({ candidates: [out], target: 'codex-2' }), NOW).kind, 'stop')
+  assert.equal(decide(pick('codex-2', { candidates: [out] }), NOW).kind, 'stop')
   // And the card does not offer it.
   const asked = decide(input({ choice: 'ask', candidates: [out, other()] }), NOW)
   assert.ok(asked.kind === 'ask' && !asked.others.some(one => one.runtime === 'codex-2') && asked.target?.runtime !== 'codex-2')
 })
 
 test('18: a seat skips a candidate its run refuses for independence, and takes the next', () => {
-  const clash = sibling({ refused: 'it shares a provider with the work this seat must be independent of' })
-  const next = other()
+  const clash = other({ refused: 'it shares a provider with the work this seat must be independent of' })
+  const next = other({ runtime: 'claude-2' })
   const action = decide(input({ candidates: [clash, next] }), NOW)
-  assert.ok(action.kind === 'move' && action.target.runtime === next.runtime, 'the refused sibling is passed over')
+  assert.ok(action.kind === 'move' && action.target.runtime === next.runtime, 'the refused one is passed over')
   // A card never offers a refused candidate either.
   const asked = decide(input({ choice: 'ask', candidates: [clash, next] }), NOW)
   assert.ok(asked.kind === 'ask' && asked.target?.runtime === next.runtime && !asked.others.some(one => one.runtime === clash.runtime))
@@ -187,7 +216,7 @@ test('18: a seat skips a candidate its run refuses for independence, and takes t
 })
 
 test('19: a seat whose run is at its budget gets no switch, whatever the rule', () => {
-  for (const choice of ['switch', 'ask', 'wait'] as const) {
+  for (const choice of ['handoff', 'switch', 'ask', 'wait'] as const) {
     assert.deepEqual(decide(input({ choice, overBudget: true, candidates: [sibling()], resetsAt: NOW + HOUR }), NOW),
       { kind: 'stop', phase: 'stopped', note: 'Run budget reached' })
   }

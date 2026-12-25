@@ -7,13 +7,15 @@ import { useDestinationActive } from '../panels/destination-page'
 import { useSnapshot, useStore } from '../state/context'
 
 /**
- * The desk's answers, in the order a person weighs them. A row's second line
+ * The desk's answers, in the order a person weighs them; one agent's own rule
+ * offers the same ones. Another account of the same agent is not among them:
+ * the person picks it on the card, each time. A row's second line
  * is only where the label cannot carry a consequence (rule 9); the
  * paraphrase every row could have is on hover.
  */
 export const CARRY_ON_ROWS: readonly { readonly value: CarryOnChoice; readonly title: string; readonly desc?: string; readonly tooltip: string }[] = [
   { value: 'ask', title: 'Ask me', tooltip: 'Shows a card over the conversation each time' },
-  { value: 'switch', title: 'Switch to another account', tooltip: 'Carries on without asking, and says where' },
+  { value: 'handoff', title: 'Continue with another agent', desc: 'Asks if you’re away, unless that agent may work then', tooltip: 'Carries on without asking, and says where' },
   { value: 'wait', title: 'Wait until it resets', desc: 'Asks before going on if you’re away, unless the agent may work then', tooltip: 'Tries once more on the same account when it resets, and stops when no reset time is known' },
   { value: 'stop', title: 'Stop', tooltip: 'Leaves the conversation stopped, and says so' },
 ]
@@ -60,8 +62,8 @@ export const CarryOnSection = () => {
   }
 
   const disabled = loading || busy
-  // Nothing switches under Wait or Stop, so whether a switch may change agent is moot there.
-  const switching = policy.onLimit === 'ask' || policy.onLimit === 'switch'
+  // Nothing moves under Wait or Stop, so whether another agent may take it is moot there.
+  const moving = policy.onLimit === 'ask' || policy.onLimit === 'handoff'
   return (
     <Section title="When a usage limit is reached">
       <Rows role="radiogroup" aria-label="When a usage limit is reached">
@@ -73,7 +75,9 @@ export const CarryOnSection = () => {
             tooltip={row.tooltip}
             selected={policy.onLimit === row.value}
             disabled={disabled}
-            onClick={() => void write({ ...policy, onLimit: row.value })}
+            // Continuing with another agent needs other agents allowed, so choosing it allows them, and
+            // turning them off below goes back to asking.
+            onClick={() => void write({ onLimit: row.value, otherAgents: policy.otherAgents || row.value === 'handoff' })}
           />
         ))}
       </Rows>
@@ -81,13 +85,13 @@ export const CarryOnSection = () => {
         <Row
           title="Use other agents too"
           desc="Continues in a new conversation, and its recent text goes to that agent’s provider"
-          tooltip="When no account of the same agent has room"
+          tooltip="Offers another agent that has room"
           control={
             <Switch
               aria-label="Use other agents too"
               checked={policy.otherAgents}
-              disabled={disabled || !switching}
-              onCheckedChange={(next) => void write({ ...policy, otherAgents: next })}
+              disabled={disabled || !moving}
+              onCheckedChange={(next) => void write({ onLimit: !next && policy.onLimit === 'handoff' ? 'ask' : policy.onLimit, otherAgents: next })}
             />
           }
         />

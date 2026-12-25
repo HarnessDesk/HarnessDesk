@@ -136,6 +136,19 @@ describe('carry-on in the store', () => {
     expect(store.getSnapshot().carryOnPolicy.onLimit).toBe('stop')
   })
 
+  it('mirrors a move to another agent as its rule, and no rule at all for another account of the same one', async () => {
+    const both: Partial<CarryOnIncidentView> = { others: [{ runtime: runtimeId('beta'), name: 'Beta', mode: 'handoff', tier: 0 }, { runtime: runtimeId('alpha-2'), name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0, sameAgent: true }] }
+    push(incident(both))
+    answers['carryOn/decide'] = { incident: incident({ state: 'moved' }) }
+    await store.decideCarryOn({ incidentId: 'incident-1', choice: 'switch', always: true, target: runtimeId('alpha-2') })
+    expect(store.getSnapshot().carryOnPolicy).toEqual({ onLimit: 'ask', otherAgents: true })
+
+    push(incident({ incidentId: 'incident-2', ...both }))
+    answers['carryOn/decide'] = { incident: incident({ incidentId: 'incident-2', state: 'moved' }) }
+    await store.decideCarryOn({ incidentId: 'incident-2', choice: 'switch', always: true, target: runtimeId('beta') })
+    expect(store.getSnapshot().carryOnPolicy).toEqual({ onLimit: 'handoff', otherAgents: true })
+  })
+
   it('throws a refusal for the card to say, and changes nothing', async () => {
     push(incident())
     answers['carryOn/decide'] = new Error('That account no longer has room.')
@@ -148,8 +161,8 @@ describe('carry-on in the store', () => {
     answers['app/state/get'] = { carryOn: { onLimit: 'wait', otherAgents: false } }
     await store.loadCarryOnPolicy()
     expect(store.getSnapshot().carryOnPolicy).toEqual({ onLimit: 'wait', otherAgents: false })
-    await store.setCarryOnPolicy({ onLimit: 'switch', otherAgents: true })
-    expect(request).toHaveBeenCalledWith('app/state/set', expect.objectContaining({ patch: { carryOn: { onLimit: 'switch', otherAgents: true } } }))
+    await store.setCarryOnPolicy({ onLimit: 'handoff', otherAgents: true })
+    expect(request).toHaveBeenCalledWith('app/state/set', expect.objectContaining({ patch: { carryOn: { onLimit: 'handoff', otherAgents: true } } }))
   })
 
   it('binds "Switch to B" to B: the answer carries the target the card named', async () => {
@@ -325,15 +338,15 @@ describe('carry-on in the store', () => {
     expect(store.getSnapshot().accountPools[RUNTIME]?.whenOut).toBe('stop')
 
     const { prefs, reads } = host({ carryOn: { onLimit: 'wait', otherAgents: true }, accountPools: { alpha: { whenOut: 'stop' } } })
-    answers['app/state/set'] = (async () => { Object.assign(prefs, { accountPools: { alpha: { whenOut: 'next' } } }); return null }) as never
+    answers['app/state/set'] = (async () => { Object.assign(prefs, { accountPools: { alpha: { whenOut: 'handoff' } } }); return null }) as never
     const loading = store.loadCarryOnPolicy()
-    store.setAccountPool(RUNTIME, { whenOut: 'next' })
+    store.setAccountPool(RUNTIME, { whenOut: 'handoff' })
     reads[0]!.resolve(undefined)
     // The overtaken read is asked again, and the second answer has the write in it.
     await vi.waitFor(() => expect(reads).toHaveLength(2))
     reads[1]!.resolve(undefined)
     await loading
-    expect(store.getSnapshot().accountPools[RUNTIME]?.whenOut).toBe('next')
+    expect(store.getSnapshot().accountPools[RUNTIME]?.whenOut).toBe('handoff')
   })
 
   it('a read asked for while a write is in flight waits for it, and never undoes the selection shown', async () => {
@@ -387,8 +400,8 @@ describe('carry-on in the store', () => {
   })
 
   it('reads the rules again after a pending write, so a move made then writes the host’s rule, not the old one', async () => {
-    // This window still holds Next for Alpha; the host has Stop, written by an "Always" elsewhere.
-    store.setAccountPool(RUNTIME, { whenOut: 'next' })
+    // This window still holds another agent for Alpha; the host has Stop, written by an "Always" elsewhere.
+    store.setAccountPool(RUNTIME, { whenOut: 'handoff' })
     await Promise.resolve()
     const { prefs, flow } = host({ accountPools: { alpha: { whenOut: 'stop' } } })
     const write = deferred<unknown>()
@@ -419,11 +432,11 @@ describe('carry-on in the store', () => {
   it('says no read was applied when every try is overtaken', async () => {
     answers['app/state/get'] = (async () => {
       // Each read is overtaken by a write from this window before it lands.
-      store.setAccountPool(RUNTIME, { whenOut: 'next' })
+      store.setAccountPool(RUNTIME, { whenOut: 'handoff' })
       return { accountPools: { alpha: { whenOut: 'stop' } } }
     }) as never
     expect(await store.readCarryOnRules()).toBe(false)
-    expect(store.getSnapshot().accountPools[RUNTIME]?.whenOut).toBe('next')
+    expect(store.getSnapshot().accountPools[RUNTIME]?.whenOut).toBe('handoff')
   })
 })
 

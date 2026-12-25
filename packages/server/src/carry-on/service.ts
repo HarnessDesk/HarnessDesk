@@ -22,7 +22,6 @@ import {
 } from '@harnessdesk/protocol'
 
 import {
-  CARRY_ON_HOPS,
   CONTINUE_TEXT,
   chooseModel,
   decide,
@@ -38,6 +37,7 @@ import {
   CarryOnCapacityError,
   markerReceiptCeiling,
   protectedCarryOnRecord,
+  CARRY_ON_HOPS_KEPT,
   LIVE_STATES,
   HANDLED_LIMIT,
   RETRY_ATTEMPTS,
@@ -179,8 +179,8 @@ export interface CarryOnPorts {
   readonly packet: (from: { readonly runtime: string; readonly sessionId: string }, meta: { readonly fromName: string; readonly fromAccount?: string; readonly at: number; readonly blind?: boolean; readonly billing?: boolean }) => Promise<string>
   readonly record: (runtime: string, sessionId: string, item: CarryOnItem, turnId: string) => boolean | Promise<boolean>
   readonly publish: (key: CarryOnKey, incident: CarryOnIncidentView | null) => void
-  /** "Always do this": the choice written at the level the rule was read from. */
-  readonly writeRule: (scope: CarryOnScope, agent: string, choice: 'switch' | 'wait' | 'stop') => Promise<void>
+  /** "Always do this": the answer as a rule, written at the level the rule was read from. */
+  readonly writeRule: (scope: CarryOnScope, agent: string, choice: Exclude<CarryOnChoice, 'ask'>) => Promise<void>
   /** Team and Flow seats. Absent, a seat is never carried on. */
   readonly seat?: CarryOnSeatPorts
 }
@@ -224,6 +224,9 @@ export interface EndedTurn {
  */
 const firstReset = (now: number, ...readings: readonly (number | null | undefined)[]): number | null =>
   readings.find((at): at is number => typeof at === 'number' && Number.isFinite(at) && at > now) ?? null
+
+/** Moves this incident has made. A rule stops at `CARRY_ON_HOPS`; the person's own picks go on, up to what a record holds. */
+const nextHop = (record: CarryOnRecord): number => Math.min(CARRY_ON_HOPS_KEPT, record.hops + 1)
 
 const joinNotes = (...notes: readonly (string | undefined)[]): string | undefined => {
   const kept = notes.filter((one): one is string => !!one)
@@ -342,7 +345,7 @@ export class CarryOnService {
     })
   }
 
-  #input(record: CarryOnRecord, choice: CarryOnChoice, from: CarryOnScope, otherAgents: boolean, target?: string): DecideInput {
+  #input(record: CarryOnRecord, choice: DecideInput['choice'], from: CarryOnScope, otherAgents: boolean, target?: string): DecideInput {
     return {
       choice, from, otherAgents, stuck: { runtime: record.runtime, agent: record.agent }, resetsAt: record.resetsAt,
       candidates: this.#candidates(record), tried: record.tried, hops: record.hops, ...(target !== undefined ? { target } : {}),
@@ -354,8 +357,8 @@ export class CarryOnService {
    * candidate its independence rules refuse is skipped, with the reason kept
    * for the marker, and a run at its budget gets no switch at all.
    */
-  async #inputFor(record: CarryOnRecord, choice: CarryOnChoice, from: CarryOnScope, otherAgents: boolean, target?: string): Promise<DecideInput> {
-    if (record.owner !== 'seat') return this.#input(record, choice, from, otherAgents, target)
+  async #inputFor(record: CarryOnRecord, choice: DecideInput['choice'], from: CarryOnScope, otherAgents: boolean, target?: string): Promise<DecideInput> {
+    if (record.owner !== 'seat') return this.#permitted(this.#input(record, choice, from, otherAgents, target))
     const seat = this.ports.seat
     const facts = seat ? await seat.of(record.runtime, record.sessionId).catch(() => null) : null
     const refusals = new Map<string, string>(this.#unopened.get(record.incidentId) ?? [])
@@ -366,7 +369,14 @@ export class CarryOnService {
       if (refused) refusals.set(candidate.runtime, refused)
     }
     this.#refusals.set(record.incidentId, refusals)
-    return { ...this.#input(record, choice, from, otherAgents, target), ...(facts?.overBudget ? { overBudget: true } : {}) }
+    return this.#permitted({ ...this.#input(record, choice, from, otherAgents, target), ...(facts?.overBudget ? { overBudget: true } : {}) })
+  }
+
+  /** Who a rule may hand the work to, asked only where a rule would: the person's own answer needs no second yes. */
+  async #permitted(input: DecideInput): Promise<DecideInput> {
+    if (input.choice !== 'handoff') return input
+    const may = await Promise.all(input.candidates.map(async ({ runtime }) => await this.ports.mayGoOn(runtime).catch(() => false) ? [runtime] : []))
+    return { ...input, mayWork: may.flat() }
   }
 
   /** The candidates a seat's run refused, said once for the marker. */
@@ -384,7 +394,7 @@ export class CarryOnService {
     return {
       runtime: runtimeId(candidate.runtime), name: candidate.name, ...(candidate.account ? { account: candidate.account } : {}),
       mode: mode ?? (candidate.agent === stuckAgent && candidate.sameThread ? 'sameThread' : 'handoff'),
-      tier: candidate.tier, ...(state ? { state } : {}),
+      tier: candidate.tier, ...(state ? { state } : {}), ...(candidate.agent === stuckAgent ? { sameAgent: true as const } : {}),
     }
   }
 
@@ -866,8 +876,10 @@ export class CarryOnService {
       const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true } : record
       const reserved = kind ? await this.#reserve(agreed, kind === 'move' ? 2 : 1, kind) : record
       if (!reserved) return this.#view(record)
-      if (decision.always) {
-        try { await this.ports.writeRule(record.alwaysScope, record.agent, decision.choice) }
+      // Another account of the same agent is this conversation's answer alone: no rule moves work there.
+      const rule = decision.choice !== 'switch' ? decision.choice : action.kind === 'move' && action.target.agent !== record.agent ? 'handoff' : null
+      if (decision.always && rule) {
+        try { await this.ports.writeRule(record.alwaysScope, record.agent, rule) }
         catch { this.ports.problem?.('The carry-on rule could not be saved.') }
       }
       this.#cancelTimer(carryOnKey(record.runtime, record.sessionId))
@@ -965,7 +977,7 @@ export class CarryOnService {
     await this.#act(claimed, decide(await this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents), now), fence)
   }
 
-  /** A continuation hit a limit too: try the next candidate, with what was tried carried over. */
+  /** A continuation hit a limit too: the rule decides again, with what was tried carried over. An answer was for one move. */
   async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, stated?: number): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
@@ -981,9 +993,7 @@ export class CarryOnService {
       resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null, nextAt: null, lastAt: now, tried,
       handled: [...(prior.handled ?? [carryOnTurnKey(prior.runtime, prior.sessionId, prior.turnId)]), carryOnTurnKey(runtime, sessionId, turnId)].slice(-HANDLED_LIMIT),
     } as CarryOnRecord, moved ? { runtime: prior.runtime, sessionId: prior.sessionId } : undefined)
-    // A person who chose for this incident has already answered: the same rule goes on, without a second card.
-    const choice = rule.choice === 'ask' && prior.hops > 0 ? 'switch' : rule.choice
-    await this.#act(claimed, decide(await this.#inputFor(claimed, choice, rule.from, rule.otherAgents), now), fence)
+    await this.#act(claimed, decide(await this.#inputFor(claimed, rule.choice, rule.from, rule.otherAgents), now), fence)
   }
 
   async #act(record: CarryOnRecord, action: CarryOnAction, fence: Fence): Promise<CarryOnRecord> {
@@ -992,7 +1002,7 @@ export class CarryOnService {
       case 'ask': {
         // An unanswered card never spends another account. A known reset is looked at once more when it comes (`#due`).
         const nextAt = action.wait && record.resetsAt !== null ? afterReset(record.resetsAt) : null
-        return this.#settle(record, { state: 'asked', nextAt })
+        return this.#settleReserved(record, { state: 'asked', nextAt })
       }
       case 'stop': {
         // A seat says which accounts its run refused: the reason it stayed stopped.
@@ -1008,8 +1018,7 @@ export class CarryOnService {
         return reserved ? this.#oneMarker(reserved, 'waiting', {}, { state: 'waiting-reset', nextAt, resetsAt: action.resetsAt }) : record
       }
       case 'move':
-        if (record.hops >= CARRY_ON_HOPS) return this.#act(record, { kind: 'stop', phase: 'exhausted', note: 'no other account or agent has room' }, fence)
-        if (!fence()) return this.#settle(record, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
+        if (!fence()) return this.#settleReserved(record, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
         {
           const reserved = await this.#reserve(record, 2, 'move')
           if (!reserved) return record
@@ -1074,7 +1083,7 @@ export class CarryOnService {
     const tried = [...new Set([...record.tried, record.runtime, target.runtime])].slice(-16)
     // The send is guarded: on disk before it leaves, so a restart asks rather than resends.
     let current = await this.#settle(record, {
-      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: record.hops + 1,
+      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record),
       ...(chosen.note ? { note: chosen.note } : {}),
     })
     /**
@@ -1188,7 +1197,7 @@ export class CarryOnService {
    * the same thread, which then goes on; anything else is a new conversation
    * whose first work message is the packet — the request and the instruction
    * only, for a seat whose role reads blind. A candidate the run refuses now is
-   * skipped, and the next is decided as if it had been tried.
+   * skipped, and the rule decides again as if it had been tried.
    */
   async #moveSeat(record: CarryOnRecord, target: CarryOnCandidate, mode: CarryOnMode, fence: Fence): Promise<CarryOnRecord> {
     const seat = this.ports.seat
@@ -1209,7 +1218,7 @@ export class CarryOnService {
     const blind = (await seat.of(from.runtime, from.sessionId).catch(() => null))?.blind === true
     if (!fence()) return this.#settleReserved(record, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
     let current = await this.#settle(record, {
-      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: record.hops + 1, ...(note ? { note } : {}),
+      state: 'sending', to, toRuntime: target.runtime, mode, turnStartedAt: this.#now(), tried, hops: nextHop(record), ...(note ? { note } : {}),
     })
     if (!fence()) return this.#settleReserved(current, { state: 'cleared', nextAt: null, note: PERSON_FIRST })
     const ask = (how: CarryOnMode) => seat.replace(from, { runtime: target.runtime, mode: how, ...(chosen.model ? { model: chosen.model } : {}) })
@@ -1225,13 +1234,15 @@ export class CarryOnService {
       if ('refused' in opened && !('beforeEffect' in opened && opened.beforeEffect === true)) return this.#settle(current, { state: 'asked', nextAt: null, uncertain: true, note: 'The seat replacement may already have taken effect; its markers remain protected.' })
     }
     if ('refused' in opened) {
-      // Skipped, as if tried, and the next candidate decided: the reason goes on the marker. No hop is spent.
+      // Skipped, as if tried, and the rule decides again. No hop is spent, and the reason is kept: on the marker of a
+      // move, or on the question when the next place is the person's to pick.
       this.#unopened.set(record.incidentId, new Map([...this.#unopened.get(record.incidentId) ?? [], [target.runtime, opened.refused]]))
       const { to: _t, toRuntime: _r, mode: _m, turnStartedAt: _s, ...kept } = current
+      const why = `${to.account ? `${to.name} · ${to.account}` : to.name} could not take this seat: ${opened.refused}`.slice(0, 300)
       current = await this.#put({ ...kept, state: 'deciding', hops: record.hops, note: undefined, lastAt: this.#now() } as CarryOnRecord)
       const rule = this.ports.policy(record.agent)
-      const choice = rule.choice === 'ask' ? 'switch' : rule.choice
-      return this.#act(current, decide(await this.#inputFor(current, choice, rule.from, rule.otherAgents), this.#now()), fence)
+      const next = decide(await this.#inputFor(current, rule.choice, rule.from, rule.otherAgents), this.#now())
+      return this.#act(next.kind === 'ask' ? { ...current, note: why } : current, next, fence)
     }
     const moved = { runtime: opened.runtime, sessionId: opened.sessionId }
     try {

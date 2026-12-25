@@ -404,6 +404,8 @@ export interface DecisionAlternative {
    * it first appears.
    */
   readonly group?: string
+  /** An answer for this time only: refused, with this reason, while the box that would make it the rule is ticked. */
+  readonly once?: string
 }
 
 /** Alternatives by kind, in first-seen order; one kind, or none named, is one unheaded list. */
@@ -530,6 +532,7 @@ export const DecisionNotice = ({
                   mark={item.mark}
                   name={item.name}
                   tag={item.chip ? <Chip tone="neutral" size="sm">{item.chip}</Chip> : undefined}
+                  disabled={remember && item.once}
                   onSelect={() => alternatives.onPick(item.id, remember)}
                 />
               ))

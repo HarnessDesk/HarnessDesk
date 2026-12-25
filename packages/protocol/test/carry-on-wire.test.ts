@@ -9,7 +9,6 @@ import {
   carryOnModelText,
   carryOnPolicyOf,
   parseClientMessage,
-  whenOutForChoice,
   ValidationError,
   type HostParams,
 } from '../src/index.js'
@@ -21,22 +20,25 @@ test('the carry-on rule defaults to ask, with other agents allowed', () => {
   assert.deepEqual(carryOnPolicyOf({}), DEFAULT_CARRY_ON)
   assert.deepEqual(carryOnPolicyOf({ [CARRY_ON_PREFERENCE]: 'switch' }), DEFAULT_CARRY_ON, 'a malformed value is the default')
   assert.deepEqual(carryOnPolicyOf({ [CARRY_ON_PREFERENCE]: { onLimit: 'later', otherAgents: 'yes' } }), DEFAULT_CARRY_ON, 'unknown fields read as their defaults')
-  assert.deepEqual(carryOnPolicyOf({ [CARRY_ON_PREFERENCE]: { onLimit: 'switch', otherAgents: false } }), { onLimit: 'switch', otherAgents: false })
+  assert.deepEqual(carryOnPolicyOf({ [CARRY_ON_PREFERENCE]: { onLimit: 'wait', otherAgents: false } }), { onLimit: 'wait', otherAgents: false })
+  assert.deepEqual(carryOnPolicyOf({ [CARRY_ON_PREFERENCE]: { onLimit: 'switch', otherAgents: false } }), { onLimit: 'ask', otherAgents: false },
+    'the old rule that switched accounts by itself reads as asking')
 })
 
 test("an agent's own whenOut wins over the desk rule, and absent follows it", () => {
   const desk = { onLimit: 'ask' as const, otherAgents: true }
-  assert.deepEqual(carryOnFor(desk, { whenOut: 'next' }), { choice: 'switch', from: 'agent' })
+  assert.deepEqual(carryOnFor(desk, { whenOut: 'handoff' }), { choice: 'handoff', from: 'agent' })
   assert.deepEqual(carryOnFor(desk, { whenOut: 'wait' }), { choice: 'wait', from: 'agent' })
   assert.deepEqual(carryOnFor(desk, { whenOut: 'ask' }), { choice: 'ask', from: 'agent' })
-  assert.deepEqual(carryOnFor({ onLimit: 'switch', otherAgents: true }, {}), { choice: 'switch', from: 'desk' })
+  assert.deepEqual(carryOnFor({ onLimit: 'handoff', otherAgents: true }, {}), { choice: 'handoff', from: 'desk' })
+  assert.deepEqual(carryOnFor({ onLimit: 'handoff', otherAgents: false }, {}), { choice: 'ask', from: 'desk' }, 'no other agent is allowed, so it asks')
   assert.deepEqual(carryOnFor(desk, undefined), { choice: 'ask', from: 'desk' })
   assert.deepEqual(carryOnFor(desk, { whenOut: 'sometimes' }), { choice: 'ask', from: 'desk' }, 'an unknown stored value is absent')
-  assert.equal(whenOutForChoice('switch'), 'next')
 })
 
 test('app/state/set accepts the carry-on rule whole and refuses anything else', () => {
-  assert.doesNotThrow(() => request('app/state/set', { patch: { [CARRY_ON_PREFERENCE]: { onLimit: 'switch', otherAgents: false } } }))
+  assert.doesNotThrow(() => request('app/state/set', { patch: { [CARRY_ON_PREFERENCE]: { onLimit: 'handoff', otherAgents: false } } }))
+  assert.doesNotThrow(() => request('app/state/set', { patch: { [CARRY_ON_PREFERENCE]: { onLimit: 'switch', otherAgents: true } } }), 'an older backup still restores')
   for (const bad of [
     'switch',
     { onLimit: 'switch' },

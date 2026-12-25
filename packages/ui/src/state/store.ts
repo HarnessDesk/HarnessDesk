@@ -45,7 +45,6 @@ import {
   HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE,
   HOST_APPROVALS_OPTION_ID,
   carryOnPolicyOf,
-  whenOutForChoice,
   type CarryOnDecision,
   type CarryOnIncidentView,
   type CarryOnKey,
@@ -226,7 +225,7 @@ import {
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
-import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { readAccountPools, type AccountPool } from '../lib/account-pool'
 import { invalidateInstalledAgents } from '../lib/first-run'
 import { canBeFixedInATerminal, readyInsteadOf } from '../lib/readiness'
 import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
@@ -792,7 +791,6 @@ export class AppStore {
     }
     if (revision !== this.#carryOnRulesRevision) return 'overtaken'
     this.#patch({ carryOnPolicy: carryOnPolicyOf(preferences), accountPools: readAccountPools(preferences['accountPools']) })
-    this.#followPool(this.#snapshot.usage)
     return 'applied'
   }
 
@@ -823,7 +821,6 @@ export class AppStore {
     this.#patch({ carryOnPolicy })
     const kept = await this.#writingCarryOnRules(() => this.#writePreference({ [CARRY_ON_PREFERENCE]: carryOnPolicy }, 'What happens when a usage limit is reached'))
     if (!kept && this.#snapshot.carryOnPolicy === carryOnPolicy) this.#patch({ carryOnPolicy: before })
-    if (kept) this.#followPool(this.#snapshot.usage)
     return kept
   }
 
@@ -942,13 +939,16 @@ export class AppStore {
       throw error
     }
     if (fresh(sessionKey(incident.runtime, incident.sessionId))) this.#carryOnChanged(incident, { runtime: incident.runtime, sessionId: incident.sessionId }, stamp)
-    // Going on now is for this once; every other answer can be the rule.
-    if (decision.always && decision.choice !== 'continue') {
+    // The host saved the answer as the rule, and pushes no preference back: shown here as it was saved. Going on now,
+    // and another account of the same agent, are for this once.
+    const picked = decision.target === undefined ? undefined : before?.others.find(one => one.runtime === decision.target)
+    const rule = decision.choice === 'continue' || (decision.choice === 'switch' && picked?.sameAgent) ? null : decision.choice === 'switch' ? 'handoff' : decision.choice
+    if (decision.always && rule) {
       const scope = before?.alwaysScope ?? incident.alwaysScope
-      if (scope === 'desk') this.#patch({ carryOnPolicy: { ...this.#snapshot.carryOnPolicy, onLimit: decision.choice } })
+      if (scope === 'desk') this.#patch({ carryOnPolicy: { ...this.#snapshot.carryOnPolicy, onLimit: rule } })
       else {
         const agent = agentKeyOf(incident.runtime, this.#snapshot.runtimes)
-        this.#patch({ accountPools: { ...this.#snapshot.accountPools, [agent]: { ...this.#snapshot.accountPools[agent], whenOut: whenOutForChoice(decision.choice) } } })
+        this.#patch({ accountPools: { ...this.#snapshot.accountPools, [agent]: { ...this.#snapshot.accountPools[agent], whenOut: rule } } })
       }
     }
     return incident
@@ -2186,7 +2186,7 @@ export class AppStore {
             ...(unverified ? { accountsByRuntime: { ...this.#snapshot.accountsByRuntime, [id]: { accounts: [], signInMethods: previous?.signInMethods ?? [], unchecked: true } } } : {}),
           })
           // A sibling that came back may be where a spent account's sessions go.
-          this.#followPool(this.#snapshot.usage)
+          this.#startOnReadyRuntime()
           // `health` stays the *active* runtime's; taking any runtime's would
           // let a second account still starting up report the one you are
           // using as unavailable.
@@ -2392,7 +2392,7 @@ export class AppStore {
           this.#patch({ usage })
           this.#syncUsageLimits()
           this.#announceUsage(before, usage)
-          this.#followPool(usage)
+          this.#startOnReadyRuntime()
         }
         if (notification.method === 'usage/removed') {
           const { runtime, account } = notification.params
@@ -2403,7 +2403,7 @@ export class AppStore {
             ),
           })
           // A sibling whose spent report went away is not out any more.
-          this.#followPool(this.#snapshot.usage)
+          this.#startOnReadyRuntime()
         }
         if (notification.method === 'usage/scanProgress') {
           this.#patch({ scan: notification.params.progress })
@@ -3902,7 +3902,7 @@ export class AppStore {
     this.#patch({ accountsByRuntime })
     this.#scheduleAccountRetry()
     // A sibling just signed in may be where a spent account's sessions go.
-    this.#followPool(this.#snapshot.usage)
+    this.#startOnReadyRuntime()
   }
 
   /**
@@ -4370,7 +4370,7 @@ export class AppStore {
       this.#retireSupersededUsage(this.#snapshot.usage)
       // A host with a fresh reading cached answers here and sends no update,
       // so a spent account found at connect is the pool's to move too.
-      this.#followPool(this.#snapshot.usage)
+      this.#startOnReadyRuntime()
     } catch {
       // A host that cannot answer leaves the last reading in place; the cards
       // show their own age, which is the honest thing to show.
@@ -4508,7 +4508,7 @@ export class AppStore {
       this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
-      this.#followPool(usage)
+      this.#startOnReadyRuntime()
     } catch {
       // Same as above: keep what we have rather than blank the screen.
     }
@@ -11677,7 +11677,7 @@ export class AppStore {
       })
       cacheTextSize(this.#snapshot.textSize)
       // Usage may have arrived first; the saved rule applies to it now.
-      this.#followPool(this.#snapshot.usage)
+      this.#startOnReadyRuntime()
       setDockIcon(isAvatarId(appIcon) ? appIcon : null)
     } catch {
       // Preferences are a convenience; their absence must not block startup —
@@ -12538,7 +12538,6 @@ export class AppStore {
     else accountPools[agent] = merged
     this.#patch({ accountPools })
     void this.#writingCarryOnRules(() => this.#writePreference({ accountPools }, 'The account order'))
-    this.#followPool(this.#snapshot.usage)
   }
 
   /** Account names only, everywhere an account is drawn. */
@@ -12555,8 +12554,7 @@ export class AppStore {
    * reached". So until the person picks one (or a saved pick is restored),
    * each fresh reading of accounts or usage asks again, and a runtime that
    * cannot run gives way to the first that reads ready — never saved, and
-   * never under a conversation on screen. Runs where the pool does, because
-   * those are the moments a reading changes.
+   * never under a conversation on screen.
    */
   #startOnReadyRuntime(): void {
     if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
@@ -12565,46 +12563,6 @@ export class AppStore {
     if (this.#snapshot.defaultRuntime != null && this.#snapshot.activeRuntime !== this.#snapshot.defaultRuntime) return
     const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
     if (next) void this.selectRuntime(next, { remember: false })
-  }
-
-  /**
-   * When the account new sessions run as is out and its agent's rule says to
-   * use the next one, new sessions move there — once, and said once. Only
-   * the pick for new sessions moves: an open conversation stays where its
-   * thread lives, and the banner over it still offers to continue elsewhere.
-   * Nothing moves to an account that could not take a turn either, so an
-   * agent whose every account is out stays put and says so the usual way.
-   */
-  #followPool(reports: readonly UsageReport[]): void {
-    this.#startOnReadyRuntime()
-    // The default for new sessions, not a draft's own pick (#2421): a draft
-    // switched for itself neither moves the default nor hides that it is out.
-    const active = defaultRuntimeOf(this.#snapshot)
-    if (!active || !runtimeOut(active, reports)) return
-    const runtimes = this.#snapshot.runtimes
-    const agent = agentKeyOf(active, runtimes)
-    const pool = this.#snapshot.accountPools[agent]
-    if (whenOutOf(pool, this.#snapshot.carryOnPolicy) !== 'next') return
-    const siblings = inPoolOrder(runtimes.filter((entry) => agentKeyOf(entry.id, runtimes) === agent), pool, { reports, now: Date.now() })
-    const usable = (runtime: RuntimeId): boolean => {
-      const entry = siblings.find((sibling) => sibling.id === runtime)
-      return entry !== undefined && !runtimeOut(runtime, reports) && canTakeTurn(entry, this.#snapshot)
-    }
-    // The soonest-reset order is a ranking, not a queue to walk: take its best usable account.
-    const next = pool?.pace === 'soonest' ? siblings.find((sibling) => sibling.id !== active && usable(sibling.id)) ?? null : nextInPool(siblings, active, usable)
-    if (!next) return
-    const name = (runtime: RuntimeId): string => {
-      const agentName = runtimes.find((entry) => entry.id === runtime)?.presentation.name ?? String(runtime)
-      const account = this.#snapshot.accountsByRuntime[runtime]?.accounts[0]
-      return account ? accountName(account, this.#snapshot.accountPrefs[accountKey(runtime, account)], agentName, this.#snapshot.hideAccountAddresses) : agentName
-    }
-    if (this.#snapshot.activeRuntime === active) void this.selectRuntime(next.id)
-    else {
-      // The draft on screen keeps its own agent; only the saved default moves.
-      this.#patch({ defaultRuntime: next.id })
-      void this.#writePreference({ activeRuntime: next.id }, 'The runtime you picked')
-    }
-    this.infoNotice('info', `${name(active)} reached its limit. New sessions use ${name(next.id)}.`, 'usage:switched')
   }
 
   /** Shared diff choices, applied immediately and saved with the person's other preferences. */

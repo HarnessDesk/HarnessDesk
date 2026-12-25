@@ -4,10 +4,10 @@ import type { CarryOnCause, CarryOnItem, CarryOnMode, CarryOnPhase, CarryOnSide 
 /**
  * Carrying a conversation on past a usage limit.
  *
- * When a turn fails because its account is out, the desk can move the
- * conversation to another account of the same agent, hand it to another
- * agent, wait for the reset, or stop — asking first, or by a rule the person
- * set. This module is the vocabulary host and renderer share: the rule and
+ * When a turn fails because its account is out, the desk can hand the
+ * conversation to another agent, wait for the reset, or stop — asking first,
+ * or by a rule the person set — or move it to another account of the same
+ * agent, which only the person does, on the card, each time. This module is the vocabulary host and renderer share: the rule and
  * its per-agent override, the incident the host keeps while it decides, and
  * the decision the person sends back.
  *
@@ -18,17 +18,19 @@ export const CARRY_ON_PREFERENCE = 'carryOn'
 
 /**
  * - `ask` shows a card over the composer and waits for an answer.
- * - `switch` moves to the best account or agent with room, then says so.
+ * - `handoff` continues with another agent that has room and may work now, then says so; with none it asks.
  * - `wait` retries once just after a known reset; with none known it stops.
  * - `stop` leaves the conversation stopped, and still says so.
+ *
+ * None of them takes another account of the same agent: that is the person's pick, for one conversation.
  */
-export const CARRY_ON_CHOICES = ['ask', 'switch', 'wait', 'stop'] as const
+export const CARRY_ON_CHOICES = ['ask', 'handoff', 'wait', 'stop'] as const
 export type CarryOnChoice = (typeof CARRY_ON_CHOICES)[number]
 
 export interface CarryOnPolicy {
   /** The desk-wide rule. An agent's own `whenOut` overrides it. */
   readonly onLimit: CarryOnChoice
-  /** Whether a switch may leave the agent for another one, in a new conversation. */
+  /** Whether a conversation may leave its agent for another one, in a new conversation. */
   readonly otherAgents: boolean
 }
 
@@ -45,42 +47,21 @@ export const carryOnPolicyOf = (preferences: Readonly<Record<string, unknown>> |
   }
 }
 
-/**
- * An agent's own rule for when one of its accounts runs out, kept in its
- * account pool (`accountPools[agent].whenOut`). `next` is the per-agent
- * spelling of `switch`. Absent means "follow the desk rule".
- */
-export const WHEN_OUT = ['next', 'ask', 'wait', 'stop'] as const
-export type WhenOut = (typeof WHEN_OUT)[number]
-
-export const WHEN_OUT_LABEL: Readonly<Record<WhenOut, string>> = {
-  next: 'Use the next account',
-  ask: 'Ask me',
-  wait: 'Wait until it resets',
-  stop: 'Stop',
-}
-
-const CHOICE_OF_WHEN_OUT: Readonly<Record<WhenOut, CarryOnChoice>> = { next: 'switch', ask: 'ask', wait: 'wait', stop: 'stop' }
-const WHEN_OUT_OF_CHOICE: Readonly<Record<CarryOnChoice, WhenOut>> = { switch: 'next', ask: 'ask', wait: 'wait', stop: 'stop' }
-
-/** The per-agent spelling of a desk choice, for writing "Always do this" at the agent's level. */
-export const whenOutForChoice = (choice: CarryOnChoice): WhenOut => WHEN_OUT_OF_CHOICE[choice]
-
 /** Where a rule was read from — and so where "Always do this" writes. */
 export type CarryOnScope = 'desk' | 'agent'
 
 /**
- * The rule that applies to one agent: its own `whenOut` when it set one, the
- * desk's otherwise. An unknown stored value is read as absent.
+ * The rule that applies to one agent: its own (`accountPools[agent].whenOut`, in the desk rule's words) when it set
+ * one, the desk's otherwise. An unknown stored value is read as absent. A rule that continues with another agent asks
+ * while the person keeps conversations inside their agent (`otherAgents` off).
  */
 export const carryOnFor = (
   policy: CarryOnPolicy,
   pool: { readonly whenOut?: string } | undefined,
 ): { readonly choice: CarryOnChoice; readonly from: CarryOnScope } => {
-  const own = pool?.whenOut
-  return (WHEN_OUT as readonly unknown[]).includes(own)
-    ? { choice: CHOICE_OF_WHEN_OUT[own as WhenOut], from: 'agent' }
-    : { choice: policy.onLimit, from: 'desk' }
+  const own = (CARRY_ON_CHOICES as readonly unknown[]).includes(pool?.whenOut) ? pool!.whenOut as CarryOnChoice : null
+  const choice = own ?? policy.onLimit
+  return { choice: choice === 'handoff' && !policy.otherAgents ? 'ask' : choice, from: own ? 'agent' : 'desk' }
 }
 
 // ------------------------------------------------------------------ incidents
@@ -126,6 +107,8 @@ export interface CarryOnTarget {
   /** The pacing tier: 0 room with a known reset, 1 room with the reset unknown, 2 nearly spent, 3 out. */
   readonly tier: 0 | 1 | 2 | 3
   readonly state?: CarryOnTargetState
+  /** Another account of the agent that ran out: picked by hand each time, never the first answer and never a rule. */
+  readonly sameAgent?: true
 }
 
 /** A conversation, named across the whole app. */
@@ -154,14 +137,17 @@ export interface CarryOnIncidentView {
   readonly nextAt?: number
   readonly openedAt: number
   readonly choices: {
-    /** What "Switch now" takes: the top candidate, when there is one. */
+    /** What the first answer takes: the best other agent, when one has room. */
     readonly target?: CarryOnTarget
     /** Whether "Wait until reset" is possible — a reset time is known. */
     readonly wait: boolean
     /** The reset has come and nothing was sent: the conversation goes on where it is when the person says so. */
     readonly continue?: true
   }
-  /** The rest, for "Other account…": nearly spent, API-key and signed-out ones included. */
+  /**
+   * The rest, for the card's list: other agents first, then the other accounts of the same agent; nearly spent,
+   * API-key and signed-out ones included.
+   */
   readonly others: readonly CarryOnTarget[]
   /** The level "Always do this" writes to. */
   readonly alwaysScope: CarryOnScope
@@ -170,7 +156,7 @@ export interface CarryOnIncidentView {
 }
 
 /**
- * The answers an `asked` incident takes; `ask` is not one. `wait` is a yes to going on at that reset, whoever is there
+ * The answers an `asked` incident takes; `ask` is not one. `switch` moves it to `target`. `wait` is a yes to going on at that reset, whoever is there
  * then; `continue` is the same yes once the reset has come, and is never a rule.
  */
 export const CARRY_ON_DECISIONS = ['continue', 'switch', 'wait', 'stop'] as const
@@ -182,7 +168,10 @@ export interface CarryOnDecision {
   readonly choice: CarryOnDecisionChoice
   /** A runtime from the card's candidates; absent takes the top one. The host checks it, not the validator. */
   readonly target?: RuntimeId
-  /** Write the choice as the rule at `alwaysScope`. */
+  /**
+   * Write the choice as the rule at `alwaysScope`: a switch to another agent becomes `handoff`. One to another account
+   * of the same agent is for this conversation only, and the host saves nothing for it.
+   */
   readonly always: boolean
 }
 

@@ -214,6 +214,8 @@ export const protectedCarryOnRecord = (record: CarryOnRecord): boolean =>
 
 /** One failed turn of one conversation, as `CarryOnRecord.handled` fences it. */
 export const carryOnTurnKey = (runtime: string, sessionId: string, turnId: string): string => `${runtime}\u0000${sessionId}\u0000${turnId}`
+/** The most moves a record counts. */
+export const CARRY_ON_HOPS_KEPT = 16
 /** How many answered turns a record remembers: more than the hops it may take. */
 export const HANDLED_LIMIT = 8
 
@@ -281,7 +283,7 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
     (v['resetsAt'] === null || isTimestamp(v['resetsAt'])) && (v['nextAt'] === null || isTimestamp(v['nextAt'])) &&
     isTimestamp(v['openedAt']) && isTimestamp(v['lastAt']) &&
     Array.isArray(v['tried']) && (v['tried'] as unknown[]).length <= 16 && (v['tried'] as unknown[]).every(entry => short(entry)) &&
-    Number.isInteger(v['hops']) && (v['hops'] as number) >= 0 && (v['hops'] as number) <= 16 &&
+    Number.isInteger(v['hops']) && (v['hops'] as number) >= 0 && (v['hops'] as number) <= CARRY_ON_HOPS_KEPT &&
     (v['backoff'] === undefined || Number.isInteger(v['backoff']) && (v['backoff'] as number) >= 0 && (v['backoff'] as number) <= RETRY_ATTEMPTS) &&
     (v['throttle'] === undefined || v['throttle'] === true) &&
     (v['alwaysScope'] === 'desk' || v['alwaysScope'] === 'agent') &&
@@ -323,7 +325,7 @@ const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation):
     incidentId: worstString(100), ...worstPointer, owner: 'seat', state: 'waiting-reset', cause: 'rateLimit', turnId: worstString(300),
     agent: worstString(300), from: { ...extra(record.from), ...worstSide }, model: worstString(200),
     resetsAt: Number.MAX_SAFE_INTEGER, nextAt: Number.MAX_SAFE_INTEGER, openedAt: Number.MAX_SAFE_INTEGER, lastAt: Number.MAX_SAFE_INTEGER,
-    tried: Array(16).fill(worstString(300)), hops: 16, backoff: 2, throttle: true, alwaysScope: 'agent',
+    tried: Array(16).fill(worstString(300)), hops: CARRY_ON_HOPS_KEPT, backoff: 2, throttle: true, alwaysScope: 'agent',
     to: { ...extra(record.to), ...worstSide }, toRuntime: worstString(300), mode: 'sameThread',
     link: { ...extra(record.link), ...worstPointer },
     watch: { ...extra(record.watch), ...worstPointer, pending: true, skip: Array(32).fill(worstString(300)), turnId: worstString(300) },

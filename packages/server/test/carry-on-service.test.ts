@@ -38,7 +38,24 @@ const runtimes: Record<string, CarryOnRuntime> = {
   claude: { id: 'claude', agent: 'claude', name: 'Claude Code', sessionStore: null, ownSessions: false, gateway: false, signedIn: true, resume: true },
 }
 
+/**
+ * The person at the card: takes the other account of the same agent when it is listed, else the agent offered first.
+ * What the card then does is what most of these tests are about, and no rule picks an account.
+ */
+const picking = (service: CarryOnService): CarryOnService => {
+  const ended = service.ended.bind(service)
+  service.ended = async (runtime, sessionId, ...rest) => {
+    const took = await ended(runtime, sessionId, ...rest)
+    const asked = service.list().find(one => one.runtime === runtime && one.sessionId === sessionId && one.state === 'asked' && !one.note)
+    const target = asked?.others.find(one => one.sameAgent) ?? asked?.choices.target
+    if (asked && target) await service.decide({ incidentId: asked.incidentId, choice: 'switch', target: target.runtime, always: false })
+    return took
+  }
+  return service
+}
+
 const rig = async (t: TestContext, options: {
+  /** The rule. Without one the desk asks, and the person answers at once (`picking`). */
   readonly choice?: CarryOnChoice
   readonly from?: CarryOnScope
   readonly owner?: CarryOnOwner
@@ -68,7 +85,7 @@ const rig = async (t: TestContext, options: {
       return () => { timer.cancelled = true }
     },
     owner: async () => options.owner ?? 'chat',
-    policy: () => ({ choice: options.choice ?? 'switch', from: options.from ?? 'desk', otherAgents: true }),
+    policy: () => ({ choice: options.choice ?? 'ask', from: options.from ?? 'desk', otherAgents: true }),
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
     mayGoOn: async () => !options.away,
@@ -100,7 +117,8 @@ const rig = async (t: TestContext, options: {
     ...(options.seat ? { seat: options.seat } : {}),
     ...over,
   })
-  const service = new CarryOnService(ports())
+  const made = (over?: Partial<CarryOnPorts>): CarryOnService => options.choice ? new CarryOnService(ports(over)) : picking(new CarryOnService(ports(over)))
+  const service = made()
   const services = new Set([service])
   t.after(async () => {
     for (const one of services) one.close()
@@ -114,14 +132,14 @@ const rig = async (t: TestContext, options: {
       for (const timer of state.timers.filter(timer => !timer.cancelled && timer.at <= to)) { timer.cancelled = true; timer.run() }
       await out.service.idle()
     },
-    reopen: (over: Partial<CarryOnPorts> = {}) => { const next = new CarryOnService(ports(over)); services.add(next); return next },
+    reopen: (over: Partial<CarryOnPorts> = {}) => { const next = made(over); services.add(next); return next },
   }) as Rig
   return out
 }
 
 const disk = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as { version: number; records: Record<string, unknown>[] }
 
-test('the claim is on disk before the continuing message is sent, and the thread moves to the sibling', async t => {
+test('the claim is on disk before the continuing message is sent, and the thread moves to the account the person picked', async t => {
   const r = await rig(t)
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
@@ -355,16 +373,57 @@ test('the person’s own message cancels the incident', async t => {
   assert.equal(r.calls.length, 0)
 })
 
-test('"Always do this" writes the level the rule was read from', async t => {
+test('"Always do this" writes the level the rule was read from: another agent, never another account', async t => {
   for (const from of ['desk', 'agent'] as const) {
     const r = await rig(t, { choice: 'ask', from })
     await r.service.ended('codex', 's1', LIMIT)
     const [view] = r.service.list()
     assert.equal(view?.alwaysScope, from)
-    assert.equal(view?.choices.target?.runtime, 'codex-2')
+    assert.equal(view?.choices.target?.runtime, 'claude')
+    assert.deepEqual(view?.others.map(one => [one.runtime, one.sameAgent]), [['codex-2', true]])
     await r.service.decide({ incidentId: view!.incidentId, choice: 'switch', always: true })
-    assert.deepEqual(r.rules, [{ scope: from, agent: 'codex', choice: 'switch' }])
-    assert.ok(r.calls.includes('resume codex-2 s1'))
+    assert.deepEqual(r.rules, [{ scope: from, agent: 'codex', choice: 'handoff' }])
+    assert.ok(r.calls.includes('create claude'))
+
+    const same = await rig(t, { choice: 'ask', from })
+    await same.service.ended('codex', 's1', LIMIT)
+    await same.service.decide({ incidentId: same.service.list()[0]!.incidentId, choice: 'switch', target: 'codex-2' as never, always: true })
+    assert.ok(same.calls.includes('resume codex-2 s1'), 'the pick is taken')
+    assert.deepEqual(same.rules, [], 'for this conversation alone, whatever a window asked for')
+  }
+})
+
+test('a rule hands over to an agent that may work now, and asks while the person is away and has not let it', async t => {
+  const here = await rig(t, { choice: 'handoff' })
+  await here.service.ended('codex', 's1', LIMIT)
+  assert.deepEqual(short(here.calls), ['create claude', 'send claude new-1'], 'past the account with room beside it')
+
+  const away = await rig(t, { choice: 'handoff', away: true })
+  await away.service.ended('codex', 's1', LIMIT)
+  const [view] = away.service.list()
+  assert.deepEqual([view?.state, view?.choices.target?.runtime, away.calls.length], ['asked', 'claude', 0])
+  await away.service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  assert.deepEqual(short(away.calls), ['create claude', 'send claude new-1'], 'the answer is its yes')
+
+  const only = await rig(t, { choice: 'handoff', available: ['codex', 'codex-2'] })
+  await only.service.ended('codex', 's1', LIMIT)
+  assert.deepEqual([only.service.list()[0]?.state, only.calls.length], ['asked', 0], 'room on another account is the person’s to use')
+})
+
+test('an answer is for one move: the next limit asks again, past the moves a rule may make', async t => {
+  const r = await rig(t, { choice: 'ask' })
+  const names = ['codex', 'codex-2', 'codex-3', 'codex-4', 'codex-5', 'codex-6']
+  let sent = 0
+  const service = r.reopen({ runtimes: () => names, describe: id => ({ ...runtimes['codex']!, id }),
+    send: async (_runtime, _id, _text, _kind, _fence, admitted, _seat, accepted) => { sent++; admitted?.([]); accepted?.(`turn-${sent}`, 'fixture-owner') } })
+  await service.ended('codex', 's1', LIMIT)
+  for (const [at, target] of names.slice(1).entries()) {
+    assert.deepEqual([service.list()[0]?.state, sent], ['asked', at])
+    await service.decide({ incidentId: service.list()[0]!.incidentId, choice: 'switch', target: target as never, always: false })
+    await service.idle()
+    assert.equal((await disk(r.file)).records[0]!['state'], 'moved', target)
+    await service.ended(target, 's1', { ...LIMIT, id: `turn-${sent}` })
+    await service.idle()
   }
 })
 
@@ -432,7 +491,7 @@ test('a throttle that becomes a limit keeps the last refusal’s stated reset (#
 })
 
 test('a handoff creates the new conversation, links both ways and follows its first turn', async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
   assert.deepEqual(r.calls.map(call => call.split(' ').slice(0, 3).join(' ')), ['create claude', 'send claude new-1'])
@@ -544,7 +603,7 @@ test('an account that ran out after the card offered it is refused as stale, bef
   t.after(() => service.close())
   await service.ended('codex', 's1', LIMIT)
   const [view] = service.list()
-  assert.equal(view?.choices.target?.runtime, 'codex-2')
+  assert.equal(view?.others[0]?.runtime, 'codex-2')
   ranks['codex-2'] = { tier: 3, resetsAt: null }
   await assert.rejects(service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'codex-2' as never, always: true }),
     (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale')
@@ -991,7 +1050,7 @@ test('a seat moves by replacement on the same thread, and its own recovery waits
 test('a candidate the run refuses for independence is skipped, with its reason on the marker', async t => {
   const seat = seatPorts({ refuse: { 'codex-2': 'it shares a provider with the work this seat must be independent of' } })
   const packets: { blind?: boolean }[] = []
-  const r = await rig(t, { owner: 'seat', seat: seat.ports, packets })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, packets, choice: 'handoff' })
   await r.service.ended('codex', 's1', LIMIT)
   await r.service.idle()
   assert.deepEqual(seat.log, ['replace codex s1 -> claude handoff'])
@@ -1001,22 +1060,38 @@ test('a candidate the run refuses for independence is skipped, with its reason o
   assert.deepEqual(packets, [{}], 'a seat that reads its siblings gets the whole packet')
 })
 
-test('a refusal at opening skips that candidate too, and spends no hop', async t => {
-  const seat = seatPorts({ refuseOnOpen: { 'codex-2': 'Its attachments do not carry over to another account.' } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
-  await r.service.ended('codex', 's1', LIMIT)
-  // The sibling failed to reopen the thread, and then failed to seat the agent again: the next candidate is taken.
-  assert.deepEqual(seat.log, ['replace codex s1 -> codex-2 sameThread', 'replace codex s1 -> codex-2 handoff', 'replace codex s1 -> claude handoff'])
+test('a rule passes over an agent that would not take the seat, and spends no hop', async t => {
+  const seat = seatPorts({ refuseOnOpen: { claude: 'Its attachments do not carry over to another agent.' } })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, choice: 'handoff' })
+  const names = ['codex', 'claude', 'grok']
+  const service = r.reopen({ runtimes: () => names, describe: id => id === 'grok' ? { ...runtimes['claude']!, id, agent: id, name: 'Grok Build' } : runtimes[id] ?? null })
+  await service.ended('codex', 's1', LIMIT)
+  assert.deepEqual(seat.log, ['replace codex s1 -> claude handoff', 'replace codex s1 -> grok handoff'])
   const [record] = (await disk(r.file)).records
   assert.equal(record!['state'], 'moved')
   assert.equal(record!['hops'], 1)
-  assert.match(String(record!['note'] ?? r.marks.find(mark => mark.item.phase === 'left')?.item.note), /skipped Codex · personal: Its attachments do not carry over/)
+  assert.match(String(record!['note'] ?? r.marks.find(mark => mark.item.phase === 'left')?.item.note), /skipped Claude Code: Its attachments do not carry over/)
+})
+
+test('an account the person picked that would not take the seat is asked about again, with why, and no other is tried', async t => {
+  const seat = seatPorts({ refuseOnOpen: { 'codex-2': 'Its attachments do not carry over to another account.' } })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  await r.service.ended('codex', 's1', LIMIT)
+  // It failed to reopen the thread, and then failed to seat the agent again.
+  assert.deepEqual(seat.log, ['replace codex s1 -> codex-2 sameThread', 'replace codex s1 -> codex-2 handoff'])
+  const [view] = r.service.list()
+  assert.deepEqual([view?.state, view?.choices.target?.runtime, view?.others.length], ['asked', 'claude', 0])
+  assert.equal(view?.note, 'Codex · personal could not take this seat: Its attachments do not carry over to another account.')
+  const [record] = (await disk(r.file)).records
+  assert.deepEqual([record!['hops'], record!['reservation']], [0, undefined], 'no move is counted, and its place in the ledger is given back')
+  await r.service.decide({ incidentId: view!.incidentId, choice: 'switch', target: 'claude' as never, always: false })
+  assert.equal(seat.log.at(-1), 'replace codex s1 -> claude handoff')
 })
 
 test('no candidate passes: the seat stays stopped on its limit, and its own recovery runs', async t => {
   const why = 'it would leave a later step with no independent provider'
   const seat = seatPorts({ refuse: { 'codex-2': why, claude: why } })
-  const r = await rig(t, { owner: 'seat', seat: seat.ports })
+  const r = await rig(t, { owner: 'seat', seat: seat.ports, choice: 'handoff' })
   assert.equal(await r.service.ended('codex', 's1', LIMIT), true)
   assert.deepEqual(seat.log, ['recover codex s1'], 'nothing opened; the stop hands the seat back to its re-arm')
   assert.equal(r.marks.at(-1)?.item.phase, 'exhausted')
@@ -1606,7 +1681,7 @@ test('a stale removal for an older operation cannot change the same incident’s
 })
 
 for (const outcome of ['completed', 'limit'] as const) test(`an accepted continuation that ${outcome === 'limit' ? 'hit a limit' : 'completed'} before its receipt is reconciled by exact turn`, async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   let receipt: ((id: string, owner: string) => void) | undefined
   const completed = new Map<string, { id: string; status: string; error?: { code: string; message: string } }>()
   const service = r.reopen({
@@ -1637,7 +1712,7 @@ for (const outcome of ['completed', 'limit'] as const) test(`an accepted continu
 })
 
 test('equal turn IDs on different conversations do not hide an accepted continuation limit', async t => {
-  const r = await rig(t, { available: ['codex', 'claude'] })
+  const r = await rig(t, { choice: 'handoff', available: ['codex', 'claude'] })
   const service = r.reopen({ send: async (_runtime, _id, _text, _kind, _fence, admitted, _seat, accepted) => { admitted?.([]); accepted?.('t1', 'fixture-owner') }, record: () => false })
   t.after(() => service.close())
   await service.ended('codex', 's1', LIMIT); await service.idle()
@@ -1862,13 +1937,13 @@ test('a continuation rolled back during the meter read cannot trigger recovery f
   assert.equal(after['runtime'], 'codex', 'the old completion cannot move the incident to the destination')
 })
 
-for (const boundary of ['seat facts', 'sending write', 'pre-effect refusal'] as const) test(`a person during ${boundary} prevents a Seat replacement effect`, async t => {
+for (const boundary of ['the answer', 'seat facts', 'sending write', 'pre-effect refusal'] as const) test(`a person during ${boundary} prevents a Seat replacement effect`, async t => {
   const entered = deferred(), release = deferred(), seat = seatPorts()
   let facts = 0, replacements = 0
   const originalOf = seat.ports.of
   const ports: CarryOnSeatPorts = {
     ...seat.ports,
-    of: async (...args) => { facts++; if (boundary === 'seat facts' && facts === 3) { entered.resolve(); await release.promise } return originalOf(...args) },
+    of: async (...args) => { facts++; if (boundary === 'the answer' && facts === 3 || boundary === 'seat facts' && facts === 5) { entered.resolve(); await release.promise } return originalOf(...args) },
     replace: async () => { replacements++; if (boundary === 'pre-effect refusal' && replacements === 1) { entered.resolve(); await release.promise; return { refused: 'no effect', beforeEffect: true } } return { runtime: 'codex-2', sessionId: 's1' } },
   }
   const r = await rig(t, { owner: 'seat', seat: ports })

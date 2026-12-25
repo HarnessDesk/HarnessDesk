@@ -89,8 +89,11 @@ const rig = async (t: TestContext, options: { readonly sibling?: boolean; readon
   return { host, client, primary, sibling, other, sent, stateDir, disposeHost }
 }
 
-const prefer = (r: Rig, onLimit: 'ask' | 'switch', otherAgents = true) =>
-  r.client.call('app/state/set', { patch: { carryOn: { onLimit, otherAgents } } })
+const prefer = async (r: Rig, onLimit: 'ask' | 'handoff', otherAgents = true): Promise<void> => {
+  await r.client.call('app/state/set', { patch: { carryOn: { onLimit, otherAgents } } })
+  // A rule hands work over while somebody is there, or to an agent let work without them.
+  if (onLimit === 'handoff') await r.client.call('app/here', {})
+}
 
 /** A conversation on the primary whose one turn hits the account's limit. */
 const stuck = async (r: Rig, text = 'Fix the failing build on main.'): Promise<Session> => {
@@ -104,12 +107,20 @@ const stuck = async (r: Rig, text = 'Fix the failing build on main.'): Promise<S
 const changes = (r: Rig): CarryOnIncidentView[] => r.client.notifications.flatMap(message =>
   'method' in message && message.method === 'carryOn/changed' ? [(message.params as { incident: CarryOnIncidentView }).incident] : [])
 
+/** The desk asks, and the person takes the agent's other account from the card's list. */
+const picksSibling = async (r: Rig): Promise<void> => {
+  await prefer(r, 'ask')
+  const asked = () => changes(r).find(one => one?.state === 'asked')
+  void r.client.until(() => asked() !== undefined, 10_000, 'the question')
+    .then(() => r.client.call('carryOn/decide', { incidentId: asked()!.incidentId, choice: 'switch', target: SIBLING, always: false })).catch(() => {})
+}
+
 const markers = (session: Session): CarryOnItem[] =>
   session.turns.flatMap(turn => turn.items.filter((item): item is CarryOnItem => item.type === 'carryOn'))
 
 test('a sibling over the same store takes the thread over: the stuck account lets go first, then it continues', async t => {
   const r = await rig(t)
-  await prefer(r, 'switch')
+  await picksSibling(r)
   const order: string[] = []
   // The fixture's sessions all call themselves 'fake'; a real second account's call themselves by its own id.
   const own = <T extends { runtime: unknown }>(value: T): T => ({ ...value, runtime: SIBLING })
@@ -182,7 +193,7 @@ test('a sibling over the same store takes the thread over: the stuck account let
 
 test('another agent is handed the conversation in one capped packet, with a link each way', async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   const session = await stuck(r, `Fix the failing build on main.\n${'detail '.repeat(20_000)}`)
 
   await r.client.until(() => r.sent.some(one => one.runtime === OTHER), 10_000, 'the handoff on the other agent')
@@ -268,7 +279,8 @@ test('an answer naming a target that is no longer offered is refused as stale, a
   await stuck(r)
   await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
   const asked = changes(r).find(one => one.state === 'asked')!
-  assert.equal(asked.choices.target?.runtime, SIBLING, 'the card offers the sibling')
+  assert.equal(asked.choices.target?.runtime, OTHER, 'the card offers the other agent first')
+  assert.deepEqual(asked.others.map(one => [one.runtime, one.sameAgent]), [[SIBLING, true]], 'and the agent’s other account in the list')
 
   const refused = await r.client
     .call('carryOn/decide', { incidentId: asked.incidentId, choice: 'switch', target: runtimeId('nobody'), always: false })
@@ -309,7 +321,7 @@ const person = (r: Rig, session: Session) =>
 
 test('a person who writes while the host dispatches the handoff packet wins: the packet never reaches the agent', async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   const session = await started(r)
   // The moment the packet's dispatch looks the new conversation up — the link saved, carry-on's own last check passed —
   // the person writes, on the next microtask: inside the dispatch, before its effect boundary.
@@ -339,7 +351,7 @@ test('a cancel never closes the sibling when another opener attached alongside c
   // A runtime without the owned-attempt capability can return distinct handles; retain the legacy ownership control.
   r.sibling!.resumeOwner = undefined as never
   r.sibling!.beginResumeAttempt = undefined as never
-  await prefer(r, 'switch')
+  await picksSibling(r)
   const own = <T extends { runtime: unknown }>(value: T): T => ({ ...value, runtime: SIBLING })
   const read = r.sibling!.readSession.bind(r.sibling!)
   r.sibling!.readSession = async id => own(await read(id))
@@ -374,7 +386,7 @@ test('a cancel never closes the sibling when another opener attached alongside c
 
 test('a cancel never closes the sibling when another opener was handed the very same handle alongside carry-on’s reopen', async t => {
   const r = await rig(t)
-  await prefer(r, 'switch')
+  await picksSibling(r)
   const own = <T extends { runtime: unknown }>(value: T): T => ({ ...value, runtime: SIBLING })
   const read = r.sibling!.readSession.bind(r.sibling!)
   r.sibling!.readSession = async id => own(await read(id))
@@ -417,7 +429,7 @@ test('a cancel never closes the sibling when another opener was handed the very 
 
 test('a cancel never closes a handle that replaced the one carry-on’s create attached', async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   const session = await started(r)
   // The fixture's sessions all call themselves 'fake'; the other agent's call themselves by its own id.
   const own = <T extends { runtime: unknown }>(value: T): T => ({ ...value, runtime: OTHER })
@@ -573,7 +585,7 @@ test('detached option restoration retains picks and does not write later picks',
 
 test('a cancel never closes a created conversation another window opened between its announcement and its attachment', async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   const session = await started(r)
   // The fixture's sessions all call themselves 'fake'; the other agent's call themselves by its own id.
   const own = <T extends { runtime: unknown }>(value: T): T => ({ ...value, runtime: OTHER })
@@ -914,7 +926,7 @@ test('Host shutdown waits for an in-flight marker write without clearing its pen
 
 test('Host shutdown does not wait for a hung carry-on provider send or let it mutate the ledger later', { timeout: 15_000 }, async t => {
   const r = await rig(t)
-  await prefer(r, 'switch')
+  await picksSibling(r)
   let entered!: () => void, release!: () => void, finished!: () => void
   const began = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve }), done = new Promise<void>(resolve => { finished = resolve })
   t.after(() => release())
@@ -1193,7 +1205,7 @@ for (const failure of ['read failure', 'wrong durable content'] as const) {
 
 for (const remove of ['cancel', 'clear'] as const) test(`removing a queued carry-on packet with ${remove} releases its unsent marker intents`, { timeout: 15_000 }, async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   const get = r.host.registry.get.bind(r.host.registry)
   let began = false
   r.host.registry.get = ((runtime, id) => {
@@ -1234,7 +1246,7 @@ for (const remove of ['cancel', 'clear'] as const) test(`removing a queued carry
 
 for (const outcome of ['completed', 'limit'] as const) test(`a real Host reconciles a continuation ${outcome} event that arrives before its send receipt`, { timeout: 15_000 }, async t => {
   const r = await rig(t, { sibling: false })
-  await prefer(r, 'switch')
+  await prefer(r, 'handoff')
   let release!: () => void, completed!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
   const targetCompleted = new Promise<void>(resolve => { completed = resolve })
@@ -1275,7 +1287,7 @@ for (const outcome of ['completed', 'limit'] as const) test(`a real Host reconci
 })
 
 test('successful queue draining cannot cancel a carry-on receipt after dispatch starts', { timeout: 15_000 }, async t => {
-  const r = await rig(t, { sibling: false }); await prefer(r, 'switch')
+  const r = await rig(t, { sibling: false }); await prefer(r, 'handoff')
   const get = r.host.registry.get.bind(r.host.registry)
   let began = false
   r.host.registry.get = ((runtime, id) => {
@@ -1306,7 +1318,7 @@ test('successful queue draining cannot cancel a carry-on receipt after dispatch 
 })
 
 test('a protected Host transcript makes an early accepted continuation uncertain instead of guessing its outcome', { timeout: 15_000 }, async t => {
-  const r = await rig(t, { sibling: false }); await prefer(r, 'switch')
+  const r = await rig(t, { sibling: false }); await prefer(r, 'handoff')
   let release!: () => void, completed!: () => void
   const held = new Promise<void>(resolve => { release = resolve }), targetCompleted = new Promise<void>(resolve => { completed = resolve })
   t.after(() => release())
@@ -1335,7 +1347,7 @@ test('a protected Host transcript makes an early accepted continuation uncertain
 })
 
 test('a person rollback during the next model lookup prevents recovery effects', { timeout: 15_000 }, async t => {
-  const r = await rig(t, { sibling: false }); await prefer(r, 'switch')
+  const r = await rig(t, { sibling: false }); await prefer(r, 'handoff')
   await stuck(r)
   const file = join(r.stateDir, 'carry-on', 'incidents.json')
   await r.client.until(() => {
@@ -1366,7 +1378,7 @@ test('a person rollback during the next model lookup prevents recovery effects',
 })
 
 for (const replacement of ['different handle', 'same handle, newer open'] as const) test(`an accepted carry-on send on a ${replacement} becomes unconfirmed on the old operation`, { timeout: 15_000 }, async t => {
-  const r = await rig(t, { sibling: false }); await prefer(r, 'switch')
+  const r = await rig(t, { sibling: false }); await prefer(r, 'handoff')
   let release!: () => void, reached!: () => void
   const held = new Promise<void>(resolve => { release = resolve }), sent = new Promise<void>(resolve => { reached = resolve })
   t.after(() => release())

@@ -15,9 +15,8 @@ import { formatReset } from './limits'
 export const carryOnName = (side: Pick<CarryOnSide, 'name' | 'account'>): string =>
   side.account ? `${side.name} · ${side.account}` : side.name
 
-/** What "Switch now" says it will do: stay with the agent on another account, or continue with another agent. */
-export const carryOnSwitchLabel = (target: CarryOnTarget): string =>
-  target.mode === 'sameThread' ? `Switch to ${carryOnName(target)}` : `Continue in ${carryOnName(target)}`
+/** What the first answer says it will do: go on with another agent, in a conversation of its own. */
+export const carryOnSwitchLabel = (target: CarryOnTarget): string => `Continue in ${carryOnName(target)}`
 
 /**
  * Whether a candidate can take the work now. A signed-out account cannot,
@@ -30,15 +29,18 @@ export const carryOnCanTake = (target: CarryOnTarget): boolean => target.state !
  * The words of the card's "other" link, naming what its menu holds: other
  * accounts of the same agent, other agents, or both.
  */
-export const carryOnOthersLabel = (others: readonly Pick<CarryOnTarget, 'mode'>[]): string => {
-  const accounts = others.some(other => other.mode === 'sameThread')
-  const agents = others.some(other => other.mode !== 'sameThread')
+export const carryOnOthersLabel = (others: readonly Pick<CarryOnTarget, 'sameAgent'>[]): string => {
+  const accounts = others.some(other => other.sameAgent)
+  const agents = others.some(other => !other.sameAgent)
   return accounts && agents ? 'Choose another…' : agents ? 'Other agent…' : 'Other account…'
 }
 
 /** The heading a candidate is listed under when the menu holds both kinds. */
-export const carryOnOthersGroup = (target: Pick<CarryOnTarget, 'mode'>): string =>
-  target.mode === 'sameThread' ? 'Accounts' : 'Agents'
+export const carryOnOthersGroup = (target: Pick<CarryOnTarget, 'sameAgent'>): string =>
+  target.sameAgent ? 'Accounts' : 'Agents'
+
+/** Why another account of the same agent is not a pick for "Always do this". */
+export const CARRY_ON_ONCE = 'You pick an account each time'
 
 /** The one chip a candidate that is not simply available wears. */
 export const CARRY_ON_TARGET_CHIP: Readonly<Record<CarryOnTargetState, string>> = {

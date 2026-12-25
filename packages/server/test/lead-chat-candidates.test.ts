@@ -24,6 +24,16 @@ test('one model of an agent being out leaves the agent a candidate, and an accou
   assert.equal(await offered({ reached: null, lanes: [lane('week', 100)] }), 0, 'spent, though its source names no limit')
 })
 
+test('other agents come first, and another account of the agent that ran out comes last', async () => {
+  const account = (id: string, agent: string) => {
+    const runtime = new FakeRuntime({ id: id as never, name: id })
+    Object.assign(runtime.info, { slot: { agent, home: null, removable: true } })
+    return runtime
+  }
+  const all = [account('alpha', 'alpha'), account('alpha-2', 'alpha'), account('beta', 'beta')]
+  assert.deepEqual((await leadChatCandidates(all, 'alpha:chat-1', new Map())).map(one => one.agent), ['beta', 'alpha-2'])
+})
+
 test('an unresponsive sign-in read is bounded and cannot block another candidate', async () => {
   const unavailable = new FakeRuntime({ capabilities: { account: true } })
   unavailable.getAccount = () => new Promise(() => {})

@@ -195,12 +195,13 @@ export const NoticesFrame = () => {
         handlers.onNotification({ method: 'carryOn/changed', params: { key: { runtime: 'codex', sessionId: 's1' }, incident: {
           incidentId: 'preview-carry-on', runtime: 'codex', sessionId: 's1', owner: 'chat', state: 'asked', cause: 'credits',
           from: { name: 'Alpha', account: 'work' }, ...reset, openedAt: Date.now(),
-          choices: { target: { runtime: 'codex-2', name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0 }, wait: scene !== 'carry-on-noreset' && !back, ...(back ? { continue: true } : {}) },
+          choices: { target: { runtime: 'claude', name: 'Beta', mode: 'handoff', tier: 0 }, wait: scene !== 'carry-on-noreset' && !back, ...(back ? { continue: true } : {}) },
           // Gamma is signed out: the card leaves it out, as it would any candidate that cannot take the work.
           others: [
-            { runtime: 'codex-3', name: 'Alpha', account: 'team', mode: 'sameThread', tier: 2, state: 'nearlyOut' },
-            { runtime: 'claude', name: 'Beta', mode: 'handoff', tier: 1 },
+            { runtime: 'grok', name: 'Delta', mode: 'handoff', tier: 1 },
             { runtime: 'cursor', name: 'Gamma', mode: 'handoff', tier: 1, state: 'signedOut' },
+            { runtime: 'codex-2', name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0, sameAgent: true },
+            { runtime: 'codex-3', name: 'Alpha', account: 'team', mode: 'sameThread', tier: 2, state: 'nearlyOut', sameAgent: true },
           ],
           alwaysScope: scene === 'carry-on-noreset' ? 'agent' : 'desk',
         } } })

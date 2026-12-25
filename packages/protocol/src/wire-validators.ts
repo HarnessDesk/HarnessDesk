@@ -1200,9 +1200,12 @@ const authoringValidators = {
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
 }
 
-/** The carry-on rule, whole: both fields, nothing else. */
+/**
+ * The carry-on rule, whole: both fields, nothing else. `switch` is a rule older settings hold; it is let in, from a
+ * backup for one, and the host keeps it as asking.
+ */
 const carryOnPolicyValidator = goalShape({
-  onLimit: literalUnion(...CARRY_ON_CHOICES),
+  onLimit: literalUnion(...CARRY_ON_CHOICES, 'switch'),
   otherAgents: isBoolean,
 })
 

@@ -1823,12 +1823,12 @@ it('an agent with two accounts keeps them in an order, with a rule for running o
   const rule = container.querySelector<HTMLSelectElement>('select[aria-label="When an account runs out"]')!
   // An agent with no rule of its own follows the desk's (Settings › Permissions).
   expect(rule.value).toBe('desk')
-  expect([...rule.options].map((option) => option.textContent)).toEqual(['Follow the desk setting', 'Use the next account', 'Ask me', 'Wait until it resets', 'Stop'])
+  expect([...rule.options].map((option) => option.textContent)).toEqual(['Follow the desk setting', 'Ask me', 'Continue with another agent', 'Wait until it resets', 'Stop'])
   await act(async () => {
-    rule.value = 'next'
+    rule.value = 'handoff'
     rule.dispatchEvent(new Event('change', { bubbles: true }))
   })
-  expect(setAccountPool).toHaveBeenLastCalledWith('alpha', { whenOut: 'next' })
+  expect(setAccountPool).toHaveBeenLastCalledWith('alpha', { whenOut: 'handoff' })
   await act(async () => {
     rule.value = 'desk'
     rule.dispatchEvent(new Event('change', { bubbles: true }))
@@ -1863,6 +1863,14 @@ it('prefers the account that resets soonest, hides the hand moves, and says whic
     order.dispatchEvent(new Event('change', { bubbles: true }))
   })
   expect(setAccountPool).toHaveBeenLastCalledWith('alpha', { pace: undefined })
+})
+
+it('cannot choose another agent while the desk lets none carry on, and shows such a rule as asking', async () => {
+  await mountList({ accountPools: { alpha: { whenOut: 'handoff' } }, carryOnPolicy: { onLimit: 'ask', otherAgents: false } })
+  await act(async () => line('Alpha').click())
+  const rule = container.querySelector<HTMLSelectElement>('select[aria-label="When an account runs out"]')!
+  expect(rule.value).toBe('ask')
+  expect([...rule.options].filter((option) => option.disabled).map((option) => option.value)).toEqual(['handoff'])
 })
 
 it('an agent with one account has no order, and keeps its rule for running out', async () => {

@@ -1384,69 +1384,21 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(action()?.textContent).toBe('Continue with Agent B')
   })
 
-  it('withholds a same-agent soonest recommendation that disagrees with the current pool action', () => {
-    const now = Date.now()
+  it('does not offer another account of the same agent, with room or without a reading', () => {
     const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const a = spent('a'), b = roomy('b'), c = roomy('c')
-    const reading = (r: UsageReport, reset: number) => ({ ...r, fetchedAt: now, lanes: r.lanes.map(l => ({ ...l, resetsAt: reset })) })
-    vi.spyOn(Date, 'now').mockReturnValue(now + 30 * 60_000)
-    const store = scene({ runtimes: [same('a'), same('b'), same('c')], accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] }, c: { accounts: [{ kind: 'oauth', label: 'c' }] } } as never,
-      usage: [reading(a, now + 6 * HOUR), reading(b, now + 10 * 60_000), reading(c, now + HOUR)], accountPools: { a: { pace: 'soonest', whenOut: 'next', order: ['a', 'c', 'b'] } } as never })
-    vi.spyOn(store, 'hostTime').mockReturnValue({ lowerMs: now, upperMs: now + 1 })
-    act(() => store.patch({}))
+    const accounts = { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] }, c: { accounts: [{ kind: 'oauth', label: 'c' }] } } as never
+    scene({ runtimes: [same('a'), same('b')], accountsByRuntime: accounts, usage: [spent('a'), roomy('b')] })
     expect(container.textContent).toContain('is out of quota')
     expect(action()).toBeUndefined()
-  })
-
-  it('compares an existing pane recommendation with the already-switched new-session default', () => {
-    const now = Date.now()
-    const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const a = spent('a'), b = roomy('b'), c = roomy('c')
-    const reading = (r: UsageReport, reset: number) => ({ ...r, fetchedAt: now, lanes: r.lanes.map(l => ({ ...l, resetsAt: reset })) })
-    const store = makeStore({ runtimes: [same('a'), same('b'), same('c')], activeRuntime: 'c' as never, activeSessionKey: SESSION,
-      accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] }, c: { accounts: [{ kind: 'oauth', label: 'c' }] } } as never,
-      usage: [reading(a, now + 6 * HOUR), reading(b, now + 10 * 60_000), reading(c, now + HOUR)], accountPools: { a: { pace: 'soonest', whenOut: 'next', order: ['a', 'c', 'b'] } } as never })
-    vi.spyOn(store, 'hostTime').mockReturnValue({ lowerMs: now, upperMs: now + 1 })
-    act(() => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'p1' as never, view: { kind: 'conversation', session: SESSION }, sessionKey: SESSION }}><StatusBanner onSignIn={() => {}} /></PaneProvider></StoreProvider>))
-    expect(container.textContent).toContain('is out of quota')
-    expect([...container.querySelectorAll('button')].some(button => /Continue with|Switch to/.test(button.textContent ?? ''))).toBe(false)
-  })
-
-  it.each(['soonest', 'manual'])('keeps an agreed same-agent %s recommendation', pace => {
-    const now = Date.now()
-    const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const a = spent('a'), b = roomy('b')
-    const reading = (r: UsageReport) => ({ ...r, fetchedAt: now, lanes: r.lanes.map(l => ({ ...l, resetsAt: now + HOUR })) })
-    scene({ runtimes: [same('a'), same('b')], accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] } } as never,
-      usage: [reading(a), reading(b)], accountPools: { a: { ...(pace === 'soonest' ? { pace: 'soonest' } : {}), whenOut: 'next', order: ['a', 'b'] } } as never })
-    expect(action()?.textContent).toBe('Continue with b')
-  })
-
-  it('does not offer a different same-agent account than the manual pool action', () => {
-    const now = Date.now()
-    const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const reading = (r: UsageReport) => ({ ...r, fetchedAt: now, lanes: r.lanes.map(l => ({ ...l, resetsAt: now + HOUR })) })
-    scene({ runtimes: [same('a'), same('b'), same('c')], accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] }, c: { accounts: [{ kind: 'oauth', label: 'c' }] } } as never,
-      usage: [reading(spent('a')), reading(roomy('c'))], accountPools: { a: { whenOut: 'next', order: ['a', 'b', 'c'] } } as never })
-    expect(container.textContent).toContain('is out of quota')
+    scene({ runtimes: [same('a'), same('b')], accountsByRuntime: accounts, usage: [spent('a')] })
     expect(action()).toBeUndefined()
-  })
-
-  it('withholds manual advice that disagrees with the already-selected default', () => {
-    const now = Date.now()
-    const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const reading = (r: UsageReport) => ({ ...r, fetchedAt: now, lanes: r.lanes.map(l => ({ ...l, resetsAt: now + HOUR })) })
-    const store = makeStore({ runtimes: [same('a'), same('b'), same('c')], activeRuntime: 'b' as never, activeSessionKey: SESSION,
-      accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] }, c: { accounts: [{ kind: 'oauth', label: 'c' }] } } as never,
-      usage: [reading(spent('a')), reading(roomy('c'))], accountPools: { a: { whenOut: 'next', order: ['a', 'b', 'c'] } } as never })
-    vi.spyOn(store, 'hostTime').mockReturnValue({ lowerMs: now, upperMs: now + 1 })
-    act(() => root.render(<StoreProvider store={store}><PaneProvider scope={{ paneId: 'p1' as never, view: { kind: 'conversation', session: SESSION }, sessionKey: SESSION }}><StatusBanner onSignIn={() => {}} /></PaneProvider></StoreProvider>))
-    expect(container.textContent).toContain('is out of quota')
-    expect([...container.querySelectorAll('button')].some(button => /Continue with|Switch to/.test(button.textContent ?? ''))).toBe(false)
+    // Another agent is, past the account with more room.
+    scene({ runtimes: [same('a'), same('b'), runtime('c', 'Agent C')], accountsByRuntime: accounts, usage: [spent('a'), roomy('b'), roomy('c')] })
+    expect(action()?.textContent).toBe('Continue with Agent C')
   })
 
   it('keeps a verified cross-agent option even when the active pool uses soonest', () => {
-    scene({ accountPools: { a: { pace: 'soonest', whenOut: 'next' } } })
+    scene({ accountPools: { a: { pace: 'soonest', whenOut: 'handoff' } } })
     expect(action()?.textContent).toBe('Continue with Agent B')
   })
 
@@ -1504,18 +1456,6 @@ describe('the out-of-quota banner under the carry-on rule', () => {
     expect(action()?.textContent).toBe('Continue with Agent B')
   })
 
-  it('keeps a verified same-agent handoff when a separate account on that runtime is stale', () => {
-    const now = Date.now()
-    const same = (id: string) => ({ ...runtime(id, `Agent ${id}`), slot: { agent: 'a' } }) as RuntimeInfo
-    const active = { ...spent('a'), account: 'active', fetchedAt: now }
-    const first = { ...roomy('b'), account: 'first', fetchedAt: now }
-    const later = { ...spent('b'), account: 'second', fetchedAt: now - 120_000 }
-    scene({ runtimes: [same('a'), same('b')], accountsByRuntime: { a: { accounts: [{ kind: 'oauth', label: 'a' }] }, b: { accounts: [{ kind: 'oauth', label: 'b' }] } } as never,
-      usage: [active, first, later], accountPools: { a: { whenOut: 'ask', order: ['a', 'b'] } } as never, carryOnPolicy: { onLimit: 'ask', otherAgents: false } })
-    expect(container.textContent).toContain('is out of quota')
-    expect(action()?.textContent).toBe('Continue with b')
-  })
-
   it.each(['missing', 'expired', 'straddled'])('withholds the selected warning for %s Host time', kind => {
     const now = Date.now()
     const selected = { ...spent('a'), account: 'selected', fetchedAt: now - 119_950, staleAfterMs: 120_000 }
@@ -1535,7 +1475,7 @@ describe('the out-of-quota banner under the carry-on rule', () => {
   })
 
   it('an agent’s own rule wins over the desk’s', () => {
-    scene({ carryOnPolicy: { onLimit: 'stop', otherAgents: true }, accountPools: { a: { whenOut: 'next' } } })
+    scene({ carryOnPolicy: { onLimit: 'stop', otherAgents: true }, accountPools: { a: { whenOut: 'handoff' } } })
     expect(action()?.textContent).toBe('Continue with Agent B')
   })
 
