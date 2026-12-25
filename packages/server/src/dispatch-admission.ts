@@ -1,8 +1,12 @@
 /**
  * Told as an effect begins. `stillAllowed` is asked just before that, while nothing of the effect has been written
  * down, and throws to stop it: a grant can have been taken back while the desk was getting ready.
+ *
+ * `whenDelivered` stays with a message that has to wait. It is asked as that message goes, and throws to keep it
+ * waiting: what was so when it was written may not be by then. `joins`: it would go into the turn that is running.
+ * The person who sends it on at the desk ends it.
  */
-export type EffectStarted = (() => void) & { readonly stillAllowed?: () => void }
+export type EffectStarted = (() => void) & { readonly stillAllowed?: () => void; readonly whenDelivered?: (joins?: boolean) => void }
 
 /** Host-only admission: asynchronous scope proof plus the synchronous fence at
  * the actual effect boundary. The latter must be checked after the last await. */

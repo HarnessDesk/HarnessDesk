@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { approvalId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, sessionId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
 
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
@@ -481,4 +481,92 @@ test('a browser that may no longer start work, or is gone, makes no session and 
   setKind('phone')
   meanwhile = () => setTiers(['read'])
   assert.ok((await start('60')).id)
+})
+
+test('a browser with Start work alone reaches a session only while it asks, at the moment the words would go', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  let n = 70
+  const keyed = () => KEY.replace(/11$/, String(n++))
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: keyed(), ...PHONE })
+  assert.ok(made.id, JSON.stringify(made))
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const set = (value: 'ask' | 'allow') => live.setOption(HOST_APPROVALS_OPTION_ID, value)
+  const send = (text: string) => host.call('workspace/session/send', { id: made.id, text, key: keyed(), ...PHONE })
+  const queue = async () => host.registry.get(at.runtime, at.sessionId)!.queue
+  const idle = () => until(async () => !live.busy || null, 'the turn to end')
+
+  // Written while the session asks, behind the turn that runs; the person then has it run without asking.
+  assert.deepEqual(await send('Then the tests'), { queued: true })
+  await set('allow')
+  live.finish()
+  await until(async () => (await queue()).status === 'paused' || null, 'the reply to be held')
+  assert.deepEqual([said, (await queue()).messages.map(one => one.state)], [[], ['queued']])
+  assert.match((await queue()).reason ?? '', /Continue to send it anyway/)
+  // Neither the browser's own Continue nor a new reply of its gets past that.
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE }), /does not ask before it runs commands/)
+  await assert.rejects(send('And the docs'), /does not ask before it runs commands/)
+  assert.deepEqual(said, [])
+  // The person's own Continue does.
+  await host.call('turn/queue/flush', at)
+  await until(async () => said.length === 1 || null, 'the reply to go')
+  assert.deepEqual(said, ['Then the tests'])
+  live.finish(); await idle()
+
+  // A turn that began without asking takes nothing from the browser, whatever is picked while it runs.
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Run it all' }] })
+  said.length = 0
+  const steer = () => host.call('workspace/session/steer', { id: made.id, text: 'That too', key: keyed(), ...PHONE })
+  await assert.rejects(steer(), /does not ask before it runs commands/)
+  await set('ask')
+  await assert.rejects(steer(), /This turn has run without asking/)
+  assert.deepEqual(await send('And the docs'), { queued: true }, 'it waits for the next turn, which asks')
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'now', reply: (await queue()).messages[0]!.id, ...PHONE }), /This turn has run without asking/)
+  assert.deepEqual([live.steers.length, (await queue()).messages.map(one => one.state)], [0, ['queued']])
+  live.finish()
+  await until(async () => said.length === 1 || null, 'the reply to go')
+  assert.deepEqual(said, ['And the docs'])
+  assert.deepEqual(await steer(), { state: 'added' }, 'this one asks')
+  live.finish(); await idle()
+  said.length = 0
+
+  // What the person wrote and held is no way round either, once the browser is the one to send it on.
+  await set('ask')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Look first' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Publish it' }] })
+  await host.call('turn/interrupt', at)
+  live.finish(); await idle()
+  await until(async () => (await queue()).status === 'paused' || null, 'the stop to hold the queue')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'One more look' }] })
+  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+  await set('allow')
+  live.finish()
+  await until(async () => (await queue()).status === 'paused' || null, 'the released message to be held')
+  assert.deepEqual(said, ['Look first', 'One more look'])
+  // A phone, whose person approves on it, sends it on.
+  setKind('phone'); setTiers(['read', 'run', 'answer'])
+  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+  await until(async () => said.length === 3 || null, 'it to go')
+  assert.equal(said[2], 'Publish it')
+})
+
+test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  // This agent shows no permission setting at all: how it stands is not known.
+  const start = (n: string) => host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY.replace(/11$/, n), ...PHONE })
+  const made = await start('90') as { id: string; problem?: string }
+  assert.match(JSON.stringify(made), /does not ask before it runs commands/)
+  assert.deepEqual(said, [])
+  runtime.hostApprovalsOffered = true
+  assert.ok((await start('91')).id)
+  assert.deepEqual(said, ['Fix the banner'])
 })

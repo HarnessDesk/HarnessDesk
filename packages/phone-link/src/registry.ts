@@ -46,11 +46,28 @@ export const BROWSER_UNUSED_MS = 30 * 24 * 60 * 60 * 1000
  * A browser that has not connected for thirty days, with its switches off: the same record otherwise. It goes on
  * reading when it comes back. The days count from when it was last here or from when the person last turned one on,
  * whichever is later, so a switch turned on for a browser that is away has its thirty days too.
+ *
+ * The computer's clock may have been wrong. A time that has not come yet says nothing of how long ago it was, so the
+ * days start over now, once. A clock put forward cannot be told from a computer that slept: the switches go off then,
+ * and the row says so.
  */
 const restedWhenUnused = (device: Device, now: number): Device => {
   const on = kindOf(device) === 'browser' ? device.tiers.filter(isBrowserSwitch) : []
-  if (on.length === 0 || now - Math.max(device.createdAt, device.lastSeenAt ?? 0, device.turnedOnAt ?? 0) < BROWSER_UNUSED_MS) return device
+  if (on.length === 0) return device
+  const seen = device.lastSeenAt ?? 0, turned = device.turnedOnAt ?? 0
+  // The time of pairing is what tells one pairing from the next, so it stays as it is, and counts only when it can.
+  if (seen > now || turned > now || (device.createdAt > now && seen === 0 && turned === 0)) return { ...device, lastSeenAt: device.lastSeenAt === null ? null : Math.min(seen, now), turnedOnAt: now }
+  if (now - Math.max(device.createdAt > now ? 0 : device.createdAt, seen, turned) < BROWSER_UNUSED_MS) return device
   return { ...device, tiers: device.tiers.filter(tier => !isBrowserSwitch(tier)), unusedOff: [...new Set([...(device.unusedOff ?? []), ...on])] }
+}
+/**
+ * A browser as it stands now: `heardAt` is when it last said anything on a connection. One that is connected is written
+ * down as seen a few times a day, so thirty days between two such times is a computer that slept: what is heard as it
+ * wakes does not make up for them.
+ */
+const settled = (device: Device, now: number, heardAt: number | null): Device => {
+  if (kindOf(device) !== 'browser' || heardAt === null || heardAt > now || heardAt <= (device.lastSeenAt ?? 0)) return restedWhenUnused(device, now)
+  return restedWhenUnused({ ...restedWhenUnused(device, heardAt), lastSeenAt: heardAt }, now)
 }
 
 export interface Device {
@@ -218,6 +235,14 @@ export class DeviceRegistry {
     })
   }
 
+  /** A connection of this device ended, on which it last said something at `at`. A newer one may have been here since. */
+  left(id: string, at: number, now: number): Promise<void> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (device) devices.set(id, settled(device, now, at))
+    })
+  }
+
   /** A device signs in: a browser that stayed away too long comes back to its switches off, decided before it may ask for anything. */
   signedIn(id: string, now: number): Promise<void> {
     return this.#mutate(devices => {
@@ -228,18 +253,18 @@ export class DeviceRegistry {
 
   /**
    * Turns the switches of every browser that stayed away too long off, so its row says so while it is still away. One
-   * that is connected now is here, whenever it signed in, and is written down as seen. True when a switch went off.
+   * with a connection was last here when it last said something on it (`heardAt`), not now: a connection can look open
+   * long after the browser went, on a computer that slept. True when a switch went off.
    */
-  async restUnused(now: number, connected: (id: string) => boolean): Promise<boolean> {
-    const here = (device: Device) => kindOf(device) === 'browser' && connected(device.id)
+  async restUnused(now: number, heardAt: (id: string) => number | null): Promise<boolean> {
     // Nothing to write is nothing written: this is asked a few times a day.
-    if (!this.list().some(device => here(device) || restedWhenUnused(device, now) !== device)) return false
+    if (!this.list().some(device => settled(device, now, heardAt(device.id)) !== device)) return false
     return this.#mutate(devices => {
       let off = false
       for (const [id, device] of devices) {
-        if (here(device)) { devices.set(id, { ...device, lastSeenAt: now }); continue }
-        const next = restedWhenUnused(device, now)
-        if (next !== device) { devices.set(id, next); off = true }
+        const next = settled(device, now, heardAt(id))
+        if (next !== device) devices.set(id, next)
+        if (next.tiers.length < device.tiers.length) off = true
       }
       return off
     })
@@ -257,10 +282,12 @@ export class DeviceRegistry {
   }
 
   /** One tier on or off, the others as they are kept here: whoever asks may have read the list before it last moved. */
-  turnTier(id: string, tier: PhoneTier, on: boolean, now: number = Date.now()): Promise<Device | null> {
+  turnTier(id: string, tier: PhoneTier, on: boolean, now: number = Date.now(), heardAt: number | null = null): Promise<Device | null> {
     return this.#mutate(devices => {
-      const device = devices.get(id)
-      if (!device) return null
+      const kept = devices.get(id)
+      if (!kept) return null
+      // What was already over is settled first: turning one switch on gives the other no new thirty days.
+      const device = settled(kept, now, heardAt)
       // The person has moved this switch, so why it was off is over; the other one's reason stands.
       const { unusedOff, ...rest } = device, off = (unusedOff ?? []).filter(one => one !== tier)
       const next: Device = { ...rest, tiers: cappedTiers(kindOf(device), [...device.tiers.filter(one => one !== tier), ...(on ? [tier] : [])]),

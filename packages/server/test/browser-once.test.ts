@@ -7,6 +7,7 @@ import { approvalId, HOST_APPROVALS_OPTION_ID, NoModelsAvailableError, refusedTo
 import { browserDeskResult, browserDeskSnapshot, browserRefusal, browserRefusalWords } from '../src/browser-desk.js'
 import { NOT_SETTLED, PhoneActs } from '../src/phone-acts.js'
 import { scrub } from '../src/phone-redact.js'
+import { leavesApproving } from '../src/switch-permissions.js'
 import { PhoneWork, phoneSessionValues, phoneStartDefaults, type PhoneWorkPorts } from '../src/phone-work.js'
 
 /*
@@ -366,7 +367,7 @@ const ASKS = standing('approvals', '_permissions', 'ask-each')
 test('a browser with Start work alone cannot have a command run that nobody approves, wherever the session already stands', async t => {
   let options: readonly ConfigOption[] = [ASKS], alone = true, released = 0
   const { work, state } = await rig(t, {
-    startsOnly: device => device === 'browser-1' && alone, liveOptions: async () => options,
+    asksFirst: device => device === 'browser-1' ? () => !alone || leavesApproving(options) : undefined, liveOptions: async () => options,
     queueControl: async () => { released++ },
   })
   let n = 100
@@ -383,11 +384,14 @@ test('a browser with Start work alone cannot have a command run that nobody appr
   // One the person has set at the computer to run without asking, however its agent says so: nothing leaves.
   for (const widened of [
     standing('approvals', '_permissions', 'never', 'high'), standing('approvals', '_permissions', 'reviewer', 'elevated'), standing('mode', 'mode', 'bypass', 'high'),
-    standing(HOST_APPROVALS_OPTION_ID, '_permissions', 'allow'), { id: 'yolo', type: 'boolean', category: '_permissions', label: 'Approve everything', currentValue: true } as ConfigOption,
+    { ...ASKS, currentValue: 'gone' } as ConfigOption, standing(HOST_APPROVALS_OPTION_ID, '_permissions', 'allow'), { id: 'yolo', type: 'boolean', category: '_permissions', label: 'Approve everything', currentValue: true } as ConfigOption,
   ]) {
     options = [ASKS, widened]
     for (const act of each(BROWSER)) await assert.rejects(act(), /does not ask before it runs commands/, widened.id)
   }
+  // Nor one that says nothing of permissions at all.
+  options = [{ id: 'model', type: 'select', category: 'model', label: 'Model', currentValue: 'one', choices: [{ value: 'one', label: 'One' }] }]
+  for (const act of each(BROWSER)) await assert.rejects(act(), /does not ask before it runs commands/)
   assert.deepEqual(done(), [1, 1, 2])
   // Taking a waiting reply back sends nothing. The person's phone, and a browser that may answer too, are as they were.
   await work.sessionQueue({ id: SESSION, action: 'discard', ...BROWSER })
@@ -399,13 +403,29 @@ test('a browser with Start work alone cannot have a command run that nobody appr
 
 test('a session whose permissions cannot be read takes nothing from a browser with Start work alone, and its key stays free', async t => {
   let fails = true
-  const { work, state } = await rig(t, { startsOnly: () => true, liveOptions: async () => { if (fails) throw new Error('The agent did not answer.'); return [ASKS] } })
+  const { work, state } = await rig(t, { asksFirst: () => () => !fails, liveOptions: async () => { if (fails) throw new Error('The agent did not answer.'); return [ASKS] } })
   const send = () => work.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(1), ...BROWSER })
   await assert.rejects(send(), /did not answer/)
   assert.deepEqual(state.sent, [])
   fails = false
   await send()
   assert.deepEqual(state.sent, ['Tests first'])
-  const { work: none } = await rig(t, { startsOnly: () => true })
+  const { work: none } = await rig(t, { asksFirst: () => () => false })
   await assert.rejects(none.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(2), ...BROWSER }), /does not ask/)
+})
+
+test('a setting changed while the desk was getting ready stops the words that were let in before it', async t => {
+  let asks = true
+  const { work, state } = await rig(t, { asksFirst: () => () => asks, liveOptions: async () => [ASKS] })
+  state.meanwhile = () => { asks = false }
+  await assert.rejects(work.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(1), ...BROWSER }), /does not ask before it runs commands/)
+  asks = true
+  await assert.rejects(work.sessionSteer({ id: SESSION, text: 'Tests first', key: key(2), ...BROWSER }), /does not ask before it runs commands/)
+  assert.deepEqual([state.sent, state.steered], [[], []])
+  // Neither was begun, so the person can press again once the session asks.
+  state.meanwhile = () => {}
+  asks = true
+  await work.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(1), ...BROWSER })
+  await work.sessionSteer({ id: SESSION, text: 'Tests first', key: key(2), ...BROWSER })
+  assert.deepEqual([state.sent, state.steered], [['Tests first'], ['Tests first']])
 })

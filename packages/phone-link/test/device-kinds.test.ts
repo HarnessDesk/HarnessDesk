@@ -135,7 +135,7 @@ describe('the device file', () => {
 
   test('a browser’s switches go off once it has stayed away for thirty days, and the row can say so', async () => {
     const path = join(dir, 'devices.json'), day = 24 * 60 * 60 * 1000, all: PhoneTier[] = ['read', 'run', 'answer']
-    const registry = await DeviceRegistry.open(path), nobody = () => false
+    const registry = await DeviceRegistry.open(path), nobody = () => null
     const seen = { createdAt: 0, lastSeenAt: 10 * day }
     await registry.add(aBrowser('b', { ...seen, tiers: all }))
     await registry.add(aBrowser('r', seen))
@@ -144,8 +144,8 @@ describe('the device file', () => {
     const others = JSON.stringify([registry.get(ID.r), registry.get(ID.p), registry.get(ID.a)])
     assert.equal(await registry.restUnused(40 * day - 1, nobody), false)
     assert.deepEqual(registry.get(ID.b)!.tiers, all, 'the last moment of the thirtieth day')
-    // One that is here now counts as here, however long ago it signed in.
-    assert.equal(await registry.restUnused(45 * day, id => id === ID.b), false)
+    // One with a connection was here when it last said something on it, however long ago it signed in: it is asked as it goes.
+    for (const at of [20, 30, 45]) assert.equal(await registry.restUnused(at * day, id => id === ID.b ? at * day : null), false)
     assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.lastSeenAt], [all, 45 * day])
     assert.equal(await registry.restUnused(75 * day, nobody), true)
     assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff], [['read'], ['run', 'answer']])
@@ -169,12 +169,52 @@ describe('the device file', () => {
     await registry.signedIn(ID.b, 31 * day)
     assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff, registry.get(ID.b)!.lastSeenAt], [['read'], ['run'], 31 * day])
     await registry.turnTier(ID.b, 'run', true, 100 * day)
-    assert.equal(await registry.restUnused(101 * day, () => false), false)
+    assert.equal(await registry.restUnused(101 * day, () => null), false)
     assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
-    assert.equal(await registry.restUnused(130 * day, () => false), true)
-    // Leaving after a long visit is not staying away: only signing in and the look ask.
+    assert.equal(await registry.restUnused(130 * day, () => null), true)
+    // Leaving after a long visit is not staying away.
     await registry.turnTier(ID.b, 'run', true, 131 * day)
-    await registry.touch(ID.b, 200 * day)
+    for (const at of [150, 175]) await registry.restUnused(at * day, () => at * day)
+    await registry.left(ID.b, 200 * day, 200 * day)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
+  })
+
+  test('turning one switch on brings back no other whose thirty days are over, whether or not anything had looked', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'answer'] }))
+    await registry.turnTier(ID.b, 'run', true, 31 * day)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff], [['read', 'run'], ['answer']])
+  })
+
+  test('a connection that only looks open is not being here: a computer that slept with it open counts from the last word', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(32 * day, () => 1 * day), true)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.lastSeenAt], [['read'], 1 * day])
+    // And its end, noticed after the wake, is when it last spoke: it never moves an earlier time later, or a later one back.
+    await registry.turnTier(ID.b, 'run', true, 33 * day)
+    await registry.left(ID.b, 40 * day, 41 * day)
+    await registry.left(ID.b, 2 * day, 41 * day)
+    assert.deepEqual([registry.get(ID.b)!.lastSeenAt, registry.get(ID.b)!.tiers], [40 * day, ['read', 'run']])
+    // A word that had waited in the socket all along and is read as the computer wakes makes up for nothing.
+    await registry.left(ID.b, 80 * day, 80 * day)
+    assert.deepEqual([registry.get(ID.b)!.lastSeenAt, registry.get(ID.b)!.tiers], [80 * day, ['read']])
+  })
+
+  test('a clock put right neither keeps a browser’s switches on for good nor takes one just turned on', async () => {
+    const day = 24 * 60 * 60 * 1000, year = 365 * day
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    // Seen and turned on while the clock ran a year ahead: once it is right, the thirty days start over from then.
+    await registry.add(aBrowser('b', { createdAt: 2 * year, lastSeenAt: 2 * year, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(year, () => null), false)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.createdAt], [['read', 'run'], 2 * year], 'which pairing it is does not change')
+    assert.equal(await registry.restUnused(year + 30 * day - 1, () => null), false)
+    assert.equal(await registry.restUnused(year + 30 * day, () => null), true)
+    // Turned on now, though every other time it holds is still to come.
+    await registry.turnTier(ID.b, 'run', true, year + 31 * day)
+    assert.equal(await registry.restUnused(year + 32 * day, () => null), false)
     assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
   })
 

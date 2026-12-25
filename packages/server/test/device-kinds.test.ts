@@ -587,20 +587,62 @@ test('a browser’s switches are changed one at a time, against what the desk ho
 
 test('a browser that comes back after thirty days reads and does no more, and its row says why', async () => {
   const desk = await online()
-  const { sim } = await pairBrowser(desk)
-  await desk.turnTier(sim.id, 'run', true)
-  await desk.turnTier(sim.id, 'answer', true)
+  const { sim: first } = await pairBrowser(desk)
+  await desk.turnTier(first.id, 'run', true)
+  await desk.turnTier(first.id, 'answer', true)
   assert.equal(desk.state().devices[0]!.unusedOff, undefined)
-  sim.close()
+  first.close()
   await until(() => desk.state().devices[0]!.route === null, 'the browser to be gone')
   await settled()
   away += 31 * 24 * 60 * 60_000
   await running!.service.restUnused()
   assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read'], ['run', 'answer']])
-  await desk.turnTier(sim.id, 'run', true)
+  await desk.turnTier(first.id, 'run', true)
   assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read', 'run'], ['answer']], 'turned on again for a browser that is away')
   await running!.service.restUnused()
   assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run'])
+  const back = async () => {
+    const sim = await PhoneSim.create(first.key, first.offer)
+    await sim.connect(`${relay.url}/v1/phone/${DESK}`, sim.offer!.deskPub, { authorization: `Bearer ${await relay.ticketFor(sim)}` })
+    await sim.auth()
+    await sim.next(m => m.t === 'auth.ok')
+    return sim
+  }
+  let sim = await back()
+  assert.deepEqual((await sim.request('workspace/read', {})).result.may, { start: true, answer: false }, 'back within its thirty days')
+  sim.close()
+  await until(() => desk.state().devices[0]!.route === null, 'the browser to be gone')
+  await settled()
+  // Nothing looks while it is away this time: coming back is what settles it.
+  away += 31 * 24 * 60 * 60_000
+  sim = await back()
+  assert.deepEqual((await sim.request('workspace/read', {})).result.may, { start: false, answer: false })
+  assert.equal((await sim.request('workspace/session/send', { id: 'agent-a:s1', text: 'Tests first', key: KEY })).error.code, 'tierNotGranted')
+  assert.deepEqual([...desk.state().devices[0]!.unusedOff!].sort(), ['answer', 'run'])
+  sim.close()
+})
+
+test('a computer that was off for those thirty days shows the browser’s switches off as soon as it starts', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  await running!.close()
+  sim.close()
+  away += 31 * 24 * 60 * 60_000
+  const again = await start()
+  assert.deepEqual([again.state().devices[0]!.tiers, again.state().devices[0]!.unusedOff], [['read'], ['run']])
+})
+
+test('a browser’s connection the computer slept through does not count as thirty days of being here', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  // The browser went away while the computer slept: its connection still looks open when the computer wakes.
+  away += 31 * 24 * 60 * 60_000
+  assert.equal(desk.state().devices[0]!.route, 'account')
+  await running!.service.restUnused()
+  assert.deepEqual([desk.state().devices[0]!.tiers, desk.state().devices[0]!.unusedOff], [['read'], ['run']])
+  sim.close()
 })
 
 test('releasing a waiting reply says which browser asked', async () => {

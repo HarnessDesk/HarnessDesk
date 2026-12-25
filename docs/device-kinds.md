@@ -117,11 +117,20 @@ desk and not only in the page:
   is offered only the choices it may pick (`startDefaults.permissions`).
 - **A session that asks.** With Start work alone a browser sends a message, words
   for a turn or a waiting reply only to a session that still asks. One the person
-  set at the computer to run without asking, or to have another agent approve
-  (`standsWidened`), takes nothing from it: nobody who may approve would be
-  asked. The setting is read as the message arrives, and one that cannot be read
-  lets nothing through. The browser may make the session more careful, and then
-  write to it. A browser that may also answer, and a phone, are not held to this.
+  set at the computer to run without asking, or to have another agent approve,
+  takes nothing from it: nobody who may approve would be asked. One that cannot
+  say how it stands takes nothing either (`leavesApproving`): no permission
+  setting shown, a value its agent does not list, or one its agent left out when
+  it ranked them. The desk asks as the call arrives, and again at the moment the
+  words would go, a new session's first message included.
+- **A reply that waits** is asked about when its turn comes, whether the browser
+  wrote it or sent on one the person wrote. Where the session no longer asks, the
+  queue stops with the reply in it and says why. The person's own Continue or
+  Send now, at the computer or on a phone, sends it.
+- **Words for a turn that is running** need a turn that has asked from its
+  beginning: an agent may keep to what a turn began on. The browser may make the
+  session more careful, and then write to its next turn. A browser that may also
+  answer, and a phone, are not held to any of this.
 - **Declining with a reason.** The reason goes to the agent as a message, so it
   needs Start work as well as Answer. With Answer alone a request is declined
   without one, and `capabilities.denyWithReason` is false.
@@ -161,7 +170,14 @@ count from when it was last here, or from when the person last turned a switch
 on if that is later. It is decided as the browser signs in, before it may ask for
 anything, and the desk also looks as it starts and a few times a day, so the row
 of one that is still away says **Turned off after 30 days unused**. That line
-stays until the person moves the switch.
+stays until the person moves the switch, and turning one switch on brings back
+no other.
+
+"Here" is when the browser last said something, not whether a connection looks
+open, so a computer that slept for those days counts them. A time the computer's
+clock has not reached yet cannot be right, and the thirty days start over from
+now. A clock put forward by more than that looks the same as a long sleep: the
+switches go off, and the row says so.
 
 A browser's row changes one thing at a time (`phone/device/update` with `turn`
 or `agree`), and the desk changes that against what it holds. A window that read

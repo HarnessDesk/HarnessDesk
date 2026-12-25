@@ -360,7 +360,7 @@ import { ForgePlane, type ForgePlaneOptions } from './forge.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
 import { carryOnKey } from './carry-on/incidents.js'
-import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
+import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
@@ -14330,6 +14330,7 @@ export class Host {
     const at = { runtime: record.runtime, sessionId: record.session.id }
     const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
     const message = packet ? [deskContextContent(packet), ...input] : input
+    this.registry.turnBegins(record, live)
     const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
       `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
@@ -14445,7 +14446,10 @@ export class Host {
       try {
         // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
         // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input, { joinOnly: true }))
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => {
+          this.registry.queuedHold(record, id)?.(true)
+          return live.steer(sending.input, { joinOnly: true })
+        })
       } catch (error) {
         record.queue = {
           ...record.queue,
@@ -14538,6 +14542,7 @@ export class Host {
           if (admit) await admit(current)
           if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
           admit?.assertDispatch?.()
+          this.registry.queuedHold(record, sending.id)?.()
           const handoff = this.#beginSegmentSend(record, current, scope)
           sendStarted = true
           admit?.dispatchStarted?.()
@@ -18628,6 +18633,23 @@ export class Host {
   }
 
   /**
+   * Whether words from this browser may reach a conversation, asked again each time and without waiting, so the answer
+   * is of that moment: the browser may answer too, or the conversation leaves the approving to someone who may. Words
+   * that would join the running turn (`joins`) ask that of the turn as well, from its beginning.
+   * Undefined for any other device.
+   */
+  #browserWrites(device: string, runtime: RuntimeId, session: SessionId): ((joins?: boolean) => boolean) | undefined {
+    if (!this.#heldBrowser(device)) return undefined
+    const pairing = this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt
+    return joins => {
+      const now = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if (now?.kind === 'browser' && now.createdAt === pairing && now.tiers.includes('answer')) return true
+      const record = this.registry.get(runtime, session)
+      return !!record?.live && asksThePerson(record.live) && (!joins || this.registry.turnAsks(record))
+    }
+  }
+
+  /**
    * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
    * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
    */
@@ -18791,10 +18813,7 @@ export class Host {
       flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
       deviceKind: kindOf,
       heldDevice: device => this.#heldBrowser(device),
-      startsOnly: device => {
-        const row = this.#phoneLink?.state().devices.find(one => one.id === device)
-        return row?.kind === 'browser' && !row.tiers.includes('answer')
-      },
+      asksFirst: (device, runtime, session) => this.#browserWrites(device, runtime, session),
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
       stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
@@ -18981,6 +19000,8 @@ export class Host {
         const record = this.registry.get(params.runtime, params.sessionId)
         if (releases && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
+          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
@@ -18996,6 +19017,8 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
+          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
@@ -19024,6 +19047,8 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
+          if (effectStarted?.whenDelivered) this.registry.holdQueued(record, effectStarted.whenDelivered, reply.id)
+          else this.registry.releaseHolds(record, reply.id)
           await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
           return
         }

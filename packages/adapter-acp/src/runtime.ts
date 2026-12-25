@@ -1,5 +1,5 @@
 import { ResumeEventFence } from './resume-event-fence.js'
-import { recommendAcpOptions } from './recommendations.js'
+import { markAcpOptions, recommendAcpOptions } from './recommendations.js'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isIP } from 'node:net'
@@ -6597,6 +6597,8 @@ class AcpSession implements AgentSession {
     }
     return options
   }
+
+  markedOptions(): readonly ConfigOption[] { return markAcpOptions(this.options()) }
 
   /** Whether the agent left permissions to the host: it declares no control of its own for them. */
   #hostHoldsApprovals(declared: readonly ConfigOption[]): boolean {

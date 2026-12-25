@@ -1542,6 +1542,13 @@ export interface AgentSession {
   unofferedTools?(): readonly string[]
 
   /**
+   * `options()` with the risk of a permission choice marked where the agent left it out and the adapter knows it, as
+   * `defaultSessionOptions` marks it. For the desk's own decisions; the window goes on drawing `options()`. Absent:
+   * `options()` says it all.
+   */
+  markedOptions?(): readonly ConfigOption[]
+
+  /**
    * Start a turn. Resolves once the runtime has accepted the input.
    *
    * `recordAs: 'notice'` is for text no person typed — an Agent's standing

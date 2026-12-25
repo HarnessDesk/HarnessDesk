@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ConfigOption } from '@harnessdesk/protocol'
-import { switchPermissions } from '../src/switch-permissions.js'
+import { leavesApproving, switchPermissions } from '../src/switch-permissions.js'
 
 const mode = (currentValue: string, recommendedValue?: string): ConfigOption => ({
   id: 'mode', label: 'Mode', category: '_permissions', type: 'select', currentValue,
@@ -28,4 +28,17 @@ test('the new chat opens on the new agent’s ordinary setting, never on its ele
   assert.deepEqual(switchPermissions([mode('default')], [mode('default')], [mode('acceptEdits')], false), { mode: 'acceptEdits' })
   const bypassOnly = { ...mode('bypass'), choices: [{ value: 'bypass', label: 'Bypass', risk: 'high' }] } as ConfigOption
   assert.throws(() => switchPermissions([mode('default')], [mode('default')], [bypassOnly], false), /offers no ordinary choice for Mode/)
+})
+
+test('a conversation leaves the approving to the person only when every permission setting it shows says so', () => {
+  const model = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'one', choices: [{ value: 'one', label: 'One' }] } as ConfigOption
+  assert.equal(leavesApproving([model, mode('default')]), true)
+  const ranked = { ...mode('default'), carefulOrder: ['default', 'auto', 'bypass'], collaboration: { planValue: 'acceptEdits', actValue: 'default' } } as ConfigOption
+  assert.equal(leavesApproving([ranked]), true)
+  assert.equal(leavesApproving([{ ...ranked, currentValue: 'acceptEdits' } as ConfigOption]), true, 'planning changes nothing, and stands apart from the order')
+  for (const [why, options] of [
+    ['one widens', [mode('default'), { ...mode('auto'), id: 'approvals' }]], ['a value it does not list', [mode('someday')]],
+    ['a value its agent ranked with no other', [{ ...mode('acceptEdits'), carefulOrder: ['default', 'auto', 'bypass'] } as ConfigOption]],
+    ['no permission setting', [model]], ['nothing at all', []],
+  ] as const) assert.equal(leavesApproving(options), false, why)
 })

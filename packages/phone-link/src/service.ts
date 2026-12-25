@@ -350,16 +350,23 @@ export class PhoneLinkService {
     return device !== null
   }
 
+  /** When a device last said anything on a connection it has now; null without one. */
+  #heardAt(deviceId: string): number | null {
+    let at: number | null = null
+    for (const endpoint of this.#endpoints) if (endpoint.open && endpoint.device?.id === deviceId && endpoint.heardAt !== null) at = Math.max(at ?? 0, endpoint.heardAt)
+    return at
+  }
+
   /** Turns off the switches of a browser that has not connected for thirty days (`BROWSER_UNUSED_MS`). */
   async restUnused(): Promise<void> {
     try {
-      if (await this.registry.restUnused(this.#now(), id => this.routeOf(id) !== null)) this.#changed('devices')
+      if (await this.registry.restUnused(this.#now(), id => this.#heardAt(id))) this.#changed('devices')
     } catch (error) { this.options.log?.('unused browsers not checked', { error: error instanceof Error ? error.name : 'error' }) }
   }
 
   /** One tier on or off, against what is kept at that moment. */
   async turnTier(deviceId: string, tier: PhoneTier, on: boolean): Promise<boolean> {
-    const device = await this.registry.turnTier(deviceId, tier, on, this.#now())
+    const device = await this.registry.turnTier(deviceId, tier, on, this.#now(), this.#heardAt(deviceId))
     if (device) this.#changed('devices')
     return device !== null
   }
@@ -507,9 +514,11 @@ export class PhoneLinkService {
     this.#changed('devices')
     // "Last seen" is when the phone left, not when it signed in: a phone connected for an hour was seen an hour later.
     // Another connection of the same phone that is still open says it is connected, whatever this one writes.
-    const id = endpoint.device!.id
-    if (this.#closed || !this.registry.get(id)) return
-    void this.registry.touch(id, this.#now()).then(() => this.#changed('devices'), error => {
+    // A browser left when it last said something: what its switches count from is never the moment the desk noticed.
+    const id = endpoint.device!.id, held = this.registry.get(id)
+    if (this.#closed || !held) return
+    const saved = kindOf(held) === 'browser' ? this.registry.left(id, endpoint.heardAt ?? 0, this.#now()) : this.registry.touch(id, this.#now())
+    void saved.then(() => this.#changed('devices'), error => {
       this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
     })
   }

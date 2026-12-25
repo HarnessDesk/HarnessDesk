@@ -16,7 +16,6 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { standsWidened } from './switch-permissions.js'
 import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
@@ -154,8 +153,12 @@ export interface PhoneWorkPorts {
    * throws when it may not. Undefined for any other device, which is asked nothing more than when its call arrived.
    */
   readonly heldDevice?: (device: string) => (() => void) | undefined
-  /** Whether this device may start work and may not answer: what it sends must leave every approval to someone who may. */
-  readonly startsOnly?: (device: string) => boolean
+  /**
+   * For a browser: whether its words may reach this session now, asked again each time. One that may start work and
+   * not answer writes only where every approval is left to someone who may. `joins`: into the turn that is running.
+   * Undefined for any other device.
+   */
+  readonly asksFirst?: (device: string, runtime: RuntimeId, session: SessionId) => ((joins?: boolean) => boolean) | undefined
   /**
    * A Team's latest Flow run with what the desk recorded for it; null for a Team with none of the current format.
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
@@ -257,7 +260,7 @@ export interface PhoneWorkPorts {
    * receipt as `queue`. `now` refuses, before it touches the queue, with `cannotSteer` or `leadHolds` as its wire code
    * when the reply cannot join the turn that is running: it never stops that turn.
    */
-  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }, effectStarted?: () => void) => Promise<void>
+  readonly queueControl?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly action: 'continue' | 'discard' | 'now'; readonly reply?: string }, effectStarted?: EffectStarted) => Promise<void>
   readonly interrupt: (params: HostParams<'turn/interrupt'>, effectStarted?: () => void, admitCwd?: DispatchAdmission<string>) => Promise<void>
   /** A session's option list as the desk already holds it, never by opening the session; null when it holds none. */
   readonly options?: (runtime: RuntimeId, id: SessionId) => readonly ConfigOption[] | null
@@ -341,6 +344,11 @@ const WIDER_THAN_OPENS = 'From a browser, a session can only start as it would b
 
 /** Words from a browser that may not approve, for a session that would not ask anyone. */
 const RUNS_WITHOUT_ASKING = 'This session does not ask before it runs commands, and this browser may not approve them. Make its permissions more careful first, or send this from the computer.'
+
+const TURN_RUNS_WITHOUT_ASKING = 'This turn has run without asking before its commands, and this browser may not approve them. Send this as a reply, and it waits for the turn to end.'
+
+/** Why a reply such a browser wrote, or sent on, goes on waiting. Read at the computer, where Continue sends it. */
+const WAITS_FOR_THE_PERSON = 'This session runs commands without asking now, and a paired browser that may not approve them sent this. Continue to send it anyway.'
 
 /** What a notification's answer is refused with when the desk will not take it from there: the app can still. */
 export const NOTICE_REFUSAL = 'Open HarnessDesk to answer this request.'
@@ -702,8 +710,12 @@ const asked = (held: (() => void) | undefined): void => {
   try { held?.() } catch (error) { throw new NoLongerHeld(error instanceof Error ? error.message : 'This is no longer allowed.') }
 }
 /** An effect's receipt that asks `held` once more before the effect, and is told only of one that goes ahead. */
-const stillHeld = (held: (() => void) | undefined, began: () => void = () => {}): EffectStarted =>
-  Object.assign(held ? () => { asked(held); began() } : () => { began() }, held ? { stillAllowed: () => asked(held) } : {})
+const stillHeld = (held: (() => void) | undefined, began: () => void = () => {}, asks?: AsksFirst): EffectStarted => {
+  const still = () => { asked(held); asks?.now() }
+  return Object.assign(() => { still(); began() }, held || asks ? { stillAllowed: still } : {}, asks ? { whenDelivered: asks.whenDelivered } : {})
+}
+/** Both throw where a browser's words may not go: as they are sent, and as a reply that waited goes. */
+interface AsksFirst { readonly now: () => void; readonly whenDelivered: (joins?: boolean) => void }
 
 /** What the desk's own look at running a check again holds: the token it minted, and what it would run and where. */
 export interface PhoneCheckLook { readonly token: string; readonly command: string; readonly commit: string; readonly timeout: number }
@@ -1300,15 +1312,15 @@ export class PhoneWork {
       if (this.#ports.leadHolds?.(runtime, session)) return said('leadHolds', 'The Lead is managing this conversation. Take it over on the desk to add to its turn.')
       if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
       if (!this.#ports.steers?.(runtime)) return said('cannotSteer', 'This agent cannot take words while it works. Send them as a reply and they wait for the turn to end.')
-      await this.#asksFirst(device.id, runtime, session)
+      const asks = await this.#asksFirst(device.id, runtime, session, true)
       this.#target(params.id)
       // From here the words may leave. The key is freed only when it is known that they did not: the turn was over
       // before it could take them, or they were refused. An agent that did not confirm, or went away, may have taken
       // them: that stays unsettled, and the phone is told to look before it sends them again.
       let outcome: Awaited<ReturnType<typeof steer>>, began = false
-      try { outcome = await steer({ runtime, sessionId: session, text: params.text }, stillHeld(held, () => { began = true })) } catch (error) {
+      try { outcome = await steer({ runtime, sessionId: session, text: params.text }, stillHeld(held, () => { began = true }, asks)) } catch (error) {
         // Refused before they left: what the device may do was taken back while the turn was being reached.
-        if (!began && error instanceof NoLongerHeld) throw error
+        if (!began && error instanceof PhoneWorkRefusal) throw error
         throw new PhoneActUnsettled()
       }
       if (outcome === 'ended') return said('notRunning', TURN_ENDED)
@@ -1510,8 +1522,10 @@ export class PhoneWork {
     const browser = this.#ports.deviceKind?.(device.id) === 'browser', held = this.#ports.heldDevice?.(device.id)
     const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', async () => {
       // From the moment a session may have been made, only its id settles the key: a second one is never made for it.
-      let began = false, made: HostResult<'workspace/session/start'>
-      try { made = await this.#sessionStart(start, !browser, { careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held) } : {}) }) } catch (error) {
+      let began = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
+      const first: AsksFirst = { now: () => { if (may && !may()) refuse(RUNS_WITHOUT_ASKING) }, whenDelivered: () => { if (may && !may()) refuse(WAITS_FOR_THE_PERSON) } }
+      try { made = await this.#sessionStart(start, !browser, { careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held, undefined, first) } : {}),
+        opened: (runtime, session) => { may = this.#ports.asksFirst?.(device.id, runtime, session) } }) } catch (error) {
         // Only an agent that refused to open one at all is known to have made none. One that refused what came next
         // (its effort, its mode) had made it.
         if (began && !openedNone(error)) throw new PhoneActUnsettled()
@@ -1525,7 +1539,7 @@ export class PhoneWork {
   }
 
   /** `mark`: listed as started from a phone. `careful`: from a browser, whose permission picks never widen. */
-  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: { readonly careful?: boolean; readonly effectStarted?: EffectStarted; readonly firstMessage?: EffectStarted } = {}): Promise<HostResult<'workspace/session/start'>> {
+  async #sessionStart(params: HostParams<'workspace/session/start'>, mark: boolean, from: { readonly careful?: boolean; readonly effectStarted?: EffectStarted; readonly firstMessage?: EffectStarted; readonly opened?: (runtime: RuntimeId, session: SessionId) => void } = {}): Promise<HostResult<'workspace/session/start'>> {
     let cwd: string | undefined
     if (params.project !== undefined) {
       const matches = this.#projectNames().get(params.project) ?? []
@@ -1545,6 +1559,7 @@ export class PhoneWork {
       if (!selected || !this.#ports.imageInput?.(selected)) return { id: '', problem: 'This agent does not accept photos.' }
     }
     return this.startInProject({ ...params, cautious: true, ...(from.careful ? { careful: true } : {}) }, cwd, async (id, runtime) => {
+      if (id) from.opened?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
       if (id && mark) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
     }, from.effectStarted, undefined, this.#content(params), from.firstMessage)
   }
@@ -1590,6 +1605,7 @@ export class PhoneWork {
       catch (error) {
         if (error instanceof Error && /authentication required|not logged in/i.test(error.message))
           return { id, problem: 'Authentication required. Sign in on the computer or choose another agent.' }
+        if (!started && error instanceof Error && error.message === RUNS_WITHOUT_ASKING) return { id, problem: `The session was created, but its first message was not sent. ${RUNS_WITHOUT_ASKING}` }
         if (!started) return { id, problem: 'The session was created, but its first message did not start. The original work has not moved.' }
         // The runtime may have accepted the prompt before losing its reply.
         // Keep its identity and history; the phone opens it with the draft.
@@ -1612,9 +1628,9 @@ export class PhoneWork {
     const held = this.#ports.heldDevice?.(device.id)
     return acts.once<{ readonly queued?: boolean }>(device.id, key, 'session-send', message.id, async () => {
       const { runtime, session } = this.#target(message.id)
-      await guarded(() => this.#asksFirst(device.id, runtime, session))
+      const asks = await guarded(() => this.#asksFirst(device.id, runtime, session))
       let began = false
-      try { return await this.sessionSend(message, undefined, stillHeld(held, () => { began = true })) } catch (error) {
+      try { return await this.sessionSend(message, undefined, stillHeld(held, () => { began = true }, asks)) } catch (error) {
         if (began) throw new PhoneActUnsettled()
         throw error
       }
@@ -1623,13 +1639,23 @@ export class PhoneWork {
 
   /**
    * Holds what a browser with Start work alone sends to a session that still asks. The person let it start work and
-   * kept approving for themselves, and a session set to run without asking would have nobody approve. The setting is
-   * read as the session holds it now, and one that cannot be read lets nothing through.
+   * kept approving for themselves, and a session set to run without asking would have nobody approve. One that cannot
+   * say how it stands lets nothing through. Asked here, so that a refusal comes before anything is done, and by the
+   * desk again right before the words go: the setting can change while it gets ready, or while a reply waits.
    */
-  async #asksFirst(device: string | undefined, runtime: RuntimeId, session: SessionId): Promise<void> {
-    if (device === undefined || !this.#ports.startsOnly?.(device)) return
-    const read = this.#ports.liveOptions
-    if (!read || standsWidened(await read(runtime, session))) refuse(RUNS_WITHOUT_ASKING)
+  async #asksFirst(device: string | undefined, runtime: RuntimeId, session: SessionId, joins = false): Promise<AsksFirst | undefined> {
+    const asks = this.#approving(device, runtime, session, joins)
+    // A session nobody has open says nothing until it is opened, which sending to it would do.
+    if (asks && !asks.may()) await this.#ports.liveOptions?.(runtime, session)
+    asks?.now()
+    return asks
+  }
+
+  #approving(device: string | undefined, runtime: RuntimeId, session: SessionId, joins = false): AsksFirst & { readonly may: () => boolean } | undefined {
+    const may = device === undefined ? undefined : this.#ports.asksFirst?.(device, runtime, session)
+    if (!may) return undefined
+    const now = () => { if (!may()) refuse(RUNS_WITHOUT_ASKING); if (joins && !may(true)) refuse(TURN_RUNS_WITHOUT_ASKING) }
+    return { may, now, whenDelivered: into => { if (!may()) refuse(WAITS_FOR_THE_PERSON); if (into && !may(true)) refuse(TURN_RUNS_WITHOUT_ASKING) } }
   }
 
   async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<{ readonly queued?: boolean }> {
@@ -1651,8 +1677,10 @@ export class PhoneWork {
     const control = this.#ports.queueControl
     if (!control) return refuse('Continue or discard waiting replies on the desk.')
     if (params.action === 'continue' && params.reply !== undefined) return refuse('Continue releases every waiting reply.')
+    const held = params.phone === undefined ? undefined : this.#ports.heldDevice?.(params.phone)
     // Releasing a waiting reply sends it, whoever wrote it; discarding sends nothing.
-    if (params.action !== 'discard') await guarded(() => this.#asksFirst(params.phone, runtime, session))
+    const asks = params.action === 'discard' ? undefined : await guarded(() => this.#asksFirst(params.phone, runtime, session))
+    const sends = stillHeld(held, undefined, asks)
     if (params.action === 'now') {
       // One waiting reply, sent now. Mid-turn it joins the turn where the agent takes words; where it cannot, the
       // desk's own "send now" would stop the turn, and a phone's never does: the reply stays waiting.
@@ -1662,14 +1690,14 @@ export class PhoneWork {
       if (running && !this.#ports.steers?.(runtime)) return said('cannotSteer', REPLY_WAITS)
       // The desk decides the same two again, with the queue in hand and before it touches it; anything else it says is
       // the link's error, as for continue and discard.
-      try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply }) } catch (error) {
+      try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply }, sends) } catch (error) {
         if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', REPLY_WAITS)
         if (wireCodeOf(error) === 'leadHolds') return said('leadHolds', LEAD_HOLDS_REPLY)
         return guarded(() => Promise.reject(error))
       }
       return {}
     }
-    await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }))
+    await guarded(() => control({ runtime, sessionId: session, action: params.action, ...(params.reply !== undefined ? { reply: params.reply } : {}) }, sends))
     return {}
   }
 
@@ -1839,7 +1867,7 @@ export class PhoneWork {
     // No agent takes words with a deny, so they follow as the person's next message, the way the desk's card sends
     // them. The refusal stands either way; a reason the desk could not send goes back to the phone to keep.
     // It goes next, past the hold a turn the refusal itself ended would put on the queue (`afterDeny`).
-    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }], afterDeny: true }, undefined, maySend ? stillHeld(maySend) : undefined) }
+    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }], afterDeny: true }, undefined, maySend ? stillHeld(maySend, undefined, this.#approving(params.phone, runtime, session)) : undefined) }
     catch { return { unsentReason: true } }
     return {}
   }

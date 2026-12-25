@@ -16,7 +16,7 @@ test('ACP reports stable native model and effort recommendations after a draft p
   assert.equal(picked.find(option => option.id === 'auto_approve')?.recommendedValue, false)
 })
 
-import { recommendAcpOptions } from '../src/recommendations.js'
+import { markAcpOptions, recommendAcpOptions } from '../src/recommendations.js'
 import type { ConfigOption } from '@harnessdesk/protocol'
 
 test('a current model pick is not a default recommendation without a native default observation (#2315)', () => {
@@ -151,4 +151,20 @@ test('a permission list that offers none of those modes is left as it was, and a
   const [list, toggle] = recommendAcpOptions([sandbox, approve], null)
   assert.deepEqual(list, { ...sandbox, recommendedValue: 'enabled' })
   assert.deepEqual(toggle, { ...approve, recommendedValue: false })
+})
+
+test('a live session marks a mode that skips every prompt for the desk’s own decisions, and draws its options as before', async t => {
+  const runtime = new AcpRuntime({ id: 'fake', name: 'Demo runtime', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url))], env: { FAKE_ACP_EXTRA_MODES: 'yolo,auto' } })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: '/tmp/acp-marked-options' })
+  const mode = (options: readonly ConfigOption[]) => risksOf(options.find(option => option.category === 'mode'))
+  assert.deepEqual([mode(session.options())['yolo'], mode(session.options())['auto']], [null, null])
+  assert.deepEqual([mode(session.markedOptions!())['yolo'], mode(session.markedOptions!())['auto']], ['high', 'elevated'])
+})
+
+test('commands run outside the sandbox are marked for the desk’s own decisions only', () => {
+  const sandbox: ConfigOption = { id: 'sandbox', category: 'other', label: 'Sandbox', type: 'select', currentValue: 'disabled', choices: [{ value: 'enabled', label: 'On' }, { value: 'disabled', label: 'Off' }] }
+  assert.deepEqual([risksOf(markAcpOptions([sandbox])[0]), risksOf(recommendAcpOptions([sandbox], null)[0])], [{ enabled: null, disabled: 'high' }, { enabled: null, disabled: null }])
 })

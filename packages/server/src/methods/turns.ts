@@ -148,6 +148,7 @@ export const turnMethods = {
     if (ctx.queue.busy(record)) {
       throw new Error('A turn is still running. Stop it first, or add to it instead.')
     }
+    ctx.registry.releaseHolds(record)
     ctx.registry.resumeQueue(record)
     ctx.queue.push(record)
     await ctx.queue.drain(record)
@@ -158,6 +159,7 @@ export const turnMethods = {
     ctx.sessions.assertDispatchable(params)
     const record = ctx.sessions.record(params)
     const runtime = ctx.runtimes.resolve(params)
+    ctx.registry.releaseHolds(record, params.id)
     await ctx.queue.sendQueuedNow(record, params.id, {
       steer: ctx.runtimes.infoOf(runtime).capabilities.steer,
       stop: () => stopAsPerson(ctx, params),

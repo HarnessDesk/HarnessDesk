@@ -143,6 +143,7 @@ export class PhoneEndpoint {
   #stage: Stage = 'hello'
   #session: Session | null = null
   #device: Device | null = null
+  #heardAt: number | null = null
   #queue: Promise<void> = Promise.resolve()
   #outbound: Promise<void> = Promise.resolve()
   /** Set the moment this phone is removed: nothing more is taken for it or sent to it but the words that say so. */
@@ -164,6 +165,8 @@ export class PhoneEndpoint {
   }
 
   get device(): Device | null { return this.#device }
+  /** When this device last said something here, its sign-in included; null before that. */
+  get heardAt(): number | null { return this.#heardAt }
   get open(): boolean { return this.#stage === 'open' }
   get closed(): boolean { return this.#stage === 'closed' }
 
@@ -276,6 +279,7 @@ export class PhoneEndpoint {
     const session = this.#session!
     const message = await session.openJson(frame as Uint8Array<ArrayBuffer>)
     if (this.closed || this.#removed) return
+    this.#heardAt = this.deps.now()
     if (this.#stage === 'auth') return this.#first(message)
     return this.#message(message)
   }

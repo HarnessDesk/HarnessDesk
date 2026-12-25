@@ -11610,7 +11610,9 @@ stays at the computer. A browser let in under the older words keeps what they
 said until it is allowed again. The switches go off after thirty days without
 that browser, since a sign-in left open on a forgotten machine is the one nobody
 looks at. Starting work without answering means somebody else approves, so such
-a browser cannot write to a session that asks nobody.
+a browser cannot write to a session that asks nobody. That is asked at the moment
+the words go, because a reply can wait an hour behind a turn and the person can
+change the setting meanwhile; the reply is kept and the person sends it on.
 
 Rejected: granting a browser the phone's defaults as it pairs; one switch for
 both, since starting and approving together is the whole of it; leaving the
