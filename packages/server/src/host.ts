@@ -77,6 +77,7 @@ import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
+import { isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -19362,12 +19363,6 @@ const recordKey = (record: SessionRecord): string => sessionKey(record.runtime, 
 /** Whether something in the conversation's queue may go now; a message timed for later is not work yet. */
 const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
   record.queue.messages.some((message) => isDueQueued(message, now))
-
-const isRuntimeDown = (error: unknown): boolean => {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return false
-  // A program that was found and would not run (`unreadable`, `spawnFailed`) is down, like one that is missing.
-  return error.code === 'notRunning' || error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'spawnFailed'
-}
 
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)

@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
+import { reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again.js'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
 import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
@@ -966,6 +967,8 @@ export interface FlowExecutionsOptions {
   readonly now?: () => number
   /** How long a pending release waits, past `RELEASE_STALL_MS`, before it stops being silent about it (#1027). Tests inject a small value; production leaves it at the default. */
   readonly releaseStallMs?: number
+  /** The waits before each new try at a conversation that would not open after its turn: `REOPEN_WAITS_MS` unless a test says otherwise. */
+  readonly reopenWaitsMs?: readonly number[]
   /**
    * Every fact attributable to a Goal, in append order, each with its
    * freshness computed now — the evidence store's own sequence, never the
@@ -1044,6 +1047,7 @@ export class FlowExecutions {
   readonly #lead: FlowLeadGuard | null
   readonly #triggered: FlowExecutionsOptions['triggered'] | null
   readonly #releaseStallMs: number
+  readonly #reopenWaitsMs: readonly number[]
   readonly #queue = new SerialRun()
   /** As with trigger polling, forge reads have a desk-wide concurrency bound. */
   readonly #pullRequestReads = new SerialRun()
@@ -1083,6 +1087,8 @@ export class FlowExecutions {
    * that was already answered, not another one.
    */
   #sentAfter = new Map<string, string>()
+  /** Seats whose conversation would not open after their turn, each with the timer of its next try (#2919). */
+  readonly #reopening = new Map<string, ReturnType<typeof setTimeout>>()
   /**
    * Cards whose finish was refused for uncommitted work, by `goal#card`: the
    * Seat's turn it was last refused on (counted by its re-arms) and on how
@@ -1118,6 +1124,7 @@ export class FlowExecutions {
     this.#lead = options.lead ?? null
     this.#triggered = options.triggered ?? null
     this.#releaseStallMs = options.releaseStallMs ?? RELEASE_STALL_MS
+    this.#reopenWaitsMs = options.reopenWaitsMs ?? REOPEN_WAITS_MS
   }
 
   cleanupReady(): boolean { return !this.#corrupt && !this.#blocked.size }
@@ -1146,6 +1153,10 @@ export class FlowExecutions {
     for (const controllers of this.#checks.values()) for (const controller of controllers) controller.abort()
     for (const pending of this.#pendingReleases.values()) clearTimeout(pending.timer)
     this.#pendingReleases.clear()
+    for (const timers of [this.#reopening]) {
+      for (const timer of timers.values()) clearTimeout(timer)
+      timers.clear()
+    }
   }
 
   async idle(): Promise<void> {
@@ -4887,6 +4898,11 @@ export class FlowExecutions {
         return error instanceof Error ? error.message : String(error)
       }
     }
+    // The card goes out now, so no later look at this Seat is owed another one.
+    for (const timers of [this.#reopening]) {
+      clearTimeout(timers.get(String(seat.id)))
+      timers.delete(String(seat.id))
+    }
     await turn('started')
     // The same boundary applies to later card handovers and re-arms.
     if (this.#stopRequests.has(id) || this.#get(id).state !== 'running') {
@@ -6085,8 +6101,11 @@ export class FlowExecutions {
    * budgeted), a pause or the cap a trigger's release lifted (`released`),
    * or the desk quitting under it (`relaunched`). The last two do not spend
    * the unfinished-turn budget; a self-block still spends its own allowance.
+   *
+   * `again` is this method's own later look at the same end: `reopened` counts
+   * the tries at a conversation that would not open.
    */
-  async #reArm(id: string, operation: FlowOperation, why: 'turn-ended' | 'released' | 'relaunched' = 'turn-ended'): Promise<void> {
+  async #reArm(id: string, operation: FlowOperation, why: 'turn-ended' | 'released' | 'relaunched' = 'turn-ended', again: { readonly reopened?: number } = {}): Promise<void> {
     const run = this.#get(id)
     if (run.state !== 'running' || this.#continued(run)) return
     if (operation.card !== null && run.rounds.some((round) => round.n <= (run.intake?.supersededThrough ?? 0) && round.cards.includes(operation.card!))) return
@@ -6105,7 +6124,7 @@ export class FlowExecutions {
       await this.#stall(id, `Card #${card.id} was deliberately blocked outside its Seat: ${card.blockedReason ?? 'no reason given'}. It is not being handed its card again.`)
       return
     }
-    const again = why === 'relaunched' ? ' after the desk restarted' : ''
+    const restarted = why === 'relaunched' ? ' after the desk restarted' : ''
     /* Nothing but a relaunch's own resume will ever hand this card out again
        on its own, and a release after a hold hands it out exactly once
        (below): a Seat that is gone is a run that has stopped, said as such —
@@ -6120,15 +6139,18 @@ export class FlowExecutions {
       // different session — can hand this run's own card back to it, and
       // `reArm` itself never looks at a run again once it has stalled. A new
       // run is the only way forward, not a resume this run has no path for.
-      if (why !== 'turn-ended')
+      // A Seat that went while its conversation was tried again is the same
+      // end, unless a replacement took its card over at a usage limit.
+      if (why !== 'turn-ended' || (again.reopened && seat?.closed?.why !== 'limit'))
         await this.#stall(
           id,
-          `The Seat for card #${card.id} is ${seat ? 'closed' : 'no longer recorded'}, so its card was not handed back${again}. This run cannot continue; start a new one to pick up the work.`,
+          `The Seat for card #${card.id} is ${seat ? 'closed' : 'no longer recorded'}, so its card was not handed back${restarted}. This run cannot continue; start a new one to pick up the work.`,
         )
       return
     }
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
+    if (why === 'turn-ended' && !again.reopened && this.#reopening.has(String(seat.id))) return
     if (why === 'turn-ended') {
       const last = this.#port.lastTurn?.(seat) ?? null
       if (last !== null && this.#sentAfter.get(String(seat.id)) === last) return
@@ -6171,7 +6193,7 @@ export class FlowExecutions {
     const firstKey = `turn:${round.n}:${index}`
     if (run.operations.find((one) => one.key === firstKey)?.state === 'prepared') {
       const refused = await this.#handOver(id, firstKey, seat, card.id, binding)
-      if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${again}: ${refused}`)
+      if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat${restarted}: ${refused}`)
       return
     }
     if (blockedByCaller(card, seat.session) && card.blockedByAgent?.forPerson) {
@@ -6188,7 +6210,7 @@ export class FlowExecutions {
         await this.#stall(id, `Card #${card.id}'s seat blocked it ${spent.length} times in an hour (${card.blockedReason ?? 'no reason given'}), so the Team stopped handing it the card. Open its conversation to see why.`)
         return
       }
-      if (!await this.#sameSeat(id, seat, card.id, round.role, why)) return
+      if (!await this.#sameSeat(id, seat, card.id, round.role, why, { operation, tries: again.reopened ?? 0 })) return
       const prefix = `turn:${round.n}:${index}:self-block:`
       const key = `${prefix}${run.operations.filter((one) => one.key.startsWith(prefix)).length + 1}`
       const refused = await this.#handOver(id, key, seat, card.id, binding)
@@ -6201,7 +6223,7 @@ export class FlowExecutions {
       const prefix = `turn:${round.n}:${index}:${why === 'released' ? 'resume' : 'relaunch'}:`
       const key = `${prefix}${run.operations.filter((one) => one.key.startsWith(prefix)).length + 1}`
       const refused = await this.#handOver(id, key, seat, card.id, binding)
-      if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed back to its Seat${again}: ${refused}`)
+      if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed back to its Seat${restarted}: ${refused}`)
       /* Left `prepared` because the Seat turned busy while it was reopened: a
          turn is running, and its own end re-arms the card. This hand-back
          will never be sent, so it is not kept as one that might be. */
@@ -6225,11 +6247,23 @@ export class FlowExecutions {
       )
       return
     }
-    if (!await this.#sameSeat(id, seat, card.id, round.role, why)) return
+    if (!await this.#sameSeat(id, seat, card.id, round.role, why, { operation, tries: again.reopened ?? 0 })) return
     this.#rearms.set(String(seat.id), [...spent, this.#now()])
     const key = `turn:${round.n}:${index}:${spent.length + 1}`
     const refused = await this.#handOver(id, key, seat, card.id, binding)
     if (refused !== null) await this.#stall(id, `Card #${card.id} could not be handed to its Seat again: ${refused}`)
+  }
+
+  /** Looks at one Seat again after `wait`, in its run's own queue; a second ask for the same Seat replaces the first. */
+  #later(timers: Map<string, ReturnType<typeof setTimeout>>, id: string, seat: string, wait: number, look: () => Promise<void>): void {
+    if (this.#disposed) return
+    clearTimeout(timers.get(seat))
+    timers.set(seat, setTimeout(() => {
+      timers.delete(seat)
+      void this.#queue.within(id, async () => { if (!this.#disposed) await look() }).catch((error: unknown) => {
+        this.#port.log('a Seat could not be handed its card again', { run: id, seat, error: error instanceof Error ? error.message : String(error) })
+      })
+    }, wait))
   }
 
   /**
@@ -6237,9 +6271,14 @@ export class FlowExecutions {
    * all: false once the run is stalled with why. `reseat` is also what
    * reopens a conversation a relaunch left closed, so a refusal to reopen it
    * for a card going back after a quit or a hold stalls the run too, rather
-   * than leaving it running over nothing.
+   * than leaving it running over nothing. After a turn that simply ended
+   * (`ended`) a conversation that may yet open is asked for again first, a few
+   * times, and the run stalls once that is spent (#2919).
    */
-  async #sameSeat(id: string, seat: SeatRecord, cardId: number, roleId: string, why: 'turn-ended' | 'released' | 'relaunched' | 'answered'): Promise<boolean> {
+  async #sameSeat(
+    id: string, seat: SeatRecord, cardId: number, roleId: string, why: 'turn-ended' | 'released' | 'relaunched' | 'answered',
+    ended?: { readonly operation: FlowOperation; readonly tries: number },
+  ): Promise<boolean> {
     const run = this.#get(id)
     if (run.lead && !await this.#mayDispatch(id)) return false
     const role = policyOf(run).roles.find((one) => one.id === roleId)
@@ -6254,7 +6293,18 @@ export class FlowExecutions {
     try {
       running = await this.#port.reseat(seat)
     } catch (error) {
-      if (why === 'turn-ended') throw error
+      if (why === 'turn-ended' && ended) {
+        // A turn that began meanwhile hands the card back at its own end.
+        if (this.#port.busy?.(seat)) return false
+        const wait = reopenAgainAfter(error, ended.tries, this.#reopenWaitsMs)
+        if (wait !== null) {
+          this.#port.log('a Seat’s conversation would not open after its turn, and is tried again', {
+            run: id, card: cardId, inMs: wait, error: error instanceof Error ? error.message : String(error),
+          })
+          this.#later(this.#reopening, id, String(seat.id), wait, () => this.#reArm(id, ended.operation, 'turn-ended', { reopened: ended.tries + 1 }))
+          return false
+        }
+      }
       await this.#stall(id, `Card #${cardId} could not be handed back to its Seat${why === 'relaunched' ? ' after the desk restarted' : ''}: ${error instanceof Error ? error.message : String(error)}`)
       return false
     }

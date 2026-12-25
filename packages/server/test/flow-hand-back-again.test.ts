@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+
+import { SessionGoneError } from '@harnessdesk/protocol'
+
+import { agent, goalRig } from './fixtures/flow-goal-rig.js'
+
+/*
+ * A card going back to its Seat when the conversation will not open.
+ */
+
+const WRITE = `
+version: 2
+name: Write
+roles:
+  author: { kind: agent, uses: writer }
+seed: { role: author, title: Write }
+rules: []
+`
+const AGENTS = [agent('writer', ['done'])]
+const WAITS = { reopenWaitsMs: [20, 20, 20] }
+
+const started = async (t: TestContext, options: object = {}) => {
+  const rig = await goalRig(t, { executionOptions: { ...WAITS, ...options } })
+  const run = await rig.start(WRITE, AGENTS)
+  await rig.flows.flush()
+  const orders = () => rig.events.filter((one) => one === 'order:seat-1').length
+  const read = () => rig.executions.runs().find((one) => one.id === run.id)!
+  const { runtime, sessionId } = rig.sessionOf('seat-1')
+  const ended = async () => { await rig.flows.reArm(runtime, sessionId) }
+  return { rig, run, orders, read, ended }
+}
+
+const until = async (what: string, reached: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 20_000
+  while (!reached()) {
+    if (Date.now() > deadline) throw new Error(`never reached: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { code })
+
+test('a conversation that will not open after its turn is tried again, and its card goes back once it opens (#2919)', async (t) => {
+  const { rig, orders, read, ended } = await started(t)
+  let left = 2
+  rig.onReseat = () => { if (left > 0) { left -= 1; throw refusal('notRunning', 'the agent is not running') } }
+  await ended()
+  assert.equal(read().state, 'running', 'a first refusal is not the end of the Run')
+  // The idle signal behind the same end neither spends a try nor sends the card.
+  await ended()
+  assert.equal(orders(), 1)
+  await until('the card sent again', () => orders() === 2)
+  await rig.flows.flush()
+  assert.equal(left, 0)
+  assert.equal(read().state, 'running')
+  await quiet(80)
+  assert.equal(orders(), 2, 'sent once')
+})
+
+test('a conversation that never opens again stops the Run with the reason (#2919)', async (t) => {
+  const { rig, orders, read, ended } = await started(t)
+  let asked = 0
+  rig.onReseat = () => { asked += 1; throw refusal('notRunning', 'the agent is not running') }
+  await ended()
+  await until('the Run stopped', () => read().state !== 'running')
+  assert.equal(read().state, 'stalled')
+  assert.equal(read().reason, 'Card #1 could not be handed back to its Seat: the agent is not running')
+  assert.equal(asked, 4, 'asked once, and once after each wait')
+  assert.equal(orders(), 1)
+})
+
+test('a conversation the agent no longer has stops the Run at once, and a failure of the moment is tried once more (#2919)', async (t) => {
+  {
+    const { rig, read, ended } = await started(t)
+    let asked = 0
+    rig.onReseat = () => { asked += 1; throw new SessionGoneError('the agent keeps no record of that conversation') }
+    await ended()
+    assert.equal(read().state, 'stalled')
+    assert.match(read().reason ?? '', /^Card #1 could not be handed back to its Seat: the agent keeps no record/)
+    assert.equal(asked, 1, 'asking again would get the same answer')
+  }
+  {
+    const { rig, read, ended } = await started(t)
+    let asked = 0
+    // The desk takes a member out of its Team at the second such refusal in a row (`#teamLive`).
+    rig.onReseat = () => { asked += 1; throw new Error('it took too long to answer') }
+    await ended()
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.equal(read().state, 'stalled')
+    assert.equal(asked, 2)
+  }
+})
+
+test('a Run stopped, or a Seat closed, while a conversation is tried again (#2919)', async (t) => {
+  {
+    const { rig, run, orders, read, ended } = await started(t)
+    let asked = 0
+    rig.onReseat = () => { asked += 1; throw refusal('notRunning', 'the agent is not running') }
+    await ended()
+    await rig.flows.stopRun(run.id, 'Not needed', 'person')
+    await quiet(100)
+    assert.equal(read().state, 'stopped')
+    assert.equal(asked, 1, 'a stopped Run asks nothing more')
+    assert.equal(orders(), 1)
+  }
+  {
+    const { rig, read, ended } = await started(t)
+    rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+    await ended()
+    rig.seats.set('seat-1', { ...rig.seats.get('seat-1')!, closed: { at: Date.now(), why: 'released' } })
+    await until('the Run stopped', () => read().state !== 'running')
+    assert.match(read().reason ?? '', /^The Seat for card #1 is closed, so its card was not handed back\./)
+  }
+})
+
+test('a Seat that began a turn while its conversation was opening is left to that turn (#2919)', async (t) => {
+  const { rig, orders, read, ended } = await started(t)
+  rig.onReseat = (seat) => { rig.busySeats.add(String(seat.id)); throw refusal('sessionBusy', 'it is in use') }
+  await ended()
+  await quiet(80)
+  assert.equal(read().state, 'running')
+  assert.equal(orders(), 1)
+  rig.busySeats.clear()
+  rig.onReseat = null
+  await ended()
+  assert.equal(orders(), 2, 'the end of that turn hands the card back')
+})
