@@ -1,4 +1,4 @@
-import { statedResetOf, type AgentError } from '@harnessdesk/protocol'
+import { isFolderGone, statedResetOf, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 /**
@@ -34,9 +34,9 @@ const said = (error: Error): string => `${error.message}\n${(error as AcpError).
 export const isRejectedApiKey = (error: unknown): boolean =>
   error instanceof Error && INVALID_API_KEY.test(said(error))
 
-/** Whether an agent refused for want of a sign-in, in its own words. */
+/** Whether an agent refused for want of a sign-in, in its own words. A folder that is gone is the host's word, and its name can say anything. */
 export const isAuthRefusal = (error: unknown): boolean => {
-  if (!(error instanceof Error)) return false
+  if (!(error instanceof Error) || isFolderGone(error)) return false
   return authRefusalWords(said(error))
 }
 

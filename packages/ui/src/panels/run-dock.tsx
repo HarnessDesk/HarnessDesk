@@ -35,6 +35,8 @@ export const RunDetailsView = ({ inspectionOnly = true }: { inspectionOnly?: boo
   const contents = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
   const owner = usePane()?.paneId ?? ''
   const content = contents.get(owner)
-  if (!content || !content.inspector.selectedRow) return null
-  return <RunInspector {...content.inspector} inspectionOnly={content.inspector.selectedRow === 'run' ? false : inspectionOnly} />
+  if (!content) return null
+  // That the panel was open is remembered across a restart and which row was chosen is not: with none, it is the Run's.
+  const selectedRow = content.inspector.selectedRow ?? 'run'
+  return <RunInspector {...content.inspector} selectedRow={selectedRow} inspectionOnly={selectedRow === 'run' ? false : inspectionOnly} />
 }

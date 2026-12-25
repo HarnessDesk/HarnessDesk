@@ -177,6 +177,135 @@ test('the folder a person adds is the one the assistant asked about, not another
   assert.deepEqual((await host.call('workspace/recent', {})).map(each => each.path), [project])
 })
 
+test('an assistant that may only read shows the project it works in, and adding another folder stays the person’s', async t => {
+  const { host, assistant, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const one = await assistant()
+  const show = async (folder: string) => ok(await one.call('client/project/show', { folder }))
+  const listed = async () => (await host.call('workspace/recent', {})).map(each => each.path)
+  // A folder in a project is that project, under the path the person opened it by.
+  for (const folder of [project, join(project, 'inside')]) {
+    const shown = await show(folder)
+    assert.deepEqual([shown.project.path, shown.project.name, shown.note], [project, 'project', undefined], folder)
+    assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'project', path: project })
+    await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  }
+  // One that is not is the question `open` brings up, and nothing about it but that it was asked.
+  const asked = await show(outside)
+  assert.equal(asked.project, null)
+  assert.match(asked.note, /^HarnessDesk is asking the person whether to add this folder as a project\./)
+  assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'addProject', folder: await readWorkspaceFolder(outside), show: true })
+  assert.deepEqual(await listed(), [project], 'nothing was added')
+  assert.equal(code(await one.call('library/read', { cwd: outside })), 'folderNotOpen', 'and it is no place to read')
+  // The person has one question in front of them: a second is not put over it, and what it is about is not told.
+  const question = await page()
+  const busy = await show(project)
+  assert.equal(busy.project.path, project)
+  assert.match(busy.note, /already asking the person about a folder/)
+  assert.doesNotMatch(busy.note, /outside/)
+  // Nothing comes up for these, so one that is there and one that is not are answered alike.
+  for (const folder of [join(project, '..', 'home'), join(outside, 'missing'), homedir()]) assert.deepEqual(await show(folder), { project: null, note: busy.note }, folder)
+  assert.deepEqual(await page(), question)
+  // Added, the same folder is a project like any other.
+  await host.call('workspace/open', { path: outside })
+  await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  assert.equal((await show(outside)).project.path, outside)
+})
+
+test('a folder the person did not add is not asked about again, and is told no differently from one that is not there', async t => {
+  const { host, assistant, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  await symlink(outside, join(project, 'way-out'))
+  const one = await assistant({ start: true })
+  const show = async (folder: string) => ok(await one.call('client/project/show', { folder }))
+  const { note } = await show(join(outside, 'missing'))
+  assert.match(note, /did not go to this folder/)
+  for (const folder of [homedir(), '/', 'inside', join(project, 'missing')]) assert.deepEqual(await show(folder), { project: null, note }, folder)
+  assert.equal(await page(), null, 'none of it brought up a page')
+  assert.match((await show(join(project, 'way-out'))).note, /asking the person/, 'a link that leads out is where it leads')
+  await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  assert.deepEqual(await show(outside), { project: null, note })
+  assert.equal(await page(), null)
+  // Asking for the folder by name is another matter: that is the person's own word, passed on.
+  assert.equal(code(await one.call('workspace/open', { path: outside })), 'folderNotOpen')
+  assert.equal((await page())?.page, 'addProject')
+  // While that is up, connecting on the same folder joins it: it says so, and Add project now goes there.
+  assert.match((await show(outside)).note, /asking the person whether to add this folder/)
+  assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'addProject', folder: await readWorkspaceFolder(outside), show: true })
+})
+
+test('what an assistant asked for goes with it when the person removes it or takes Read away', async t => {
+  const { host, assistant, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const first = await assistant({ start: true }), second = await assistant()
+  const held = async (at: number) => (await host.call('assistants/state', {})).assistants[at]!.id
+  const [one, two] = [await held(0), await held(1)]
+  // Both asked for this folder, so it stays until neither may.
+  assert.equal(code(await first.call('workspace/open', { path: outside })), 'folderNotOpen')
+  ok(await second.call('client/project/show', { folder: outside }))
+  await host.call('assistants/remove', { id: one })
+  assert.equal((await page())?.page, 'addProject')
+  await host.call('assistants/update', { id: two, permission: 'look', allowed: false })
+  assert.equal(await page(), null)
+  // Nobody answered it, so it is asked again. A project waiting for a window goes the same way.
+  const third = await assistant()
+  assert.match(ok(await third.call('client/project/show', { folder: outside })).note, /asking the person/)
+  await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  ok(await third.call('client/project/show', { folder: project }))
+  assert.equal((await page())?.page, 'project')
+  await host.call('assistants/remove', { id: await held(1) })
+  assert.equal(await page(), null)
+})
+
+test('a project is shown only while it is one: closed, or another folder by then, it is not added back', async t => {
+  const { host, project, outside } = await rig(t)
+  const listed = async () => (await host.call('workspace/recent', {})).map(one => one.path)
+  await host.call('workspace/open', { path: project })
+  await host.call('workspace/open', { path: outside })
+  await host.call('workspace/open', { path: project, listed: true })
+  assert.deepEqual(await listed(), [project, outside])
+  await host.call('workspace/forget', { path: outside })
+  await assert.rejects(host.call('workspace/open', { path: outside, expectedFolder: await readWorkspaceFolder(outside), listed: true }), /just closed/)
+  await rename(project, `${project}-before`); await mkdir(project)
+  await assert.rejects(host.call('workspace/open', { path: project, listed: true }), /just closed/)
+  assert.deepEqual(await listed(), [project])
+})
+
+test('Read taken away while the folder is looked at brings up nothing', async t => {
+  const { host, assistant, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const one = await assistant({ start: true })
+  const { may } = host.assistants
+  // It holds as the request comes in, and is gone by the time there is something to show: `open` looks at the folder before the door asks again.
+  for (const [method, params, held] of [['client/project/show', { folder: outside }, 2], ['workspace/open', { path: outside }, 1]] as const) {
+    let looks = 0
+    t.mock.method(host.assistants, 'may', (name: string) => ++looks > held ? { look: false, start: false, settings: false } : may.call(host.assistants, name))
+    assert.equal(code(await one.call(method, params)), 'assistantNotAllowed', method)
+    t.mock.restoreAll()
+    assert.equal(await page(), null, method)
+  }
+})
+
+test('the command line shows a project too, and is told how to add a folder instead of asking about it', async t => {
+  const { host, peer, page, project, outside } = await rig(t)
+  await host.call('workspace/open', { path: project })
+  const line = await peer()
+  assert.ok(ok(await line.hello()).methods.includes('client/project/show'))
+  assert.equal(ok(await line.call('client/project/show', { folder: project })).project.path, project)
+  assert.equal((await page())?.page, 'project')
+  await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  // A worktree the person opened beside its repository is a project of its own here, though a phone lists only the repository.
+  const git = gitIn(project), tree = `${project}-fix`
+  git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); git('worktree', 'add', '-q', tree)
+  await host.call('workspace/open', { path: project }); await host.call('workspace/open', { path: tree })
+  assert.equal(ok(await line.call('client/project/show', { folder: tree })).project?.path, tree)
+  await host.call('assistants/pageOpened', { id: (await host.call('assistants/state', {})).page!.id })
+  const answer = ok(await line.call('client/project/show', { folder: outside }))
+  assert.equal(answer.project, null)
+  assert.match(answer.note, /harnessdesk open/)
+  assert.equal(await page(), null)
+})
+
 test('taking Start work away stops a task at every point before it is sent, gives the start back and leaves no conversation', async t => {
   const { host, agent, project } = await rig(t)
   const conversations = async () => (await host.call('session/list', { runtime: agent.info.id })).data

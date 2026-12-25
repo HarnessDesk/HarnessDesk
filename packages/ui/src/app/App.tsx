@@ -144,8 +144,9 @@ export const App = () => {
   const [installAsked, setInstallAsked] = useState<{ readonly id: string; readonly source: string } | null>(null)
   useAssistantPage(useCallback(page => {
     if (page.page === 'signIn') setSignInOpen(page.runtime)
+    else if (page.page === 'project') void store.showProject(page.path)
     else setInstallAsked(page)
-  }, []))
+  }, [store]))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPage = useCallback((target: PageDestination) => store.openDestination(target), [store])
   const openSettingsAt = useCallback((section: Section, focus: string | null) => {

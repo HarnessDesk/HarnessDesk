@@ -32,8 +32,8 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const review = (manifestDigest: string): ExtensionEvent => ({
-  type: 'plugin/review', pluginId: 'demo', name: 'Demo plugin', source: '/work/demo', manifestDigest,
+const review = (manifestDigest: string, name = 'Demo plugin'): ExtensionEvent => ({
+  type: 'plugin/review', pluginId: 'demo', name, source: '/work/demo', manifestDigest,
 })
 
 const rig = () => {
@@ -80,6 +80,13 @@ it('opens the update review for the folder, says why, and installs only what it 
   await settle()
   expect(request).toHaveBeenCalledWith('plugin/install', { specifier: '/work/demo', manifestDigest: 'b'.repeat(64) })
   expect(dialog()).toBeNull()
+})
+
+it('says why with nothing in the plugin’s name hidden', async () => {
+  const { send } = rig()
+  send(review('b'.repeat(64), 'Demo\u202e plugin'))
+  await settle()
+  expect(dialog()?.textContent).toContain('Demo\\u202e plugin changed what it asks for.')
 })
 
 it('asks once for each manifest: closed, the same one is not put again, and a newer one is', async () => {

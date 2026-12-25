@@ -1250,7 +1250,7 @@ export interface BrowserRunNeed {
 
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
- * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
+ * in, as the rows are: the phone's page without the name of whoever started or stopped the Run and without each need's `session`
  * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
@@ -1263,12 +1263,14 @@ export interface BrowserTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  readonly stoppedBy?: PhoneRunStopper
   readonly needs: readonly BrowserRunNeed[]
   readonly steps: readonly PhoneRunStep[]
   readonly subject: PhoneTeamRun['subject']
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: PhoneTeamRun['landing']
+  readonly landedInPlace?: PhoneTeamRun['landedInPlace']
 }
 
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
@@ -1550,6 +1552,8 @@ export interface PhoneRunReview {
   readonly stale: boolean
 }
 
+export type PhoneRunStopper = 'person' | 'assistant' | 'lead' | 'desk'
+
 /**
  * A Team's latest Flow run as a phone reads it. Every state here is derived by the host from what it recorded: a
  * check's exit status and commit, a review's verdict and commit, the head of the writing seat's checkout. Never from
@@ -1566,6 +1570,13 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
+   * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.
+   */
+  readonly stoppedBy?: PhoneRunStopper
+  /** What that assistant calls itself. */
+  readonly stoppedByName?: string
   readonly needs: readonly PhoneRunNeed[]
   readonly steps: readonly PhoneRunStep[]
   /** The commit the Run's change is on now. Null before a writer commits, while uncommitted work remains, or with several candidates. */
@@ -1573,6 +1584,8 @@ export interface PhoneTeamRun {
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: 'not-ready' | 'waiting-for-you' | 'landed'
+  /** With `landed`: the change was made on the branch it belongs on, so the person approved it there and nothing was merged. */
+  readonly landedInPlace?: true
 }
 
 /**

@@ -25,7 +25,9 @@ test('a background host joins the account relay from its command line, keeps tha
   t.after(async () => { await cli(['stop']).catch(() => {}); await service.close() })
   const sealed = async () => (await readdir(home)).filter(name => name.endsWith('.sealed'))
 
+  const unlocked = async (): Promise<unknown> => (JSON.parse(await cli(['status'])) as { unlocked?: unknown }).unlocked
   await unlock()
+  assert.equal(await unlocked(), true)
   const signingIn = cli(['account', 'sign-in'])
   await until(() => service.calls.includes('/v1/desk-link/poll'))
   service.approved = true
@@ -74,6 +76,7 @@ test('a background host joins the account relay from its command line, keeps tha
   const before = await readFile(join(home, (await sealed())[0]!))
   const asked = service.calls.length
   await cli(['start'])
+  assert.equal(await unlocked(), false)
   await assert.rejects(cli(['account', 'sign-in']), /This host is locked/)
   assert.match(await cli(['phone', 'list']), /Jane’s phone/)
   assert.equal(service.relay!.desks.length, 2)

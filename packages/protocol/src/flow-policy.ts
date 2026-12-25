@@ -3,6 +3,7 @@ import type { AgentDefinition, AgentEntry, SeatPlan } from './agent.js'
 import type { AttachmentDeclaration } from './attachments.js'
 import type { PluginFlowSource, StartContext } from './authoring.js'
 import type { CeilingLevel, ReviewTargetBinding } from './evidence.js'
+import type { LandedRevision } from './merge-branch.js'
 import type { FindingRunState } from './findings.js'
 import type { Flow, FlowCheck, FlowInput, FlowProblem, FlowRun, FlowSeat, FlowThen } from './flow.js'
 
@@ -177,6 +178,8 @@ export interface FlowRoundState {
   readonly cause: string
   /** Card whose revision needs a person to provide pull request evidence. */
   readonly pullRequestWait?: number
+  /** What a person's round asked to approve where it already was: the commit and the branch it was whole on when the round opened, though the change's own branch has another name (#2932). */
+  readonly inPlace?: FlowStartedOn
   /** Host projection: whether this live round currently seals its siblings’ work. Absent on older hosts. */
   readonly blind?: boolean
 }
@@ -291,7 +294,11 @@ export type FlowExecutionEnd =
   | FlowStepEnd
   | { readonly kind: 'complete' }
   | { readonly kind: 'unrouted'; readonly card: number; readonly outcome: string }
-  | { readonly kind: 'stopped'; readonly by: 'person' | 'desk' }
+  /**
+   * `by` is what the engine acts on: a stop somebody asked for, or the desk's own. `via` says who asked and through
+   * which door, stamped by the host. Absent when it was the person in the window, and on older records.
+   */
+  | { readonly kind: 'stopped'; readonly by: 'person' | 'desk'; readonly via?: FlowStoppedVia }
   | { readonly kind: 'budget'; readonly which: 'rounds' | 'without-progress'; readonly used: number }
   | { readonly kind: 'stalled' }
 
@@ -300,6 +307,13 @@ export type FlowStartedBy =
   | { readonly via: 'cli' | 'mcp'; readonly client: string }
   /** A paired device, by its id here: a phone, or an assistant connected through the account. */
   | { readonly via: 'phone' | 'assistant'; readonly client: string; readonly name?: string; readonly request?: string }
+
+/** Through which door a Run was stopped, when it was not the window (`FlowExecutionEnd`). */
+export type FlowStoppedVia =
+  | { readonly via: 'cli' | 'mcp'; readonly client: string }
+  /** A paired phone, by its id here and what it was called. */
+  | { readonly via: 'phone'; readonly client: string; readonly name?: string }
+  | { readonly via: 'lead' }
 
 /**
  * A flow run as execution state attached to one Goal. Its membership is the
@@ -342,6 +356,14 @@ export interface FlowExecution {
    * by the Lead.
    */
   readonly startedBy?: FlowStartedBy | null
+  /**
+   * The branch checked out in the Team's folder when the Run began, and the
+   * commit it stood on: what everything this Team did since is compared with
+   * when that branch is where the change lands. Kept with the first round and
+   * never rewritten. Absent when that folder was on no branch, and on a Run
+   * begun before the desk kept it.
+   */
+  readonly startedOn?: FlowStartedOn
   /** First departure from running, stamped once; null until then. Absent on older records. */
   readonly endedAt?: number | null
   /** Current departure from running; cleared on resume. Absent on older records. */
@@ -407,6 +429,24 @@ export interface FlowExecution {
   readonly pendingReleaseNote?: string
 }
 
+/** Where a Run began (`FlowExecution.startedOn`): a branch and the commit it stood on. */
+export interface FlowStartedOn {
+  readonly branch: string
+  readonly at: string
+}
+
+/**
+ * Work of a Run's own that is already on the branch a person's answer merges
+ * into, put there by an earlier round or before its writer moved to a branch
+ * of its own. `at` is the newest such commit and `since` the commit the branch
+ * stood on when the Run began.
+ */
+export interface FlowLanded extends LandedRevision {
+  readonly since: string
+  /** With `whole`: it was there when the person was asked, so the answer approves it. Absent, a person merged it since. */
+  readonly inPlace?: true
+}
+
 /**
  * What a front-door run works on, resolved on the host and never taken from
  * a request. `head` is the commit every Seat of the run works at — each in
@@ -449,6 +489,8 @@ export interface ReviewCandidate {
    * commit is the head offered.
    */
   readonly unreviewed?: { readonly approved: string }
+  /** Set where this Run already put work on the branch the answer merges into. */
+  readonly landed?: FlowLanded
   /** A clean, observed empty diff at this candidate’s revision. */
   readonly unchanged?: true
   /** Completion actions for this attempt when the card has an unchanged outcome. */

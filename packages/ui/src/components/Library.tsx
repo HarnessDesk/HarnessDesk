@@ -50,11 +50,11 @@ import {
   EmptyState,
 } from '../design'
 import {
-  installSource,
   LibraryFlows,
   type LibraryColumn,
   type LibraryFlow,
 } from './LibraryActions'
+import { installSource } from '../lib/library-import'
 import { chipFor, SkillList, SkillRow, type SkillChip } from './SkillRow'
 import { SkillCard } from './SkillCard'
 import { LibrarySkillsControls } from '../panels/library-skills-controls'
@@ -723,7 +723,7 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
           <Button variant="ghost" size="sm" onClick={back}>Back to Customize</Button>
         </EmptyState>}
       </>}
-      <LibraryFlows flow={active ? flow : null} setFlow={setFlow} library={library} columns={columns} cwd={cwd} onApplied={() => void load()} />
+      <LibraryFlows flow={active ? flow : null} setFlow={setFlow} library={library} columns={columns} cwd={cwd} loading={loading} failed={failed} onApplied={() => void load()} />
     </>
   }
   return (
@@ -902,6 +902,8 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
         library={library}
         columns={columns}
         cwd={cwd}
+        loading={loading}
+        failed={failed}
         onApplied={() => void load()}
       />
     </>

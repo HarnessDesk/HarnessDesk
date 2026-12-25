@@ -58,6 +58,8 @@ export const NOT_FOR_LEAD_METHODS = {
   // changes what is set up comes up only for one allowed to change settings.
   'client/agent/signIn': 'settings',
   'client/projects': 'read',
+  // Brings the window to a project that is open, or asks the person whether to add the folder. It changes nothing itself.
+  'client/project/show': 'read',
   'client/plugins': 'read',
   'client/plugin': 'read',
   // Work the desk does at the assistant's word: it reaches what the person let the plugin reach.

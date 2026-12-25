@@ -7,7 +7,7 @@ import {
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
-import type { BackgroundTask, FindingPage, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
+import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -149,8 +149,8 @@ export interface PhoneWorkPorts {
    * Reads only: the Run, the board, the evidence as written, and the head of the writing seat's checkout.
    */
   readonly teamRun?: (team: string, brief?: boolean) => Promise<PhoneTeamRunSource | null>
-  /** The desk's own stop of a Run, as the person's. */
-  readonly stopTeamRun?: (run: string, reason: string) => Promise<void>
+  /** The desk's own stop of a Run, as the person's, with the device it came from. */
+  readonly stopTeamRun?: (run: string, reason: string, via: FlowStoppedVia) => Promise<void>
   /** One Run by its id: the Team it is of, and whether it is still going, was stopped, or ended some other way. Null when the desk has none. */
   readonly runOf?: (run: string) => { readonly team: string; readonly state: 'running' | 'stopped' | 'ended' } | null
   readonly checkAccount?: (id: RuntimeId) => Promise<void>
@@ -1231,7 +1231,9 @@ export class PhoneWork {
     if (!stop || !of) return refuse('Stop this Run on the desk.')
     // The Run the phone names, which is the one the person was looking at when they asked: never whichever Run the
     // Team is on by the time the call arrives, or arrives again.
-    return guarded(() => door.stop(device, params.id, params.run, params.key, { of, stop: run => stop(run, `Stopped from ${scrub(device.name, 40) || 'a phone'}`) }))
+    const name = scrub(device.name, 40)
+    const via: FlowStoppedVia = { via: 'phone', client: device.id, ...(name ? { name } : {}) }
+    return guarded(() => door.stop(device, params.id, params.run, params.key, { of, stop: run => stop(run, `Stopped from ${name || 'a phone'}`, via) }))
   }
 
   // ------------------------------------------------------------------ later actions (docs/phone-actions.md)

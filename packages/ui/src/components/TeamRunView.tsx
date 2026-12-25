@@ -5,6 +5,7 @@ import { runtimeTint } from '../lib/accounts'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { teamSeatCost } from '../lib/team-overview'
 import { answerStep } from '../state/needs-you'
+import { useFindingsLeft } from '../state/findings-left'
 import type { FindingsListState } from '../lib/findings'
 import { RunFlow, RunFlowFile } from './RunFlow'
 import { rowsForStep, stepForRow } from '../lib/flow-overlay'
@@ -94,6 +95,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     return [seat.record.id, teamSeatCost({ team: execution.goal, report: usage }, seat.record.id, metered)]
   }))
   const selected = view.model.rows.find(row => row.id === view.selectedRow)
+  const findingsLeft = useFindingsLeft(execution.goal, execution.findings && selected?.kind === 'person' ? execution.id : null)
   const selectedStep = view.selectedRow?.startsWith('step:') ? view.selectedRow.slice(5) : stepForRow(execution, view.model.rows, view.selectedRow)
   const stepRows = rowsForStep(execution, view.model.rows, selectedStep)
   const faceTints = new Map(seats.filter(hasConversation).map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))
@@ -124,6 +126,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
       ...(incompleteAttempts ? { incompleteAttempts } : {}),
     },
     findingsRead: findingsRead(findingsList),
+    findingsLeft,
     ...(attemptsRead ? { attemptsRead } : {}),
     // The same requests the board makes, so a card answered or abandoned here is one thing to the host.
     onAbandon: card => store.teamIntent(execution.goal, card, 'abandon'),

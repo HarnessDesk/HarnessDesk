@@ -1,4 +1,4 @@
-import { usageCrossingKey, type Account, type RuntimeId, type RuntimeInfo, type UsageReport } from '@harnessdesk/protocol'
+import { laneDecides, usageCrossingKey, type Account, type RuntimeId, type RuntimeInfo, type UsageReport } from '@harnessdesk/protocol'
 
 import {
   bindingLane,
@@ -6,8 +6,8 @@ import {
   describeReport,
   formatCountdown,
   isBlocked,
-  pace,
   remainingOf,
+  usageStandingOf,
 } from './usage'
 import { accountKey, accountName, agentKeyOf, type AccountPrefsMap } from './accounts'
 
@@ -110,7 +110,8 @@ export const crossings = (
 
   for (const report of after) {
     for (const lane of report.lanes) {
-      if (lane.usageKnown === false || lane.placeholder === true) continue
+      // A model's limit that is not in force is a figure on the card, never news.
+      if (lane.usageKnown === false || !laneDecides(lane)) continue
       const key = laneKey(report, lane.id, lane.resetsAt)
       const was = previous.get(key)
       // Nothing to compare against: the first sight of a lane is not an event.
@@ -184,6 +185,8 @@ export interface UsageCondition {
   readonly tone: 'danger' | 'warning'
   readonly title: string
   readonly detail: string
+  /** For a pace warning, what is left of the limit it names, 0 to 100: the composer asks it before it gives up space. */
+  readonly left?: number
   /**
    * An agent with room, when this one has none. The desk knows both facts and
    * already knows how to move a conversation, so the banner is not a dead end.
@@ -271,23 +274,27 @@ export const conditionFor = (
     }
   }
 
-  // A lane that is on course to run out before it refills. The card says this
-  // in a line of its own; here it earns a banner because it changes what to
-  // start next, not just what to know.
-  const reportedLane = report.lanes.find((entry) => entry.id === lane.id)
-  const projection = reportedLane ? pace(reportedLane, now) : null
-  if (reportedLane && projection && !projection.willLastToReset && projection.etaMs !== null) {
-    const runsOut = formatCountdown(projection.etaMs)
-    const back = lane.resetsAt !== null ? formatCountdown(lane.resetsAt - now) : null
-    const remaining = remainingOf(reportedLane)
+  // On course to run out before it refills. The card says this in a line of
+  // its own; here it earns a banner because it changes what to start next, not
+  // just what to know. It is the card's own standing, **Short**: every limit of
+  // the account counts, not only the headline, and the one that runs dry first
+  // is named. A healthy session used to hide a weekly that was nearly gone.
+  // A model's own limit says nothing about the agent: the others still work.
+  const standing = usageStandingOf(report, now)
+  if (standing.status === 'short' && standing.lane && !standing.lane.scope && standing.runsOutAt !== null) {
+    const short = describeLane(standing.lane, now, report.lanes)
+    const runsOut = formatCountdown(standing.runsOutAt - now)
+    const back = short.resetsAt !== null ? formatCountdown(short.resetsAt - now) : null
+    const remaining = remainingOf(standing.lane)
     if (runsOut && remaining !== null) {
       return {
         runtime,
         kind: 'usage:pace',
-        key: `usage:pace:${runtime}:${lane.id}:${windowOf(lane.resetsAt)}`,
+        key: `usage:pace:${runtime}:${short.id}:${windowOf(short.resetsAt)}`,
         tone: 'warning',
         title: `${nameFor(runtime)} will run out before it refills`,
-        detail: [`${lane.title} has ${Math.round(remaining)}% left. At the average pace this period it runs out in ${runsOut}.`, back ? `Resets in ${back}.` : null].filter(Boolean).join(' '),
+        detail: [`${short.title} has ${Math.round(remaining)}% left. At the average pace this period it runs out in ${runsOut}.`, back ? `Resets in ${back}.` : null].filter(Boolean).join(' '),
+        left: remaining,
         handoff,
       }
     }

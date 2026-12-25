@@ -627,6 +627,19 @@ it.each(['complete', 'stopped', 'stalled'] as const)('the compact %s ending reta
 })
 
 
+it('names the assistant that stopped a Run at its end, with its reason and not as the person’s stop', () => {
+  const base = runFixture('stopped')
+  const execution = { ...base.execution, reason: 'Not needed now', end: { kind: 'stopped' as const, by: 'person' as const, via: { via: 'mcp' as const, client: 'Example assistant@2.1.0' } } }
+  const input = { ...base, execution }
+  const { container, done } = withFlow({ model: runTimeline(input), execution, stepsInput: input })
+  try {
+    const ending = container.querySelector('[data-slot="run-ending"]')?.textContent ?? ''
+    expect(ending).toContain('Not needed now · By an assistant · Example assistant')
+    expect(ending).not.toContain('By you')
+    expect(ending).not.toContain('Stopped by')
+  } finally { done() }
+})
+
 it('shows only concise recorded activity by default and retains full history and exact selection on demand', () => {
   const source = shapeFixture('comparison')
   const input = { ...source, execution: { ...source.execution, rounds: [{ ...source.execution.rounds[0]!, state: 'running' as const }] },

@@ -28,13 +28,16 @@ const normalize = (raw: HistoricalUsage, now: number): HistoricalUsage | null =>
     if (lane.used !== undefined && !maybeNumber(lane.used) || lane.limit !== undefined && !maybeNumber(lane.limit)) return null
     if (lane.layer !== undefined && lane.layer !== 'plan' && lane.layer !== 'overage') return null
     if (lane.beyondPlan !== undefined && typeof lane.beyondPlan !== 'boolean') return null
+    if (lane.inactive !== undefined && typeof lane.inactive !== 'boolean') return null
     const knownUnit = unit(lane.unit)
     lanes.push({ id: `saved-${index + 1}`, label: `Window ${index + 1}`, usedPercent: lane.usedPercent, windowMinutes: lane.windowMinutes, resetsAt: lane.resetsAt,
       ...(lane.usageKnown !== undefined ? { usageKnown: lane.usageKnown } : {}), ...(lane.placeholder !== undefined ? { placeholder: lane.placeholder } : {}),
       ...(knownUnit ? { unit: knownUnit } : {}), ...(lane.used !== undefined ? { used: lane.used } : {}),
       ...(lane.limit !== undefined ? { limit: lane.limit } : {}), ...(lane.layer !== undefined ? { layer: lane.layer } : {}),
       // A kept cap past the plan must not come back from disk as a hard block (#2564).
-      ...(lane.beyondPlan === true ? { beyondPlan: true } : {}) })
+      ...(lane.beyondPlan === true ? { beyondPlan: true } : {}),
+      // Nor a model's limit that was not in force, whose scope is not kept.
+      ...(lane.inactive === true ? { inactive: true } : {}) })
   }
   let credits: UsageCredits | null = null
   if (raw.credits !== null) {

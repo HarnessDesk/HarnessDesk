@@ -5,7 +5,7 @@ import { MCP_EXCLUDED, MCP_RUN_WAIT_MAX, ToolInputError, toolsOf } from '../src/
 
 /** The tool list `harnessdesk mcp` serves, pinned: a change here is a change to what every MCP client sees. */
 const TOOL_TABLE: readonly (readonly [name: string, tier: string, properties: readonly string[], required: readonly string[]])[] = [
-  ['connect', 'read', ['start', 'settings'], []],
+  ['connect', 'read', ['folder', 'start', 'settings'], []],
   ['agents', 'read', [], []],
   ['agent_show', 'read', ['agent'], ['agent']],
   ['agent_set', 'settings', ['agent', 'set'], ['agent', 'set']],
@@ -105,6 +105,29 @@ test('every argument is held to its schema before it becomes a command line, wha
   assert.throws(() => tool('flow_start').toArgv({ flow: 'review', yes: false }), ToolInputError)
 })
 
+test('a list takes what its schema says, and refuses the rest in the tool’s own words', () => {
+  const start = tools.find(tool => tool.name === 'flow_start')!, set = tools.find(tool => tool.name === 'agent_set')!
+  const itemOf = (tool: typeof start, key: string) => new RegExp((tool.inputSchema.properties[key] as { items: { pattern: string } }).items.pattern)
+  const takes = (tool: typeof start, input: Record<string, unknown>) => { try { return parseArgs(tool.toArgv(input)) } catch (error) { assert.ok(error instanceof ToolInputError, String(error)); return null } }
+  for (const [key, item, taken] of [['input', 'a=', true], ['input', 'a=b=c', true], ['input', '--example=value', true], ['input', '=b', false], ['input', 'a', false],
+    ['seat', 'w=codex', true], ['seat', '--w=codex', true], ['seat', 'w=', false]] as const) {
+    assert.equal(itemOf(start, key).test(item), taken, `${key} ${item}: the schema`)
+    assert.deepEqual(takes(start, { flow: 'f', [key]: [item] })?.[key] ?? null, taken ? [item] : null, `${key} ${item}: the call`)
+  }
+  for (const [item, taken] of [['effort=low', true], ['--effort=low', true], ['effort=', false]] as const) {
+    assert.equal(itemOf(set, 'set').test(item), taken, item)
+    assert.deepEqual(takes(set, { agent: 'a', set: [item] })?.set ?? null, taken ? [item] : null, item)
+  }
+  // A list the tool needs is never empty; one it can do without may be.
+  assert.equal(set.inputSchema.properties['set']!['minItems'], 1)
+  assert.equal(start.inputSchema.properties['input']!['minItems'], undefined)
+  assert.throws(() => set.toArgv({ agent: 'a', set: [] }), /set is a list of at most 32, each name=value, for example \["effort=low"\]/)
+  assert.ok(takes(start, { flow: 'f', input: [] }))
+  assert.throws(() => start.toArgv({ flow: 'f', title: '' }), /title is empty/)
+  assert.throws(() => tools.find(tool => tool.name === 'run_start')!.toArgv({ task: '', cwd: '/w' }), /task is empty/)
+  assert.throws(() => tools.find(tool => tool.name === 'run_show')!.toArgv({ run: '' }), /run is empty/)
+})
+
 test('a value given by position cannot be read as a flag', () => {
   const start = tools.find(tool => tool.name === 'flow_start')!
   assert.throws(() => start.toArgv({ flow: '--unattended' }), ToolInputError)
@@ -185,4 +208,23 @@ test('a setting is an option and a value, each named once', () => {
     assert.throws(() => parseArgs(['agent', 'set', 'fake', ...bad.flatMap(one => ['--set', one])]), /usage/i, bad.join(' '))
   }
   assert.throws(() => parseArgs(['agent', 'set', 'fake']), /requires --set/)
+})
+
+test('a call with the wrong input is told what the tool takes, and in what form', () => {
+  const tool = (name: string) => tools.find(one => one.name === name)!
+  const refusal = (name: string, input: Record<string, unknown>) => {
+    try { tool(name).toArgv(input) } catch (error) { assert.ok(error instanceof ToolInputError); return error.message }
+    return assert.fail(`${name} took ${JSON.stringify(input)}`)
+  }
+  const form = 'set is a list of at most 32, each name=value, for example ["effort=low"]'
+  // What a real assistant sent: the settings under the name agent_show gives them.
+  assert.equal(refusal('agent_set', { agent: 'a', options: '{"effort":"low"}' }), `agent_set takes no options. It takes agent, set. ${form}`)
+  assert.equal(refusal('agent_set', { agent: 'a' }), `agent_set needs set. ${form}`)
+  for (const set of ['effort=low', ['effort'], ['=low'], [{ effort: 'low' }]]) assert.equal(refusal('agent_set', { agent: 'a', set }), form)
+  assert.deepEqual(tool('agent_set').toArgv({ agent: 'a', set: ['effort=low'] }), ['agent', 'set', 'a', '--set', 'effort=low'])
+  assert.equal(refusal('run_show', {}), 'run_show needs run')
+  assert.equal(refusal('agents', { all: true }), 'agents takes no all. It takes nothing')
+  assert.equal(refusal('card_show', { team: 't', card: 'first' }), 'card is a string of digits, for example "42"')
+  // A tool never answers with the command line's own usage: every input it must have is asked for by name.
+  for (const one of tools) for (const key of one.inputSchema['required'] as string[]) assert.match(refusal(one.name, {}), new RegExp(`^${one.name} needs .*\\b${key}\\b`))
 })

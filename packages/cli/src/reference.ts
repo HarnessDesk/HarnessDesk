@@ -38,7 +38,7 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   3: 'No desk: none is running for this home.',
   4: 'Refused: the desk refused the request (a missing run or card, a flow with problems, a tier this desk does not grant, a card not addressed to a person, something the person has not allowed this assistant, or a start with none left for the day), or its socket failed the ownership check. The desk\'s error code is printed on stderr.',
   5: 'A wait ended on a person card, a question, a tool approval or evidence needing attention.',
-  6: 'Incompatible: the desk speaks a different protocol version, or is older than this command line and lacks a method the command needs.',
+  6: 'Incompatible: the desk speaks a different protocol version, or is older than this command line and does not know a method or a field the command needs.',
   7: 'The run stopped, failed or stalled.',
   8: 'The wait timed out.',
   130: 'Interrupted with Ctrl-C (SIGINT).',
@@ -51,7 +51,7 @@ export const GLOBAL_OPTIONS: readonly OptionDoc[] = [
     flag: '--home',
     value: 'DIR',
     description:
-      'The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`.',
+      'The desk to talk to, named by the folder it keeps its state in. Without it: `HARNESSDESK_HOME`, then `~/.harnessdesk`, or `~/.harnessdesk-host` for the command a background host installs.',
   },
   {
     flag: '--json',

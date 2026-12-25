@@ -665,7 +665,9 @@ hover instead. Unread loose-conversation output stays in the Inbox.
 **Teams and their Seats.** Each active Team, and each finished Team until it is
 wrapped, sits inside its project, one indent step beside the project's loose
 conversations. A collapsed working Team shows a spinner; an expanded Team
-leaves running marks to its Seats. Orange **Needs you** means someone
+leaves running marks to its Seats. Before a window has read the Team's Run,
+as right after a start, the row goes by the desk's own reading of the Team, so a
+stopped Team shows no spinner. Orange **Needs you** means someone
 is waiting on you. Blue **New** means news since you last opened the Team:
 it became **Ready to wrap**, a Seat has unread activity, or its Run ended.
 Opening any Team tab clears blue; the host stores when you looked, so windows,
@@ -947,9 +949,11 @@ failed; the page's read note follows the selected accounts and uses their
 oldest observation.
 
 The quota forecast, "&lt;runtime&gt; will run out before it refills", stays on the
-Dashboard. Above a visible composer it appears only after a desk conversation
-has a turn (a history preview does not count) and the binding plan window has
-less than 15% remaining. The shared Notice primitive supplies a sentence stop
+Dashboard. It is the card's **Short**: every limit of the account counts, and the
+one that runs out first is named, so a healthy session never hides a week that
+is nearly gone. One model's own limit raises none. Above a visible composer it
+appears only after a desk conversation has a turn (a history preview does not
+count) and the limit it names has less than 15% remaining. The shared Notice primitive supplies a sentence stop
 between an inline title and its detail. Every other page carries the same title
 and detail in the account trigger's tooltip. Dismissing or silencing the notice
 also removes that warning from the tooltip for the same occurrence or kind.
@@ -2345,6 +2349,11 @@ Customize's Skills tab offers **Add skill**: **Write a skill**, **From GitHub…
 and **Copy from another runtime…**. Its More menu keeps **Check for updates**,
 **Rescan**, and **Changes made here…**; MCP servers retain their existing menus.
 Add skill and Check for updates wait until the skills have been read.
+Copying needs two runtimes: with one added, the dialog says so and offers
+**Add a runtime…**. The sidebar's **Skills and servers to share** card waits
+until one added runtime has something another could be given; what is found for
+a runtime that is not added does not count. Two accounts of one runtime count
+as one.
 A check stays disabled while it runs. Add from GitHub accepts a
 public repository or folder URL and an optional branch, tag or commit. Found
 skills show their folder, file count and counts of files that can run or are
@@ -2469,8 +2478,12 @@ version; **Built in**, **Not installed**, **Other version**, **Other build** or
 **Refused**) and the reason as the row's second line when the chip cannot say
 it. A row the project says where to get carries **Install**, which opens the
 usual install dialog titled **Install for this project**; a package outside
-the project's range or pinned build is refused there, with the reason, and
-Install stays off. A file that does not read is one row that says what is
+the project's range or pinned build is refused there, with the reason and
+**Try again** in place of Install. An install or an update chosen on this page
+shows no address form: while its package is read the dialog says so, and one that
+cannot be read gives the reason with **Try again**, and so does one refused at
+the yes because something it showed had changed. While no plugin index is set,
+its section offers one button, **Use HarnessDesk’s index**. A file that does not read is one row that says what is
 wrong with it. An installed plugin's More menu offers **Pin to this project**.
 
 Model efforts are words beside the description, and endpoint, key and preset
@@ -2601,6 +2614,16 @@ path and what adding it allows. **Add project** is the only way in: an assistant
 works in the projects open here and adds none by itself. The question stays until
 the person answers it, and it is for the folder that was there when it was
 asked: another one put in its place since is not added.
+An assistant that opens HarnessDesk can name the folder it works in (`connect`
+with `folder`), and Read is enough for that. A project that is open comes up in
+the window, after the window's own last project when it has only just started
+(`showProject`); a window already in that project, or in one of its worktrees,
+stays as it is, and so does one whose person goes somewhere else meanwhile. What
+comes up is the project's work, not a page left open over it. Any other folder is the same question, and here **Add project**
+also goes to it, where a folder an assistant asks for in passing is added without
+moving the page. A folder the person has answered about is not asked about again
+this way until HarnessDesk is next opened. Removing the assistant that asked, or
+taking Read from it, takes its question down.
 Asked to install a plugin, the app opens **Install a plugin** the same way, with
 the source filled in and a line saying an assistant asked. Nothing is read until
 Continue, and the person installs it or not. A plugin an assistant turns on or
@@ -3449,7 +3472,7 @@ found (blind test round 19). **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
-two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
+two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open, and its inspector and the answer's dialog name them, from one list that follows the ledger. No answer is taken while that list is first read; when it cannot be read, both say so, offer **Try again**, and leave the answer to you. After approval,
 **Merge the reviewed change into main** (the branch the answer's dialog merges
 into, named when the card is made) hands the reviewed revision to you: merge it
 there, or drop it. The card, its detail and the dialog's button name one
@@ -3457,7 +3480,22 @@ destination, so none of them speaks of publishing (UX round 12-15). A Team that
 worked on the project's own branch, as in a project with only `main`, has
 nothing to merge: the card reads **Approve the reviewed change**, **Approve**
 records the answer, **Show diff** compares the work with the commit the Team
-began from, and **Drop it** says that the change stays on that branch.
+began from, and **Drop it** says that the change stays on that branch. The
+timeline, the card, the Team's chat and the phone then say **Approved**, never
+**Merged**.
+
+A writer can also commit on that branch in one round and on a branch of its own
+in the next. Part of the change is then there already, whatever is answered, and
+every place that asks says so with the revision: the card reads **Merge the rest
+of the reviewed change into main**, its detail and the dialog say **This Team’s
+revision 38de143 is already on main**, **Drop it** says that the revision stays,
+and so does the Run's reason after a drop. **Show diff** compares the whole
+change with the commit the Run started on, which the Run keeps. A phone and an
+assistant read the same sentence beside the step. An attempt made without that
+part is said to be, with a second comparison for what is there, and one that is
+there whole asks for an approval, as above. A change the person merged outside
+the question stays a merge: **I merged it**, recorded **Merged**.
+A Run begun before HarnessDesk kept its start reads as it did (#2932).
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when
@@ -3799,6 +3837,8 @@ first names the saved Flow and inputs being read, then the fresh seat and
 input check; Start keeps the current reason beside it until that check finishes.
 **Start** creates a fresh Run on the same Team and records which Run it continues; both
 stay in the chooser beside the Run’s name. This starts from the seed step.
+A Seat of the earlier Run that still holds a card lets go of it first, so its
+files are free for the new Run’s agents; its conversation is kept.
 Work always shows the frozen Flow; **Flow file** in Details → Record details
 opens the current catalogue copy. Check
 commands in the Flow drawing, Steps list, Timeline and inspector shorten the
@@ -3854,7 +3894,11 @@ then lists its open Seats: an Agent that can be interrupted stops now; one
 that cannot stops when its current turn ends. Interruption is best effort;
 if it fails, the turn finishes and nothing follows it. The note is optional
 and limited to 4,096 characters. Cards, findings and recorded cost are kept,
-and the timeline reads **Stopped by you**. A claimed card in an ended Run
+and the timeline reads **Stopped by you**. A Run somebody else stopped names
+them there, in the Teams list, in Details and at its end: **By an assistant** with the name
+the assistant gave, **By the Lead** or **By the desk**, with their reason. A
+stop of yours from elsewhere adds **From the command line** or **From a phone**.
+A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
 Work's current step and the card's inspector read the same state.

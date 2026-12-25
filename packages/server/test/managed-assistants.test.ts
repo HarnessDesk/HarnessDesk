@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
-import { ASSISTANT_PLACES } from '@harnessdesk/protocol'
+import { ASSISTANT_PLACES, asSignInRefusal } from '@harnessdesk/protocol'
 
 import { createDefaultHost } from '../src/bootstrap.js'
 import { openClientDoor } from '../src/client-door.js'
@@ -17,7 +17,8 @@ const rig = async (t: TestContext) => {
   const directory = await mkdtemp('/tmp/hd-nowin-')
   const [home, project] = ['home', 'project'].map(name => join(directory, name)) as [string, string]
   await mkdir(home); await mkdir(project)
-  const h = await start({ catalogRefreshMs: 0, noWindow: true }, home, new TunedFake())
+  const agent = new TunedFake()
+  const h = await start({ catalogRefreshMs: 0, noWindow: true }, home, agent)
   const door = await openClientDoor({ host: h.host, logger: silent, home, directory, hostVersion: '9.9.9' })
   assert.ok(door)
   const peers: Peer[] = []
@@ -38,7 +39,7 @@ const rig = async (t: TestContext) => {
     assert.equal(left.length, 0, 'every answer was asked for')
     return out
   }
-  return { host: h.host, peer, run, project: await realpath(project) }
+  return { host: h.host, agent, peer, run, project: await realpath(project) }
 }
 
 test('the person allows an assistant in a terminal, and only there', async t => {
@@ -64,6 +65,17 @@ test('the person allows an assistant in a terminal, and only there', async t => 
   await assert.rejects(run(['remove', 'nobody']), /No assistant has that id/)
   assert.match(await run(['remove', assistants[0]!.id.slice(0, 8)]), /Removed "example-client"/)
   assert.deepEqual((await host.call('assistants/state', {})).assistants, [])
+})
+
+test('with no window, an assistant is not promised a page to sign an agent in on', async t => {
+  const { agent, peer, run } = await rig(t)
+  const one = await peer()
+  await one.call('client/hello', assistantHello())
+  await run([], ['y', 'no', 'no'])
+  assert.equal((await one.call('client/hello', assistantHello())).error, undefined)
+  agent.reading = async () => { throw asSignInRefusal(new Error('Authentication required')) }
+  assert.equal((await one.call('client/agent', { runtime: 'tuned' })).error?.message,
+    'Tuned Agent is signed out. Ask the person to sign in to it on that computer. Then call again.')
 })
 
 test('one that connects through the account is asked about in its own words, and never offered Change settings', async () => {

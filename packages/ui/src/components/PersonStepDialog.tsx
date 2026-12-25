@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
-import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
+import { landedWords, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
+import { findingState, moreLeft } from '../lib/findings'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
+import { FindingDetail } from './FindingDetail'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
+import { useFindingsLeft } from '../state/findings-left'
 import type { AppStore } from '../state/store'
 
 const sameTarget = (a: ReviewCandidate['reviewTarget'], b: ReviewCandidate['reviewTarget']): boolean =>
@@ -35,13 +38,15 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const root = team?.cwd ?? team?.root
   const [refs, setRefs] = useState<GitRefsSummary | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
-  const [gitDialog, setGitDialog] = useState<'merge' | 'diff' | null>(null)
+  const [gitDialog, setGitDialog] = useState<'merge' | 'diff' | 'landed' | null>(null)
   const saving = useRef(false)
   const diffButton = useRef<HTMLButtonElement>(null)
+  const landedButton = useRef<HTMLButtonElement>(null)
   const mergeButton = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState('')
   // An attempt that arrived chosen stays short until it is pressed, so the answers under it are in view.
   const [readWhole, setReadWhole] = useState(false)
+  const [finding, setFinding] = useState<string | null>(null)
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
     readonly mode: 'review' | 'answer'
@@ -59,6 +64,11 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   // What each answer does in this Run, as the Run inspector says it.
   const opened = mode === 'answer' ? [...snapshot.flowExecutions.values()].find(run => run.goal === room && run.rounds.some(round => round.cards.includes(intent.id))) : undefined
   const door = opened ? stepDoor(intent, opened) : null
+  /* What the answer leaves open. The Flow's sentence counts the findings; which they are is what the person decides on. */
+  const asking = (role.run ? snapshot.flowExecutions.get(role.run) : undefined) ?? opened
+  const left = useFindingsLeft(room, asking?.findings ? asking.id : null)
+  // Nobody answers before they can be named; a read that failed says so and leaves the answer to the person.
+  const leftUnread = left !== null && left.page === null && left.read === 'reading'
   const effectOf = (outcome: string): string | undefined => door?.kind === 'answer' ? door.answers.find(one => one.outcome === outcome)?.effect ?? undefined : undefined
   const mergeOffered = mode === 'review' && role.outcomes.includes('merged')
   const selected = reviewDialog.candidates.find(one => one.id === reviewDialog.selected)
@@ -70,7 +80,10 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const acceptAnswer = role.unchanged !== undefined && answer === role.unchanged
   // The checked-out branch can itself be the attempt. Resolve the destination only against a known candidate.
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
-  const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
+  const lands = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
+  // What the Team already put on that branch, as the host read it. A branch checked out since then is another question.
+  const landed = lands && candidate?.landed?.branch === lands.branch ? candidate.landed : undefined
+  const destination = lands && landed?.inPlace ? { ...lands, already: true as const } : lands
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
   const attemptLabel = (card: number): string => {
     const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
@@ -171,20 +184,27 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
      (UX round 12-15, sam-46). */
   const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
     new Set(reviewDialog.candidates.map(one => one.at)).size === 1
-  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected?.at === landsOn))
+  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || Boolean(landed?.whole) || (landsOn !== null && selected?.at === landsOn))
   // Made on the destination itself, a change is compared with the commit the Team began from.
   const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
   const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
-  const beganAt = madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
-  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : beganAt === selected?.at ? null : beganAt)
+  const beganAt = landed ? landed.since : madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
+  // With part of it landed, the destination's tip would leave that part out of the comparison.
+  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge && !landed ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
+  // The card keeps the words it was made with; the heading asks what is left to answer now.
+  const read = reviewDialog.candidates.length > 0 && Boolean(refs)
+  const restLeft = reviewDialog.candidates.some(one => one.landed && !one.landed.whole && !one.landed.apart)
+  const madeThere = Boolean(refs) && reviewDialog.candidates.some(one => one.landed?.inPlace || personMergeDestination(refs!, one.branch)?.already)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
       .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
-      .replace(/^(Merge the (?:reviewed|picked) change) into .+$/i, '$1')
+      .replace(/^(Merge the (?:rest of the|reviewed|picked) change) into .+$/i, '$1')
+      .replace(/^Merge the rest of the change$/, read && !restLeft ? 'Merge the reviewed change' : '$&')
+      .replace(/^Approve the reviewed change$/, read && !madeThere ? 'Merge the reviewed change' : '$&')
     : intent.title
 
-  const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
+  const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || leftUnread || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
   // A destination checked out here is merged in its working tree, behind the
   // Git merge question; a base branch that only moves forward needs no tree,
   // so approving merges it at once.
@@ -200,11 +220,14 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
       ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
       : destination.already ? `The Team worked on ${destination.branch}, so ${attemptLabel(selected!.card)} is already there and nothing is left to merge. This records the answer.${inPlace && beganAt === null ? ' The commit it began from could not be confirmed, so there is no diff here; read it in Changes.' : ''}`
       // One attempt on the destination's own tip was merged outside this question: a person did it, or the branch moved to it.
-      : `${destination.branch} is already at ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
+      : `${destination.branch} already has ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
     : !candidate ? 'Choose an attempt to see its merge destination.'
     : !destination ? `${candidate.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
+  const landedNote = !landed || !selected || destination?.already || (landed.whole && mergeAnswer) ? null
+    : landed.whole ? landedWords(landed)
+    : `${landedWords(landed)} ${landed.apart ? `${attemptLabel(selected.card)} was made without it.` : 'Show diff has the whole change.'}`
   const dismiss = (): void => {
     if (selected && role.run) rememberedAttempts.set(store, { run: role.run, card: intent.id, attempt: selected })
     onClose()
@@ -225,6 +248,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
             {showDiff && <Button ref={diffButton} variant="secondary" disabled={reviewDialog.pending} onClick={() => setGitDialog('diff')}>
               {selected?.reviewTarget ? 'Compare reviewed commits' : 'Show diff'}
             </Button>}
+            {selected && landed?.apart && <Button ref={landedButton} variant="secondary" disabled={reviewDialog.pending} onClick={() => setGitDialog('landed')}>Show {shortSha(landed.at)}</Button>}
             {reviewDialog.mode === 'review' && selected?.unreviewed && (
               <Button variant="secondary" disabled={reviewDialog.pending || record} title={record ? RECORD_REASON : 'The reviewer reads the branch as it is now; this step opens again after an approval.'} onClick={() => void reviewAgain()}>Review again</Button>
             )}
@@ -241,7 +265,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {record && <Note>{RECORD_REASON}</Note>}
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
         {reading && <Note role="status">{reviewDialog.loading ? 'Loading attempts…' : 'Reading the merge destination…'}</Note>}
-        {!reading && mergeAnswer && <Note tone={refs && candidate && !destination && !gitError ? 'bad' : undefined}>{mergeNote}</Note>}
+        {!reading && (mergeAnswer || landedNote) && <Note tone={mergeAnswer && refs && candidate && !destination && !gitError ? 'bad' : undefined}>{[landedNote, mergeAnswer ? mergeNote : null].filter(Boolean).join(' ')}</Note>}
         {answering.map(one => (
           <Fieldset key={one.id} legend={answering.length === 1 ? 'What you are answering' : `From #${one.id}`}>
             <Markdown text={(one.handoff || one.note)!} />
@@ -313,9 +337,31 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {reviewDialog.mode === 'review' && selected?.unreviewed && (
           <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
         )}
+        {!reading && leftUnread && <Note role="status">Reading the findings that are still open…</Note>}
+        {left?.read === 'failed' && <Note tone="warn" action={<Button variant="secondary" onClick={left.again}>Try again</Button>}>
+          {left.page ? 'The findings could not be read again, so this list may be out of date.' : 'The findings that are still open could not be read.'}
+        </Note>}
+        {left?.page && (left.page.rows.length > 0 || left.page.problem) && (
+          <Fieldset legend="Findings still open">
+            {left.page.problem && <Note tone="warn">{left.page.problem}</Note>}
+            {left.page.rows.length > 0 && <Rows>
+              {left.page.rows.map(one => {
+                const { state, word } = findingState(one)
+                return <RowButton key={one.id} kind="record" title={sanitizeText(one.title.trim() || 'Untitled finding')}
+                  desc={one.anchor ? sanitizeText(`${one.anchor.path}:${one.anchor.line}`) : undefined}
+                  control={<StateMark state={state}>{word}</StateMark>} onClick={() => setFinding(one.id)} />
+              })}
+            </Rows>}
+            {left.page.next && <Note>{moreLeft(left.page)}</Note>}
+          </Fieldset>
+        )}
+        {finding && <FindingDetail goal={room} finding={finding} onClose={() => setFinding(null)} />}
         {gitDialog === 'diff' && root && selected && diffBase && <DiffRangeDialog root={root} from={diffBase} to={selected.at}
           subject={attemptLabel(selected.card)}
           onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}
+        {gitDialog === 'landed' && root && landed && <DiffRangeDialog root={root} from={landed.since} to={landed.at}
+          subject={`What is on ${landed.branch}`}
+          onDone={() => setGitDialog(null)} returnFocus={() => landedButton.current} />}
         {gitDialog === 'merge' && root && refs && selected && <MergeDialog
           root={root} refs={refs} fixedRef={selected.at} fixedLabel={`${attemptLabel(selected.card)} · ${selected.at.slice(0, 7)}`} expectedBranch={refs.branch ?? undefined}
           performMerge={() => confirmReview(true)}
@@ -324,7 +370,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {!reading && (role.unchanged ? outcomes.length > 1 : reviewDialog.mode === 'answer' || outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
             {outcomes.map((outcome) => {
-              const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination } : null)
+              const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination, ...(landed ? { landed } : {}) } : null)
               return (
               <RowChoice
                 key={outcome}

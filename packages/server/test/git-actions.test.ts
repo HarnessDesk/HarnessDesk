@@ -15,6 +15,7 @@ import {
   deleteTag,
   diffRange,
   isAncestor,
+  landedRevision,
   discardFiles,
   fetch,
   listRemotes,
@@ -106,6 +107,21 @@ const seedRemote = async (): Promise<{ origin: string; work: string }> => {
   await git(work, 'push', '-qu', 'origin', 'main')
   return { origin, work }
 }
+
+test('a change already on a branch is found whatever the branch is called, and never through a name that is not one', async () => {
+  const dir = await seedRepo()
+  const since = await sha(dir, 'HEAD')
+  await writeFile(join(dir, 'a.txt'), 'the fix\n')
+  await git(dir, 'commit', '-qam', 'the fix')
+  const fix = await sha(dir, 'HEAD')
+  for (const name of ['main', 'release+1', 'é/{{x}}']) {
+    if (name !== 'main') await git(dir, 'branch', name)
+    assert.equal(await landedRevision(dir, name, since, [{ from: since, to: fix }]), fix, name)
+  }
+  for (const name of ['gone', 'main~0', 'main^{commit}', '../heads/main', '-n1', '']) {
+    assert.equal(await landedRevision(dir, name, since, [{ from: since, to: fix }]), null, name)
+  }
+})
 
 // -------------------------------------------------------------- refusals
 

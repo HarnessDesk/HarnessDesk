@@ -293,3 +293,12 @@ export class NoModelsAvailableError extends Error {
 }
 
 export const isNoModelsAvailable = (error: unknown): boolean => wireCodeOf(error) === NO_MODELS_AVAILABLE
+
+/**
+ * Marks an agent's own refusal to work for want of a sign-in, by the adapter that read it, on the very error that is
+ * thrown. The account's status keeps an earlier refusal, so it cannot say why this attempt failed; the mark does. The
+ * error keeps its words and its code.
+ */
+export const asSignInRefusal = <E extends Error>(error: E): E => Object.assign(error, { signInRefused: true as const })
+export const isSignInRefusal = (error: unknown): boolean =>
+  error instanceof Error && (error as { readonly signInRefused?: unknown }).signInRefused === true

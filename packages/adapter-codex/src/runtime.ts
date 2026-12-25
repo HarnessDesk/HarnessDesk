@@ -105,6 +105,7 @@ import {
 } from './mapping/options.js'
 import { CODEX_RUNTIME_ID, mapSession, mapSummary } from './mapping/session.js'
 import { isClosingRefusal, ThreadReleases } from './releases.js'
+import { SandboxCheck } from './sandbox-check.js'
 import { ReviewTurns } from './review-turns.js'
 import { findRollout, salvageSession } from './salvage.js'
 import { CodexSession } from './session.js'
@@ -267,18 +268,21 @@ const PRESENTATION = {
 /**
  * The install command that matches how *this* Codex got here, so the update
  * advisory names the package manager that can actually replace it: an npm
- * global install lives under `node_modules/@openai/codex`, anything else is
- * assumed to be Homebrew's. Unknown stays the documented default.
+ * global install lives under `node_modules/@openai/codex` and Homebrew's under
+ * `Cellar`. Anything else, and none at all, gets the usual one of the system:
+ * Homebrew on a Mac, npm where a machine seldom has Homebrew.
  */
-export const installCommandFor = (path: string | null | undefined): string => {
-  if (!path) return 'brew install codex'
+export const installCommandFor = (path: string | null | undefined, platform: NodeJS.Platform = process.platform): string => {
+  const usual = platform === 'darwin' ? 'brew install codex' : 'npm i -g @openai/codex'
+  if (!path) return usual
   let real = path
   try {
     real = realpathSync(path) // `/opt/homebrew/bin/codex` is npm's symlink as often as brew's binary
   } catch {
     // A path that no longer resolves is judged by its spelling.
   }
-  return /node_modules\/@openai\/codex\//.test(real) ? 'npm i -g @openai/codex' : 'brew install codex'
+  if (/node_modules\/@openai\/codex\//.test(real)) return 'npm i -g @openai/codex'
+  return /\/Cellar\//.test(real) ? 'brew install codex' : usual
 }
 
 type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; refused?: boolean; handle?: AgentSession }
@@ -291,6 +295,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly #logger: CodexLogger | undefined
   readonly #approvals: ApprovalRouter
   readonly #catalog: CodexCatalog
+  readonly #sandbox: SandboxCheck
   /** Codex's filesystem view; see `RuntimeFiles` for what it is and is not. */
   readonly files: CodexFiles
   /** Sandboxed processes over `command/exec`; see `RuntimeProcesses`. */
@@ -469,6 +474,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#managerServer = serverOptions
     this.#server = new CodexAppServer(serverOptions)
     this.#catalog = new CodexCatalog(this.#server)
+    this.#sandbox = new SandboxCheck(this.#server)
     this.files = new CodexFiles(this.#server)
     this.processes = new CodexProcesses(this.#server, (session) =>
       this.#sessions.get(session)?.permissionProfile(),
@@ -477,7 +483,7 @@ export class CodexRuntime implements AgentRuntime {
     this.tasks = new CodexTasks(this.#server, (sessionId, tasks) =>
       this.#emit({ type: 'session/tasks', sessionId, tasks }),
     )
-    this.#approvals = new ApprovalRouter((event) => this.#emit(event))
+    this.#approvals = new ApprovalRouter((event) => this.#emit(event), this.#sandbox)
 
     this.#disposeServer.push(
       this.#server.onNotification((notification) => {
@@ -492,6 +498,7 @@ export class CodexRuntime implements AgentRuntime {
             if (call.thread === id || call.root === id) call.controller.abort()
           }
         }
+        if (notification.method === 'turn/started') this.#sandbox.ask()
         if (this.#releases.ends(notification)) return
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
@@ -2653,6 +2660,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#discoveredFailure = null
     }
     if (state.type === 'ready') this.#version = state.installation.version
+    if (state.type === 'ready') this.#sandbox.ask()
+    else this.#sandbox.forget()
     if (state.type !== 'ready') {
       // A restarted app-server has no memory of live threads or watches. Drop
       // the handles so the host resumes rather than sending turns into a dead

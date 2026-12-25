@@ -20,6 +20,9 @@ const CatalogueTeamRunView = (props: ComponentProps<typeof TeamRunView>) => <Top
 
 export const RUN_INSPECTOR_STATES = ['run', 'card', 'check', 'check-attempts', 'check-refused', 'check-stopped', 'check-running', 'attempts-reading', 'attempts-failed', 'attempts-incomplete', 'attempts-new-check-reading', 'person', 'findings', 'findings-reading', 'findings-failed', 'empty', 'pending', 'failed', 'narrow'] as const
 export type InspectorScene = typeof RUN_INSPECTOR_STATES[number]
+/** The host's list for the Run whose person is asked: what their answer leaves open. */
+const openNow = runFixture('findings').findings!.filter(one => !one.lifecycle.confirmed)
+const LEFT_OPEN = { read: 'done' as const, again: () => {}, page: { goal: openNow[0]!.ownerGoal, stamp: 'left', rows: openNow, next: null, totals: { all: openNow.length + 1, open: openNow.length, blocking: 0 }, problem: null } }
 export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
   // A check that ran twice, one whose Run has ended, and one whose attempts are not here yet: each is its own Run on the rig.
   const attemptsScene = scene === 'check-attempts' || scene === 'attempts-reading' || scene === 'attempts-failed' || scene === 'attempts-incomplete' || scene === 'attempts-new-check-reading'
@@ -43,10 +46,13 @@ export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
     execution: { ...execution, base: { remote: 'origin', branch: 'main', at: 'abc123' },
     ...(scene === 'run' ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [1, 2, 3], idleRounds: 1,
       progress: [], series: [], stopped: null, extraRound: { after: 3, count: 2, reason: 'Finish the bounded retry repair.' }, overrides: [], lastDecision: null } } : {}),
+    // A person's step while its answer is asked for, in a Run that keeps findings: it names the ones the answer leaves open.
+    ...(scene === 'person' ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [1, 2, 3], idleRounds: 0,
+      progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } } : {}),
   },
     // A card's detail as the host stores it: a Flow's `detail: |` sentence keeps its last newline, and the
     // host adds its instructions after a blank line, so three newlines come before them.
-    cards: cards.map(card => ({ ...card, detail: [
+    cards: cards.map(card => ({ ...card, ...(scene === 'person' && card.id === 4 ? { title: 'Approve the reviewed retry change, or send it back with what is missing' } : {}), detail: [
       'Keep the retry bounded and the last failure visible.\n',
       'Finish this with complete_claim and an outcome of exactly one of: approved, request-changes.',
       'Finish this with complete_claim\'s split as well: the agreed split of files for the "writer" round, one list of path patterns for each of its 2 cards, in card order, no two overlapping. Each of those cards will own only its own list.',
@@ -56,7 +62,7 @@ export const RunInspectorExample = ({ scene }: { scene: InspectorScene }) => {
   return <CatalogueRunWorkspace model={runTimeline(input)} number={1} selectedRow={selected} onSelect={setSelected}
     pending={scene === 'pending' || scene === 'findings-reading'}
     problem={scene === 'failed' ? 'Review details could not be read.' : scene === 'findings-failed' ? 'The desk did not answer. Check the connection and try again.' : null}
-    inspector={{ input, findingsRead: unread, ...(attemptsRead ? { attemptsRead } : {}), publication: { round: 3, state: 'local', reason: 'Posting is off for this Team.', pr: null, cards: [3] },
+    inspector={{ input, findingsRead: unread, ...(scene === 'person' ? { onAnswer: async () => {}, onPickAttempt: () => {}, findingsLeft: LEFT_OPEN } : {}), ...(attemptsRead ? { attemptsRead } : {}), publication: { round: 3, state: 'local', reason: 'Posting is off for this Team.', pr: null, cards: [3] },
       seats: [{ id: 'seat-0', name: 'Alpha', override: 'Balanced · Medium', cost: { unit: 'turns', value: 4, estimated: false }, onOpen: () => {} }, { id: 'seat-1', name: 'Beta', override: 'Careful · High', cost: { unit: 'money', value: 0.42, estimated: true }, onOpen: () => {} }],
     }} />
 }

@@ -162,6 +162,9 @@ it('a Run the person stopped says what is left to do: run it again or wrap it', 
  if(left) expect(item.summary).toContain(`${left} unfinished`)
  const noted=teamBoardItem({...stopped,execution:{...stopped.execution,reason:'Waiting on the vendor to reply.'}})
  expect(noted.summary).toContain('Your note: Waiting on the vendor to reply.')
+ // An assistant's stop is not the person's, so its reason is not called their note (#2902).
+ const assistant=teamBoardItem({...stopped,execution:{...stopped.execution,end:{kind:'stopped' as const,by:'person' as const,via:{via:'mcp' as const,client:'Example assistant@2.1.0'}},reason:'Not needed now'}})
+ expect(assistant).toMatchObject({status:'Stopped by an assistant',summary:'Not needed now'})
  // A stop the desk made keeps its own reason.
  const desk=teamBoardItem({...stopped,execution:{...stopped.execution,end:{kind:'stopped' as const,by:'desk' as const},reason:'The desk stopped this Run: spend unconfirmed.'}})
  expect(desk).toMatchObject({status:'Stopped by the desk',summary:'The desk stopped this Run: spend unconfirmed.'})

@@ -3392,6 +3392,9 @@ every card's state without opening one. The label is the card's name and
 keeps its words: in a narrow card the value gives way first (it shrinks far
 faster, and is whole on hover), and the label truncates only once the value
 has. "Background ta…" beside a whole "1 finished" read the wrong way round.
+A card named by a sentence somebody wrote, as a Flow's step is, passes
+`wrapLabel`: the name takes the lines it needs and a state beside it stays
+whole, where one line left "Ne…" of "Needs you".
 A card's rows keep their own 12px
 edge, which is the card's side padding; the card adds the top and bottom.
 
@@ -3443,6 +3446,13 @@ keeps its own rhythm.
 `packages/ui/src/design/patterns/ToolBody.tsx`
 
 Prose and a missing-fact note stand on the card's row edge; a note takes second-line type.
+
+### `ToolEntries`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+Several things said one after another in a card, such as a review's findings: the lines of one stand 4px apart and
+the next one 12px below it, so two never read as one. The section around them holds the row edge.
 
 ### `ToolBodyControlsName`
 
@@ -3542,7 +3552,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1875 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1871 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 
