@@ -117,3 +117,22 @@ test("a room message's Show more starts under its text and does not span the row
   // Sized to its word, not stretched across the message.
   expect(toggleBox.width).toBeLessThan(textBox.width / 2)
 })
+
+test('the dot beside a chat event stands on the middle of its first line', async ({ page }) => {
+  const offsets = () => page.locator('[data-channel="signal"]').evaluateAll(events => events.map(event => {
+    const dot = event.querySelector('[aria-hidden] > *')!.getBoundingClientRect()
+    const words = document.createRange()
+    words.selectNodeContents(event.querySelector('[data-slot="channel-event-head"] [data-slot="text"] [data-slot="text"]')!)
+    const line = words.getClientRects()[0]!
+    return Math.abs(dot.top + dot.height / 2 - (line.top + line.height / 2))
+  }))
+  await page.goto('/design.html?view=channel')
+  await expect(page.locator('[data-channel="signal"]').first()).toBeVisible()
+  // Under a pixel: a dot that stands on the words' baseline is one pixel low, and one hung from the row's top is higher still.
+  for (const offset of await offsets()) expect(offset).toBeLessThan(0.75)
+  // A task link in the sentence makes the line taller; the dot stays on the words.
+  await page.goto('/preview.html?channel-case=repeated-recipient')
+  await page.getByRole('tab', { name: /^Chat/ }).first().click()
+  await expect(page.locator('[data-channel="signal"] button').first()).toBeVisible()
+  for (const offset of await offsets()) expect(offset).toBeLessThan(0.75)
+})

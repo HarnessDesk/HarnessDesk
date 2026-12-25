@@ -444,9 +444,10 @@ export const ChannelSignal = ({
   readonly at: string
 }) => (
   <TurnItem register="light" data-channel="signal" className="flex items-baseline">
-    {/* The empty character gives the mark a line of the sentence's own type, so
-        it stands on that line's middle whatever else the line holds. */}
-    <Text role="meta" className={`${SPINE} items-center before:content-['\\200b']`} aria-hidden>
+    {/* The zero-width character gives the mark a line of the sentence's own type,
+        so it stands on that line's middle whatever else the line holds. */}
+    <Text role="meta" className={`${SPINE} items-center`} aria-hidden>
+      {'\u200b'}
       <Dot />
     </Text>
     <div className="min-w-0 flex-1">
