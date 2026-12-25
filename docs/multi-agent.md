@@ -312,7 +312,7 @@ Work is added to the board in three ways:
 
 | Flow | Who | How |
 | --- | --- | --- |
-| User intent | User | **New job** in the Tasks header opens "Add work to the board": what needs doing, detail, files it will own, what it waits for, and someone to ask to pick it up. |
+| User intent | User | **New job** in the Tasks header opens the **New job** dialog for what needs doing, detail, files it will own, what it waits for, and someone to ask to pick it up. |
 | Agent intent | Agent | `add_intent(title, detail?, files?, depends_on?)` tool call. |
 
 The dialog exists because a single-line input in the board header previously

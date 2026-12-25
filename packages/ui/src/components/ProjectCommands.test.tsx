@@ -40,3 +40,32 @@ it('keeps unsaved edits separate from the command Run executes and saves under t
     expect(openTerminal).toHaveBeenCalledWith({ cwd: '/project', command: 'pnpm dev' })
   } finally { act(() => root.unmount()); host.remove() }
 })
+
+it('saves only the named command while the other draft stays editable', async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce({ run: 'run old', setup: 'setup old' })
+    .mockResolvedValueOnce({ run: 'run new', setup: 'setup old' })
+    .mockResolvedValueOnce({ run: 'run new', setup: 'setup new' })
+  const snapshot = emptySnapshot()
+  const store = { getSnapshot: () => snapshot, subscribe: () => () => {}, transport: { request } } as unknown as AppStore
+  const host = document.createElement('div'), root = createRoot(host); document.body.append(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ProjectCommands root="/project" /></StoreProvider>))
+    const run = host.querySelector<HTMLInputElement>('input[aria-label="Run command"]')!
+    const setup = host.querySelector<HTMLInputElement>('input[aria-label="Setup command"]')!
+    const button = (name: string) => [...host.querySelectorAll('button')].find(one => one.textContent === name)!
+    const edit = (input: HTMLInputElement, value: string) => act(() => {
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    edit(run, 'run new')
+    edit(setup, 'setup new')
+    await act(async () => button('Save').click())
+    expect(request).toHaveBeenLastCalledWith('workspace/commands/set', { root: '/project', run: 'run new', setup: 'setup old' })
+    expect(setup.value).toBe('setup new')
+    edit(run, 'another draft')
+    await act(async () => button('Save setup').click())
+    expect(request).toHaveBeenLastCalledWith('workspace/commands/set', { root: '/project', run: 'run new', setup: 'setup new' })
+    expect(run.value).toBe('another draft')
+  } finally { act(() => root.unmount()); host.remove() }
+})

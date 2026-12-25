@@ -86,6 +86,7 @@ export const frameDestinationStore = (fixture: AppStore, { workspaceOutsideGit =
       const query = params as HostParams<'tasks/list'>
       return store.getSnapshot().tasks.get(sessionKey(query.runtime, query.sessionId)) ?? []
     }
+    if (method === 'jobs/list') return store.getSnapshot().pluginJobs ?? []
     if (method === 'session/read' || method === 'session/resume') {
       const query = params as { runtime: RuntimeId; sessionId: SessionId }
       const session = store.getSnapshot().sessions.get(sessionKey(query.runtime, query.sessionId))

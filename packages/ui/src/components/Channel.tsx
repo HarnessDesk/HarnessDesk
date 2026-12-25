@@ -375,7 +375,7 @@ export const ChannelStream = memo(function ChannelStream({
   const cardLink = (entry: TeamSignal): ReactNode => {
     const title = sanitizeText(entry.title)
     const label = `Open task #${entry.intent}: ${title}`
-    return onOpenCard ? <Button key={entry.id} variant="link" size="inline" title={title} aria-label={label} onClick={() => onOpenCard(entry.intent)}>#{entry.intent}</Button>
+    return onOpenCard ? <Button key={entry.id} variant="link" size="inline-meta" title={title} aria-label={label} onClick={() => onOpenCard(entry.intent)}>#{entry.intent}</Button>
       : <span key={entry.id} title={title} aria-label={`Task #${entry.intent}: ${title}`}>#{entry.intent}</span>
   }
 
