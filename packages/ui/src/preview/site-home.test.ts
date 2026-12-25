@@ -31,6 +31,10 @@ it('walks the Team from the first write to the step that waits for a person', ()
   const settled = teamAt(SETTLED, 1_800_000_000_000)
   expect(settled.goals!.get(HOME_ROOM)!.members.map(seat => [seat.session.runtime, seat.role])).toEqual([['codex', 'write'], ['claude', 'review']])
   expect(settled.goals!.get(HOME_ROOM)!.activity).toBe('needs-you')
+  // The story has no pull request, so both reviews are kept on the desk: the page then reads "This desk only", as the app does.
+  expect([...settled.findingRuns!.values()][0]).toMatchObject({ publication: 'local', rounds: [{ round: 3, state: 'local', pr: null, cards: [3] }, { round: 6, state: 'local', pr: null, cards: [6] }] })
+  expect(settled.goals!.get(HOME_ROOM)!.board.intents.filter(card => card.role === 'review').map(card => card.note)).toEqual([STORY.sentBack, STORY.approved])
+  expect(teamAt(0, 1_800_000_000_000).findingRuns!.size).toBe(0)
   // Each check is kept with the commit it ran on, and the second ran on the repair.
   expect(settled.boardEvidence!.get(HOME_ROOM)!.cards.map(card => card.facts[0]!.record.fact).map(fact => fact.kind === 'check' ? [fact.run, short(fact.at ?? '')] : null))
     .toEqual([[STORY.test, short(STORY.first)], [STORY.test, short(STORY.repaired)]])

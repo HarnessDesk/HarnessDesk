@@ -4,7 +4,7 @@
  * the story in home-story.ts; `stage` moves it one step along the Flow.
  */
 import { useEffect, useMemo, type ReactNode } from 'react'
-import { runtimeId, sessionId, sessionKey, type BoardEvidence, type FindingView, type FlowExecution, type GoalView, type Intent, type SeatRecord, type Session, type TeamSignal } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type BoardEvidence, type FindingRunView, type FindingView, type FlowExecution, type GoalView, type Intent, type SeatRecord, type Session, type TeamSignal } from '@harnessdesk/protocol'
 import { Sidebar } from '../src/components/Sidebar'
 import { MountProvider } from '../src/panels/mount'
 import { PREVIEW_GOAL } from '../src/preview/goal-fixture'
@@ -32,10 +32,10 @@ const MINUTE = 60_000
 const STEPS = [
   { role: 'write', title: STORY.team, from: 0, to: 9, outcome: 'committed', seat: 'seat-0' },
   { role: 'check', title: 'Run the tests', from: 9, to: 9.7, outcome: 'pass', seat: null },
-  { role: 'review', title: 'Review the committed change', from: 9.7, to: 13, outcome: 'request-changes', seat: 'seat-1' },
+  { role: 'review', title: 'Review the committed change', from: 9.7, to: 13, outcome: 'request-changes', seat: 'seat-1', note: STORY.sentBack },
   { role: 'write', title: 'Answer the review', from: 13, to: 17, outcome: 'committed', seat: 'seat-0' },
   { role: 'check', title: 'Run the tests', from: 17, to: 17.7, outcome: 'pass', seat: null },
-  { role: 'review', title: 'Review the committed change', from: 17.7, to: 20, outcome: 'approve', seat: 'seat-1' },
+  { role: 'review', title: 'Review the committed change', from: 17.7, to: 20, outcome: 'approve', seat: 'seat-1', note: STORY.approved },
   { role: 'merge', title: 'Merge into main', from: 20, to: 22, outcome: null, seat: null },
 ] as const
 /* The step that is under way at each stage (its index in STEPS). */
@@ -75,7 +75,7 @@ export const teamAt = (stage: TeamStage, now = Date.now()): Partial<AppSnapshot>
   const person = stage === SETTLED
   const cards: Intent[] = steps.map((step, index) => {
     const running = index === live
-    return { id: index + 1, title: step.title, detail: null, role: step.role, files: [], dependsOn: [], blockedReason: null, handoff: null, note: null,
+    return { id: index + 1, title: step.title, detail: null, role: step.role, files: [], dependsOn: [], blockedReason: null, handoff: null, note: !running && 'note' in step ? step.note : null,
       state: running ? (person ? 'open' : 'claimed') : 'done', outcome: running ? null : step.outcome,
       claim: running && step.seat ? { ...(step.seat === 'seat-0' ? WRITER : REVIEWER), at: at(step.from) } : null,
       createdAt: at(step.from), updatedAt: running ? at(step.from) : at(step.to) } as unknown as Intent
@@ -96,6 +96,12 @@ export const teamAt = (stage: TeamStage, now = Date.now()): Partial<AppSnapshot>
     title: STORY.finding.title, body: STORY.finding.body, category: 'ordinary', blocking: true, related: null, anchor: null,
     lifecycle: live >= 6 ? { state: 'repaired', confirmed: true, repairs: [STORY.repaired] } : { state: 'open', confirmed: false, repairs: [] },
     sequence: 1, evidence: [], posted: [], restored: false, problem: null } as unknown as FindingView]
+  // The story has no pull request, so each finished review is kept on the desk: the app then says "This desk only"
+  // where a posted review would name its pull request.
+  const reviewed = steps.flatMap((step, index) => step.role === 'review' && index < live ? [index + 1] : [])
+  const open = live >= 6 ? 0 : finding.length
+  const findingRun = { run: RUN, goal: HOME_ROOM, round: live + 1, finished: reviewed.length, total: reviewed.length, embargoed: false, open, blocking: open, reason: null, ceilingStop: false,
+    stamp: String(start), publication: 'local', rounds: reviewed.map(round => ({ round, state: 'local', reason: null, pr: null, cards: [round] })), reviewersFinished: null } as unknown as FindingRunView
   const seats = [seat(0, start), seat(1, start)]
   const working = STEPS[live]!.seat
   const sessions = new Map([
@@ -109,6 +115,7 @@ export const teamAt = (stage: TeamStage, now = Date.now()): Partial<AppSnapshot>
   return {
     teams: new Map([[HOME_ROOM, board]]) as AppSnapshot['teams'], goals: new Map([[HOME_ROOM, goal]]), flowExecutions: new Map([[RUN, execution]]),
     boardEvidence: new Map([[HOME_ROOM, evidence]]), sessions: sessions as AppSnapshot['sessions'], history: [...sessions.values()],
+    findingRuns: new Map(reviewed.length ? [[RUN, findingRun]] : []),
     findings: new Map(finding.length ? [[HOME_ROOM, { filter: 'all' as const, rows: finding, totals: { all: 1, open: live >= 6 ? 0 : 1, blocking: live >= 6 ? 0 : 1 }, next: null, problem: null, loading: false, loadingMore: false, error: null, stale: false }]] : []) as AppSnapshot['findings'],
   }
 }
@@ -130,7 +137,7 @@ export const homeTeamStore = (theme: 'light' | 'dark'): Patchable & { stage: (st
     // Each check ran once, on the commit it was given.
     if (key === 'readCheckAttempts') return async (_run: string, card: number) => ({ complete: true, attempts: card === 2 || card === 5
       ? [{ id: `attempt-${card}`, n: 1, at: now, commit: card === 2 ? STORY.first : STORY.repaired, exit: 0, timedOut: false, outcome: 'pass', tail: 'Tests: 46 passed' }] : [] })
-    if (key === 'loadFindings' || key === 'loadBoardEvidence' || key === 'loadTeamRuns' || key === 'loadGoals') return quiet
+    if (key === 'loadFindings' || key === 'loadFindingRun' || key === 'loadVisibleFindingRun' || key === 'loadBoardEvidence' || key === 'loadTeamRuns' || key === 'loadGoals') return quiet
     if (key === 'notice') return () => {}
     return Reflect.get(target, key)
   } }) as Patchable & { stage: (stage: TeamStage) => void }

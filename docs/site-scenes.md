@@ -20,7 +20,7 @@ or `theme=dark` at the registered logical size.
 | `hero-race` | 1200 × 750 | Two agents' pages side by side, the judge's pick, then a pointer to Merge |
 | `showcase-run` | 1260 × 520 | A Run's path drawn as it happens, ending on the step that waits for you |
 | `showcase-board` | 1480 × 540 | The Team's board: twelve jobs, one taken up, one finished into Ready |
-| `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
+| `home-team` | 1200 × 656 | The home page's story: a Team's page as one change goes from written to waiting for a person |
 | `home-race` | 1200 × 618 | The hero race again, for the home page, from the two agents' headers down: it opens on the pick and then plays from the start |
 | `home-limits`, `home-switch` | 588 × 510, 440 × 510 | What is left on each plan; a conversation that changed agent, with the work each agent did |
 | `home-point`, `home-walkthrough` | 440 × 556, 588 × 556 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
@@ -99,6 +99,12 @@ to it. Codex writes "Add a waitlist for full classes", the tests run, Claude
 Code finds that two people can take the last seat, Codex repairs it, and the
 merge waits for a person. A new home scene reads its words from that file, so
 the page keeps telling one story.
+
+`home-team` has no pull request, so each review it finishes is kept on the
+desk, and its row in Recent activity says "This desk only", as the app says
+of such a review (a posted one names its pull request). The Flow's own box
+keeps the verdict. A walk of the published 0.8.0-beta.4 with the real agents
+showed the same words.
 
 The seats in `home-team` are the ones New Team can seat today. A step that
 writes is held to local edits and commits, which Codex can be held to; a step

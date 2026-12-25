@@ -22,6 +22,9 @@ export const STORY = {
     body: 'seatsLeft is read before the booking is written, so two requests at once both see one seat. Take the seat and count it in one transaction.',
     file: 'src/classes/seats.ts',
   },
+  /** What the reviewer wrote on each of its two reads. Short, so a phone-wide row shows each whole. */
+  sentBack: 'Two can take the last seat.',
+  approved: 'Taken in one step now.',
   files: ['src/classes/waitlist.ts', 'src/classes/seats.ts', 'app/class/[id]/page.tsx', 'test/waitlist.test.ts'],
   /** Other work in the same project, so the sidebar reads as a week of it. */
   others: ['Send class reminders in the right time zone', 'Show the price with tax on phones', 'Move the gift cards to the new checkout', 'Write the notes for 2.4'],

@@ -17,7 +17,7 @@ export const SCENES = {
   'showcase-run': { width: 1260, height: 520 },
   'showcase-board': { width: 1480, height: 540 },
   // The home page's story (site-demo/home.tsx): one project, one change, start to merge.
-  'home-team': { width: 1200, height: 640 },
+  'home-team': { width: 1200, height: 656 },
   // The same page as a phone-wide window, for a narrow screen: the picture stays readable instead of shrinking.
   'home-team-narrow': { width: 480, height: 712 },
   // The README's race on the home page: it opens on the pick, as its still does, and starts at the agents' headers.
