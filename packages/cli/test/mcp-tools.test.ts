@@ -186,3 +186,22 @@ test('a setting is an option and a value, each named once', () => {
   }
   assert.throws(() => parseArgs(['agent', 'set', 'fake']), /requires --set/)
 })
+
+test('a call with the wrong input is told what the tool takes, and in what form', () => {
+  const tool = (name: string) => tools.find(one => one.name === name)!
+  const refusal = (name: string, input: Record<string, unknown>) => {
+    try { tool(name).toArgv(input) } catch (error) { assert.ok(error instanceof ToolInputError); return error.message }
+    return assert.fail(`${name} took ${JSON.stringify(input)}`)
+  }
+  const form = 'set is a list of at most 32, each name=value, for example ["effort=low"]'
+  // What a real assistant sent: the settings under the name agent_show gives them.
+  assert.equal(refusal('agent_set', { agent: 'a', options: '{"effort":"low"}' }), `agent_set takes no options. It takes agent, set. ${form}`)
+  assert.equal(refusal('agent_set', { agent: 'a' }), `agent_set needs set. ${form}`)
+  for (const set of ['effort=low', ['effort'], ['=low'], [{ effort: 'low' }]]) assert.equal(refusal('agent_set', { agent: 'a', set }), form)
+  assert.deepEqual(tool('agent_set').toArgv({ agent: 'a', set: ['effort=low'] }), ['agent', 'set', 'a', '--set', 'effort=low'])
+  assert.equal(refusal('run_show', {}), 'run_show needs run')
+  assert.equal(refusal('agents', { all: true }), 'agents takes no all. It takes nothing')
+  assert.equal(refusal('card_show', { team: 't', card: 'first' }), 'card is a string of digits, for example "42"')
+  // A tool never answers with the command line's own usage: every input it must have is asked for by name.
+  for (const one of tools) for (const key of one.inputSchema['required'] as string[]) assert.match(refusal(one.name, {}), new RegExp(`^${one.name} needs .*\\b${key}\\b`))
+})

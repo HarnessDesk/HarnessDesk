@@ -94,6 +94,9 @@ export const MCP_RUN_WAIT_MAX = 3600
 /** Flags no tool offers. */
 const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats', 'briefFile', 'contextFile'])
 const LISTS = new Set(['input', 'seat', 'set'])
+/** One item of each list, for the refusal of a call that sent it another way. */
+const LIST_ITEM: Readonly<Record<string, string>> = { input: 'brief=Fix the login', seat: 'reviewer=agent-id', set: 'effort=low' }
+const listForm = (key: string): string => `${key} is a list of at most 32, each name=value, for example ["${LIST_ITEM[key] ?? 'name=value'}"]`
 /**
  * What one tool leaves out of its command or insists on. A task's words come in
  * the call, never from a file on the person's machine, and its end is waited for
@@ -251,7 +254,7 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
     if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ToolInputError(`${key} is an object`)
     return JSON.stringify(value)
   }
-  if (typeof value !== 'string') throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
+  if (typeof value !== 'string' || (key === 'card' && !/^[0-9]+$/.test(value))) throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
   const allowed = schema['enum'] as readonly string[] | undefined
   if (allowed && !allowed.includes(value)) throw new ToolInputError(`${key} is one of ${allowed.join(', ')}`)
   return value
@@ -284,7 +287,12 @@ function toolOf(command: CommandLike): McpTool {
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
     toArgv: input => {
       const argv = command.name.split(' ')
-      for (const key of Object.keys(input)) if (!Object.hasOwn(properties, key)) throw new ToolInputError(`${name} takes no ${key}`)
+      const given = (key: string) => input[key] !== undefined && input[key] !== null
+      const lists = required.filter(key => LISTS.has(key) && !given(key)).map(key => `. ${listForm(key)}`).join('')
+      const takes = slots.length ? `It takes ${slots.map(slot => slot.key).join(', ')}` : 'It takes nothing'
+      for (const key of Object.keys(input)) if (!Object.hasOwn(properties, key)) throw new ToolInputError(`${name} takes no ${key}. ${takes}${lists}`)
+      const missing = required.filter(key => !given(key))
+      if (missing.length) throw new ToolInputError(`${name} needs ${missing.join(' and ')}${lists}`)
       for (const slot of positional) {
         const raw = input[slot.key]
         if (raw === undefined || raw === null) continue
@@ -301,8 +309,8 @@ function toolOf(command: CommandLike): McpTool {
           continue
         }
         if (properties[slot.key]!['type'] === 'array') {
-          if (!Array.isArray(value) || value.length > 32) throw new ToolInputError(`${slot.key} is a list of at most 32 strings`)
-          for (const one of value) argv.push(slot.spelling!, textOf(slot.key, { type: 'string' }, one))
+          if (!Array.isArray(value) || value.length > 32 || !value.every(one => typeof one === 'string' && one.indexOf('=') > 0)) throw new ToolInputError(listForm(slot.key))
+          for (const one of value as string[]) argv.push(slot.spelling!, one)
           continue
         }
         const text = textOf(slot.key, properties[slot.key]!, value)
