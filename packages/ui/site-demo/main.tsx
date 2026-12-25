@@ -44,8 +44,15 @@ const SiteRunDemo = lazy(() => import('./run-demo').then(module => ({ default: m
 // This frame lives inside a page: the app's own focus moves (a new draft
 // hands the keyboard to the composer) must never scroll the page that embeds
 // it — a same-origin iframe propagates focus scrolling to its parent.
+// A scene embedded in a page is a picture until the visitor reaches into it: until
+// then nothing in it may take the keyboard from the page. A dialog that focuses
+// itself as it opens, or a comment field, would otherwise pull a person who is
+// tabbing through the page into a frame they never chose.
 const nativeFocus = HTMLElement.prototype.focus
+let reached = !scene || window.parent === window
+if (!reached) for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, () => { reached = true }, { capture: true, once: true })
 HTMLElement.prototype.focus = function (options?: FocusOptions) {
+  if (!reached) return
   nativeFocus.call(this, { ...(options ?? {}), preventScroll: true })
 }
 
