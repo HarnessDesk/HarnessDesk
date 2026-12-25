@@ -61,7 +61,8 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
+import { keepAsSettled, sendAsSettled } from './careful-start.js'
+import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -75,7 +76,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -249,7 +250,7 @@ import { LeadBudgets } from './lead/budgets.js'
 import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder, pruneChatFolders } from './chats.js'
+import { isManagedChatFolder, openChatsFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, leadBudgetWorkHeld, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -18994,9 +18995,9 @@ export class Host {
         if (!known) return null
         return this.#runtimeCache.get(String(runtime)).models ?? (known.health().state === 'ready' ? this.call('runtime/models', { runtime }) : null)
       },
-      newSessionValues: async (runtime, cwd, choices, cautious) => {
+      newSessionValues: async (runtime, cwd, choices, cautious, settled) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious)
+        return phoneSessionValues(runtime, cwd ?? await openChatsFolder(this.#state), this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled)
       },
       startDefaults: async runtime => {
         await this.#ensureStarted(this.#runtime({ runtime }))
@@ -19007,10 +19008,16 @@ export class Host {
         const saved = drafts && typeof drafts === 'object' && !Array.isArray(drafts) ? (drafts as Record<string, unknown>)[runtime] : undefined
         return JSON.stringify(saved ?? null) ?? ''
       },
-      create: (params, effectStarted) => createConversation(this.#context, params, effectStarted),
-      send: async (params, admitCwd, effectStarted) => {
+      // One opened on a commit is held read only instead, as it opens and again before each message (`holdReadOnly`).
+      create: (params, effectStarted, settled) => createConversation(this.#context, params, effectStarted, undefined,
+        settled && params.mode !== 'test' ? live => keepAsSettled(live, settled) : undefined),
+      send: async (params, admitCwd, effectStarted, settled) => {
         this.#noteReach(params)
-        await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
+        const admission = this.#scopedLiveAdmission(params, admitCwd)
+        const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
+          throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
+        })
       },
       queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {

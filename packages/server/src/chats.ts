@@ -101,10 +101,16 @@ export const chatsPreferencePatch = async (state: StateStore, patch: Record<stri
   return patch
 }
 
-/** mkdtemp creates a new direct child atomically and never reuses a folder. */
-export const createChatFolder = async (state: StateStore): Promise<string> => {
+/** The folder new chats are made in, made when it is not there yet: what an agent says in it is what it says in them. */
+export const openChatsFolder = async (state: StateStore): Promise<string> => {
   const root = chatsFolderOf(state)
   await mkdir(root, { recursive: true })
+  return root
+}
+
+/** mkdtemp creates a new direct child atomically and never reuses a folder. */
+export const createChatFolder = async (state: StateStore): Promise<string> => {
+  const root = await openChatsFolder(state)
   const canonical = await realpath(root)
   const cwd = await mkdtemp(join(canonical, `${new Date().toISOString().slice(0, 10)}-`))
   if (dirname(cwd) !== canonical) throw new Error('Conversation folder must stay inside the chats folder.')
