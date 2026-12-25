@@ -401,9 +401,9 @@ test('a browser is allowed as a browser, reads only, and is held to four calls a
   assert.deepEqual(Object.keys(BROWSER_SURFACE.methods).sort(), ['phone/unpair', 'workspace/read', 'workspace/team/changes', 'workspace/team/run/read'])
   assert.ok(Object.keys(BROWSER_SURFACE.methods).every(method => PHONE_POLICY.methods[method] === 'read'), 'and each is a read on the phone’s surface too')
   assert.deepEqual(Object.keys(BROWSER_SURFACE.topics), ['workspace'])
-  // No tier can be added: the window's own control is held to the kind's ceiling.
+  // Seeing this computer's apps can never be added, and a tier the desk turned on opens no call its table leaves out.
   await desk.setTiers(sim.id, ['read', 'run', 'answer', 'screen'])
-  assert.deepEqual(desk.state().devices[0]!.tiers, ['read'])
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run', 'answer'])
   assert.equal((await sim.request('workspace/team/stop', { id: 'goal-1', key: '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e003' })).error.code, 'notOnPhoneSurface')
   // What is in its table works.
   // The run page too is built by naming what goes in. It comes without who started the Run by name and without the

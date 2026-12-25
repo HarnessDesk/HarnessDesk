@@ -27,8 +27,20 @@ export interface DeviceSurface {
   /**
    * An event's payload as this kind is sent it. The ring holds one payload per event, the phone's, so a narrower
    * kind's is cut from it for each connection as it is sent and again on resume. Absent: the payload as it is.
+   * What it answers is a state, said once: the same again is dropped. `undefined` says nothing.
    */
-  readonly event?: (topic: string, data: unknown) => unknown
+  readonly event?: (topic: string, data: unknown, device: Device) => unknown
+  /** The topics whose event only says that something moved: each one is news, however alike two of them read. */
+  readonly signals?: ReadonlySet<string>
+  /** The words a person lets this kind in under now, by number, written on a device as it is let in (`Device.agreed`). */
+  readonly agreement?: number
+}
+/** A kind's table, or the one each device of it is held to as the desk has it now. */
+export type DeviceSurfaces = Partial<Readonly<Record<DeviceKind, DeviceSurface | ((device: Pick<Device, 'agreed'>) => DeviceSurface)>>>
+/** The table this device is held to, or none for a kind with no table: it can ask for nothing and hears nothing. */
+export const surfaceOf = (surfaces: DeviceSurfaces | undefined, device: Pick<Device, 'kind' | 'agreed'>): DeviceSurface | undefined => {
+  const surface = surfaces?.[kindOf(device)]
+  return typeof surface === 'function' ? surface(device) : surface
 }
 
 export interface Enrollment {
@@ -47,7 +59,7 @@ export interface EndpointDeps {
   readonly ring: EventRing
   readonly policy: PhonePolicy
   /** The table of each kind that is not a phone. A kind with none here can ask for nothing and hears nothing. */
-  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
+  readonly surfaces?: DeviceSurfaces
   /** Runs one allowed request. Throws `PhoneCallError` to give the phone a code. */
   call(method: string, params: unknown, device: Device): Promise<unknown>
   /** Asks the person at the desk. Resolves the tiers granted, or null when the answer is no. */
@@ -346,9 +358,11 @@ export class PhoneEndpoint {
     if (tiers === null) return this.#refuse(CloseCode.UNAUTHORIZED, 'the person at the desk said no')
     const pushKey = generatePushKey()
     // What the person granted, held to what this kind may ever have.
+    const agreement = kind === 'phone' ? undefined : surfaceOf(this.deps.surfaces, { kind })?.agreement
     const device: Device = {
       id: deviceId, ...(kind === 'phone' ? {} : { kind }), pub: parsed.data.devicePub, name: parsed.data.name,
       tiers: tiersOnAllow(kind, tiers), pushKey: b64u(pushKey), kid: 1,
+      ...(agreement === undefined ? {} : { agreed: agreement }),
       createdAt: this.deps.now(), lastSeenAt: this.deps.now(),
     }
     try { await registry.add(device) } catch (error) {
@@ -372,8 +386,8 @@ export class PhoneEndpoint {
   }
 
   /** The table this device is held to: the phone's for a phone, its kind's own otherwise, and none for a kind with no table. */
-  #surface(device: Device): { readonly methods: Readonly<Record<string, PhoneTier>>; readonly topics: Readonly<Record<string, PhoneTier>>; readonly event?: DeviceSurface['event'] } | undefined {
-    return kindOf(device) === 'phone' ? this.deps.policy : this.deps.surfaces?.[kindOf(device)]
+  #surface(device: Device): DeviceSurface | undefined {
+    return kindOf(device) === 'phone' ? this.deps.policy : surfaceOf(this.deps.surfaces, device)
   }
 
   /**
@@ -464,11 +478,13 @@ export class PhoneEndpoint {
     if (surface?.event) {
       // Cut for this kind from the one payload the ring holds, here and on resume alike. What it cuts to is all this
       // connection is ever sent, and a repeat that changes nothing for it is dropped.
-      data = surface.event(event.topic, event.data)
+      data = surface.event(event.topic, event.data, device)
       if (data === undefined) return
-      const said = JSON.stringify(data)
-      if (this.#said.get(event.topic) === said) return
-      this.#said.set(event.topic, said)
+      if (!surface.signals?.has(event.topic)) {
+        const said = JSON.stringify(data)
+        if (this.#said.get(event.topic) === said) return
+        this.#said.set(event.topic, said)
+      }
     }
     // What it may hear can be taken back while the event waits behind others to be sent.
     void this.#send({ t: 'evt', epoch: this.deps.ring.epoch, seq: event.seq, topic: event.topic, data }, () => {

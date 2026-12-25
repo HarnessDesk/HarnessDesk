@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { deskPlatform, PhoneEndpoint, type DeviceSurface, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { deskPlatform, PhoneEndpoint, surfaceOf, type DeviceSurfaces, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
@@ -19,7 +19,7 @@ export interface PhoneLinkOptions {
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
   /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
-  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
+  readonly surfaces?: DeviceSurfaces
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
   readonly host?: string
   /** 0 picks a free port. */
@@ -344,6 +344,16 @@ export class PhoneLinkService {
     return device !== null
   }
 
+  /** The person agreed, at the desk, to today's words for a device they let in under older ones. */
+  async agree(deviceId: string): Promise<boolean> {
+    const held = this.registry.get(deviceId)
+    const agreement = held ? surfaceOf(this.options.surfaces, held)?.agreement : undefined
+    if (!held || agreement === undefined) return false
+    const device = await this.registry.setAgreed(deviceId, agreement)
+    if (device) this.#changed('devices')
+    return device !== null
+  }
+
   /**
    * Forget a phone and end its sessions now. Each is told that it was removed before its socket closes, and this
    * returns once they were: what the caller does next (the account's own unlink, which ends the phone's way through
@@ -373,7 +383,7 @@ export class PhoneLinkService {
       const device = endpoint.device !== null && endpoint.open ? this.registry.get(endpoint.device.id) : null
       if (!device) return false
       // Each kind hears its own table's topics.
-      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : this.options.surfaces?.[kindOf(device)]?.topics
+      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : surfaceOf(this.options.surfaces, device)?.topics
       const tier = topics && Object.hasOwn(topics, topic) ? topics[topic] : undefined
       return tier !== undefined && device.tiers.includes(tier)
     })

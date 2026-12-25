@@ -7,7 +7,7 @@ import { Session, b64u } from '@harnessdesk/crypto'
 import { AssistantAuthOk, AssistantEnrollOk, AuthOk, CloseCode, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
   DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
-  type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type PhonePolicy,
+  type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type DeviceSurfaces, type PhonePolicy,
 } from '../src/index.js'
 import { RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
@@ -46,8 +46,9 @@ const anAssistant = (id: string, over: Partial<Device> = {}): Device => phone(id
 describe('what each kind may hold', () => {
   test('a kind is let in with what it is for, and never past its ceiling', () => {
     assert.deepEqual(DEVICE_KINDS, ['phone', 'browser', 'assistant'])
-    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen', 'signIn'], browser: ['read'], assistant: ['read', 'run'] })
-    // A phone has what was ticked and no more; the other kinds are let in to read, and what is ticked beside it is cut.
+    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen', 'signIn'], browser: ['read', 'run', 'answer'], assistant: ['read', 'run'] })
+    // A phone has what was ticked and no more; the other kinds are let in to read. A browser is let in to nothing more,
+    // whatever comes with the answer; what is ticked for an assistant is cut to its kind.
     assert.deepEqual(tiersOnAllow('phone', ['run']), ['run'])
     assert.deepEqual(tiersOnAllow('browser', ['run', 'answer', 'screen', 'signIn']), ['read'])
     assert.deepEqual(tiersOnAllow('assistant', []), ['read'])
@@ -112,17 +113,17 @@ describe('the device file', () => {
     assert.equal(moved.isUnknownKind(unknown.id), true)
   })
 
-  test('a restored file cannot widen a browser, wherever in the file it puts it', async () => {
+  test('a restored file cannot widen a browser past its kind, wherever in the file it puts it', async () => {
     const path = join(dir, 'devices.json')
-    const wide = aBrowser('b', { tiers: ['read', 'run', 'answer', 'screen'] })
+    const wide = aBrowser('b', { tiers: ['read', 'run', 'answer', 'screen', 'signIn'] })
     // In the second list, as this build writes it; and in the phones' list with its kind still on it, as a hand might.
     for (const stored of [{ v: 1, devices: [], revoked: {}, others: [wide] }, { v: 1, devices: [wide], revoked: {} }]) {
       await writeFile(path, JSON.stringify(stored))
       const registry = await DeviceRegistry.open(path)
-      assert.deepEqual(registry.get(wide.id)?.tiers, ['read'], 'cut to the kind’s ceiling as it is read')
+      assert.deepEqual(registry.get(wide.id)?.tiers, ['read', 'run', 'answer'], 'cut to the kind’s ceiling as it is read')
       assert.equal(registry.get(wide.id)?.kind, 'browser')
       // Nor can any caller add to it afterwards.
-      assert.deepEqual((await registry.setTiers(wide.id, ['read', 'run', 'answer', 'screen']))?.tiers, ['read'])
+      assert.deepEqual((await registry.setTiers(wide.id, ['read', 'answer', 'screen', 'signIn']))?.tiers, ['read', 'answer'])
       assert.deepEqual((await registry.setTiers(wide.id, ['run']))?.tiers, [])
     }
     // An entry in the second list that calls itself a phone is not one: phones are read from `devices` alone.
@@ -235,9 +236,9 @@ describe('a browser or an assistant on the link', () => {
   /** Runs while a call is being answered, before its answer leaves. */
   let during: ((method: string) => Promise<unknown>) | null = null
   /** The desk, and the account's relay beside it: a browser's and an assistant's one way in, and a way in for a phone too. */
-  const start = async (confirmTimeoutMs = 400) => {
+  const start = async (confirmTimeoutMs = 400, surfaces: DeviceSurfaces = { browser, assistant }) => {
     service = await PhoneLinkService.start({
-      dir, policy, surfaces: { browser, assistant }, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
+      dir, policy, surfaces, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
       call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); await during?.(method); return { echoed: method } },
     })
     link?.stop()
@@ -339,6 +340,39 @@ describe('a browser or an assistant on the link', () => {
     silent.sim.close()
   })
 
+  test('a browser let in under older words keeps the older table until the person agrees again', async () => {
+    const wider: DeviceSurface = {
+      methods: { ...browser.methods, 'work/start': 'run' }, topics: { work: 'read', lead: 'read' }, agreement: 2, signals: new Set(['lead']),
+      event: (topic, data, device) => topic === 'lead' ? { moved: true } : { rows: (data as { rows: unknown }).rows, may: device.tiers.includes('run') },
+    }
+    await start(400, { browser: held => (held.agreed ?? 1) >= 2 ? wider : { ...browser, agreement: 2 }, assistant })
+    const { sim } = await enroll('browser', 'browser')
+    await allowNext()
+    await sim.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices()[0]!.agreed, 2, 'one let in now is let in under the words of now')
+    await service.setTiers(sim.id, ['read', 'run'])
+    assert.equal((await sim.request('work/start', {})).ok, true)
+    // The same word twice on a topic that only says something moved is two pieces of news; a state said twice is one.
+    service.publish('lead', {}); service.publish('lead', {}); service.publish('work', { rows: [1] }); service.publish('work', { rows: [1] })
+    const said = [await sim.next(m => m.t === 'evt'), await sim.next(m => m.t === 'evt'), await sim.next(m => m.t === 'evt')]
+    assert.deepEqual(said.map(m => [m.topic, m.data]), [['lead', { moved: true }], ['lead', { moved: true }], ['work', { rows: [1], may: true }]])
+    // What the device may do is read as it is when the event is cut, so a permission taken back is said.
+    await service.setTiers(sim.id, ['read'])
+    service.publish('work', { rows: [1] })
+    assert.deepEqual((await sim.next(m => m.t === 'evt')).data, { rows: [1], may: false })
+    // The same browser as a file from before those words has it: held to the older table, whatever tiers it carries.
+    await service.registry.setAgreed(sim.id, 1)
+    await service.setTiers(sim.id, ['read', 'run'])
+    assert.equal((await sim.request('work/start', {})).error.code, 'notOnPhoneSurface')
+    assert.equal(service.listening('lead'), false)
+    // Agreeing at the desk opens it for the very next call, and changes no permission.
+    assert.equal(await service.agree(sim.id), true)
+    assert.deepEqual([service.devices()[0]!.agreed, service.devices()[0]!.tiers], [2, ['read', 'run']])
+    assert.equal((await sim.request('work/start', {})).ok, true)
+    assert.equal(await service.agree('nobody'), false)
+    sim.close()
+  })
+
   test('a browser is held to its own table and its own events, whatever tiers it carries', async () => {
     await start()
     const { sim } = await enroll('browser', 'browser')
@@ -351,9 +385,9 @@ describe('a browser or an assistant on the link', () => {
       assert.equal(answer.error.code, 'notOnPhoneSurface', method)
     }
     assert.deepEqual(calls, [{ method: 'work/read', kind: 'browser' }], 'nothing else reached the host')
-    // No tier can be added to it: the ceiling is its kind's.
+    // What the person turns on for it stops at its kind's ceiling, and opens nothing its table does not name.
     assert.equal(await service.setTiers(sim.id, ['read', 'run', 'answer', 'screen']), true)
-    assert.deepEqual(service.devices()[0]!.tiers, ['read'])
+    assert.deepEqual(service.devices()[0]!.tiers, ['read', 'run', 'answer'])
     assert.equal((await sim.request('work/start', {})).error.code, 'notOnPhoneSurface')
     // It hears its one topic, cut to what a browser is sent; a topic a phone hears is not a browser's.
     assert.equal(service.listening('work'), true)

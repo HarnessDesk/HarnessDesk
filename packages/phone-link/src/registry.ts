@@ -14,10 +14,11 @@ export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'scre
 export type DeviceKind = 'phone' | 'browser' | 'assistant'
 export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser', 'assistant']
 /**
- * The most a kind can ever hold. No caller and no restored file widens a device past it. An assistant looks, and
- * starts work when the person ticked that; it never answers for the person and never sees this computer's apps.
+ * The most a kind can ever hold. No caller and no restored file widens a device past it. A browser is let in to read;
+ * starting work and answering are each turned on for it at the desk. An assistant looks, and starts work when the
+ * person ticked that; it never answers for the person. Neither ever sees this computer's apps or signs an agent in.
  */
-export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'], assistant: ['read', 'run'] }
+export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read', 'run', 'answer'], assistant: ['read', 'run'] }
 export const kindOf = (device: { readonly kind?: DeviceKind }): DeviceKind => device.kind ?? 'phone'
 /**
  * The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. A phone's
@@ -29,10 +30,11 @@ export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): Phon
 }
 /**
  * What a device holds as the person lets it in. A phone has exactly the tiers that were ticked. Letting any other kind
- * in is letting it read, which is all a browser has; whatever else the kind may hold it has only when it was ticked.
+ * in is letting it read: an assistant also has what was ticked for it then, and a browser never has more, whatever is
+ * passed here. The rest of what a browser may hold is turned on for it afterwards, on its own row.
  */
 export const tiersOnAllow = (kind: DeviceKind, ticked: readonly PhoneTier[]): PhoneTier[] =>
-  cappedTiers(kind, kind === 'phone' ? ticked : ['read', ...ticked])
+  cappedTiers(kind, kind === 'phone' ? ticked : kind === 'browser' ? ['read'] : ['read', ...ticked])
 
 export interface Device {
   readonly id: string
@@ -42,6 +44,11 @@ export interface Device {
   readonly pub: string
   readonly name: string
   readonly tiers: readonly PhoneTier[]
+  /**
+   * Which words the person agreed to when they let it in (`DeviceSurface.agreement`), for a kind whose words have
+   * grown. Absent: the first ones. The desk writes it; the device never says it, and is held to it by its table.
+   */
+  readonly agreed?: number
   /** Key the desk seals this phone's push messages with; the service never has it. */
   readonly pushKey: string
   readonly kid: number
@@ -72,7 +79,8 @@ const knownOther = (entry: unknown): Device | null => {
       typeof raw['kid'] !== 'number' || typeof raw['createdAt'] !== 'number' || (raw['lastSeenAt'] !== null && typeof raw['lastSeenAt'] !== 'number')) return null
   const device = raw as unknown as Device
   // A file from a backup, or one edited by hand, is cut to the kind's ceiling as it is read: a restore never widens.
-  return { ...device, kind, tiers: cappedTiers(kind, device.tiers) }
+  const { agreed, ...rest } = device
+  return { ...rest, kind, tiers: cappedTiers(kind, device.tiers), ...(Number.isSafeInteger(agreed) && agreed! > 0 ? { agreed } : {}) }
 }
 /**
  * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
@@ -193,6 +201,17 @@ export class DeviceRegistry {
       if (!device) return null
       // Held to the kind's ceiling here too, so no caller can widen a device past what its kind may ever hold.
       const next = { ...device, tiers: cappedTiers(kindOf(device), tiers) }
+      devices.set(id, next)
+      return next
+    })
+  }
+
+  /** The person agreed to today's words for a device they had let in under older ones. Its tiers stay as they are. */
+  setAgreed(id: string, agreed: number): Promise<Device | null> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (!device) return null
+      const next = { ...device, agreed }
       devices.set(id, next)
       return next
     })
