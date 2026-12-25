@@ -206,6 +206,19 @@ test('a message whose turn was lost did not open the conversation, and the one t
   assert.equal(titles().at(-1), 'Describe the tests', 'which names nothing again')
 })
 
+test('a message whose turn was lost does not leave its name on a conversation that a plain message opens', async (t) => {
+  const { runtime, events, work } = await rig(t)
+  await runtime.start()
+  const title = () => events.flatMap((event) => event.type === 'session/title' ? [event.title] : []).at(-1)
+  const session = await runtime.createSession({ cwd: work })
+  turnStartsLosing(session, t, 1)
+  await assert.rejects(session.send([deskContextContent(wrapContext('Git', 'on branch main')), ...typed('Describe the layout')]), /did not start the turn/)
+  await until(() => title() === 'Describe the layout', 'the name that went out just before the turn that was lost')
+  await session.send(typed('Describe the tests'))
+  await until(() => completed(events) === 1, 'the turn that opens it')
+  assert.equal(title(), 'Describe the tests')
+})
+
 test('a name given while a turn was being lost is the last word', async (t) => {
   const { runtime, events, work } = await rig(t)
   await runtime.start()

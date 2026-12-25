@@ -209,6 +209,8 @@ export class CodexSession implements AgentSession {
   #name: string | null
   /** Names asked for here, so an answer to an older one can tell that it is. */
   #namesAsked = 0
+  /** Set while the name is that of an opening message whose turn was refused: the message that does open it names it, context or not. */
+  #misnamed = false
   /**
    * The message this thread opened with, kept because Codex has not written
    * one to its store yet: a thread is absent from `thread/list` until its
@@ -675,14 +677,14 @@ export class CodexSession implements AgentSession {
    */
   #nameFromOpeningMessage(input: readonly UserContent[]): (() => void) | null {
     if (!this.#nameable) return null
-    if (!input.some(part => part.type === 'text' && part.deskContext && part.deskContext.prefixLength > 0)) return null
+    if (!this.#misnamed && !input.some(part => part.type === 'text' && part.deskContext && part.deskContext.prefixLength > 0)) return null
     const name = nameFromMessage(openingOfContent(input))
     if (!name) return null
     // A name is a courtesy. A thread that would not take one still runs,
     // and shows the message it opened with — the state it was already in.
     void this.setTitle(name).catch(() => {})
     const asked = this.#namesAsked
-    return () => { if (this.#namesAsked === asked) this.#nameable = true }
+    return () => { if (this.#namesAsked === asked) this.#nameable = this.#misnamed = true }
   }
 
   async steer(input: readonly UserContent[]): Promise<void> {
