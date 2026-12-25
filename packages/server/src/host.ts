@@ -18673,6 +18673,16 @@ export class Host {
   }
 
   /**
+   * The accounts whose shown name is not their agent's own, and what each is called where the typed name must not go.
+   * A name that is also some agent's own says nothing about a person, and is left out.
+   */
+  accountNames(): readonly { readonly typed: string; readonly agent: string }[] {
+    const all = [...this.#runtimes.values()].map(one => ({ id: String(one.info.id), typed: one.info.presentation.name }))
+    const agents = new Set(all.map(one => this.#agentOf(one.id)))
+    return all.flatMap(({ id, typed }) => { const agent = this.#agentChoice(id); return typed === agent || agents.has(typed) ? [] : [{ typed, agent }] })
+  }
+
+  /**
    * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
    * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
    * accounts this is.

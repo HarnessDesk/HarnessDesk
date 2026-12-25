@@ -10,6 +10,7 @@ import {
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
 import { BROWSER_SURFACE, browserItem, browserTeamRun } from './browser-device.js'
+import { scheduledLines } from './lead/scheduled-words.js'
 import { bool, every, list, maybe, num, oneOf, orNull, record, shape, str, word, yes, type Cut } from './browser-shape.js'
 
 /**
@@ -164,8 +165,8 @@ const receipt = shape<{ readonly state: string; readonly id?: string; readonly r
 // ------------------------------------------------------------------- the Lead
 
 const ask = shape<NonNullable<BrowserLeadMessage['ask']>>({ question: str, options: list(shape<{ readonly id: string; readonly label: string }>({ id: str, label: str })), recommended: maybe(str) })
-const leadMessage: Cut<BrowserLeadMessage> = value => {
-  const from = record(value), offered = record(from?.['proactive'])
+const leadMessage = (scheduled: ReturnType<typeof scheduledLines>): Cut<BrowserLeadMessage> => value => {
+  const whole = record(value), line = whole && scheduled(whole), from = line === null ? whole : { ...whole, text: line }, offered = record(from?.['proactive'])
   // What it offers unasked is an ask of the same form, kept under another name.
   const asked = from?.['ask'] ?? (Array.isArray(offered?.['options']) && offered['options'].length ? { question: offered['ask'], options: offered['options'], recommended: offered['recommended'] } : undefined)
   return from ? shape<BrowserLeadMessage>({ id: str, role: word('user', 'assistant', 'notice'), text: str, at: maybe(num), ask: maybe(ask), answers: maybe(str) })({ ...from, ask: asked }) : undefined
@@ -175,7 +176,7 @@ const CARDS_DECIDED: Readonly<Record<string, ReadonlySet<string>>> = { plan: new
 const CARDS_AT_DESK: ReadonlySet<string> = new Set(['permission-change', 'budget-change', 'branch-ownership'])
 const planShape = shape<BrowserLeadPlan>({
   project: str, steps: every(shape<BrowserLeadPlan['steps'][number]>({ title: str, seats: every(shape<BrowserLeadPlan['steps'][number]['seats'][number]>({ role: str, may: word(...CEILING_LEVELS) })) })),
-  checks: every(str), repository: maybe(str),
+  checks: every(str), rounds: num, repository: maybe(str),
 })
 /** A plan as the person agrees to it: every part of it read, or no plan. */
 const leadPlan = (contract: Record<string, unknown> | null): BrowserLeadPlan | undefined => {
@@ -184,11 +185,16 @@ const leadPlan = (contract: Record<string, unknown> | null): BrowserLeadPlan | u
     // The folder's own name: where it is on the computer is not said.
     project: str(record(contract?.['project'])?.['path'])?.split(/[\\/]/).filter(Boolean).at(-1),
     steps: rows(contract?.['steps'], step => ({ title: step['title'], seats: rows(step['assignments'], seat => ({ role: seat['role'], may: seat['ceiling'] })) })),
-    checks: rows(contract?.['assertions'], one => one['description']), repository: contract?.['publicationRepository'] ?? undefined,
+    checks: rows(contract?.['assertions'], one => one['description']), rounds: record(contract?.['caps'])?.['rounds'], repository: contract?.['publicationRepository'] ?? undefined,
   })
   return made?.steps.length ? made : undefined
 }
-const leadCard: Cut<BrowserLeadCard> = value => {
+/** Whether a plan asks for more, in money or rounds, than the goal has now. What cannot be compared is more. */
+const asksForMore = (contract: Record<string, unknown> | null, budget: Record<string, unknown> | null): boolean => {
+  const asked = record(contract?.['caps']), has = record(budget?.['caps'])
+  return ['usdMicros', 'rounds'].some(of => { const wants = num(asked?.[of]), holds = num(has?.[of]); return wants === undefined || holds === undefined || wants > holds })
+}
+const leadCard = (budget: Record<string, unknown> | null): Cut<BrowserLeadCard> => value => {
   const from = record(value), id = str(from?.['id']), revision = num(from?.['revision']), type = str(from?.['type'])
   if (!from || !id || revision === undefined || !type) return undefined
   // One already decided, and a worker's own request, which is among the `actions` as itself.
@@ -200,9 +206,10 @@ const leadCard: Cut<BrowserLeadCard> = value => {
   if (!decided) return { ...base, type: 'other', text: '', atDesk: true }
   const plan = type === 'plan' ? leadPlan(contract) : undefined
   const text = type === 'plan' ? str(contract?.['goal']) : str(from['summary'])
-  // A plan that would repeat by itself outlasts the page; accepting a result that is pushed on is publishing, as opening a
+  // A plan that would repeat by itself outlasts the page, and one that raises the goal's limits is a change of them, which
+  // no browser makes and the page does not say; accepting a result that is pushed on is publishing, as opening a
   // pull request is, and both are the computer's; and a card that cannot be read whole is not one to say yes to.
-  const atDesk = text === undefined || digest === null || (type === 'plan' && (!plan || contract?.['repeat'] !== undefined)) || (type === 'result' && from['publication'] !== undefined)
+  const atDesk = text === undefined || digest === null || (type === 'plan' && (!plan || contract?.['repeat'] !== undefined || asksForMore(contract, budget))) || (type === 'result' && from['publication'] !== undefined)
   return { ...base, type: type as 'plan' | 'waiting' | 'result', text: text ?? '', ...(plan ? { plan } : {}), ...(atDesk ? { atDesk: true as const } : {}) }
 }
 const leadAction: Cut<BrowserLeadAction> = value => {
@@ -220,7 +227,7 @@ export const browserLead = (projection: unknown): BrowserLead | undefined => {
   return {
     name: str(settings?.['name']) ?? 'dex', revision, ...(settings?.['unavailable'] !== undefined ? { unavailable: true } : {}), state, ...(at ? { stage: at } : {}),
     canStop: from['canStop'] === true, canResume: from['wayOut'] === 'resume', ...(working ? { working } : {}), olderMessages: num(held['olderMessages']) ?? 0,
-    messages: list(leadMessage)(held['messages']) ?? [], cards: list(leadCard)(held['cards']) ?? [], actions: list(leadAction)(from['personActions']) ?? [], ...(digest ? { contractDigest: digest } : {}),
+    messages: list(leadMessage(scheduledLines()))(held['messages']) ?? [], cards: list(leadCard(record(held['budget'])))(held['cards']) ?? [], actions: list(leadAction)(from['personActions']) ?? [], ...(digest ? { contractDigest: digest } : {}),
   }
 }
 const schedule = shape<BrowserLeadSchedule>({
@@ -318,19 +325,42 @@ export const BROWSER_DESK_SURFACE: DeviceSurface = {
 export const browserWords = (text: string): string => text
   .replace(/\b(this|a|the|that) phone\b(?! (?:number|app|call|screen))/gi, (_all, article: string) => `${article} browser`)
   .replace(/\bphones\b/g, 'phones and browsers').replace(/phones and browsers and browsers/g, 'phones and browsers').replace(/\bon (this|a) browser\b/g, 'in $1 browser')
+/** The names a person typed for accounts, which can say whose they are, each with the name a browser is given for it. */
+export type AccountNames = readonly { readonly typed: string; readonly agent: string }[]
+const SHORTEST_CUT = 4
+const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+/** A sentence with each of those names replaced, whole or cut short with "…" to fit; longer names first. */
+const withoutAccounts = (text: string, names: AccountNames): string => {
+  const spelled = new Map<string, string>()
+  for (const { typed, agent } of names) {
+    for (const whole of new Set([typed, typed.trim(), typed.replace(/\s+/g, ' ').trim()])) {
+      if (!whole) continue
+      if (!spelled.has(whole)) spelled.set(whole, agent)
+      for (let end = whole.length - 1; end >= SHORTEST_CUT; end--) { const cut = `${whole.slice(0, end).trimEnd()}…`; if (!spelled.has(cut)) spelled.set(cut, agent) }
+    }
+  }
+  if (spelled.size === 0) return text
+  const any = [...spelled.keys()].sort((a, b) => b.length - a.length).map(literally).join('|')
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, 'gu'), found => spelled.get(found) ?? found)
+}
+/**
+ * Any sentence that says why something was refused, as a browser is sent it: in a browser's words, and an account by
+ * its agent's own name. Every refusal goes through here, one that was answered and one that was thrown.
+ */
+export const browserRefusalWords = (text: string, names: AccountNames): string => browserWords(withoutAccounts(text, names))
 /** An answer's own sentences, a refusal's and a preview's, in those words. What agents and people wrote is left alone. */
-const inBrowserWords = (made: unknown): unknown => {
+const inBrowserWords = (made: unknown, names: AccountNames): unknown => {
   const from = record(made)
   if (!from || (typeof from['problem'] !== 'string' && !Array.isArray(from['notes']))) return made
-  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserWords(from['problem']) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserWords(one) : one) } : {}) }
+  return { ...from, ...(typeof from['problem'] === 'string' ? { problem: browserRefusalWords(from['problem'], names) } : {}), ...(Array.isArray(from['notes']) ? { notes: from['notes'].map(one => typeof one === 'string' ? browserRefusalWords(one, names) : one) } : {}) }
 }
 
 /** A browser's answer to a call in its table. One that cannot be read is said to be, never passed on. */
-export const browserDeskResult = (method: string, result: unknown, tiers: readonly PhoneTier[]): unknown => {
+export const browserDeskResult = (method: string, result: unknown, tiers: readonly PhoneTier[], names: AccountNames = []): unknown => {
   if (method === 'workspace/read') return browserDeskSnapshot(result, tiers)
   const made = Object.hasOwn(CALLS, method) ? CALLS[method]!.cut(result) : undefined
   if (made === undefined) throw new Error('That cannot be shown in a browser. Open it on the computer.')
-  return inBrowserWords(made)
+  return inBrowserWords(made, names)
 }
 
 /** The calls that happen once per key. A page's link can drop between a press and its answer, so it always sends one. */

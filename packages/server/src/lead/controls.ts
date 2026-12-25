@@ -12,6 +12,7 @@ import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindow
 import { leadContainsSecret } from './secrets.js'
 import { fitLeadTrigger } from './automatic-goals.js'
 import { leadMemoryScan, leadRememberRequest } from './memory-scan.js'
+import { LEAD_REPEAT_REDRAFT, LEAD_SCHEDULED } from './scheduled-words.js'
 import type { LeadContextStore } from './context-store.js'
 import type { LeadContextFacts } from '@harnessdesk/protocol'
 
@@ -861,7 +862,7 @@ export class LeadControls {
     if (task.project && task.project !== this.options.project.path) await this.options.automaticProject?.(task.project)
     const key = `schedule-${task.id}-${slot}`
     await journal.setOrigin({ source: 'schedule', event: 'scheduled-run', subject: String(slot), url: null }, key)
-    await journal.appendMessage(key, `Scheduled: ${task.title}${task.goal.trim() === task.title.trim() ? '' : `\n${task.goal}`}`, 'schedule')
+    await journal.appendMessage(key, `${LEAD_SCHEDULED}${task.title}${task.goal.trim() === task.title.trim() ? '' : `\n${task.goal}`}`, 'schedule')
     const logicalGoalId = journal.state.budget!.logicalGoalId
     if (!task.approved || !this.options.freezeRepeat || !this.options.validateRepeat) {
       this.#requestInFlight = true; this.#automaticRequest = true; this.#detachContinue()
@@ -873,7 +874,7 @@ export class LeadControls {
     const perRun = leadLimitedCaps(journal.state.spendLimit, task.perRunCaps ?? original.caps)
     if (reason) {
       await journal.appendReply(`This run needs your approval: ${reason}`)
-      await journal.appendMessage(`${key}-changed`, `Draft a fresh reviewed plan for this recurring task. Repeat ${task.every} at ${task.at}, with ${leadNoSpendLimit(perRun.usdMicros) ? 'no spending limit' : `up to ${perRun.usdMicros} microdollars`} and ${perRun.rounds} rounds per run. ${task.goal}`, 'schedule')
+      await journal.appendMessage(`${key}-changed`, `${LEAD_REPEAT_REDRAFT} Repeat ${task.every} at ${task.at}, with ${leadNoSpendLimit(perRun.usdMicros) ? 'no spending limit' : `up to ${perRun.usdMicros} microdollars`} and ${perRun.rounds} rounds per run. ${task.goal}`, 'schedule')
       this.#requestInFlight = true; this.#requestConversation = false; this.#detachContinue()
       return { logicalGoalId, approved: false, reason }
     }

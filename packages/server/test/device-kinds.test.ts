@@ -219,22 +219,24 @@ const start = async (over: { readonly host?: Host; readonly soon?: boolean } = {
     addBroadcaster: (listener: (notification: WireNotification) => void) => over.host!.addBroadcaster(listener),
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached; return over.host!.attachPhoneLink(attached) },
     assistantProjects: () => over.host!.assistantProjects(),
+    accountNames: () => over.host!.accountNames(),
   } : {
     call: async (method: string, params: unknown) => {
       calls.push(method)
       sent.push({ method, params })
-      if (method === 'workspace/read') { reads.push(params); return snapshot }
+      if (method === 'workspace/read') { reads.push(params); return Object.hasOwn(answers, method) ? answers[method] : snapshot }
       if (fails && method === 'workspace/team/run/read') throw fails
       if (method === 'workspace/team/run/read') return RUN_PAGE
       if (method === 'goal/list') { if (failsGoals) throw failsGoals; return [{ goal: { id: 'goal-1', state: wrapped.includes('goal-1') ? 'wrapped' : 'open', root: '/work/acme-app' } }] }
       if (method === 'phone/state') return control!.state()
       if (method === 'phone/unpair') return {}
-      if (Object.hasOwn(answers, method)) return answers[method]
+      if (Object.hasOwn(answers, method)) { if (answers[method] instanceof Error) throw answers[method]; return answers[method] }
       return { echoed: method }
     },
     addBroadcaster: (listener: (notification: WireNotification) => void) => { broadcast = listener; return () => {} },
     attachPhoneLink: (attached: PhoneLinkControl) => { control = attached },
     assistantProjects: () => ({ offered: ['acme-app'], of: (folder: string) => folder === '/work/acme-app' ? 'acme-app' : null }),
+    accountNames: () => [{ typed: 'Private Client', agent: 'Agent A 2' }, { typed: 'Private', agent: 'Agent B 2' }],
   }
   running = await startPhoneLink(host as never, new Logger('test', { console: false }), {
     home, host: '127.0.0.1', includeLoopback: true, name: 'Studio', account, workspaceDelayMs: 20, relay: { heartbeatMs: 40, random: () => 0, maxBackoffMs: 20 },
@@ -510,7 +512,7 @@ const contract = { digest: 'd'.repeat(64), goal: 'Fix the banner', project: { id
 const LEAD = {
   revision: 7, wayOut: 'resume', canStop: true, stage: 'you-answer', settings: { name: 'lex', memory: 'later-value' }, spendUsdMicros: 77, activity: null,
   thread: {
-    state: 'awaiting-plan', olderMessages: 2, contract, budget: { leadUsdMicros: 77 },
+    state: 'awaiting-plan', olderMessages: 2, contract, budget: { leadUsdMicros: 77, caps: { usdMicros: 5, rounds: 3 } },
     messages: [{ id: 'm1', role: 'user', text: 'Fix it', at: 1, device: { label: 'later-value' } }, { id: 'm2', role: 'assistant', text: 'Which one?', at: 2, ask: { question: 'Which?', options: [{ id: 'o1', label: 'This' }, { id: 'o2', label: 'That' }], recommended: 'o1' } }],
     cards: [
       { id: 'plan-1', type: 'plan', revision: 3, contractDigest: contract.digest, at: 3, contract },
@@ -564,6 +566,111 @@ test('a switch turned on or off reaches the open page and the next call', async 
   await desk.turnTier(sim.id, 'run', false)
   assert.equal((await sim.request('workspace/session/send', send)).error.code, 'tierNotGranted')
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
+  sim.close()
+})
+
+test('a browser’s switches are changed one at a time, against what the desk holds', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  // A window that has not heard of the other's press names only its own switch.
+  await Promise.all([desk.turnTier(sim.id, 'run', true), desk.turnTier(sim.id, 'answer', true)])
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'run', 'answer'])
+  await desk.turnTier(sim.id, 'run', false)
+  await desk.turnTier(sim.id, 'answer', true)
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'answer'])
+  // A whole list, which would put back what the window had read, is not taken for a browser; one switch is not a phone's.
+  await assert.rejects(desk.setTiers(sim.id, ['read', 'run', 'answer']), /one at a time/)
+  assert.deepEqual(desk.state().devices[0]!.tiers, ['read', 'answer'])
+  await assert.rejects(desk.turnTier('nobody', 'run', true), /not paired/)
+  sim.close()
+})
+
+test('a slow snapshot says what the browser may do when it is sent, not when it was asked for', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  let answer: (value: unknown) => void = () => {}
+  await settled()
+  calls.length = 0
+  answers['workspace/read'] = new Promise(resolve => { answer = resolve })
+  const asked = sim.request('workspace/read', {})
+  await until(() => calls.includes('workspace/read'), 'the read to reach the host')
+  await desk.turnTier(sim.id, 'run', false)
+  answer({ ...snapshotOf(), capabilities: { startSession: true, attach: false, chooseModel: true, chooseAgent: true, choosePermissions: true, denyWithReason: true } })
+  const made = (await asked).result
+  assert.deepEqual([made.may, made.capabilities.denyWithReason], [{ start: false, answer: false }, false])
+  delete answers['workspace/read']
+  sim.close()
+})
+
+test('a refusal that names an account by the name typed for it reaches a browser with the agent’s own name', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'run', true)
+  const start = { text: 'Hello', key: KEY }, preview = { project: 'acme-app', goal: 'Fix it', flow: 'f', revision: 'r'.repeat(64), key: KEY }
+  answers['workspace/session/start'] = { id: '', problem: 'Private Client has no models available. Sign in to Private Client on the computer.', code: 'failed' }
+  assert.equal((await sim.request('workspace/session/start', start)).result.problem, 'Agent A 2 has no models available. Sign in to Agent A 2 on the computer.')
+  answers['workspace/team/preview'] = { key: KEY, problem: 'No agent on this computer can take the review seat now. Private Client is signed out; Private is not.', code: 'agentUnavailable' }
+  assert.equal((await sim.request('workspace/team/preview', preview)).result.problem, 'No agent on this computer can take the review seat now. Agent A 2 is signed out; Agent B 2 is not.')
+  // A sentence that was thrown, one cut to fit, and words that only look like the name.
+  for (const [thrown, said] of [
+    ['Reopen this conversation at the desk to continue with "Private Client".', 'Reopen this conversation at the desk to continue with "Agent A 2".'],
+    ['Sign in again on the computer to go on with Private Cl…', 'Sign in again on the computer to go on with Agent A 2'],
+    ['Privately, this phone cannot do that.', 'Privately, this browser cannot do that.'],
+  ] as const) {
+    answers['workspace/session/send'] = new Error(thrown)
+    assert.equal((await sim.request('workspace/session/send', { id: 'agent-a:s1', text: 'Hello', key: KEY })).error.message, said)
+  }
+  sim.close()
+})
+
+test('a browser is not sent the limits the desk writes to its Lead, only the task’s title', () => {
+  const at = (id: string, more: object) => ({ id, role: 'user', at: 1, state: 'answered', ...more })
+  const redraft = 'Draft a fresh reviewed plan for this recurring task. Repeat every day. Keep it to 5000000 microdollars and 6 rounds per run. Tidy the importer'
+  const long = `Tidy ${'the importer '.repeat(20)}`
+  const texts = (messages: object[]) => (browserDeskResult('lead/thread/read', { ...LEAD, thread: { ...LEAD.thread, messages } }, ['read']) as { messages: { text: string }[] }).messages.map(one => one.text)
+  assert.deepEqual(texts([
+    at('m1', { text: 'Scheduled: Tidy the importer\nKeep it to 6 rounds.', source: 'schedule' }), at('m2', { text: redraft, source: 'schedule' }),
+    // Stored before messages said where they came from: known by the desk's own words.
+    at('m3', { text: 'Scheduled: Weekly notes\nKeep it to 6 rounds.' }), at('m4', { text: redraft }),
+    at('m5', { text: 'What did it cost? 6 rounds.', source: 'person' }), at('m6', { text: 'Scheduled: is what I typed\n6 rounds', source: 'person' }),
+  ]), ['Scheduled: Tidy the importer', 'Scheduled: Tidy the importer', 'Scheduled: Weekly notes', 'Scheduled: Weekly notes', 'What did it cost? 6 rounds.', 'Scheduled: is what I typed\n6 rounds'])
+  // With no title before it, and one that would not fit a line.
+  assert.deepEqual(texts([at('m1', { text: redraft, source: 'schedule' })]), ['Scheduled run'])
+  const [line] = texts([at('m1', { text: `Scheduled: ${long}\n6 rounds`, source: 'schedule' })])
+  assert.ok(line!.startsWith('Scheduled: Tidy the importer') && line!.endsWith('…') && line!.length <= 131, String(line))
+})
+
+test('a plan that asks for more than the goal has is decided at the computer, and one that does not says its rounds', () => {
+  const lead = (caps: object | undefined, budget: unknown) => ({ ...LEAD, thread: { ...LEAD.thread, budget, cards: [{ ...LEAD.thread.cards[0]!, contract: { ...contract, caps } }] } })
+  const read = (caps: object | undefined, budget: unknown) => (browserDeskResult('lead/thread/read', lead(caps, budget), ['read', 'answer']) as { cards: { atDesk?: true; plan?: { rounds: number } }[] }).cards[0]!
+  const has = { leadUsdMicros: 77, caps: { usdMicros: 5, rounds: 3 } }
+  assert.deepEqual([read({ usdMicros: 5, rounds: 2 }, has).atDesk, read({ usdMicros: 5, rounds: 2 }, has).plan?.rounds], [undefined, 2])
+  for (const [why, caps, budget] of [['more money', { usdMicros: 6, rounds: 3 }, has], ['more rounds', { usdMicros: 5, rounds: 4 }, has], ['no limits known', { usdMicros: 5, rounds: 3 }, { leadUsdMicros: 77 }], ['none named', undefined, has]] as const) {
+    assert.equal(read(caps, budget).atDesk, true, why)
+    assert.ok(!JSON.stringify(read(caps, budget)).includes('usdMicros'), why)
+    assert.equal(browserMayDecide(lead(caps, budget), { cardId: 'plan-1', cardType: 'plan', expectedRevision: 3, contractDigest: contract.digest }), false, why)
+  }
+})
+
+test('a step is not allowed by a browser whose Answer went off while the desk was reading the question', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  await desk.turnTier(sim.id, 'answer', true)
+  const id = 'a'.repeat(64)
+  const row = { id, revision: 1, team: 'goal-1', run: 'run-1', card: 1, role: 'ship', target: 'acme-app', job: 'upload', input: {}, plugin: 'store', pluginName: 'Store', action: 'upload', sentence: 'Upload the build', parts: [{ text: 'Upload the build' }], details: [], undoable: false, fromNowOn: false, createdAt: 1, deadlineAt: Date.now() + 60_000 }
+  let read: (rows: unknown) => void = () => {}
+  answers['consent/pending/read'] = new Promise(resolve => { read = resolve })
+  answers['consent/pending/answer'] = row
+  const asked = sim.request('consent/pending/answer', { id, expectedRevision: 1, answer: 'allow' })
+  await until(() => calls.includes('consent/pending/read'), 'the question to be read')
+  await desk.turnTier(sim.id, 'answer', false)
+  read([row])
+  assert.equal((await asked).error.code, 'tierNotGranted')
+  assert.ok(!calls.includes('consent/pending/answer'))
+  await desk.turnTier(sim.id, 'answer', true)
+  await sim.request('consent/pending/answer', { id, expectedRevision: 1, answer: 'allow' })
+  assert.ok(calls.includes('consent/pending/answer'))
   sim.close()
 })
 
@@ -622,7 +729,7 @@ test('the Lead as a browser reads it: the words, and which of its cards are deci
   assert.deepEqual(made.messages[1]!.ask, { question: 'Which?', options: [{ id: 'o1', label: 'This' }, { id: 'o2', label: 'That' }], recommended: 'o1' })
   // A plan that repeats, one it cannot read whole, a result that is pushed on and a change of limits are the computer's.
   assert.deepEqual(made.cards.map(card => [card.id, card.type, card.atDesk ?? false]), [['plan-1', 'plan', false], ['plan-2', 'plan', true], ['plan-3', 'plan', true], ['res-1', 'result', false], ['res-2', 'result', true], ['bud-1', 'other', true]])
-  assert.deepEqual(made.cards[0]!.plan, { project: 'acme-app', steps: [{ title: 'Fix it', seats: [{ role: 'fixer', may: 'edit' }] }], checks: ['The tests pass'] })
+  assert.deepEqual(made.cards[0]!.plan, { project: 'acme-app', steps: [{ title: 'Fix it', seats: [{ role: 'fixer', may: 'edit' }] }], checks: ['The tests pass'], rounds: 3 })
   assert.deepEqual(made.actions, [{ kind: 'worker-approval', id: 'w1', request: 'pnpm install', role: 'fixer' }, { kind: 'check', id: 'c1', request: 'pnpm test', role: 'verify' }])
   for (const leak of ['later-value', 'Micros', '/home/dev', 'memory']) assert.ok(!JSON.stringify(made).includes(leak), leak)
   const asked = (cardId: string, cardType: string, over = {}) => ({ cardId, cardType, expectedRevision: 3, contractDigest: contract.digest, choice: 'approve', ...over })

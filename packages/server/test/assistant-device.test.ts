@@ -379,6 +379,17 @@ test('a phone’s Run page and list say the agent beside its account, and which 
   assert.doesNotMatch(JSON.stringify(browserResult('workspace/team/run/read', unread)), /Jane/)
 })
 
+test('the desk knows the name typed for an account, and says which agent it is', async t => {
+  const second = runtimeId('fake-2'), account = new FakeRuntime({ id: second })
+  Object.assign(account.info, { presentation: { ...account.info.presentation, name: 'Private Client' } })
+  let readable = true
+  const { host } = await desk(t, { runtime: account, accounts: { canAdd: () => false, isAccountRow: (info: RuntimeInfo) => info.id === second,
+    slotOf: (info: RuntimeInfo) => readable ? { agent: runtimeId('fake'), home: null, removable: info.id === second, asksName: info.id === second } : null } as unknown as AccountFactory })
+  assert.deepEqual(host.accountNames(), [{ typed: 'Private Client', agent: 'Fake Runtime 2' }])
+  readable = false
+  assert.deepEqual(host.accountNames(), [{ typed: 'Private Client', agent: 'Agent' }], 'an account whose record cannot be read is an agent and no more')
+})
+
 test('taking Start work or Read away, or closing the project, stops an assistant’s Flow before its Team is made', async t => {
   const { host, work, project, setTiers, pairAgain, setKind } = await desk(t)
   const flows = await host.call('workspace/team/flows', { project, ...ASSISTANT })

@@ -9,7 +9,7 @@ import {
 import { kindOf, PhoneCallError, PhoneLinkService, RelayLink, type AccountOffer, type Device, type PhonePolicy } from '@harnessdesk/phone-link'
 import { ASSISTANT_SURFACE, assistantDesk, assistantError, assistantParams, assistantResult } from './assistant-device.js'
 import { browserParams, browserResult } from './browser-device.js'
-import { BROWSER_DESK_SURFACE, browserDeskResult, browserMayDecide, browserRefusal, browserSurface, browserWords, DECIDE_AT_DESK, readsConversations } from './browser-desk.js'
+import { BROWSER_DESK_SURFACE, browserDeskResult, browserMayDecide, browserRefusal, browserRefusalWords, browserSurface, DECIDE_AT_DESK, readsConversations } from './browser-desk.js'
 import type { PhoneInvite, PhonePushStatus, RelayAccess, SealedPhonePush } from './harnessdesk-account.js'
 import type { Host } from './host.js'
 import type { Logger } from './log.js'
@@ -387,7 +387,7 @@ export const phoneActionRefusal = (method: string, params: unknown): string | nu
 }
 
 /** Starts the LAN listener against a running host and hands the window its controls. */
-export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
+export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' | 'attachPhoneLink' | 'assistantProjects'> & Partial<Pick<Host, 'accountNames'>>, logger: Logger, options: PhoneLinkOptions): Promise<RunningPhoneLink> {
   const log = logger.child('phone-link')
   let closed = false
   const controls = new Set<Promise<unknown>>()
@@ -455,7 +455,7 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
             return host.call('consent/pending/answer', { ...choice, device: phoneDeviceRef(device) })
           },
         }, device.tiers, method, parsed.params)
-        return desk ? browserDeskResult(method, settled, device.tiers) : settled
+        return desk ? browserDeskResult(method, settled, grantsNow(device), host.accountNames?.()) : settled
       }
       const answer = await host.call(parsed.method as HostMethodName, parsed.params as never)
       // A Flow step's question is pointed at the desk only when this phone cannot answer it: it may not answer at all,
@@ -472,16 +472,17 @@ export async function startPhoneLink(host: Pick<Host, 'call' | 'addBroadcaster' 
       // An open page reads its Run again by itself. What it finds, the list's row is made to say too.
       if (method === 'workspace/team/run/read') feed.pageRead((parsed.params as { readonly id: string }).id, phoneTeamRunLight(result as PhoneTeamRun))
       // A browser's answer is cut by name from what a phone would be sent: it never holds the phone's snapshot.
-      return desk ? browserDeskResult(method, result, device.tiers) : browser ? browserResult(method, result) : result
+      // With what it may do now and not when it asked, or a slow read would tell the page a switch is still on.
+      return desk ? browserDeskResult(method, result, grantsNow(device), host.accountNames?.()) : browser ? browserResult(method, result) : result
     } catch (error) {
-      if (error instanceof PhoneCallError) throw assistant ? assistantError(error.code) : browser ? new PhoneCallError(error.code, browserWords(error.message)) : error
+      if (error instanceof PhoneCallError) throw assistant ? assistantError(error.code) : browser ? new PhoneCallError(error.code, browserRefusalWords(error.message, host.accountNames?.() ?? [])) : error
       // The log names the code the phone is sent: an error with no wire code of its own goes out as `methodFailed`, and
       // logging the bare read as null said the phone got no code at all.
       const code = wireCodeOf(error) ?? 'methodFailed'
       log.info('phone request failed', { device: device.id, method, code })
       if (assistant) throw assistantError(code)
       const said = error instanceof Error ? error.message : String(error)
-      throw new PhoneCallError(code, browser ? browserWords(said) : said)
+      throw new PhoneCallError(code, browser ? browserRefusalWords(said, host.accountNames?.() ?? []) : said)
     }
   }
   const service = await PhoneLinkService.start({

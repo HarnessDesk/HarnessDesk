@@ -102,11 +102,16 @@ export interface BrowserLeadPlan {
   readonly project: string
   readonly steps: readonly { readonly title: string; readonly seats: readonly { readonly role: string; readonly may: CeilingLevel }[] }[]
   readonly checks: readonly string[]
+  /** The most rounds the whole goal may take. */
+  readonly rounds: number
   /** Where its result can be published once the person accepts it, as `owner/name`. */
   readonly repository?: string
 }
 
-/** Something of the Lead's the person decides. `atDesk`: this one is decided at the computer. */
+/**
+ * Something of the Lead's the person decides. `atDesk`: this one is decided at the computer. A plan that asks for more
+ * than the goal has now, in money or rounds, is one of those.
+ */
 export interface BrowserLeadCard {
   readonly id: string
   readonly revision: number
