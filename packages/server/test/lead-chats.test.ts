@@ -981,7 +981,7 @@ test('a queued renewal refused at later dispatch settles instead of remaining re
 
 test('a reset retry during the existing quota wait needs a fresh answer and sends nothing', async t => {
   const r = await rig(t, true); r.row('own'); r.holders.set('fixture:own', 'lead'); await r.service.read({ id: 'fixture:own' })
-  await r.service.incidents.ended('fixture:own', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Daily', windows: [{ label: 'Daily', usedPercent: 100, windowMinutes: 1440, resetsAt: 10_000 }] })
+  await r.service.incidents.ended('fixture:own', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'daily', windows: [{ label: 'Daily', usedPercent: 100, windowMinutes: 1440, resetsAt: 10_000 }] })
   const params = { id: 'fixture:own', text: 'Continue', retryAt: 'reset' as const }; r.authorize('lead/chat/send', params)
   await assert.rejects(r.service.send(params), /person.*answer/)
   assert.equal(r.calls.filter(call => call.method === 'send').length, 0)

@@ -33,7 +33,7 @@ export interface LimitReading {
 }
 
 /** What a meter says about an account whose turn has just failed, or null when it says nothing. */
-export const limitReadingOf = (report: UsageReport | null | undefined, now: number): LimitReading | null => {
+export const limitReadingOf = (report: Pick<UsageReport, 'lanes' | 'reached' | 'credits' | 'fetchedAt' | 'staleAfterMs' | 'error'> | null | undefined, now: number): LimitReading | null => {
   if (!report || report.error) return null
   const blocked = isBlocked(report)
   return { reached: report.reached !== null, blocked, resetsAt: blocked ? accountBackAt(report) : (reachedLaneOf(report) ?? bindingLane(report.lanes))?.resetsAt ?? null,

@@ -75,7 +75,7 @@ test('fake provider reset gives one retry at a time with no model request or all
   const created = await r.start()
   const reset = r.now() + 200
   r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
-    limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'persisted reset wait')
   const allowance = JSON.stringify(r.journal.state.budget)
@@ -90,7 +90,7 @@ test('fake provider reset gives one retry at a time with no model request or all
   assert.ok(r.now() >= reset)
   assert.match(r.prompts[1]!, /Continue from where you stopped\./)
   assert.match(r.prompts[1]!, /Lead/)
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
   r.fail(created.id, 'rateLimit')
   await r.nextRetry()
   await after(r, () => r.prompts.length === 3 ? true : null, 'second bounded retry')
@@ -115,8 +115,8 @@ test('credits asks immediately with eligible presentation candidates, then moves
   ] as const) {
     const unavailable = new FakeRuntime({ id: runtimeId(id), capabilities }); unavailable.loggedOut = signedOut
     r.host.register(unavailable); await unavailable.start()
-    if (reached) unavailable.getRateLimits = async () => ({ reached: 'Weekly' })
-    if (reached) unavailable.emit({ type: 'limits/updated', runtime: unavailable.info.id, limits: { reached: 'Weekly' } })
+    if (reached) unavailable.getRateLimits = async () => ({ reached: 'weekly' })
+    if (reached) unavailable.emit({ type: 'limits/updated', runtime: unavailable.info.id, limits: { reached: 'weekly' } })
   }
   const created = await r.start()
   r.fail(created.id, 'credits')
@@ -157,7 +157,7 @@ for (const held of [true, false]) test(held ? 'a person-held chat never creates 
 
 test('host restart mid-reset preserves the pending retry and reschedules exactly once', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'reset wait before restart')
   await r.stop()
@@ -172,7 +172,7 @@ test('host restart mid-reset preserves the pending retry and reschedules exactly
 
 test('a successful automatic retry clears its incident and emits completion from turn/completed alone', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
   r.fail(created.id, 'rateLimit')
   await r.nextRetry()
   await after(r, () => r.prompts.length === 2 ? true : null, 'retry')
@@ -185,7 +185,7 @@ test('a successful automatic retry clears its incident and emits completion from
 
 test('phone Stop during a queued reset cancels recovery instead of sending later', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before phone stop')
   Object.assign(r.runtime.info, { capabilities: { ...r.runtime.info.capabilities, interrupt: false } })
@@ -199,7 +199,7 @@ test('Stop revokes a retry already claimed but still awaiting ordinary send admi
   const entered = deferred()
   let release: (() => void) | undefined, hold = true, sendChecks = 0
   r.onResolve(async call => { if (hold && call.method === 'lead/chat/send' && ++sendChecks > 1) { hold = false; await new Promise<void>(resolve => { release = resolve; entered.resolve() }) } })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
   r.fail(created.id, 'rateLimit')
   const advancing = r.nextRetry()
   try {
@@ -215,7 +215,7 @@ test('Stop revokes a retry already claimed but still awaiting ordinary send admi
 
 test('take-over during waiting-reset cancels the retry and preserves policy, caps and approvals; hand-back permits fresh failures', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before take-over')
   const policy = policySnapshot(r)
@@ -233,7 +233,7 @@ test('take-over during waiting-reset cancels the retry and preserves policy, cap
 
 test('an overdue-on-restart reset fires exactly once through journal.execute without changing policy, caps or approvals', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 10_000, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 10_000, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before restart')
   await r.stop()
@@ -249,7 +249,7 @@ test('an overdue-on-restart reset fires exactly once through journal.execute wit
 
 test('changing the Lead key preserves a pending provider reset wait', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 2000, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 2000, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before key change')
   await r.service.deleteKey('anthropic')
@@ -287,7 +287,7 @@ test('a person-chosen reset retry uses the deterministic host continue and a new
 
 test('a direct send awaiting turn-start is busy to recovery and cannot queue a continue behind it', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 500, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 500, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'reset wait')
   const due = (await r.stored()).records[0].nextAt
@@ -308,7 +308,7 @@ for (const failAt of [2, 3]) test(`a late pre-effect retry admission failure (${
   const r = await rig(t), created = await r.start()
   let admissions = 0
   r.onResolve(async call => { if (call.method === 'lead/chat/send' && ++admissions >= failAt) throw new Error('Synthetic temporary admission refusal') })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await r.idle(); await r.nextRetry()
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.blocked === 1 ? true : null, 'retry re-armed after refused tool resolution')
@@ -323,7 +323,7 @@ test('a person turn superseding an undispatched retry inherits no automatic atte
   const entered = deferred()
   let release: (() => void) | undefined, admissions = 0
   r.onResolve(async call => { if (call.method === 'lead/chat/send' && ++admissions === 2) await new Promise<void>(resolve => { release = resolve; entered.resolve() }) })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   const advancing = r.nextRetry()
   try {
@@ -621,7 +621,7 @@ test('a stuck-chat retry the host schedules is refused once the goal\'s deadline
   const deadlineAt = Date.now() + 1000
   await r.host.leadAutonomy.setDeadline({ logicalGoalId: 'recovery-fixture', deadlineAt })
   r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
-    limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'persisted reset wait')
   // The autonomy store keeps real time, the retry clock is the rig's: wait until the deadline has really passed.
@@ -656,7 +656,7 @@ test('after a reset the desk sends a Lead chat on only with the account that ran
   for (const [then, now, goes] of WHO_NOW) {
     const r = await rig(t), created = await r.start(), name = `${then} then, ${now} now`
     signIn(r.runtime, then)
-    r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+    r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
     r.fail(created.id, 'rateLimit'); await r.idle()
     signIn(r.runtime, now)
     await r.nextRetry()
@@ -677,7 +677,7 @@ test('a sign-in that changes as the turn ends leaves nothing to compare with', a
   signIn(r.runtime, 'one')
   const read = r.runtime.getAccount
   r.runtime.getAccount = async () => { const answer = await read(); await new Promise(resolve => setTimeout(resolve, 30)); return answer }
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
   r.fail(created.id, 'rateLimit')
   r.runtime.emit({ type: 'account/changed', runtime: r.runtime.info.id })
   await r.idle()

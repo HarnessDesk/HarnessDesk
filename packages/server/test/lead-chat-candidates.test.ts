@@ -8,7 +8,7 @@ const alone = (runtime: string): string => runtime
 
 test('candidate reads refresh reached limits after reset and never expose backend ids', async () => {
   const runtime = new FakeRuntime()
-  const choices = await leadChatCandidates([runtime], undefined, new Map([[runtime.info.id, { reached: 'Weekly' }]]), alone)
+  const choices = await leadChatCandidates([runtime], undefined, new Map([[runtime.info.id, { reached: 'weekly' }]]), alone)
   assert.equal(choices.length, 1, 'the provider now reports fresh available credit')
   assert.equal(choices[0]?.name, runtime.info.presentation.name)
   assert.match(choices[0]!.key, /^agent-[a-f0-9]{16}$/)

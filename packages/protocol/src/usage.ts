@@ -901,7 +901,7 @@ export const laneRunsOutAt = (lane: UsageLane, now: number): number | null => {
 }
 
 /** Whether a report carries figures of its own: a measured window, or a prepaid balance. */
-export const hasReading = (report: UsageReport): boolean =>
+export const hasReading = (report: Pick<UsageReport, 'lanes' | 'credits'>): boolean =>
   report.lanes.some((lane) => laneDecides(lane) && isLaneKnown(lane)) ||
   (report.credits !== null &&
     (report.credits.unlimited === true || (typeof report.credits.remaining === 'number' && Number.isFinite(report.credits.remaining))))

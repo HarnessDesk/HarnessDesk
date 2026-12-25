@@ -44,7 +44,7 @@ const rig = async (t: TestContext) => {
 
 test('quota waits on the named provider window, retries twice, then asks; waiting costs no allowance', async t => {
   const r = await rig(t)
-  const limits = { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
+  const limits = { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
   await r.service.ended('fixture:chat', 'turn-1', { code: 'rateLimit', message: 'Quota for dev@example.com at /tmp/private/file' }, limits)
   assert.equal(r.service.get('fixture:chat')?.state, 'waiting-reset')
   assert.equal(r.service.get('fixture:chat')?.resetsAt, 5000)
@@ -79,12 +79,15 @@ test('the reset waited for is the limit an agent names by its id, or the spent o
   assert.equal(await resetOf({ reached: 'five-hour', lanes: [lane('five-hour', 100, 5000), lane('week', 100, 90_000)] }), 90_000, 'the last of two spent limits holds the account')
   assert.equal(await resetOf({ reached: 'large', lanes: [lane('week', 60, 90_000), lane('large', 100, 7000, 'Large')] }), 7000, 'one model is out: its own limit stopped the turn')
   assert.equal(await resetOf({ reached: null, lanes: [lane('week', 60, 90_000)] }), null, 'nothing is out, so there is no reset to wait for')
+  assert.equal(await resetOf({ reached: 'old', lanes: [lane('week', 60, 90_000), { ...lane('old', 100, 7000, 'Old'), inactive: true }] }), null, 'the limit of a model nobody uses stops nothing')
+  assert.equal(await resetOf({ reached: 'five-hour', lanes: [{ ...lane('five-hour', 100, 0), resetsAt: null }, lane('week', 100, 90_000)] }), null, 'one of two that gives no time leaves none to wait for')
+  assert.equal(await resetOf({ reached: 'spend_limit_reached', lanes: [lane('week', 100, 90_000)] }), null, 'a window does not say when the money is back')
 })
 
 test('an agent not switched on to work alone is not sent on when its allowance is back: the person is asked', async t => {
   const r = await rig(t)
   r.stayAsleep()
-  const limits = { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
+  const limits = { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
   await r.service.ended('fixture:chat', 'turn-1', { code: 'rateLimit', message: 'Quota' }, limits)
   assert.equal(r.service.get('fixture:chat')?.state, 'waiting-reset', 'nobody is asked before there is something to decide')
   await r.advance(5999)
@@ -171,7 +174,7 @@ test('missing or unmatched reset windows use one minute then five minutes and ad
   const r = await rig(t)
   await r.service.ended('fixture:chat', 'adapter', { code: 'network', message: 'Recovering', retrying: true })
   assert.equal(r.service.get('fixture:chat'), undefined)
-  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Weekly', windows: [{ label: 'Daily', usedPercent: 40, windowMinutes: 1440, resetsAt: 3000 }] })
+  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'weekly', windows: [{ label: 'Daily', usedPercent: 40, windowMinutes: 1440, resetsAt: 3000 }] })
   assert.equal(r.service.get('fixture:chat')?.resetsAt, null, 'a window with room says nothing about when the account is back')
   await r.advance(59_999); assert.equal(r.retries.length, 0)
   await r.advance(1); assert.equal(r.retries.length, 1)
@@ -292,14 +295,14 @@ test('a busy chat defers a due retry without consuming an automatic attempt', as
 
 test('a reset already in the past uses the one-minute backoff, including at initial failure', async t => {
   const r = await rig(t)
-  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: 1000, usedPercent: 100, windowMinutes: 1440 }] })
+  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'daily', windows: [{ label: 'Daily', resetsAt: 1000, usedPercent: 100, windowMinutes: 1440 }] })
   await r.advance(59_999); assert.equal(r.retries.length, 0)
   await r.advance(1); assert.equal(r.retries.length, 1)
 })
 
 test('an overdue persisted reset fires once after restart and preserves policy, caps and approvals', async t => {
   const r = await rig(t)
-  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: 2000, usedPercent: 100, windowMinutes: 1440 }] })
+  await r.service.ended('fixture:chat', 'one', { code: 'rateLimit', message: 'Quota' }, { reached: 'daily', windows: [{ label: 'Daily', resetsAt: 2000, usedPercent: 100, windowMinutes: 1440 }] })
   r.elapse(60_000); await r.restart(); await r.advance(0); await r.advance(60_000)
   assert.equal(r.retries.length, 1)
   assert.equal(JSON.stringify(r.state), r.before)
@@ -310,7 +313,7 @@ test('a chosen reset retry starts a fresh bounded generation and fires once on t
   const r = await rig(t)
   await r.service.ended('fixture:chat', 'one', { code: 'network', message: 'Offline' }); await r.advance(60_000)
   await r.service.ended('fixture:chat', 'two', { code: 'network', message: 'Offline' }); await r.advance(300_000)
-  await r.service.ended('fixture:chat', 'three', { code: 'rateLimit', message: 'Quota' }, { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: 400_000, usedPercent: 100, windowMinutes: 1440 }] })
+  await r.service.ended('fixture:chat', 'three', { code: 'rateLimit', message: 'Quota' }, { reached: 'daily', windows: [{ label: 'Daily', resetsAt: 400_000, usedPercent: 100, windowMinutes: 1440 }] })
   assert.equal(r.service.get('fixture:chat')?.attempts, 2)
   r.answer(); await r.service.beginRetry('fixture:chat', true)
   assert.equal(r.service.get('fixture:chat')?.attempts, 0)
@@ -376,7 +379,7 @@ test("consent counts only the person's own messages after a failed move releases
 })
 
 const chat = 'fixture:chat', spent = { code: 'rateLimit', message: 'Quota' } as const
-const until5000 = { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
+const until5000 = { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: 5000 }] }
 
 test('after a limit a chat goes on by itself only with the account that ran out, else the person is asked at once', async t => {
   for (const { name, meant, now, goes } of WHO) {
