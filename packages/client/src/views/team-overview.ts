@@ -122,6 +122,8 @@ export interface TeamOverviewInput {
   readonly team: string
   readonly seats: readonly TeamOverviewSeat[]
   readonly cards: readonly Intent[]
+  /** Cards of a Run a newer Run continues: readable, and nobody's work any more. */
+  readonly leftBehind?: ReadonlySet<number>
   readonly run: { readonly execution: FlowExecution; readonly startedAt: number | null } | null
   readonly findingRun?: FindingRunView | null
   readonly publicationOn?: boolean
@@ -216,7 +218,7 @@ export function teamTotals(input: TeamOverviewInput): RunStrip['total'] {
 export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; needsYou: NeedsYouItem[]; seats: SeatRow[] } {
   const execution = input.run?.execution.goal === input.team ? input.run.execution : null
   const rounds = execution?.rounds ?? []
-  const activeCards = input.cards.filter((card) => card.state !== 'done' && card.state !== 'abandoned').sort((a, b) => a.id - b.id)
+  const activeCards = input.cards.filter((card) => card.state !== 'done' && card.state !== 'abandoned' && !input.leftBehind?.has(card.id)).sort((a, b) => a.id - b.id)
   const ownerOf = (card: Intent): TeamOverviewSeat | undefined => {
     if (card.claim) return input.seats.find((seat) =>
       seat.record.session.runtime === card.claim?.runtime && seat.record.session.sessionId === card.claim?.sessionId)

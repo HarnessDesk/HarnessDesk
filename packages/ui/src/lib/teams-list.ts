@@ -14,6 +14,8 @@ export interface TeamListInput {
  readonly pendingConsent?: readonly import('@harnessdesk/client/views').LiveFlowConsent[] | null
  readonly execution: FlowExecution | null
  readonly overview: ReturnType<typeof teamOverview>
+ /** Cards of a Run a newer Run continues: history, so they are not unfinished work. */
+ readonly leftBehind?: ReadonlySet<number>
  /** The ended Run still owns a live original turn, as the timeline reads it. */
  readonly stopping?: boolean
  readonly total?: { readonly money: number | null; readonly turns: number | null }
@@ -63,7 +65,7 @@ export const teamNeedsSeat = (goal: GoalView | null | undefined, team: TeamState
  && !goal.waitingOn?.length && !goal.problem && goal.members?.length === 0 && team?.members.length === 0
  && team.intents.some(card => card.state === 'open')
 
-export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamListInput, prefs: TeamsPrefs = emptyPrefs): TeamListRow => {
+export const teamListRow = ({team,goal,execution,overview,total,stopping,leftBehind}: TeamListInput, prefs: TeamsPrefs = emptyPrefs): TeamListRow => {
  const seats = overview.seats
  const wrapped = goal?.goal.state === 'wrapped'
  const waiting = overview.needsYou[0]
@@ -72,7 +74,7 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping}: TeamL
  const needs = !wrapped && (needsSeat || Boolean(waiting || blocked || overview.run?.needsYou) || goal?.activity === 'needs-you' || execution?.state === 'stalled' || (execution?.end?.kind === 'unrouted' && !endedOnPersonAnswer(execution)) || Boolean(execution?.keptAnswer))
  const unreadSeats = seats.filter(one => one.state === 'unread')
  const workingSeats = seats.filter(one => one.state === 'working')
- const unfinished = team.intents.some(card => card.state !== 'done' && card.state !== 'abandoned')
+ const unfinished = team.intents.some(card => card.state !== 'done' && card.state !== 'abandoned' && !leftBehind?.has(card.id))
  const settled = !needs && workingSeats.length === 0 && !unfinished && !goal?.waitingOn?.length &&
   execution?.state !== 'running' && execution?.state !== 'stalled' && execution?.state !== 'stopped' &&
   (goal ? goal.activity === 'ready-to-wrap' : execution?.state === 'settled')

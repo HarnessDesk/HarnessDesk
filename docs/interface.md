@@ -2836,7 +2836,12 @@ Below 600px of content width the pane uses the compact list, grouped by state
 with Needs you first. Content width is the scroll body's client width, after its
 reserved scrollbar gutter. The pane measures itself, including space lost to
 a sidebar or dock, and restores the selected view when it widens. Set aside
-keeps its own lane while it contains work.
+keeps its own lane while it contains work: what a person abandoned, and what a
+Run left unfinished once a newer Run continues it. Such a card says **Left by an
+earlier Run** and asks for nothing: it raises no Needs you, no spinner and no
+unfinished count here or on the phone, and does not hold the Team back from
+**Ready to wrap**. No check starts on it, and it is given to nobody.
+A card the newer Run took over is that Run's own.
 
 **As a list.** Board · List switches the same jobs into a framed table. Filter
 jobs by words or state; All starts pressed, and the default order puts Needs
@@ -3865,6 +3870,7 @@ and the timeline reads **Stopped by you**. A Run somebody else stopped names
 them there, in the Teams list, in Details and at its end: **By an assistant** with the name
 the assistant gave, **By the Lead** or **By the desk**, with their reason. A
 stop of yours from elsewhere adds **From the command line** or **From a phone**.
+A reason that only says who stopped it is left out, so that is said once.
 A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the

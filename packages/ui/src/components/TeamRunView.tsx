@@ -102,9 +102,9 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
   const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
     cards={cards} pendingConsent={snapshot.pendingConsent} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
       const rows = rowsForStep(execution, view.model.rows, id)
-      const latest = [...rows].reverse().find(id => view.model.rows.find(row => row.id === id)?.kind === 'round')
       const person = [...rows].reverse().find(rowId => view.model.rows.find(row => row.id === rowId)?.kind === 'person')
-      view.onSelect(person ?? latest ?? `step:${id}`)
+      // The step itself, as the timeline chooses it: Details shows its newest card, and nothing at all for a bare round.
+      view.onSelect(person ?? `step:${id}`)
       if (person && owner) store.chooseWorkTool('details', 'run-details')
     }} faces={view.faces} faceTints={faceTints} doing={view.doing} /> : view.flow
   return <RunWorkspace {...view} home={snapshot.home} seatNames={new Map(seats.map(seat => [seat.record.id, { name: seat.name,

@@ -5263,8 +5263,9 @@ export class AcpRuntime implements AgentRuntime {
     for (const session of this.#sessions.values()) {
       session.agentDied()
       this.#tasks?.forget(session.id)
-      if (this.#isProbe(session.id)) this.#sessions.delete(session.id)
     }
+    // Every handle was the ended program's. Kept, it would be handed back for a conversation the next one never opened.
+    this.#sessions.clear()
     this.#optionProbeIds.clear()
     this.#probe = null
     this.#probeId = null

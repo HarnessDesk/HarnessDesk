@@ -78,6 +78,34 @@ export interface FlowStep {
    * decide, not Ready. Holds the word it answered.
    */
   readonly unrouted?: string
+  /** A newer Run continues the one that opened this card: it is history, and asks for nothing. */
+  readonly continued?: true
+}
+
+/** Whether a newer Run took over from this one: its cards stay readable, and nothing waits on them any more. */
+const continuedBy = (execution: Pick<FlowExecution, 'id'>, executions: readonly Pick<FlowExecution, 'continues'>[]): boolean =>
+  executions.some((other) => Boolean(other.continues) && other.continues === execution.id)
+
+/**
+ * The cards of every Run that a newer Run continues. They ask for nothing and keep nothing working. One that the newer
+ * Run took over is that Run's own card, not history.
+ */
+export const cardsLeftBehind = (executions: readonly Pick<FlowExecution, 'id' | 'continues' | 'rounds'>[]): ReadonlySet<number> => {
+  const cardsOf = (runs: typeof executions) => runs.flatMap((one) => one.rounds.flatMap((round) => round.cards))
+  const kept = new Set(cardsOf(executions.filter((one) => !continuedBy(one, executions))))
+  return new Set(cardsOf(executions.filter((one) => continuedBy(one, executions))).filter((card) => !kept.has(card)))
+}
+
+/** A Team's cards without the unfinished ones an earlier Run left behind: what there is to do, and what was done. */
+export const cardsInPlay = <C extends Pick<Intent, 'id' | 'state'>>(cards: readonly C[], executions: Parameters<typeof cardsLeftBehind>[0]): readonly C[] => {
+  const left = cardsLeftBehind(executions)
+  return left.size === 0 ? cards : cards.filter((card) => card.state === 'done' || !left.has(card.id))
+}
+
+/** The Run whose step a card is: the one that goes on, where a newer Run took the card over from the one it continues. */
+export const runOfCard = (intent: Pick<Intent, 'id' | 'role'>, executions: readonly FlowExecution[]): FlowExecution | undefined => {
+  const runs = executions.filter((one) => one.rounds.some((round) => round.role === intent.role && round.cards.includes(intent.id)))
+  return runs.find((one) => !continuedBy(one, executions)) ?? runs[0]
 }
 
 /**
@@ -118,6 +146,9 @@ export const endedOnPersonAnswer = (execution: Pick<FlowExecution, 'end' | 'roun
  * nothing is asking any more, so an unanswered card is no longer theirs to
  * answer and answering it would do nothing; a `done` card is unaffected,
  * since it already carries the answer it was given.
+ *
+ * A Run that a newer Run continues asks for nothing either, though it stays
+ * `stalled` for good: the newer one has its own cards for the same work.
  */
 export const flowStepOf = (
   intent: Intent,
@@ -134,17 +165,18 @@ export const flowStepOf = (
     }
   }
   if (!intent.role) return null
-  for (const execution of executions) {
-    if (execution.document.format !== 'agents') continue
-    if (!execution.rounds.some((round) => round.role === intent.role && round.cards.includes(intent.id))) continue
+  const execution = runOfCard(intent, executions.filter((one) => one.document.format === 'agents'))
+  if (execution?.document.format === 'agents') {
     const role = execution.document.flow.roles.find((one) => one.id === intent.role)
-    if (!role) continue
+    if (!role) return null
+    const continued = continuedBy(execution, executions)
     return {
       kind: role.kind,
       outcomes: role.kind === 'person' ? role.outcomes : [],
-      stopped: execution.state === 'stalled',
+      stopped: !continued && execution.state === 'stalled',
+      ...(continued ? { continued: true as const } : {}),
       ...(role.kind === 'check' ? { run: execution.id } : {}),
-      live: execution.state === 'running' || execution.state === 'stalled',
+      live: !continued && (execution.state === 'running' || execution.state === 'stalled'),
       ...(intent.state === 'done' && role.kind !== 'person' ? { fulfilled: true as const } : {}),
       // Only while that Run is the Goal's latest: a Run again answers it.
       ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
@@ -245,6 +277,11 @@ const settled = (evidence: CardEvidence | undefined, step?: FlowStep | null): Pl
 }
 
 export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, live, runStopped, flowStep }: PlaceInput): Placement => {
+  // The newer Run answers for this work: what finished here stays Ready, and nothing else asks for anything.
+  if (flowStep?.continued && intent.state !== 'abandoned') {
+    const ready = intent.state === 'done' && (forPerson || settled(evidence, flowStep).column === 'ready')
+    return ready ? { column: 'ready', why: null } : { column: 'aside', why: 'left by an earlier Run' }
+  }
   switch (intent.state) {
     case 'abandoned':
       return { column: 'aside', why: null }

@@ -45,6 +45,16 @@ test('the wire continuation previews the retained Team checkout and runs its che
   const checks = evidence.cards.flatMap(card => card.facts).map(one => one.record.fact).filter(one => one.kind === 'check')
   const actual = await realpath(cwd)
   assert.ok(checks.some(fact => fact.exit === 0 && fact.tail.trim() === actual), JSON.stringify(checks))
+  // The card the first Run left is history: no check starts on it, and the phone does not count it as work to do.
+  const left = earlier.rounds[0]!.cards[0]!
+  // Stopping the Run dropped it; the person can still put it back.
+  await d.host.teamPlane.intentAction(next.goal, left, 'reopen')
+  assert.equal(d.host.teamPlane.stateFor(next.goal).intents.find(one => one.id === left)?.state, 'open')
+  await assert.rejects(d.host.call('evidence/check/run', { room: next.goal, card: left, name: 'verify' }), /An earlier Run left this card, so no check starts on it\./)
+  const loose = await d.host.call('session/create', { runtime: d.runtimes[0]!.info.id, options: { cwd } })
+  await assert.rejects(d.host.call('goal/assign', { goal: next.goal, card: left, session: { runtime: loose.runtime, sessionId: loose.id } }), /An earlier Run left this card/)
+  const { items } = await d.host.call('workspace/read' as never, {} as never) as { items: { id: string; team?: { stageNote?: string } }[] }
+  assert.equal(items.find(one => one.id === next.goal)?.team?.stageNote, '2 of 2 done')
   const stale = await d.host.call('flow/preview', params)
   assert.equal(stale.token, null, 'a superseded Run cannot preview another successor')
   assert.ok(stale.problems.some(one => /newer Run/.test(one.text)), JSON.stringify(stale.problems))

@@ -5,7 +5,7 @@ import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
-import { runStopper, stoppedLine, stoppedTitle } from '@harnessdesk/client/views'
+import { ownStopReason, runStopper, stoppedLine, stoppedTitle } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
 import { roundWords } from '../lib/team-run-facts'
@@ -146,6 +146,11 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   // Who stopped it is said once, beside when, so the ending's own title does not say it again.
   const stopper = runStopper(header.end)
   const stoppedBy = stopper ? words(stoppedLine(stopper)) : null
+  // A stop's reason that only names who stopped it is left to that line.
+  const endingDetail = (detail: string | null): string | null => {
+    const said = stopper ? ownStopReason(detail) : detail
+    return said ? words(runReasonWords(said, execution?.document.flow.rules)) : null
+  }
   const quietEnding = (title: string): boolean => ['Settled', 'Stopped', 'Needs you'].includes(title) || (stopper !== null && title === stoppedTitle(stopper))
   const time = (row: typeof model.rows[number]) => {
     const duration = row.durationMs ?? (row.working && row.since !== null ? Math.max(0, now - row.since) : null)
@@ -157,7 +162,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             const cards = records.filter(one => ['card', 'check', 'person'].includes(one.kind))
             const asCards = cards.length > 1 || cards.some(one => one.kind === 'person' || one.pick || mayBeDocument(one.change))
             const reason = needsYou || quietEnding(row.title) ? null : words(row.title)
-            const detail = isEnd ? !needsYou && (reason || row.detail) ? [reason, row.detail ? words(runReasonWords(row.detail, execution?.document.flow.rules)) : null].filter(Boolean).join('\n') : undefined : row.detail ? words(row.detail) : undefined
+            const detail = isEnd ? !needsYou ? [reason, endingDetail(row.detail)].filter(Boolean).join('\n') || undefined : undefined : row.detail ? words(row.detail) : undefined
             const actions = isEnd && !needsYou ? endActions() : undefined
             const meta = [time(row), isEnd && stoppedBy].filter(Boolean).join(' · ') || undefined
             return <TimelineItem key={row.id} state={stepState(row, records)} data-row={row.id} data-kind={row.kind}
@@ -235,7 +240,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {[ending?.detail ? words(runReasonWords(ending.detail, execution?.document.flow.rules)) : null, stoppedBy].filter(Boolean).join(' · ')}
+          {[endingDetail(ending?.detail ?? null), stoppedBy].filter(Boolean).join(' · ')}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>

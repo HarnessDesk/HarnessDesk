@@ -141,6 +141,8 @@ import {
   type NoticeItem,
   type SeatCeiling,
   currentTurn,
+  cardsInPlay,
+  cardsLeftBehind,
   flowStepOf,
   isBusy,
   subagentsOutlastTurn,
@@ -632,6 +634,12 @@ export class PreviewFileTooLargeError extends Error {
 }
 
 const START_TIMEOUT_MS = 15_000
+
+/** Why a card a newer Run went on without is given to nobody. */
+const LEFT_BEHIND = 'An earlier Run left this card, and a newer one goes on without it.'
+
+/** Why an agent is not up, where opening one of its conversations is reason enough to ask it again. `unknown` may be a stop. */
+const ASKED_AT_OPEN: ReadonlySet<UnavailableReason> = new Set(['crashed', 'spawnFailed', 'unreadable', 'notInstalled'])
 /** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
 const ASSISTANT_TOOL_MS = 5 * 60_000
 /**
@@ -1135,6 +1143,8 @@ export class Host {
   /** Managed removals already stopping when host shutdown begins. */
   readonly #removalDisposals = new Set<Promise<void>>()
   readonly #coldRuntimes = new Set<string>()
+  /** Starts `#startForOpen` asked for, each until it ends: an open that comes meanwhile waits for the same one, as long as any, never for good. */
+  readonly #startingForOpen = new Map<string, Promise<unknown>>()
   readonly #runtimeSources = new Map<string, AgentRuntime>()
   readonly #runtimeCache: RuntimeCache
   readonly #observingRuntimes = new Map<string, Promise<void>>()
@@ -1859,6 +1869,7 @@ export class Host {
         cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
         push: (notification) => this.#push(notification),
         log: (message, details) => this.#logger.warn(message, details ?? {}),
+        leftBehind: (goal, card) => this.#leftBehind(goal, card),
         canMutateBoard: (goal) => {
           try {
             const document = this.#goalStore.read(goal)
@@ -2924,7 +2935,7 @@ export class Host {
       },
       sessionCwd: (session) => this.#sessionCwd(session.runtime, session.sessionId),
       claimable: (goal: string, card: number, session) => this.#goalClaimable(goal, card, session.runtime, session.sessionId),
-      overlap: (goal: string, card: number, session) => this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
+      overlap: (goal: string, card: number, session) => this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
       // A truly plain conversation (never kept as any Agent's Seat) has
       // nothing to adopt falsely — `opening` below hands it `agent: null`
       // either way, so it is not "loose" in the sense this check exists for.
@@ -4495,12 +4506,8 @@ export class Host {
    * Giving up waiting is not giving up: the attempt runs on, so the only
    * thing the deadline changes is whether one agent can keep the app shut.
    */
-  async #startOne(runtime: AgentRuntime, prepared = false): Promise<void> {
+  async #startOne(runtime: AgentRuntime, prepared = false, attempt = this.#startUnlessReady(runtime, prepared)): Promise<void> {
     const limit = this.options.startTimeoutMs ?? START_TIMEOUT_MS
-    const attempt = this.#waitForRuntimeStop(runtime).then(() => {
-      if (runtime.health().state === 'ready') return
-      return this.#beginRuntimeStart(runtime, prepared)
-    }).then(() => true, () => false)
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<'timeout'>((resolve) => {
       // Not unref'd: a runtime that never settles is the case this deadline is
@@ -4518,6 +4525,13 @@ export class Host {
       })
       return
     }
+  }
+
+  #startUnlessReady(runtime: AgentRuntime, prepared: boolean): Promise<unknown> {
+    return this.#waitForRuntimeStop(runtime).then(() => {
+      if (runtime.health().state === 'ready') return
+      return this.#beginRuntimeStart(runtime, prepared)
+    }).then(() => true, () => false)
   }
 
   #beginRuntimeStart(runtime: AgentRuntime, prepared: boolean): Promise<void> {
@@ -4613,6 +4627,29 @@ export class Host {
     if (runtime.health().state === 'ready') return
     await this.#beginRuntimeStart(runtime, false)
     check()
+  }
+
+  /**
+   * Opening a conversation asks an agent whose program ended, or would not come up when last asked, to start: once for
+   * each open, and waited for no longer than any start (`#startOne`). An agent connected over ACP never starts itself
+   * again. One that was stopped, or that this desk will not run, is left as it is. A conversation closed or removed
+   * during the wait is not opened after it.
+   */
+  async #startForOpen(runtime: AgentRuntime, session: SessionId): Promise<void> {
+    if (!this.#asksAtOpen(runtime)) return
+    const id = String(runtime.info.id)
+    let start = this.#startingForOpen.get(id)
+    if (!start) {
+      start = this.#startUnlessReady(runtime, false).finally(() => this.#startingForOpen.delete(id))
+      this.#startingForOpen.set(id, start)
+    }
+    const wanted = await this.registry.stillWantedAfter(runtime.info.id, session, this.#startOne(runtime, false, start))
+    if (!wanted || this.#disposed) throw new OpenUnavailableError()
+  }
+
+  #asksAtOpen(runtime: AgentRuntime): boolean {
+    const health = runtime.health()
+    return health.state === 'unavailable' ? ASKED_AT_OPEN.has(health.reason) : this.#startingForOpen.has(String(runtime.info.id))
   }
 
   async #waitForRuntimeStop(runtime: AgentRuntime): Promise<void> {
@@ -7427,11 +7464,17 @@ export class Host {
     return this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents : this.#goalStore.read(goal).board.intents
   }
 
+  /** Whether an earlier Run left this card, and a newer one goes on without it. */
+  #leftBehind(goal: string, card: number): boolean {
+    return cardsLeftBehind(this.#flows.executionsFor(goal)).has(card)
+  }
+
   #goalClaimable(goal: string, card: number, runtime: string, sessionId: string): boolean {
     return this.#claimableIn(this.#goalIntents(goal), goal, card, runtime, sessionId)
   }
 
   #claimableIn(intents: readonly Intent[], goal: string, card: number, runtime: string, sessionId: string, cwd?: string): boolean {
+    if (this.#leftBehind(goal, card)) return false
     /* A card a flow bound to one Seat is that Seat's alone; while the Seat is
        still opening, only that opening's own claim — the one GoalPlane.seat
        makes inside the same transaction — may take it. */
@@ -7593,7 +7636,7 @@ export class Host {
       if (!this.#claimableIn(intents, goal, card, runtime, sessionId, physical)) {
         /* A file conflict says which paths, and which card holds them: the
            person reading the stalled run has to know what to untangle. */
-        const overlap = this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
+        const overlap = this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
         if (overlap) throw new Error(`Refused: ${overlap}`)
         throw new Error('This card cannot be assigned now. Resolve its dependency, role or file conflict first.')
       }
@@ -13206,6 +13249,8 @@ export class Host {
     // too: all of them are handed the one handle.
     const release = this.registry.opening(runtime, id)
     try {
+      // Each waits for the agent on its own, so a close in between ends only the opens that were there before it.
+      await this.#startForOpen(agent, id)
       // Two calls arriving together — a send and the option write beside it —
       // must resume once between them, not once each.
       const already = this.#reattaching.get(key)
@@ -13561,8 +13606,10 @@ export class Host {
   }
 
   #coordinatedReopen<U>(runtime: AgentRuntime, id: SessionId, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
-    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U> {
+    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>, asked = false): Promise<U> {
     if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
+    // Before the open is admitted: an agent that starts ends every open it was already in the middle of.
+    if (!asked && this.#asksAtOpen(runtime)) return this.#startForOpen(runtime, id).then(() => this.#coordinatedReopen(runtime, id, optionsOf, complete, true))
     const hostKey = String(sessionKey(runtime.info.id, id))
     const observedOwner = runtime.resumeOwner(id)
     let held = this.#hostReopenWork.get(hostKey)
@@ -13601,7 +13648,7 @@ export class Host {
         check()
         const health = runtime.health()
         const runtimeKey = String(runtime.info.id)
-        const mayStart = health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey)
+        const mayStart = !this.#startingForOpen.has(runtimeKey) && (health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey))
         if (health.state !== 'ready' && mayStart) {
           const starting = this.#beginRuntimeStart(runtime, false)
           const waiting = { promise: starting, admission }
@@ -13676,7 +13723,8 @@ export class Host {
     cleanup?: (live: AgentSession, error: unknown, priorLive: boolean) => Promise<void>): Promise<{ live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }> {
     const priorLive = !!this.registry.get(runtime.info.id, id)?.live
     check()
-    if (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id))) await this.#ensureStarted(runtime)
+    if (!this.#startingForOpen.has(String(runtime.info.id)) &&
+      (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)))) await this.#ensureStarted(runtime)
     check()
     const name = runtime.info.presentation.name
     const health = runtime.health()
@@ -18298,7 +18346,9 @@ export class Host {
           get relayed() { return relayed ??= relays() }, wrapsOnDesk: (team: string) => this.#publications.unsettled(team) }
       },
       flowConsentTeams: () => new Set(this.#pendingFlowConsent().flatMap(row => row.team ? [row.team] : [])),
-      teams: async () => (await this.#goals.list()).map((view) => {
+      teams: async () => (await this.#goals.list()).map((goal) => {
+        // The phone counts, and waits on, what there is to do: never a card an earlier Run left behind.
+        const view = { ...goal, board: { ...goal.board, intents: cardsInPlay(goal.board.intents, this.#flows.executionsFor(goal.goal.id)) } }
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
           const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)

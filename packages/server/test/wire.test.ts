@@ -664,6 +664,8 @@ test('a runtime going unhealthy detaches its sessions and tells the client', asy
     options: { cwd: '/w' },
   })) as Session
 
+  const startAgain = harness.runtime.start.bind(harness.runtime)
+  harness.runtime.start = async () => { throw new Error('boom') }
   harness.runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'boom' })
   await client.until(() =>
     client.notifications.some((m) => 'method' in m && m.method === 'runtime/healthChanged'),
@@ -671,12 +673,56 @@ test('a runtime going unhealthy detaches its sessions and tells the client', asy
 
   // The transcript survives; only the live handle is gone.
   assert.equal(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))?.live, null)
-  // And an agent that is *down* is not a restart to heal: reopening a
+  // And an agent that will not start again is said to be down: reopening a
   // conversation into nothing would only fail later and less clearly.
   await assert.rejects(
     () => client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] }),
     /is not running: boom/,
   )
+  // Once it does start, the same message goes through.
+  harness.runtime.start = startAgain
+  await client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] })
+  assert.ok(harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))?.live)
+})
+
+test('an agent that was stopped, rather than one whose program ended, is not started by opening its conversation', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  let starts = 0
+  harness.runtime.start = async () => { starts += 1 }
+  harness.runtime.setHealth({ state: 'unavailable', reason: 'unknown', message: 'stopped' })
+  await assert.rejects(
+    () => client.call('turn/send', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, input: [{ type: 'text', text: 'x' }] }),
+    /is not running: stopped/,
+  )
+  assert.equal(starts, 0)
+})
+
+for (const coordinated of [true, false]) test(`a message sent after a close goes through, though one before it was waiting for the same start${coordinated ? '' : ', with an agent that keeps no resume owner'}`, async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  if (!coordinated) { harness.runtime.resumeOwner = undefined as never; harness.runtime.beginResumeAttempt = undefined as never }
+  const session = (await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: '/w' } })) as Session
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const send = (text: string) => client.call('turn/send', { ...at, input: [{ type: 'text', text }] })
+  let starts = 0
+  let up = (): void => {}
+  harness.runtime.start = async () => { starts += 1; await new Promise<void>((resolve) => { up = resolve }); harness.runtime.setHealth({ state: 'ready' }) }
+  harness.runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'boom' })
+  const before = assert.rejects(send('before'))
+  for (let i = 0; i < 200 && starts === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+  await client.call('session/close', at)
+  const after = send('after')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  up()
+  await before
+  await after
+  assert.equal(starts, 1)
 })
 
 test('sign-in is relayed to the runtime, and its outcome arrives as an event', async (t) => {

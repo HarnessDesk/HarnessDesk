@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { runtimeId, type FlowExecution, type FlowRun, type Intent } from '@harnessdesk/protocol'
+import { cardsLeftBehind, runtimeId, type FlowExecution, type FlowRun, type Intent } from '@harnessdesk/protocol'
 
 import { cardEvidence, checkView, ciView, diffView, prView } from '../preview/evidence-fixture'
 import { flowRoleOf, flowStepOf, evidenceForCard, placeCard, type PlaceInput } from './board-facts'
@@ -60,6 +60,52 @@ it('the card a Run stopped on is the person’s to decide, until a later Run ans
   const later = flowStepOf(card, undefined, [ended, again])
   expect(later?.unrouted).toBeUndefined()
   expect(place({ intent: card, flowStep: later })).toEqual({ column: 'ready', why: null })
+})
+
+describe('a card of a Run that a newer Run continues (#2953)', () => {
+  const flow = { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }, { id: 'referee', kind: 'person', outcomes: ['merged'] }] } }
+  const earlier = (state: string, role = 'writer') => ({ id: 'run-1', goal: 'g', state, document: flow, rounds: [{ role, cards: [1] }] }) as unknown as FlowExecution
+  const later = { id: 'run-2', goal: 'g', state: 'settled', continues: 'run-1', document: flow, rounds: [{ role: 'writer', cards: [2] }] } as unknown as FlowExecution
+  const placed = (card: Intent, run: FlowExecution, runs: readonly FlowExecution[], over: Partial<PlaceInput> = {}) => {
+    const flowStep = flowStepOf(card, undefined, runs.length ? [run, ...runs] : [run])
+    return place({ intent: card, flowStep, forPerson: flowStep?.kind === 'person', live: flowStep?.live ?? false, runStopped: flowStep?.stopped ?? false, ...over })
+  }
+  const aside = { column: 'aside', why: 'left by an earlier Run' }
+
+  it.each([
+    ['nobody took, its Run stopped short', intent({ state: 'open', role: 'writer' }), 'stalled', 'writer', 'needs'],
+    ['nobody took, its Run stopped by the person', intent({ state: 'open', role: 'writer' }), 'stopped', 'writer', 'todo'],
+    ['somebody still holds', intent({ state: 'claimed', role: 'writer', claim: HELD }), 'stalled', 'writer', 'needs'],
+    ['its Seat stopped', intent({ state: 'blocked', blockedBy: 'hand', blockedReason: 'No key', role: 'writer' }), 'stalled', 'writer', 'needs'],
+    ['waits for the person', intent({ state: 'open', role: 'referee' }), 'stalled', 'referee', 'needs'],
+  ] as const)('one that %s is set aside, and was not before', (_, card, state, role, before) => {
+    expect(placed(card, earlier(state, role), []).column).toBe(before)
+    expect(placed(card, earlier(state, role), [later])).toEqual(aside)
+  })
+
+  it('one that finished asks for nothing more, whatever its evidence says', () => {
+    const card = intent({ role: 'writer' })
+    const failed = { evidence: cardEvidence(1, [checkView({ exit: 1 })]) }
+    expect(placed(card, earlier('stalled'), [], failed).column).toBe('needs')
+    expect(placed(card, earlier('stalled'), [later], failed)).toEqual(aside)
+    expect(placed(card, earlier('stalled'), [later])).toEqual({ column: 'ready', why: null })
+  })
+
+  it('a card the newer Run took over is the newer Run’s, not history', () => {
+    const card = intent({ state: 'open', role: 'writer' })
+    const taken = { ...later, state: 'running', rounds: [{ role: 'writer', cards: [1, 2] }] } as unknown as FlowExecution
+    expect(cardsLeftBehind([earlier('stalled'), taken])).toEqual(new Set())
+    expect(placed(card, earlier('stalled'), [taken])).toEqual({ column: 'todo', why: null })
+    // Until a third Run continues that one too.
+    const third = { ...later, id: 'run-3', continues: 'run-2', rounds: [] } as unknown as FlowExecution
+    expect(cardsLeftBehind([earlier('stalled'), taken, third])).toEqual(new Set([1, 2]))
+    expect(placed(card, earlier('stalled'), [taken, third])).toEqual(aside)
+  })
+
+  it('the newer Run’s own cards are read as ever', () => {
+    const card = intent({ id: 2, state: 'open', role: 'writer' })
+    expect(placed(card, { ...later, state: 'stalled' }, [earlier('stalled')])).toEqual({ column: 'needs', why: 'run stopped' })
+  })
 })
 
 describe('work that is not finished', () => {
