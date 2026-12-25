@@ -237,6 +237,91 @@ test('at a reset nobody is there for, a rule or an unanswered card sends nothing
   }
 })
 
+/** Runs every timer due by `to` and returns with their work still going on. */
+const strike = (r: Rig, to: number): void => {
+  r.clock = to
+  for (const timer of r.timers.filter(timer => !timer.cancelled && timer.at <= to)) { timer.cancelled = true; timer.run() }
+}
+const offered = (r: Rig) => r.published.filter(one => one.incident?.choices.continue).length
+
+test('Continue is not offered while the desk may still go on by itself, however late it hears who is signed in', async t => {
+  for (const away of [false, true]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away })
+    let said = (): void => {}
+    const late = new Promise<null>(resolve => { said = () => resolve(null) })
+    const s = r.reopen({ signedInAs: async (_runtime, when) => when === 'turnEnds' ? late : null })
+    const ended = s.ended('codex', 's1', LIMIT)
+    while (!s.live('codex', 's1')) await new Promise(setImmediate)
+    // The reset comes and goes before the answer is in, so the card goes up after it.
+    r.clock = 1_000_000_000 + 2 * HOUR
+    said()
+    await ended
+    assert.deepEqual([s.list()[0]?.state, s.list()[0]?.choices.continue, offered(r)], ['asked', undefined, 0], 'the desk has not looked yet')
+    strike(r, r.clock)
+    await s.idle()
+    assert.deepEqual([sends(r).length, offered(r)], away ? [0, 1] : [1, 0])
+  }
+})
+
+test('a Continue pressed while the desk works out whether to go on is sent once, or refused as answered', async t => {
+  for (const away of [false, true]) {
+    const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+    let answer = (_may: boolean): void => {}
+    const may = new Promise<boolean>(resolve => { answer = resolve })
+    const s = r.reopen({ mayGoOn: () => may })
+    await s.ended('codex', 's1', LIMIT)
+    strike(r, 1_000_000_000 + HOUR + 1_250)
+    await new Promise(setImmediate)
+    const [view] = s.list()
+    assert.deepEqual([view?.state, view?.choices.continue], ['asked', undefined], 'a window that connects now is not offered it')
+    const pressed = s.decide({ incidentId: view!.incidentId, choice: 'continue', always: false }).then(() => 'taken', (error: unknown) => (error as Error).name)
+    answer(!away)
+    assert.equal(await pressed, away ? 'taken' : 'CarryOnStaleError')
+    await s.idle()
+    assert.deepEqual([sends(r).length, offered(r)], [1, away ? 1 : 0])
+  }
+})
+
+test('a look at the reset that fails leaves the question to the person', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  let fails = true
+  const s = r.reopen({ busy: () => { if (fails) throw new Error('The conversation could not be read.'); return false } })
+  await s.ended('codex', 's1', LIMIT)
+  strike(r, 1_000_000_000 + HOUR + 1_250)
+  await s.idle()
+  await new Promise(setImmediate)
+  assert.deepEqual([sends(r).length, offered(r), s.list()[0]?.choices.continue], [0, 1, true])
+  fails = false
+  await s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
+  assert.equal(sends(r).length, 1)
+})
+
+test('a desk started again after the reset does not offer Continue before it has looked', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = await rig(t, { dir, choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  for (const id of ['s1', 's2']) await before.service.ended('codex', id, LIMIT)
+  before.service.close()
+  // It quit while the first was being decided, so that one is written again before the second has its timer back.
+  const kept = await disk(before.file)
+  kept.records[0]!['state'] = 'deciding'
+  await writeFile(before.file, JSON.stringify(kept))
+  assert.equal(kept.records[1]!['sessionId'], 's2')
+
+  const r = await rig(t, { dir, choice: 'ask' })
+  r.clock = 1_000_000_000 + 3 * HOUR
+  const second = () => r.service.list().find(one => String(one.sessionId) === 's2')
+  let done = false
+  void r.service.restore().finally(() => { done = true })
+  while (!done) {
+    assert.equal(second()?.choices.continue, undefined, 'a window that connects as the desk starts')
+    await new Promise(setImmediate)
+  }
+  assert.deepEqual([second()?.state, second()?.choices.continue], ['asked', undefined])
+  await r.tick(r.clock)
+  assert.deepEqual(short(r.calls), ['resume codex s2', 'send codex s2'])
+})
+
 test('"Wait until reset" on the card is a yes for that one reset, through a restart, and not for the next', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

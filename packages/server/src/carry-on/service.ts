@@ -252,6 +252,10 @@ const side = (runtime: CarryOnRuntime | null, fallback: string, model?: string):
 export class CarryOnService {
   readonly #incidents: CarryOnIncidents
   readonly #timers = new Map<string, () => void>()
+  /** The incidents whose reset came and for which the desk is working out whether it goes on by itself. */
+  readonly #looking = new Set<string>()
+  /** A restart's records are read before their timers are armed again. */
+  #restoring = false
   /**
    * Per conversation, how many times the person has sent into it. Advanced synchronously on every send, incident or
    * not, and read again after every await of an operation that might send, so a message typed while carry-on was
@@ -428,7 +432,7 @@ export class CarryOnService {
       ...(record.link ? { link: { runtime: runtimeId(record.link.runtime), sessionId: makeSessionId(record.link.sessionId) } } : {}),
       ...(record.resetsAt !== null ? { resetsAt: record.resetsAt } : {}),
       ...(record.nextAt !== null && record.state === 'waiting-reset' ? { nextAt: record.nextAt } : {}),
-      openedAt: record.openedAt, choices: { ...(target ? { target } : {}), wait, ...(this.#back(record) ? { continue: true as const } : {}) }, others, alwaysScope: record.alwaysScope,
+      openedAt: record.openedAt, choices: { ...(target ? { target } : {}), wait, ...(this.#back(record) && !this.#looks(record) ? { continue: true as const } : {}) }, others, alwaysScope: record.alwaysScope,
       ...(record.note ? { note: record.note } : {}),
     }
   }
@@ -506,8 +510,14 @@ export class CarryOnService {
     const incident = record.incidentId
     const cancel = (this.ports.schedule ?? scheduleTimer)(() => {
       this.#timers.delete(key)
+      this.#looking.add(incident)
       const fence = this.#fence(record.runtime, record.sessionId)
-      void this.#incidents.serial(() => this.#due(record.runtime, record.sessionId, incident, fence)).catch(() => {})
+      void this.#incidents.serial(() => this.#due(record.runtime, record.sessionId, incident, fence)).catch(() => {}).finally(() => {
+        this.#looking.delete(incident)
+        // A look that failed left the card as it was: from here the question is the person's.
+        const left = this.#incidents.get(record.runtime, record.sessionId)
+        if (!this.#closed && left?.incidentId === incident && left.nextAt !== null && this.#back(left) && !this.#looks(left)) this.#publish(left)
+      })
     }, record.nextAt - this.#now())
     this.#timers.set(key, cancel)
   }
@@ -515,6 +525,14 @@ export class CarryOnService {
   /** An asked incident whose reset has come. One that may already have been sent on is not offered a second time. */
   #back(record: CarryOnRecord): boolean {
     return record.state === 'asked' && !record.uncertain && record.resetsAt !== null && record.resetsAt <= this.#now()
+  }
+
+  /**
+   * The desk has still to look at this incident itself, or is doing so (`#due`). Until it has, Continue is not offered:
+   * it may go on by itself, and the card would ask a question that then goes away.
+   */
+  #looks(record: CarryOnRecord): boolean {
+    return record.nextAt !== null && (this.#restoring || this.#looking.has(record.incidentId) || this.#timers.has(carryOnKey(record.runtime, record.sessionId)))
   }
 
   /**
@@ -941,6 +959,7 @@ export class CarryOnService {
    * again, saying the message may already have gone. A wait re-arms its timer.
    */
   async restore(): Promise<void> {
+    this.#restoring = true
     await this.#incidents.serial(async () => {
       for (let record of this.#incidents.all()) {
         const unresolved = (record.unwritten ?? []).filter(marker => marker.receipt && (marker.prospective || marker.anchor?.kind === 'continuation'))
@@ -979,7 +998,7 @@ export class CarryOnService {
             : { state: 'asked', nextAt: record.resetsAt !== null && record.resetsAt > this.#now() ? afterReset(record.resetsAt) : null })
         } else if (record.state === 'waiting-reset' || record.state === 'asked') this.#arm(record)
       }
-    })
+    }).finally(() => { this.#restoring = false })
   }
 
   // ------------------------------------------------------------ the steps

@@ -2710,6 +2710,8 @@ nothing is sent, and the card asks again and says so. Otherwise nothing is sent,
 asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the
 other places behind the same link, and no box, since going on now is for this once.
 The bell keeps a line of its own for it, and a Seat's card says the same on Work.
+**Continue** appears only once the desk has decided not to go on by itself, so it never
+comes up for a conversation that then goes on.
 The switch is on the agent's page in Settings › Runtimes, under **When an account
 runs out**, and on Settings › Lead; it is one switch, and it works with the Lead
 off. An agent that may not be left alone shows **Only while you're here** instead.
