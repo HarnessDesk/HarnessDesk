@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, st
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 
 import { isFullCommit, isGitSpecifier, isPackageDigest, parseGitSpecifier, type PluginInstallRecord, type PluginSource } from '@harnessdesk/protocol'
 
@@ -350,6 +350,7 @@ export const install = async (specifier: string, reviewed?: string, options: Ins
         'Read it again before installing.',
     )
     if (reviewed !== undefined && inspected.manifestDigest !== reviewed) throw changed()
+    if (options.source && !isDeepStrictEqual(inspected.manifest.source, options.source)) throw differentPackage(id, false)
 
     // Copied beside the target and checked there, then moved into place: the
     // installed copy is the checked one, and a refused install leaves the
@@ -403,6 +404,8 @@ export interface InstallOptions {
   readonly packageDigest?: string
   /** The address of the index the package came from, recorded so its update check reads that index. */
   readonly index?: string
+  /** The source as it was read for the review, an npm package's version and integrity with it: a lasting yes to a step is for that one. */
+  readonly source?: PluginSource
   /** The renames that move copies into place; a test passes one that fails part way. */
   readonly fs?: SwapFs
 }

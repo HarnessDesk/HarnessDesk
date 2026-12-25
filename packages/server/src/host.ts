@@ -511,10 +511,12 @@ export interface ExtensionHost extends CapabilityRegistry {
     update?: import('@harnessdesk/protocol').PluginUpdateReview
     replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
+    actions?: readonly import('@harnessdesk/protocol').PluginAction[]
+    stepsUnread?: true
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. `stillShown` throws when something the host added to that review has changed since. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string; readonly stillShown?: () => Promise<void> }): Promise<string>
   /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
   checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
   /** Puts back the copy a plugin's last update replaced. */
@@ -8652,7 +8654,7 @@ export class Host {
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
       pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
-      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+      consent: { view: project => this.#consentPolicy.view(project), review: (next, review) => this.#consentPolicy.review(next, review), checkReview: review => this.#consentPolicy.checkReview(review), set: input => this.#consentPolicy.set(input),
         propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },

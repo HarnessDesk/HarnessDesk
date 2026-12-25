@@ -1,3 +1,5 @@
+import { visibleLine } from '@harnessdesk/protocol'
+
 import { useSnapshot, useStore } from '../state/context'
 import { InstallPlugin } from './InstallPlugin'
 
@@ -19,7 +21,7 @@ export const PluginReview = () => {
     <InstallPlugin
       key={`${review.pluginId}:${review.manifestDigest}`}
       source={review.source}
-      reason={`${review.name} changed what it asks for. The new code loads once you agree here.`}
+      reason={`${visibleLine(review.name)} changed what it asks for. The new code loads once you agree here.`}
       onClose={() => store.closePluginReview()}
     />
   )

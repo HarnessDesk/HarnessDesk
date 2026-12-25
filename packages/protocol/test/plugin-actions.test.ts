@@ -12,6 +12,7 @@ import {
   PLUGIN_ACTION_LIMITS,
   readPluginActions,
   visibleLine,
+  visibleStepLine,
   visibleText,
 } from '../src/index.js'
 
@@ -122,6 +123,7 @@ test('a fact cut short or made to fit one line carries its whole value, with eve
 
 test('a value on one line has no gap to hide behind', () => {
   assert.equal(visibleLine('launch cut'), 'launch cut')
+  assert.equal(visibleStepLine('Upload {build_id}\u202e for testing'), 'Upload build id\\u202e for testing')
   assert.equal(visibleLine('one\ntwo\tthree  four'), 'one\\ntwo\\tthree  four')
   assert.equal(visibleLine(`draft${'\n'.repeat(900)}--everyone`), 'draft ⟨900 blank characters⟩ --everyone')
   assert.equal(visibleLine(`draft${' \u3000\u2800'.repeat(30)}--everyone`), 'draft ⟨90 blank characters⟩ --everyone')

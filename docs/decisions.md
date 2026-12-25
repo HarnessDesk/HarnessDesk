@@ -10585,6 +10585,11 @@ go through the same dialog. The digest is defined over files and links by
 path, without times or modes, so an index author can compute it from any
 unpacked copy.
 
+HarnessDesk keeps an index of its own at `https://harnessdesk.app/plugins.json`
+(owner, 2026-12-24). It stays off by default like any other: while no index is
+set, the page has one button that sets it, and nothing is saved or read until
+that is pressed.
+
 Uninstall deleted a plugin's stored secrets on one click from its page. A
 secret is not shown again, so deleting one costs a trip to the service that
 issued it. Uninstall now asks first from every place that offers it, names

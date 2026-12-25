@@ -15,10 +15,13 @@ import {
   type ConsentProposeResult,
   type PluginAction,
   type PluginInstance,
+  type PluginReviewStep,
+  type PluginReviewStepChoice,
+  type PluginSource,
 } from '@harnessdesk/protocol'
 
 import { repositoryRoot } from '../worktree.js'
-import { cellMode, UnreadablePolicyError, type ConsentBinding, type ConsentPolicyStore } from './store.js'
+import { cellMode, UnreadablePolicyError, type ConsentBinding, type ConsentCell, type ConsentPolicyStore } from './store.js'
 
 /**
  * Settings › Lead's table of plugin actions for one project: a row for every
@@ -95,6 +98,42 @@ export const consentBinding = (plugin: PluginInstance, action: PluginAction): Co
   }
 }
 
+/** A package being reviewed, before any of its code is on this desk. */
+export interface ReviewedPackage {
+  readonly id: string
+  readonly version?: string
+  readonly source: PluginSource
+  readonly actions: readonly PluginAction[]
+}
+
+interface InstalledStep { readonly plugin: PluginInstance; readonly action: PluginAction }
+/** The installed copy's steps, by id. */
+type InstalledSteps = ReadonlyMap<string, InstalledStep>
+
+/** Whether the tools that take a plugin's steps are known: one that is off or failed reports none. */
+const toolsKnown = ({ state }: PluginInstance): boolean => state.type === 'active'
+
+/** The mode a choice means for the installed copy. An Act given at its source is taken to hold for one whose tools are not known: it would once it runs. */
+const inForce = (cell: ConsentCell, { plugin, action }: InstalledStep): ConsentMode => {
+  const mode = typeof cell === 'string' || toolsKnown(plugin) ? cellMode(cell, consentBinding(plugin, action))
+    : cell.source === stable(plugin.identity.source) ? 'act' : 'ask'
+  return consentModeAllowed(action, mode) ? mode : 'ask'
+}
+
+/**
+ * Whether a lasting yes would hold for a package that is only being reviewed. What it is tied to includes the tools
+ * that take the step, which are known once the plugin runs. So where nothing known differs the yes is taken to hold:
+ * the review never says a step waits when it may start by itself. `unsure` where the code can have changed at the same
+ * source; a commit, and an npm version with its integrity, name one package.
+ */
+const heldAct = (cell: ConsentCell, next: ReviewedPackage, action: PluginAction, installed: InstalledStep | undefined): 'no' | 'yes' | 'unsure' => {
+  if (typeof cell === 'string' || cell.source !== stable(next.source)) return 'no'
+  // Known to be given to the copy that is installed: a version or a declaration that differs from that one's ends it.
+  if (installed && toolsKnown(installed.plugin) && inForce(cell, installed) === 'act' &&
+    (installed.plugin.identity.version !== next.version || stable(installed.action) !== stable(action))) return 'no'
+  return next.source.kind === 'git' || (next.source.kind === 'npm' && next.source.integrity !== undefined) ? 'yes' : 'unsure'
+}
+
 /** Why a mode cannot be set for an action, as the table's refusal says it; null where it can. */
 const notOffered = (action: PluginAction, mode: ConsentMode, verb: 'set' | 'proposed'): string | null =>
   consentModeAllowed(action, mode) ? null
@@ -104,9 +143,20 @@ const notOffered = (action: PluginAction, mode: ConsentMode, verb: 'set' | 'prop
         : `“${actionLabel(action.sentence)}” is asked about every time; Act cannot be proposed for it.`
       : `“${actionLabel(action.sentence)}” cannot be undone, so Observe is not offered for it: a dry run is left to the plugin, and nothing would put it right if it went ahead.`
 
+/** How each step starts, and nothing else of a review: what the person agrees to. */
+const outcome = (steps: readonly PluginReviewStep[]): string =>
+  JSON.stringify(steps.map(({ action, mode, chosen }) => [action.id, mode, chosen.filter((choice) => choice.mode !== mode).map((choice) => [choice.project, choice.mode])]))
+
+/** As many reviews as the plugin host keeps (`#reviewCalls`). */
+const REVIEWS_KEPT = 64
+
 export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
   readonly #plugins: () => readonly PluginInstance[]
+  /** What each review said of the steps, by the id the install gives back. */
+  /** Choices being made: git may take a while to say which project one is for. */
+  readonly #setting = new Set<Promise<unknown>>()
+  readonly #reviews = new Map<string, { readonly next: ReviewedPackage; readonly installed: InstalledSteps; readonly said: string }>()
 
   constructor(store: ConsentPolicyStore, plugins: () => readonly PluginInstance[]) {
     this.#store = store
@@ -140,7 +190,63 @@ export class ConsentPolicy {
     return { project, rows }
   }
 
-  async set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
+  /**
+   * How each step of a package would start here, before it is installed or updated. Its default holds where the person
+   * chose nothing. What they chose is kept by the plugin's id, also after an uninstall, so it decides again where it
+   * still applies, in whichever project that was. `review`: the id the install that follows is held to (`checkReview`).
+   */
+  async review(next: ReviewedPackage, review?: string): Promise<readonly PluginReviewStep[]> {
+    const installed = new Map(next.actions.flatMap(({ id }) => { const found = this.#find(next.id, id); return found ? [[id, found] as const] : [] }))
+    const steps = await this.#steps(next, installed)
+    if (review !== undefined) {
+      for (const old of [...this.#reviews.keys()].slice(0, Math.max(0, this.#reviews.size - REVIEWS_KEPT + 1))) this.#reviews.delete(old)
+      this.#reviews.set(review, { next, installed, said: outcome(steps) })
+    }
+    return steps
+  }
+
+  /**
+   * Throws when a step would start another way now than the review said: a choice was made for it since, one still being
+   * made counted in. Throws as well for a review no longer kept, since nothing can say what it said. The installed
+   * copy counts as it was then, so one that only stopped or started since changes nothing; the plugin host holds the
+   * install to the copy itself.
+   */
+  async checkReview(review: string): Promise<void> {
+    const shown = this.#reviews.get(review)
+    if (!shown) throw new Error('HarnessDesk no longer has the review you answered, so nothing was installed. Read it again before installing.')
+    await Promise.allSettled(this.#setting)
+    if (outcome(await this.#steps(shown.next, shown.installed)) !== shown.said) {
+      throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
+    }
+  }
+
+  async #steps(next: ReviewedPackage, copy: InstalledSteps): Promise<readonly PluginReviewStep[]> {
+    const { chosen, askUnchosen } = await this.#store.plugin(next.id)
+    return next.actions.map((action) => {
+      const mode: ConsentMode = askUnchosen ? 'ask' : action.defaultMode
+      const installed = copy.get(action.id)
+      const choices = [...chosen].flatMap(([project, cells]): PluginReviewStepChoice[] => {
+        const cell = Object.hasOwn(cells, action.id) ? cells[action.id] : undefined
+        if (cell === undefined) return []
+        const picked: ConsentMode = typeof cell === 'string' ? cell : 'act', act = picked === 'act' ? heldAct(cell, next, action, installed) : 'no'
+        const holds = consentModeAllowed(action, picked) && (picked !== 'act' || act !== 'no')
+        const now: ConsentMode = holds ? picked : 'ask'
+        const was = installed && inForce(cell, installed), unsure = now === 'act' && act === 'unsure'
+        if (now === mode && !unsure && (was === undefined || was === now)) return []
+        return [{ project, mode: now, ...(was !== undefined ? { was } : {}), ...(holds ? {} : { lapsed: picked }), ...(unsure ? { unsure: true as const } : {}) }]
+      })
+      return { action, mode, chosen: choices.sort((a, b) => a.project.localeCompare(b.project)) }
+    })
+  }
+
+  set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
+    const run = this.#set(input), done = (): void => { this.#setting.delete(run) }
+    this.#setting.add(run)
+    run.then(done, done)
+    return run
+  }
+
+  async #set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
     const project = await requireProject(input.project)
     const found = this.#find(input.plugin, input.action)
     if (!found) throw new Error('No installed plugin declares that action.')
@@ -189,7 +295,7 @@ export class ConsentPolicy {
     return this.view(project)
   }
 
-  #find(plugin: string, action: string): { readonly plugin: PluginInstance; readonly action: PluginAction } | undefined {
+  #find(plugin: string, action: string): InstalledStep | undefined {
     const instance = this.#plugins().find((candidate) => candidate.identity.id === plugin)
     const declared = instance?.actions?.find((candidate) => candidate.id === action)
     return instance && declared ? { plugin: instance, action: declared } : undefined
