@@ -114,31 +114,6 @@ test('what new work starts with changes all together or not at all, and the wind
   assert.equal(ok(await reader.call('client/agent', { runtime: 'tuned' })).model, 'large')
 })
 
-// The agent's own file said full access and never ask, new work here did not, and an assistant was told the first (2026-12-24).
-test('what an agent may do is told as new work here starts, not as the agent’s own file has it', async t => {
-  const { agent, assistant } = await rig(t)
-  agent.defaultSessionOptions = async (_cwd?: string, values: Values = {}) => controls({ approvals: 'never', ...values })
-    .map(one => one.id === 'approvals' && one.type === 'select' ? { ...one, recommendedValue: 'some' } : one)
-  const setter = await assistant({ settings: true })
-  const approvals = (answer: any) => ok(answer).options.find((one: any) => one.id === 'approvals').value
-  assert.equal(approvals(await setter.call('client/agent', { runtime: 'tuned' })), 'some')
-  assert.equal(approvals(await setter.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })), 'some', 'another setting changes nothing here')
-})
-
-test('a wide setting the person saved is told as a task from an assistant starts, which is without it', async t => {
-  const { host, agent, assistant, work } = await rig(t)
-  await host.call('workspace/open', { path: work })
-  const client = await assistant({ start: true, settings: true })
-  for (const saved of [{ approvals: 'never' }, { model: 'large', approvals: 'never', effort: 'endless' }, { approvals: 'all', effort: 'high' }]) {
-    await host.call('app/state/set', { patch: { draftValues: { tuned: saved } } })
-    const { options, model } = ok(await client.call('client/agent', { runtime: 'tuned' }))
-    ok(await client.call('brief/start', { brief: 'Fix it', cwd: work, seat: { runtime: 'tuned' } }))
-    const real = agent.opened.at(-1)!.session.options()
-    assert.deepEqual(options.map((one: any) => [one.id, one.value]), real.map(one => [one.id, one.currentValue]), JSON.stringify(saved))
-    assert.equal(model, real.find(one => one.id === 'model')!.currentValue)
-  }
-})
-
 test('a model that would also stop the agent asking is the person’s to choose', async t => {
   const { assistant } = await rig(t)
   const setter = await assistant({ settings: true })
@@ -314,65 +289,7 @@ test('a task from an assistant has its name before its work begins, and one with
   assert.deepEqual(named, ['What price.js exports', 'Read price.js'])
 })
 
-test('settings that could not be read are said to be that, never told from the agent’s own file', async t => {
-  const { host, agent, assistant } = await rig(t)
-  const client = await assistant({ settings: true })
-  const plain = agent.defaultSessionOptions.bind(agent)
-  // Only the reading a task starts by fails: what the person saved is still there to read, and is not what a task has.
-  await host.call('app/state/set', { patch: { draftValues: { tuned: { approvals: 'never', effort: 'high' } } } })
-  agent.reading = async values => { if (values['effort'] && !values['approvals']) throw new Error('The disk is full.') }
-  assert.equal((await client.call('client/agent', { runtime: 'tuned' })).error?.message, 'The disk is full.')
-  agent.reading = null
-  await host.call('app/state/set', { patch: { draftValues: { tuned: {} } } })
-  // Its own file never asks, and new work here asks: with the second read gone, only the file's word would be left.
-  agent.defaultSessionOptions = async (cwd, values = {}) => {
-    if (Object.keys(values).length > 0) throw new Error('The disk is full.')
-    return (await plain(cwd, { approvals: 'never' })).map(one => one.id === 'approvals' ? { ...one, recommendedValue: 'some' } as ConfigOption : one)
-  }
-  const shown = await client.call('client/agent', { runtime: 'tuned' })
-  assert.equal(shown.error?.message, 'The disk is full.', JSON.stringify(shown))
-})
-
-test('a change is answered with what a task then starts with, and is not kept where that cannot be read', async t => {
-  const { host, agent, assistant } = await rig(t)
-  const client = await assistant({ settings: true })
-  const save = async (values: object) => { await host.call('app/state/set', { patch: { draftValues: { tuned: values } } }) }
-  const saved = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned
-  const set = () => client.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })
-  await save({ approvals: 'never' })
-  // Only the reading a task starts by leaves the wide choice out.
-  agent.reading = async values => { if (values['effort'] === 'high' && !values['approvals']) throw new Error('The disk is full.') }
-  assert.equal((await set()).error?.message, 'The disk is full.')
-  assert.deepEqual(await saved(), { approvals: 'never' }, 'nothing was kept')
-  agent.reading = null
-  const answer = ok(await set())
-  assert.deepEqual(await saved(), { approvals: 'never', effort: 'high' }, 'the person’s own choice stays theirs')
-  assert.deepEqual(answer.options.map((one: any) => [one.id, one.value]), [['model', 'small'], ['effort', 'high'], ['fast', false], ['approvals', 'some'], ['voice', 'plain']])
-  assert.deepEqual(ok(await client.call('client/agent', { runtime: 'tuned' })).options, answer.options, 'and it reads the same afterwards')
-})
-
-test('a choice is offered only where the setter would take it, judged on what the person saved', async t => {
-  const { host, agent, assistant } = await rig(t)
-  const client = await assistant({ settings: true })
-  // An automatic reviewer the person chose: a task starts without it, and the approvals beside it are still theirs to change.
-  const plain = agent.defaultSessionOptions.bind(agent)
-  agent.defaultSessionOptions = async (cwd, values = {}) => [...await plain(cwd, values), { id: 'reviewer', type: 'select', category: '_permissions', label: 'Reviewer',
-    currentValue: String(values['reviewer'] ?? 'person'), choices: [{ value: 'person', label: 'The person' }, { value: 'automatic', label: 'Automatic', risk: 'elevated' }] }] as readonly ConfigOption[]
-  const offered = async () => {
-    const { options } = ok(await client.call('client/agent', { runtime: 'tuned' }))
-    const one = options.find((one: any) => one.id === 'approvals'), all = one.choices.find((choice: any) => choice.value === 'all')
-    return { value: one.value, reviewer: options.find((one: any) => one.id === 'reviewer').value, all: one.refused === undefined && all.refused === undefined }
-  }
-  const taken = async () => (await client.call('client/agent/set', { runtime: 'tuned', set: { approvals: 'all' } })).error === undefined
-  await host.call('app/state/set', { patch: { draftValues: { tuned: { reviewer: 'automatic' } } } })
-  assert.deepEqual(await offered(), { value: 'some', reviewer: 'person', all: false })
-  assert.equal(await taken(), false)
-  await host.call('app/state/set', { patch: { draftValues: { tuned: {} } } })
-  assert.deepEqual(await offered(), { value: 'some', reviewer: 'person', all: true })
-  assert.equal(await taken(), true)
-})
-
-test('a name the agent does not answer holds no task up, and its late answer puts no older name back', { timeout: 20_000 }, async t => {
+test('a name the agent does not answer holds no task up', { timeout: 20_000 }, async t => {
   const { host, agent, assistant, work } = await rig(t)
   await host.call('workspace/open', { path: work })
   const peer = await assistant({ start: true })
@@ -388,14 +305,9 @@ test('a name the agent does not answer holds no task up, and its late answer put
   assert.equal(agent.opened[0]!.session.sent.length, 1, 'the work began')
   assert.equal(ok(await peer.call('brief/read', { run })).outcome, null, 'and is found under its own number')
   const at = { runtime: agent.info.id, sessionId }
-  await host.call('session/setTitle', { ...at, title: 'An early one' })
   await host.call('session/setTitle', { ...at, title: 'The person’s own' })
-  answer(); await new Promise(resolve => setTimeout(resolve, 50))
-  // The agent took the older name last, so it was told the newest again.
-  assert.deepEqual(agent.titles, ['An early one', 'The person’s own', 'Retries', 'The person’s own'])
-  for (const list of [await host.call('session/index', {}), await host.call('session/list', { runtime: agent.info.id })]) {
-    assert.equal(list.data.find(one => one.id === sessionId)?.title, 'The person’s own')
-  }
+  assert.deepEqual(agent.titles, ['The person’s own'], 'nor the person’s own name for it')
+  answer()
 })
 
 test('a name that is refused, or a permission taken back while it is asked for, leaves the start as it should be', async t => {

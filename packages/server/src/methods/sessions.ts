@@ -21,7 +21,6 @@ import {
   type SessionId,
   type SessionOptions,
   type HostParams,
-  sessionKey,
   type HostResult,
 } from '@harnessdesk/protocol'
 
@@ -289,38 +288,6 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   // The adapter can announce a new session before it returns its id for pinning.
   if (test) ctx.push({ method: 'event', params: { runtime: created.runtime, event: { type: 'session/started', session: created } } })
   return created
-}
-
-/** The names of one conversation on their way to its agent: how many it has not answered yet, and the newest one it has. */
-interface Naming { pending: number; newest: { readonly asked: number; readonly title: string } | null }
-const naming = new WeakMap<object, Map<string, Naming>>()
-let namesAsked = 0
-
-/**
- * Names a conversation in the agent's own store. An agent can take minutes to
- * answer, and one that takes an older name after a newer one has put the older
- * one back, there and in the list. It is then given the newer one again.
- */
-async function nameInAgent(ctx: HostContext, runtime: RuntimeId, params: HostParams<'session/setTitle'>): Promise<void> {
-  const id = makeSessionId(params.sessionId), key = sessionKey(runtime, id)
-  const all = naming.get(ctx.state) ?? new Map<string, Naming>()
-  naming.set(ctx.state, all)
-  const own: Naming = all.get(key) ?? { pending: 0, newest: null }
-  all.set(key, own)
-  own.pending += 1
-  try {
-    for (let { title } = params; ; title = own.newest.title) {
-      const asked = ++namesAsked
-      await (await ctx.sessions.live(params)).setTitle(title)
-      if (own.newest && own.newest.asked > asked) continue
-      own.newest = { asked, title }
-      ctx.sessionIndex.setTitle(runtime, id, title.trim() || null)
-      return
-    }
-  } finally {
-    own.pending -= 1
-    if (own.pending === 0) all.delete(key)
-  }
 }
 
 /**
@@ -663,10 +630,10 @@ export const sessionMethods = {
     // bottom, which is how three conversations on one agent stayed three
     // rows all called after the agent.
     if (runtime.info.capabilities.nameHistory) {
-      await nameInAgent(ctx, runtime.info.id, params)
-      return null
+      await (await ctx.sessions.live(params)).setTitle(params.title)
+    } else {
+      await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
     }
-    await ctx.names.set(runtime.info.id, makeSessionId(params.sessionId), params.title)
     ctx.sessionIndex.setTitle(runtime.info.id, makeSessionId(params.sessionId), params.title.trim() || null)
     return null
   },

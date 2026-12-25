@@ -9,7 +9,7 @@ import {
 import { readRuntimeAccount } from './account-reads.js'
 import type { HostContext } from './methods/context.js'
 import { runtimeMethods } from './methods/runtimes.js'
-import { deskPhoneProjectRoots, phoneSessionValues, PhoneWorkRefusal } from './phone-work.js'
+import { deskPhoneProjectRoots } from './phone-work.js'
 import { savedWorkspaceFolder } from './state.js'
 
 /**
@@ -106,24 +106,17 @@ export function refuseAssistantOption(options: readonly ConfigOption[], option: 
   return null
 }
 
-/**
- * `saved` is the controls as a change is judged, on what the person saved: a
- * choice refused there is not offered here, whatever the task itself starts on.
- */
-const optionOf = (options: readonly ConfigOption[], option: ConfigOption, saved: readonly ConfigOption[]): ClientAgentOption => {
-  const kept = findOption(saved, option.id)
-  const refusal = (value: OptionValue) => value === option.currentValue ? null
-    : refuseAssistantOption(options, option, value) ?? (kept ? refuseAssistantOption(saved, kept, value) : null)
+const optionOf = (options: readonly ConfigOption[], option: ConfigOption): ClientAgentOption => {
   const shown = {
     id: option.id, label: option.label, value: option.currentValue, type: option.type,
     ...(option.description ? { description: option.description } : {}), ...(option.category ? { category: option.category } : {}),
   }
   if (option.type === 'boolean') {
-    const why = refusal(!option.currentValue)
+    const why = refuseAssistantOption(options, option, !option.currentValue)
     return { ...shown, ...(why ? { refused: why } : {}) }
   }
   const choices = option.choices.map(choice => {
-    const why = refusal(choice.value)
+    const why = refuseAssistantOption(options, option, choice.value)
     return { value: choice.value, label: choice.label, ...(choice.description ? { description: choice.description } : {}), ...(why ? { refused: why } : {}) }
   })
   // With nothing else to pick, the reason is the setting's and is said once.
@@ -189,11 +182,6 @@ const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): ne
   throw error
 }
 
-/** The controls as a task started now stands on them, by the reading that starts one, so the two cannot say different things. */
-const asTaskStarts = async (ctx: HostContext, runtime: AgentRuntime, preferences = ctx.state.state.preferences): Promise<readonly ConfigOption[]> =>
-  await defaultsReader(ctx, runtime.info.id)(await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], preferences,
-    async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true))
-
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
 async function starting(ctx: HostContext, runtime: AgentRuntime) {
   await ctx.runtimes.ensureStarted(runtime)
@@ -225,26 +213,11 @@ function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>)
   return next
 }
 
-/** The controls with what the agent recommends for this model standing in where nothing is saved, as new work in the app starts. */
-async function withRecommended(read: ReturnType<typeof defaultsReader>, values: Readonly<Record<string, OptionValue>>, options: readonly ConfigOption[]): Promise<readonly ConfigOption[]> {
-  const profiled = options.some(one => one.category === '_profile' && Boolean(values[one.id]) && !one.disabled)
-  const recommended = Object.fromEntries(Object.entries(recommendedOptionValues(options)).filter(([one]) =>
-    !Object.hasOwn(values, one) && !(profiled && findOption(options, one)?.category === 'model')))
-  return Object.keys(recommended).length > 0 ? await read(modelFirst({ ...recommended, ...values }, options)) : options
-}
-
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
   const runtime = agentCalled(ctx, params.runtime)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
-  const { read, values, options: declared } = await starting(ctx, runtime)
-  // The agent's own file, or a choice the person saved, can say "never ask" where a task here asks: an assistant is told
-  // what will hold. Where the desk refuses those choices, so does a start, and the settings are shown to be put right. A
-  // read that failed is said as that: what was read before it can name more access than a task has, or less.
-  const options = await asTaskStarts(ctx, runtime).catch((error: unknown) => {
-    if (error instanceof PhoneWorkRefusal) return withRecommended(read, values, declared)
-    throw error
-  }).catch(unread(ctx, runtime))
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option, declared)) }
+  const { options } = await starting(ctx, runtime)
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 
 /**
@@ -270,28 +243,25 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
     const value = option.type === 'boolean' && (asked === 'true' || asked === 'false') ? asked === 'true' : asked
     const why = refuseAssistantOption(options, option, value)
     if (why !== null) return refused(`${option.label}: ${why}`)
-    const wanted = modelFirst({ ...values, [optionId]: value }, options)
-    const next = await withRecommended(read, wanted, await read(wanted))
+    let wanted = modelFirst({ ...values, [optionId]: value }, options)
+    let next = await read(wanted)
+    // What the agent recommends for this model stands in where nothing is saved, as it does in the app.
+    const profiled = next.some(one => one.category === '_profile' && Boolean(wanted[one.id]) && !one.disabled)
+    const recommended = Object.fromEntries(Object.entries(recommendedOptionValues(next)).filter(([one]) =>
+      !Object.hasOwn(wanted, one) && !(profiled && findOption(next, one)?.category === 'model')))
+    if (Object.keys(recommended).length > 0) next = await read(modelFirst({ ...recommended, ...wanted }, next))
     if (next.length > 0 && findOption(next, optionId)?.currentValue !== value) return refused(`${name} did not take that value for ${option.label}.`)
     if (widened(options, next, option.id, stored)) return refused(`${option.label}: changing it would also let the agent do more, so the person changes it in HarnessDesk.`)
     values = kept(wanted, next, options)
     options = next
   }
-  const draftValues = () => {
-    const all = ctx.state.state.preferences['draftValues']
-    return { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values }
-  }
-  // What a task then starts with, read before anything is kept: a change whose outcome cannot be told is not made.
-  const starts = await asTaskStarts(ctx, runtime, { ...ctx.state.state.preferences, draftValues: draftValues() }).catch((error: unknown) => {
-    if (error instanceof PhoneWorkRefusal) return options
-    throw error
-  }).catch(unread(ctx, runtime))
   // The person's own choice, made while the agent was asked, is the newer one.
   if (JSON.stringify(savedDefaults(ctx, id)) !== JSON.stringify(stored)) return refused(`The person has just changed ${name}’s settings in HarnessDesk. Read them again first.`)
   ctx.assistant?.stillAllowed()
-  await ctx.state.setPreferences({ draftValues: draftValues() })
+  const all = ctx.state.state.preferences['draftValues']
+  await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
-  return { ...await agentOf(ctx, runtime), options: starts.map(option => optionOf(starts, option, options)) }
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
 }
 
 export function clientProjects(ctx: HostContext): readonly ClientProject[] {
