@@ -672,7 +672,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
               const outcome = intent.state === 'done' && !reason ? intent.outcome : null
               return [copy.holderName, copy.note, reason, stateWords,
-                outcome, ...intent.files,
+                outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
             }} renderRow={(intent, columns) => (
             <IntentCard key={intent.id} listGrouped={layout.compact} listColumns={columns} intent={intent} room={room} attempt={attempts.get(intent.id)}
@@ -858,6 +858,9 @@ const StopWork = ({
  */
 import { seatCeilingOf } from '../lib/ceilings'
 import { CeilingChip } from './CeilingChip'
+
+/** A reason standing on a line of its own starts as a sentence does. */
+const sentence = <T extends string | null>(words: T): T => (words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : words) as T
 
 const IntentCard = ({
   listColumns,
@@ -1082,8 +1085,8 @@ const IntentCard = ({
     : checksNow.every(one => chipOf(one).outcome === 'passed') ? 'Passed' : 'Not passed'
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-  const reason = (listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null)
-  const visibleOutcome = intent.state === 'done' && !reason ? intent.outcome : null
+  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null))
+  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(intent.outcome) : null
   const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
@@ -1112,7 +1115,7 @@ const IntentCard = ({
     {listColumns ? (
       <TableRow interactive tabIndex={-1} data-task-target={intent.id} data-job={intent.id}>
         <TableCell className="whitespace-normal min-w-0 max-w-0">
-          <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{intent.role}</Chip></>}</span>
+          <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{stepName(intent.role)}</Chip></>}</span>
           {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
@@ -1148,7 +1151,7 @@ const IntentCard = ({
           {diff?.record.fact.kind === 'diff' ? <span title={standingWords(diff.freshness)}><ChangeStats added={diff.record.fact.added} removed={diff.record.fact.removed} />{!isCurrent(diff.freshness) && <Text role="meta"> · stale or unknown</Text>}</span> : <Text role="meta">—</Text>}
         </TableCell>}
         {listColumns.has('updated') && <TableCell numeric className={JOB_COLUMN_CLASS.updated}><Text role="meta" numeric title={new Date(intent.updatedAt).toLocaleString()}>{describeAge(now - intent.updatedAt)}</Text></TableCell>}
-        <TableCell className="w-px">
+        <TableCell align="end" className="w-px">
           {primaryButton}
         </TableCell>
         <TableCell align="end" className="w-px">
@@ -1158,7 +1161,7 @@ const IntentCard = ({
     ) : <BoardCard data-task-target={intent.id} tabIndex={-1}
       title={attempt ? <span title={intent.title}>{attempt}</span> : cardTitle}
       aside={`#${intent.id}`}
-      attention={asks && <StateMark state="needs" whole>{asks[0]!.toUpperCase()}{asks.slice(1)}</StateMark>}
+      attention={asks && <StateMark state="needs" whole>{sentence(asks)}</StateMark>}
       note={strandedWords?.sentence ?? (attempt ? note ?? intent.title : note !== intent.title ? note : null)}
       owner={hostWork ?? (
         assignee ? (
@@ -1242,7 +1245,7 @@ const IntentCard = ({
                   · {session.title}
                 </Text>
               )}
-              {holderCeiling && <CeilingChip ceiling={holderCeiling.ceiling} note={holderCeiling.note} />}
+              {holderCeiling && <CeilingChip compact ceiling={holderCeiling.ceiling} note={holderCeiling.note} />}
             </SessionHoverCard>
           </Button>
         ) : needsOwner || part ? (

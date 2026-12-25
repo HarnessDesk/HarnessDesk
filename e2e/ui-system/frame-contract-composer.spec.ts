@@ -92,10 +92,10 @@ for (const theme of WALL_THEMES) {
     // A folded chip keeps its mark and its whole value for assistive
     // technology — never a clipped word or a lone initial.
     const modeTrack = tools.locator('[data-composer-track="mode"]')
-    const modeChip = modeTrack.locator('[data-slot="chip"]')
+    const modeChip = modeTrack.locator('[data-slot="composer-fact"]')
     await expect(modeTrack).toHaveAttribute('data-folded')
     expect(await modeChip.locator('svg').count(), 'a folded Mode keeps its mark').toBeGreaterThan(0)
-    await expect(modeChip.locator('[data-slot="chip-words"] > span:not(.sr-only)')).toHaveCount(0)
+    await expect(modeChip.locator(':scope > [data-slot="text"]:not(.sr-only)')).toHaveCount(0)
     await expect(modeChip.locator('.sr-only')).toHaveText('Default')
     const markOverflow = await modeChip.evaluate(node => {
       const track = node.closest('[data-composer-track]')!.getBoundingClientRect()
@@ -143,14 +143,14 @@ for (const theme of WALL_THEMES) {
     await openFrame(page, 'frame-wall=draft&frame-composer-values=1', theme, 720)
     expect((await page.locator('[data-frame-region="left"]').boundingBox())!.width).toBeGreaterThan(0)
     const modeTrack = page.locator('[data-slot="composer-tools"]:visible [data-composer-track="mode"]')
-    const chip = modeTrack.locator('[data-slot="chip"]')
+    const chip = modeTrack.locator('[data-slot="composer-fact"]')
     if (await chip.count()) {
       const folded = await modeTrack.getAttribute('data-folded') !== null || await modeTrack.getAttribute('data-tight') !== null
       if (folded) {
         expect(await chip.locator('svg').count(), 'a folded fact keeps its mode mark').toBeGreaterThan(0)
-        await expect(chip.locator('[data-slot="chip-words"] > span:not(.sr-only)')).toHaveCount(0)
+        await expect(chip.locator(':scope > [data-slot="text"]:not(.sr-only)')).toHaveCount(0)
       } else {
-        const modeWords = chip.locator('[data-slot="chip-words"] > span:not(.sr-only)')
+        const modeWords = chip.locator(':scope > [data-slot="text"]:not(.sr-only)')
         const geometry = await modeWords.evaluate(node => ({ text: node.textContent?.trim(), width: node.clientWidth, scroll: node.scrollWidth }))
         expect(geometry.text).toBe('Default')
         expect(geometry.scroll).toBeLessThanOrEqual(geometry.width)

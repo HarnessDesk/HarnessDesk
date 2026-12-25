@@ -150,7 +150,7 @@ it('keeps standalone Flow preview reports cost and warning notices by default', 
   expect(container.textContent).toContain(warning)
 })
 
-it('lists each step with its agent as a row above the drawing, and the drawing names the agent (round 19, G10)', async () => {
+it('lists each step with its agent as a row above the drawing, and the drawing shows only the steps (round 19, G10)', async () => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
@@ -166,7 +166,9 @@ it('lists each step with its agent as a row above the drawing, and the drawing n
   expect(rows.querySelector('[aria-label="Configure Writes"]')).not.toBeNull()
   expect(rows.compareDocumentPosition(container.querySelector('[data-slot="flow-graph"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(container.querySelector('[data-step="writer"] [aria-label="Configure Writes"]')).toBeNull()
-  await vi.waitFor(() => expect(container.querySelector('[data-step="writer"]')?.textContent).toContain('Gamma · Large model'))
+  // The drawing is the one every Team page wears: the step and what it may do, never a second copy of its agent.
+  await vi.waitFor(() => expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · Large model'))
+  expect(container.querySelector('[data-step="writer"]')?.textContent).toBe('WriterEdit')
   // The independence question's No finds a step's agent by this tag.
   expect(container.querySelector<HTMLElement>('[aria-label="Configure Writes"]')?.dataset.flowRole).toBe('writer')
   expect(container.querySelectorAll('[data-slot="flow-graph"]')).toHaveLength(1)
@@ -177,7 +179,7 @@ it('lists each step with its agent as a row above the drawing, and the drawing n
   expect(document.querySelector('[aria-label="Effort for Writes"]')).toBeNull()
 })
 
-it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('uses the same checked instruction name in the role, its picker and the dry report (%s)', async variant => {
+it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('uses the same checked instruction name in the picker and the dry report (%s)', async variant => {
   const policy = TEAM_START_POLICIES['fix-and-review']
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview })
   const saved = AGENT('builder', 'Earlier builder')
@@ -200,7 +202,6 @@ it.each(['bound', 'unlisted', 'changed without a binding', 'legacy'] as const)('
     vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
-  expect(container.querySelector('[data-step="writer"]')?.textContent).toContain(name)
   expect(container.querySelector('[aria-label="Agents this would start"]')?.textContent).toContain(`${name} — writer`)
   await act(async () => configure.click())
   const selected = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!.selectedOptions[0]!
@@ -1346,14 +1347,9 @@ it.each(['judge', 'reviewer'].flatMap(roleId => [{ repeated: false, disabled: fa
     flow, template: flow, disabled, preview: { ...emptyPreview(), seats: repeated ? [refused, { ...refused, index: 1 }] : [refused] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>) })
   const refusal = 'Runtime Alpha can be asked to stay read-only here but cannot be held to it. Choose another runtime, or start from /race.'
-  const issues = container.querySelectorAll('[data-slot="team-role-seat"] [data-slot="issue-mark"]')
-  expect(issues).toHaveLength(repeated ? 2 : 1)
-  for (const issue of issues) {
-    expect(issue.getAttribute('role')).toBe('img')
-    expect(issue.getAttribute('aria-label')).toBe(refusal)
-    expect(issue.getAttribute('title')).toBe(refusal)
-    expect(issue.textContent).toBe('')
-  }
+  // Each refused row says why in words, under the step's own name.
+  const reasons = [...container.querySelectorAll('[data-slot="fieldset"] [data-slot="row-desc"]')].filter(one => one.textContent === refusal)
+  expect(reasons).toHaveLength(repeated ? 2 : 1)
   const use = [...container.querySelectorAll('button')].find(button => button.textContent === 'Use Runtime Beta')!
   if (!offered) { expect(use).toBeUndefined(); return }
   expect(use).toBeTruthy()

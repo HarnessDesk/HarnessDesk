@@ -22,7 +22,7 @@ for (const theme of ['light', 'dark'] as const) {
       el.append(probe)
       const expected = getComputedStyle(probe).backgroundColor
       probe.remove()
-      return { fill: getComputedStyle(el.querySelector('[data-slot="timeline-summary"]')!).backgroundColor, expected }
+      return { fill: getComputedStyle(el.querySelector('[data-slot="timeline-summary"]')!, '::before').backgroundColor, expected }
     })
     expect(colors.fill).toBe(colors.expected)
     const narrow = page.locator('#run-view-narrow [data-slot="run-view"]')
@@ -107,13 +107,14 @@ for (const theme of ['light', 'dark'] as const) {
       overflow: el.scrollWidth > el.clientWidth + 1 }))).toEqual({ clipped: false, overflow: false })
   })
 
-  test(`selected Run chips retain readable ink and a visible boundary in ${theme}`, async ({ page }, testInfo) => {
+  test(`a selected step's state stays readable on its ground in ${theme}`, async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/preview.html?run-view&theme=${theme}`)
     const selected = page.locator('#run-view-many [data-row="card-3-3"]')
     await selected.click()
     const ratios = await selected.evaluate(row => {
-      const chip = row.querySelector('[data-slot="chip"]')!
+      const summary = row.querySelector('[data-slot="timeline-summary"]')!
+      const chip = summary.querySelector('[data-slot="timeline-actions"] [data-slot="chip"]')!
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
       const ctx = canvas.getContext('2d')!
@@ -139,15 +140,13 @@ for (const theme of ['light', 'dark'] as const) {
         return (high + 0.05) / (low + 0.05)
       }
       const style = getComputedStyle(chip)
-      const fill = ground(chip)
-      const rowFill = ground(row.querySelector('[data-slot="timeline-summary"]') ?? row)
-      const edgeColor = style.boxShadow.match(/(?:rgba?|color)\([^)]*\)/)?.[0]
-      return { color: style.color, background: style.backgroundColor, shadow: style.boxShadow, fill, rowFill, ink: contrast(over(rgba(style.color), fill), fill),
-        boundary: Math.max(contrast(fill, rowFill), edgeColor ? contrast(over(rgba(edgeColor), rowFill), rowFill) : 1) }
+      // The chosen step's ground is painted by its summary, behind the words.
+      const chosen = over(rgba(getComputedStyle(summary, '::before').backgroundColor), ground(summary))
+      const fill = over(rgba(style.backgroundColor), chosen)
+      return { color: style.color, background: style.backgroundColor, fill, ink: contrast(over(rgba(style.color), fill), fill) }
     })
-    await testInfo.attach('selected chip contrast', { body: JSON.stringify(ratios), contentType: 'application/json' })
+    await testInfo.attach('selected state contrast', { body: JSON.stringify(ratios), contentType: 'application/json' })
     expect(ratios.ink).toBeGreaterThanOrEqual(4.5)
-    expect(ratios.boundary).toBeGreaterThanOrEqual(3)
   })
 }
 
@@ -281,7 +280,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
     })
     expect(rails.every(delta => delta < 1)).toBe(true)
-    const active = timeline.locator('[data-state="active"] > [data-slot="timeline-indicator"]')
+    const active = timeline.locator('[data-state="active"] > [data-slot="timeline-indicator"] > *')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     expect(await active.evaluate(el => getComputedStyle(el).animationName)).not.toBe('none')
     await page.emulateMedia({ reducedMotion: 'reduce' })

@@ -1,4 +1,5 @@
 import { mergeBranchFor, type GitRefsSummary } from '@harnessdesk/protocol'
+import { stepName } from './flow-model'
 
 /**
  * Where a person's merge answer merges: the branch checked out in the Team's
@@ -40,5 +41,5 @@ export const personAnswerWords = (outcome: string, merge: { readonly attempt: st
   if (outcome === 'agreed') return { title: 'Agree' }
   if (outcome === 'disagree') return { title: 'Disagree' }
   if (outcome === 'approve') return { title: 'Approve' }
-  return { title: outcome }
+  return { title: stepName(outcome) }
 }

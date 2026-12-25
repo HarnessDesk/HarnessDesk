@@ -96,11 +96,12 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
   }
   if (timeline) {
     const state = !run || run.state === 'future' ? 'pending' : run.state === 'done' ? toneOf(stateOf(run, step)) === 'danger' ? 'danger' : toneOf(stateOf(run, step)) === 'warning' ? 'warning' : 'done' : run.state === 'working' ? 'active' : run.state === 'waiting' || run.state === 'blocked' ? 'warning' : 'pending'
-    const meta = [run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? wordOf(id)).join(', '),
+    const kind = ROLE_KIND_WORDS[step.kind]
+    const meta = [kind === step.name ? null : kind, run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? wordOf(id)).join(', '),
       run?.state !== 'future' ? <span data-slot="run-time">{duration ?? 'Time not recorded'}{duration && (run?.state === 'working' || run?.state === 'waiting') ? ' so far' : ''}{repeated && duration ? ' each' : ''}</span> : null,
       run?.state !== 'future' ? run?.runs == null ? 'Run count unavailable' : `${run.runs} ${run.runs === 1 ? 'run' : 'runs'}` : null].filter(Boolean)
     return <TimelineItem flat state={state} data-row={rowId} data-kind={rowKind} data-round-group={roundGroup} data-step-row={step.id} data-flow-state={run?.state} data-selected={selected || undefined}
-      title={<span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate" title={step.about}>{sanitizeText(step.name)}</span><Chip size="sm" tint={tint} variant={selected ? 'outline' : 'default'} emphasis={selected}>{ROLE_KIND_WORDS[step.kind]}</Chip></span>}
+      title={<span className="block min-w-0 truncate" title={step.about}>{sanitizeText(step.name)}</span>}
       detail={<Text role="meta">{meta.map((part, index) => <span key={index}>{index > 0 && ' · '}{part}</span>)}</Text>}
       actions={run && <RunStateChip state={stateOf(run, step)} />} selected={selected} onSelect={onSelect ? () => onSelect(step.id) : undefined} />
   }

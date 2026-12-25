@@ -125,7 +125,7 @@ for (const theme of WALL_THEMES) {
     await expect.poll(async () => (await page.locator('[data-frame-region="main"]').boundingBox())!.width).toBe(1280 - FRAME.sidebar.width)
     const mode = page.locator('[data-composer-track="mode"]:visible').last()
     await expect(mode).toContainText('Default')
-    const label = mode.locator('[data-slot="chip-words"] > span:not(.sr-only)')
+    const label = mode.locator('[data-slot="composer-fact"] > [data-slot="text"]:not(.sr-only)')
     const dimensions = await label.evaluate(node => ({ width: node.clientWidth, scroll: node.scrollWidth }))
     expect(dimensions.scroll, 'a live Mode retains its whole selected value').toBeLessThanOrEqual(dimensions.width)
   })

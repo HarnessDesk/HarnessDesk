@@ -1146,7 +1146,7 @@ it('the attempt dialog asks for both an attempt and a declared answer before rec
   act(() => row!.click())
   await act(async () => {})
   expect(confirm!.disabled).toBe(true)
-  const answer = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((one) => one.textContent?.trim() === 'picked')
+  const answer = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((one) => one.textContent?.trim() === 'Picked')
   expect(answer).toBeDefined()
   act(() => answer!.click())
   await act(async () => {})
@@ -1849,7 +1849,7 @@ it('lists every job, including completed work awaiting evidence, with Needs you 
   const table = container.querySelector('table')!
   expect(table).not.toBeNull()
   expect([...table.querySelectorAll('tbody tr')].map(row => row.querySelector('td')?.textContent)).toEqual([
-    '#2 Blocked jobChoose the targetsrc/api/**UnassignedNeeds you · stopped',
+    '#2 Blocked jobChoose the targetsrc/api/**UnassignedNeeds you · Stopped',
     '#1 Recent jobsrc/api/**UnassignedTo do',
     '#3 Finished jobsrc/api/**—Checking evidence',
   ])
@@ -2013,7 +2013,7 @@ it('list repair: Needs you carries the placement reason and searches number, ass
   const live = { ...store, getSnapshot: () => current } as unknown as AppStore
   await showList(live)
   expect(listRow(42).textContent).toContain('#42')
-  expect(listRow(42).textContent).toContain('waiting on you')
+  expect(listRow(42).textContent).toContain('Waiting on you')
   const filter = container.querySelector<HTMLInputElement>('input[type="search"]')!
   for (const word of ['#42', 'Implementer', 'Needs you', 'waiting on you']) {
     act(() => {
@@ -2028,10 +2028,10 @@ it('list repair: finished rows show and search their outcome and owned files', a
   const { store } = rig([intent({ id: 42, state: 'done', outcome: 'request-changes', files: ['src/retry/**'] })], {},
     observed([], [cardEvidence(42, [checkView({ card: 42 })])] ))
   await showList(store)
-  expect(listRow(42).textContent).toContain('request-changes')
+  expect(listRow(42).textContent).toContain('Request changes')
   expect(listRow(42).textContent).toContain('src/retry/**')
   const filter = container.querySelector<HTMLInputElement>('input[type="search"]')!
-  for (const word of ['request-changes', 'src/retry/**']) {
+  for (const word of ['Request changes', 'request-changes', 'src/retry/**']) {
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, word)
       filter.dispatchEvent(new Event('input', { bubbles: true }))

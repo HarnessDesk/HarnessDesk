@@ -23,9 +23,12 @@ for (const theme of ['light', 'dark']) {
     await page.keyboard.press('ArrowDown')
     await expect(b).toBeFocused()
     await expect(b).toHaveAttribute('aria-checked', 'true')
+    // The whole ring shows: nothing at the dialog's sides cuts it.
     expect(await b.evaluate(row => {
-      const style = getComputedStyle(row)
-      return style.outlineStyle !== 'none' && parseFloat(style.outlineOffset) < 0
+      const style = getComputedStyle(row), box = row.getBoundingClientRect()
+      const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+      const body = row.closest('[data-slot="modal-dialog-body"]')!.getBoundingClientRect()
+      return style.outlineStyle !== 'none' && box.left - reach >= body.left && box.right + reach <= body.right
     })).toBe(true)
     const diff = chooser.getByRole('button', { name: 'Show diff', exact: true })
     const footer = chooser.locator('[data-slot="dialog-footer"]')

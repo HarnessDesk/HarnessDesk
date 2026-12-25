@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import {
   Banner,
   Button,
+  EmptyState,
   NativeSelect,
   Note,
   Page,
@@ -18,10 +19,8 @@ import {
   Toolbar,
   ToolPane,
   ToolPaneBody,
-  ToolPaneEmptyState,
   ToolPaneMessage,
 } from '../design'
-import { ReviewIcon } from './Icons'
 import { emptyFindingsState, FILTER_LABEL, findingState, goalHasBoundPr, type FindingFilter } from '../lib/findings'
 import { runPublication } from '../lib/review-publication'
 import { goalRunLabel, goalRunOf, goalRunsOf } from '../lib/goal-run'
@@ -207,7 +206,7 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
           <Banner tone="warning" title="This ledger cannot be shown as complete">{state!.problem}</Banner>
         ) : rows.length === 0 ? (
           reports.some(one => filter === 'all' || (filter === 'open' && !one.verdict)) ? null :
-            <ToolPaneEmptyState icon={<ReviewIcon />} title="No findings recorded" />
+            <EmptyState variant="inline" align="start" title="No findings recorded" />
         ) : (
           <Rows>
             {rows.map((row) => {

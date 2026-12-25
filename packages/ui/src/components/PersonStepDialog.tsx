@@ -211,7 +211,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         // It never turns on a pick: a title that changes under the choice reads as another question.
         title={title}
         description={reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
-        flush
         tall={mode === 'review'}
         onClose={dismiss}
         footerReadingOrder

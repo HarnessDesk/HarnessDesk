@@ -4135,7 +4135,7 @@ it('lists a trigger Team’s Runs newest first, filters them, and returns from a
   await pickTeamPage('Runs')
   expect([...container.querySelectorAll('[data-run]')].map(one => one.getAttribute('data-run'))).toEqual(['fresh', 'old'])
   expect(container.querySelector('[data-run="old"]')!.textContent).toContain('Run 1 · pull request #7')
-  await chooseRunsFilter('Settled')
+  await chooseRunsFilter('Done')
   expect(container.querySelectorAll('[data-run]')).toHaveLength(1)
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Open Run 1: Retry checkout"]')!.click())
   expect(container.querySelector('[data-slot="run-view"]')).not.toBeNull()
@@ -4195,7 +4195,7 @@ it('B6 moves Runs controls into View and More while keeping content facts', asyn
   expect(container.querySelector('[data-topbar="verb"] button')).toBeNull()
   await act(async () => container.querySelector<HTMLButtonElement>('button[title="View"]')!.click())
   expect(document.querySelector('input[placeholder="Filter Runs"]')).not.toBeNull()
-  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All0', 'Running0', 'Needs you0', 'Settled0', 'Stopped0'])
+  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All0', 'Running0', 'Needs you0', 'Done0', 'Stopped0'])
 })
 
 it('opens the empty Runs page and pauses using the recorded machine revision and cap', async () => {
@@ -4300,7 +4300,7 @@ it.each([1, 2])('uses singular Run counts with %s recorded Runs, including a fil
   await pickTeamPage('Runs')
   const page = container.querySelector('[data-slot="team-runs"]')!
   expect(page.textContent).toContain(`${count} ${count === 1 ? 'Run' : 'Runs'} ·`)
-  await chooseRunsFilter('Settled')
+  await chooseRunsFilter('Done')
   expect(page.querySelector('[data-slot="content-footer"]')!.textContent).toContain(count === 1 ? '1 Run' : '1 Run of 2')
   expect(page.textContent).not.toContain('1 Runs')
 })

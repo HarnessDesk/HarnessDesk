@@ -1547,6 +1547,14 @@ picker here, beside worktree choices, on the row's common centre line.
 No folder choice adds a row or changes the text well's height; folder
 names may shorten, and their full paths stay in titles.
 
+### `ComposerFact`
+
+`packages/ui/src/design/patterns/ComposerTrack.tsx`
+
+A toolbar value with nothing else to pick: the mark and the word its menu
+would have, without the chevron that would promise one. Folded, the mark
+stays and the word is kept for assistive technology.
+
 ### `ConfirmDialog`
 
 `packages/ui/src/design/patterns/ConfirmDialog.tsx`

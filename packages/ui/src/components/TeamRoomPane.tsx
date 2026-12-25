@@ -42,6 +42,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
 import { runReasonWords } from '../lib/run-reason'
+import { runStateWord } from '../lib/run-state'
 import { runSeatCosts } from '../lib/run-cost'
 import { TeamOverview } from './TeamOverview'
 import { SeatCarryOnNotices, stuckOf } from './SeatCarryOnNotices'
@@ -1248,7 +1249,7 @@ export const TeamRoomPane = ({
   const filteredHistory = historicalSeats.filter(one => !needle || one.name.toLowerCase().includes(needle))
   const seatCount = earlierRun ? historicalSeats.length : seatRows.length
   const attention = !recorded && detailsRun && (pendingApproval || needsYou) ? attentionRows[0] : undefined
-  const detailState = detailsRun && (endedOnPersonAnswer(detailsRun) ? 'Stopped' : ({ running: 'Running', stalled: 'Needs you', settled: 'Done', stopped: 'Stopped' } as const)[detailsRun.state])
+  const detailState = detailsRun && runStateWord(detailsRun)
   const sourceSubject = originStatus && originSubject(originStatus)
   const triggerState = triggerControl.view && (triggerControl.view.armed && triggerControl.prefs?.paused ? 'Paused'
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
@@ -1423,7 +1424,7 @@ export const TeamRoomPane = ({
             <TeamRuns key={room} runs={runs} findings={snapshot.findingRuns} ledger={snapshot.findings.get(room)} origin={originStatus} triggerTeam={triggerKind} trigger={triggerControl}
               problem={runHistoryProblem?.room === room ? runHistoryProblem.message : runsReviewProblem?.room === room ? runsReviewProblem.text : timelineReadError ?? snapshot.findings.get(room)?.error ?? snapshot.findings.get(room)?.problem ?? null}
               onOpen={id => { setChosenRun(id); show('run') }} onEdit={() => store.openFile(`${goal!.goal.root}/.harnessdesk/triggers.yml`)}
-              onRunVisibility={onRunReviewVisibility} active={open === 'runs'} />
+              onRunVisibility={onRunReviewVisibility} waiting={!record && (pendingApproval || needsYou) ? flowExecution?.id : undefined} active={open === 'runs'} />
           </div>}
           {open === 'receipt' ? (
             // Its own scroll box, as the Runs and Overview tabs have: the body

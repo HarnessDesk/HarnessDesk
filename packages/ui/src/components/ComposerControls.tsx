@@ -3,7 +3,7 @@ import { HOST_APPROVALS_OPTION_ID, runtimeId, sessionKey } from '@harnessdesk/pr
 import { canSwitchConversation } from '../state/conversation'
 import type { ConfigOption, OptionChoice, RuntimeId, RuntimeInfo, SeatAttachmentsRecord, SelectOption } from '@harnessdesk/protocol'
 
-import { Button, Chip, ComposerTrack, Dialog, Field, Input, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
+import { Button, Chip, ComposerFact, ComposerTrack, Dialog, Field, Input, IssueMark, Row, RowChoice, Text, TextMark } from '../design'
 import { Badge } from '../design'
 import { runtimeLabel } from '../lib/accounts'
 import { isChatFolder } from '../lib/chats'
@@ -1344,12 +1344,8 @@ export const ModeControl = () => {
     <OptionTrack name="mode" folded={folded} tight={tight} contentSized={singleValue && !tight && (!folded || live)}>
       <InToolbar refer={ref}>
         {singleValue ? (
-          showFoldedMark ? (
-            <Chip tone="neutral" title={what}>
-              <ZapIcon size={13} />
-              <span className="sr-only">{label}</span>
-            </Chip>
-          ) : tight ? null : <Chip tone="neutral" title={what}>{label}</Chip>
+          /* The same mark and word as a mode with a menu, without the chevron that would promise one. */
+          !showFoldedMark && tight ? null : <ComposerFact icon={choiceIcon(mode, current)} title={what} folded={showFoldedMark}>{label}</ComposerFact>
         ) : <OptionPopover
           fullWidth
           tightTrigger={tight}
@@ -1696,7 +1692,7 @@ export const AgentControl = () => {
     runtimeLabel(entry, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs, snapshot.hideAccountAddresses)
 
   return (
-    <ComposerTrack name="agent" folded={folded} tight={tight} contentSized={fitted && !folded} fitted={fitted && !folded}>
+    <ComposerTrack name="agent" folded={folded} tight={tight} contentSized={!folded && !tight} fitted={fitted && !folded}>
       <InToolbar refer={ref}>
         <HandingBackPopover
           fullWidth

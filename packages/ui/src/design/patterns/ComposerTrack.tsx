@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import styles from './ComposerTrack.module.css'
+import { Text } from './Settings'
 
 export type ComposerTrackName =
   | 'add'
@@ -84,3 +85,18 @@ export const ComposerTrack = ({
     {children}
   </div>
 )
+
+/**
+ * A toolbar value with nothing else to pick: the mark and the word its menu
+ * would have, without the chevron that would promise one. Folded, the mark
+ * stays and the word is kept for assistive technology.
+ */
+export const ComposerFact = ({ icon, title, folded = false, children }: {
+  readonly icon: ReactNode
+  readonly title: string
+  readonly folded?: boolean
+  readonly children: ReactNode
+}) => <span data-slot="composer-fact" className={styles.fact} title={title}>
+  {icon}
+  <Text role="row" className={folded ? 'sr-only' : 'truncate'}>{children}</Text>
+</span>

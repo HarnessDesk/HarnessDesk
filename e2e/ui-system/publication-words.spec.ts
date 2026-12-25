@@ -49,8 +49,9 @@ for (const theme of ['light', 'dark'] as const) {
     // popover. Escape here would dismiss the New Team form itself.
     await expect(judge).toHaveCount(0)
     await expect(dialog).toBeVisible()
-    const judgeSeat = dialog.locator('[data-slot="team-role-seat"]').filter({ hasText: 'Judge' })
-    await expect(judgeSeat.locator('[data-slot="issue-mark"]')).toHaveCount(0)
+    const judgeRow = dialog.locator('[aria-label="Who does what"] [data-slot="row"]').filter({ has: configure })
+    await expect(judgeRow).toHaveCount(1)
+    await expect(judgeRow.locator('[data-slot="row-desc"]')).toHaveCount(0)
     await configure.click()
     await judge.click()
     await expect(refused).toHaveAttribute('aria-disabled', 'true')
