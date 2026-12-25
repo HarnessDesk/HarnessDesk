@@ -229,6 +229,8 @@ it('keeps the list when reading it after Add fails, and lets a reading that bega
   await act(async () => { button('Add')!.click() })
   expect(container.textContent).toContain('Agent Four')
   expect(button('Install required')).toBeTruthy()
+  // Added is a fact of the Add, not of the reading after it.
+  expect([...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Agent One'))?.textContent).toContain('Added')
   await act(async () => { slow([{ ...CATALOG[0]!, registered: true }, { ...missing, available: true, reason: undefined, requires: { command: 'four', found: true } } as AgentTemplateInfo]) })
   expect(button('Install required')).toBeUndefined()
 })
@@ -500,6 +502,15 @@ it('keeps Try again when a search is still typed and the re-read after an add fa
   })
   expect(container.textContent).toContain('could not be reached')
   expect(button('Try again')).toBeDefined()
+})
+
+it('keeps an agent found on this Mac, as added, when reading the registry after its Add fails', async () => {
+  const { acpRegistry } = await mount([CATALOG[2]!], [{ id: 'goose', name: 'Goose', version: '1.0.0', run: 'binary', available: true, registered: false, installed: { path: '/usr/local/bin/goose', version: '1.0.0', channelLabel: 'Homebrew' } }])
+  const row = () => [...container.querySelectorAll('[data-kind="record"]')].find(one => one.textContent?.includes('Goose'))
+  acpRegistry.mockResolvedValueOnce({ agents: [], fetchedAt: null, unavailable: 'The ACP registry could not be reached.' } as never)
+  await act(async () => { row()!.querySelector('button')!.click() })
+  expect(acpRegistry).toHaveBeenCalledTimes(2)
+  expect(row()?.textContent).toContain('Added')
 })
 
 it('search appears with the long list and narrows it to the words a person knows', async () => {

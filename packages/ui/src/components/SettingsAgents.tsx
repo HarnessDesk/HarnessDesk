@@ -1409,7 +1409,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     const loaded = await store.acpRegistry()
     if (!current()) return
     if (!loaded.unavailable) read.show(() => setRegistry(loaded))
-    else if (!quiet) read.failed(() => setRegistry(loaded))
+    else if (!quiet) read.failed(() => setRegistry((listed) => (listed ? { ...listed, unavailable: loaded.unavailable } : loaded)))
   }, [reads, store])
 
   useEffect(() => {
@@ -1451,6 +1451,8 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ template: key })
       if (added && owns()) {
+        // It is added whatever the next reading says, or whether there is one.
+        setTemplates((listed) => listed?.map((one) => (one.key === key ? { ...one, registered: true } : one)) ?? null)
         await readTemplates(owns)
         if (owns()) setFocusKey(key)
       }
@@ -1465,6 +1467,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
     try {
       const added = await store.addAgent({ registry: { id } })
       if (added && owns()) {
+        setRegistry((listed) => listed && { ...listed, agents: listed.agents.map((one) => (one.id === id ? { ...one, registered: true } : one)) })
         await readRegistry(owns)
         if (owns()) setFocusKey(id)
       }
@@ -1611,7 +1614,7 @@ export const AddAgents = ({ onBack, onDone }: { onBack: () => void; onDone: (run
           <Row title="Reading the registry…" />
         </Rows>
       )}
-      {registry !== null && otherRegistry.length === 0 && (
+      {registry !== null && (registry.unavailable || otherRegistry.length === 0) && (
         <Rows>
           <Row
             title={

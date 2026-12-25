@@ -34,12 +34,12 @@ export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: stri
  * them, so work the person is about to approve would go unseen. Null when a
  * first Seat's record is missing or restored, or it opened on another branch.
  */
-export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, seats: readonly Pick<SeatRecord, 'id' | 'openedAt' | 'checkout' | 'restored'>[], branch: string | null): string | null => {
+export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, seats: readonly Pick<SeatRecord, 'id' | 'checkout' | 'restored'>[], branch: string | null): string | null => {
   const roles = run.document.format === 'agents' ? run.document.flow.roles : []
   const round = run.rounds.find((one) => roles.find((role) => role.id === one.role)?.kind === 'agent')
   const opened = round?.seats.map((id) => seats.find((seat) => String(seat.id) === id && !seat.restored)) ?? []
-  // A replaced Seat stays in its round, so the earliest one opened before any of the work.
-  const [first] = opened.every((seat) => seat !== undefined) ? [...opened].sort((a, b) => a.openedAt - b.openedAt) : []
+  // The round lists its Seats as they opened, a replacement after the one it replaced: that order, never a clock that may be set back.
+  const first = opened.every((seat) => seat !== undefined) ? opened[0] : undefined
   return first && branch !== null && first.checkout.branch === branch ? first.checkout.head : null
 }
 

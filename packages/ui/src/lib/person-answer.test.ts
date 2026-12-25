@@ -32,22 +32,22 @@ describe('changeStart', () => {
     document: { format: 'agents', flow: { roles: [{ id: 'plan', kind: 'person' }, { id: 'writer', kind: 'agent' }, { id: 'reviewer', kind: 'agent' }] } },
     rounds: [{ role: 'plan', cards: [9], seats: [] }, { role: 'writer', cards: [1], seats: first }, { role: 'reviewer', cards: [3], seats: ['r'] }, { role: 'writer', cards: [4], seats: ['w3'] }],
   }) as unknown as Parameters<typeof changeStart>[0]
-  const seat = (id: string, openedAt: number, head: string | null, more: object = {}) =>
-    ({ id, openedAt, checkout: { cwd: '/code/project', project: '/code/project', branch: 'main', head }, ...more }) as unknown as Parameters<typeof changeStart>[1][number]
+  const seat = (id: string, head: string | null, more: object = {}) =>
+    ({ id, checkout: { cwd: '/code/project', project: '/code/project', branch: 'main', head }, ...more }) as unknown as Parameters<typeof changeStart>[1][number]
 
   it('is where the first agent was seated, whatever was committed, recorded or taken up again since', () => {
-    expect(changeStart(run(['w1']), [seat('w3', 30, 'x'), seat('r', 20, 'b'), seat('w1', 10, 'a')], 'main')).toBe('a')
+    expect(changeStart(run(['w1']), [seat('w3', 'x'), seat('r', 'b'), seat('w1', 'a')], 'main')).toBe('a')
   })
   it('is the first Seat of a round where another took over', () => {
-    expect(changeStart(run(['w1', 'w2']), [seat('w2', 15, 'b'), seat('w1', 10, 'a')], 'main')).toBe('a')
+    expect(changeStart(run(['w1', 'w2']), [seat('w2', 'b'), seat('w1', 'a')], 'main')).toBe('a')
   })
   it('is not guessed when a first Seat is missing or restored, had no commit, or opened on another branch', () => {
-    expect(changeStart(run(['w1']), [seat('w3', 30, 'x')], 'main')).toBeNull()
-    expect(changeStart(run(['w1', 'w2']), [seat('w2', 15, 'b')], 'main')).toBeNull()
-    expect(changeStart(run([]), [seat('w3', 30, 'x')], 'main')).toBeNull()
-    expect(changeStart(run(['w1']), [seat('w1', 10, 'a', { restored: { at: 1 } })], 'main')).toBeNull()
-    expect(changeStart(run(['w1']), [seat('w1', 10, null)], 'main')).toBeNull()
-    expect(changeStart(run(['w1']), [seat('w1', 10, 'a')], 'lane-2')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w3', 'x')], 'main')).toBeNull()
+    expect(changeStart(run(['w1', 'w2']), [seat('w2', 'b')], 'main')).toBeNull()
+    expect(changeStart(run([]), [seat('w3', 'x')], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', 'a', { restored: { at: 1 } })], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', null)], 'main')).toBeNull()
+    expect(changeStart(run(['w1']), [seat('w1', 'a')], 'lane-2')).toBeNull()
   })
 })
 
