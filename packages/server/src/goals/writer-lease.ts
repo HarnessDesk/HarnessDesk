@@ -75,21 +75,27 @@ const LOCAL_DISKS: ReadonlySet<string | undefined> = new Set(['ext2', 'ext3', 'e
 /**
  * Whether an open file is on a disk that one machine mounts at a time. False whenever that cannot be told. The name is
  * the one this kernel mounted it by: `statfs` can repeat what a file server says of its own disk. The file stays open
- * meanwhile, so its mount keeps its number, whatever is mounted over its folder.
+ * meanwhile, so its mount keeps its number, whatever is mounted over its folder. The list covers every disk of the
+ * machine, so one that hangs could hold it up: past the limit it cannot be told, and the host starts all the same.
  */
 export const onLocalDisk = async (
   handle: { readonly fd: number },
   platform: NodeJS.Platform = process.platform,
   read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
+  limit = 2_000,
 ): Promise<boolean> => {
   if (platform !== 'linux') return false
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<string>(resolve => { timer = setTimeout(resolve, limit, '') })
   try {
     const id = /^mnt_id:\t(\d+)$/m.exec(await read(`/proc/self/fdinfo/${handle.fd}`))?.[1]
     // Six fields, any number of optional ones, a dash, and the name. A space inside a path is written as \040.
-    const mount = (await read('/proc/self/mountinfo')).split('\n').map(line => line.split(' ')).find(fields => fields[0] === id) ?? []
+    const mount = (await Promise.race([read('/proc/self/mountinfo'), late])).split('\n').map(line => line.split(' ')).find(fields => fields[0] === id) ?? []
     return LOCAL_DISKS.has(mount[mount.indexOf('-', 6) + 1])
   } catch {
     return false
+  } finally {
+    clearTimeout(timer)
   }
 }
 

@@ -10886,8 +10886,10 @@ one. What comes back is what a locked host can do.
   not enough, because a disk that is local here can be shared from here, and the
   type a folder reports is not asked, because a file server can pass on its own.
 - **Not told apart:** a machine cloned while it runs, a container that shares its
-  host's process and time namespaces and has the same machine id, and a host that
-  was frozen and restored in place, which keeps its number and has a new start.
+  host's process and time namespaces and has the same machine id, a host that was
+  frozen and restored in place, which keeps its number and has a new start, and a
+  shared folder mounted over the data folder in the instant between the last look
+  at an old lock and its removal, which goes by path as it always did.
 - **Still for a hand:** a cut while the lock is being written, or while an old one
   is being taken over. Both are short, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on

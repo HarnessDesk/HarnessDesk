@@ -192,6 +192,16 @@ test('only a file system that this kernel has on a disk of its own is a local on
   })) assert.equal(await on(changed), false, why)
 })
 
+test('another disk that hangs does not keep a host from starting', { timeout: 10_000 }, async () => {
+  // The list of mounts covers every disk, so reading it can wait for one that has nothing to do with this folder.
+  const asked: string[] = []
+  assert.equal(await onLocalDisk({ fd: 7 }, 'linux', path => {
+    asked.push(path)
+    return path === '/proc/self/fdinfo/7' ? Promise.resolve('mnt_id:\t46\n') : new Promise(() => {})
+  }, 20), false)
+  assert.deepEqual(asked, ['/proc/self/fdinfo/7', '/proc/self/mountinfo'])
+})
+
 test('on Linux a lock says which process really took it, and one with its number from another start is left over', async t => {
   const start = await processStart(process.pid)
   if (!start) return t.skip('This machine does not say which start of a process has a number.')
@@ -206,6 +216,7 @@ test('on Linux a lock says which process really took it, and one with its number
   // By the folder: the last of the mounts that lie closest above it.
   const folder = `${await realpath(home)}/`
   const name = (await readFile('/proc/self/mounts', 'utf8')).split('\n').map(line => line.split(' '))
+    .map(([disk, at = '', ...rest]) => [disk, at.replace(/\\(\d{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))), ...rest])
     .filter(([, at]) => at && folder.startsWith(at === '/' ? at : `${at}/`)).sort((a, b) => a[1]!.length - b[1]!.length).at(-1)![2]!
   t.diagnostic(`the lock is on ${name}`)
   assert.equal(localDisk, /^(ext[234]|xfs|btrfs|zfs|f2fs)$/.test(name) ? true : undefined, name)
