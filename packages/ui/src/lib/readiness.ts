@@ -175,7 +175,7 @@ export const readinessOf = (input: ReadinessInput): Readiness => {
     // ready if nothing else stands in the way; the agent itself says if it
     // needs a sign-in. Not `unknown`, which waits for an answer that here
     // never comes without a session.
-    if (input.account && input.account.accounts.length === 0 && !input.account.unchecked) return 'signin'
+    if (input.account && input.account.accounts.length === 0 && !input.account.unchecked && !input.account.signInNotRequired) return 'signin'
   }
   const decided = workingAccount(input.usage ?? [])
   if (decided !== null && isBlocked(decided)) return 'limit'

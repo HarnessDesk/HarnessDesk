@@ -525,6 +525,12 @@ const answeredApprovals = []
 /** Which thread each approval request belongs to, so the answer finishes the right turn. */
 const askedBy = new Map()
 
+// '0': the model provider needs no sign-in. A path: read at each ask, so a test can change the setting.
+const requiresAuth = () => {
+  const said = process.env.FAKE_CODEX_REQUIRES_AUTH ?? '1'
+  return (said.startsWith('/') ? readFileSync(said, 'utf8') : said) !== '0'
+}
+
 /**
  * Sign-in, the way the real app-server behaves (observed against 0.135.0 with
  * a throwaway CODEX_HOME): one login active at a time, a new start supersedes
@@ -2626,7 +2632,7 @@ rl.on('line', (line) => {
       if (accountNotice === 'first-read') sayAccountNotice()
       replyAfterHold(process.env.FAKE_CODEX_HOLD_ACCOUNT, id, {
         account: signedIn ? { type: 'chatgpt', email: 'dev@example.com', planType: 'team' } : null,
-        requiresOpenaiAuth: true,
+        requiresOpenaiAuth: requiresAuth(),
       }, 'ACCOUNT_HELD')
       return
 

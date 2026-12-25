@@ -310,7 +310,7 @@ const ConversationEmpty = ({
   // nothing to sign in to, and saying otherwise would be nonsense.
   // And only once the agent has said so: one not checked yet may well be
   // signed in, and its first conversation is what asks it.
-  if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked) {
+  if (runtime.capabilities.account && account && account.accounts.length === 0 && !account.unchecked && !account.signInNotRequired) {
     const driveable = account.signInMethods.some((method) => method.flow !== 'external')
     const external = account.signInMethods.find((method) => method.flow === 'external')
     // A sign-in is the runtime's own; a pasted key is the one thing kept here.

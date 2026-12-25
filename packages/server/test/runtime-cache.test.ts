@@ -95,6 +95,20 @@ test('cached sign-in policy retains only known flow kinds when writing and loadi
   })
 })
 
+test('an agent that needs no sign-in still reads so after a restart, and one that is signed out does not', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-no-signin-cache-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'runtime-cache.json')
+  const cache = new RuntimeCache(path, error => { throw error })
+  cache.update('free', { account: { accounts: [], signInMethods: [], signInNotRequired: true } })
+  cache.update('out', { account: { accounts: [], signInMethods: [] } })
+  await cache.flush()
+  const again = new RuntimeCache(path, error => { throw error })
+  await again.load()
+  assert.equal(again.get('free').account?.signInNotRequired, true)
+  assert.equal(again.get('out').account?.signInNotRequired, undefined)
+})
+
 test('invalid costs and unreadable cache do not prevent launch or become measured-fast', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-display-cache-bad-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

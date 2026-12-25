@@ -79,6 +79,11 @@ describe('readinessOf', () => {
     expect(readinessOf({ registered: true, health: { state: 'ready' }, account: undefined })).toBe('unknown')
   })
 
+  it('is ready with nobody signed in when the agent says it needs no sign-in', () => {
+    const notRequired = { accounts: [], signInMethods: [], signInNotRequired: true }
+    expect(readinessOf({ registered: true, health: { state: 'ready' }, account: notRequired })).toBe('ready')
+  })
+
   it('does not ask for a sign-in from an agent nobody has asked yet', () => {
     // #1759: an empty list the agent has not been asked for is not "signed
     // out". Only its first session asks, so it is ready to be given one —

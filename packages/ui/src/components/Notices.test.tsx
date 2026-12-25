@@ -446,6 +446,13 @@ it('waits for the host before drawing anything it might have to hide', () => {
   expect(container.textContent).toBe('')
 })
 
+it('does not ask for a sign-in the agent says it does not need', () => {
+  mount({
+    account: { accounts: [], signInMethods: [], signInNotRequired: true } as unknown as AppSnapshot['account'],
+  })
+  expect(container.textContent).not.toContain('is not signed in')
+})
+
 it('lets an agent with no account say so, and be put away too', () => {
   mount({
     account: { accounts: [], signInMethods: [{ flow: 'apiKey' }] } as unknown as AppSnapshot['account'],

@@ -282,6 +282,27 @@ test('restored account without an observed sign-in policy offers no invented met
   assert.deepEqual(runtime.resourceProcessIds(), [])
 })
 
+test('a provider that needs no sign-in is said so, and the answer follows its settings', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-provider-auth-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const required = join(dir, 'requires-auth')
+  await writeFile(required, '0')
+  const runtime = makeRuntime({ FAKE_CODEX_ACCOUNT: 'signedOut', FAKE_CODEX_REQUIRES_AUTH: required })
+  t.after(() => runtime.dispose())
+  const notNeeded = { accounts: [], signInMethods: [], signInNotRequired: true }
+  // Asleep after a restart, it still reads as it last did.
+  runtime.restoreObservations({ account: { accounts: [], signInMethods: [], signInFlows: [], signInNotRequired: true } })
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+  await runtime.start()
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+  await writeFile(required, '1')
+  const needed = await runtime.getAccount()
+  assert.equal(needed.signInNotRequired, undefined)
+  assert.ok(needed.signInMethods.length > 0)
+  await writeFile(required, '0')
+  assert.deepEqual(await runtime.getAccount(), notNeeded)
+})
+
 test('an extra slot treats restored and idle account observations as unverified', async t => {
   const runtime = makeRuntime({}, { unverifiedIdleAccount: true } as CodexRuntimeOptions)
   t.after(() => runtime.dispose())
