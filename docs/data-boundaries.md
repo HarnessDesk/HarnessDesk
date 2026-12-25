@@ -457,7 +457,7 @@ as a phone reads it, and remove itself. It is sent no usage, no Lead board, memo
 models or agents, no seat, cost or plugin job, and no notification. The desk
 tells a device its kind and grants as it pairs or signs in. A pairing code
 says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
-off), a phone with Run can start a Flow saved in an open project as a Team run
+off; `harnessdesk-host phone flows on` on a host with no window), a phone with Run can start a Flow saved in an open project as a Team run
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,

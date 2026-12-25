@@ -20,16 +20,20 @@ its snapshots too.
 ## Build and install a host
 
 Build the archive for the target from a checkout matching your desktop release.
-This command builds all three archives using the installed workspace dependencies.
+A release does not carry one to download. The second command builds all three
+archives, on any computer with Node.js, pnpm and Git.
 
 ```sh
+pnpm install --frozen-lockfile
 node script/package-headless.mjs --output /tmp/harnessdesk-host-archives
 ```
 
 Choose **linux-x64** for Linux on x86-64, **linux-arm64** for Linux on ARM64,
 or **darwin-arm64** for a Mac with Apple silicon. The target needs Node.js
 22.19 or later, Git for Git work, and any agent you want to use installed and
-configured there. The built-in terminal runs through an agent that can run
+configured there. Node.js from a Linux system's own packages is often older (18 on
+Ubuntu 24.04), and the installer refuses it: take a current one from nodejs.org or
+a version manager. The built-in terminal runs through an agent that can run
 commands for the app, so install Codex there to use it.
 
 The installer records the Node it runs with, so a Node from a version manager
@@ -41,7 +45,7 @@ directory where you plan to keep it and install its launcher.
 ```sh
 mkdir -p "$HOME/.local/share"
 cd "$HOME/.local/share"
-tar -xzf "$HOME/harnessdesk-host-0.7.3-linux-x64.tar.gz"
+tar -xzf "$HOME/harnessdesk-host-0.8.0-linux-x64.tar.gz"
 sh ./harnessdesk-host/install.sh
 "$HOME/.local/bin/harnessdesk-host" start
 ```
@@ -89,8 +93,13 @@ harnessdesk-host phone on
 harnessdesk-host phone pair
 ```
 
+That reaches it from the same network. A server you rent is on its provider's own
+network, so your phone cannot reach the address in its code: go on to
+[your HarnessDesk account](#from-anywhere-else) before you pair.
+
 `phone pair` draws a code in the terminal. Scan it with the HarnessDesk app,
-then answer the question the terminal asks before the phone is let in. It asks
+then answer the question the terminal asks before the phone is let in. The
+question names eight characters: check that the phone shows the same ones. It asks
 only about the phone that used the code it shows. The code works once, for ten
 minutes. In a script, with no terminal, it prints the link only, and you answer
 with `phone allow <id>`.
@@ -103,6 +112,7 @@ with `phone allow <id>`.
 | `phone allow <id>`, `phone deny <id>` | Answers a waiting phone |
 | `phone remove <id>` | Forgets a phone and ends the connection it holds. It needs a new code to return |
 | `phone sign-ins <id> on`, `off` | Lets that phone sign this machine's agents in, or stops it |
+| `phone flows on`, `off` | Lets paired phones start a saved Flow as a new Team in a project that is open on the host, or stops it. Off until you turn it on. `harnessdesk open <folder>` opens a project |
 | `phone repair` | Turns Mobile and Lead off after a change that did not finish |
 
 `<id>` is an id from `phone list`, or its first characters. The host must be
@@ -116,7 +126,9 @@ that port to the internet. Only a paired phone, or one with a live pairing code,
 gets past the handshake, but keep the port closed in the machine's firewall
 unless you mean to use it.
 
-**From anywhere else,** use your HarnessDesk account. The host makes one
+### From anywhere else
+
+Use your HarnessDesk account. The host makes one
 connection out, so no port has to be open. This needs encrypted storage, below.
 
 ```sh
