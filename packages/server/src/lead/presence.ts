@@ -52,7 +52,7 @@ export interface LeadPresencePorts {
 interface Mark {
   label: string
   seenAt: number
-  /** When somebody last looked or touched there. A device that only reads in the background has none. */
+  /** When somebody last looked at that phone. A window, and a phone that only reads in the background, has none. */
   hereAt?: number
   revision: number
   spent: number
@@ -102,6 +102,11 @@ interface Stored {
  * half hour after which they are told what they missed.
  */
 export const LEAD_HERE_MS = 10 * 60_000
+/**
+ * Whether this device's look is its word that somebody is there. A window says so itself as it is used (`app/here`) and
+ * still reads as looking for two minutes after, for its digest: counted here, that would make the ten minutes twelve.
+ */
+const saysLook = (device: LeadDeviceRef): boolean => !device.id.startsWith('window:')
 /** How long after the person comes back their turns carry the away window. */
 export const LEAD_AWAY_NOTE_MS = 60 * 60_000
 
@@ -582,14 +587,14 @@ export class LeadPresenceStore {
     this.#touchedAt = now
     if (before === null || now < before || now - before >= this.#hereMs) this.ports.returned?.()
   }
-  /** Whether somebody is there: a look or a touch on any device within `LEAD_HERE_MS`. A record that cannot be read proves nobody. */
+  /** Whether somebody is there: a window used, or a phone looked at, within `LEAD_HERE_MS`. A record that cannot be read proves nobody. */
   async here(): Promise<boolean> {
     const now = this.ports.now(), recent = (at: number) => at <= now && now - at < this.#hereMs
     if (this.#touchedAt !== null && recent(this.#touchedAt)) return true
     return this.#write(() => Object.values(this.#stored.devices).some(mark => mark.hereAt !== undefined && recent(mark.hereAt))).catch(() => false)
   }
   async read(device: LeadDeviceRef, options: { readonly active?: boolean; readonly recap?: boolean } = {}): Promise<LeadPresenceView> {
-    if (options.active) this.touched()
+    if (options.active && saysLook(device)) this.touched()
     return this.#live(await this.#read(device, options))
   }
   /**
@@ -614,7 +619,7 @@ export class LeadPresenceStore {
       if (options.active) this.#noteAbsence(now)
       let mark = this.#stored.devices[device.id]
       if (!mark) {
-        mark = this.#stored.devices[device.id] = { label: device.label, seenAt: now, revision, spent, ...(options.active ? { hereAt: now } : {}) }
+        mark = this.#stored.devices[device.id] = { label: device.label, seenAt: now, revision, spent, ...(options.active && saysLook(device) ? { hereAt: now } : {}) }
         this.#evict()
         if (!options.recap) return { view: this.#view(mark) }
       }
@@ -635,7 +640,7 @@ export class LeadPresenceStore {
       // The mark moves at most twice a minute: looking is frequent, and half a minute never changes a half-hour rule.
       // A clock that went backwards moves it back too, rather than leaving it ahead of now for good.
       if (options.active && (now < mark.seenAt || now - mark.seenAt >= 30_000)) { mark.seenAt = now; mark.revision = revision; mark.spent = spent }
-      if (options.active && (mark.hereAt === undefined || now < mark.hereAt || now - mark.hereAt >= 30_000)) mark.hereAt = now
+      if (options.active && saysLook(device) && (mark.hereAt === undefined || now < mark.hereAt || now - mark.hereAt >= 30_000)) mark.hereAt = now
       if (plan) plan.replaces = pendingBefore
       return { view: this.#view(mark), plan }
     })

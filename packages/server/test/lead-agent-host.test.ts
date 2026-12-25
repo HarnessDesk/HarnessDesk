@@ -112,7 +112,7 @@ test('with nobody there the Lead sleeps until somebody is back, unless its agent
     env: { HD_HERE_MS: '1500' }, workers: [{ steps: [{ wait: 3000 }, { say: 'Counted: 3 files.' }] }],
     turns: [[{ call: 'chat_start', input: { text: 'Count the files' } }, { say: 'A chat is counting.' }], [{ say: '[quiet]' }]],
     script: `
-      const look = () => desk.call('lead/presence/read', { device: { id: 'window:main', label: 'Desktop' }, active: true })
+      const look = () => desk.call('app/here', {})
       const chats = async () => (await desk.call('lead/chat/list', {})).items
       const done = async count => (await chats()).filter(one => one.stage === 'idle').length >= count
       out.away = (await desk.call('lead/agent/read', {})).agents.map(one => [one.name, one.away])
@@ -137,7 +137,7 @@ test('with nobody there the Lead sleeps until somebody is back, unless its agent
   assert.deepEqual(out['away'], [['Codex', 'off']])
   assert.equal(out['finished'], true, 'the chat the person asked for is finished whether or not they stay')
   assert.equal(out['slept'], 0, 'and nothing was asked of the agent that runs the Lead')
-  assert.equal(out['woke'], true, 'the first look wakes it')
+  assert.equal(out['woke'], true, 'the first use of a window wakes it')
   assert.deepEqual(out['on'], ['on'])
   assert.equal(out['second'], true)
   assert.equal(out['alone'], true, 'switched on, it hears of the end with nobody there')

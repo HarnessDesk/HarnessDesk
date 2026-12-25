@@ -1665,17 +1665,19 @@ test('a recap the person asks for opens over a morning brief they have not dismi
   assert.equal((await r.store.read(desktop)).digest?.id, brief.id)
 })
 
-test('somebody is there while any device was looked at or touched lately, and their return is said once', async t => {
+test('somebody is there while a window was used or a phone looked at lately, and their return is said once', async t => {
   let back = 0
   const r = await rig(t, { returned: () => { back++ } })
   assert.equal(await r.store.here(), false, 'a desk nobody has looked at has nobody at it')
-  await r.store.read(desktop, { active: true })
+  r.store.touched()
   assert.equal(await r.store.here(), true); assert.equal(back, 1)
-  r.tick(LEAD_HERE_MS - 1)
-  await r.store.read(desktop)
+  // A window goes on refreshing after its last use, and for two minutes still counts as looked at for its digest.
+  r.tick(2 * MIN - 1); await r.store.read(desktop, { active: true })
+  r.tick(LEAD_HERE_MS - 2 * MIN)
   assert.equal(await r.store.here(), true, 'reading a long answer is not leaving')
   r.tick(1)
   assert.equal(await r.store.here(), false, 'and an open window nobody touches is not somebody')
+  assert.equal(await r.reopen().here(), false)
   await r.store.read(phone, { active: true })
   await r.store.read(phone, { active: true })
   assert.equal(await r.store.here(), true, 'a phone counts as much as the window')
