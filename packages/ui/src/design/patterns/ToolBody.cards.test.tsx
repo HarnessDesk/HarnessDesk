@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ToolBody, ToolFold, ToolRow, ToolSection } from './ToolBody'
+import { ToolBody, ToolEntries, ToolFold, ToolRow, ToolSection } from './ToolBody'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
@@ -10,6 +10,14 @@ beforeEach(() => { container = document.createElement('div'); document.body.appe
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
 const card = (label: string) => container.querySelector<HTMLElement>(`[data-slot="tool-section"][aria-label="${label}"]`)!
+
+it('stands two entries further apart than the lines of one', () => {
+  act(() => root.render(<ToolEntries entries={[{ key: 'a', content: <><p>One</p><p>Open</p></> }, { key: 'b', content: <p>Two</p> }]} />))
+  const list = container.querySelector<HTMLElement>('[data-slot="tool-entries"]')!
+  expect([...list.children].map(each => each.textContent)).toEqual(['OneOpen', 'Two'])
+  expect(list.className).toContain('gap-(--hd-space-3)')
+  expect(list.firstElementChild!.className).toContain('gap-(--hd-space-1)')
+})
 
 it('draws each section as a card with its summary in the header', () => {
   act(() => root.render(<ToolBody><ToolSection label="Seats" value={2}><p>AlphaWorking</p></ToolSection></ToolBody>))
@@ -113,6 +121,19 @@ it('keeps long labels and summaries named while the disclosure and independent a
   expect(document.activeElement).toBe(toggle)
   expect(toggle.type).toBe('button')
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('a card named by a sentence wraps it, so the state beside it is whole', () => {
+  const label = '#5 · Approve the reviewed change, or send it back with what is missing'
+  act(() => root.render(<ToolSection label={label} wrapLabel value="Needs you" fold>Facts</ToolSection>))
+  const summary = card(label).querySelector<HTMLElement>('[data-slot="tool-section-value"]')!
+  expect(summary.textContent).toBe('Needs you')
+  // It keeps its width, and a sentence of a status still leaves the name its half.
+  expect(summary.className).toContain('shrink-0')
+  expect(summary.className).toContain('max-w-1/2')
+  const name = [...card(label).querySelectorAll<HTMLElement>('[data-slot="tool-section-fold"] > *')].find(one => one.textContent === label)!
+  expect(name.className).toContain('whitespace-normal')
+  expect(name.className).not.toMatch(/\btruncate\b/)
 })
 
 it('a pinned head stays in view on the card\'s own ground while the card scrolls in a shorter box; an unpinned one scrolls away', () => {

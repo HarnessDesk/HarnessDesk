@@ -1,4 +1,4 @@
-import type { BoardEvidence, FindingPost, FindingView, FlowExecution } from '@harnessdesk/protocol'
+import type { BoardEvidence, FindingPage, FindingPost, FindingView, FlowExecution } from '@harnessdesk/protocol'
 
 /**
  * Words and state for the findings ledger, kept beside the components that
@@ -75,6 +75,10 @@ export const findingState = (view: FindingView): { readonly state: 'needs' | 'do
   }
   return { state: ({ danger: 'failed', warning: 'needs', success: 'done', neutral: 'quiet' } as const)[lifecycleTone(view)], word: lifecycleWords(view) }
 }
+
+/** What a first page of a run's open findings leaves out, and where the rest are. */
+export const moreLeft = (page: FindingPage): string =>
+  `${page.totals ? `${page.totals.open - page.rows.length} more are` : 'More are'} in this Team’s Findings.`
 
 /** Where one posting actually landed, in the reader's own words — never a raw wire kind. */
 export const postWords = (post: FindingPost): string => (post.kind === 'review-comment' ? 'Review thread' : 'PR comment')

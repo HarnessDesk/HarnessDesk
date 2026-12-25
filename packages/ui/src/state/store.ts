@@ -8980,13 +8980,15 @@ export class AppStore {
     let trigger = this.#findingsRefreshers.get(goal)
     if (!trigger) {
       trigger = coalesce(() => {
+        const revisions = this.#snapshot.findingRevisions
+        this.#patch({ findingRevisions: new Map(revisions).set(goal, (revisions.get(goal) ?? 0) + 1) })
         const current = this.#snapshot.findings.get(goal)
         if (current) void this.loadFindings(goal, current.filter)
         for (const run of this.#findingRunReads(goal)) void this.#refreshFindingRun(goal, run).catch(() => {})
       })
       this.#findingsRefreshers.set(goal, trigger)
     }
-    if (this.#snapshot.findings.has(goal) || this.#findingRunReads(goal).length) trigger()
+    trigger()
   }
 
   #findingRunsRefreshers = new Map<string, () => void>()

@@ -16,8 +16,10 @@ const wordsOf = (answer: Answer): string => answer.outcome === null ? 'Mark done
  * screen with the answer it refused disabled, because the host does not yet
  * say beforehand what it will take; the other words stay open.
  */
-export const StepAnswer = ({ door, onAnswer, onPickAttempt }: {
+export const StepAnswer = ({ door, waiting = false, onAnswer, onPickAttempt }: {
   door: StepDoor
+  /** What the answer turns on is still being read, so none can be given yet; a note can. */
+  waiting?: boolean
   /** Gives the answer; rejects with the host's refusal. */
   onAnswer: (card: number, outcome: string | null, note: string) => Promise<void>
   /** Opens the attempts this review step chooses between, over the view that asked. */
@@ -67,7 +69,7 @@ export const StepAnswer = ({ door, onAnswer, onPickAttempt }: {
         <div role="group" aria-label="Your answer" {...(effects.length > 0 ? { 'aria-describedby': effectId } : {})} className="flex flex-wrap items-center gap-2">
           {door.answers.map((answer) => (
             <Button
-              key={answer.outcome ?? ''} variant="outline" disabled={busy || refused.has(answer.outcome ?? '')}
+              key={answer.outcome ?? ''} variant="outline" disabled={busy || waiting || refused.has(answer.outcome ?? '')}
               {...(answer.effect === null ? {} : { title: sanitizeText(answer.effect) })}
               onClick={() => void give(answer)}
             >

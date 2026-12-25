@@ -262,6 +262,21 @@ it('keeps pace warnings off a fresh composer, including when quota is low', () =
   expect(container.textContent).not.toContain('will run out before it refills')
 })
 
+it('warns above the composer about a week that is nearly gone behind a healthy session', () => {
+  const week = racing('a')
+  const session = { id: 'session', label: 'Session', usedPercent: 10, windowMinutes: 300, resetsAt: Date.now() + 2.5 * HOUR, usageKnown: true }
+  mount({ usage: [{ ...week, lanes: [session, ...week.lanes] } as UsageReport] })
+  expect(container.textContent).toContain('will run out before it refills')
+  expect(container.textContent).toContain('Weekly has 14% left')
+})
+
+it('keeps warning when only a model nobody is using has refilled since the reading', () => {
+  const week = racing('a')
+  const model = { id: 'weekly:fable', label: 'Weekly', scope: 'Fable', usedPercent: 100, windowMinutes: 10_080, resetsAt: Date.now() - 10_000, usageKnown: true, inactive: true }
+  mount({ usage: [{ ...week, lanes: [...week.lanes, model] } as UsageReport] })
+  expect(container.textContent).toContain('Weekly has 14% left')
+})
+
 it('keeps pace warnings off a working composer at 15 percent remaining', () => {
   const report = racing('a')
   mount({ usage: [{ ...report, lanes: report.lanes.map(lane => ({ ...lane, usedPercent: 85 })) }] })

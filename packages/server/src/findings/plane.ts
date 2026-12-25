@@ -424,10 +424,27 @@ const SNAPSHOT_STALE = 'The findings changed. Reload the list.'
 interface ListSnapshot {
   readonly goal: string
   readonly filter: 'all' | 'open' | 'blocking'
+  readonly run: string | undefined
   readonly rows: readonly FindingView[]
   readonly totals: { readonly all: number; readonly open: number; readonly blocking: number } | null
   readonly problem: string | null
   readonly at: number
+}
+
+/**
+ * What a run still leaves open: the number its rules and its steps' sentences count (`{{findings.open}}`), and the
+ * list a person reads beside it. Not a losing attempt's, and not one a person turned away: a regression or security
+ * claim in a closed review that is neither in the baseline, admitted nor waiting was declined, and is nobody's to answer.
+ */
+const leftOpenBy = (run: Pick<FindingRunSnapshot, 'id' | 'findings'>, owned: readonly FindingView[], inactive: ReadonlyMap<string, unknown>): readonly FindingView[] => {
+  const series = run.findings?.series ?? []
+  const admitted = admittedOf(series), pending = pendingOf(series)
+  const reviewed = (round: number): boolean => series.some((one) => one.reviewRounds.includes(round))
+  return owned.filter((view) => {
+    if ((isResolved(view) && view.problem === null) || inactive.has(view.id)) return false
+    return !(view.origin.run === run.id && view.category !== 'ordinary' && view.problem === null &&
+      reviewed(view.origin.round) && !admitted.has(view.id) && !pending.has(view.id))
+  })
 }
 
 export class FindingsPlane {
@@ -893,13 +910,13 @@ export class FindingsPlane {
    * taken, when the snapshot has aged out under the cap, or the instant any
    * new evidence lands on this Goal, whichever comes first.
    */
-  async list(input: { readonly goal: string; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking' }): Promise<FindingPage> {
+  async list(input: { readonly goal: string; readonly cursor?: string; readonly filter?: 'all' | 'open' | 'blocking'; readonly run?: string }): Promise<FindingPage> {
     const filter = input.filter ?? 'all'
     if (input.cursor !== undefined) {
       const match = /^([0-9a-f]{32})\.(\d+)$/.exec(input.cursor)
       const snapshot = match ? this.#snapshots.get(match[1]!) : undefined
       const offset = match ? Number(match[2]) : NaN
-      if (!match || !snapshot || snapshot.goal !== input.goal || snapshot.filter !== filter ||
+      if (!match || !snapshot || snapshot.goal !== input.goal || snapshot.filter !== filter || snapshot.run !== input.run ||
         !Number.isSafeInteger(offset) || offset < 0 || offset > snapshot.rows.length ||
         this.#port.now() - snapshot.at > SNAPSHOT_TTL_MS) {
         throw new Error(SNAPSHOT_STALE)
@@ -913,8 +930,12 @@ export class FindingsPlane {
     const admitted = admittedOf(series)
     const inactive = this.#inactiveReasons(ledger, await this.#port.flows.facts?.(input.goal) ?? [])
     const activeBlocking = (view: FindingView): boolean => (admitted.has(view.id) && !isResolved(view) && !inactive.has(view.id)) || view.problem !== null
+    // Named for one run, "open" is what that run still leaves open, by the rule its own steps count with.
+    const run = input.run === undefined ? null : this.#port.flows.run?.(input.run)
+    if (input.run !== undefined && run?.goal !== input.goal) throw new Error('That run does not belong to this Goal.')
+    const open = run ? leftOpenBy(run, owned, inactive) : owned.filter((one) => !isResolved(one))
     const selected = filter === 'blocking' ? owned.filter(activeBlocking)
-      : filter === 'open' ? owned.filter((one) => !isResolved(one))
+      : filter === 'open' ? open
       : owned
     // Stamped per row, not left to `blocking`'s raw raise-time claim: a carried finding starts outside the
     // admitted set until its own first round closes, and a row that still said "Blocking" there would
@@ -923,11 +944,11 @@ export class FindingsPlane {
     const problem = ledger.unreadable > 0 ? unreadableNote(ledger, input.goal, 'this ledger cannot be shown as complete.') : null
     const totals = problem !== null ? null : {
       all: owned.length,
-      open: owned.filter((one) => !isResolved(one)).length,
+      open: open.length,
       blocking: owned.filter(activeBlocking).length,
     }
     const id = randomUUID().replace(/-/g, '')
-    this.#putSnapshot(id, { goal: input.goal, filter, rows, totals, problem, at: this.#port.now() })
+    this.#putSnapshot(id, { goal: input.goal, filter, run: input.run, rows, totals, problem, at: this.#port.now() })
     return this.#pageOf(id, this.#snapshots.get(id)!, 0)
   }
 
@@ -1234,21 +1255,11 @@ export class FindingsPlane {
       const cwd = ledger.records.find((record) => record.fact.kind === 'finding' && record.fact.id === view.id && record.finding?.event.kind === 'raise')?.checkout?.cwd
       if (cwd) byCheckout[cwd] = (byCheckout[cwd] ?? 0) + 1
     }
-    // Open and not turned away: a regression or security claim in a closed review that is neither in the baseline,
-    // admitted nor waiting was declined by a person, and a declined finding is not the writer's to answer.
-    const pendingIds = pendingOf(snapshot.findings.series)
-    const reviewed = (round: number): boolean => snapshot.findings!.series.some((one) => one.reviewRounds.includes(round))
     const openByRound: Record<number, number> = {}
-    let open = 0
-    for (const view of owned) {
-      if ((isResolved(view) && view.problem === null) || inactive.has(view.id)) continue
-      const declined = view.origin.run === run && view.category !== 'ordinary' && view.problem === null && reviewed(view.origin.round) && !admitted.has(view.id) && !pendingIds.has(view.id)
-      if (declined) continue
-      open += 1
-      if (view.origin.run === run) openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
-    }
+    const open = leftOpenBy(snapshot, owned, inactive)
+    for (const view of open) if (view.origin.run === run) openByRound[view.origin.round] = (openByRound[view.origin.round] ?? 0) + 1
     return {
-      blockers: active.length, byCheckout, open, openByRound,
+      blockers: active.length, byCheckout, open: open.length, openByRound,
       pending: snapshot.findings.series.some((one) => one.pending.length > 0) || snapshot.pendingFindings > 0,
       unreadable: ledger.unreadable > 0,
     }

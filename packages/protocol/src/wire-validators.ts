@@ -722,7 +722,7 @@ const findingValidators = {
   'finding/play': goalShape({ goal: goalId, run: findingRun, finding: findingId,
     state: literalUnion('real', 'not real', 'intended', 'split', 'card'), fault: optional(goalInteger(0)) }),
   'finding/list': goalShape({
-    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')),
+    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')), run: optional(findingRun),
   }),
   'finding/read': goalShape({ goal: goalId, finding: findingId, cursor: optional(findingCursor) }),
   'finding/carry': goalShape({
