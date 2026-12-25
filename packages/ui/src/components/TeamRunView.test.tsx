@@ -494,6 +494,43 @@ it('reads what the Run still leaves open for the person it asks, and only then',
     expect(view.container.querySelector('[aria-label="Findings still open"]')?.textContent).toContain(rows[0]!.title)
   } finally { view.close() }
 })
+it('waits for findings when a person step selected before opening gets its card', async () => {
+  const fixture = runFixture('person')
+  const execution = { ...fixture.execution, findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }
+  const before = { ...execution, rounds: execution.rounds.slice(0, -1) }
+  const cards = fixture.cards.slice(0, -1)
+  const rows = runFixture('findings').findings!.slice(0, 1)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const request = vi.fn(async (method: string) => {
+    if (method !== 'finding/list') return null
+    await pending
+    return { goal: execution.goal, stamp: 's', rows, next: null, totals: { all: 1, open: 1, blocking: 0 }, problem: null }
+  })
+  const store = (opened: boolean) => storeWith(snapshot => ({
+    teams: new Map([[execution.goal, { ...snapshot.teams.get(execution.goal)!, intents: opened ? fixture.cards : cards }]]),
+    flowExecutions: new Map([[execution.id, opened ? execution : before]]),
+  }), { transport: { request } })
+  const select = vi.fn()
+  const view = await mount(store(false), { drawFlow: true, unified: true, execution: before, model: runTimeline({ execution: before, cards }),
+    selectedRow: null, onSelect: select, onPickAttempt: () => {} })
+  try {
+    act(() => view.container.querySelector<HTMLButtonElement>('[data-slot="run-flow-section"] button[data-step-row="person"]')!.click())
+    expect(select).toHaveBeenCalledWith('step:person')
+    const selectedRow = 'step:person'
+    await view.show({ selectedRow })
+    expect(view.container.textContent).toContain('This step has not opened a round.')
+    expect(request).not.toHaveBeenCalledWith('finding/list', expect.anything())
+    await view.show({ selectedRow, execution, model: runTimeline({ ...fixture, execution }) }, store(true))
+    const answer = () => view.container.querySelector<HTMLButtonElement>('[aria-label="Your answer"] button')
+    const left = () => view.container.querySelector('[aria-label="Findings still open"]')?.textContent
+    expect(answer()?.disabled).toBe(true)
+    expect(left()).toContain('Reading findings…')
+    await act(async () => release())
+    expect(left()).toContain(rows[0]!.title)
+    expect(answer()?.disabled).toBe(false)
+  } finally { view.close() }
+})
 it('leaves the keyed abandon question for the Run’s stop question without abandoning its card', async () => {
   const teamIntent = vi.fn()
   const onStop = vi.fn()

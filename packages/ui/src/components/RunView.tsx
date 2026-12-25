@@ -5,6 +5,7 @@ import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
+import { shownRow } from '../lib/flow-overlay'
 import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
@@ -88,13 +89,14 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     if (!unified || !selectedRow || !execution) { revealedSelection.current = null; return }
     const identity = JSON.stringify([model.header.run, selectedRow])
     if (revealedSelection.current?.identity === identity && revealedSelection.current.handled) return
-    const selectedRound = model.rows.find(row => row.id === selectedRow)?.round
     const recentRounds = execution.rounds.slice(-3)
     const selectedStep = selectedRow.startsWith('step:') ? selectedRow.slice(5) : null
+    // The round Details shows decides, not every round the step ever had; a step with no card yet goes by its newest.
+    const selectedRound = shownRow(execution, model.rows, selectedRow)?.round
+      ?? execution.rounds.filter(round => round.role === selectedStep).at(-1)?.n
     // A pending row may still arrive; a handled selection never overrides a later manual collapse.
     revealedSelection.current = { identity, handled: selectedRound != null || selectedStep != null }
-    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)
-      || selectedStep && execution.rounds.some(round => round.role === selectedStep && !recentRounds.includes(round))) setFullRecord(true)
+    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)) setFullRecord(true)
   }, [unified, selectedRow, execution, model.header.run, model.rows])
   useEffect(() => { if (recordRequest) setFullRecord(true) }, [recordRequest])
   const showing: RunViewTab = flow ? view ?? 'timeline' : 'timeline'
@@ -147,9 +149,14 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const stopper = runStopper(header.end)
   const stoppedBy = stopper ? words(stoppedLine(stopper)) : null
   // A stop's reason that only names who stopped it is left to that line.
-  const endingDetail = (detail: string | null): string | null => {
+  const endingReason = (detail: string | null): string | null => {
     const said = stopper ? ownStopReason(detail) : detail
-    return said ? words(runReasonWords(said, execution?.document.flow.rules)) : null
+    return said ? runReasonWords(said, execution?.document.flow.rules) : null
+  }
+  // Made safe to show once, as the last step: a second time would read what the first left as markup and drop it.
+  const endingDetail = (detail: string | null): string | null => {
+    const reason = endingReason(detail)
+    return reason && words(reason)
   }
   const quietEnding = (title: string): boolean => ['Settled', 'Stopped', 'Needs you'].includes(title) || (stopper !== null && title === stoppedTitle(stopper))
   const time = (row: typeof model.rows[number]) => {
@@ -240,7 +247,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {stopper ? words(stoppedWords(stopper, endingDetail(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
+          {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>

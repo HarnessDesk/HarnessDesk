@@ -3,7 +3,7 @@ import { tileBrowserWorkbench } from '../lib/browser-tiles'
 import { PageRailHost, RailLeaveProvider, WorkDetailsOutlet, useRegisteredDetails, useRegisteredOwner } from './top-bar'
 import { useShellHosts } from './shell-hosts'
 import { WorkPaneTabs, workToolLabel } from './WorkTools'
-import { RunDockProvider, RunDetailsView } from './run-dock'
+import { RailBesideContext, RunDockProvider, RunDetailsView } from './run-dock'
 import {
   createContext,
   useContext,
@@ -330,8 +330,8 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
             onClick={() => pageActive ? store.toggleWorkPanel() : setHiddenChat(subject)}><CrossIcon size={16} /></Button>
         </> : undefined}><ShellNoticeHost ref={mainRef} />{!(pageActive && workbench.navigation.current.kind === 'dashboard') && <NoticeStripFallback area="main" />}<MainDestination page={pageActive} heading={workHeading} work={<KeyboardHereContext.Provider value={pageActive ? false : null}><Panes /></KeyboardHereContext.Provider>} pages={<PageRailHost value>{pages}</PageRailHost>} /></FixedPanelBody></div>}
       rail={<RailLeaveProvider value={leaveRail}>{pageActive ? <PageRail owner={pageOwner} drawn={railOpen} /> : <WorkRail drawn={railOpen} />}</RailLeaveProvider>}
-      right={<RightWorkActive.Provider value={paneActive}><RightPanel expandPane={expandPane} expanded={expanded} pageActive={pageActive}
-        restoreChat={chatHidden ? restoreChat : undefined} restoreChatRef={showChat} /></RightWorkActive.Provider>} bottom={null}>
+      right={<RailBesideContext.Provider value={railOpen && !(paneActive && rightPanelOverlay)}><RightWorkActive.Provider value={paneActive}><RightPanel expandPane={expandPane} expanded={expanded} pageActive={pageActive}
+        restoreChat={chatHidden ? restoreChat : undefined} restoreChatRef={showChat} /></RightWorkActive.Provider></RailBesideContext.Provider>} bottom={null}>
       {narrow && <WorkbenchScrim className={styles.scrim} {...(floating ? { 'data-open': '' } : {})} aria-hidden
         onMouseDown={event => event.preventDefault()} onClick={() => store.closeFloatingSidebar()} />}
     </FixedShell>

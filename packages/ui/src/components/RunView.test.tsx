@@ -628,6 +628,15 @@ it.each(['complete', 'stopped', 'stalled'] as const)('the compact %s ending keep
 })
 
 
+it('keeps a placeholder in the note of a stopped Run, beside who stopped it', () => {
+  const base = runFixture('stopped')
+  const execution = { ...base.execution, reason: 'Use &lt;target&gt; instead', end: { kind: 'stopped' as const, by: 'person' as const } }
+  const { container, done } = withFlow({ model: runTimeline({ ...base, execution }), execution, stepsInput: { ...base, execution } })
+  try {
+    expect(container.querySelector('[data-slot="run-ending"]')?.textContent).toContain('Use <target> instead · By you')
+  } finally { done() }
+})
+
 it('names the assistant that stopped a Run at its end, with its reason and not as the person’s stop', () => {
   const base = runFixture('stopped')
   const execution = { ...base.execution, reason: 'Not needed now', end: { kind: 'stopped' as const, by: 'person' as const, via: { via: 'mcp' as const, client: 'Example assistant@2.1.0' } } }
@@ -667,6 +676,17 @@ it('shows only concise recorded activity by default and retains full history and
     act(() => full.click())
     expect(onSelect).toHaveBeenLastCalledWith('card-1-1')
   } finally { act(() => root.unmount()) }
+})
+
+it('keeps recent activity for a repeated step and reveals a step with only an older card', () => {
+  const input = runFixture('many')
+  const { container, show, done } = withFlow({ unified: true, model: runTimeline(input), stepsInput: input, execution: input.execution, selectedRow: 'step:writer' })
+  try {
+    expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Full record')).toBe(true)
+    expect(container.querySelector('[aria-label="Run timeline"]')).toBeNull()
+    show({ selectedRow: 'step:verify' })
+    expect(container.querySelector('[aria-label="Run timeline"] [data-row="check-2-2"]')).not.toBeNull()
+  } finally { done() }
 })
 
 it('keeps a user-collapsed record closed across model refreshes and reveals a newly selected older round', () => {
