@@ -161,15 +161,15 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     }
   }
 
-  // The diff is read against where the attempt would land: the destination's tip.
   const { landsOn, sameCommit, ...landing } = attemptLanding(refs, reviewDialog.candidates, selected, destination, landed)
   const nothingToMerge = mergeAnswer && landing.nothingToMerge
   // Made on the destination itself, a change is compared with the commit the Team began from.
   const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
   const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
   const beganAt = landed ? landed.since : madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
-  // With part of it landed, the destination's tip would leave that part out of the comparison.
-  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge && !landed ? landsOn : beganAt === selected?.at ? null : beganAt)
+  // A new attempt's diff should leave out work added to the destination since they parted.
+  const fromMergeBase = mergeAnswer && !nothingToMerge && !landed && !selected?.reviewTarget
+  const diffBase = selected?.reviewTarget?.baseTip ?? (fromMergeBase ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
   // The card keeps the words it was made with; the heading asks what is left to answer now.
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
@@ -328,6 +328,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         )}
         {finding && <FindingDetail goal={room} finding={finding} onClose={() => setFinding(null)} />}
         {gitDialog === 'diff' && root && selected && diffBase && <DiffRangeDialog root={root} from={diffBase} to={selected.at}
+          fromMergeBase={fromMergeBase}
           subject={attemptLabel(selected.card)}
           onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}
         {gitDialog === 'landed' && root && landed && <DiffRangeDialog root={root} from={landed.since} to={landed.at}

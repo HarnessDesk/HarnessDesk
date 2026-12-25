@@ -2335,7 +2335,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'git/stashDrop': shape({ root: isString, ref: isString }),
   'git/patch': shape({ root: isString, sha: isString }),
   'git/isAncestor': shape({ root: isString, ancestor: isString, descendant: isString }),
-  'git/diffRange': shape({ root: isString, from: isString, to: isString }),
+  'git/diffRange': shape({ root: isString, from: isString, to: isString, fromMergeBase: optional(isBoolean) }),
   'git/pullRequestUrl': shape({ root: isString, branch: isString }),
   'git/worktrees': shape({ root: isString }),
   'git/worktreeAdd': shape({

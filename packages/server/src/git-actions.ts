@@ -1034,7 +1034,6 @@ export const patch = async (root: string, sha: string): Promise<string> => {
   }
 }
 
-/** The plain difference between two revisions' trees. */
 /** Whether `ancestor` is reachable from `descendant`; a revision that names no commit is a refusal, as in `diffRange`. */
 export const isAncestor = async (root: string, ancestor: string, descendant: string): Promise<boolean> => {
   const older = await resolveCommitish(root, ancestor)
@@ -1068,10 +1067,18 @@ export const landedRevision = async (root: string, branch: string, since: string
   return there.find((sha) => own.has(sha)) ?? null
 }
 
-export const diffRange = async (root: string, from: string, to: string, fullIndex = false): Promise<string> => {
-  const base = await resolveCommitish(root, from)
+export const diffRange = async (root: string, from: string, to: string, fullIndex = false, fromMergeBase = false): Promise<string> => {
+  let base = await resolveCommitish(root, from)
   const target = await resolveCommitish(root, to)
   try {
+    if (fromMergeBase) {
+      try {
+        base = (await git(root, ['--no-replace-objects', 'merge-base', base, target])).trim()
+      } catch (error) {
+        // Unrelated histories can still be compared as trees.
+        if ((error as { code?: number }).code !== 1) throw error
+      }
+    }
     // a/ and b/ whatever the repository's diff settings say, as in git.ts (#171).
     return await git(root, ['--no-replace-objects', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', ...(fullIndex ? ['--full-index'] : []), base, target])
   } catch (error) {

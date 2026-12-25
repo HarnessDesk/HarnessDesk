@@ -1102,6 +1102,26 @@ test('patch is mail-format text and diffRange compares two revisions', async () 
   await assert.rejects(diffRange(dir, 'no-such-ref', 'main'), /does not name a commit/)
 })
 
+test('diffRange can show what an attempt changed since it parted from the destination', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'attempt')
+  await writeFile(join(dir, 'attempt.txt'), 'attempt work\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'attempt')
+  await git(dir, 'checkout', '-q', 'main')
+  await writeFile(join(dir, 'destination.txt'), 'newer destination work\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'destination moved on')
+
+  assert.match(await diffRange(dir, 'main', 'attempt'), /-newer destination work/)
+  const diff = await diffRange(dir, 'main', 'attempt', false, true)
+  assert.match(diff, /\+attempt work/)
+  assert.doesNotMatch(diff, /destination\.txt/)
+
+  const unrelated = (await git(dir, 'commit-tree', 'main^{tree}', '-m', 'unrelated root')).trim()
+  assert.equal(await diffRange(dir, unrelated, 'attempt', false, true), await diffRange(dir, unrelated, 'attempt'))
+})
+
 test('isAncestor says whether a start is behind HEAD, so a diff from it is work done since', async () => {
   const dir = await seedRepo()
   const start = await sha(dir, 'HEAD')
