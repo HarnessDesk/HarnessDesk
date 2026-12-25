@@ -3587,9 +3587,24 @@ export class FlowExecutions {
     return this.#projectExecution(this.#get(id))
   }
 
+  /**
+   * The Runs this one goes on from that stopped short: a Seat of theirs still holding a card lets go of it, as it
+   * does at Stop. Nobody works those cards any more, and until then their files are refused to the new Run's agents.
+   */
+  async #releaseEarlier(run: StoredFlowExecution): Promise<void> {
+    for (const earlier of [...this.#runs.values()]) {
+      if (earlier.id === run.id || earlier.goal !== run.goal || earlier.state !== 'stalled') continue
+      const cards = this.#cardsOf(earlier.id)
+      const holding = this.#port.seatsOn(run.goal)
+        .filter((seat) => earlier.rounds.some((round) => round.seats.includes(String(seat.id))) && this.#claimOf(run.goal, seat, cards) !== null)
+      await this.#release(run.goal, holding.map((seat) => String(seat.id)), false, earlier.id)
+    }
+  }
+
   /** Board policy, then the seed round. Shared by a fresh start and a restart that finds the start half done. */
   async #afterStart(id: string): Promise<void> {
     const run = this.#get(id)
+    if (run.continues) await this.#releaseEarlier(run)
     if (run.lead) {
       if (!this.#lead) throw new Error('lead-guard-unavailable')
       await this.#lead.bind(run)

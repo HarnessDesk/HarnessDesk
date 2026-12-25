@@ -3770,6 +3770,8 @@ first names the saved Flow and inputs being read, then the fresh seat and
 input check; Start keeps the current reason beside it until that check finishes.
 **Start** creates a fresh Run on the same Team and records which Run it continues; both
 stay in the chooser beside the Run’s name. This starts from the seed step.
+A Seat of the earlier Run that still holds a card lets go of it first, so its
+files are free for the new Run’s agents; its conversation is kept.
 Work always shows the frozen Flow; **Flow file** in Details → Record details
 opens the current catalogue copy. Check
 commands in the Flow drawing, Steps list, Timeline and inspector shorten the

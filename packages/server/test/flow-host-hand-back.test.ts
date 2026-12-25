@@ -159,3 +159,37 @@ test('an agent whose program goes away while its card is being sent gets it once
   await working(2)
   await settled(2)
 })
+
+test('Run again takes over the files the earlier Run’s agent had claimed (#2935)', { timeout: 120_000 }, async (t) => {
+  const d = await desk(t)
+  const runtime = d.runtimes[0]!
+  const earlier = await start(d, FLOW, {})
+  const [card] = await claimed(d, earlier.goal, 'author', 1)
+  const seat = scopeOf(card!)
+  const file = 'src/greeting.ts'
+  assert.doesNotMatch(await d.host.teamPlane.claim(card!.id, seat, [file]), /^Refused/)
+  // Its turns end with the card still open until the Team stops handing it back.
+  await whenChanged(d, async () => {
+    const session = runtime.sessions.get(seat.sessionId as never)
+    if (session?.busy) {
+      // At work for a moment: a turn over the instant it begins is only noticed at the next look.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      session.finish()
+      runtime.emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
+    }
+    return (await execution(d, earlier.id)).state === 'stalled' ? true : null
+  }, 'the Run stopped short')
+
+  const again = { root: d.host.teamPlane.stateFor(earlier.goal).root, source: FLOW, continues: earlier.id }
+  const { token, problems } = await d.host.call('flow/preview', again)
+  assert.ok(token, JSON.stringify(problems))
+  const next = await d.host.call('flow/start-goal', { ...again, sentence: 'Write it', token })
+  d.runs.push(next.id)
+  const taken = await whenChanged(d, async () => {
+    const id = (await execution(d, next.id)).rounds[0]?.cards[0]
+    return d.host.teamPlane.stateFor(earlier.goal).intents.find((one) => one.id === id && one.claim) ?? null
+  }, 'the new Run’s card taken')
+  assert.notEqual(taken.id, card!.id)
+  assert.match(await d.host.teamPlane.claim(taken.id, scopeOf(taken), [file]), /now own src\/greeting\.ts/)
+  assert.equal((await execution(d, earlier.id)).state, 'stalled', 'the earlier Run keeps how it ended')
+})
