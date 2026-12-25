@@ -205,7 +205,7 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
     checks.map(one => `    Check:   ${one}\n`).join('')}${change ? `    ${compared ? 'Change:  ' : 'Read it: '}${change}\n` : ''}`)
   if (sameCommit) io.write('\nEvery attempt is the same commit, so none changed a file. Choose by what each one answered.\n')
   else if (from === picked.at) io.write('\nThe Team began from this commit, so the attempt changed no file.\n')
-  else if (!compared) io.write(`\n${destination?.already ? 'The commit the Team began from could not be confirmed' : 'There is none to compare the whole change with'}, so that command shows the last commit alone.\n`)
+  else if (!compared && change) io.write(`\n${destination?.already ? 'The commit the Team began from could not be confirmed' : 'There is none to compare the whole change with'}, so that command shows the last commit alone.\n`)
   if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${brief(io, branchName(picked.branch ?? 'the branch'))} has moved to ${what} since. No reviewer has read ${what}.\n`)
 
   /** The person was shown one commit, so only that one is answered for. */
@@ -274,13 +274,13 @@ export const stepsCommand = async ({ host: running, io, args, openedByHost }: {
   const typed = choices.length === 0 ? '' : (await io.ask(`Your answer [1-${choices.length}], or Enter to leave it: `)).trim()
   const choice = /^\d{1,3}$/.test(typed) ? choices[Number(typed) - 1] : undefined
   await choice?.more?.()
-  if (!choice || !yes(await io.ask(`${printable(choice.confirm, 400)} [y/N] `))) { io.write(left); return 1 }
+  if (!choice || !yes(await io.ask(`${printable(choice.confirm, Infinity)} [y/N] `))) { io.write(left); return 1 }
   // A merge that is under way already is the person's own, and not this command's to give advice on.
   const before = choice.merges ? await statusOf(host, folderOf(one.view)) : null
   try { await choice.answer() }
   catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}${choice.merges && before && !before.concluding ? await afterStoppedMerge(host, folderOf(one.view), choice.merges) : ''}`)
   }
-  io.write(`${printable(choice.done, 400)}\n`)
+  io.write(`${printable(choice.done, Infinity)}\n`)
   return 0
 }

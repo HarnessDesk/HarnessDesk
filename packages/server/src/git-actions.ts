@@ -111,7 +111,8 @@ export const conflictedFiles = async (root: string): Promise<string[]> => {
 
 const currentBranch = async (root: string): Promise<string | null> => {
   try {
-    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim()
+    // Only its line end is taken off: Git allows a branch whose name ends in a space of another kind.
+    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).replace(/\n$/, '')
     return name.length > 0 ? name : null
   } catch {
     return null

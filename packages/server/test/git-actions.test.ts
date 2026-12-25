@@ -1369,6 +1369,10 @@ test('a checkout switched while a person merge is prepared is neither merged int
   const before = await sha(dir, 'main')
   await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'checkout', '-qb', 'other'); return () => {} }), /destination branch changed/)
   assert.deepEqual([await sha(dir, 'main'), await sha(dir, 'other')], [before, before])
+  // Git has this one beside `main`: its name ends in a no-break space.
+  await git(dir, 'checkout', '-q', 'main')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'checkout', '-qb', 'main\u00a0'); return () => {} }), /destination branch changed/)
+  assert.equal(await sha(dir, 'HEAD'), before)
 
   const linked = join(await tempDir(), 'linked')
   await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'worktree', 'add', '-q', linked, 'main'); return () => {} }), /main is checked out in linked/)

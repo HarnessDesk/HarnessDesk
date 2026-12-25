@@ -219,6 +219,10 @@ test('a branch that prints like another one is spelled out where the person agre
   assert.match(said.shown(), /Merge bbbbbbb into release\/\\u\{212a\}\? \[y\/N\] Merged\. release\/\\u\{212a\} has/)
   assert.doesNotMatch(said.shown(), /release\/[K\u212a]/)
   assert.equal(said.wrote()[0]!.params['expectedBranch'], odd, 'and Git is given its own name')
+  const long = `release/${'x'.repeat(200)}/${'y'.repeat(200)}/A`
+  const whole = desk({ checkedOut: long, branches: [long, 'lane-1'], typed: ['1', 'n'] })
+  await whole.command(['answer'])
+  assert.ok(whole.shown().includes(`Merge bbbbbbb into ${long}? [y/N]`), 'the question has the whole name, however long')
 })
 
 test('what an agent wrote cannot pass for the command’s own words or move the cursor', async () => {
@@ -233,9 +237,9 @@ test('what an agent wrote cannot pass for the command’s own words or move the 
 })
 
 test('a folder whose name does not print whole gets no command to copy', async () => {
-  const odd = desk({ root: "/code/it's \u001b[31m here" })
+  const odd = desk({ root: "/code/it's \u001b[31m here", has: true })
   await odd.command(['answer'])
-  assert.doesNotMatch(odd.shown(), /git -C/)
+  assert.doesNotMatch(odd.shown(), /git -C|that command/)
   const quoted = desk({ root: "/code/it's here" })
   await quoted.command(['answer'])
   assert.match(quoted.shown(), /git -C '\/code\/it'\\''s here' diff /)
