@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
 import { createLeadJournal, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
 import { itemId, runtimeId, sessionId, turnId, type AgentSession, type ConfigOption } from '@harnessdesk/protocol'
+import { sendAsSettled } from '../src/careful-start.js'
 import { openClientDoor } from '../src/client-door.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { allowAssistant, Peer } from './fixtures/door-peer.js'
@@ -533,4 +534,30 @@ test('a chat is judged as it opens, before the desk takes it in, and again as it
     // The desk makes a folder for a chat with no project, and takes it away again. A project's own folder stays.
     assert.equal(existsSync(agent.opened[0]!.options.cwd), name !== 'no project', `${at}: its folder`)
   }
+})
+
+test('a permission list that appears while the conversation opens is judged by what its choices are known to do', async t => {
+  for (const [name, starter] of paths) for (const [opens, problem] of [['yolo', /would not start as carefully as asked: .* stays on “Yolo”/], ['default', /^started$/]] as const) {
+    const rig = await desk(t, { opens: null }), start = await starter(rig, t)
+    rig.opening(() => rig.write({ opens, plain: 'native' }))
+    const answer = await start()
+    assert.match(answer.problem ?? 'started', problem, `${name}, ${opens}`)
+    if (opens === 'default') { assert.deepEqual(await rig.sent(1), ['default'], name); continue }
+    await rig.caughtUp()
+    assert.deepEqual(rig.lines().filter(line => line.sent), [], name)
+  }
+})
+
+test('one that appears before the first message leaves is judged so as well, and a choice that stayed is not marked anew', async () => {
+  const list = (id: string, category: ConfigOption['category'], currentValue: string, choices: readonly string[]): ConfigOption => ({ id, type: 'select', category, label: id, currentValue, choices: choices.map(value => ({ value, label: value })) })
+  const marked = (option: ConfigOption): ConfigOption => option.type === 'select' ? { ...option, choices: option.choices.map(choice => ['yolo', 'disabled'].includes(choice.value) ? { ...choice, risk: 'high' as const } : choice) } : option
+  const sandbox = list('sandbox', 'other', 'disabled', ['enabled', 'disabled'])
+  const sends = async (now: readonly ConfigOption[]) => {
+    const live = { options: () => now, markedOptions: () => now.map(marked) } as unknown as AgentSession, admission = sendAsSettled([sandbox])
+    await admission(live)
+    admission.assertDispatch?.()
+  }
+  // The person saved the sandbox off, and the start was worked out with it.
+  await sends([sandbox])
+  await assert.rejects(sends([sandbox, list('mode', 'mode', 'yolo', ['default', 'yolo'])]), /stays on “yolo”/)
 })
