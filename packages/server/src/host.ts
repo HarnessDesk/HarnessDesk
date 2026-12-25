@@ -822,7 +822,7 @@ export interface HostOptions {
   readonly pluginReload?: PluginReloadSwitch
   readonly state?: StateStore
   /** Bootstrap starts the shared tool socket only after this host owns the home. */
-  readonly startToolGateway?: () => void
+  readonly startToolGateway?: () => void | Promise<void>
   /**
    * Opens a native directory picker. `start` is the folder it opens in, and `title` and
    * `buttonLabel` say what the choice is for (the dialog asks for a project folder otherwise).
@@ -4160,7 +4160,8 @@ export class Host {
       this.#logger.warn('could not apply the saved proposed API choice to plugins', { error: String(error) })
     })
     if (this.#disposed) return
-    this.options.startToolGateway?.()
+    await this.options.startToolGateway?.()
+    if (this.#disposed) return
     if (this.#leadEnabled === true) await cleanupLeadClientDoors(this.#state.directory).catch(() => {
       this.#leadListenersAvailable = false
       this.#logger.warn('Lead listener cleanup is unavailable; ordinary desk startup continues')

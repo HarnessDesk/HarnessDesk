@@ -10,7 +10,7 @@ import { SIMULATOR_UDID, leadDisplayName, runtimeId, sessionId, type AgentSessio
 import { CodexRuntime, CODEX_RUNTIME_ID } from '@harnessdesk/adapter-codex'
 import { ComputerEngine, ComputerHelper, computerPlatformProblem, IosEngine, iosPlatformProblem, ScreenStreams, ExtensionKernel, setBrowserAccess, setBrowserEngine, setConsentPort, PluginStore, setPluginSecretVault, setPluginStore, setRunRecordEngine, RUN_RECORD_NO_PROJECT, withToolCall, type BrowserEngine, type ComputerControl as ComputerLease } from '@harnessdesk/cordis-host'
 import { SupervisedExtensionHost } from '@harnessdesk/extension-host'
-import { bridgeToolView, invokeForBridge, ToolGateway, type BridgeCaller } from './tool-gateway.js'
+import { bridgeToolView, invokeForBridge, TOOL_SOCKET_PATH_LIMIT, ToolGateway, type BridgeCaller } from './tool-gateway.js'
 import { GatedRegistry } from './ceilings/gate.js'
 import { ASSISTANTS_COMMAND } from './assistants.js'
 import { attachmentGateway } from './attachments/wiring.js'
@@ -63,16 +63,13 @@ import { DeliveryRegistry } from './deliverables.js'
  */
 
 /**
- * A unix socket path is capped by the kernel — 104 bytes on macOS, 108 on
- * Linux — and a state directory deep in a temp tree (a test's, a sandbox's)
- * can already be longer than that. The socket then lives in the system temp
- * directory under a name derived from the state directory, so two hosts with
- * different homes still get different sockets.
+ * A deep state directory can exceed the kernel's socket path limit. The
+ * socket then lives in the system temp directory under a name derived from
+ * the state directory, so two hosts with different homes get different sockets.
  */
-const SOCKET_PATH_LIMIT = 100
 export const toolSocketPath = (stateDir: string): string => {
   const preferred = join(stateDir, 'run', 'tools.sock')
-  if (Buffer.byteLength(preferred) <= SOCKET_PATH_LIMIT) return preferred
+  if (Buffer.byteLength(preferred) <= TOOL_SOCKET_PATH_LIMIT) return preferred
   const digest = createHash('sha256').update(stateDir).digest('hex').slice(0, 12)
   return join(tmpdir(), `harnessdesk-${digest}.sock`)
 }

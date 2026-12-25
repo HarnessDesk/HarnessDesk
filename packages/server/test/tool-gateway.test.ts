@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { statSync } from 'node:fs'
-import { connect } from 'node:net'
+import { connect, Server } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { dirname, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
 
 import { contributionId, GLOBAL_SCOPE, pluginInstanceId, scopeApplies, sessionId, type CapabilityRegistry, type ScopeQuery, type ToolContribution, type ToolResult } from '@harnessdesk/protocol'
 
+import { toolSocketPath } from '../src/bootstrap.js'
 import { invokeForBridge, toolGatewayListens, toolPurposes, ToolGateway } from '../src/tool-gateway.js'
 
 /**
@@ -84,6 +85,71 @@ test('the socket is its owner\'s alone from the moment it exists, and the umask 
     process.umask(before)
     await gateway.stop()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a tool socket path at the platform byte limit stays under the desk home', { skip: process.platform === 'win32' }, () => {
+  const limit = process.platform === 'linux' ? 107 : 103
+  const stateDir = `/tmp/${'a'.repeat(limit - '/tmp//run/tools.sock'.length)}`
+  assert.equal(toolSocketPath(stateDir), join(stateDir, 'run', 'tools.sock'))
+})
+
+/** Every listen fails the way the system reports it: an `error` event, after `listen` has returned. */
+const failListen = (t: TestContext, code: string): Error => {
+  const error = Object.assign(new Error(`listen ${code}`), { code })
+  t.mock.method(Server.prototype, 'listen', function (this: Server) {
+    // Let the assertion report a missing rejection without crashing the runner.
+    if (this.listenerCount('error') === 0) this.once('error', () => {})
+    process.nextTick(() => this.emit('error', error))
+    return this
+  })
+  return error
+}
+const silentBackend = { listTools: () => [], invokeByName: async () => ({ ok: true as const, content: [] }) }
+
+/** The socket path of a desk whose home and TMPDIR are both too long. */
+const longSocketPath = async (t: TestContext): Promise<string> => {
+  const dir = await mkdtemp('/tmp/hd-gateway-')
+  const previous = process.env['TMPDIR']
+  process.env['TMPDIR'] = join(dir, 'é'.repeat(40))
+  t.after(async () => {
+    if (previous === undefined) delete process.env['TMPDIR']
+    else process.env['TMPDIR'] = previous
+    await rm(dir, { recursive: true, force: true })
+  })
+  const socketPath = toolSocketPath(join(dir, 'é'.repeat(40), 'home'))
+  assert.equal(dirname(socketPath), process.env['TMPDIR'])
+  return socketPath
+}
+
+for (const code of ['EINVAL', 'ENAMETOOLONG']) {
+  test(`startup says the tool socket path is too long when listening fails with ${code}`, { skip: process.platform === 'win32' }, async t => {
+    const socketPath = await longSocketPath(t)
+    const error = failListen(t, code)
+    const gateway = new ToolGateway(socketPath, silentBackend)
+    await assert.rejects(async () => gateway.start(), { message: /tool socket path is too long.*Shorten HARNESSDESK_HOME or TMPDIR/, cause: error })
+  })
+}
+
+test('a long tool socket path that the system accepts is not refused', { skip: process.platform === 'win32' }, async t => {
+  const socketPath = await longSocketPath(t)
+  t.mock.method(Server.prototype, 'listen', function (this: Server, _path: string, listening?: () => void) {
+    if (listening) process.nextTick(listening)
+    return this
+  })
+  const gateway = new ToolGateway(socketPath, silentBackend)
+  await gateway.start()
+  await gateway.stop()
+})
+
+test('startup rejects any other tool socket listen error as it is', { skip: process.platform === 'win32' }, async t => {
+  const dir = await mkdtemp(join(socketHome(), 'hd-gateway-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  for (const code of ['EACCES', 'EINVAL']) {
+    const error = failListen(t, code)
+    const gateway = new ToolGateway(join(dir, 'tools.sock'), silentBackend)
+    await assert.rejects(async () => gateway.start(), { message: `The tool socket could not listen. listen ${code}`, cause: error })
+    t.mock.restoreAll()
   }
 })
 
