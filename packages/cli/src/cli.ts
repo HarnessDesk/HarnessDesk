@@ -2096,7 +2096,7 @@ function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<Return
     if (!decision.answerTierGranted) line(io, ['Enable Let command-line clients answer for me in Settings › Permissions.'])
     if (decision.attempts?.some(attempt => !attempt.recommended)) line(io, ['Choose a different attempt in the app.'])
   } else if (decision.open && decision.reviewInApp) {
-    line(io, ['Choose a revision and answer this review in the app.'])
+    line(io, ['Choose a revision and answer this review in the app, or with harnessdesk-host steps on a computer with no window.'])
   }
 }
 

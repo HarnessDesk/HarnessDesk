@@ -9,6 +9,7 @@ import { accountCloudUrl, accountStayCloudUrl, runsFromCheckout } from './cloud-
 import { ASSISTANTS_USAGE } from './managed-assistants.js'
 import { ACCOUNT_USAGE, PHONE_USAGE, managedCommand } from './managed-commands.js'
 import type { ManagedDoor } from './managed-host.js'
+import { STEPS_USAGE } from './managed-steps.js'
 import { SERVICE_USAGE, serviceCommand, serviceIo } from './managed-service.js'
 import { askLine, askSecret, interactive } from './terminal-input.js'
 
@@ -21,6 +22,7 @@ Requires Node.js 22.19 or later.
 Commands:
   start | status | stop     The background host
 ${SERVICE_USAGE}
+${STEPS_USAGE}
 ${PHONE_USAGE}
 ${ACCOUNT_USAGE}
 ${ASSISTANTS_USAGE}
@@ -81,7 +83,7 @@ const main = async (): Promise<number> => {
   const { values, positionals, tokens } = parsed
   if (values.help) { process.stdout.write(usage); return 0 }
   const command = positionals[0]
-  const asking = command === 'phone' || command === 'account' || command === 'assistants'
+  const asking = command === 'phone' || command === 'account' || command === 'assistants' || command === 'steps'
   const service = command === 'service'
   if ((positionals.length > 1 && !asking && !service) || (command && !asking && !service && !['start', 'status', 'stop', '__managed-serve', '__can-start'].includes(command)) ||
     (values.unlock && command !== 'start' && command !== '__managed-serve') || (values['local-only'] && command !== 'account')) {
@@ -115,7 +117,7 @@ const main = async (): Promise<number> => {
   if (asking) {
     const { runningManagedHost } = await import('./managed-host.js')
     return managedCommand({ host: await runningManagedHost(home), command, args: positionals.slice(1), localOnly: values['local-only'] === true,
-      io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine } })
+      io: { write: text => { process.stdout.write(text) }, interactive: interactive(), ask: askLine, get columns() { return process.stdout.columns } } })
   }
 
   const serveHost = async (management?: ManagedDoor, key?: Buffer) => {

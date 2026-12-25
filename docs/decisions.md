@@ -11310,6 +11310,42 @@ by passing through that one.
   tier before the host sees the call, so the host has nothing to answer.
 - **Not yet:** merging from a phone. The merge stays at the desk.
 
+## A person finishes a Team at the computer's own terminal — 2026-12-25
+
+A Team on a rented server was written and approved in 40 seconds, then waited for
+good: its last step was a merge, and only the window asked that question (#2938).
+"The merge stays at the desk" still holds. On a computer with no window, its
+person's terminal is the desk.
+
+- **The window's question, not a second one.** `harnessdesk-host steps answer`
+  offers what `PersonStepDialog` offers and answers through the same calls
+  (`flow/review/decide`, `flow/review/again`, `team/intent`). Where an attempt
+  lands, what the Team already put there (#2932), whether anything is left to
+  merge, what each answer is called and what the Run does after it are read by
+  both from `packages/protocol/src/person-answer.ts`. Both name the findings the
+  answer leaves open.
+- **It answers for the commit that was shown.** The attempts are read again after
+  the yes, and one that moved meanwhile is refused with nothing written. *Review
+  again* is the exception and says so: the reviewer reads the branch as it is by
+  then.
+- **The branch is read once more right before the merge**, for the window too. A
+  checkout that another program switched while the merge was prepared is not
+  merged into, and one that took the branch meanwhile does not have it moved under
+  its files. Git has no merge that names its destination, so the moment between
+  that reading and Git's own is left.
+- **A terminal, and not one the host opened.** An agent told to get a change
+  merged can find this command, and can open a terminal to run it in. So the
+  command walks up from itself and refuses when it finds the host. This stops an
+  accident. A program that means to get past it can: it runs as the same user.
+- **What agents wrote is marked line by line** (`|`), so none of it can pass for a
+  line the command wrote, and the facts stand under it, next to the question. The
+  command folds long lines itself, to the terminal's width as it prints: a line the
+  terminal folds goes on in the first column, without the mark. Below 40 columns it
+  does not ask.
+- **Rejected:** letting `harnessdesk card answer` take a review step. That command
+  is for scripts, and its switch lets every one of them answer.
+- **Rejected:** a flag that skips the questions. The questions are the point.
+
 ## A removed phone is told in the desk's own words — 2026-12-23
 
 Removing a phone at the desk closed its open session with code 4423 and said

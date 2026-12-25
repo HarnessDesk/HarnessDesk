@@ -8,7 +8,7 @@ import type { FlowExecution, Intent, PhoneTeamRun, ReviewCandidate } from '@harn
 
 import { builtinAgentRoot, Host } from '../src/host.js'
 import { StateStore } from '../src/index.js'
-import { asked, board, claimed, cwdOf, desk, E2E, execution, git, review, scopeOf, settled, shipped, start, TASK, write, type Desk } from './fixtures/flow-host-evidence.js'
+import { asked, board, claimed, cwdOf, desk, E2E, execution, git, review, scopeOf, settled, shipped, start, TASK, terminal, write, type Desk } from './fixtures/flow-host-evidence.js'
 import { silent } from './fixtures/harness.js'
 import { tempDir } from './scratch.js'
 
@@ -248,6 +248,71 @@ test('a card the desk had already asked is found again after a restart, whatever
   assert.deepEqual([again.id, again.title, again.detail], [card.id, card.title, card.detail])
   assert.equal((await execution(later, run.id)).state, 'running')
   assert.equal((await candidatesOf(later, run, again))[0]?.landed, undefined, 'and the answer is read as main is now')
+})
+
+/* The same three questions at the terminal of a computer with no window, in the window's words (#2938). */
+test('a terminal says what is on main already, merges the rest of it, and compares the whole change', E2E, async (t) => {
+  const { d, run, before, fix, repair } = await movedAway(t)
+  const said = terminal(d, '1', 'y')
+  assert.equal(await said.run('answer'), 0)
+  assert.match(said.shown(), /^\nMerge the rest of the change\n/, 'the branch is said below, with where it stands')
+  assert.match(said.shown(), new RegExp(`Into: +main, now at ${fix.slice(0, 7)}\\n`))
+  assert.match(said.shown(), new RegExp(`Change: +git -C .+ diff ${before.slice(0, 16)}\\.\\.\\.${repair.slice(0, 16)}\\n`), 'from where the Run began, not from what is on main')
+  assert.match(said.shown(), new RegExp(`\\nThis Team’s revision ${fix.slice(0, 7)} is already on main\\. That command shows the whole change\\.\\n`))
+  assert.match(said.shown(), /1\. Approve and merge\n {5}Merges the rest of Attempt A into main, then records merged\.\n/)
+  assert.match(said.shown(), new RegExp(`Merged\\. main has ${repair.slice(0, 7)}\\.\\n$`))
+  await settled(d, run.id)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), repair)
+})
+
+test('a terminal says which revision stays when the person drops the rest', E2E, async (t) => {
+  const { d, run, fix, card } = await movedAway(t)
+  const said = terminal(d, '3', 'y')
+  assert.equal(await said.run('answer'), 0)
+  assert.match(said.shown(), new RegExp(`3\\. Drop it\\n {5}Records dropped\\. Revision ${fix.slice(0, 7)} stays on main; the rest is not merged, and the attempt’s branch is left as it is\\.\\n`))
+  await settled(d, run.id)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), fix)
+  assert.equal((await board(d, run.goal)).find(one => one.id === card.id)?.outcome, 'dropped')
+})
+
+test('a terminal asks for an answer, not a merge, where the whole change is on main under another name', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await writeFile(join(cwd, 'first.txt'), 'the fix\n')
+  await git(cwd, 'add', 'first.txt')
+  await git(cwd, 'commit', '-q', '-m', 'the fix')
+  const fix = await git(cwd, 'rev-parse', 'HEAD')
+  await git(cwd, 'checkout', '-q', '-b', 'named-later')
+  await d.host.teamPlane.complete(card.id, { outcome: 'committed' }, scopeOf(card))
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  // `named-later` is checked out, so main is the base branch the answer is for.
+  const said = terminal(d, '1', 'y')
+  assert.equal(await said.run('answer'), 0)
+  assert.match(said.shown(), /^\nApprove the reviewed change\n/)
+  assert.match(said.shown(), new RegExp(`It has ${fix.slice(0, 7)} already\\.\\n`))
+  assert.match(said.shown(), new RegExp(`Change: +git -C .+ diff ${before.slice(0, 16)}\\.\\.\\.${fix.slice(0, 16)}\\n`))
+  assert.match(said.shown(), new RegExp(`1\\. Approve\\n {5}Already on main, where the Team worked\\. Nothing is merged\\.\\n {2}2\\. Drop it\\n {5}Records dropped\\. Revision ${fix.slice(0, 7)} stays on main\\.\\n`))
+  await settled(d, run.id)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), fix)
+  assert.equal(JSON.parse((await board(d, run.goal)).find(one => one.id === step.id)!.handoff!).comparisonMerge.already, true)
+})
+
+test('a terminal says that an attempt was made without what is on main, and how to read both', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const fix = await write(d, await writer(d, run), 'the fix', 'committed')
+  await review(d, await reviewer(d, run), 'request-changes')
+  const second = await writer(d, run)
+  await git(cwdOf(d, second), 'checkout', '-q', '-b', 'again', before)
+  await write(d, second, 'another way', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  await asked(d, run, 'referee')
+  const said = terminal(d, '')
+  assert.equal(await said.run('answer'), 1)
+  assert.match(said.shown(), /^\nMerge the reviewed change\n/)
+  assert.match(said.shown(), new RegExp(`This Team’s revision ${fix.slice(0, 7)} is already on main\\. Attempt A was made without it\\.\\n {4}Show ${fix.slice(0, 7)}: git -C .+ diff ${before.slice(0, 16)}\\.\\.\\.${fix.slice(0, 16)}\\n`))
+  assert.match(said.shown(), /Merges Attempt A into main, then records merged\./)
 })
 
 /* A Run that began before the desk kept where it started reads as it did, and does not break. */
