@@ -11,7 +11,7 @@ import { reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again.js'
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -37,10 +37,12 @@ import type {
   FlowExecutionEnd,
   FlowStoppedVia,
   FlowDocument,
+  FlowLanded,
   FlowOperation,
   FlowPolicy,
   FlowPolicyRule,
   FlowRoundState,
+  FlowStartedOn,
   FlowStartTarget,
   FlowSeat,
   FlowThen,
@@ -52,6 +54,7 @@ import type {
   ReviewTargetBinding,
   Lane,
   RepairLead,
+  ReviewCandidate,
   SeatRecord,
   TriggerDefinition,
   TriggerFact,
@@ -354,6 +357,12 @@ export interface FlowExecutionPort {
   hasReviewCommit?(cwd: string, sha: string): Promise<boolean>
   /** The branch a person's merge answer lands on for an attempt on `attempt`; null when the Team's folder has none to name. */
   mergeInto?(goal: string, attempt: string | null): Promise<string | null>
+  /** The branch checked out in the Team's folder and the commit it stands on; null on no branch. */
+  startOf?(goal: string): Promise<FlowStartedOn | null>
+  /** The newest of these recorded changes that `on.branch` holds and did not when the Run began (`on.at`); null when it holds none. */
+  landedOn?(goal: string, on: FlowStartedOn, made: readonly { readonly from: string; readonly to: string }[]): Promise<string | null>
+  /** Whether a revision has a commit in its history. */
+  holds?(goal: string, revision: string, commit: string): Promise<boolean>
   /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
   branchHeadOf?(cwd: string, branch: string): Promise<string | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
@@ -659,6 +668,7 @@ export const projectExecution = (run: StoredFlowExecution): FlowExecution => ({
   ...(run.target ? { target: run.target } : {}),
   ...(run.base ? { base: run.base } : {}),
   ...(run.startedBy ? { startedBy: run.startedBy } : {}),
+  ...(run.startedOn ? { startedOn: run.startedOn } : {}),
 })
 
 /** A new-format run's findings bookkeeping, frozen at its start: the budget its file named, or the default. */
@@ -2776,6 +2786,65 @@ export class FlowExecutions {
   }
 
   /**
+   * What of this Run's own is already on the branch an answer would merge
+   * `attempt` into (#2932): a writer that worked on that branch in one round
+   * and on its own in the next has landed the first, whatever is answered.
+   * Read from the changes the desk recorded for its writers, and only for one
+   * seated on that branch: a lane of its own that later takes the branch in
+   * has made nothing there. Null when there is none, when the answer lands
+   * elsewhere, and for a Run that does not say where it began.
+   */
+  async #landed(run: StoredFlowExecution, attempt: { readonly branch: string | null; readonly at: string | null }): Promise<FlowLanded | null> {
+    const began = run.startedOn
+    if (!began || !this.#port.landedOn || !this.#facts || this.#targetPr(run) !== null) return null
+    try {
+      if (await this.#port.mergeInto?.(run.goal, attempt.branch) !== began.branch) return null
+      await this.#port.settledDiffsFor?.(run.goal)
+      const made = (await this.#facts(run.goal)).flatMap(({ record }) => {
+        const { fact, card } = record
+        if (fact.kind !== 'diff' || record.restored || card?.board !== run.goal || fact.from === null || fact.to === null || fact.from === fact.to || !this.#writer(run, card.id)) return []
+        const seat = this.#seatForCard(run, card.id).seat
+        return record.checkout?.branch === began.branch || seat?.checkout.branch === began.branch ? [{ from: fact.from, to: fact.to }] : []
+      })
+      const at = made.length > 0 ? await this.#port.landedOn(run.goal, began, made) : null
+      if (at === null) return null
+      const apart = attempt.at !== null && await this.#port.holds?.(run.goal, attempt.at, at) === false
+      return { branch: began.branch, at, since: began.at, ...(apart ? { apart: true as const } : attempt.at === at ? { whole: true as const } : {}) }
+    } catch (error) {
+      this.#port.log('what a Team already put on its destination could not be read', { run: run.id, error: error instanceof Error ? error.message : String(error) })
+      return null
+    }
+  }
+
+  /** The same for the work a person's card waits on. `inPlace`: that work is itself on the branch, so nothing is left to add. */
+  async #landedBefore(run: StoredFlowExecution, dependsOn: readonly number[]): Promise<FlowLanded & { readonly inPlace: boolean } | null> {
+    if (!run.startedOn) return null
+    const { subjects, unsettled } = await this.#closure(run, dependsOn, true)
+    const subject = subjects.length === 1 ? subjects[0] : undefined
+    const branch = subject?.checkout.branch ?? unsettled[0]?.checkout?.branch ?? null
+    const landed = await this.#landed(run, { branch, at: subject?.at ?? null })
+    return landed && { ...landed, inPlace: branch === landed.branch }
+  }
+
+  /** What a phone is told beside a person's open step. */
+  async landedAt(id: string): Promise<FlowLanded | null> {
+    const run = this.#runs.get(id), round = run?.rounds.at(-1)
+    if (!run || run.state !== 'running' || !round || round.state === 'closed' || policyOf(run).roles.find((one) => one.id === round.role)?.kind !== 'person') return null
+    const card = this.#team.stateFor(run.goal).intents.find((one) => round.cards.includes(one.id))
+    return card ? this.#landedBefore(run, card.dependsOn) : null
+  }
+
+  /** Each attempt offered to a person, with what of the Run's own is already where its answer merges. */
+  async withLanded(id: string, candidates: readonly ReviewCandidate[]): Promise<readonly ReviewCandidate[]> {
+    const run = this.#runs.get(id)
+    if (!run?.startedOn) return candidates
+    return Promise.all(candidates.map(async (candidate) => {
+      const landed = candidate.reviewTarget ? null : await this.#landed(run, candidate)
+      return landed ? { ...candidate, landed } : candidate
+    }))
+  }
+
+  /**
    * "Review again": a `review: true` person card whose branch moved after the
    * agent review that approved it goes back for another review instead of
    * being answered. The review round the person round's cause names opens
@@ -3559,6 +3628,11 @@ export class FlowExecutions {
     const policy = policyOf(run)
     // Visible and fixed for the life of the run: board-only unless the policy said members.
     this.#team.setMessaging(run.goal, policy.messaging === 'members')
+    // Kept before anything of this Run can move the branch, and never read again (#2932).
+    if (run.startedOn === undefined && run.rounds.length === 0) {
+      const startedOn = await this.#port.startOf?.(run.goal).catch(() => null)
+      if (startedOn) await this.#put({ ...this.#get(id), startedOn })
+    }
     await this.#open(id, policy.seed, { key: 'seed', evidence: [] }, [])
   }
 
@@ -4139,6 +4213,9 @@ export class FlowExecutions {
     // The Team worked on that branch itself: the card asks for an answer, not for a merge into the same branch.
     if (mergeInto !== null && mergeInto === evidence['review.branch']) {
       then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
+    } else if (role.kind === 'person' && role.outcomes.includes('merged')) {
+      const landed = await this.#landedBefore(run, dependsOn)
+      if (landed && !landed.inPlace) then = { ...then, ...mergeWordsLanded(then, landed) }
     }
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round
@@ -5542,7 +5619,11 @@ export class FlowExecutions {
         (Object.hasOwn(policyOf(run).complete ?? {}, last.role)
           ? completesRound(policyOf(run), last.role, cards.map(card => card.outcome ?? null))
           : rules.length === 0)
-      await this.#finish(id, 'settled', complete ? `${answered}; this run is complete.` : `${answered}; no rule continues from ${from}, so this waits for you${why ? ` — ${why}` : ''}`,
+      // An answer that merges nothing takes nothing back either.
+      const landed = byPerson && !cards.some((card) => card.outcome === 'merged') && policyOf(run).roles.some((role) => role.id === last.role && role.kind === 'person' && role.outcomes.includes('merged'))
+        ? await this.#landedBefore(run, [...new Set(cards.flatMap((card) => card.dependsOn))]) : null
+      const stays = landed ? `; revision ${landed.at.slice(0, 7)} stays on ${landed.branch}` : ''
+      await this.#finish(id, 'settled', complete ? `${answered}${stays}; this run is complete.` : `${answered}${stays}; no rule continues from ${from}, so this waits for you${why ? ` — ${why}` : ''}`,
         complete ? { kind: 'complete' } : { kind: 'unrouted', card: card.id, outcome: card.outcome ?? 'nothing' })
       return
     }

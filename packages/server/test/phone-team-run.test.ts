@@ -92,6 +92,14 @@ test('checks passed, an independent approval and the person’s step are three f
   assert.deepEqual(phoneTeamRunLight(run), { id: 'flow-run-1', state: 'ready', needs: 1, fromPhone: true })
 })
 
+test('a phone is told what of the Run is already on the branch its open step would merge into', () => {
+  const facts = atReferee([check(A, 0), review(A, 'approve')])
+  const landed = { branch: 'main', at: B, since: 'c'.repeat(40) }
+  assert.deepEqual(phoneTeamRun({ ...facts, landed })!.needs,
+    [{ kind: 'desk', title: 'referee card', detail: 'This Team’s revision bbbbbbb is already on main. This step is decided at the computer.' }])
+  assert.equal(phoneTeamRun({ ...facts, landed: null })!.needs[0]!.detail, 'This step is decided at the computer.')
+})
+
 test('a failing check never reads as ready, whatever the board or a review says', () => {
   // The card's own word is "pass" and the reviewer approved; the recorded exit status is what counts.
   for (const [what, record] of [

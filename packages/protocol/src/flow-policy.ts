@@ -3,6 +3,7 @@ import type { AgentDefinition, AgentEntry, SeatPlan } from './agent.js'
 import type { AttachmentDeclaration } from './attachments.js'
 import type { PluginFlowSource, StartContext } from './authoring.js'
 import type { CeilingLevel, ReviewTargetBinding } from './evidence.js'
+import type { LandedRevision } from './merge-branch.js'
 import type { FindingRunState } from './findings.js'
 import type { Flow, FlowCheck, FlowInput, FlowProblem, FlowRun, FlowSeat, FlowThen } from './flow.js'
 
@@ -353,6 +354,14 @@ export interface FlowExecution {
    * by the Lead.
    */
   readonly startedBy?: FlowStartedBy | null
+  /**
+   * The branch checked out in the Team's folder when the Run began, and the
+   * commit it stood on: what everything this Team did since is compared with
+   * when that branch is where the change lands. Kept with the first round and
+   * never rewritten. Absent when that folder was on no branch, and on a Run
+   * begun before the desk kept it.
+   */
+  readonly startedOn?: FlowStartedOn
   /** First departure from running, stamped once; null until then. Absent on older records. */
   readonly endedAt?: number | null
   /** Current departure from running; cleared on resume. Absent on older records. */
@@ -418,6 +427,22 @@ export interface FlowExecution {
   readonly pendingReleaseNote?: string
 }
 
+/** Where a Run began (`FlowExecution.startedOn`): a branch and the commit it stood on. */
+export interface FlowStartedOn {
+  readonly branch: string
+  readonly at: string
+}
+
+/**
+ * Work of a Run's own that is already on the branch a person's answer merges
+ * into, put there by an earlier round or before its writer moved to a branch
+ * of its own. `at` is the newest such commit and `since` the commit the branch
+ * stood on when the Run began. `apart` when the attempt was made without it.
+ */
+export interface FlowLanded extends LandedRevision {
+  readonly since: string
+}
+
 /**
  * What a front-door run works on, resolved on the host and never taken from
  * a request. `head` is the commit every Seat of the run works at — each in
@@ -460,6 +485,8 @@ export interface ReviewCandidate {
    * commit is the head offered.
    */
   readonly unreviewed?: { readonly approved: string }
+  /** Set where this Run already put work on the branch the answer merges into. */
+  readonly landed?: FlowLanded
   /** A clean, observed empty diff at this candidate’s revision. */
   readonly unchanged?: true
   /** Completion actions for this attempt when the card has an unchanged outcome. */

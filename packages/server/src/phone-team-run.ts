@@ -1,7 +1,8 @@
 import type {
-  EvidenceRecord, FlowExecution, FlowPolicy, Intent,
+  EvidenceRecord, FlowExecution, FlowLanded, FlowPolicy, Intent,
   PhoneAgentLabel, PhoneRunCheck, PhoneRunNeed, PhoneRunReview, PhoneRunState, PhoneRunStep, PhoneTeamRun, PhoneTeamRunLight,
 } from '@harnessdesk/protocol'
+import { landedWords } from '@harnessdesk/protocol'
 import { approvedInPlace, runStopper, shownOutcome } from '@harnessdesk/client/views'
 
 import { scrub, scrubText } from './phone-redact.js'
@@ -49,6 +50,8 @@ export interface PhoneRunFacts {
    * it cannot.
    */
   readonly asks: readonly PhoneRunNeed[]
+  /** What of the Run's own is already on the branch the person's open step would merge into (#2932). */
+  readonly landed?: FlowLanded | null
 }
 
 const STEPS = 40
@@ -191,7 +194,8 @@ export const phoneTeamRun = (facts: PhoneRunFacts): PhoneTeamRun | null => {
     for (const id of round.cards) {
       const card = cardOf.get(id)
       if (!card || card.state === 'done' || card.state === 'abandoned') continue
-      desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: 'This step is decided at the computer.' })
+      const there = kind === 'person' && facts.landed ? `${scrub(landedWords(facts.landed), 160)} ` : ''
+      desk.push({ kind: 'desk', title: scrub(card.title, 120) || 'A step that is yours', detail: `${there}This step is decided at the computer.` })
     }
   }
   if (execution.keptAnswer) desk.push({ kind: 'desk', title: 'An answer you gave is waiting to be sent again', detail: 'Continue it at the computer.' })

@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import type { FlowExecution, Intent, PhoneTeamRun, ReviewCandidate } from '@harnessdesk/protocol'
+
+import { builtinAgentRoot, Host } from '../src/host.js'
+import { StateStore } from '../src/index.js'
+import { asked, board, claimed, cwdOf, desk, E2E, execution, git, review, scopeOf, settled, shipped, start, TASK, write, type Desk } from './fixtures/flow-host-evidence.js'
+import { silent } from './fixtures/harness.js'
+import { tempDir } from './scratch.js'
+
+/*
+ * A Team in a project with one branch may commit its fix there and only make a branch of its own for a later repair.
+ * The person was then asked about the repair alone, and told that nothing of the Team's was on the branch yet (#2932).
+ */
+
+/** The shipped "Write and review", with its shipped writer, on a project that has `main` and nothing else. */
+const started = async (t: TestContext): Promise<{ d: Desk; run: FlowExecution; before: string }> => {
+  const d = await desk(t, undefined, { onMain: true })
+  const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
+  await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
+  const before = await git(d.root, 'rev-parse', 'main')
+  return { d, run: await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task }), before }
+}
+const writer = async (d: Desk, run: FlowExecution): Promise<Intent> => (await claimed(d, run.goal, 'writer', 1))[0]!
+const reviewer = async (d: Desk, run: FlowExecution): Promise<Intent> => (await claimed(d, run.goal, 'reviewer', 1))[0]!
+const candidatesOf = async (d: Desk, run: FlowExecution, card: Intent): Promise<readonly ReviewCandidate[]> =>
+  await d.host.call('flow/review/candidates', { run: run.id, card: card.id }) as readonly ReviewCandidate[]
+
+/** The fix on `main` in the first round, its repair on a branch the writer makes in the second. */
+const movedAway = async (t: TestContext) => {
+  const { d, run, before } = await started(t)
+  const fix = await write(d, await writer(d, run), 'the fix', 'committed')
+  await review(d, await reviewer(d, run), 'request-changes')
+  const second = await writer(d, run)
+  await git(cwdOf(d, second), 'checkout', '-q', '-b', 'repair')
+  const repair = await write(d, second, 'the fix, repaired', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  return { d, run, before, fix, repair, card: await asked(d, run, 'referee') }
+}
+
+test('a Team that moves to its own branch in a later round says what it already put on main', E2E, async (t) => {
+  const { d, run, before, fix, repair, card } = await movedAway(t)
+  assert.deepEqual((await execution(d, run.id)).startedOn, { branch: 'main', at: before }, 'the Run keeps where it began')
+  assert.equal(card.title, 'Merge the rest of the reviewed change into main')
+  assert.ok(card.detail?.startsWith(`This Team’s revision ${fix.slice(0, 7)} is already on main. ` +
+    `Merge revision ${repair.slice(0, 7)} on repair to add the rest, or drop it: ${fix.slice(0, 7)} stays on main. Findings still open: 0.`), card.detail ?? '')
+  const [candidate] = await candidatesOf(d, run, card)
+  assert.deepEqual([candidate?.at, candidate?.branch], [repair, 'repair'])
+  assert.deepEqual(candidate?.landed, { branch: 'main', at: fix, since: before }, 'what is there, and what to compare the whole change with')
+  // A phone and an assistant read the same Run: neither answers this step, and both are told what is there.
+  const away = async () => await d.host.call('workspace/team/run/read', { id: run.goal }) as PhoneTeamRun
+  assert.deepEqual((await away()).needs.map(one => [one.title, one.detail]),
+    [[card.title, `This Team’s revision ${fix.slice(0, 7)} is already on main. This step is decided at the computer.`]])
+  await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
+  await settled(d, run.id)
+  assert.ok((await away()).reason?.includes(`revision ${fix.slice(0, 7)} stays on main`), 'after the answer too')
+  assert.match((await execution(d, run.id)).reason ?? '', new RegExp(`answered dropped; revision ${fix.slice(0, 7)} stays on main; this run is complete\\.$`))
+  assert.equal(await git(d.root, 'rev-parse', 'main'), fix, 'dropping took nothing back')
+})
+
+test('merging the rest says nothing stays behind', E2E, async (t) => {
+  const { d, run, repair, card } = await movedAway(t)
+  const [candidate] = await candidatesOf(d, run, card)
+  await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main', merge: true })
+  await settled(d, run.id)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), repair)
+  assert.match((await execution(d, run.id)).reason ?? '', /answered merged; this run is complete\.$/)
+})
+
+test('a writer that commits on main and then makes a branch in the same card is told of the same way', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await writeFile(join(cwd, 'first.txt'), 'the fix\n')
+  await git(cwd, 'add', 'first.txt')
+  await git(cwd, 'commit', '-q', '-m', 'the fix')
+  const fix = await git(cwd, 'rev-parse', 'HEAD')
+  await git(cwd, 'checkout', '-q', '-b', 'repair')
+  await write(d, card, 'and its test', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  assert.equal(step.title, 'Merge the rest of the reviewed change into main')
+  assert.ok(step.detail?.startsWith(`This Team’s revision ${fix.slice(0, 7)} is already on main.`), step.detail ?? '')
+  assert.deepEqual((await candidatesOf(d, run, step))[0]?.landed, { branch: 'main', at: fix, since: before })
+})
+
+/* The branch was made after the last commit, so the change under review is on main whole, whatever branch it is named by. */
+test('a writer that names a branch after committing on main leaves nothing to merge', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await writeFile(join(cwd, 'first.txt'), 'the fix\n')
+  await git(cwd, 'add', 'first.txt')
+  await git(cwd, 'commit', '-q', '-m', 'the fix')
+  const fix = await git(cwd, 'rev-parse', 'HEAD')
+  await git(cwd, 'checkout', '-q', '-b', 'named-later')
+  await d.host.teamPlane.complete(card.id, { outcome: 'committed' }, scopeOf(card))
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  assert.equal(step.title, 'Approve the reviewed change')
+  assert.ok(step.detail?.startsWith(`Revision ${fix.slice(0, 7)} is already on main, where this Team worked. Approve it, or drop it.`), step.detail ?? '')
+  const [candidate] = await candidatesOf(d, run, step)
+  assert.deepEqual([candidate?.branch, candidate?.landed], ['named-later', { branch: 'main', at: fix, since: before, whole: true }])
+  await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'dropped' })
+  await settled(d, run.id)
+  assert.match((await execution(d, run.id)).reason ?? '', new RegExp(`answered dropped; revision ${fix.slice(0, 7)} stays on main;`))
+})
+
+test('an attempt made without what the Team put on main says so', E2E, async (t) => {
+  const { d, run, before } = await started(t)
+  const fix = await write(d, await writer(d, run), 'the fix', 'committed')
+  await review(d, await reviewer(d, run), 'request-changes')
+  const second = await writer(d, run)
+  await git(cwdOf(d, second), 'checkout', '-q', '-b', 'again', before)
+  await write(d, second, 'another way', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  assert.equal(step.title, 'Merge the reviewed change into main', 'it is no rest of what is there')
+  assert.match(step.detail ?? '', new RegExp(`^This Team’s revision ${fix.slice(0, 7)} is already on main\\. The change under review was made without it\\. .* ${fix.slice(0, 7)} stays on main\\.`))
+  assert.deepEqual((await candidatesOf(d, run, step))[0]?.landed, { branch: 'main', at: fix, since: before, apart: true })
+})
+
+/* What somebody else put on main while the Team worked is not the Team's, even once the Team's branch holds it. */
+test('a commit another person made on main is not called the Team’s', E2E, async (t) => {
+  const { d, run } = await started(t)
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await git(cwd, 'checkout', '-q', '-b', 'fix')
+  const head = await write(d, card, 'the fix', 'committed')
+  // The person's own commit lands on main while the reviewer reads, and the writer takes it in for the second round.
+  const reading = await reviewer(d, run)
+  await git(cwd, 'checkout', '-q', 'main')
+  await writeFile(join(cwd, 'theirs.txt'), 'theirs\n')
+  await git(cwd, 'add', 'theirs.txt')
+  await git(cwd, 'commit', '-q', '-m', 'theirs')
+  await git(cwd, 'checkout', '-q', 'fix')
+  await review(d, reading, 'request-changes', head)
+  const second = await writer(d, run)
+  await git(cwd, 'merge', '-q', '--no-ff', '-m', 'Take main in', 'main')
+  await write(d, second, 'the fix, repaired', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  const step = await asked(d, run, 'referee')
+  assert.equal(step.title, 'Merge the reviewed change into main')
+  assert.match(step.detail ?? '', /^Merge revision [0-9a-f]{7} on fix into main, or drop it\./)
+  const [candidate] = await candidatesOf(d, run, step)
+  assert.equal(candidate?.landed, undefined)
+  await d.host.call('flow/review/decide', { run: run.id, card: step.id, candidate: candidate!.id, verdict: 'dropped' })
+  await settled(d, run.id)
+  assert.match((await execution(d, run.id)).reason ?? '', /answered dropped; this run is complete\.$/)
+})
+
+/* A Run that began before the desk kept where it started reads as it did, and does not break. */
+test('a Run without its start reads as before', E2E, async (t) => {
+  const { d, run, fix, repair, card } = await movedAway(t)
+  await d.host.dispose()
+  const folder = join(d.stateDir, 'flows-v2')
+  let changed = 0
+  for (const name of await readdir(folder)) {
+    if (!name.endsWith('.json')) continue
+    const kept = JSON.parse(await readFile(join(folder, name), 'utf8')) as Record<string, unknown>
+    if (!('startedOn' in kept)) continue
+    delete kept['startedOn']
+    await writeFile(join(folder, name), JSON.stringify(kept))
+    changed += 1
+  }
+  assert.equal(changed, 1)
+  const host = new Host({ logger: silent, state: new StateStore(join(d.stateDir, 'state.json')), builtinAgents: tempDir('hd-flow-host-builtins-'), catalogRefreshMs: 0, evidence: { gh: d.forge.gh } })
+  for (const runtime of d.runtimes) host.register(runtime)
+  await host.start()
+  t.after(() => host.dispose())
+  const later: Desk = { ...d, host }
+  const old = await execution(later, run.id)
+  assert.deepEqual([old.state, old.startedOn], ['running', undefined])
+  const [candidate] = await candidatesOf(later, run, card)
+  assert.deepEqual([candidate?.at, candidate?.landed], [repair, undefined])
+  await host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
+  await settled(later, run.id)
+  assert.match((await execution(later, run.id)).reason ?? '', /answered dropped; this run is complete\.$/)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), fix)
+  assert.equal((await board(later, run.goal)).find(one => one.id === card.id)?.outcome, 'dropped')
+})

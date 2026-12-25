@@ -25,6 +25,7 @@ import type {
   FlowSeatRecord,
   FlowStoppedVia,
   Intent,
+  FlowLanded,
   ReviewCandidate,
   ReviewInput,
   RuntimeId,
@@ -535,8 +536,14 @@ export class Flows implements TeamFlows {
     return this.#executions?.personReviewAdmitted(goal, card, round) ?? false
   }
 
-  personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
-    return this.#review?.personCandidates(run, card) ?? Promise.resolve([])
+  async personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
+    const candidates = await this.#review?.personCandidates(run, card) ?? []
+    return this.#executions?.withLanded(run, candidates) ?? candidates
+  }
+
+  /** What of a Run's own is already on the branch its person's open step would merge into (#2932). */
+  landedAt(run: string): Promise<FlowLanded | null> {
+    return this.#executions?.landedAt(run) ?? Promise.resolve(null)
   }
 
   /** Records the pick, then answers the person's card through the Board's own Team action. */

@@ -310,7 +310,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { hasGitHubRemote, mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -2362,6 +2362,19 @@ export class Host {
         const state = this.#goalState(goal)
         const refs = await gitHistory.refs(await this.#confineGitRoot(state.cwd ?? state.root))
         return refs ? mergeBranchFor(refs.branch, refs.branches.map((one) => one.name), attempt) : null
+      },
+      startOf: async (goal) => {
+        const state = this.#goalState(goal)
+        const now = await revisionOf(state.cwd ?? state.root)
+        return now?.branch ? { branch: now.branch, at: now.head } : null
+      },
+      landedOn: async (goal, on, made) => {
+        const state = this.#goalState(goal)
+        return landedRevision(state.cwd ?? state.root, on.branch, on.at, made)
+      },
+      holds: async (goal, revision, commit) => {
+        const state = this.#goalState(goal)
+        return isAncestor(state.cwd ?? state.root, commit, revision)
       },
       hasReviewCommit: async (cwd, sha) => {
         try { await this.#frontDoorContext.git(cwd, ['cat-file', '-e', `${sha}^{commit}`]); return true } catch { return false }
@@ -18563,6 +18576,7 @@ export class Host {
     return {
       facts: {
         execution, cards: board.intents, records, subject,
+        landed: await this.#phoneBrief(`landed:${execution.id}`, brief, () => this.#flows.landedAt(execution.id).catch(() => null)),
         // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),

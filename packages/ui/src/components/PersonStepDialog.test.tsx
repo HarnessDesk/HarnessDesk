@@ -14,7 +14,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[]) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[], landed?: ReviewCandidate['landed']) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
@@ -24,7 +24,7 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const intent = title ? { ...sourceIntent, title } : sourceIntent
   // Attempts that answered in words: each left its answer on its card and committed nothing, so both are main's tip.
   const cards = answered ? input.cards.map(one => one.id === 1 || one.id === 2 ? { ...one, handoff: `Recommendation ${one.id}: pause on Escape.` } : one) : input.cards
-  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
+  const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(landed ? { landed } : {}), ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
     ...(opened ? { goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: opened }]]) } : {}),
@@ -289,6 +289,59 @@ it('offers no comparison when no record says where the first agent began', async
   expect(button('Show diff')).toBeUndefined()
   expect(document.body.textContent).toContain('The commit it began from could not be confirmed')
   expect(button('Approve').disabled).toBe(false)
+})
+
+/* A Team that moved to its own branch in a later round had already put the first one on main. The dialog offered the
+   repair alone, compared it with the tip that held the fix, and said that dropping merged nothing (#2932). */
+it('says what the Team already put on the branch, and compares the whole change with where the Run began', async () => {
+  const landed = { branch: 'main', at: 'c1c1c1c'.padEnd(40, '0'), since: 'd'.repeat(40) }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the reviewed change into main', false, undefined, landed)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Merge the rest of the reviewed change')
+  await r.choose()
+  const said = 'This Team’s revision c1c1c1c is already on main. Show diff has the whole change.'
+  expect(document.body.textContent, 'before an answer is picked').toContain(said)
+  expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([
+    'Approve and mergeMerges the rest of Attempt B into main, then records merged.',
+    'Drop itRecords dropped. Revision c1c1c1c stays on main; the rest is not merged, and the attempt’s branch is left as it is.',
+  ])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
+  expect(document.body.textContent).toContain(`${said} The answer is saved only after the picked commit is verified on main.`)
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
+})
+
+it('says that an attempt was made without what the Team put on the branch', async () => {
+  const landed = { branch: 'main', at: 'c1c1c1c'.padEnd(40, '0'), since: 'd'.repeat(40), apart: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, landed)
+  await r.choose()
+  expect(document.body.textContent).toContain('This Team’s revision c1c1c1c is already on main. Attempt B was made without it.')
+  expect(document.body.textContent).toContain('Merges Attempt B into main, then records merged.')
+})
+
+it('asks for an answer, not a merge, when the whole change is on the branch under another name', async () => {
+  const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const }
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Approve the reviewed change', false, undefined, landed)
+  await r.choose()
+  expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([
+    'ApproveAlready on main, where the Team worked. Records merged.',
+    `Drop itRecords dropped. Revision ${SHAPE_REV[1]!.slice(0, 7)} stays on main.`,
+  ])
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  await act(async () => button('Approve').click())
+  expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'main')
+})
+
+it('names the revision that stays when a change made on the branch itself is dropped', async () => {
+  const branches = [{ name: 'lane-2', sha: SHAPE_REV[1]!, current: true, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false }]
+  const landed = { branch: 'lane-2', at: SHAPE_REV[1]!, since: 'd'.repeat(40) }
+  const r = await rig(undefined, ['merged', 'dropped'], false, { ...REFS, branch: 'lane-2', branches }, false, false, undefined, undefined, false, [], landed)
+  await r.choose()
+  expect(document.body.textContent).toContain(`Records dropped. Revision ${SHAPE_REV[1]!.slice(0, 7)} stays on lane-2.`)
+  expect(document.body.textContent).not.toContain('This Team’s revision')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  expect(document.body.textContent, 'the Run says where it began, whatever its Seats’ records say').not.toContain('could not be confirmed')
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: landed.since, to: SHAPE_REV[1]! })
 })
 
 it('records a drop without merging anything', async () => {

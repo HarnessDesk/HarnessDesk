@@ -3434,6 +3434,17 @@ records the answer, **Show diff** compares the work with the commit the Team
 began from, and **Drop it** says that the change stays on that branch. The
 timeline, the card and the phone then say **Approved**, never **Merged**.
 
+A writer can also commit on that branch in one round and on a branch of its own
+in the next. Part of the change is then there already, whatever is answered, and
+every place that asks says so with the revision: the card reads **Merge the rest
+of the reviewed change into main**, its detail and the dialog say **This Team’s
+revision 38de143 is already on main**, **Drop it** says that the revision stays,
+and so does the Run's reason after a drop. **Show diff** compares the whole
+change with the commit the Run started on, which the Run keeps. A phone and an
+assistant read the same sentence beside the step. An attempt made without that
+part is said to be, and one that is there whole asks for an approval, as above.
+A Run begun before HarnessDesk kept its start reads as it did (#2932).
+
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when
 it knows them: is Claude's model made by a different company than Codex's?

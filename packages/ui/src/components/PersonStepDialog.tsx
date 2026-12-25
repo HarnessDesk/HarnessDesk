@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { landedWords, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
 import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
@@ -70,7 +70,10 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const acceptAnswer = role.unchanged !== undefined && answer === role.unchanged
   // The checked-out branch can itself be the attempt. Resolve the destination only against a known candidate.
   const candidate = selected ?? (reviewDialog.candidates.length === 1 ? reviewDialog.candidates[0] : undefined)
-  const destination = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
+  const lands = refs && candidate ? personMergeDestination(refs, candidate.branch) : null
+  // What the Team already put on that branch, as the host read it. A branch checked out since then is another question.
+  const landed = lands && candidate?.landed?.branch === lands.branch ? candidate.landed : undefined
+  const destination = lands && landed?.whole ? { ...lands, already: true as const } : lands
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
   const attemptLabel = (card: number): string => {
     const execution = role.run ? snapshot.flowExecutions.get(role.run) : undefined
@@ -175,13 +178,14 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   // Made on the destination itself, a change is compared with the commit the Team began from.
   const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
   const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
-  const beganAt = madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
-  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : beganAt === selected?.at ? null : beganAt)
+  const beganAt = landed ? landed.since : madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
+  // With part of it landed, the destination's tip would leave that part out of the comparison.
+  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge && !landed ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
       .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
-      .replace(/^(Merge the (?:reviewed|picked) change) into .+$/i, '$1')
+      .replace(/^(Merge the (?:rest of the )?(?:reviewed|picked) change) into .+$/i, '$1')
     : intent.title
 
   const disabled = (reviewDialog.mode === 'review' && !selected) || !answer || !outcomes.includes(answer) || reviewDialog.pending || reviewDialog.loading || record || (mergeAnswer && (!root || !destination || Boolean(gitError)))
@@ -205,6 +209,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     : !destination ? `${candidate.branch ?? 'The attempt'} is the branch checked out here, and there is no base branch to merge it into. Check out the branch it merges into in Changes.`
     : destination.checkedOut ? `The answer is saved only after the picked commit is verified on ${destination.branch}.`
     : `${destination.branch} moves forward to the picked attempt; ${refs.branch ?? 'this checkout'} stays checked out. The answer is saved once that is verified.`)
+  const landedNote = landed && selected && !destination?.already
+    ? `${landedWords(landed)} ${landed.apart ? `${attemptLabel(selected.card)} was made without it.` : 'Show diff has the whole change.'}` : null
   const dismiss = (): void => {
     if (selected && role.run) rememberedAttempts.set(store, { run: role.run, card: intent.id, attempt: selected })
     onClose()
@@ -241,7 +247,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {record && <Note>{RECORD_REASON}</Note>}
         {reviewDialog.error && <Note tone="bad">{reviewDialog.error}</Note>}
         {reading && <Note role="status">{reviewDialog.loading ? 'Loading attempts…' : 'Reading the merge destination…'}</Note>}
-        {!reading && mergeAnswer && <Note tone={refs && candidate && !destination && !gitError ? 'bad' : undefined}>{mergeNote}</Note>}
+        {!reading && (mergeAnswer || landedNote) && <Note tone={mergeAnswer && refs && candidate && !destination && !gitError ? 'bad' : undefined}>{[landedNote, mergeAnswer ? mergeNote : null].filter(Boolean).join(' ')}</Note>}
         {answering.map(one => (
           <Fieldset key={one.id} legend={answering.length === 1 ? 'What you are answering' : `From #${one.id}`}>
             <Markdown text={(one.handoff || one.note)!} />
@@ -324,7 +330,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {!reading && (role.unchanged ? outcomes.length > 1 : reviewDialog.mode === 'answer' || outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
             {outcomes.map((outcome) => {
-              const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination } : null)
+              const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination, ...(landed ? { landed } : {}) } : null)
               return (
               <RowChoice
                 key={outcome}

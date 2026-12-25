@@ -1,4 +1,5 @@
-import { mergeBranchFor, type FlowExecution, type GitRefsSummary, type SeatRecord } from '@harnessdesk/protocol'
+import { mergeBranchFor, type FlowExecution, type GitRefsSummary, type LandedRevision, type SeatRecord } from '@harnessdesk/protocol'
+import { shortSha } from './git-refs'
 import { stepName } from './flow-model'
 
 /**
@@ -48,21 +49,27 @@ export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, sea
  * Flow names is past tense ("merged") because it is what gets recorded; the
  * choice in front of a person is the act, and whether Git changes with it.
  */
-export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null } | null): { readonly title: string; readonly desc?: string } => {
+export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null; readonly landed?: LandedRevision } | null): { readonly title: string; readonly desc?: string } => {
+  // Part of the change is on that branch whatever is answered (#2932): merging adds the rest, and dropping takes nothing back.
+  const landed = merge?.landed
+  const stays = landed ? `Revision ${shortSha(landed.at)} stays on ${landed.branch}` : null
   if (outcome === 'merged' && merge?.destination?.already) {
     return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Records merged.` }
   }
   if (outcome === 'dropped' && merge?.destination?.already) {
-    return { title: 'Drop it', desc: `Records dropped. The change stays on ${merge.destination.branch}.` }
+    return { title: 'Drop it', desc: `Records dropped. ${stays ?? `The change stays on ${merge.destination.branch}`}.` }
   }
   if (outcome === 'merged' && merge) {
     const what = merge.attempt ?? 'the picked attempt'
     return {
       title: 'Approve and merge',
-      desc: merge.destination ? `Merges ${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
+      desc: merge.destination ? `Merges ${landed && !landed.apart ? 'the rest of ' : ''}${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
     }
   }
   if (outcome === 'accepted') return { title: 'Accept' }
+  if (outcome === 'dropped' && stays) {
+    return { title: 'Drop it', desc: `Records dropped. ${stays}; ${landed?.apart ? 'the attempt is not merged, and its branch' : 'the rest is not merged, and the attempt’s branch'} is left as it is.` }
+  }
   if (outcome === 'dropped') return { title: 'Drop it', desc: 'Records dropped. Nothing is merged, and the attempt’s branch is left as it is.' }
   if (outcome === 'request-changes') return { title: 'Request changes' }
   // A plan sent back is a decision with a next step, not a refusal: the proposer drafts it again from the feedback.
