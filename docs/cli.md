@@ -848,7 +848,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
+The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `detail` (what the step asks), `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.
 
 **Exit codes**
 

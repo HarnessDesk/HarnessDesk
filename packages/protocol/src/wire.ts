@@ -3009,6 +3009,8 @@ export interface HostMethods {
   'flow/person-card': {
     params: { readonly room: string; readonly card: number }
     result: {
+      /** What the step asks, as its card holds it. Absent when the card has a title alone. */
+      readonly detail?: string
       readonly outcomes: readonly string[]
       readonly open: boolean
       readonly reviewInApp: boolean

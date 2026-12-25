@@ -871,11 +871,18 @@ test('card CLI answers a person once, streams stable waiting ids, and reads the 
   assert.match(human.output().stdout, /ship.*done/); assert.match(human.output().stdout, /shipped/)
   const channel = await r.h.host.call('team/state', { room: r.run.goal })
   assert.ok(JSON.stringify(channel).includes('command line'), 'channel attributes the person answer to command line')
-  const source = 'version: 2\nname: Answer advances\nroles:\n  decide: { kind: person, outcomes: [approved] }\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: decide, title: Decide }\nrules:\n  - { id: ship, on: decide, when: { every: [approved] }, then: { role: ship, title: Ship } }\n'
+  const source = 'version: 2\nname: Answer advances\nroles:\n  decide: { kind: person, outcomes: [approved] }\n  ship: { kind: person, outcomes: [shipped] }\nseed: { role: decide, title: Decide, detail: Revision c1c1c1c is already on main. }\nrules:\n  - { id: ship, on: decide, when: { every: [approved] }, then: { role: ship, title: Ship } }\n'
   const preview = await r.h.host.call('flow/preview', { root: r.repo.dir, source })
   assert.ok(preview.token)
   const nextRun = await r.h.host.call('flow/start-goal', { root: r.repo.dir, source, token: preview.token!, sentence: 'Advance proof' })
   const first = (await r.h.host.call('goal/read', { goal: nextRun.goal })).board.intents[0]!
+  // What the step asks is read before it is answered (#2932): a title and its outcomes do not say what stays where.
+  const asked = launch(t, r.directory, r.home, ['card', 'show', nextRun.goal, String(first.id)])
+  assert.equal(await asked.exit, 0, asked.output().stderr)
+  assert.match(asked.output().stdout, /^step {2}Revision c1c1c1c is already on main\.$/m)
+  const queue = launch(t, r.directory, r.home, ['waiting', '--json'])
+  assert.equal(await queue.exit, 0, queue.output().stderr)
+  assert.equal(queue.lines()[0].waiting.find((one: any) => one.team === nextRun.goal && one.card === first.id)?.decision?.detail, 'Revision c1c1c1c is already on main.')
   const stdin = launch(t, r.directory, r.home, ['card', 'answer', nextRun.goal, String(first.id), 'approved', '--context-file', '-'], undefined, undefined, REAL_HOST_TEST_MS, true)
   stdin.child.stdin!.end('Context from stdin.\n')
   assert.equal(await stdin.exit, 0, stdin.output().stderr)

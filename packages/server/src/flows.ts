@@ -512,7 +512,7 @@ export class Flows implements TeamFlows {
       ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
       : recommended.outcomes : step.outcomes
     const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return { outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
+    return { ...(intent.detail ? { detail: intent.detail } : {}), outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
   }
 

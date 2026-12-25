@@ -1,6 +1,6 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
-import { runStopper, stoppedLine, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
+import { runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
@@ -412,7 +412,7 @@ export const COMMANDS = [
     description: "One card on a Team's board: its role, state, outcome, note, handoff and recorded result. A person card shows its choices and any pull request and revision the desk observed when it opened the card. An open card also shows how to answer and whether the desk grants command-line answers.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
     options: [],
-    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
+    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `detail` (what the step asks), `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
     exits: { 0: 'Done.', 4: 'The Team has no such card.' },
   },
   {
@@ -2014,8 +2014,10 @@ async function personDecision(client: Client, team: string, card: number) {
   if (!client.hello.methods.includes('flow/person-card')) return null
   const decision = await client.call('flow/person-card', { room: team, card })
   if (!decision) return null
+  const { detail: words, ...rest } = decision, detail = stepWords(words)
   return {
-    ...decision,
+    ...(detail ? { detail } : {}),
+    ...rest,
     ...(decision.open && !decision.reviewInApp ? {
       answerCommand: `harnessdesk card answer ${team} ${card} <outcome>`,
       answerTierGranted: client.hello.tiers.includes('answer'),
@@ -2024,6 +2026,7 @@ async function personDecision(client: Client, team: string, card: number) {
 }
 
 function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<ReturnType<typeof personDecision>>>): void {
+  if (decision.detail) line(io, ['step', decision.detail])
   line(io, ['outcomes', decision.outcomes.join(' | ')])
   for (const attempt of decision.attempts ?? []) {
     line(io, [`attempt #${attempt.card}${attempt.recommended ? ' (picked)' : ''}`, attempt.outcomes.join(' | ')])

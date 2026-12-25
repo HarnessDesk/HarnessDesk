@@ -55,6 +55,7 @@ test('a Team that moves to its own branch in a later round says what it already 
   const away = async () => await d.host.call('workspace/team/run/read', { id: run.goal }) as PhoneTeamRun
   assert.deepEqual((await away()).needs.map(one => [one.title, one.detail]),
     [[card.title, `This Team’s revision ${fix.slice(0, 7)} is already on main. This step is decided at the computer.`]])
+  assert.equal((await d.host.call('flow/person-card', { room: run.goal, card: card.id }))?.detail, card.detail, 'a command line is sent the step’s own words')
   await d.host.call('flow/review/decide', { run: run.id, card: card.id, candidate: candidate!.id, verdict: 'dropped' })
   await settled(d, run.id)
   assert.ok((await away()).reason?.includes(`revision ${fix.slice(0, 7)} stays on main`), 'after the answer too')
