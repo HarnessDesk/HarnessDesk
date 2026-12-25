@@ -4,7 +4,7 @@ import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { PluginIcon, ShieldIcon, AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
-import { checkoutWait, type FindingRoundPublication, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
+import { checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
 import { runStateWord } from '../lib/run-state'
@@ -59,7 +59,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
 import { flowModel } from '../lib/flow-model'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
-import { lifecycleWords } from '../lib/findings'
+import { lifecycleWords, stillOpen } from '../lib/findings'
 import { reviewPublication } from '../lib/review-publication'
 import { ReviewPublicationActions, type ReviewActionsTarget } from './ReviewPublicationActions'
 import { commitDate } from '../lib/git-refs'
@@ -130,9 +130,10 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     && (selected?.kind === 'findings' || one.origin.card === selected?.card))
   // None is only said of a read that is whole: until then, say what is happening to it instead.
   const unread = findingsRead ?? (input.findings ? undefined : 'reading')
-  const showFindings = <Section title="Findings">{findings.length ? findings.map(finding => <div key={finding.id} className="flex min-w-0 flex-col gap-1">
+  const wordsOf = (finding: FindingView): ReactNode => <div key={finding.id} className="flex min-w-0 flex-col gap-1">
     <Words>{finding.title}</Words><Text role="meta">{lifecycleWords(finding)}{finding.inactiveReason ? ' · Not published' : ''}</Text><Words fold>{finding.body}</Words>{finding.problem && <Words>{finding.problem}</Words>}
-  </div>) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
+  </div>
+  const showFindings = <Section title="Findings">{findings.length ? findings.map(wordsOf) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
   const abandon = onAbandon && card
@@ -143,7 +144,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   if (declaredRole && !selected) {
     const step = flowModel(execution.document.flow, { home }).steps.find(one => one.id === declaredRole.id)!
     return <div data-slot="run-inspector">
-      <ToolSection key={selectedRow} label={sanitizeText(step.name)} fold value={latestStepRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
+      <ToolSection key={selectedRow} label={sanitizeText(step.name)} wrapLabel fold value={latestStepRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
         <ToolProse>{latestStepRound ? 'This round has no recorded card yet.' : 'This step has not opened a round.'}</ToolProse>
         <SummaryList surface="panel">
           <SummaryItem label="Kind">{ROLE_KIND_WORDS[step.kind]}</SummaryItem>
@@ -197,7 +198,10 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     const earlier = round ? execution.rounds.filter(one => one.n < round.n).sort((a, b) => b.n - a.n)[0] : undefined
     const waitedOn = cards.filter(one => one.id !== card.id && card.dependsOn.includes(one.id) && (one.handoff || one.note))
     const answering = waitedOn.length > 0 ? waitedOn : cards.filter(one => earlier?.cards.includes(one.id) && (one.handoff || one.note))
+    // The step's sentence only counts them, and which they are is what the answer turns on. Once answered, the count is history and today's list is not it.
+    const leftOpen = door && execution.findings ? (input.findings ?? []).filter(stillOpen) : []
     body = <>{detailWords(card.detail) && <Section title="Step"><Words>{detailWords(card.detail)!}</Words></Section>}
+      {leftOpen.length > 0 && <Section title="Findings still open">{leftOpen.map(wordsOf)}</Section>}
       {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
         ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
@@ -243,7 +247,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     return <RunSummary input={input} waiting={waiting} selectedRow={null} seats={seats} faces={faces} faceTints={faceTints} pullRequest={pullRequest} flowFile={flowFile} />
   }
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
-    <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
+    <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} wrapLabel fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
       {/* The head carries a state whole; only a sentence, which it cuts, is said again in full. */}
       {card && selected?.status && selected.status.length > HEAD_STATUS && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
       {round && <Section title={roundWords(execution, round.n)}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}

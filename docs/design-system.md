@@ -3360,6 +3360,9 @@ every card's state without opening one. The label is the card's name and
 keeps its words: in a narrow card the value gives way first (it shrinks far
 faster, and is whole on hover), and the label truncates only once the value
 has. "Background ta…" beside a whole "1 finished" read the wrong way round.
+A card named by a sentence somebody wrote, as a Flow's step is, passes
+`wrapLabel`: the name takes the lines it needs and a state beside it stays
+whole, where one line left "Ne…" of "Needs you".
 A card's rows keep their own 12px
 edge, which is the card's side padding; the card adds the top and bottom.
 

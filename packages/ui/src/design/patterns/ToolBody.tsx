@@ -28,6 +28,9 @@ export const ToolBody = ({ children }: { children: ReactNode }) => useContext(Se
  * keeps its words: in a narrow card the value gives way first (it shrinks far
  * faster, and is whole on hover), and the label truncates only once the value
  * has. "Background ta…" beside a whole "1 finished" read the wrong way round.
+ * A card named by a sentence somebody wrote, as a Flow's step is, passes
+ * `wrapLabel`: the name takes the lines it needs and a state beside it stays
+ * whole, where one line left "Ne…" of "Needs you".
  * A card's rows keep their own 12px
  * edge, which is the card's side padding; the card adds the top and bottom.
  *
@@ -38,8 +41,10 @@ export const ToolBody = ({ children }: { children: ReactNode }) => useContext(Se
  * `SectionHead` has no edge of its own and lands on the card's border;
  * `e2e/ui-system/tool-section-inset.spec.ts` measures every card it reaches.
  */
-export const ToolSection = ({ label, children, action, value, valueTitle, fold, defaultOpen = true, pinHead, hideHeading = false }: {
+export const ToolSection = ({ label, wrapLabel = false, children, action, value, valueTitle, fold, defaultOpen = true, pinHead, hideHeading = false }: {
   label: string
+  /** The label is a sentence of somebody's own: it wraps, and the value keeps its width up to half the head. */
+  wrapLabel?: boolean
   children?: ReactNode
   action?: ReactNode
   /** The card's summary, read whether or not it is open: a state, a count. */
@@ -74,7 +79,8 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
   }, [fold])
   const summary = value !== undefined && value !== null
     ? <span id={`${bodyId}-summary`} data-slot="tool-section-value" title={valueTitle ?? (typeof value === 'string' ? value : undefined)}
-      className="ms-auto min-w-0 max-w-1/2 flex-1 truncate text-right tabular-nums"><Text role="muted" ink="secondary" align="end" truncate className="block [&>[data-slot=state-mark]]:flex [&>[data-slot=state-mark]]:min-h-(--hd-line) [&>[data-slot=state-mark]]:justify-end"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
+      className={cn("ms-auto max-w-1/2 truncate text-right tabular-nums", wrapLabel ? 'shrink-0' : 'min-w-0 flex-1')}><Text role="muted" ink="secondary" align="end" truncate className="block [&>[data-slot=state-mark]]:flex [&>[data-slot=state-mark]]:min-h-(--hd-line) [&>[data-slot=state-mark]]:justify-end"><ChipLook.Provider value="quiet">{value}</ChipLook.Provider></Text></span> : null
+  const name = wrapLabel ? { className: 'min-w-0 whitespace-normal [overflow-wrap:anywhere]' } : { truncate: true, title: label, className: 'min-w-0' }
   const showHeading = !hideHeading || fold || action != null || summary != null
   return <section ref={card} data-slot="tool-section" data-folded={shown ? undefined : ''} aria-label={label}
     className={cn(styles.section, "min-w-0 rounded-(--hd-panel-card-radius) border border-(--hd-panel-card-border) bg-(--hd-panel-card-fill) py-(--hd-panel-card-pad-y) [[data-slot=tool-section]+&]:shadow-[inset_0_1px_0_var(--hd-panel-card-rule)]")}>
@@ -83,8 +89,8 @@ export const ToolSection = ({ label, children, action, value, valueTitle, fold, 
         className="hd-no-drag min-w-0 flex-1 shrink justify-start gap-(--hd-space-1) -ms-(--hd-space-2) px-(--hd-space-2) last:-me-(--hd-space-2) text-left aria-expanded:bg-transparent aria-expanded:hover:bg-(--hd-hover)" onClick={() => setOpen(value => !value)}>
         {/* The chevron follows the label, and open has no fill: the chevron
             already says open, and a lit header read as a menu left open. */}
-        <Text role="row" ink="primary" truncate title={label} className="min-w-0">{label}</Text><DisclosureChevron open={open} size="sm" />{summary}
-      </Button> : <><Text role="row" ink="primary" truncate title={label}>{label}</Text>{summary}</>}
+        <Text role="row" ink="primary" {...name}>{label}</Text><DisclosureChevron open={open} size="sm" />{summary}
+      </Button> : <><Text role="row" ink="primary" {...name}>{label}</Text>{summary}</>}
       {action && <span data-slot="tool-section-actions" data-edge-pull-slot="" className={`${fold || summary ? '' : 'ms-auto '}flex shrink-0 items-center gap-(--hd-space-1)`}>{action}</span>}
     </GroupLabel>}
     {summary && valueTitle && <span id={`${bodyId}-summary-full`} hidden>{valueTitle}</span>}

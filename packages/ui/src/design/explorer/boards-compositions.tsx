@@ -3207,6 +3207,7 @@ export const ToolBodyBoard = () => <div data-catalog-variants={TOOLBODY_CATALOG_
     <SummaryItem label="Branch" kind="path" icon={<BranchIcon />}>feature/長いブランチ名</SummaryItem>
     <SummaryItem label="Elapsed" icon={<ClockIcon />}>Time not recorded</SummaryItem>
   </SummaryList></ToolSection></ToolBody>
+  <ToolBody><ToolSection label="#5 · Approve the reviewed change, or send it back with what is missing" wrapLabel fold value="Needs you"><ToolProse>A card named by a sentence wraps it, and its state stays whole.</ToolProse></ToolSection></ToolBody>
   <ToolBody><ToolSection label="Conversation"><SummaryList surface="panel">
     <SummaryItem label="Folder" kind="path">/work/storefront/packages/interface-with-a-long-name</SummaryItem>
     <SummaryItem label="Branch" kind="path">feature/長いブランチ名</SummaryItem>

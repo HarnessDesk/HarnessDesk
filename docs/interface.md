@@ -3418,7 +3418,7 @@ found (blind test round 19). **Details** holds
 optional review and handoff choices, the optional judge and attempt check,
 recorded target facts and the full dry-run report; required inputs stay outside
 that fold. Write and review has one fresh independent reviewer and a maximum of one,
-two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open. After approval,
+two or three reviews. Its writer may edit and commit locally. An approve that still lists open findings the reviewer raised sends the writer back once to answer them; the handoff card then says how many findings are still open, and its inspector and the answer's dialog name them. After approval,
 **Merge the reviewed change into main** (the branch the answer's dialog merges
 into, named when the card is made) hands the reviewed revision to you: merge it
 there, or drop it. The card, its detail and the dialog's button name one

@@ -14,10 +14,10 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[]) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, opened?: readonly object[], left?: object | 'failed') => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
-  const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
+  const execution = { ...input.execution, ...(left ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0 } as never } : {}), document: { ...input.execution.document, flow: { ...input.execution.document.flow,
     roles: input.execution.document.flow.roles.map(one => one.id === 'merge' ? { id: 'merge', kind: 'person' as const, outcomes: typeof answer === 'string' ? [answer] : [...answer], review: true, ...(typeof answer !== 'string' && answer.includes('accepted') ? { unchanged: 'accepted' } : {}) } : one),
   } } }
   const sourceIntent = input.cards.find(one => one.id === 6)!
@@ -37,11 +37,12 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
+    if (method === 'finding/list' && left && left !== 'failed') return left
     throw new Error(method)
   })
   const decideFlowReview = vi.fn(async () => execution), onClose = vi.fn()
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, flowReviewCandidates: vi.fn(async () => { await holdCandidates; return [...candidates].reverse() }),
-    decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn() } as unknown as AppStore
+    decideFlowReview, teamIntent: vi.fn(), transport: { request }, notice: vi.fn(), openDetailsTab: vi.fn(), readFinding: vi.fn(async () => ({ finding: LEFT, records: [], seat: null, next: null, problem: null })) } as unknown as AppStore
   await act(async () => root.render(<StoreProvider store={store}><PersonStepDialog room="room" intent={intent} role={flowStepOf(intent, undefined, [execution])!} mode="review" onClose={onClose} /></StoreProvider>))
   const choose = async () => { await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.includes('Attempt B'))!.click()) }
   return { choose, decideFlowReview, onClose, request, store }
@@ -289,6 +290,39 @@ it('offers no comparison when no record says where the first agent began', async
   expect(button('Show diff')).toBeUndefined()
   expect(document.body.textContent).toContain('The commit it began from could not be confirmed')
   expect(button('Approve').disabled).toBe(false)
+})
+
+const LEFT = { id: 'f1', origin: { goal: 'room', run: 'run-comparison', round: 2, card: 3, seat: 'seat-1', at: SHAPE_REV[1]! }, ownerGoal: 'room', title: 'Totals are not rounded to cents',
+  body: 'Two items of 0.1 and 0.2 print 0.30000000000000004.', category: 'ordinary', blocking: false, related: null, anchor: { path: 'src/total.js', line: 4, side: 'RIGHT' },
+  lifecycle: { state: 'open', confirmed: false, repairs: [] }, sequence: 1, evidence: [], posted: [], restored: false, problem: null }
+const page = (over: object = {}) => ({ goal: 'room', stamp: 's', rows: [LEFT], next: null, totals: { all: 3, open: 1, blocking: 0 }, problem: null, ...over })
+const asked = (left?: object | 'failed') => rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, left)
+
+it('names the findings an answer leaves open, and opens one to read it whole', async () => {
+  const r = await asked(page())
+  expect(r.request).toHaveBeenCalledWith('finding/list', { goal: 'room', filter: 'open' })
+  const row = [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent?.includes('Totals are not rounded to cents'))!
+  expect(row.textContent).toContain('src/total.js:4')
+  expect(row.textContent).toContain('Advisory')
+  expect(document.body.textContent).toContain('Findings still open')
+  await act(async () => row.click())
+  expect((r.store as unknown as { readFinding: ReturnType<typeof vi.fn> }).readFinding).toHaveBeenCalledWith('room', 'f1')
+})
+
+it('says how many more are open than one page names, and says so when they cannot be read', async () => {
+  await asked(page({ next: 'more', totals: { all: 60, open: 12, blocking: 0 } }))
+  expect(document.body.textContent).toContain('11 more are in this Team’s Findings.')
+  act(() => root.render(null))
+  await asked('failed')
+  expect(document.body.textContent).toContain('The findings that are still open could not be read.')
+})
+
+it('says nothing of findings when none is open, or when the Run keeps none', async () => {
+  await asked(page({ rows: [], totals: { all: 2, open: 0, blocking: 0 } }))
+  expect(document.body.textContent).not.toContain('Findings still open')
+  act(() => root.render(null))
+  const r = await asked()
+  expect(r.request.mock.calls.some(([method]) => method === 'finding/list')).toBe(false)
 })
 
 it('records a drop without merging anything', async () => {

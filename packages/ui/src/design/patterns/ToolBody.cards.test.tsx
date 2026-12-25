@@ -115,6 +115,19 @@ it('keeps long labels and summaries named while the disclosure and independent a
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
 })
 
+it('a card named by a sentence wraps it, so the state beside it is whole', () => {
+  const label = '#5 · Approve the reviewed change, or send it back with what is missing'
+  act(() => root.render(<ToolSection label={label} wrapLabel value="Needs you" fold>Facts</ToolSection>))
+  const summary = card(label).querySelector<HTMLElement>('[data-slot="tool-section-value"]')!
+  expect(summary.textContent).toBe('Needs you')
+  // It keeps its width, and a sentence of a status still leaves the name its half.
+  expect(summary.className).toContain('shrink-0')
+  expect(summary.className).toContain('max-w-1/2')
+  const name = [...card(label).querySelectorAll<HTMLElement>('[data-slot="tool-section-fold"] > *')].find(one => one.textContent === label)!
+  expect(name.className).toContain('whitespace-normal')
+  expect(name.className).not.toMatch(/\btruncate\b/)
+})
+
 it('a pinned head stays in view on the card\'s own ground while the card scrolls in a shorter box; an unpinned one scrolls away', () => {
   act(() => root.render(<><ToolSection label="Away" pinHead action={<button>Dismiss</button>}><p>Rows</p></ToolSection><ToolSection label="Plain"><p>Rows</p></ToolSection></>))
   const head = (label: string) => card(label).querySelector<HTMLElement>('[data-slot="group-label"]')!
