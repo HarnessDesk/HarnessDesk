@@ -1,4 +1,4 @@
-import type { BoardEvidence, FindingPage, FindingPost, FindingView, FlowExecution } from '@harnessdesk/protocol'
+import type { BoardEvidence, FindingPost, FindingView, FlowExecution } from '@harnessdesk/protocol'
 
 /**
  * Words and state for the findings ledger, kept beside the components that
@@ -39,8 +39,8 @@ export const emptyFindingsState = (filter: FindingFilter = 'all'): FindingsListS
 
 export type LifecycleTone = 'neutral' | 'warning' | 'success' | 'danger'
 
-import { lifecycleWords } from '@harnessdesk/client/views'
-export { lifecycleWords }
+import { findingWord } from '@harnessdesk/client/views'
+export { blockingWords, lifecycleWords, moreLeft } from '@harnessdesk/client/views'
 
 /** `stateTone`-shaped: reuse the existing open/known tones, but a finding's own words for what is finding-specific. */
 export const lifecycleTone = (view: FindingView): LifecycleTone => {
@@ -54,31 +54,12 @@ export const lifecycleTone = (view: FindingView): LifecycleTone => {
   return state === 'withdrawn' ? 'neutral' : 'success'
 }
 
-/**
- * `FindingView.blocking` is initial eligibility — the row's own claim, not
- * whether the ledger currently admits it. A `finding/list` row carries the
- * live answer as `activeBlocking` (a carried finding starts outside the
- * admitted set until its own first round closes, though `blocking` still
- * reads true); this reads that when present, so a row never disagrees with
- * the same page's own totals. Elsewhere — `finding/read`, a frozen receipt —
- * an accepted selection may instead explain why an attempt was not kept;
- * other rows carry the raw claim.
- */
-export const blockingWords = (view: FindingView): 'Blocking' | 'Advisory' | 'Not published' =>
-  view.inactiveReason ? 'Not published' : ((view.activeBlocking ?? view.blocking) ? 'Blocking' : 'Advisory')
-
-/** One finding's state in a list: whether it holds the work up while it is open, and how it ended once it is not. */
+/** One finding's state in a list, beside its word. */
 export const findingState = (view: FindingView): { readonly state: 'needs' | 'done' | 'failed' | 'quiet'; readonly word: string } => {
-  if (view.problem === null && view.lifecycle.state === 'open') {
-    const word = blockingWords(view)
-    return { state: word === 'Blocking' ? 'needs' : 'quiet', word }
-  }
-  return { state: ({ danger: 'failed', warning: 'needs', success: 'done', neutral: 'quiet' } as const)[lifecycleTone(view)], word: lifecycleWords(view) }
+  const word = findingWord(view)
+  if (view.problem === null && view.lifecycle.state === 'open') return { state: word === 'Blocking' ? 'needs' : 'quiet', word }
+  return { state: ({ danger: 'failed', warning: 'needs', success: 'done', neutral: 'quiet' } as const)[lifecycleTone(view)], word }
 }
-
-/** What a first page of a run's open findings leaves out, and where the rest are. */
-export const moreLeft = (page: FindingPage): string =>
-  `${page.totals ? `${page.totals.open - page.rows.length} more are` : 'More are'} in this Team’s Findings.`
 
 /** Where one posting actually landed, in the reader's own words — never a raw wire kind. */
 export const postWords = (post: FindingPost): string => (post.kind === 'review-comment' ? 'Review thread' : 'PR comment')

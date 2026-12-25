@@ -26,6 +26,8 @@ const desk = (options: {
   readonly has?: boolean
   readonly start?: string | null
   readonly review?: boolean
+  /** What the Run leaves open, as the host answers it; null when it cannot be read. */
+  readonly findings?: object | null
   readonly status?: { readonly concluding: string | null; readonly mergeHead?: string }
   readonly before?: { readonly concluding: string | null; readonly mergeHead?: string }
 } = {}) => {
@@ -36,7 +38,7 @@ const desk = (options: {
   let shown = '', statuses = 0
   const views = goals.map(id => ({ goal: { id, sentence: 'Finish the change' }, members: options.start === null ? [] : [{ id: 'seat-1', checkout: { branch: 'main', head: options.start ?? OLD } }],
     board: { id, root, intents: options.cards ?? [intent(1, 'writer', { handoff: 'Wrote it.' }), intent(2, 'referee', { state: 'open', title: 'Merge it' })] } }) as unknown as GoalView)
-  const run = (goal: string) => ({ id: `run-of-${goal}`, goal, state: 'running',
+  const run = (goal: string) => ({ id: `run-of-${goal}`, goal, state: 'running', ...(options.findings === undefined ? {} : { findings: { series: [] } }),
     document: { format: 'agents', flow: { roles: [{ id: 'writer', kind: 'agent' }, { id: 'referee', kind: 'person', outcomes, ...(options.review === false ? {} : { review: true }) }], rules: [{ id: 'again', on: 'referee', when: { every: ['revise'] }, then: { role: 'writer', title: 'Again' } }] } },
     rounds: [{ n: 1, role: 'writer', cards: [1, 3], seats: ['seat-1'] }, { n: 2, role: 'referee', cards: [2], seats: [] }] }) as unknown as FlowExecution
   const answers: Record<string, (params: Record<string, unknown>) => unknown> = {
@@ -49,12 +51,13 @@ const desk = (options: {
     // Once before the merge, and once after it was refused.
     'git/status': () => (statuses += 1) === 1 ? options.before ?? { concluding: null } : options.status ?? { concluding: null },
     'evidence/board': () => ({ cards: [{ facts: [{ record: { id: 'e1', fact: { kind: 'check', name: 'test', exit: 0, timedOut: false } } }, { record: { id: 'other', fact: { kind: 'check', name: 'lint', exit: 1, timedOut: false } } }] }] }),
+    'finding/list': () => { if (!options.findings) throw new Error('The ledger is damaged.'); return options.findings },
     'flow/review/decide': options.decide ?? (() => ({})), 'flow/review/again': () => ({}), 'team/intent': () => ({}),
   }
   const host = { call: async (method: string, params: Record<string, unknown>) => { calls.push({ method, params }); return answers[method]!(params) } } as unknown as StepsHost
   const command = (args: readonly string[], more: { readonly interactive?: boolean; readonly openedByHost?: boolean } = {}) => stepsCommand({ host, args, openedByHost: async () => more.openedByHost === true,
     io: { interactive: more.interactive ?? true, ...(options.columns ? { columns: options.columns } : {}), write: text => { shown += text }, ask: async question => { shown += question; return typed.shift() ?? '' } } })
-  return { command, shown: () => shown, wrote: () => calls.filter(one => !['goal/list', 'flow/executions', 'flow/execution', 'flow/review/candidates', 'git/refs', 'git/status', 'git/isAncestor', 'evidence/board'].includes(one.method)) }
+  return { command, shown: () => shown, wrote: () => calls.filter(one => !['goal/list', 'flow/executions', 'flow/execution', 'flow/review/candidates', 'git/refs', 'git/status', 'git/isAncestor', 'evidence/board', 'finding/list'].includes(one.method)) }
 }
 
 test('a step is asked only of a person at a terminal of their own', async () => {
@@ -124,6 +127,42 @@ test('work that is on its branch already is approved, never merged again', async
   assert.match(there.shown(), /1\. Approve\n {5}Already on main, where the Team worked\. Nothing is merged\.\n {2}2\. Drop it\n/)
   assert.match(there.shown(), /Change: +git -C '\/code\/acme shop' diff aaaaaaaaaaaaaaaa\.\.\.ffffffffffffffff\n/, 'compared with the commit the Team began from')
   assert.equal(there.wrote()[0]!.params['merge'], undefined)
+})
+
+test('what the Team put on the branch counts only for that branch, and one a person merged since is theirs', async () => {
+  const landed = { branch: 'main', at: OLD, since: 'c'.repeat(40) }
+  const elsewhere = desk({ candidates: [[candidate({ landed })]], checkedOut: 'release', branches: ['main', 'release', 'lane-1'], typed: ['1', 'y'] })
+  await elsewhere.command(['answer'])
+  assert.doesNotMatch(elsewhere.shown(), /already on|stays on/)
+  assert.match(elsewhere.shown(), /Merges Attempt A into release, then/)
+  const since = desk({ candidates: [[candidate({ landed: { ...landed, at: MADE, whole: true } })]], has: true, typed: ['1', 'y'] })
+  assert.equal(await since.command(['answer']), 0)
+  assert.match(since.shown(), /1\. I merged it\n {5}Attempt A is already on main\. Records merged\.\n {2}2\. Drop it\n {5}Records dropped\. Revision bbbbbbb stays on main\.\n/)
+  assert.match(since.shown(), /Change: +git -C .+ diff c{16}\.\.\.b{16}\n/)
+  assert.equal(since.wrote()[0]!.params['merge'], undefined, 'and nothing is merged again')
+  const unseen = desk({ candidates: [[candidate({ landed: { ...landed, branch: 'main\ufe0f' } })]], checkedOut: 'main\ufe0f', branches: ['main\ufe0f', 'lane-1'], typed: ['3', 'n'] })
+  await unseen.command(['answer'])
+  assert.match(unseen.shown(), /already on main\\u\{fe0f\}\.[\s\S]*Revision aaaaaaa stays on main\\u\{fe0f\};/, 'its name is spelled out here too')
+})
+
+test('the findings an answer leaves open are named before it is given, as in the window', async () => {
+  const finding = (more: object) => ({ id: 'f', title: 'Wrong for zero', anchor: { path: 'price.mjs', line: 3 }, blocking: true, problem: null, lifecycle: { state: 'open', confirmed: false }, ...more })
+  const page = { rows: [finding({}), finding({ title: ' ', anchor: null, blocking: false }), finding({ title: 'Half\u001b[2J fixed\n  1. Approve', lifecycle: { state: 'repaired', confirmed: false } })], next: 'more', totals: { all: 9, open: 5, blocking: 1 }, problem: null }
+  const open = desk({ findings: page, typed: [''] })
+  await open.command(['answer'])
+  assert.match(open.shown(), /\n {2}Findings still open\n {4}Blocking: Wrong for zero\n {6}price\.mjs:3\n {4}Advisory: Untitled finding\n {4}Repair claimed · awaiting review: Half \[2J fixed 1\. Approve\n {6}price\.mjs:3\n {4}2 more are in this Team’s Findings\.\n\n {2}1\. Approve and merge\n/)
+  assert.doesNotMatch(open.shown(), /^ {2}1\. Approve$/m)
+  const words = desk({ findings: page, review: false, outcomes: ['agreed'], typed: [''] })
+  await words.command(['answer'])
+  assert.match(words.shown(), /Findings still open[\s\S]*1\. Agree/, 'for a step answered in words too')
+  const unread = desk({ findings: null, typed: ['1', 'y'] })
+  assert.equal(await unread.command(['answer']), 0, 'the answer stays the person’s')
+  assert.match(unread.shown(), /The findings that are still open could not be read\.\n/)
+  for (const findings of [undefined, { ...page, rows: [], next: null }]) {
+    const none = desk({ findings, typed: [''] })
+    await none.command(['answer'])
+    assert.doesNotMatch(none.shown(), /[Ff]indings/)
+  }
 })
 
 test('an attempt on the branch checked out here goes to the base branch, and where there is none only the rest is offered', async () => {

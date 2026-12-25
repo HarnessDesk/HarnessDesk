@@ -11,6 +11,7 @@ import type { GhInCheckout } from '../../src/evidence/forge.js'
 import type { FindingForgePort } from '../../src/findings/publication.js'
 import { Host, StateStore } from '../../src/index.js'
 import type { QuestionTimers } from '../../src/host.js'
+import { stepsCommand } from '../../src/managed-steps.js'
 import { makeRepo } from './evidence-desk.js'
 import { FakeRuntime } from './fake-runtime.js'
 import { silent } from './harness.js'
@@ -413,3 +414,20 @@ export const UNKNOWN: readonly (Second & { readonly why: string })[] = [
   { id: 'fake-b', provider: null, why: 'reporting an unknown provider' },
   { id: 'codex', why: 'reporting no provider, named for a vendor' },
 ]
+
+/** A person at the terminal of a computer with no window: what they are shown, and the answers they type. */
+export const terminal = (d: Desk, ...typed: (string | (() => Promise<unknown>))[]) => {
+  let shown = ''
+  const run = (...args: string[]) => stepsCommand({ host: d.host, args, openedByHost: async () => false, io: {
+    write: text => { shown += text }, interactive: true,
+    ask: async question => {
+      shown += question
+      const next = typed.shift()
+      if (next === undefined) throw new Error(`Nobody answers: ${question}`)
+      if (typeof next === 'string') return next
+      await next()
+      return 'y'
+    },
+  } })
+  return { run, shown: () => shown }
+}

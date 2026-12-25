@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setGitRunnerForTest } from '../src/git-actions.js'
 import { EvidencePlane } from '../src/evidence/plane.js'
-import { stepsCommand } from '../src/managed-steps.js'
-import { asked, board, claimed, comparison, cwdOf, desk, E2E, execution, git, settled, start, TASK, write, type Desk } from './fixtures/flow-host-evidence.js'
+import { asked, board, claimed, comparison, cwdOf, desk, E2E, execution, git, settled, start, TASK, terminal, write } from './fixtures/flow-host-evidence.js'
 
 const waiting = async (t: TestContext, answer = 'merged', review = true) => {
   const d = await desk(t)
@@ -120,23 +119,6 @@ test('a conflicted person merge leaves its card unanswered and records no review
   assert.equal((await board(d, run.goal)).find(one => one.id === card.id)?.state, 'open')
   assert.equal((await execution(d, run.id)).state, 'running')
 })
-
-/** A person at the terminal of a computer with no window: what they are shown, and the answers they type. */
-const terminal = (d: Desk, ...typed: (string | (() => Promise<unknown>))[]) => {
-  let shown = ''
-  const run = (...args: string[]) => stepsCommand({ host: d.host, args, openedByHost: async () => false, io: {
-    write: text => { shown += text }, interactive: true,
-    ask: async question => {
-      shown += question
-      const next = typed.shift()
-      if (next === undefined) throw new Error(`Nobody answers: ${question}`)
-      if (typeof next === 'string') return next
-      await next()
-      return 'y'
-    },
-  } })
-  return { run, shown: () => shown }
-}
 
 test('a person merges from a terminal, seeing the commit, the branch and the change first (#2938)', E2E, async t => {
   const { d, run, card, candidate, params: { expectedBranch: into } } = await waiting(t, 'merged, dropped')

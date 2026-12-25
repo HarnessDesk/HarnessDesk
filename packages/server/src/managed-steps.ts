@@ -1,5 +1,6 @@
+import { findingWord, moreLeft, shownOutcome } from '@harnessdesk/client/views'
 import {
-  answerEffect, attemptLabel, attemptLanding, changeStart, flowStepOf, personAnswerWords, personMergeDestination, sameCandidate,
+  answerEffect, attemptDestination, attemptLabel, attemptLanding, changeStart, flowStepOf, landedNote, mergeQuestion, personAnswerWords, sameCandidate,
   type FlowExecution, type FlowStep, type GoalView, type Intent, type ReviewCandidate,
 } from '@harnessdesk/protocol'
 
@@ -113,8 +114,8 @@ const waitingSteps = async (host: StepsHost): Promise<readonly WaitingStep[]> =>
   return found
 }
 
-const heading = (io: CommandIo, one: WaitingStep): string =>
-  `${brief(io, one.card.title, 18)}\n    ${printable(folderOf(one.view), 400)}\n    Team: ${brief(io, one.view.goal.sentence, 12)}\n`
+const heading = (io: CommandIo, one: WaitingStep, title = one.card.title): string =>
+  `${brief(io, title, 18)}\n    ${printable(folderOf(one.view), 400)}\n    Team: ${brief(io, one.view.goal.sentence, 12)}\n`
 
 const listed = (io: CommandIo, steps: readonly WaitingStep[]): string => steps.length === 0 ? 'No step of a Team waits for your answer.\n'
   : `${steps.map(one => `  ${one.id}  ${heading(io, one)}`).join('')}Read one and answer it with "harnessdesk-host steps answer ${steps.length === 1 ? steps[0]!.id : '<id>'}".\n`
@@ -132,22 +133,35 @@ const pick = (steps: readonly WaitingStep[], id: string | undefined): WaitingSte
 const recorded = (title: string) => ({ confirm: `Answer "${title}"? It cannot be changed afterwards.`, done: `Answered: ${title}.` })
 
 /** What the card asks and what the work before it said, for either kind of step. */
-const context = (io: CommandIo, one: WaitingStep, attempts: readonly number[]): string => {
+const context = (io: CommandIo, one: WaitingStep, attempts: readonly number[], title?: string): string => {
   const more = (card: number) => `harnessdesk card show ${one.view.goal.id} ${card}`
   // The last paragraph tells an agent which tool ends its card. A person answers below instead.
   const detail = one.card.detail?.replace(/\n*Finish this with complete_claim [^\n]*\s*$/, '').trim()
-  let text = `\n${heading(io, one)}${detail ? relayed(io, detail, more(one.card.id)) : ''}`
+  let text = `\n${heading(io, one, title)}${detail ? relayed(io, detail, more(one.card.id)) : ''}`
   for (const before of one.view.board.intents) {
     if (!one.card.dependsOn.includes(before.id) || attempts.includes(before.id)) continue
     const said = before.handoff || before.note
-    text += `\n  ${brief(io, before.title)}${before.outcome ? `: ${printable(before.outcome, 24)}` : ''}\n${said ? relayed(io, said, more(before.id)) : ''}`
+    text += `\n  ${brief(io, before.title)}${before.outcome ? `: ${printable(shownOutcome(before)!, 24)}` : ''}\n${said ? relayed(io, said, more(before.id)) : ''}`
   }
   return text
 }
 
+/** Which findings the answer leaves open, since the card only counts them. One that cannot be read is said, and left to the person. */
+const findingsLeft = async (host: StepsHost, io: CommandIo, one: WaitingStep): Promise<string> => {
+  if (!one.run.findings) return ''
+  const page = await host.call('finding/list', { goal: one.view.goal.id, run: one.run.id, filter: 'open' }).catch(() => null)
+  if (!page) return '\nThe findings that are still open could not be read.\n'
+  if (page.rows.length === 0 && !page.problem) return ''
+  const rows = page.rows.map(each => {
+    const word = findingWord(each)
+    return `    ${word}: ${brief(io, each.title.trim() || 'Untitled finding', word.length + 6)}\n${each.anchor ? `      ${brief(io, `${each.anchor.path}:${each.anchor.line}`, 6)}\n` : ''}`
+  })
+  return `\n  Findings still open\n${page.problem ? relayed(io, page.problem, '') : ''}${rows.join('')}${page.next ? `    ${moreLeft(page)}\n` : ''}`
+}
+
 /** A step answered with one of its words: a plan's approval, a decision. */
 const plainChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep): Promise<readonly Choice[]> => {
-  io.write(context(io, one, []))
+  io.write(`${context(io, one, [])}${await findingsLeft(host, io, one)}`)
   let feedback = ''
   const more = async () => { feedback = (await io.ask('Feedback for the step that follows, or Enter for none: ')).trim() }
   const flow = one.run.document.format === 'agents' ? one.run.document.flow : null
@@ -168,7 +182,8 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   const folder = folderOf(view)
   const candidates = await host.call('flow/review/candidates', { run: run.id, card: card.id })
   const label = (candidate: ReviewCandidate) => attemptLabel(run, candidates, candidate.card)
-  io.write(context(io, one, candidates.map(each => each.card)))
+  const refs = step.outcomes.includes('merged') ? await host.call('git/refs', { root: folder }).catch(() => null) : null
+  io.write(context(io, one, candidates.map(each => each.card), step.outcomes.includes('merged') ? mergeQuestion(card.title, refs, candidates) : undefined))
   if (candidates.length === 0) throw new Error('No attempt can be picked yet. Look again in a moment.')
   for (const each of candidates) {
     const attempt = view.board.intents.find(intent => intent.id === each.card)
@@ -185,14 +200,14 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   }
 
   const outcomes = picked.outcomes ?? step.outcomes
-  const refs = outcomes.includes('merged') ? await host.call('git/refs', { root: folder }).catch(() => null) : null
-  const destination = refs && personMergeDestination(refs, picked.branch)
-  const { landsOn, sameCommit, nothingToMerge } = attemptLanding(refs, candidates, picked, destination)
+  const { destination, landed } = refs && outcomes.includes('merged') ? attemptDestination(refs, picked) : { destination: null }
+  const { landsOn, sameCommit, nothingToMerge } = attemptLanding(refs, candidates, picked, destination, landed)
   const into = destination && branchName(destination.branch)
   const what = short(picked.at)
   const target = picked.reviewTarget
-  const began = destination?.already && !target && !sameCommit ? changeStart(run, [...view.members, ...(view.pastMembers ?? [])], destination.branch) : null
-  const from = target?.baseTip ?? (destination && !nothingToMerge ? landsOn : began)
+  // With part of it landed, the destination's tip would leave that part out of the comparison.
+  const began = landed ? landed.since : destination?.already && !target && !sameCommit ? changeStart(run, [...view.members, ...(view.pastMembers ?? [])], destination.branch) : null
+  const from = target?.baseTip ?? (destination && !nothingToMerge && !landed ? landsOn : began)
   const checks = picked.evidence.length > 0 ? await checksOf(host, io, view.goal.id, picked.evidence).catch(() => ['what was recorded could not be read']) : []
   const has = nothingToMerge || (landsOn !== null && into !== undefined && (await host.call('git/isAncestor', { root: folder, ancestor: picked.at, descendant: landsOn }).catch(() => null))?.ancestor === true)
   // Only what the attempt adds: a destination that moved on since is not shown as work taken away. With no commit to
@@ -206,7 +221,12 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   if (sameCommit) io.write('\nEvery attempt is the same commit, so none changed a file. Choose by what each one answered.\n')
   else if (from === picked.at) io.write('\nThe Team began from this commit, so the attempt changed no file.\n')
   else if (!compared && change) io.write(`\n${destination?.already ? 'The commit the Team began from could not be confirmed' : 'There is none to compare the whole change with'}, so that command shows the last commit alone.\n`)
+  if (landed && !nothingToMerge) {
+    const there = landed.apart ? gitCommand(folder, `diff ${exact(landed.since)}...${exact(landed.at)}`) : null
+    io.write(`\n${landedNote({ ...landed, branch: brief(io, into!) }, label(picked), change ? 'That command shows the whole change.' : '').trimEnd()}\n${there ? `    Show ${short(landed.at)}: ${there}\n` : ''}`)
+  }
   if (picked.unreviewed) io.write(`\nThe review approved ${short(picked.unreviewed.approved)}, but ${brief(io, branchName(picked.branch ?? 'the branch'))} has moved to ${what} since. No reviewer has read ${what}.\n`)
+  io.write(await findingsLeft(host, io, one))
 
   /** The person was shown one commit, so only that one is answered for. */
   const decide = async (verdict: string, merge = false): Promise<void> => {
@@ -217,13 +237,13 @@ const attemptChoices = async (host: StepsHost, io: CommandIo, one: WaitingStep):
   }
   const choices: Choice[] = []
   for (const outcome of outcomes) {
-    const words = personAnswerWords(outcome, { attempt: label(picked), destination: destination && { ...destination, branch: into! } })
+    const words = personAnswerWords(outcome, { attempt: label(picked), destination: destination && { ...destination, branch: into! }, ...(landed ? { landed: { ...landed, branch: into! } } : {}) })
     if (outcome !== 'merged') choices.push({ ...words, ...recorded(words.title), answer: () => decide(outcome) })
     else if (!destination) io.write(refs ? `\n${refs.branch === null ? 'No branch is checked out in the project’s folder' : `${brief(io, branchName(refs.branch))} is checked out in the project’s folder`}, and there is no base branch to merge into. Check out the branch it merges into there, then look at this step again.\n`
       : '\nWhere this would merge could not be read, so it cannot be merged from here.\n')
     else if (nothingToMerge) {
       const title = sameCommit ? `Choose ${label(picked)}` : destination.already ? words.title : 'I merged it'
-      choices.push({ title, desc: destination.already && !sameCommit ? words.desc : `${into} already has it. Records merged.`, confirm: `Record that ${into} has ${what}? It cannot be changed afterwards.`, done: `Answered: ${title}. ${into} has ${what}.`, answer: () => decide(outcome) })
+      choices.push({ title, desc: (destination.already || landed?.whole) && !sameCommit ? words.desc : `${into} already has it. Records merged.`, confirm: `Record that ${into} has ${what}? It cannot be changed afterwards.`, done: `Answered: ${title}. ${into} has ${what}.`, answer: () => decide(outcome) })
     } else {
       choices.push({ ...words, confirm: `Merge ${what} into ${into}?`, done: `Merged. ${into} has ${what}.`, merges: picked.at, answer: () => decide(outcome, true) },
         { title: 'I merged it', desc: `Records merged once ${into} is seen to have it.`, confirm: `Record that ${into} has ${what}? It cannot be changed afterwards.`, done: `Answered: I merged it. ${into} has ${what}.`, answer: () => decide(outcome) })

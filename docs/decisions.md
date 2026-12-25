@@ -11320,9 +11320,10 @@ person's terminal is the desk.
 - **The window's question, not a second one.** `harnessdesk-host steps answer`
   offers what `PersonStepDialog` offers and answers through the same calls
   (`flow/review/decide`, `flow/review/again`, `team/intent`). Where an attempt
-  lands, whether anything is left to merge, what each answer is called and what
-  the Run does after it are read by both from
-  `packages/protocol/src/person-answer.ts`.
+  lands, what the Team already put there (#2932), whether anything is left to
+  merge, what each answer is called and what the Run does after it are read by
+  both from `packages/protocol/src/person-answer.ts`. Both name the findings the
+  answer leaves open.
 - **It answers for the commit that was shown.** The attempts are read again after
   the yes, and one that moved meanwhile is refused with nothing written. *Review
   again* is the exception and says so: the reviewer reads the branch as it is by

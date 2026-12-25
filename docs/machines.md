@@ -163,9 +163,10 @@ harnessdesk-host steps answer <id>
 ```
 
 `steps` lists what waits. `steps answer` shows what the step asks, what the agents wrote,
-the commit, the branch it would merge into and the Git command that prints the change, or
-the last commit where there is nothing to compare it with. Then it offers the answers the
-window offers, and asks once more before it writes anything. Enter leaves the step as it is.
+the commit, the branch it would merge into, what the Team already put on that branch, the
+findings still open, and the Git command that prints the change, or the last commit where
+there is nothing to compare it with. Then it offers the answers the window offers, and asks
+once more before it writes anything. Enter leaves the step as it is.
 
 If a merge stops on a conflict, nothing is answered. Settle the files in the project's
 folder and commit, then answer the step again with **I merged it**.
