@@ -23,7 +23,7 @@ or `theme=dark` at the registered logical size.
 | `home-team` | 1200 × 640 | The home page's story: a Team's page as one change goes from written to waiting for a person |
 | `home-race` | 1200 × 618 | The hero race again, for the home page, from the two agents' headers down: it opens on the pick and then plays from the start |
 | `home-limits`, `home-switch` | 588 × 510, 440 × 510 | What is left on each plan; a conversation that changed agent, with the work each agent did |
-| `home-point`, `home-walkthrough` | 440 × 560, 588 × 560 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
+| `home-point`, `home-walkthrough` | 440 × 556, 588 × 556 | The Browser's annotation layer on a page; Review's walkthrough of the repair |
 
 The iframe has no window shell, sidebar or page heading. The focused views
 paint the app's surface with a 20px inset, without a frame, border or radius;

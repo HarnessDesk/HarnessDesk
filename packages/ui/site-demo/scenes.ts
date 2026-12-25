@@ -27,10 +27,10 @@ export const SCENES = {
   // drawn at the size the page shows it, so none is stretched.
   'home-limits': { width: 588, height: 510 },
   'home-switch': { width: 440, height: 510 },
-  'home-point': { width: 440, height: 560 },
-  'home-walkthrough': { width: 588, height: 560 },
+  'home-point': { width: 440, height: 556 },
+  'home-walkthrough': { width: 588, height: 556 },
   // On a phone a walkthrough at 588 would shrink its code past reading.
-  'home-walkthrough-narrow': { width: 440, height: 640 },
+  'home-walkthrough-narrow': { width: 440, height: 636 },
 } as const
 
 export type SceneName = keyof typeof SCENES
