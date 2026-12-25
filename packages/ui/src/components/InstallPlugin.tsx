@@ -102,13 +102,15 @@ const read = ({ name, description, refused, keptSecrets, ...rest }: Inspected): 
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
 export type InstallPurpose = 'source' | 'update' | 'index'
 
-export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, projectPlugin, gitCommit, reason }: {
+export const InstallPlugin = ({ onClose, source, purpose = 'source', pluginName, suggested, projectPlugin, gitCommit, reason }: {
   onClose: () => void
   /** Read at once: an installed plugin's source folder, an update's package, or an index entry (`index:<id>@<version>`). */
   source?: string
   /** Filled in for the person to read or change, and not looked at until they go on. */
   suggested?: string
   purpose?: InstallPurpose
+  /** The name on the row, available before the package can be read. */
+  pluginName?: string
   /** Started from this plugin's row of the open project: held to that plugin, and the range and build the project names for it. */
   projectPlugin?: string
   /** The commit the update check offered for this git source. */
@@ -201,7 +203,8 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         : purpose === 'update' ? 'Update a plugin'
           : purpose === 'index' ? 'Install from the index'
             : 'Update from source'}
-      description={inspected || chosen ? undefined : 'Enter a plugin folder or package to review it before installing.'}
+      description={inspected ? undefined : chosen ? (pluginName ? visibleLine(pluginName) : undefined)
+        : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
       footer={
