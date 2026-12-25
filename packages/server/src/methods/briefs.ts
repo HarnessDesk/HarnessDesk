@@ -35,8 +35,12 @@ function controls(info: RuntimeInfo, mode: BriefMode) {
   return control.settings
 }
 
-function lookup(ctx: HostContext, run: string, continuing = false) {
+function lookup(ctx: HostContext, run: string, continuing = false, assistant = false) {
   const found = ctx.briefs.brief(run)
+  // The list of runs still has an archived one, so it is not said to be missing.
+  if (found && continuing && !ctx.briefs.isOwn(found.runtime, found.sessionId) && ctx.briefs.isOwn(found.runtime, found.sessionId, true)) {
+    refused(`This task is archived. ${assistant ? 'Ask the person to unarchive it' : 'Unarchive it'} in HarnessDesk, then try again.`)
+  }
   if (!found || !ctx.briefs.isOwn(found.runtime, found.sessionId, !continuing)) {
     throw Object.assign(new Error('There is no such task on this desk.'), { wireCode: 'runMissing' })
   }
@@ -55,7 +59,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   assertAbsoluteCwd(params)
   if (params.commit !== undefined && params.mode !== 'read') refused('--commit requires --mode read.')
   if (params.continue && (params.cwd || params.seat || params.commit)) refused('A follow-up keeps its folder, seat and commit.')
-  const previous = params.continue ? lookup(ctx, params.continue, true) : undefined
+  const previous = params.continue ? lookup(ctx, params.continue, true, assistant !== undefined) : undefined
   if (previous && params.mode && previous.mode !== params.mode) refused('A follow-up keeps its permission mode.')
   const mode = previous?.mode ?? params.mode ?? 'write'
   if (assistant && mode === 'full') refused(previous

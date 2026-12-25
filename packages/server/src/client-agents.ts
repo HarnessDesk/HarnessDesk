@@ -106,17 +106,24 @@ export function refuseAssistantOption(options: readonly ConfigOption[], option: 
   return null
 }
 
-const optionOf = (options: readonly ConfigOption[], option: ConfigOption): ClientAgentOption => {
+/**
+ * `saved` is the controls as a change is judged, on what the person saved: a
+ * choice refused there is not offered here, whatever the task itself starts on.
+ */
+const optionOf = (options: readonly ConfigOption[], option: ConfigOption, saved: readonly ConfigOption[]): ClientAgentOption => {
+  const kept = findOption(saved, option.id)
+  const refusal = (value: OptionValue) => value === option.currentValue ? null
+    : refuseAssistantOption(options, option, value) ?? (kept ? refuseAssistantOption(saved, kept, value) : null)
   const shown = {
     id: option.id, label: option.label, value: option.currentValue, type: option.type,
     ...(option.description ? { description: option.description } : {}), ...(option.category ? { category: option.category } : {}),
   }
   if (option.type === 'boolean') {
-    const why = refuseAssistantOption(options, option, !option.currentValue)
+    const why = refusal(!option.currentValue)
     return { ...shown, ...(why ? { refused: why } : {}) }
   }
   const choices = option.choices.map(choice => {
-    const why = refuseAssistantOption(options, option, choice.value)
+    const why = refusal(choice.value)
     return { value: choice.value, label: choice.label, ...(choice.description ? { description: choice.description } : {}), ...(why ? { refused: why } : {}) }
   })
   // With nothing else to pick, the reason is the setting's and is said once.
@@ -183,8 +190,8 @@ const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): ne
 }
 
 /** The controls as a task started now stands on them, by the reading that starts one, so the two cannot say different things. */
-const asTaskStarts = async (ctx: HostContext, runtime: AgentRuntime): Promise<readonly ConfigOption[]> =>
-  await defaultsReader(ctx, runtime.info.id)(await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], ctx.state.state.preferences,
+const asTaskStarts = async (ctx: HostContext, runtime: AgentRuntime, preferences = ctx.state.state.preferences): Promise<readonly ConfigOption[]> =>
+  await defaultsReader(ctx, runtime.info.id)(await phoneSessionValues(runtime.info.id, deskPhoneProjectRoots(ctx.state)[0], preferences,
     async query => runtimeMethods['runtime/sessionDefaults'](ctx, query), {}, true))
 
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
@@ -237,7 +244,7 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
     if (error instanceof PhoneWorkRefusal) return withRecommended(read, values, declared)
     throw error
   }).catch(unread(ctx, runtime))
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option, declared)) }
 }
 
 /**
@@ -270,15 +277,21 @@ async function changeAgent(ctx: HostContext, runtime: AgentRuntime, params: { re
     values = kept(wanted, next, options)
     options = next
   }
+  const draftValues = () => {
+    const all = ctx.state.state.preferences['draftValues']
+    return { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values }
+  }
+  // What a task then starts with, read before anything is kept: a change whose outcome cannot be told is not made.
+  const starts = await asTaskStarts(ctx, runtime, { ...ctx.state.state.preferences, draftValues: draftValues() }).catch((error: unknown) => {
+    if (error instanceof PhoneWorkRefusal) return options
+    throw error
+  }).catch(unread(ctx, runtime))
   // The person's own choice, made while the agent was asked, is the newer one.
   if (JSON.stringify(savedDefaults(ctx, id)) !== JSON.stringify(stored)) return refused(`The person has just changed ${name}’s settings in HarnessDesk. Read them again first.`)
   ctx.assistant?.stillAllowed()
-  const all = ctx.state.state.preferences['draftValues']
-  await ctx.state.setPreferences({ draftValues: { ...(all && typeof all === 'object' && !Array.isArray(all) ? all : {}), [id]: values } })
+  await ctx.state.setPreferences({ draftValues: draftValues() })
   ctx.push({ method: 'runtime/defaultsChanged', params: { runtime: id, values } })
-  // The change is kept by now, so a read that fails here takes nothing back: the controls as they were put to the agent answer.
-  options = await within(() => asTaskStarts(ctx, runtime), options)
-  return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
+  return { ...await agentOf(ctx, runtime), options: starts.map(option => optionOf(starts, option, options)) }
 }
 
 export function clientProjects(ctx: HostContext): readonly ClientProject[] {

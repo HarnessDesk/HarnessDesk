@@ -333,14 +333,43 @@ test('settings that could not be read are said to be that, never told from the a
   assert.equal(shown.error?.message, 'The disk is full.', JSON.stringify(shown))
 })
 
-test('a change that was kept is answered, also where the settings cannot be read again', async t => {
+test('a change is answered with what a task then starts with, and is not kept where that cannot be read', async t => {
   const { host, agent, assistant } = await rig(t)
   const client = await assistant({ settings: true })
+  const save = async (values: object) => { await host.call('app/state/set', { patch: { draftValues: { tuned: values } } }) }
   const saved = async () => ((await host.call('app/state/get', {}) as any)['draftValues'])?.tuned
-  agent.reading = async () => { if (await saved()) throw new Error('The disk is full.') }
-  const { options } = ok(await client.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } }))
-  assert.equal(options.find((one: any) => one.id === 'effort').value, 'high')
-  assert.deepEqual(await saved(), { effort: 'high' })
+  const set = () => client.call('client/agent/set', { runtime: 'tuned', set: { effort: 'high' } })
+  await save({ approvals: 'never' })
+  // Only the reading a task starts by leaves the wide choice out.
+  agent.reading = async values => { if (values['effort'] === 'high' && !values['approvals']) throw new Error('The disk is full.') }
+  assert.equal((await set()).error?.message, 'The disk is full.')
+  assert.deepEqual(await saved(), { approvals: 'never' }, 'nothing was kept')
+  agent.reading = null
+  const answer = ok(await set())
+  assert.deepEqual(await saved(), { approvals: 'never', effort: 'high' }, 'the person’s own choice stays theirs')
+  assert.deepEqual(answer.options.map((one: any) => [one.id, one.value]), [['model', 'small'], ['effort', 'high'], ['fast', false], ['approvals', 'some'], ['voice', 'plain']])
+  assert.deepEqual(ok(await client.call('client/agent', { runtime: 'tuned' })).options, answer.options, 'and it reads the same afterwards')
+})
+
+test('a choice is offered only where the setter would take it, judged on what the person saved', async t => {
+  const { host, agent, assistant } = await rig(t)
+  const client = await assistant({ settings: true })
+  // An automatic reviewer the person chose: a task starts without it, and the approvals beside it are still theirs to change.
+  const plain = agent.defaultSessionOptions.bind(agent)
+  agent.defaultSessionOptions = async (cwd, values = {}) => [...await plain(cwd, values), { id: 'reviewer', type: 'select', category: '_permissions', label: 'Reviewer',
+    currentValue: String(values['reviewer'] ?? 'person'), choices: [{ value: 'person', label: 'The person' }, { value: 'automatic', label: 'Automatic', risk: 'elevated' }] }] as readonly ConfigOption[]
+  const offered = async () => {
+    const { options } = ok(await client.call('client/agent', { runtime: 'tuned' }))
+    const one = options.find((one: any) => one.id === 'approvals'), all = one.choices.find((choice: any) => choice.value === 'all')
+    return { value: one.value, reviewer: options.find((one: any) => one.id === 'reviewer').value, all: one.refused === undefined && all.refused === undefined }
+  }
+  const taken = async () => (await client.call('client/agent/set', { runtime: 'tuned', set: { approvals: 'all' } })).error === undefined
+  await host.call('app/state/set', { patch: { draftValues: { tuned: { reviewer: 'automatic' } } } })
+  assert.deepEqual(await offered(), { value: 'some', reviewer: 'person', all: false })
+  assert.equal(await taken(), false)
+  await host.call('app/state/set', { patch: { draftValues: { tuned: {} } } })
+  assert.deepEqual(await offered(), { value: 'some', reviewer: 'person', all: true })
+  assert.equal(await taken(), true)
 })
 
 test('a name the agent does not answer holds no task up, and its late answer puts no older name back', { timeout: 20_000 }, async t => {
@@ -352,16 +381,21 @@ test('a name the agent does not answer holds no task up, and its late answer put
   const gate = new Promise<void>(resolve => { answer = resolve })
   agent.createSession = async options => {
     const session = await create(options), named = session.setTitle.bind(session)
-    session.setTitle = async title => { if (title === 'Retries') await gate; else await named(title) }
+    session.setTitle = async title => { if (title === 'Retries') await gate; await named(title) }
     return session
   }
   const { run, sessionId } = ok(await peer.call('brief/start', { brief: 'Fix it', cwd: work, title: 'Retries' }))
   assert.equal(agent.opened[0]!.session.sent.length, 1, 'the work began')
   assert.equal(ok(await peer.call('brief/read', { run })).outcome, null, 'and is found under its own number')
   const at = { runtime: agent.info.id, sessionId }
+  await host.call('session/setTitle', { ...at, title: 'An early one' })
   await host.call('session/setTitle', { ...at, title: 'The person’s own' })
-  answer(); await new Promise(resolve => setTimeout(resolve, 20))
-  assert.equal((await host.call('session/index', {})).data.find(one => one.id === sessionId)?.title, 'The person’s own')
+  answer(); await new Promise(resolve => setTimeout(resolve, 50))
+  // The agent took the older name last, so it was told the newest again.
+  assert.deepEqual(agent.titles, ['An early one', 'The person’s own', 'Retries', 'The person’s own'])
+  for (const list of [await host.call('session/index', {}), await host.call('session/list', { runtime: agent.info.id })]) {
+    assert.equal(list.data.find(one => one.id === sessionId)?.title, 'The person’s own')
+  }
 })
 
 test('a name that is refused, or a permission taken back while it is asked for, leaves the start as it should be', async t => {
@@ -402,6 +436,12 @@ test('a task gone on with later is named once it is under way, and a signed-out 
   // Without the mark it is a conversation that could not be reopened, in the agent's own words.
   agent.resumeFailure = new Error('The disk is full.')
   assert.match((await peer.call('brief/start', { brief: 'More', continue: run })).error.message, /could not reopen this conversation: The disk is full\./)
+  // One the person archived is still in the list of runs, so it is not said to be missing.
+  agent.resumeFailure = null
+  await host.call('session/archive', { ...at, archived: true })
+  assert.ok(ok(await peer.call('brief/list', {})).some((one: any) => one.id === run))
+  const archived = await peer.call('brief/start', { brief: 'More', continue: run })
+  assert.deepEqual([archived.error?.code, archived.error?.message], ['refused', 'This task is archived. Ask the person to unarchive it in HarnessDesk, then try again.'])
 })
 
 test('a signed-out agent says who it is and what to do next, on a start, on its settings and in a task that ended for it', async t => {

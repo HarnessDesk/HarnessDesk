@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { AgentError } from '@harnessdesk/protocol'
+import { SessionFolderGoneError, type AgentError } from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 import { classifyAcpError, isAlreadyClosed, isAuthRefusal, isBillingRefusal, isNoModelsRefusal, limitRefusalWords, statedLimitReset } from '../src/errors.js'
@@ -71,6 +71,9 @@ test('a process exit outranks the words it carries', () => {
 test('isAuthRefusal reads the details as well as the message, and nothing else', () => {
   assert.equal(isAuthRefusal(new AcpError('Internal error', -32603, 'authRequired')), true)
   assert.equal(isAuthRefusal(new AcpError('Internal server error', -32000)), false)
+  // A folder can be called anything, and one that is gone is no reason to sign in.
+  assert.equal(isAuthRefusal(new Error('Its folder no longer exists (/work/login required).')), true)
+  assert.equal(isAuthRefusal(new SessionFolderGoneError('Its folder no longer exists (/work/login required).', '/work/login required')), false)
   assert.equal(isAuthRefusal('Authentication required'), false, 'a thrown string is not an agent refusal')
 })
 
