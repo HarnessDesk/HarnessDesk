@@ -107,8 +107,9 @@ desk and not only in the page:
 - **A key.** A start, a message, words for a turn, a stop and a check run again
   carry one, a string of the key's own form (`PHONE_START_KEY`), so a page that
   lost its link and asks again does it once ([phone-actions.md](phone-actions.md)).
-  An agent that answered a start with a refusal made nothing, so that key is free
-  again and the reason is said. A start whose answer was lost keeps its key.
+  An agent that refused to open the session made nothing, so that key is free
+  again and the reason is said. A start whose answer was lost keeps its key, and so
+  does one whose agent opened the session and then refused its effort or mode.
 - **Permissions at a start.** A session starts on what it would open on by
   itself or on something more careful, by the rule a running session's
   permissions are changed by (`phonePermissionValues`). A wider choice, or one
