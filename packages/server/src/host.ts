@@ -36,7 +36,7 @@ import { leadPublicationPorts } from './lead/pr-publication.js'
 import { LeadPersonActions } from './lead/person-actions.js'
 import { LeadChatWatches } from './lead/chat-watches.js'
 import { leadChatCandidates, readLeadChatLimits } from './lead/chat-candidates.js'
-import type { RateLimits, WrapChoices } from '@harnessdesk/protocol'
+import type { FlowStoppedVia, RateLimits, WrapChoices } from '@harnessdesk/protocol'
 import { LeadChats, LeadChatBusyError } from './lead/chats.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
@@ -77,6 +77,7 @@ import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
+import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -1055,6 +1056,9 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
   if (document.goal.state !== 'open') return 'This Team is being wrapped, so nothing more is decided on it.'
   return null
 }
+
+/** A conversation an agent's program held as it went away, and whether it was in a turn. */
+interface OpenConversation { readonly id: string; readonly cutOff: boolean }
 
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
@@ -2401,7 +2405,15 @@ export class Host {
       seatsOn: (goal) => this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored),
       digestOf: async (goal, agent) => (await this.#agents.read(agent, this.#goalStore.read(goal).goal.root).catch(() => null))?.digest ?? null,
       goalSentence: (goal) => { try { return this.#goalStore.read(goal).goal.sentence } catch { return null } },
-      order: (seat, text) => this.#orderSeat(seat.session.runtime, seat.session.sessionId, text),
+      order: async (seat, text) => {
+        try {
+          await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
+        } catch (error) {
+          // An agent names its own exit in its own way; whether its program is up is the same question for all of them.
+          const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health().state
+          throw isRuntimeDown(error) || (health !== 'unavailable' && health !== 'starting') ? error : new AgentDownError(describeError(error))
+        }
+      },
       busy: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         return record ? this.#queueBusy(record) : false
@@ -6454,6 +6466,11 @@ export class Host {
     return startGoal(this.#context, params, { via, client }, stillAllowed)
   }
 
+  /** A flow stop that came through the client door, recorded with who asked for it. The host's word, as a start's origin is. */
+  clientFlowStop(params: HostParams<'flow/execution/stop'>, via: FlowStoppedVia): Promise<FlowExecution> {
+    return this.#flows.stopRun(params.run, params.reason, 'person', via)
+  }
+
   /**
    * A flow start from an assistant the person lets start work (the door holds
    * it to that), counted against today's number; a start that fails is
@@ -8031,6 +8048,26 @@ export class Host {
     // The same turn-ended signal answers a v2 release still waiting on this
     // Seat, rather than a poll of its own guessing when to ask again (#1027).
     this.#flows.retryRelease(runtime, sessionId)
+  }
+
+  /**
+   * Conversations open in an agent's program that is going away, and whether
+   * each was in a turn: read before the registry lets go of them, since no
+   * turn end follows and a Run's Seat would wait for one for ever (#2935).
+   */
+  #openIn(runtime: RuntimeId, records: Iterable<SessionRecord | undefined>): readonly OpenConversation[] {
+    return [...records].flatMap((record) => record?.runtime === runtime && record.live
+      ? [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record) }] : [])
+  }
+
+  #recoverStopped(runtime: RuntimeId, open: readonly OpenConversation[]): void {
+    if (this.#disposed) return
+    for (const { id, cutOff } of open) {
+      void this.#flows.agentStopped(runtime, id, cutOff).catch((error: unknown) => {
+        if (!this.#disposed) this.#logger.warn('a Seat could not be handed its card after its agent stopped', { runtime, session: id, error: String(error) })
+      })
+      if (cutOff) this.#flows.retryRelease(runtime, id)
+    }
   }
 
   /**
@@ -13632,7 +13669,7 @@ export class Host {
     if (health.state !== 'ready' && health.state !== 'idle') {
       // Not a restart this can heal: the agent is not running at all, and
       // saying why beats offering to reopen something into nothing.
-      throw new Error(
+      throw new AgentDownError(
         `${name} is not running${health.state === 'unavailable' && health.message ? `: ${health.message}` : '.'}`,
       )
     }
@@ -16592,6 +16629,7 @@ export class Host {
     const foldKey = eventSession ? String(sessionKey(runtime, eventSession)) : null
     if (foldKey) this.#runtimeFolds.set(foldKey, (this.#runtimeFolds.get(foldKey) ?? 0) + 1)
     let record: SessionRecord | undefined
+    const stoppedIn = event.type === 'session/detached' ? this.#openIn(runtime, [priorRecord]) : []
     const restKey = event.type === 'session/closed' ? String(sessionKey(runtime, event.sessionId)) : null
     const waitingRest = restKey ? this.#admissionRests.get(restKey) : undefined
     const expectedClose = !!(waitingRest && waitingRest.authority.current() && this.#restingSessions.get(restKey!) === waitingRest.promise && localSessionCloseOrigin(event) === waitingRest.handle)
@@ -16636,6 +16674,7 @@ export class Host {
       this.#walkthroughs.detached({ runtime, sessionId: event.sessionId })
     }
     if (record && event.type === 'session/detached') this.#pushQueue(record)
+    this.#recoverStopped(runtime, stoppedIn)
     if (record && (event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'approval/requested' ||
       (event.type === 'session/tasks' && event.tasks.some((task) => task.state === 'running')))) {
       this.#seatQuietSince.delete(recordKey(record))
@@ -17978,7 +18017,7 @@ export class Host {
       this.#directRuntimeStarts.delete(id)
       if (direct) this.#coldRuntimes.delete(id)
       if (health.state === 'ready') direct?.resolve()
-      else direct?.reject(new Error(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
+      else direct?.reject(new AgentDownError(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
       const owner = this.#runtimeSources.get(id)
       if (health.state === 'ready' && direct && owner) {
         const readyAt = performance.now()
@@ -17996,6 +18035,7 @@ export class Host {
         const current = this.#startingRuntimes.get(id)
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
       }
+      const stoppedIn = this.#openIn(runtime, this.registry.all())
       for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
@@ -18003,6 +18043,7 @@ export class Host {
       // `session/closed` each, and a message marked queued against a
       // conversation that no longer exists is a message dropped in silence.
       this.#team.onRuntimeDetached(runtime, 'The agent stopped before the message was read.')
+      this.#recoverStopped(runtime, stoppedIn)
     }
     this.#push({ method: 'runtime/healthChanged', params: { runtime, health } })
   }
@@ -18748,7 +18789,7 @@ export class Host {
       flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
-      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      stopTeamRun: async (run, reason, via) => { await this.#flows.stopRun(run, reason, 'person', via) },
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
@@ -19361,12 +19402,6 @@ const recordKey = (record: SessionRecord): string => sessionKey(record.runtime, 
 /** Whether something in the conversation's queue may go now; a message timed for later is not work yet. */
 const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
   record.queue.messages.some((message) => isDueQueued(message, now))
-
-const isRuntimeDown = (error: unknown): boolean => {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return false
-  // A program that was found and would not run (`unreadable`, `spawnFailed`) is down, like one that is missing.
-  return error.code === 'notRunning' || error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'spawnFailed'
-}
 
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)

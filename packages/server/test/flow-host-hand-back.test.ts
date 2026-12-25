@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 import { turnId } from '@harnessdesk/protocol'
 
+import type { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { claimed, desk, execution, scopeOf, start, whenChanged } from './fixtures/flow-host-evidence.js'
 
 /*
@@ -57,4 +58,138 @@ test('a seat whose turn ends gets its card back once for that end, and again for
   end()
   await whenChanged(d, () => orders.length >= 3 && session.busy ? true : null, 'the third and last hand-back')
   assert.equal(orders.length, 3, 'three ended turns used the three hand-backs, and no fewer')
+})
+
+/**
+ * The agent's program goes away, with everything it held in memory, and no
+ * turn is reported as ended. `told` is how the adapter says so: each
+ * conversation first and then its health, or its health alone.
+ */
+const crash = (runtime: FakeRuntime, told: 'each' | 'health'): void => {
+  const open = [...runtime.sessions.values()].map((one) => one.id)
+  runtime.sessions.clear()
+  if (told === 'each') for (const sessionId of open) runtime.emit({ type: 'session/detached', sessionId })
+  runtime.setHealth({ state: 'unavailable', reason: 'crashed', message: 'The agent exited.' })
+}
+
+/** A Run whose first agent is still in the turn that briefed it, its card decided and waiting; and every order that conversation is sent. */
+const briefed = async (t: TestContext) => {
+  const d = await desk(t)
+  const runtime = d.runtimes[0]!
+  const orders: string[] = []
+  const resume = runtime.resumeSession.bind(runtime)
+  const heard = new WeakSet<object>()
+  /** What a send does instead of beginning a turn, once. */
+  const instead: { send: (() => Promise<never>) | null } = { send: null }
+  const listen = <T extends { send: FakeSession['send'] }>(session: T): T => {
+    if (heard.has(session)) return session
+    heard.add(session)
+    const send = session.send.bind(session)
+    session.send = async (input, opts) => {
+      const text = input.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
+      if (/^Card #1 on this Goal is yours/.test(text)) {
+        orders.push(text)
+        const other = instead.send
+        instead.send = null
+        if (other) return other()
+      }
+      return send(input, opts)
+    }
+    return session
+  }
+  runtime.resumeSession = async (id, options) => listen(await resume(id, options) as FakeSession)
+  const run = await start(d, FLOW, {})
+  const [card] = await claimed(d, run.goal, 'author', 1)
+  const id = scopeOf(card!).sessionId as never
+  const first = listen(await whenChanged(d, () => runtime.sessions.get(id) ?? null, 'the seat open'))
+  await whenChanged(d, async () => first.busy && (await execution(d, run.id)).operations.some((one) => one.kind === 'turn' && one.state === 'prepared') ? true : null, 'its card waiting for the brief')
+  /** The conversation working on its card, `times` orders in. */
+  const working = (times: number) => whenChanged(d, () => orders.length === times && runtime.sessions.get(id)?.busy ? runtime.sessions.get(id)! : null, `at work on order ${times}`)
+  const settled = async (times: number) => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.equal(orders.length, times, 'one order for one lost turn')
+    assert.equal((await execution(d, run.id)).state, 'running')
+  }
+  return { d, run, runtime, orders, first, instead, working, settled }
+}
+
+test('an agent whose program goes away in the middle of a turn gets its card back once, however it says so (#2935)', { timeout: 120_000 }, async (t) => {
+  const { runtime, first, working, settled } = await briefed(t)
+  first.finish()
+  await working(1)
+  for (const [times, told] of [[2, 'each'], [3, 'health']] as const) {
+    crash(runtime, told)
+    runtime.setHealth({ state: 'ready' })
+    await working(times)
+    await settled(times)
+  }
+})
+
+test('an agent whose program goes away while it is being briefed gets its first card once (#2935)', { timeout: 120_000 }, async (t) => {
+  const { runtime, orders, working, settled } = await briefed(t)
+  assert.equal(orders.length, 0)
+  crash(runtime, 'each')
+  runtime.setHealth({ state: 'ready' })
+  await working(1)
+  await settled(1)
+})
+
+test('an agent that is up again only after the second try still gets its card back (#2935)', { timeout: 120_000 }, async (t) => {
+  const { d, run, runtime, first, working, settled } = await briefed(t)
+  first.finish()
+  await working(1)
+  crash(runtime, 'each')
+  await new Promise((resolve) => setTimeout(resolve, 4_000))
+  assert.equal((await execution(d, run.id)).state, 'running', 'an agent that is down is waited for')
+  runtime.setHealth({ state: 'ready' })
+  await working(2)
+  await settled(2)
+})
+
+test('an agent whose program goes away while its card is being sent gets it once more, whatever it answers (#2935)', { timeout: 120_000 }, async (t) => {
+  const { runtime, first, instead, working, settled } = await briefed(t)
+  instead.send = async () => {
+    crash(runtime, 'each')
+    // The words are the agent's own, with no code to go by.
+    throw new Error('the pipe closed')
+  }
+  first.finish()
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  runtime.setHealth({ state: 'ready' })
+  await working(2)
+  await settled(2)
+})
+
+test('Run again takes over the files the earlier Run’s agent had claimed (#2935)', { timeout: 120_000 }, async (t) => {
+  const d = await desk(t)
+  const runtime = d.runtimes[0]!
+  const earlier = await start(d, FLOW, {})
+  const [card] = await claimed(d, earlier.goal, 'author', 1)
+  const seat = scopeOf(card!)
+  const file = 'src/greeting.ts'
+  assert.doesNotMatch(await d.host.teamPlane.claim(card!.id, seat, [file]), /^Refused/)
+  // Its turns end with the card still open until the Team stops handing it back.
+  await whenChanged(d, async () => {
+    const session = runtime.sessions.get(seat.sessionId as never)
+    if (session?.busy) {
+      // At work for a moment: a turn over the instant it begins is only noticed at the next look.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      session.finish()
+      runtime.emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
+    }
+    return (await execution(d, earlier.id)).state === 'stalled' ? true : null
+  }, 'the Run stopped short')
+
+  const again = { root: d.host.teamPlane.stateFor(earlier.goal).root, source: FLOW, continues: earlier.id }
+  const { token, problems } = await d.host.call('flow/preview', again)
+  assert.ok(token, JSON.stringify(problems))
+  const next = await d.host.call('flow/start-goal', { ...again, sentence: 'Write it', token })
+  d.runs.push(next.id)
+  const taken = await whenChanged(d, async () => {
+    const id = (await execution(d, next.id)).rounds[0]?.cards[0]
+    return d.host.teamPlane.stateFor(earlier.goal).intents.find((one) => one.id === id && one.claim) ?? null
+  }, 'the new Run’s card taken')
+  assert.notEqual(taken.id, card!.id)
+  assert.match(await d.host.teamPlane.claim(taken.id, scopeOf(taken), [file]), /now own src\/greeting\.ts/)
+  assert.equal((await execution(d, earlier.id)).state, 'stalled', 'the earlier Run keeps how it ended')
 })

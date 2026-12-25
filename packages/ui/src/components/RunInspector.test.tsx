@@ -305,6 +305,34 @@ it('reads a person’s sentence and declared outcomes as inert text', () => {
   const view = render({ input: fixture, selectedRow: 'person-4-4' })
   try { expect(view.container.textContent).toContain('Answer the review'); expect(view.container.textContent).toContain('Approved'); expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull() } finally { view.close() }
 })
+it('says approved where the person’s answer merged nothing, and merged where it did', () => {
+  const drawn = runFixture('person')
+  const flow = drawn.execution.document.flow
+  const fixture = { ...drawn, execution: { ...drawn.execution, document: { ...drawn.execution.document, flow: { ...flow,
+    roles: flow.roles.map(role => role.kind === 'person' ? { ...role, outcomes: ['merged', 'dropped'] } : role) } } } } as unknown as typeof drawn
+  for (const [already, said] of [[true, 'Approved'], [false, 'Merged']] as const) {
+    const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'merged',
+      handoff: JSON.stringify({ comparisonMerge: { version: 1, run: fixture.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'a'.repeat(40), branch: 'main', at: 1, ...(already ? { already } : {}) } }) } : card)
+    const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4' })
+    try {
+      expect(sectionText(view.container, 'Answer')).toContain(said)
+      // The step's possible answers read the same as the one given.
+      expect(sectionText(view.container, 'Outcomes')).toContain(`${said} · Dropped`)
+    } finally { view.close() }
+  }
+})
+it('says who stopped the Run beside the reason, as the board does', () => {
+  const fixture = runFixture('running')
+  const stopped = (end: object, reason: string | null) => ({ ...fixture, execution: { ...fixture.execution, state: 'stopped', end: { kind: 'stopped', ...end }, reason } as typeof fixture.execution })
+  for (const [end, reason, said] of [
+    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'Wrong branch', 'Wrong branch · By an assistant · Acme Helper'],
+    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'You stopped this Run. No further step starts. · By you'],
+    [{ by: 'desk' }, null, 'By the desk'],
+  ] as const) {
+    const view = render({ input: stopped(end, reason) })
+    try { expect(view.container.textContent).toContain(said) } finally { view.close() }
+  }
+})
 it('reads findings rows and falls back to the Run when the selected card is gone', () => {
   const fixture = runFixture()
   const view = render({ input: fixture, selectedRow: 'findings-3' })

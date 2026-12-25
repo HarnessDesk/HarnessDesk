@@ -10,6 +10,7 @@ import { allowAssistant, askedPage, assistantHello, LOADED_MACHINE_MS, Peer } fr
 import { Client, silent, start, stop } from './fixtures/harness.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { GoalStore } from '../src/goals/store.js'
+import { runStopper, stoppedTitle } from '@harnessdesk/client/views'
 
 const load = async () => doorModule
 const rig = async (t: any) => {
@@ -800,7 +801,8 @@ test('stop wire validation bounds the reason and ended runs remain unchanged', a
   for (const reason of ['', '  ', 'x'.repeat(4097)]) assert.equal((await peer.call('flow/execution/stop', { run: run.id, reason })).error.code, 'badRequest')
   const stopped = await peer.call('flow/execution/stop', { run: run.id, reason: 'Changed' })
   assert.equal(stopped.result.state, 'stopped')
-  assert.deepEqual(stopped.result.end, { kind: 'stopped', by: 'person' })
+  // The command line's own stop: still the person's to the engine, with the door it came through.
+  assert.deepEqual(stopped.result.end, { kind: 'stopped', by: 'person', via: { via: 'cli', client: 'test@1' } })
   assert.deepEqual((await peer.call('flow/execution/stop', { run: run.id, reason: 'Again' })).result, stopped.result)
 })
 
@@ -1289,6 +1291,41 @@ test('an assistant nobody has answered for learns nothing: not the desk, its age
   const line = await Peer.open(door.socketPath)
   t.after(() => line.socket.close())
   assert.equal((await line.hello()).result.assistant, undefined)
+})
+
+/* A Run an MCP client stopped was recorded as the person's own stop, so its page read "By you" (#2902). */
+test('a stop records who asked for it: an assistant by its name, the Lead, or the person in the window', async t => {
+  const { h, home, directory, door, module } = await rig(t)
+  await h.host.call('workspace/open', { path: home })
+  const begin = async () => {
+    const preview = await h.host.call('flow/preview', { root: home, source })
+    return h.host.call('flow/start-goal', { root: home, source, sentence: 'Demo', token: preview.token! })
+  }
+  const peer = await Peer.open(door.socketPath)
+  t.after(() => peer.socket.close())
+  await allowAssistant(h.host, peer, { start: true })
+  const run = await begin()
+  const stopped = await peer.call('flow/execution/stop', { run: run.id, reason: 'Not needed now' })
+  assert.equal(stopped.ok, true, JSON.stringify(stopped.error))
+  assert.equal(stopped.result.end.by, 'person', 'the engine treats it as a stop somebody asked for')
+  assert.deepEqual(stopped.result.end.via, { via: 'mcp', client: 'example-client@1.0.0' })
+  assert.equal(stoppedTitle(runStopper(stopped.result.end)!), 'Stopped by an assistant')
+  // A claim in the call itself is not read: the wire refuses it.
+  assert.equal((await peer.call('flow/execution/stop', { run: run.id, reason: 'Again', via: { via: 'lead' } })).ok, false)
+
+  await door.close()
+  const lead = await module.openClientDoor({ host: h.host, logger: silent, home, directory, hostVersion: 'test',
+    policy: { identity: 'the-lead', maximumTiers: ['read', 'run'], authorize: async () => null } })
+  assert.ok(lead)
+  t.after(() => lead.close())
+  const manager = await Peer.open(lead.socketPath)
+  t.after(() => manager.socket.close())
+  await manager.hello()
+  const second = await begin()
+  assert.deepEqual((await manager.call('flow/execution/stop', { run: second.id, reason: 'Superseded' })).result.end, { kind: 'stopped', by: 'person', via: { via: 'lead' } })
+
+  const third = await begin()
+  assert.deepEqual((await h.host.call('flow/execution/stop', { run: third.id, reason: 'Mine' })).end, { kind: 'stopped', by: 'person' })
 })
 
 test('an assistant holds what the person ticked and nothing else, and a change reaches a connection already open', async t => {

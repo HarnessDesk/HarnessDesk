@@ -50,7 +50,7 @@ export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, sea
  */
 export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null } | null): { readonly title: string; readonly desc?: string } => {
   if (outcome === 'merged' && merge?.destination?.already) {
-    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Records merged.` }
+    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Nothing is merged.` }
   }
   if (outcome === 'dropped' && merge?.destination?.already) {
     return { title: 'Drop it', desc: `Records dropped. The change stays on ${merge.destination.branch}.` }

@@ -665,7 +665,9 @@ hover instead. Unread loose-conversation output stays in the Inbox.
 **Teams and their Seats.** Each active Team, and each finished Team until it is
 wrapped, sits inside its project, one indent step beside the project's loose
 conversations. A collapsed working Team shows a spinner; an expanded Team
-leaves running marks to its Seats. Orange **Needs you** means someone
+leaves running marks to its Seats. Before a window has read the Team's Run,
+as right after a start, the row goes by the desk's own reading of the Team, so a
+stopped Team shows no spinner. Orange **Needs you** means someone
 is waiting on you. Blue **New** means news since you last opened the Team:
 it became **Ready to wrap**, a Seat has unread activity, or its Run ended.
 Opening any Team tab clears blue; the host stores when you looked, so windows,
@@ -3440,7 +3442,9 @@ destination, so none of them speaks of publishing (UX round 12-15). A Team that
 worked on the project's own branch, as in a project with only `main`, has
 nothing to merge: the card reads **Approve the reviewed change**, **Approve**
 records the answer, **Show diff** compares the work with the commit the Team
-began from, and **Drop it** says that the change stays on that branch.
+began from, and **Drop it** says that the change stays on that branch. The
+timeline, the card, the Team's chat and the phone then say **Approved**, never
+**Merged**.
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when
@@ -3782,6 +3786,8 @@ first names the saved Flow and inputs being read, then the fresh seat and
 input check; Start keeps the current reason beside it until that check finishes.
 **Start** creates a fresh Run on the same Team and records which Run it continues; both
 stay in the chooser beside the Run’s name. This starts from the seed step.
+A Seat of the earlier Run that still holds a card lets go of it first, so its
+files are free for the new Run’s agents; its conversation is kept.
 Work always shows the frozen Flow; **Flow file** in Details → Record details
 opens the current catalogue copy. Check
 commands in the Flow drawing, Steps list, Timeline and inspector shorten the
@@ -3837,7 +3843,11 @@ then lists its open Seats: an Agent that can be interrupted stops now; one
 that cannot stops when its current turn ends. Interruption is best effort;
 if it fails, the turn finishes and nothing follows it. The note is optional
 and limited to 4,096 characters. Cards, findings and recorded cost are kept,
-and the timeline reads **Stopped by you**. A claimed card in an ended Run
+and the timeline reads **Stopped by you**. A Run somebody else stopped names
+them there, in the Teams list, in Details and at its end: **By an assistant** with the name
+the assistant gave, **By the Lead** or **By the desk**, with their reason. A
+stop of yours from elsewhere adds **From the command line** or **From a phone**.
+A claimed card in an ended Run
 reads **Stopping** while its Seat finishes the current turn, then quiet
 **Stopped**. Its time stops at the Run’s end, with no running clock; the
 Work's current step and the card's inspector read the same state.

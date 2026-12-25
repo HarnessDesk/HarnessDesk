@@ -724,7 +724,7 @@ A single object: `run`, `files` (`path`, `added`, `removed` and `diff` of each) 
 harnessdesk run stop <run> --reason TEXT [--yes]
 ```
 
-Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
+Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason; one an assistant or the Lead stopped says so instead. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.
 
 Needs the **run** tier.
 
@@ -767,7 +767,7 @@ Needs the **read** tier.
 
 **With `--json`**
 
-For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.
+For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.
 
 **Exit codes**
 

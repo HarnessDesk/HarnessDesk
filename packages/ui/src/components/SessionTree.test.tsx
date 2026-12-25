@@ -2346,6 +2346,27 @@ it('keeps a pinned gone-folder row’s worktree and Needs you marks without dupl
 })
 
 
+/* Right after a start no Run has been read, and an open Team's activity reads "working" until it is ready to wrap: a
+   stopped Team turned the ring until its page was opened (#2906). The desk's stage already knows. */
+it.each([
+  ['stopped', 'you-blocked', 'stopped', false],
+  ['open with nothing going', 'idle', 'idle', false],
+  ['working', 'working', 'running', true],
+  ['about to start', 'queued', 'start-queued', true],
+  ['from a desk that sends no stage', undefined, undefined, true],
+] as const)('a Team that is %s shows work only when the desk says it is going, before its Run is read', (_what, stage, stageReason, working) => {
+  const seat = summary({ id: 'session-held' })
+  const board = room({ id: 'goal-after-start', name: 'Check the rail', members: stage === 'you-blocked' ? [sessionKey('codex', seat.id)] : [],
+    // An ended Run keeps the card its Seat was holding.
+    ...(stage === 'you-blocked' ? { intents: [{ id: 1, title: 'Write the change', state: 'claimed', createdAt: 1, updatedAt: 2, files: [], dependsOn: [], role: null, detail: null,
+      outcome: null, note: null, handoff: null, blockedBy: null, blockedReason: null, claim: { runtime: 'codex', sessionId: seat.id, at: 2 } }] } : {}) } as never)
+  const { container: tree } = treeWith([board], [seat], [], {}, undefined, null,
+    new Map([[board.id, { ...triggerGoalView(board, 'working'), ...(stage ? { stage, stageReason } : {}) } as never]]))
+  const row = roomRow(tree, board.name)
+  expect(row.title.includes('Working')).toBe(working)
+  expect(row.closest('[data-left-row]')?.querySelector('[data-slot="spinner"]') !== null).toBe(working)
+})
+
 it.each([
   ['needs-you', 'Needs you', 'warning', 'limit'],
   ['working', 'Running', 'info', 'signin'],

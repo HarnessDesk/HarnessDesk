@@ -1,6 +1,6 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
-import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
+import { runStopper, stoppedLine, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
 import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
@@ -360,7 +360,7 @@ export const COMMANDS = [
   {
     name: 'run stop', tier: 'run', methods: ['flow/execution/stop', 'brief/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
     usage: 'run stop <run> --reason TEXT [--yes]',
-    description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
+    description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason; one an assistant or the Lead stopped says so instead. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
     arguments: [{ name: 'run', description: 'The flow or brief run id from `harnessdesk runs`.' }],
     options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with a flow run.' }, YES_OPTION],
     json: 'The stopped run: the object `run show` prints.',
@@ -376,7 +376,7 @@ export const COMMANDS = [
     description: 'Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
-    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
+    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.',
     exits: {
       0: 'The run settled.',
       5: 'The run needs a person to act on a card, question, tool approval or evidence.',
@@ -1887,7 +1887,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
       header.revision ? `revision ${header.revision}` : null, header.continues ? `continues ${header.continues}` : null,
       header.publication?.label, header.needsYou ? 'Needs you' : null])
     for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
-    for (const row of timeline.rows) line(io, [row.title, row.status, row.publication?.label, row.detail,
+    for (const row of timeline.rows) line(io, [row.title, row.kind === 'end' ? runStopper(run.end)?.name : null, row.status, row.publication?.label, row.detail,
       row.durationMs === null ? null : `${row.durationMs}ms`])
     if (run.state === 'running' && run.rounds.at(-1)?.state === 'waiting-evidence' && run.reason) {
       line(io, ['Waiting', checkoutWait(run, 'cli')?.summary ?? run.reason])
@@ -1940,6 +1940,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   let lookedForPullRequest = false
   let refreshed: { round: number; card: number; run: FlowExecution } | undefined
   let state: FlowExecution['state'] | null = null
+  let stopped = null as FlowExecution | null
   const decide = async () => {
     if (code !== undefined || !client) return
     let snapshot = client.snapshot()
@@ -1970,6 +1971,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     if (run.state !== 'running') {
       code = run.state === 'settled' ? 0 : 7
       reason = run.reason
+      if (run.end?.kind === 'stopped') stopped = run
       return
     }
     const person = snapshot.boards.some(board => board.id === run.goal && board.intents.some(card =>
@@ -2016,7 +2018,8 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   }
   if (rawFailure && code === undefined) throw rawFailure
   state ??= client?.snapshot().runs.find(run => run.id === args.target)?.state ?? null
-  output(io, args, { run: args.target, state, reason }, () => line(io, [args.target, state, reason]))
+  output(io, args, { run: args.target, state, reason, ...(stopped ? { end: stopped.end } : {}) },
+    () => line(io, [args.target, state, stopped && stoppedWords(stopped), reason]))
   return code!
 }
 
@@ -2030,6 +2033,12 @@ async function confirmAction(args: Arguments, io: CommandIo, prompt: string): Pr
   return args.yes === true || /^y(?:es)?$/i.test((await readConfirmation(prompt)).trim())
 }
 
+/** Who stopped a Run, with the name an assistant gave: nothing for one that ended any other way. */
+const stoppedWords = (run: FlowExecution): string | null => {
+  const stopper = runStopper(run.end)
+  return stopper && stoppedLine(stopper)
+}
+
 async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
   if (!await confirmAction(args, io, 'Stop this run? [y/N] ')) return 4
   const client = await open(args, io)
@@ -2040,7 +2049,7 @@ async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
       return 0
     }
     const run = await client.call('flow/execution/stop', { run: args.target!, reason: args.reason! })
-    output(io, args, run, () => line(io, [run.id, run.state, run.reason]))
+    output(io, args, run, () => line(io, [run.id, run.state, stoppedWords(run), run.reason]))
     return 0
   } finally { client.close() }
 }

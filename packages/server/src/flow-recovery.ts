@@ -43,6 +43,10 @@ type StoredLegacyRun = FlowRun & { readonly version?: 1; readonly room: string }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string'
+/** Who a stop came through: a client or a paired device by the name it gave, or the Lead. */
+const stoppedVia = (value: unknown): boolean => object(value) && (value['via'] === 'lead' ||
+  (text(value['client']) && value['client'] !== '' && (value['via'] === 'cli' || value['via'] === 'mcp' ||
+    (value['via'] === 'phone' && (value['name'] === undefined || text(value['name']))))))
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -308,6 +312,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
         break
       case 'stopped':
         if (cause['by'] !== 'person' && cause['by'] !== 'desk') bad('has an unreadable stop')
+        if (cause['via'] !== undefined && (cause['by'] !== 'person' || !stoppedVia(cause['via']))) bad('names who stopped it in a way it cannot describe')
         break
       case 'budget':
         if ((cause['which'] !== 'rounds' && cause['which'] !== 'without-progress') || !integer(cause['used']) || cause['used'] < 0) bad('has an unreadable budget end')

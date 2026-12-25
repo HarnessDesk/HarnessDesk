@@ -23,6 +23,7 @@ import type {
   FlowPermission,
   FlowSeat,
   FlowSeatRecord,
+  FlowStoppedVia,
   Intent,
   ReviewCandidate,
   ReviewInput,
@@ -570,7 +571,9 @@ export class Flows implements TeamFlows {
       const merged = merge
         ? await this.#port.mergePersonAttempt!(stored.goal, picked.at, expectedBranch, prepare)
         : await this.#port.verifyPersonMerge(stored.goal, picked.at, expectedBranch)
-      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now() } })
+      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now(),
+        // The Team worked on this branch itself: the answer approves the change there, and nothing was merged.
+        ...(!merge && picked.branch === merged.branch ? { already: true } : {}) } })
     }
     return this.#review.decidePerson(stored.goal, run, card, candidate, verdict, async () => {
       const key = `${run}:${card}`
@@ -635,9 +638,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', via?: FlowStoppedVia): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by)
+    const stopped = await this.#executions.stop(id, why, by, via)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }
@@ -1534,6 +1537,11 @@ export class Flows implements TeamFlows {
       })
     }
     this.#save(run.id)
+  }
+
+  /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
   }
 
   /**

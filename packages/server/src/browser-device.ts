@@ -78,6 +78,7 @@ export const browserTeamRun = (page: unknown): BrowserTeamRun => {
     startedBy: oneOf(from['startedBy'], ['phone', 'desk', 'other'] as const) ?? 'other',
     ...optional('startedAt', number(from['startedAt'])), ...optional('endedAt', number(from['endedAt'])),
     state, ...optional('reason', words(from['reason'], 600)),
+    ...optional('stoppedBy', oneOf(from['stoppedBy'], ['person', 'assistant', 'lead', 'desk'] as const) ?? undefined),
     needs: rows<BrowserRunNeed>(from['needs'], need => {
       const kind = oneOf(need['kind'], ['approval', 'question', 'desk'] as const)
       return kind ? { kind, title: words(need['title'], 300), ...optional('detail', words(need['detail'], 2000)), ...optional('risk', oneOf(need['risk'], ['low', 'high'] as const) ?? undefined) } : null
@@ -102,6 +103,7 @@ export const browserTeamRun = (page: unknown): BrowserTeamRun => {
       } : null
     }),
     landing: oneOf(from['landing'], ['not-ready', 'waiting-for-you', 'landed'] as const) ?? 'not-ready',
+    ...(from['landedInPlace'] === true ? { landedInPlace: true as const } : {}),
   }
 }
 

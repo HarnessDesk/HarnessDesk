@@ -6708,7 +6708,7 @@ A conversation that reached its usage limit used to stop where it was. The usage
 - **A failed start is refunded.** A start the desk refuses after admitting it gives its slot back, so a typo does not use up the day.
 - **Only saved flows, attended.** The start's source must be exactly a flow saved in the project, the person's flows or the app, and the run is attended, so a seat whose ceiling it cannot hold asks the person. An MCP client never raises a ceiling: `--unattended` is not offered, and the desk refuses it anyway. Rejected: flows written by the agent (it would choose its own permissions).
 - **The framing is not shared with `packages/mcp-tools`.** That binary reads stdin as soon as it is imported, and the command line may import only the protocol and the client, so the forty lines of JSON-RPC framing are mirrored and a test holds the two to the same rules.
-- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run.
+- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run. Who stopped one is stamped the same way (`end.via`): a stop an assistant or the Lead asked for used to read "Stopped by you", because every stop through a door was recorded as the person's. `end.by` stays `person` for them, since the engine only asks whether somebody chose the stop.
 
 ## The menu bar figure follows the current agent — 2026-11-11
 
