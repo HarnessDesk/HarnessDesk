@@ -5,6 +5,7 @@ import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
+import { shownRow } from '../lib/flow-overlay'
 import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
@@ -88,13 +89,14 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     if (!unified || !selectedRow || !execution) { revealedSelection.current = null; return }
     const identity = JSON.stringify([model.header.run, selectedRow])
     if (revealedSelection.current?.identity === identity && revealedSelection.current.handled) return
-    const selectedRound = model.rows.find(row => row.id === selectedRow)?.round
     const recentRounds = execution.rounds.slice(-3)
     const selectedStep = selectedRow.startsWith('step:') ? selectedRow.slice(5) : null
+    // The round Details shows decides, not every round the step ever had; a step with no card yet goes by its newest.
+    const selectedRound = shownRow(execution, model.rows, selectedRow)?.round
+      ?? execution.rounds.filter(round => round.role === selectedStep).at(-1)?.n
     // A pending row may still arrive; a handled selection never overrides a later manual collapse.
     revealedSelection.current = { identity, handled: selectedRound != null || selectedStep != null }
-    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)
-      || selectedStep && execution.rounds.some(round => round.role === selectedStep && !recentRounds.includes(round))) setFullRecord(true)
+    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)) setFullRecord(true)
   }, [unified, selectedRow, execution, model.header.run, model.rows])
   useEffect(() => { if (recordRequest) setFullRecord(true) }, [recordRequest])
   const showing: RunViewTab = flow ? view ?? 'timeline' : 'timeline'

@@ -669,6 +669,17 @@ it('shows only concise recorded activity by default and retains full history and
   } finally { act(() => root.unmount()) }
 })
 
+it('keeps recent activity for a repeated step and reveals a step with only an older card', () => {
+  const input = runFixture('many')
+  const { container, show, done } = withFlow({ unified: true, model: runTimeline(input), stepsInput: input, execution: input.execution, selectedRow: 'step:writer' })
+  try {
+    expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Full record')).toBe(true)
+    expect(container.querySelector('[aria-label="Run timeline"]')).toBeNull()
+    show({ selectedRow: 'step:verify' })
+    expect(container.querySelector('[aria-label="Run timeline"] [data-row="check-2-2"]')).not.toBeNull()
+  } finally { done() }
+})
+
 it('keeps a user-collapsed record closed across model refreshes and reveals a newly selected older round', () => {
   const input = runFixture('many')
   const container = document.createElement('div'), root = createRoot(container)
