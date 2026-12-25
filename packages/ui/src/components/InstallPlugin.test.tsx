@@ -362,6 +362,10 @@ it('two projects of one folder name are told apart, and the row names every proj
   await reviewed({ steps: [step(declared('upload', 'Upload for testing', 'act'), [{ project: '/work/client-b/site', mode: 'off' }])] },
     (_dialog, groups) => expect(groups).toEqual({ 'Steps that start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
     'index', { workspace: { path: '/work/client-a/site', name: 'site' } as never })
+  // So it does when a folder inside it is the one opened.
+  await reviewed({ steps: [step(declared('upload', 'Upload for testing', 'act'), [{ project: '/work/client-b/site', mode: 'off' }])] },
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
+    'index', { workspace: { path: '/work/client-a/site/packages/web', name: 'web', repo: { root: '/work/client-a/site', worktree: false }, checkoutRoot: '/work/client-a/site' } as never })
 })
 
 it('a list of steps the host cannot read is said, for a first install and for an update', async () => {

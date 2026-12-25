@@ -154,6 +154,8 @@ export class ConsentPolicy {
   readonly #store: ConsentPolicyStore
   readonly #plugins: () => readonly PluginInstance[]
   /** What each review said of the steps, by the id the install gives back. */
+  /** Choices being made: git may take a while to say which project one is for. */
+  readonly #setting = new Set<Promise<unknown>>()
   readonly #reviews = new Map<string, { readonly next: ReviewedPackage; readonly installed: InstalledSteps; readonly said: string }>()
 
   constructor(store: ConsentPolicyStore, plugins: () => readonly PluginInstance[]) {
@@ -204,13 +206,16 @@ export class ConsentPolicy {
   }
 
   /**
-   * Throws when a step would start another way now than the review said: a choice was made for it since. The installed
+   * Throws when a step would start another way now than the review said: a choice was made for it since, one still being
+   * made counted in. Throws as well for a review no longer kept, since nothing can say what it said. The installed
    * copy counts as it was then, so one that only stopped or started since changes nothing; the plugin host holds the
    * install to the copy itself.
    */
   async checkReview(review: string): Promise<void> {
     const shown = this.#reviews.get(review)
-    if (shown && outcome(await this.#steps(shown.next, shown.installed)) !== shown.said) {
+    if (!shown) throw new Error('HarnessDesk no longer has the review you answered, so nothing was installed. Read it again before installing.')
+    await Promise.allSettled(this.#setting)
+    if (outcome(await this.#steps(shown.next, shown.installed)) !== shown.said) {
       throw new Error('How its steps start changed after this was shown to you, so nothing was installed. Read it again before installing.')
     }
   }
@@ -234,7 +239,14 @@ export class ConsentPolicy {
     })
   }
 
-  async set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
+  set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
+    const run = this.#set(input), done = (): void => { this.#setting.delete(run) }
+    this.#setting.add(run)
+    run.then(done, done)
+    return run
+  }
+
+  async #set(input: ConsentPolicySet): Promise<ConsentPolicyView> {
     const project = await requireProject(input.project)
     const found = this.#find(input.plugin, input.action)
     if (!found) throw new Error('No installed plugin declares that action.')

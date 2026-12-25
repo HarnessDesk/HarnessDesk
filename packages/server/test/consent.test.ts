@@ -641,8 +641,7 @@ test('an install is held to how its steps were shown to start: a choice made sin
   const pack = { id: 'shipper', version: '1.0.0', source: plugin.identity.source, actions: plugin.actions! }
   await policy.review(pack, 'one')
   await policy.checkReview('one')
-  // A review that said nothing of steps holds the install to nothing here.
-  await policy.checkReview('unknown')
+  await assert.rejects(policy.checkReview('unknown'), /no longer has the review you answered, so nothing was installed\. Read it again/)
   await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
   await assert.rejects(policy.checkReview('one'), /steps start changed after this was shown to you, so nothing was installed\. Read it again/)
   await policy.review(pack, 'two')
@@ -656,8 +655,22 @@ test('an install is held to how its steps were shown to start: a choice made sin
   await policy.checkReview('three')
   // A choice still being written counts.
   const writing = store.set(acme, 'shipper', 'upload-testing', 'off')
-  await assert.rejects(policy.checkReview('three'), /Read it again/)
+  await assert.rejects(policy.checkReview('three'), /How its steps start changed/)
   await writing
+  // So does one whose project the host is still finding out.
+  await policy.review(pack, 'four')
+  const choosing = policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  await assert.rejects(policy.checkReview('four'), /How its steps start changed/)
+  await choosing
+  // A choice that is refused changes nothing, and holds nothing up.
+  await policy.review(pack, 'five')
+  const refused = assert.rejects(policy.set({ project: acme, plugin: 'shipper', action: 'none', mode: 'act' }), /No installed plugin declares/)
+  await policy.checkReview('five')
+  await refused
+  // Only so many are kept, and one that is gone installs nothing.
+  for (let i = 0; i < 64; i += 1) await policy.review(pack, `later-${i}`)
+  await assert.rejects(policy.checkReview('five'), /no longer has the review/)
+  await policy.checkReview('later-0')
 })
 
 test('a plugin that stops or starts while its review is open changes nothing of what the review said', async () => {

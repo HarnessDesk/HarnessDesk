@@ -432,7 +432,8 @@ const ProposedApis = ({ inspected, names }: { inspected: Inspected; names: reado
  * hidden and its id, which the host checked, stands beside it.
  */
 const Steps = ({ inspected: { steps = [], stepsUnread, alreadyInstalled }, changes }: { inspected: Inspected; changes?: readonly PluginGrantChange[] }) => {
-  const open = projectGroupRootOf(useSnapshot().workspace)
+  // The host keeps choices by a repository's main checkout, whichever folder of it is open.
+  const workspace = useSnapshot().workspace, open = workspace?.repo?.root ?? projectGroupRootOf(workspace)
   const changed = (changes ?? []).filter(change => change.area === 'action')
   const changeOf = (step: PluginReviewStep) => changed.find(change => change.step?.id === step.action.id)
   const listed = changes ? steps.filter(step => changeOf(step) || mayStartOtherwise(step)) : steps
