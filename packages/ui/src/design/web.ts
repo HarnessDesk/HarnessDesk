@@ -12,6 +12,24 @@ export {
   LeftColumnModeHead, LeftColumnExplorerHead, LeftColumnExplorerFoot, LeftColumnSeats, LeftColumnBulkBar,
   type LeftColumnAction, type LeftColumnMenu, type LeftColumnRowProps, type LeftColumnTopProps, type LeftColumnTrail,
 } from './patterns/LeftColumn'
+export { FixedShell, ShellNoticeHost, type FixedShellProps } from './patterns/FixedShell'
+export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
+export { PageOptions, PageOptionsMenus, PageTitle, type PageOption } from './patterns/PageOptions'
+export { RailSection, WorkbenchRail } from './patterns/DockPanel'
+export {
+  ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage,
+  scrollThreadToEnd, threadFollowsEnd,
+} from './patterns/ConversationShell'
+export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection } from './patterns/ConversationEmptyState'
+export { TurnItem, TurnWorkBody, TurnWorkHeader, TurnWorkHeaderLabel, TurnWorkLive, type TurnWorkState } from './patterns/TurnWork'
+export { ToolBody, ToolBodySections, ToolFold, ToolGroup, ToolProse, ToolRow, ToolSection } from './patterns/ToolBody'
+export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
+export { FileChangeChip } from './patterns/FileChangeChip'
+export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
+export { ApprovalCode, ApprovalFilePath, ApprovalMeta, ApprovalQuestionText, ApprovalReason } from './patterns/ApprovalDialog'
+export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadTurn } from './patterns/LeadAvatar'
+export { LeadWorking } from './patterns/LeadWorking'
+export { UsageMeterRow } from './patterns/UsageMeterRow'
 export { TeamsBoard, TeamsBoardColumn, TeamsBoardCard } from './patterns/TeamsBoard'
 export { FlowGraph, type FlowGraphProps } from './patterns/FlowGraph'
 export { Popover } from './patterns/Popover'
@@ -24,6 +42,11 @@ export { ChangeDiff, type ChangeDiffFile } from './patterns/ChangeDiff'
 export { ChangeStats, FileState, type FileStateValue } from './patterns/Change'
 export { Button } from './ui/button'
 export { Input } from './ui/input'
+export {
+  ComposerChip, ComposerChips, ComposerDock, ComposerGap, ComposerSend, ComposerShell, ComposerText, ComposerTools,
+} from './ui/composer'
+export { Bubble, BubbleContent } from './ui/bubble'
+export { Message, MessageContent, MessageFooter } from './ui/message'
 export { Switch } from './ui/switch'
 export { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs'
 export { StateMark, type WorkState } from './ui/state-mark'

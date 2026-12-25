@@ -142,7 +142,7 @@ export const TopBar = (props: TopBarProps) => {
       // contents are unchanged. Only committed markup needs an intrinsic measure;
       // resize and font events still measure independently of this content check.
       const { compact, baseMore } = measurementOptions.current
-      const content = `${compact}:${baseMore}:${row.innerHTML}`
+      const content = `${compact}:${baseMore}:${new XMLSerializer().serializeToString(row)}`
       if (content === lastContent) return
       lastContent = content
       measure()

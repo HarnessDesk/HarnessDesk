@@ -160,6 +160,9 @@ export {
 export { ConfirmDialog } from './patterns/ConfirmDialog'
 export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection } from './patterns/ConversationEmptyState'
 export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
+// Only for their stylesheets, which stand here: where two rules are as strong as each other the later one wins.
+import './ui/flow-step'
+import '../components/TurnTail'
 export { FlowExample, type FlowExampleProps } from './patterns/FlowExample'
 export { FlowDrawing, type FlowDrawingLine } from './patterns/FlowDrawing'
 export { FlowGraph, FlowStepRow } from './patterns/DesktopFlow'

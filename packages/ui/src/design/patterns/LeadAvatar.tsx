@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import type { LeadName } from '@harnessdesk/protocol'
-import { leadFaceSrc, type LeadMood } from '../../lib/lead-faces'
+import { leadFaceSrc, type LeadFaceName, type LeadMood } from '../../lib/lead-faces'
 import { Button } from '../ui/button'
 import { RadioGroup, RadioGroupItem } from '../ui/radio-group'
 import { Text } from './Settings'
@@ -17,18 +16,18 @@ const LARGE: ReadonlySet<LeadAvatarSize> = new Set(['popover', 'picker'])
  * Before the name is known the disc is drawn empty — a glyph there reads as a
  * broken image, and the name arrives with the first read.
  */
-export const LeadAvatar = ({ name, size = 'header', mood = 'neutral' }: { readonly name: LeadName | null; readonly size?: LeadAvatarSize; readonly mood?: LeadMood }) => {
+export const LeadAvatar = ({ name, size = 'header', mood = 'neutral' }: { readonly name: LeadFaceName | null; readonly size?: LeadAvatarSize; readonly mood?: LeadMood }) => {
   const src = name ? leadFaceSrc(name, mood, LARGE.has(size)) : null
   return <span role="img" aria-label={name === 'lex' ? 'Lex' : name === 'dex' ? 'Dex' : 'Lead'} data-slot="lead-avatar" data-lead={name ?? undefined} data-size={size} data-mood={LARGE.has(size) ? mood : 'neutral'} className={styles.avatar}>
     {src ? <img src={src} alt="" draggable={false} /> : null}
   </span>
 }
 
-const CHOICES: readonly { readonly value: LeadName; readonly label: string }[] = [{ value: 'dex', label: 'Dex' }, { value: 'lex', label: 'Lex' }]
+const CHOICES: readonly { readonly value: LeadFaceName; readonly label: string }[] = [{ value: 'dex', label: 'Dex' }, { value: 'lex', label: 'Lex' }]
 
 /** Who runs the desk: two picture cards. A name is an immediate preference; this control never grants authority. */
-export const LeadNameChoice = ({ value, pending, onChange }: { readonly value: LeadName; readonly pending: boolean; readonly onChange: (name: LeadName) => void }) =>
-  <RadioGroup variant="choice" render={<span />} className={styles.choices} aria-label="Lead identity" value={value} onValueChange={next => { if (!pending && next !== value) onChange(next as LeadName) }}>
+export const LeadNameChoice = ({ value, pending, onChange }: { readonly value: LeadFaceName; readonly pending: boolean; readonly onChange: (name: LeadFaceName) => void }) =>
+  <RadioGroup variant="choice" render={<span />} className={styles.choices} aria-label="Lead identity" value={value} onValueChange={next => { if (!pending && next !== value) onChange(next as LeadFaceName) }}>
     {CHOICES.map(choice => <RadioGroupItem key={choice.value} variant="choice" value={choice.value} nativeButton disabled={pending} aria-label={choice.label}
       render={<Button type="button" variant="choice" size="inline" className={styles.choice} data-on={value === choice.value ? '' : undefined} />}>
       <LeadAvatar name={choice.value} size="picker" mood={value === choice.value ? 'working' : 'neutral'} />
