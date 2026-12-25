@@ -19052,12 +19052,17 @@ export class Host {
           const hold = effectStarted?.whenDelivered, had = this.registry.queuedHold(record, reply.id)
           if (hold) this.registry.holdQueued(record, hold, reply.id)
           else this.registry.releaseHolds(record, reply.id)
+          let refusal = false
           try {
             await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+          } catch (error) {
+            refusal = true
+            throw error
           } finally {
-            // Not sent, and waiting still: it is as much this browser's as it was before.
+            // Refused, or put back into a stopped queue: it is as much this browser's as it was before. One that only
+            // waits behind another delivery is still on its way, and stays held until it goes.
             const waits = record.queue.messages.some(message => message.id === reply.id && message.state === 'queued')
-            if (hold && waits && this.registry.queuedHold(record, reply.id) === hold) {
+            if (hold && waits && (refusal || record.queue.status === 'paused') && this.registry.queuedHold(record, reply.id) === hold) {
               if (had) this.registry.holdQueued(record, had, reply.id)
               else this.registry.releaseHolds(record, reply.id)
             }
