@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { splitContext } from '@harnessdesk/protocol'
 
 const SCHEMA_VERSION = 18
+const newerSchemaError = () => Object.assign(new Error('Session index is from a newer schema'), { code: 'SESSION_INDEX_TOO_NEW' })
 
 /** The index and transcript bodies share this schema and one database file. */
 export const transaction = <T>(db: DatabaseSync, write: () => T): T => {
@@ -22,12 +23,12 @@ export function openSessionDatabase(file: string): DatabaseSync {
     db.exec('PRAGMA busy_timeout = 5000')
     db.exec('PRAGMA journal_mode = WAL')
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-    if (version > SCHEMA_VERSION) throw new Error('Session index is from a newer schema')
+    if (version > SCHEMA_VERSION) throw newerSchemaError()
     const migrate = (to: number, apply: () => void): void => transaction(db, () => {
       // Another opener may have migrated while this connection waited for the
       // write lock. Decide from the version protected by that lock.
       const current = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-      if (current > SCHEMA_VERSION) throw new Error('Session index is from a newer schema')
+      if (current > SCHEMA_VERSION) throw newerSchemaError()
       if (current < to) apply()
     })
     if (version === 0) migrate(1, () => {

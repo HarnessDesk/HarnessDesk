@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
+import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlugins, Logger, loginShellPath, packagedPath, recordCrash, serve, openClientDoor, PROTOCOL_VERSION } from '@harnessdesk/server'
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
@@ -1104,11 +1104,21 @@ ipcMain.on('harnessdesk:tray-summary', (_event, summary) => {
   tray.setContextMenu(buildTrayMenu())
 })
 
-if (primaryInstance) app.whenReady().then(start).catch((error) => {
+if (primaryInstance) app.whenReady().then(start).catch(async (error) => {
+  const title = 'HarnessDesk could not start'
+  const detail = String(error?.stack ?? error)
+  const newerSessions = error?.code === 'SESSION_INDEX_TOO_NEW'
   // Written down before the box: the box waits for a click, and a machine with no one at it would never say why.
-  try { logger?.error('HarnessDesk could not start', { error: String(error?.stack ?? error) }) } catch { /* The box still says it. */ }
-  process.stderr.write(`HarnessDesk could not start: ${String(error?.stack ?? error)}\n`)
-  dialog.showErrorBox('HarnessDesk could not start', String(error?.stack ?? error))
+  try {
+    // The session index can refuse to open before the host hands back its logger.
+    if (newerSessions) logger ??= new Logger('harnessdesk', { file: join(stateDir, 'logs', 'host.ndjson'), console: false })
+    logger?.error(title, { error: detail })
+    if (newerSessions) await logger.flush()
+  } catch { /* The box still opens. */ }
+  process.stderr.write(`${title}: ${detail}\n`)
+  dialog.showErrorBox(title, newerSessions
+    ? 'A newer version of HarnessDesk saved these sessions. Nothing has to be deleted.\n\nOpen that version again or update this copy of HarnessDesk.'
+    : detail)
   app.quit()
 })
 
