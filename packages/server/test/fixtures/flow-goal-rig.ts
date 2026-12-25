@@ -181,7 +181,7 @@ export interface GoalRig {
   /** How much later a turn ends once interrupted, when `turnsEndLater` is set. */
   turnEndDelayMs: number
   /** Called once an order is accepted — where a test says a turn has started. */
-  onOrder: ((seat: SeatRecord) => void) | null
+  onOrder: ((seat: SeatRecord) => string | void) | null
   /** Called as a Seat is put back on its picks — where a test says a person started a turn meanwhile. */
   onReseat: ((seat: SeatRecord) => void) | null
   /** Whether a Seat’s agent is up, as the desk reads it, and whether its last turn was cut off by its program going away. */
@@ -432,7 +432,7 @@ export const goalRig = async (
       if (rig.busySeats.has(String(seat.id))) throw new Error('still working on the last message')
       rig.events.push(`order:${seat.id}`)
       rig.orderTexts.set(String(seat.id), [...(rig.orderTexts.get(String(seat.id)) ?? []), text])
-      rig.onOrder?.(seat)
+      return rig.onOrder?.(seat)
     },
     busy: (seat) => rig.busySeats.has(String(seat.id)),
     lastTurn: (seat) => rig.lastTurns.get(String(seat.id)) ?? null,

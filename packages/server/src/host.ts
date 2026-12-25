@@ -1081,7 +1081,7 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
 }
 
 /** A conversation an agent's program held as it went away, and whether it was in a turn. */
-interface OpenConversation { readonly id: string; readonly cutOff: boolean }
+interface OpenConversation { readonly id: string; readonly cutOff: boolean; readonly runningTurns: readonly TurnId[] }
 
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
@@ -2329,7 +2329,7 @@ export class Host {
         return this.#goals.openLegacySeat(input)
       },
       releaseGoalSeat: (goal, seat) => this.#goals.release(goal, seat),
-      order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text),
+      order: async (runtime, sessionId, text) => { await this.#orderSeat(runtime, sessionId, text) },
       reseat: async (runtime, sessionId, seat) => {
         const live = await this.#teamLive(runtime as RuntimeId, sessionId)
         await this.#applySeatPicks(live, seat)
@@ -2449,7 +2449,7 @@ export class Host {
       goalSentence: (goal) => { try { return this.#goalStore.read(goal).goal.sentence } catch { return null } },
       order: async (seat, text) => {
         try {
-          await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
+          return await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
         } catch (error) {
           // An agent names its own exit in its own way; whether its program is up is the same question for all of them.
           const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health().state
@@ -2464,6 +2464,7 @@ export class Host {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
         return last ? String(last.id) : null
       },
+      hasTurn: (seat, turn) => this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.some((one) => one.id === turn) ?? false,
       agentState: (seat) => {
         const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health()
         // An agent that was removed, or stopped on purpose: `unknown` may be a stop.
@@ -4988,7 +4989,8 @@ export class Host {
   #conversationWorking(record: SessionRecord): boolean {
     const key = recordKey(record)
     return record.running.size > 0 || record.approvals.size > 0 || record.tasks.some(task => task.state === 'running') ||
-      this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0
+      this.#queueBusy(record) || this.#draining.has(key) || (this.#sessionActivity.get(key) ?? 0) > 0 ||
+      this.#flows.orderPending(record.runtime, record.session.id)
   }
 
   /**
@@ -8276,20 +8278,18 @@ export class Host {
     this.#flows.retryRelease(runtime, sessionId)
   }
 
-  /**
-   * Conversations open in an agent's program that is going away, and whether
-   * each was in a turn: read before the registry lets go of them, since no
-   * turn end follows and a Run's Seat would wait for one for ever (#2935).
-   */
+  /** Take the running turn IDs before detach clears them. An accepted order can still be out on a closed pane. */
   #openIn(runtime: RuntimeId, records: Iterable<SessionRecord | undefined>): readonly OpenConversation[] {
-    return [...records].flatMap((record) => record?.runtime === runtime && record.live
-      ? [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record) }] : [])
+    return [...records].flatMap((record) => {
+      if (record?.runtime !== runtime || (!record.live && !this.#flows.orderPending(runtime, record.session.id))) return []
+      return [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record), runningTurns: [...record.running] }]
+    })
   }
 
   #recoverStopped(runtime: RuntimeId, open: readonly OpenConversation[]): void {
     if (this.#disposed) return
-    for (const { id, cutOff } of open) {
-      void this.#flows.agentStopped(runtime, id, cutOff).catch((error: unknown) => {
+    for (const { id, cutOff, runningTurns } of open) {
+      void this.#flows.agentStopped(runtime, id, cutOff, runningTurns).catch((error: unknown) => {
         if (!this.#disposed) this.#logger.warn('a Seat could not be handed its card after its agent stopped', { runtime, session: id, error: String(error) })
       })
       if (cutOff) this.#flows.retryRelease(runtime, id)
@@ -9266,7 +9266,7 @@ export class Host {
       seats: {
         applyPicks: (live, seat) => this.#applySeatPicks(live, seat),
         open: (seat, where) => this.#openSeat(seat, where),
-        order: (runtime, sessionId, text) => this.#orderSeat(runtime, sessionId, text, 'agentBrief'),
+        order: async (runtime, sessionId, text) => { await this.#orderSeat(runtime, sessionId, text, 'agentBrief') },
         hold: (runtime, sessionId, level) => this.#holdSeat(runtime, sessionId, level),
         holdLimits: (runtime, sessionId, grant) => this.#holdSeatLimits(runtime, sessionId, grant),
         limitsUnsettled: (runtime, sessionId) => this.#limitsUnsettled(runtime, sessionId),
@@ -15286,7 +15286,7 @@ export class Host {
     return live && read ? unsettledSince(read, this.#abandonedOn(live)) : UNSETTLED
   }
 
-  async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<void> {
+  async #orderSeat(runtime: string, sessionId: string, text: string, noticeKind?: 'agentBrief', signal?: AbortSignal): Promise<TurnId> {
     if (signal?.aborted) throw signal.reason
     const live = await this.#teamLive(runtime as RuntimeId, sessionId)
     const environment = environmentForCheckout(live.settings().cwd, this.#lanes.list())
@@ -15295,7 +15295,7 @@ export class Host {
     const handed = laneEnvironmentFor(this.#runtime({ runtime }), environment) !== undefined
     // Nothing is awaited from this look to the send: an order withdrawn while it waited is never sent.
     if (signal?.aborted) throw signal.reason
-    await live.send(
+    return live.send(
       [{ type: 'text', text: laneStandingOrder(text, environment, handed) }],
       // Only the Agent seating entry point marks its standing brief. Flow
       // assignments and delivered answers share this send path, but stay plain.

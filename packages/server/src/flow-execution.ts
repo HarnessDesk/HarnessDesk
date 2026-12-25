@@ -332,14 +332,17 @@ export const ORDER_BEGIN_MS = 60_000
 /** What ended a Seat's last turn, as `#reArm` tells it. */
 type HandBack = 'turn-ended' | 'agent-stopped' | 'released' | 'relaunched'
 /** A later look at the same end: the tries already made, and where an agent that went away was with its card when it was not at work on it. */
-interface HandBackAgain { readonly reopened?: number; readonly at?: 'before' | 'between' }
+interface HandBackAgain { readonly reopened?: number; readonly at?: Exclude<AgentLeft['at'], 'work'> }
+
+interface SeatOrder { readonly after: string | null; turn?: string; seen?: true }
 
 const CHECK_AGENT = 'Check the agent in Settings › Runtimes, then choose Run again.'
 
-/** Where an agent that went away was with its card: at work on it, before it had begun it (`again` when it had been handed it before), or between two turns. */
-interface AgentLeft { readonly at: 'work' | 'before' | 'between'; readonly again: boolean }
+/** Where the agent was with its card when its program went away. */
+interface AgentLeft { readonly at: 'work' | 'before' | 'between' | 'other'; readonly again: boolean }
 const agentLeft = (card: number, left: AgentLeft): string => left.at === 'work'
   ? `The agent stopped while it was working on card #${card}`
+  : left.at === 'other' ? `The agent stopped with card #${card} still open`
   : left.at === 'between' ? `The agent stopped between turns, with card #${card} still open`
   : `The agent stopped before it had begun card #${card}${left.again ? ' again' : ''}`
 const workKept = (left: AgentLeft): string => left.at === 'before' ? 'Any earlier work is kept.' : 'Its work so far is kept.'
@@ -453,8 +456,8 @@ export interface FlowExecutionPort {
   digestOf(goal: string, agent: string): Promise<string | null>
   /** The Goal's own sentence, handed to a Seat whose card title does not already say it. */
   goalSentence?(goal: string): string | null
-  /** Sends one turn to a Seat's conversation. */
-  order(seat: SeatRecord, text: string): Promise<void>
+  /** Sends one turn to a Seat's conversation and returns its ID when known. */
+  order(seat: SeatRecord, text: string): Promise<string | void>
   /**
    * Whether a Seat's conversation is inside a turn now — its brief's own turn,
    * say — and so would refuse another message until that turn ends. Absent,
@@ -463,6 +466,8 @@ export interface FlowExecutionPort {
   busy?(seat: SeatRecord): boolean
   /** The last turn of a Seat's conversation, running or ended. Absent or null when it is not known. */
   lastTurn?(seat: SeatRecord): string | null
+  /** Whether the conversation has reported this turn. */
+  hasTurn?(seat: SeatRecord, turn: string): boolean
   /** A Seat's agent as it is now: up, down by itself, or stopped or removed by somebody. Absent, it is up. */
   agentState?(seat: SeatRecord): 'up' | 'down' | 'stopped'
   /** Whether a Seat's last turn ended because its agent's program went away. */
@@ -1168,14 +1173,8 @@ export class FlowExecutions {
   /** Set when a run file names no readable Goal: nothing new starts anywhere. */
   #corrupt: string | null = null
   #rearms = new Map<string, number[]>()
-  /**
-   * The last turn each Seat had when its card was sent to it. One ended turn
-   * can be reported twice, by the turn and by the idle signal behind it, and an
-   * agent takes a moment to begin the turn it accepted. Until it does, the
-   * second report finds the Seat idle, with the same last turn as here: the end
-   * that was already answered, not another one.
-   */
-  #sentAfter = new Map<string, string | null>()
+  /** An order can outlive the conversation's in-memory history. */
+  readonly #orders = new Map<string, SeatOrder>()
   /**
    * Seats whose conversation is only now coming back, by the run that holds
    * them, until the card they were handed is seen to begin: those a start
@@ -5120,12 +5119,14 @@ export class FlowExecutions {
     if (this.#get(id).stepProject && !await this.#providersCurrent(this.#get(id))) throw new StopPending()
     const seated = this.#get(id).operations.find((one) => one.kind === 'seat' && one.seat === String(seat.id))
     const last = this.#port.lastTurn?.(seat) ?? null
+    const sent: SeatOrder = { after: last }
     try {
       const order = this.#cardOrder(this.#get(id), cardNow(), binding, seat.session)
-      this.#sentAfter.set(String(seat.id), last)
-      await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
+      this.#orders.set(String(seat.id), sent)
+      const acknowledged = await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
+      if (acknowledged !== undefined) sent.turn = acknowledged
     } catch (error) {
-      this.#sentAfter.delete(String(seat.id))
+      this.#orders.delete(String(seat.id))
       // A turn that began between the look and the send is the same Seat at work, not a refusal.
       if (this.#port.busy?.(seat) || done(cardNow())) {
         await turn(done(cardNow()) ? 'finished' : 'prepared')
@@ -5981,7 +5982,10 @@ export class FlowExecutions {
   async reArm(runtime: string, sessionId: string): Promise<boolean> {
     const found = this.#seated(runtime, sessionId)
     if (!found) return false
-    await this.#queue.within(found.run, () => this.#reArm(found.run, found.operation))
+    const order = this.#orders.get(String(found.seat.id))
+    const cutOff = this.#port.turnCutOff?.(found.seat) ? this.#port.lastTurn?.(found.seat) : null
+    await this.#queue.within(found.run, () => this.#reArm(found.run, found.operation, 'turn-ended',
+      cutOff && cutOff !== order?.turn ? { at: 'other' } : {}))
     return true
   }
 
@@ -5997,27 +6001,37 @@ export class FlowExecutions {
     return null
   }
 
+  /** A pane may close before the host hears the start of the turn the agent accepted. */
+  orderPending(runtime: string, sessionId: string): boolean {
+    const found = this.#seated(runtime, sessionId)
+    return !!found && !found.seat.closed && this.#orders.get(String(found.seat.id))?.turn !== undefined && this.#orderOut(found.seat)
+  }
+
   /**
    * The agent's program went away with this conversation in it (#2935): no
    * turn end is reported, so nothing else would hand its card back or stop the
-   * Run. `cutOff` when a turn was running; without one, only an order that had
-   * not begun was lost with it.
+   * Run. The running IDs are read before the registry detaches the agent.
    */
-  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean, runningTurns?: readonly string[]): Promise<void> {
     const found = this.#seated(runtime, sessionId)
     if (!found) return
     const key = String(found.seat.id)
     // Read now, before the program is back and something newer is sent.
-    const lost = this.#sentAfter.get(key)
-    const unbegun = this.#orderOut(found.seat)
+    const lost = this.#orders.get(key)
+    const outstanding = this.#orderOut(found.seat)
     await this.#queue.within(found.run, async () => {
+      const turn = lost?.turn
       // The order that went with the program answers for nothing any more, unless a newer one was sent meanwhile.
-      if (unbegun && this.#sentAfter.get(key) === lost && !this.#port.busy?.(found.seat)) {
-        this.#sentAfter.delete(key)
+      if (outstanding && this.#orders.get(key) === lost && (turn !== undefined || !this.#port.busy?.(found.seat))) {
+        this.#orders.delete(key)
         this.#starting.delete(key)
       }
-      if (cutOff || unbegun) await this.#reArm(found.run, found.operation, 'agent-stopped', cutOff ? {} : { at: 'before' })
-      else await this.#keepMoving(found.run, found.operation, 'agent-stopped', { at: 'between' })
+      if (cutOff || outstanding) {
+        const otherTurn = cutOff && runningTurns !== undefined &&
+          (turn === undefined || (!runningTurns.includes(turn) && (runningTurns.length > 0 || !outstanding)))
+        const again: HandBackAgain = otherTurn ? { at: 'other' } : cutOff || turn !== undefined ? {} : { at: 'before' }
+        await this.#reArm(found.run, found.operation, 'agent-stopped', again)
+      } else await this.#keepMoving(found.run, found.operation, 'agent-stopped', { at: 'between' })
     })
   }
 
@@ -6457,8 +6471,7 @@ export class FlowExecutions {
       return
     }
     // The card already went out for the turn this Seat ended last: that order is the one, and a start looks whether it begins.
-    const starting = this.#starting.has(String(seat.id))
-    if ((why !== 'released' || starting) && this.#unbegun(seat)) {
+    if (this.#unbegun(seat, why === 'released')) {
       if (!ended) this.#watchBegin(id, operation)
       return
     }
@@ -6467,7 +6480,7 @@ export class FlowExecutions {
     // Its conversation is being tried again already, and the card goes out once that opens: asking now would spend that wait.
     if (!again.reopened && this.#reopening.has(String(seat.id))) return
     // The order this turn answered is over with it, and so is the look at whether it began: the Seat is like any other again.
-    if (ended && !again.reopened && this.#sentAfter.delete(String(seat.id))) {
+    if (ended && !again.reopened && this.#orders.delete(String(seat.id))) {
       this.#starting.delete(String(seat.id))
       clearTimeout(this.#beginning.get(String(seat.id))?.timer)
       this.#beginning.delete(String(seat.id))
@@ -6492,7 +6505,7 @@ export class FlowExecutions {
        rather than reading as running. */
     const first = run.operations.find((one) => one.key === `turn:${round.n}:${index}`)
     const left: AgentLeft = {
-      at: first?.state === 'prepared' ? 'before' : again.at ?? 'work',
+      at: first?.state === 'prepared' && again.at !== 'other' ? 'before' : again.at ?? 'work',
       again: run.operations.filter((one) => one.kind === 'turn' && one.card === card.id && one.state === 'finished').length > 1,
     }
     /* Reopening the conversation can take a while — spinning up a runtime that
@@ -6585,18 +6598,23 @@ export class FlowExecutions {
    * conversation with no turn on record says so only while the start is
    * waiting for it: elsewhere no record is no knowledge.
    */
-  #unbegun(seat: SeatRecord): boolean {
+  #unbegun(seat: SeatRecord, released = false): boolean {
     const key = String(seat.id)
-    const sent = this.#sentAfter.get(key)
+    const sent = this.#orders.get(key)
     if (sent === undefined) return false
+    if (sent.turn !== undefined) return this.#orderOut(seat)
     const last = this.#port.lastTurn?.(seat) ?? null
-    return last === sent && (last !== null || this.#starting.has(key))
+    return last === sent.after && (this.#starting.has(key) || (!released && last !== null))
   }
 
-  /** Whether a Seat's last order is still out: accepted, and no turn has begun since. */
+  /** Whether an order still waits for its turn to be reported. */
   #orderOut(seat: SeatRecord): boolean {
-    const sent = this.#sentAfter.get(String(seat.id))
-    return sent !== undefined && sent === (this.#port.lastTurn?.(seat) ?? null)
+    const sent = this.#orders.get(String(seat.id))
+    if (sent === undefined || sent.seen) return false
+    const last = this.#port.lastTurn?.(seat) ?? null
+    if (sent.turn === undefined) return last === sent.after
+    if (last === sent.turn || this.#port.hasTurn?.(seat, sent.turn)) sent.seen = true
+    return !sent.seen
   }
 
   /**
@@ -6608,8 +6626,11 @@ export class FlowExecutions {
    */
   #watchBegin(id: string, operation: FlowOperation): void {
     const seat = operation.seat ? this.#port.seatOf(operation.seat) : null
-    if (!seat || seat.closed || !this.#orderOut(seat)) return
-    const after = this.#starting.get(String(seat.id))?.after
+    if (!seat || seat.closed) return
+    const key = String(seat.id)
+    const sent = this.#orders.get(key)
+    if (!sent || sent.turn !== undefined || !this.#orderOut(seat)) return
+    const after = this.#starting.get(key)?.after
     const look = async (): Promise<void> => {
       const run = this.#get(id)
       if (run.state !== 'running' || this.#continued(run) || this.#superseded(run, operation.card)) return
@@ -6617,7 +6638,8 @@ export class FlowExecutions {
       const owed = (): Intent | null => {
         const now = this.#port.seatOf(operation.seat!)
         const card = this.#team.stateFor(run.goal).intents.find((one) => one.id === operation.card)
-        if (this.#disposed || !now || now.closed || !this.#orderOut(now) || !card || done(card)) return null
+        if (this.#disposed || !now || now.closed || !card || done(card)) return null
+        if (this.#orders.get(key) !== sent || sent.turn !== undefined || !this.#orderOut(now)) return null
         return card.claim && (card.claim.runtime !== now.session.runtime || card.claim.sessionId !== now.session.sessionId) ? null : card
       }
       if (!owed()) return
@@ -6629,7 +6651,7 @@ export class FlowExecutions {
       if (blockedOutside(card, seat)) { await this.#stall(id, BLOCKED_OUTSIDE(card)); return }
       await this.#stall(id, `Card #${card.id} was handed ${after ? `back to its Seat ${after}` : 'to its Seat'}, and the Seat took it but did not begin. Open its conversation to see why.`)
     }
-    this.#later(this.#beginning, id, String(seat.id), this.#orderBeginMs, async () => {
+    this.#later(this.#beginning, id, key, this.#orderBeginMs, async () => {
       await look()
       await this.#keepMoving(id, operation, 'turn-ended')
     })
