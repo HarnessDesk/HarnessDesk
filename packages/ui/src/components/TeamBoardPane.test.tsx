@@ -978,7 +978,8 @@ it('displays the card role when the flow run is stalled (#557)', async () => {
   await render(storeWithRun as unknown as AppStore)
   const items = await menuItems(1)
   const labels = items.map((one) => one.textContent?.trim())
-  expect(labels).toContain('Answer approve')
+  expect(labels).toContain('Answer…')
+  expect(labels).not.toContain('Answer approve')
 })
 
 it.each(['competitor', 'writer'])('shows the recorded race lanes for %s cards and list rows', async (role) => {
@@ -1030,7 +1031,7 @@ it('a person review step offers the attempt picker instead of a direct outcome',
   expect(labels).not.toContain('Answer picked')
 })
 
-it('an ordinary person step still offers its declared answer', async () => {
+it('an ordinary person step asks its question from the menu, and holds the answer until the open findings are read', async () => {
   const card = intent({ id: 1, state: 'open', role: 'person' })
   const { store } = rig([card])
   const execution = {
@@ -1040,9 +1041,16 @@ it('an ordinary person step still offers its declared answer', async () => {
     } },
     rounds: [{ n: 1, role: 'person', cards: [1], seats: [], evidence: [], state: 'running', cause: 'cause' }],
   }
-  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([[execution.id, execution]]) }
-  await render({ ...store, getSnapshot: () => snapshot } as unknown as AppStore)
-  expect((await menuItems(1)).map((one) => one.textContent?.trim())).toContain('Answer approve')
+  const withFindings = { ...execution, findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }
+  const snapshot = { ...store.getSnapshot(), flowExecutions: new Map([[execution.id, withFindings]]) }
+  const request = vi.fn((method: string) => method === 'finding/list' ? new Promise(() => {}) : Promise.resolve(null))
+  await render({ ...store, transport: { request }, getSnapshot: () => snapshot } as unknown as AppStore)
+  await pick(1, 'Answer…')
+  expect(store.teamIntent).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledWith('finding/list', { goal: ROOM, run: execution.id, filter: 'open' })
+  expect(questionText()).toContain('Reading the findings that are still open…')
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(one => one.textContent === 'Record answer')!
+  expect(confirm.disabled).toBe(true)
 })
 
 it('a person role that declares no outcomes still lets the person finish its card (UC1 referee)', async () => {
