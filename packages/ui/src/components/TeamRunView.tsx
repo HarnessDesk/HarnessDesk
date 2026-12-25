@@ -8,7 +8,7 @@ import { answerStep } from '../state/needs-you'
 import { useFindingsLeft } from '../state/findings-left'
 import type { FindingsListState } from '../lib/findings'
 import { RunFlow, RunFlowFile } from './RunFlow'
-import { rowsForStep, stepForRow } from '../lib/flow-overlay'
+import { rowsForStep, shownRow, stepForRow } from '../lib/flow-overlay'
 import { RunWorkspace } from './RunWorkspace'
 import { RunView } from './RunView'
 import type { RunTimelineInput } from '../lib/run-timeline'
@@ -94,7 +94,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     const metered = snapshot.runtimes.find(runtime => runtime.id === runtimeId)?.capabilities.metered
     return [seat.record.id, teamSeatCost({ team: execution.goal, report: usage }, seat.record.id, metered)]
   }))
-  const selected = view.model.rows.find(row => row.id === view.selectedRow)
+  const selected = shownRow(execution, view.model.rows, view.selectedRow)
   const findingsLeft = useFindingsLeft(execution.goal, execution.findings && selected?.kind === 'person' ? execution.id : null)
   const selectedStep = view.selectedRow?.startsWith('step:') ? view.selectedRow.slice(5) : stepForRow(execution, view.model.rows, view.selectedRow)
   const stepRows = rowsForStep(execution, view.model.rows, selectedStep)

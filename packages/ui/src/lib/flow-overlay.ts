@@ -128,3 +128,16 @@ export const rowsForStep = (execution: Pick<FlowExecution, 'rounds'>, rows: read
   const rounds = new Set(execution.rounds.filter(round => round.role === step).map(round => round.n))
   return rows.filter(row => row.round !== null && rounds.has(row.round)).map(row => row.id)
 }
+
+/** A step stays selected as its cards arrive. A newer bare round leaves the last recorded card in view. */
+export const shownRow = (execution: FlowExecution, rows: readonly RunTimelineRow[], selectedRow: string | null): RunTimelineRow | undefined => {
+  const exact = rows.find(row => row.id === selectedRow)
+  if (exact || !selectedRow?.startsWith('step:')) return exact
+  const step = selectedRow.slice(5)
+  if (!execution.document.flow.roles.some(role => role.id === step)) return
+  const rounds = execution.rounds.filter(round => round.role === step).sort((a, b) => b.n - a.n)
+  for (const round of rounds) {
+    const recorded = rows.find(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))
+    if (recorded) return recorded
+  }
+}

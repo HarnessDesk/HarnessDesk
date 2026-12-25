@@ -61,6 +61,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
 import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
+import { shownRow } from '../lib/flow-overlay'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
 import { lifecycleWords, moreLeft } from '../lib/findings'
 import type { FindingsLeft } from '../state/findings-left'
@@ -120,13 +121,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
   const declaredRole = execution.document.flow.roles.find(one => one.id === stepId)
-  const stepRounds = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n) : []
-  const latestStepRound = stepRounds[0]
-  // Keep a selected future step attached to its first/newest recorded card as
-  // the Run advances, without changing the person's retained step selection. A
-  // newest round that stopped before it had a card leaves the one before it.
-  const selected = model.rows.find(row => row.id === selectedRow)
-    ?? stepRounds.map(round => model.rows.find(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))).find(Boolean)
+  const selected = shownRow(execution, model.rows, selectedRow)
   const round = execution.rounds.find(one => one.n === selected?.round)
   const card = cards.find(one => one.id === selected?.card)
   const duration = selected?.durationMs ?? (selected?.working && selected.since !== null ? Math.max(0, Date.now() - selected.since) : null)
@@ -148,10 +143,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   // Until a selected step has a recorded card, inspect its frozen declaration
   // without presenting planned answers as live actions.
   if (declaredRole && !selected) {
+    const hasRound = execution.rounds.some(round => round.role === declaredRole.id)
     const step = flowModel(execution.document.flow, { home }).steps.find(one => one.id === declaredRole.id)!
     return <div data-slot="run-inspector">
-      <ToolSection key={selectedRow} label={sanitizeText(step.name)} wrapLabel fold value={latestStepRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
-        <ToolProse>{latestStepRound ? 'This round has no recorded card yet.' : 'This step has not opened a round.'}</ToolProse>
+      <ToolSection key={selectedRow} label={sanitizeText(step.name)} wrapLabel fold value={hasRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
+        <ToolProse>{hasRound ? 'This round has no recorded card yet.' : 'This step has not opened a round.'}</ToolProse>
         <SummaryList surface="panel">
           <SummaryItem label="Kind">{ROLE_KIND_WORDS[step.kind]}</SummaryItem>
           {declaredRole.kind === 'person' && declaredRole.outcomes.length > 0 && <SummaryItem label="Outcomes">{declaredRole.outcomes.map(wordOf).map(sanitizeText).join(' · ')}</SummaryItem>}
