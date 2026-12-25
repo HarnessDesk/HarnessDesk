@@ -130,9 +130,20 @@ test('the dot beside a chat event stands on the middle of its first line', async
   await expect(page.locator('[data-channel="signal"]').first()).toBeVisible()
   // Under a pixel: a dot that stands on the words' baseline is one pixel low, and one hung from the row's top is higher still.
   for (const offset of await offsets()) expect(offset).toBeLessThan(0.75)
-  // A task link in the sentence makes the line taller; the dot stays on the words.
+  // A task link is read in the sentence: it takes the sentence's size, adds nothing to its line, and the dot stays on the words.
   await page.goto('/preview.html?channel-case=repeated-recipient')
   await page.getByRole('tab', { name: /^Chat/ }).first().click()
   await expect(page.locator('[data-channel="signal"] button').first()).toBeVisible()
   for (const offset of await offsets()) expect(offset).toBeLessThan(0.75)
+  const links = await page.locator('[data-channel="signal"] button').evaluateAll(all => all.map(link => {
+    const head = link.closest('[data-slot="channel-event-head"]')!, said = head.firstElementChild!
+    return { size: getComputedStyle(link).fontSize, said: getComputedStyle(said).fontSize, line: getComputedStyle(said).lineHeight, height: head.getBoundingClientRect().height, width: link.getBoundingClientRect().width, target: link.getBoundingClientRect().height }
+  }))
+  for (const link of links) {
+    expect(link.size).toBe(link.said)
+    expect(link.height).toBeLessThanOrEqual(Number.parseFloat(link.line) + 0.5)
+    expect(link.width).toBeGreaterThanOrEqual(22)
+    // The smallest target and no more: events stand 18px apart, so a taller one would take the clicks of the link above it.
+    expect(link.target).toBeCloseTo(24, 0)
+  }
 })

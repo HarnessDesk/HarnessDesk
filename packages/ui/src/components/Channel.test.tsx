@@ -775,6 +775,11 @@ it('renders a proven batch once and keeps each exact task title and opening acti
   const links = [...container.querySelectorAll<HTMLButtonElement>('[aria-label^="Open task"]')]
   expect(links.map(one => one.getAttribute('aria-label'))).toEqual([`Open task #1: ${title}`, `Open task #2: ${title}`])
   expect(links.map(one => one.title)).toEqual([title, title])
+  for (const link of links) {
+    expect(link.closest('[data-channel="signal"]')).not.toBeNull()
+    expect(link.classList.contains('text-xs')).toBe(true)
+    expect(link.classList.contains('leading-(--hd-line-xs)')).toBe(true)
+  }
   act(() => { links[0]!.click(); links[1]!.click() })
   expect(open.mock.calls).toEqual([[1], [2]])
   expect(channelSignalBatches('another-room', [execution]).size).toBe(0)

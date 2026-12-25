@@ -992,12 +992,16 @@ const RowsCardContext = createContext(false)
  * of `RowChoice` rows and nothing else is a `ChoiceList` — no card, and each
  * row a compact radio row. A radio group of anything else (a branch picker of
  * row buttons) keeps its card, its edge and its ground.
+ *
+ * Use `layout="field-actions"` when each row names a field above its input.
+ * The widest group of actions sets one column beside all the inputs.
  */
 export const Rows = ({
   children,
   className,
+  layout,
   ...props
-}: HTMLAttributes<HTMLDivElement> & { children: ReactNode; className?: string }) => {
+}: HTMLAttributes<HTMLDivElement> & { children: ReactNode; layout?: 'field-actions' }) => {
   const inDialog = useDialogForm()
   const rows = Children.toArray(children)
   if (rows.length === 0) return null
@@ -1006,7 +1010,7 @@ export const Rows = ({
   }
   return (
     <div
-      className={cx(styles.rows, className)}
+      className={cx(styles.rows, layout === 'field-actions' && styles.fieldActions, className)}
       // Not when this card is also a `radiogroup`: outside a dialog that
       // role is a bare wrapper around a list of answers (a branch picker's
       // row buttons, say) rather than the settings card a `SectionHead`'s
