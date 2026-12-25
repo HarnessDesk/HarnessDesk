@@ -447,17 +447,19 @@ key is not sent and not run from a phone. The Lead's timetable reaches a phone
 with each project's name in place of its folder's path.
 A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
 with **Show link** and reaching this computer through the account's relay only.
-It is granted reading and nothing else, and is sent less than a phone: the
-desk's name and, for each row of the work, its id, whether it is a session or
-a Team, its title, project name, archived mark, phase, one status line, when
-it last changed, the names and marks of a Team's agents, and a Team's run id,
-state, count of things waiting and the name and standing of each step of its
-Flow. It can also read one Team's run, cut by name too (with every step's name
-and kind, how many agents work on it and which answer leads where; without the name of whoever
-started it and without the ids a phone's answers take), and that Team's change
-as a phone reads it, and remove itself. It is sent no usage, no Lead board, memory or autonomy, no
-list of models or agents, nothing more of a seat than its agent's name and mark
-(and, in a run, its model), no cost or plugin job, and no notification. The desk
+It is granted reading, and Start work and Answer only by the two switches on
+its row in Settings › Mobile. The page it shows comes from the account's site,
+and it is sent less than a phone: the work's rows, the text and changes of the
+conversations and Teams the person opens, the names of the desk's open projects,
+its agents and their models, how full each usage window is, the Lead's
+conversation and timetable, and plugin cards. It is sent no account name, no
+cost or balance, none of the Lead's memory, rules or settings, and no
+notification. It sends what the person types and chooses there: a message, a
+photo, a Team's goal, an answer, each with a key where doing it twice would
+matter. A browser let in before it could read conversations is sent only the
+desk's name, the work's rows, one Team's run and that Team's change, until the
+person allows more at the computer. Everything it is sent passes through the
+account's relay encrypted end to end between the desk and the page. The desk
 tells a device its kind and grants as it pairs or signs in. A pairing code
 says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
 off), a phone with Run can start a Flow saved in an open project as a Team run

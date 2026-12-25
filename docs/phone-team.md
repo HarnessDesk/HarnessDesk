@@ -69,7 +69,7 @@ and its own count, and a Run it starts says a phone started it).
    check after it is refused. The engine keeps the same rule where work
    happens, for what no file can show (a writer's card abandoned behind a rule
    with no `when` leaves the next step nothing to be handed). In a Run started
-   away from the desk, by a phone or by an assistant connected through the
+   away from the desk, by a phone, by a browser or by an assistant connected through the
    account, a check that has no writer's checkout to run in and no `base`, and
    a seat that is neither isolated nor cut from work it is handed, are refused
    before they run or open, and the Run stalls with the reason

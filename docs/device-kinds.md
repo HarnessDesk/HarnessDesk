@@ -1,12 +1,12 @@
-# Device kinds: a phone, a browser that only reads, and an assistant
+# Device kinds: a phone, a browser, and an assistant
 
 Everything that paired with this computer used to be a phone: one table of
 calls, and the person's default grants (read, run, answer). A paired device
-now has a kind: a browser is held to reading, and an assistant connected
+now has a kind: a browser reads until the person turns on more at the computer, and an assistant connected
 through the person's account to a few words and to the starts the person
 ticked. This page is the rule, what each kind may do, and what the desk keeps.
 The code is `packages/phone-link` (the registry and the session),
-`packages/server/src/browser-device.ts` and `assistant-device.ts` (each kind's
+`packages/server/src/browser-desk.ts`, `browser-device.ts` and `assistant-device.ts` (each kind's
 table and what it is sent) and `packages/server/src/phone-link.ts`.
 
 ## The one rule
@@ -56,12 +56,14 @@ get it refused, and nothing else.**
 | | Phone | Browser | Assistant |
 |---|---|---|---|
 | Reading (`read`) | when allowed | when allowed | when allowed |
-| Starting work (`run`) | when allowed | never | when ticked: a saved Flow, never a stop |
-| Answering (`answer`) | when allowed | never | never |
+| Starting work (`run`) | when allowed | per browser, at the desk | when ticked: a saved Flow, never a stop |
+| Answering (`answer`) | when allowed | per browser, at the desk | never |
 | Use apps (`screen`) | per phone, at the desk | never | never |
 
 - **Granted at pairing.** A phone gets the person's default grants, as before.
-  A browser gets exactly `read`, whatever the defaults are. An assistant gets
+  A browser gets exactly `read`, whatever the defaults are; Start work and
+  Answer are two switches on its row in Settings › Mobile, off until the person
+  turns each on there. An assistant gets
   `read`, and `run` when the person ticked Start work.
 - **A ceiling.** Each kind has the most it can ever hold (`KIND_CEILING`). It
   is applied when the person allows a device, whenever grants are changed, in
@@ -72,16 +74,87 @@ get it refused, and nothing else.**
   device as the registry holds it then. A call outside it answers
   `notOnPhoneSurface` before anything of the request is read.
 
-A browser's table is `workspace/read`, `workspace/team/run/read`,
-`workspace/team/changes`, and `phone/unpair` for itself; it hears the
-`workspace` topic. No notification is sent to a browser. Its `workspace/read`
-is run with nothing asked (`browserParams`): the call's one option has the desk
-read usage again, for a section a browser is never sent.
+### What a browser may ask for
 
-### What a browser is told of the work
+A browser asks through the phone's own calls, each at the tier a phone needs
+for it (`BROWSER_DESK_SURFACE`). It has no call of its own, and none that a
+phone lacks.
+
+- **Reading**: the work and its lists, one conversation with its photos,
+  changes and background tasks, marking it read or unread, a Team's run with
+  its changes, findings and saved Flows, the Lead's conversation and timetable,
+  what a Flow's step waits for, and plugin cards.
+- **Start work** (`run`): start, message, add to a running turn, queue, stop,
+  rename, pin and archive a session; make its permissions more careful; preview,
+  start and stop a Team; run a check again; write to the Lead, stop it and let
+  it go on; press a card's button.
+- **Answer** (`answer`): decide an approval, a question, a Flow step, a card's
+  question and what the Lead waits for.
+- **Not in a browser:** the computer's screen, signing agents in, deleting,
+  wrapping a Team, the Lead's rules, limits, memory and settings, and what any
+  paired device may do.
+
+It hears `workspace`, `thread`, `lead`, `cards` and `presence`. No notification
+is sent to a browser. `workspace/read` is run with nothing asked
+(`browserParams`): a page is sent the usage the desk last read, and does not
+make it read again.
+
+What a browser sends is held to more than its tier (`browserRefusal`), on the
+desk and not only in the page:
+
+- **Once.** An approval, a Flow step and a request of the Lead's worker are
+  allowed once or declined. What would stand for longer is chosen at the computer.
+- **A key.** A start and a message carry one, so a page that lost its link and
+  asks again does it once ([phone-actions.md](phone-actions.md)).
+- **What it was shown.** One of the Lead's cards is decided only as the page was
+  offered it: that card, at that revision. A plan that repeats by itself, a
+  result that is published by accepting it, a change of the Lead's permissions
+  or limits, and a card that cannot be read whole say `atDesk` and are decided
+  at the computer.
+- **A start is counted** with the phones' in one daily number, and its Run says
+  `startedBy.via` is `browser`, with the browser's name. The phones' switch for
+  saved Flows says nothing about a browser: its own row does.
+
+Turning a switch off holds for the next call, and for a Team that is still being
+prepared. The open page is told at once (`may` in `workspace/read` and its
+event), and draws only what is granted. Every call of a browser's that starts or
+answers something is written to the desk's log, with the browser and the call
+and nothing of what it said.
+
+### The words it was let in under
+
+The dialog that lets a browser in says what it reads. Those words have a number
+(`BROWSER_AGREEMENT`), kept on the device (`agreed`). A browser let in before it
+could read conversations agreed to less: it keeps the four calls and the one
+topic it had (`BROWSER_SURFACE`: `workspace/read`, `workspace/team/run/read`,
+`workspace/team/changes` and `phone/unpair`; `workspace`), whatever is turned on
+beside it. Its row in Settings offers **Allow** for reading conversations, with
+today's words, and the two switches once that is done.
+
+### What a browser is sent
 
 A browser's page is served by the account's site, so it is sent less than a
-phone's app. Its `workspace/read` and its `workspace` event are one
+phone's app. Every answer is built by naming what goes in, against a declared
+type (`packages/protocol/src/browser.ts`, `browser-shape.ts`): a field added to
+a phone's answer reaches no browser until it is named there, what cannot be read
+is left out, and an answer that cannot be read at all is refused. So:
+
+- an agent is told by its own name (`agent`), never by one the person typed for
+  an account, and a second account of it by a number ("Codex 2");
+- usage is how full each window is and when it starts again, and nothing is
+  money: no cost, balance or spend;
+- a request for approval is there with its command and reason whole, or not at
+  all, and the same goes for a Flow's preview and for a plan of the Lead's;
+- the Lead's memory, rules, settings and limits are not sent;
+- an answer about one thing the person opened, whose type is made for a phone
+  field by field and names no account (a change, a finding, a background task, a
+  plugin card), is passed on as the phone has it.
+
+A sentence of the desk's that says "this phone" says "this browser" to one.
+
+### What a browser under the older words is told of the work
+
+Its `workspace/read` and its `workspace` event are one
 projection, built by naming what goes in (`browserWorkSnapshot`):
 
 - the desk's name;
@@ -208,8 +281,8 @@ A phone the person removed is told "this phone was removed", and a browser or
 an assistant "this device was removed".
 
 `enroll.ok` and `auth.ok` say the `kind` and the `tiers` the desk holds the
-device as. A page that is not told it is a browser with exactly `read` shows
-nothing and removes itself.
+device as. A page that is told it is anything but a browser shows nothing and
+removes itself.
 
 An assistant is told those two and, as it pairs, its own device id. It is not
 told the rest of what a phone or a browser is: the key its notifications would
@@ -231,8 +304,8 @@ code that is not accepted, and what is paired stays as it is.
   it can never load a browser as a phone. When such a build rewrites the file
   it drops `others`: a downgrade forgets browsers and assistants. A forgotten
   one is refused as not paired.
-- **A Run an assistant started** says so (`startedBy.via` is `assistant`). A
-  build from before assistants cannot read that word, so after a downgrade it
+- **A Run an assistant or a browser started** says so (`startedBy.via` is
+  `assistant` or `browser`). A build from before that word cannot read it, so after a downgrade it
   holds back the Team of such a Run instead of carrying it on. The Run itself
   is kept, and reads again on a build that knows it.
 - **A kind this build does not know** is written back as the JSON it was. It

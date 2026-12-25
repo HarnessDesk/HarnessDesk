@@ -11589,5 +11589,26 @@ store, transcript parser and editor outside its import graph. The page can
 keep its restrictions on HTML strings and injected styles. The Flow drawing
 takes display data, and the read-only patch takes lines of code as text.
 
+The source is kept once, in this repository. The web app takes it at a commit
+with one command, and a check there refuses an edit to the copy.
+
 Rejected: copying a build, which ties the page to the desktop's bundle;
-loosening the page headers; and making a second set of components.
+loosening the page headers; making a second set of components; and a third
+repository for the components, which would turn one change of a button and its
+screen into three, away from the screens that test it.
+
+## A browser may start work and answer — 2026-12-24
+
+A paired browser read the list of work and nothing more. It now reads
+conversations, and the person can let one browser start work, and separately
+answer, on its row at the computer. It asks through the phone's calls: a second
+set would be a second place for each rule. What it is sent is its own, named
+field by field, because the page comes from a site and not from an app on the
+device. Its yes is always for once, and a choice that outlasts the page (a
+standing permission, a repeating plan, the Lead's limits, publishing a result)
+stays at the computer. A browser let in under the older words keeps what they
+said until it is allowed again.
+
+Rejected: granting a browser the phone's defaults as it pairs; one switch for
+both, since starting and approving together is the whole of it; and leaving the
+limits to the page.
