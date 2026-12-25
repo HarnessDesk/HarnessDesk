@@ -639,7 +639,7 @@ test('each cause of a failed Lead request is one sentence that says what to do, 
   assert.deepEqual(Object.fromEntries(protocol.LEAD_REQUEST_FAILURES.flatMap(reason => said(reason).cause ? [[reason.slice(13), said(reason).cause]] : [])), {
     'key-missing': 'auth', 'key-unreadable': 'auth', 'key-locked': 'auth', 'key-refused': 'auth', unreachable: 'network', 'provider-error': 'provider',
     'timed-out': 'timeout', 'rate-limited': 'rate-limit', rejected: 'request', 'too-long': 'request',
-    'agent-missing': 'auth', 'agent-signed-out': 'auth', 'agent-limit': 'rate-limit', 'agent-failed': 'provider' })
+    'agent-limit': 'rate-limit', 'agent-failed': 'provider' })
   for (const reason of [...protocol.LEAD_KEY_WAITS, ...protocol.LEAD_AGENT_WAITS]) assert.equal(protocol.leadWaitNeedsChange(reason), true, `${reason} offers no Resume`)
   // A keystore that did not release the key may release it next time: it keeps Resume, and names no fix.
   for (const reason of ['lead-request-key-locked', 'lead-request-provider-error', 'lead-request-unreachable', 'lead-request-timed-out', 'lead-request-rate-limited', 'lead-request-rejected']) assert.equal(protocol.leadWaitNeedsChange(reason), false, `${reason} may be tried again`)

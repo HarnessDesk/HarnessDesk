@@ -392,8 +392,8 @@ The reasons, with their `cause`, whether anything was spent, and the way out:
 | `lead-request-rate-limited` | `rate-limit` | nothing | `resume` |
 | `lead-request-unreachable` | `network` | nothing | `resume` |
 | `lead-request-timed-out` | `timeout` | unknown; the amount held is counted | `resume` |
-| `lead-request-agent-missing` | `auth` | nothing | `null`, `fix: agent` (no agent signed in here can run the Lead) |
-| `lead-request-agent-signed-out` | `auth` | nothing | `resume` (sign in to it on the computer first) |
+| `lead-request-agent-missing` | none | nothing | `null`, `fix: agent` (no agent signed in here can run the Lead) |
+| `lead-request-agent-signed-out` | none | nothing | `resume` (sign in to it on the computer first) |
 | `lead-request-agent-limit` | `rate-limit` | nothing | `resume`; `retryAt` when the agent said when it has room again |
 | `lead-request-agent-breach` | none | nothing | `null`, `fix: agent` (it reached for more than managing and was stopped) |
 | `lead-request-agent-failed` | `provider` | nothing | `resume` |
@@ -406,7 +406,7 @@ A phone that does not know a reason shows `detail`; one that reads no `failure` 
 
 `lead/thread/send` and `lead/resume` refuse at once, with nothing recorded, when the desk has no usable key: `lead-key-missing`; `lead-key-unreadable` when a key is stored and this computer cannot read it (enter it again on the computer); `lead-key-locked` when the computer's keychain did not release the key this time (unlock the computer and try again; the key is fine). While the keychain is locked `lead/thread/read` refuses with `lead-key-locked` too. `settings.key.unreadable` is `true` in the unreadable case only and absent otherwise; `settings.key.configured` stays `true`.
 
-The Lead runs on a signed-in agent when no key is stored, or when the person chose one. `settings.runsOn` then says which: `name` (`null` while none can), `problem` (`missing`, `signed-out`, `limit`, `stopped` or `failed`) and `retryAt` with `limit`. A missing key is then no reason to refuse, so never ask for one: read `runsOn` first. A send is refused with `lead-agent-missing`, `lead-agent-signed-out` or `lead-agent-stopped` when no agent can take it. Say to sign in to an agent on the computer. Which agent runs the Lead, and which may work while nobody is there, is chosen on the computer only.
+The Lead runs on a signed-in agent when no key is stored, or when the person chose one. `settings.runsOn` then says which: `name` (`null` while none can), `problem` (`missing`, `signed-out`, `limit`, `stopped` or `failed`) and `retryAt` with `limit`. A missing key is then no reason to refuse, so never ask for one: read `runsOn` first. `key.configured` is `true` then, so a client that knows only keys asks for none either. A send is refused with `lead-agent-missing`, `lead-agent-signed-out` or `lead-agent-stopped` when no agent can take it, with a sentence for a client that has no words for the code. Say to sign in to an agent on the computer. Which agent runs the Lead, and which may work while nobody is there, is chosen on the computer only.
 
 While a rate-limited request waits to be sent again, `activity.step` reads `Waiting 20 seconds for the model service, then trying again`; it returns to the model's step when the request goes out.
 

@@ -108,14 +108,16 @@ export interface LeadRequestFailure {
  * The kind of cause, for a surface that words or marks a failure by kind without knowing every reason: `auth` is the
  * model key (missing, unreadable here or refused), `network` a connection never made, `provider` an error at the model
  * service, `timeout` no answer in time, `rate-limit` the service limiting requests, `request` a request the service
- * would not take. A failure outside these (not sent by the desk's own checks, interrupted, cancelled) carries none.
+ * would not take. A failure outside these (not sent by the desk's own checks, interrupted, cancelled) carries none, and
+ * so does an agent that is missing or signed out: a phone from before agents ran the Lead reads `auth` as "needs a
+ * model key", and would send the person to look for one.
  */
 export const LEAD_REQUEST_CAUSES = ['auth', 'network', 'provider', 'timeout', 'rate-limit', 'request'] as const
 export type LeadRequestCause = typeof LEAD_REQUEST_CAUSES[number]
 const REQUEST_CAUSES: Readonly<Partial<Record<LeadRequestFailureReason, LeadRequestCause>>> = {
   'lead-request-key-missing': 'auth', 'lead-request-key-unreadable': 'auth', 'lead-request-key-locked': 'auth', 'lead-request-key-refused': 'auth',
   'lead-request-unreachable': 'network', 'lead-request-provider-error': 'provider', 'lead-request-timed-out': 'timeout',
-  'lead-request-agent-missing': 'auth', 'lead-request-agent-signed-out': 'auth', 'lead-request-agent-limit': 'rate-limit', 'lead-request-agent-failed': 'provider',
+  'lead-request-agent-limit': 'rate-limit', 'lead-request-agent-failed': 'provider',
   'lead-request-rate-limited': 'rate-limit', 'lead-request-rejected': 'request', 'lead-request-too-long': 'request',
 }
 /** What the host knows about a rate limit it gave up on: when the wait the model service asked for ends, and how long
@@ -133,6 +135,12 @@ export const leadWaitWords = (ms: number): string => {
 export const LEAD_RATE_LIMIT_WAIT_TEXT = 'The model service is limiting requests and asked for a wait of about {wait}, so {label} stopped. Try again after that.'
 /** The same for an agent whose allowance ran out and that said when it has room again. */
 export const LEAD_AGENT_LIMIT_WAIT_TEXT = 'The agent that runs {label} has used up its allowance. It has room again in about {wait}.'
+/** Why a message was not taken, in words, for a client that knows no code for it. */
+export const LEAD_AGENT_REFUSAL_TEXT: Readonly<Record<string, string>> = {
+  'lead-agent-missing': 'No signed-in agent on your computer can answer. Sign in to one there, in Settings › Lead.',
+  'lead-agent-signed-out': 'The agent that answers is signed out. Sign in to it on your computer, then send this again.',
+  'lead-agent-stopped': 'Your computer stopped the agent that answers, because it tried to do more than manage. Choose another one there, in Settings › Lead.',
+}
 export const leadRequestFailure = (reason: string | null | undefined, label: string, rateLimit?: LeadRateLimitFacts | null): LeadRequestFailure | null => {
   if (!reason || !Object.hasOwn(LEAD_REQUEST_FAILURE_TEXT, reason)) return null
   const limited = reason === 'lead-request-agent-limit'

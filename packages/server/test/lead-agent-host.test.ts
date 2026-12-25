@@ -25,6 +25,9 @@ test('without a key the Lead answers on the signed-in agent, uses the desk\'s to
   assert.deepEqual(out['first'], [['user', 'What is on my desk?'], ['assistant', 'One project is open and nothing is running.']])
   assert.deepEqual(out['state'].slice(1), [null, null])
   assert.equal(out['settings'].runsOn.name, 'Codex')
+  // What an older phone reads of it: a model by name, a key that is there, and none of its fields gone.
+  assert.ok(typeof out['settings'].model === 'string' && out['settings'].model.length > 0)
+  assert.deepEqual([out['settings'].key.configured, out['settings'].key.unreadable], [true, undefined])
   assert.deepEqual(out['room'], [], 'the folder it sits in stays empty')
   assert.equal(out['second'], 'Yes, still here.')
   assert.deepEqual(out['third'], ['What is on my desk?', 'One project is open and nothing is running.', 'Are you there?', 'Yes, still here.', 'And now?', 'Back after the restart.'])
