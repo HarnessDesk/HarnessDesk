@@ -6,6 +6,7 @@ import { SIDE_BY_SIDE_KEYS, SIDE_BY_SIDE_MEMBERS, sideBySideStore } from './side
 import type { AppSnapshot, AppStore } from '../state/store'
 import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { gitRefs } from './git-fixture'
+import { isOpen, PREVIEW_FINDINGS } from './findings-fixture'
 
 export type ComparisonScene = 'before' | 'picked' | 'person' | 'person-choice' | 'person-accept' | 'accept' | 'accept-mixed' | 'person-merged' | 'review-again' | 'no-pass' | 'approval' | 'long-reason' | 'merged' | 'chosen' | 'stopped' | 'combined'
 /** Recorded synthetic Run facts drive the real Team pane, chips, Run door and shared attempt dialog. */
@@ -27,7 +28,10 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     briefDigest: null, seat: { runtime: member.runtime, model: member.model }, passedOver: [], standing: { kind: 'unknown' }, ceiling: null,
     checkout: { cwd: scene === 'combined' ? snapshot.sessions.get(SIDE_BY_SIDE_KEYS[i]!)!.cwd : '/workspace/demo-client', project: '/workspace/demo-client', branch: `attempt-${i + 1}`, head: null }, board: PREVIEW_ROOM,
   }))
+  // `&open-findings`: a Run that keeps findings, asked for its answer while two are still open.
+  const left = sample.has('open-findings') ? PREVIEW_FINDINGS.filter(isOpen).filter(one => !one.inactiveReason).slice(0, 2) : null
   const run = { ...input.execution, goal: PREVIEW_ROOM,
+    ...(left ? { findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [1, 2], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } } : {}),
     rounds: input.execution.rounds.filter(round => picked || round.n <= (scene === 'no-pass' ? 2 : 3)).map(round => ({ ...round, ...(round.n === 3 && !picked ? { state: 'running' as const, ...(person ? { seats: [] } : {}) } : {}) })),
   }
   if (run.document.format === 'agents') run.document = { ...run.document, flow: { ...run.document.flow,
@@ -120,6 +124,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
     },
     reviewFlowAgain: async () => run,
     transport: { ...own.transport, request: async (method: string, params?: unknown) => {
+      if (left && method === 'finding/list') return { goal: PREVIEW_ROOM, stamp: 'left', rows: left, next: null, totals: { all: left.length + 1, open: left.length, blocking: 1 }, problem: null }
       if (method === 'git/refs') return {...gitRefs(), headSha:'c'.repeat(40), branch:'main'}
       if (method === 'git/merge') return {summary:'The recorded attempt is merged.', conflicts:[], merged:{branch:'main', commit:'c'.repeat(40)}}
       if (method === 'team/state') return own.getSnapshot().teams.get(PREVIEW_ROOM)

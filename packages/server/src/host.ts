@@ -298,6 +298,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
+import { allowanceOfReport, limitReadingOf } from './usage/limit-reading.js'
 import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
@@ -363,18 +364,12 @@ import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
-  bindingLane as usageBindingLane,
   carryOnFor,
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   HOST_APPROVALS_LIMITS_REFUSAL,
   HOST_APPROVALS_OPTION_ID,
-  hasReading as hasUsageReading,
-  isBlocked as usageBlocked,
-  usageIsFresh,
-  overageCovering as usageOverageCovering,
   paceRankOf,
-  reachedLaneOf,
   whenOutForChoice,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
@@ -7904,12 +7899,9 @@ export class Host {
     const now = Date.now()
     let unknown = false
     for (const runtime of this.#spendingRuntimes(goal)) {
-      const report = this.#usageService.cached(runtime)
-      if (!report) { unknown = true; continue }
-      // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
-      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100 && usageOverageCovering(lane, report.lanes) === null)) return 'spent'
-      if (now - report.fetchedAt > report.staleAfterMs) unknown = true
-      else if (report.error && report.lanes.length === 0 && !report.credits) unknown = true
+      const allowance = allowanceOfReport(this.#usageService.cached(runtime), now)
+      if (allowance === 'spent') return 'spent'
+      if (allowance === 'unknown') unknown = true
     }
     return unknown ? 'unknown' : 'available'
   }
@@ -8125,11 +8117,7 @@ export class Host {
         const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })
         try {
           const reports = await Promise.race([this.#usageService.refresh(runtimeId(id)), late])
-          const report = reports?.[0]
-          if (!report || report.error) return null
-          const lane = reachedLaneOf(report) ?? usageBindingLane(report.lanes)
-          return { reached: report.reached !== null, blocked: usageBlocked(report), resetsAt: lane?.resetsAt ?? null,
-            known: hasUsageReading(report) && usageIsFresh(report, Date.now()) }
+          return limitReadingOf(reports?.[0], Date.now())
         } finally { clearTimeout(timer) }
       },
       models: id => this.call('runtime/models', { runtime: runtimeId(id) }),

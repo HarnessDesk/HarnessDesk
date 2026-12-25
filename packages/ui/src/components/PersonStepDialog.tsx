@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
-import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
+import { sessionKey, type FindingPage, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
+import { findingState } from '../lib/findings'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
+import { FindingDetail } from './FindingDetail'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
 import { useSnapshot, useStore } from '../state/context'
@@ -42,6 +44,11 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const [feedback, setFeedback] = useState('')
   // An attempt that arrived chosen stays short until it is pressed, so the answers under it are in view.
   const [readWhole, setReadWhole] = useState(false)
+  /* What the answer leaves open. The Flow's sentence counts the findings; which they are is what the person decides on.
+     Read apart from the Findings pane's own list, which may be holding another filter. */
+  const [left, setLeft] = useState<FindingPage | 'failed' | null>(null)
+  const [finding, setFinding] = useState<string | null>(null)
+  const countsFindings = mode === 'review' && Boolean(role.run && snapshot.flowExecutions.get(role.run)?.findings)
   const [reviewDialog, setReviewDialog] = useState<{
     readonly run: string
     readonly mode: 'review' | 'answer'
@@ -100,6 +107,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     }).catch(() => { if (live) setGitError('The merge destination could not be read. Check Changes and reopen this question.') })
     return () => { live = false }
   }, [mergeOffered, root, store])
+  useEffect(() => {
+    if (!countsFindings) return
+    let live = true
+    void store.transport.request('finding/list', { goal: room, filter: 'open' }).then(page => { if (live) setLeft(page) }, () => { if (live) setLeft('failed') })
+    return () => { live = false }
+  }, [countsFindings, room, store])
   useEffect(() => {
     if (mode !== 'review' || !role.run) return
     let live = true
@@ -313,6 +326,22 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         {reviewDialog.mode === 'review' && selected?.unreviewed && (
           <Note tone="warn">{`The review approved ${shortSha(selected.unreviewed.approved)}, but ${selected.branch ?? 'the branch'} has moved to ${shortSha(selected.at)} since. No reviewer has read ${shortSha(selected.at)}.`}</Note>
         )}
+        {left === 'failed' && <Note tone="warn">The findings that are still open could not be read. They are in this Team’s Findings.</Note>}
+        {left && left !== 'failed' && (left.rows.length > 0 || left.problem) && (
+          <Fieldset legend="Findings still open">
+            {left.problem && <Note tone="warn">{left.problem}</Note>}
+            {left.rows.length > 0 && <Rows>
+              {left.rows.map(one => {
+                const { state, word } = findingState(one)
+                return <RowButton key={one.id} kind="record" title={sanitizeText(one.title.trim() || 'Untitled finding')}
+                  desc={one.anchor ? `${one.anchor.path}:${one.anchor.line}` : undefined}
+                  control={<StateMark state={state}>{word}</StateMark>} onClick={() => setFinding(one.id)} />
+              })}
+            </Rows>}
+            {left.next && <Note>{`${left.totals ? `${left.totals.open - left.rows.length} more are` : 'More are'} in this Team’s Findings.`}</Note>}
+          </Fieldset>
+        )}
+        {finding && <FindingDetail goal={room} finding={finding} onClose={() => setFinding(null)} />}
         {gitDialog === 'diff' && root && selected && diffBase && <DiffRangeDialog root={root} from={diffBase} to={selected.at}
           subject={attemptLabel(selected.card)}
           onDone={() => setGitDialog(null)} returnFocus={() => diffButton.current} />}

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import type { UsageLane } from '@harnessdesk/protocol'
+import { hitLimitOf, laneDecides, type UsageLane } from '@harnessdesk/protocol'
 
 import { WINDOW_MINUTES, type MeterReading, type UsageMeter } from './meter.js'
 
@@ -112,11 +112,21 @@ const scopeName = (scope: RawScope | null | undefined): string | null => {
 }
 
 /**
+ * The name of what a limit is for; null for the account's own. A limit for one model or surface that names nothing is
+ * still not the account's: read as such, a spent one would stop all work.
+ */
+const scopeOf = (limit: RawLimit): string | null => {
+  const own = limit.kind === 'session' || limit.kind === 'weekly_all'
+  const unnamed = limit.kind?.endsWith('_scoped') || !own && (limit.scope?.model ?? limit.scope?.surface) != null
+  return scopeName(limit.scope) ?? (unnamed ? 'One model' : null)
+}
+
+/**
  * A lane id has to survive a refresh, and two model-scoped weeklies differ only
  * by their scope — so the scope is part of the id rather than a display detail.
  */
 const idFor = (limit: RawLimit, index: number): string => {
-  const scope = scopeName(limit.scope)
+  const scope = scopeOf(limit)
   const base = limit.kind ?? limit.group ?? `lane-${index}`
   return scope ? `${base}:${slug(scope)}` : base
 }
@@ -177,8 +187,13 @@ export class ClaudeFileMeter implements UsageMeter {
     const lanes: UsageLane[] = []
     const limits = Array.isArray(utilization.limits) ? utilization.limits : []
     for (const [index, limit] of limits.entries()) {
-      if (limit.is_active === false || typeof limit.percent !== 'number' || !Number.isFinite(limit.percent)) continue
-      const scope = scopeName(limit.scope)
+      if (typeof limit.percent !== 'number' || !Number.isFinite(limit.percent)) continue
+      const scope = scopeOf(limit)
+      // "Not active" is not "does not apply": a real account with Fable at 97% marked its own weekly inactive at 96%,
+      // and that is what stops all work (2026-12-24). So the account's own limits always count. A model's inactive one
+      // is a figure and decides nothing (`UsageLane.inactive`), and an unused model's is no reading at all.
+      const inactive = limit.is_active === false && scope !== null
+      if (inactive && limit.percent === 0) continue
       lanes.push({
         id: idFor(limit, index),
         label: labelFor(limit.kind, limit.group),
@@ -187,6 +202,7 @@ export class ClaudeFileMeter implements UsageMeter {
         resetsAt: parseTime(limit.resets_at),
         scope,
         severity: severityFor(limit.severity),
+        ...(inactive ? { inactive: true as const } : {}),
       })
     }
 
@@ -222,7 +238,8 @@ export class ClaudeFileMeter implements UsageMeter {
       })
     }
 
-    if (lanes.length === 0) return null
+    // Figures of models that are not in use are no reading of the account.
+    if (!lanes.some(laneDecides)) return null
 
     const account = file.oauthAccount?.emailAddress?.trim() || null
     const credits =
@@ -241,7 +258,7 @@ export class ClaudeFileMeter implements UsageMeter {
       ),
       lanes,
       credits,
-      reached: extra?.spend_limit_reached === true ? 'spend_limit_reached' : reachedFrom(lanes),
+      reached: extra?.spend_limit_reached === true ? 'spend_limit_reached' : hitLimitOf(lanes),
       // A Claude Code plan is always the rolling windows above; extra usage
       // is spend against its own monthly cap, not a prepaid balance, so it
       // rides beside the windows as `metered` only when the account has
@@ -254,13 +271,4 @@ export class ClaudeFileMeter implements UsageMeter {
       staleAfterMs: 120_000,
     }
   }
-}
-
-/**
- * A spent lane is not the same as a *reached* limit: only a lane the source
- * itself calls critical means turns will actually fail.
- */
-const reachedFrom = (lanes: readonly UsageLane[]): string | null => {
-  const blocking = lanes.find((entry) => entry.severity === 'critical' && entry.usedPercent >= 100)
-  return blocking ? blocking.id : null
 }
