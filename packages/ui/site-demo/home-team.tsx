@@ -13,6 +13,7 @@ import { TeamFramePreview } from '../src/preview/TeamFramePreview'
 import { KeyboardHereContext, StoreProvider } from '../src/state/context'
 import type { AppSnapshot, AppStore } from '../src/state/store'
 import { useTheme } from '../src/state/theme'
+import { SCENE_READY } from './home-ready'
 import { short, STORY } from './home-story'
 
 export const HOME_ROOM = 'home-team'
@@ -155,18 +156,21 @@ export const HomeTeamScene = ({ store, motion, narrow = false }: { store: Return
     if (motion === 'reduce') { store.stage(SETTLED); return }
     let started = performance.now()
     let shown: TeamStage | null = null
-    // The page says when the picture comes on screen: the loop starts then, on the settled step.
-    let seen = false
+    // It stays on the settled step until it has told the page it is ready, and counts from then. The page also says
+    // when the picture first comes on screen, and the loop starts again there.
+    let held = true, seen = false
+    const onReady = () => { held = false; started = performance.now() }
     const onScreen = (event: MessageEvent) => { if (event.data?.type === 'visible' && event.data.value === true && !seen) { seen = true; started = performance.now() } }
+    window.addEventListener(SCENE_READY, onReady)
     window.addEventListener('message', onScreen)
     const tick = () => {
-      const at = ((performance.now() - started) / 1000) % LOOP
+      const at = held ? 0 : ((performance.now() - started) / 1000) % LOOP
       const next = [...TIMELINE].reverse().find(([from]) => from <= at)?.[1] ?? SETTLED
       if (next !== shown) { shown = next; store.stage(next) }
     }
     tick()
     const timer = window.setInterval(tick, 200)
-    return () => { window.clearInterval(timer); window.removeEventListener('message', onScreen) }
+    return () => { window.clearInterval(timer); window.removeEventListener(SCENE_READY, onReady); window.removeEventListener('message', onScreen) }
   }, [store, motion])
   // The Run's card opens on its record: the brief, who started it and the commit it began from.
   useEffect(() => {

@@ -129,8 +129,9 @@ size the page shows it, so neither is stretched.
 `home-team` and `home-race` play a story, and both open on its last picture:
 the step that waits for a person, and the pick. That is the still the website
 shows before the scene has loaded, so the scene takes its place without a
-jump. Each holds it, plays the story from the start back to it, and goes
-round; the loop starts when the page says the scene has come on screen. Under
+jump. Each stays on it until it has said it is ready, holds it for four
+seconds more, plays the story from the start back to it, and goes round; the
+loop starts again when the page first says the scene has come on screen. Under
 reduced motion both stay on the last picture.
 
 A home scene says it is ready (`hdDemoReady`) only when its own picture is in

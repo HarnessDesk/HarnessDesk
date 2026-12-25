@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { RaceFrame, README_RACE_URLS, type raceStore, type RaceStage } from '../src/preview/readme-race'
 
+import { SCENE_READY } from './home-ready'
 import { RACE_PAGES } from './race-pages'
 
 /**
@@ -89,14 +90,18 @@ const Pointer = ({ at, times }: { at: () => number | null; times: { arrive: numb
 export const RaceScene = ({ store, motion, opening = 'start', focused }: { store: ReturnType<typeof raceStore>; motion?: 'reduce'; opening?: 'start' | 'pick'; focused?: 0 | 1 }) => {
   const play = opening === 'pick' ? FROM_PICK : FROM_START
   const started = useRef(performance.now())
-  const loopAt = useRef(() => ((performance.now() - started.current) / 1000) % play.loop)
-  // Opening on the pick, the loop starts when the page says the picture has come on screen.
+  // Opening on the pick, the scene stays on it until it has told the page it is ready, and counts from then.
+  const held = useRef(opening === 'pick')
+  const loopAt = useRef(() => held.current ? 0 : ((performance.now() - started.current) / 1000) % play.loop)
+  // The loop also starts again when the page first says the picture has come on screen.
   useEffect(() => {
     if (opening !== 'pick') return
     let seen = false
+    const onReady = () => { held.current = false; started.current = performance.now() }
     const onScreen = (event: MessageEvent) => { if (event.data?.type === 'visible' && event.data.value === true && !seen) { seen = true; started.current = performance.now() } }
+    window.addEventListener(SCENE_READY, onReady)
     window.addEventListener('message', onScreen)
-    return () => window.removeEventListener('message', onScreen)
+    return () => { window.removeEventListener(SCENE_READY, onReady); window.removeEventListener('message', onScreen) }
   }, [opening])
   useEffect(() => {
     const built = new WeakMap<Window, number>()

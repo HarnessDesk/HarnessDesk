@@ -5,6 +5,13 @@
  */
 import type { SceneName } from './scenes'
 
+/**
+ * Fired on the scene's own window at the moment it tells the page it is ready. A scene that plays a story holds its
+ * opening picture until then and counts from then: on a slow machine the page can take longer to get ready than the
+ * picture is held, and the scene would cover its still already somewhere else in the story.
+ */
+export const SCENE_READY = 'hd-scene-ready'
+
 const says = (root: HTMLElement, ...words: string[]) => { const text = root.innerText ?? root.textContent ?? ''; return words.every(word => text.includes(word)) }
 /** Every page inside the scene has loaded and has something in it. */
 const pages = (root: HTMLElement, count: number) => {

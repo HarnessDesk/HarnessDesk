@@ -13,7 +13,7 @@ import { previewStore } from '../src/preview/harness'
 import type { AppStore } from '../src/state/store'
 import { HomeTeamScene, homeTeamStore } from './home-team'
 import { HomeTileScene, useHomeTileStore, type HomeTile } from './home-tiles'
-import { homeDrawn } from './home-ready'
+import { homeDrawn, SCENE_READY } from './home-ready'
 import './scene.css'
 
 /** Motion is off when the URL says so or the visitor's system does; every scene reads it from here. */
@@ -50,7 +50,7 @@ const SceneBody = ({ name, reduced, store, children }: { name: SceneName; reduce
   // own picture is in the page: two frames after mounting, a slow machine has drawn nothing yet.
   useEffect(() => {
     let frame = 0
-    const say = () => { frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => window.parent.postMessage({ type: 'hdDemoReady' }, '*')) }) }
+    const say = () => { frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { window.dispatchEvent(new Event(SCENE_READY)); window.parent.postMessage({ type: 'hdDemoReady' }, '*') }) }) }
     const drawn = homeDrawn(name)
     if (!drawn) { say(); return () => cancelAnimationFrame(frame) }
     const wait = window.setInterval(() => {
