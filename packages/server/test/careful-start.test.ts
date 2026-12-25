@@ -161,6 +161,10 @@ test('two readings at once each recommend the model of their own answer', async 
   const models = (await Promise.all([read({ mode: 'ask' }), read()])).map(options => options.find(one => one.id === 'model')!)
   assert.deepEqual(models.map(one => one.currentValue).sort(), ['steady', 'swift'])
   assert.deepEqual(models.map(one => one.recommendedValue), models.map(one => one.currentValue))
+  // Two that ask the very same thing are each answered by a session of their own.
+  const alike = (await Promise.all([read(), read()])).map(options => options.find(one => one.id === 'model')!)
+  assert.deepEqual(alike.map(one => one.currentValue).sort(), ['steady', 'swift'])
+  assert.deepEqual(alike.map(one => one.recommendedValue), alike.map(one => one.currentValue))
 })
 
 test('a start works from what the agent says now, not from what was read of it before', async t => {
