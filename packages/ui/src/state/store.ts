@@ -900,7 +900,7 @@ export class AppStore {
     const asked = new Set([...this.#snapshot.carryOnIncidents.values()].filter(entry => entry.state === 'asked').map(entry => entry.incidentId))
     const answered = this.#snapshot.inbox.filter(entry => {
       if (entry.read || entry.kind !== 'usage:carry-on') return false
-      const match = /^carry-on:(.+):asked$/.exec(entry.id)
+      const match = /^carry-on:(.+):(?:asked|back)$/.exec(entry.id)
       return match !== null && !asked.has(match[1]!)
     })
     if (answered.length > 0) this.#setInbox(answered.reduce((inbox, entry) => markedRead(inbox, entry.id), this.#snapshot.inbox))
@@ -942,7 +942,8 @@ export class AppStore {
       throw error
     }
     if (fresh(sessionKey(incident.runtime, incident.sessionId))) this.#carryOnChanged(incident, { runtime: incident.runtime, sessionId: incident.sessionId }, stamp)
-    if (decision.always) {
+    // Going on now is for this once; every other answer can be the rule.
+    if (decision.always && decision.choice !== 'continue') {
       const scope = before?.alwaysScope ?? incident.alwaysScope
       if (scope === 'desk') this.#patch({ carryOnPolicy: { ...this.#snapshot.carryOnPolicy, onLimit: decision.choice } })
       else {
@@ -977,14 +978,16 @@ export class AppStore {
   }
 
   #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
+    // What to do about a limit is one question, and whether to go on after its reset another: each is kept once.
+    const kept = (one: CarryOnIncidentView) => `carry-on:${one.incidentId}:${one.choices.continue ? 'back' : one.state}`
     // An answered question is no longer waiting on anybody.
-    if (previous?.state === 'asked' && (incident?.state !== 'asked' || incident.incidentId !== previous.incidentId)) {
-      const asked = `carry-on:${previous.incidentId}:asked`
+    if (previous?.state === 'asked' && (incident?.state !== 'asked' || kept(incident) !== kept(previous))) {
+      const asked = kept(previous)
       if (this.#snapshot.inbox.some(entry => entry.id === asked && !entry.read)) this.markInboxRead(asked)
     }
-    if (!incident || incident.owner !== 'chat' || (previous?.incidentId === incident.incidentId && previous.state === incident.state)) return
+    if (!incident || incident.owner !== 'chat' || (previous && kept(previous) === kept(incident))) return
     const title = carryOnInboxTitle(incident)
-    const id = `carry-on:${incident.incidentId}:${incident.state}`
+    const id = kept(incident)
     if (!title || surfaceFor(this.#snapshot.noticePolicy, 'usage:carry-on') === null) return
     // Kept once: keeping again would mark a read copy unread.
     if (this.#snapshot.inbox.some(entry => entry.id === id)) return
@@ -997,6 +1000,11 @@ export class AppStore {
       at: Date.now(),
       from: { runtime: incident.runtime, sessionId: incident.sessionId, name: incident.from.name },
     })
+  }
+
+  /** Tells the desk the person is using this window. A desk that does not know the word goes on without it. */
+  async personHere(): Promise<void> {
+    try { await this.transport.request('app/here', {}) } catch { /* Said again within the minute, while the window is used. */ }
   }
 
   /** Whether this desk lets local clients answer on the person's behalf. */
@@ -2059,7 +2067,7 @@ export class AppStore {
           this.#patch({ harnessDeskAccount: notification.params.status })
         }
         if (notification.method === 'app/features/changed') { ++this.#featureRevision; this.#applyFeatures(notification.params) }
-        if (this.#snapshot.leadAvailable) this.lead.changed(notification)
+        this.lead.changed(notification)
         if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
         this.assistants.changed(notification)
         if (notification.method === 'runtime/defaultsChanged') {

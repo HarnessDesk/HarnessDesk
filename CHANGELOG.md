@@ -15,6 +15,7 @@ move is real work and is not news to a person weighing an upgrade.
 - **You decide which agents work while you're away.** It is off for each agent until you allow it. Without it, what is running finishes and you still get notices. Claude Code works for Dex only while you're here.
 - **The morning summary is on by default.** At 7:30 AM Dex tells you what finished, what waits for you and what stopped, and says nothing when there is nothing to tell. Turn it off in Settings › Lead.
 - **Lead settings are shorter.** The first page is who runs it, who may work while you're away and what it may do on its own. The rest is one click further.
+- **After a limit resets, a chat goes on by itself only if you said so.** That is when you chose Wait until reset on its card, when you are there, or when you let that agent work while you're away. Otherwise the card and the bell say the limit has reset, and Continue is one click. The switch is on each agent's page in Settings › Runtimes, and works with Dex off.
 - **Dex waits for the limit that was reached.** A chat it started could try again after a minute, long before its allowance was back. One model that is out no longer rules out the whole agent.
 
 ## 0.8.0-beta.5 — 2026-12-25

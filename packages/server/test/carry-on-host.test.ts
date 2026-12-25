@@ -53,7 +53,7 @@ interface Rig {
 }
 
 /** One agent with two accounts over one store (unless `sibling` is off), and a second agent. */
-const rig = async (t: TestContext, options: { readonly sibling?: boolean } = {}): Promise<Rig> => {
+const rig = async (t: TestContext, options: { readonly sibling?: boolean; readonly hereMs?: number } = {}): Promise<Rig> => {
   const stateDir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   const primary = new FakeRuntime({ id: PRIMARY, accountLabel: 'work', sessionStore: STORE })
   const sibling = options.sibling === false ? null : new FakeRuntime({ id: SIBLING, name: 'Fake Runtime', accountLabel: 'personal', sessionStore: STORE })
@@ -69,7 +69,7 @@ const rig = async (t: TestContext, options: { readonly sibling?: boolean } = {})
     add: async () => { throw new Error('unused') },
     remove: async () => { throw new Error('unused') },
   }
-  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9', accounts } as never)
+  const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), version: '9.9.9', accounts, ...(options.hereMs === undefined ? {} : { leadHereMs: options.hereMs }) } as never)
   for (const runtime of [primary, sibling, other]) if (runtime) host.register(runtime)
   await host.start()
   const server = await serve({ host, logger: silent, port: 0 })
@@ -212,6 +212,54 @@ test('another agent is handed the conversation in one capped packet, with a link
   await r.client.until(() => r.client.notifications.some(message => 'method' in message && message.method === 'carryOn/changed' && message.params.key.runtime === PRIMARY && message.params.key.sessionId === session.id && message.params.incident === null), 10_000, 'the handoff markers to be durably cleared')
   const arrived = markers((await r.client.call('session/read', { runtime: OTHER, sessionId: first.session as never })) as Session)
   assert.deepEqual(arrived.find(one => one.phase === 'arrived')?.link, { runtime: PRIMARY, sessionId: session.id }, 'and the new one points back')
+})
+
+/** A conversation whose account ran out and has its allowance back a moment later. */
+const stuckUntil = async (r: Rig, resetsAt: number): Promise<Session> => {
+  const session = (await r.client.call('session/create', { runtime: PRIMARY, options: { cwd: '/w' } })) as Session
+  await r.client.call('turn/send', { runtime: PRIMARY, sessionId: session.id, input: [{ type: 'text', text: 'Fix the failing build on main.' }] })
+  await r.client.until(() => r.sent.some(one => one.session === String(session.id)), 5_000, 'the first turn to start')
+  const turn = r.host.registry.get(PRIMARY, session.id)!.session.turns.at(-1)!.id
+  r.primary.emit({ type: 'turn/completed', sessionId: session.id, turn: { id: turn, items: [], status: 'failed', error: { message: 'You have hit your usage limit.', code: 'credits', resetsAt } } })
+  return session
+}
+const goneOn = (r: Rig) => r.sent.filter(one => one.runtime === PRIMARY && one.text.includes(CONTINUE_TEXT)).length
+
+test('after a reset with nobody there the desk asks and sends nothing, and goes on when it is told to', async t => {
+  const r = await rig(t, { sibling: false, hereMs: 1 })
+  await prefer(r, 'ask')
+  await stuckUntil(r, Date.now() + 400)
+  await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 10_000, 'the reminder')
+  const back = changes(r).findLast(one => one !== null)!
+  assert.equal(back.state, 'asked')
+  assert.equal(goneOn(r), 0)
+  await r.client.call('carryOn/decide', { incidentId: back.incidentId, choice: 'continue', always: false })
+  await r.client.until(() => goneOn(r) === 1, 5_000, 'the conversation to go on')
+})
+
+test('after a reset the desk goes on by itself for an agent let work while the person is away, with the Lead off', async t => {
+  const r = await rig(t, { sibling: false, hereMs: 1 })
+  await prefer(r, 'ask')
+  const view = await r.client.call('lead/agent/away', { agent: String(PRIMARY), on: true }) as { agents: { id: string; away: string }[] }
+  assert.deepEqual(view.agents.filter(one => one.away === 'on').map(one => one.id), [String(PRIMARY)])
+  await stuckUntil(r, Date.now() + 400)
+  await r.client.until(() => goneOn(r) === 1, 10_000, 'the conversation to go on')
+  assert.ok(!changes(r).some(one => one?.choices.continue), 'and nothing was asked')
+})
+
+test('after a reset the desk goes on by itself while the person is at a window', async t => {
+  const r = await rig(t, { sibling: false, hereMs: 60_000 })
+  await prefer(r, 'ask')
+  await r.client.call('app/here', {})
+  await stuckUntil(r, Date.now() + 400)
+  await r.client.until(() => goneOn(r) === 1, 10_000, 'the conversation to go on')
+})
+
+test('who runs the Lead is not chosen while the Lead is off; only the switches are', async t => {
+  const r = await rig(t, { sibling: false })
+  const refused = await r.client.call('lead/agent/choose', { use: { kind: 'agent', agent: String(PRIMARY) } }).then(() => null, (error: unknown) => error as Error & { code?: string })
+  assert.equal(refused?.code, 'lead-unavailable')
+  assert.ok(Array.isArray((await r.client.call('lead/agent/read', {}) as { agents: unknown[] }).agents))
 })
 
 test('an answer naming a target that is no longer offered is refused as stale, and nothing moves', async t => {

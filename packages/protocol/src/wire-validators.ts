@@ -2466,6 +2466,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
+  'app/here': goalShape({}),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
   'app/mcpStarts/set': goalShape({ revision: goalInteger(0), dailyStarts: mcpDailyStarts }),

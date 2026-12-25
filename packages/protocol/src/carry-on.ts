@@ -96,7 +96,8 @@ export type CarryOnOwner = (typeof CARRY_ON_OWNERS)[number]
 /**
  * - `deciding`: claimed, nothing sent yet.
  * - `asked`: waiting for the person's answer.
- * - `waiting-reset`: one retry on the same account is due at `nextAt`.
+ * - `waiting-reset`: the reset is waited for. What happens then is the person's: it goes on by itself when they said so
+ *   on this card, are there, or let the agent work while they are away; otherwise it is `asked` again.
  * - `sending`: the continuing turn is being sent; a restart here never resends.
  * - `moved`: continued on another account or agent.
  * - `stopped`: left stopped, by choice or because nothing had room.
@@ -149,7 +150,7 @@ export interface CarryOnIncidentView {
   readonly link?: CarryOnKey
   /** When the stuck account's limit resets, when known. */
   readonly resetsAt?: number
-  /** When the one retry at the reset is due, while `waiting-reset`. */
+  /** When the reset is acted on, while `waiting-reset`. */
   readonly nextAt?: number
   readonly openedAt: number
   readonly choices: {
@@ -157,6 +158,8 @@ export interface CarryOnIncidentView {
     readonly target?: CarryOnTarget
     /** Whether "Wait until reset" is possible — a reset time is known. */
     readonly wait: boolean
+    /** The reset has come and nothing was sent: the conversation goes on where it is when the person says so. */
+    readonly continue?: true
   }
   /** The rest, for "Other account…": nearly spent, API-key and signed-out ones included. */
   readonly others: readonly CarryOnTarget[]
@@ -166,8 +169,11 @@ export interface CarryOnIncidentView {
   readonly note?: string
 }
 
-/** The answers an `asked` incident takes; `ask` is not one. */
-export const CARRY_ON_DECISIONS = ['switch', 'wait', 'stop'] as const
+/**
+ * The answers an `asked` incident takes; `ask` is not one. `wait` is a yes to going on at that reset, whoever is there
+ * then; `continue` is the same yes once the reset has come, and is never a rule.
+ */
+export const CARRY_ON_DECISIONS = ['continue', 'switch', 'wait', 'stop'] as const
 export type CarryOnDecisionChoice = (typeof CARRY_ON_DECISIONS)[number]
 
 /** The person's answer to an `asked` incident. */

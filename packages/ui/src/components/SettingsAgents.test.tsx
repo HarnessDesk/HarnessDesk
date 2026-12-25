@@ -23,6 +23,7 @@ import { emptySnapshot, AppStore, type AppSnapshot } from '../state/store'
 import { AddAgentsTestPage as AddAgents } from '../test-support/settings-page'
 import { AddAgents as ControlledAddAgents, agentReadiness } from './SettingsAgents'
 import { SettingsTestScope } from '../test-support/settings-page'
+import { noLead } from '../test-support/no-lead'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
@@ -85,6 +86,7 @@ const mount = async (
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    lead: noLead,
     agentCatalog,
     lookAgain: vi.fn(async () => {}),
     addAgent,
@@ -617,6 +619,7 @@ const mountList = async (
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    lead: noLead,
     hostTime: () => ({ lowerMs: Date.now(), upperMs: Date.now() }),
     loadAccounts: async () => {},
     // What an agent's own page asks for beyond the list's needs. Stubbed to
@@ -1366,6 +1369,7 @@ it('a key-only agent hands its Sign in to the page that has a field, and a pendi
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    lead: noLead,
     loadAccounts: async () => {},
     signInAgent,
   } as unknown as AppStore
@@ -1415,6 +1419,7 @@ it('opened on a second account\u2019s runtime, the page answers for the agent', 
     transport: { request: vi.fn(async () => null) },
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    lead: noLead,
     loadAccounts: async () => {},
     installsFor: async () => null,
     healthFor: async () => null,
@@ -1661,7 +1666,7 @@ it.each(['apiKey','browser'] as const)('a deferred %s account add keeps its appr
   const pending=new Promise<string|null>(yes=>{resolve=yes}),onSignIn=vi.fn(),signInAgent=vi.fn(async()=>{})
   const info=runtime({id:'synthetic',name:'Synthetic',presentation:{name:'Synthetic'},slot:{agent:'synthetic',canAdd:true}})
   const snapshot={...emptySnapshot(),status:'open',activeRuntime:'synthetic',runtimes:[info],accountsByRuntime:{synthetic:signedIn([{email:'dev@example.com'}], [flow])}} as unknown as AppSnapshot
-  const store={subscribe:()=>()=>{},getSnapshot:()=>snapshot,transport:{request:vi.fn(async()=>null)},loadAccounts:async()=>{},healthFor:async()=>null,installsFor:async()=>null,optionsFor:async()=>[],newSessionDefaultsFor:async()=>({}),listModels:async()=>[],loadCarryOnPolicy:async()=>({onLimit:'ask',otherAgents:true}),readCarryOnRules:async()=>true,readPlan:async()=>({entry:null,suggestion:null,refusal:null}),addAccount:vi.fn(()=>pending),signInAgent} as unknown as AppStore
+  const store={subscribe:()=>()=>{},getSnapshot:()=>snapshot,lead:noLead,transport:{request:vi.fn(async()=>null)},loadAccounts:async()=>{},healthFor:async()=>null,installsFor:async()=>null,optionsFor:async()=>[],newSessionDefaultsFor:async()=>({}),listModels:async()=>[],loadCarryOnPolicy:async()=>({onLimit:'ask',otherAgents:true}),readCarryOnRules:async()=>true,readPlan:async()=>({entry:null,suggestion:null,refusal:null}),addAccount:vi.fn(()=>pending),signInAgent} as unknown as AppStore
   await act(async()=>root.render(<StoreProvider store={store}><RuntimesSection onSignIn={onSignIn}/></StoreProvider>));await act(async()=>line('Synthetic').click())
   act(()=>button('Add account')!.click());act(()=>root.render(<div>Work</div>));await act(async()=>resolve('synthetic-extra'))
   expect(store.addAccount).toHaveBeenCalledTimes(1);expect(onSignIn).not.toHaveBeenCalled()
@@ -1874,6 +1879,31 @@ it('an agent with one account has no order, and keeps its rule for running out',
   })
   expect(setAccountPool).toHaveBeenLastCalledWith('beta', { whenOut: undefined })
   expect(container.querySelector('[aria-label="API key actions"]')).toBeNull()
+})
+
+it('says on the agent’s own page whether it may work while nobody is there, and lets the person decide', async () => {
+  const setAgentAway = vi.fn(async () => {})
+  const one = (id: string, away: 'on' | 'off' | 'never') => ({ id, name: id, away })
+  const state = { agent: { agents: [one('alpha#2', 'off'), one('beta', 'never')] } }
+  await mountList({ store: { lead: { ...noLead, state, setAgentAway } } })
+  await act(async () => line('Alpha').click())
+  // One switch for the agent, whichever of its accounts the desk names it by.
+  const box = container.querySelector<HTMLElement>('[aria-label="Alpha works when I\'m away"]')!
+  expect(box.getAttribute('aria-checked')).toBe('false')
+  await act(async () => box.click())
+  expect(setAgentAway).toHaveBeenCalledWith('alpha#2', true)
+  setAgentAway.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'lead-agent-missing' }))
+  await act(async () => box.click())
+  expect(container.textContent, 'a refusal is said on the row').not.toContain('Also goes on by itself when a limit resets')
+})
+
+it('a desk that does not know the switch has no row, and an agent that may not be left alone has no switch', async () => {
+  await mountList()
+  await act(async () => line('Beta').click())
+  expect(container.textContent).not.toContain('Work when I\'m away')
+  await mountList({ store: { lead: { ...noLead, state: { agent: { agents: [{ id: 'beta', name: 'Beta', away: 'never' }] } } } } })
+  expect(container.textContent).toContain('Work when I\'m awayOnly while you\'re here')
+  expect(container.querySelector('[aria-label="Beta works when I\'m away"]')).toBeNull()
 })
 
 it('an agent page reads the rules again each time it is shown, so a host-written "Always" is not undone', async () => {

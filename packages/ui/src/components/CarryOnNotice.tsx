@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { sessionKey, type CarryOnDecision, type CarryOnDecisionChoice, type CarryOnIncidentView, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import { ActionError, DecisionNotice, type DecisionChoice } from '../design'
-import { CARRY_ON_BILLING_LINE, carryOnCanTake, carryOnCauseText, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
+import { CARRY_ON_BILLING_LINE, carryOnAskedText, carryOnCanTake, carryOnName, carryOnOthersGroup, carryOnOthersLabel, carryOnResetLine, carryOnSwitchLabel, CARRY_ON_TARGET_CHIP } from '../lib/carry-on'
 import { useSnapshot, useStore } from '../state/context'
 import { RuntimeMark } from './BrandIcons'
 
@@ -28,7 +28,8 @@ export const CarryOnNotice = ({ runtime, sessionId }: { runtime: RuntimeId; sess
 /**
  * The question itself, for any owner: the top candidate as the primary
  * answer, Wait until reset, Stop, the other candidates behind one link,
- * once or always. `message` is the sentence over it — a chat's own agent,
+ * once or always. Once the limit has reset and nothing was sent, going on
+ * where it is comes first, and is never a rule. `message` is the sentence over it — a chat's own agent,
  * or a seat's name before it — and `decide` is the owner's way to the host.
  */
 export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
@@ -59,7 +60,8 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
   // a limit with no reset time known says so once, in the detail, not again
   // under a dimmed button (blind tests sam-26, kenji-18).
   const billing = incident.cause === 'billing'
-  const choices: DecisionChoice[] = [
+  const back = incident.choices.continue === true
+  const choices: DecisionChoice[] = back ? [{ id: 'continue', label: 'Continue', primary: true }, { id: 'stop', label: 'Stop' }] : [
     target
       ? { id: 'switch', label: carryOnSwitchLabel(target), primary: true }
       : { id: 'switch', label: 'Switch now', disabled: true, hint: 'No other account or agent has room' },
@@ -70,16 +72,16 @@ export const CarryOnDecisionCard = ({ incident, decide: send, message }: {
   ]
   // Only somewhere the work could go now: a signed-out account or one with
   // no room would only be refused, so neither is offered.
-  const others = incident.others.filter(carryOnCanTake)
+  const others = [...(back && target ? [target] : []), ...incident.others].filter(carryOnCanTake)
   const info = snapshot.runtimes.find(entry => entry.id === incident.runtime)
   const detail = [billing ? CARRY_ON_BILLING_LINE : carryOnResetLine(incident), incident.note].filter(Boolean).join(' · ')
   return (
     <DecisionNotice
-      message={message ?? `${carryOnCauseText(incident, carryOnName(incident.from))}.`}
+      message={message ?? `${carryOnAskedText(incident, carryOnName(incident.from))}.`}
       detail={detail}
       {...(info ? { mark: <RuntimeMark runtime={info} size={14} /> } : {})}
       choices={choices}
-      always={{ label: incident.alwaysScope === 'agent' ? `Always do this for ${incident.from.name}` : 'Always do this' }}
+      {...(back ? {} : { always: { label: incident.alwaysScope === 'agent' ? `Always do this for ${incident.from.name}` : 'Always do this' } })}
       alternatives={{
         label: carryOnOthersLabel(others),
         items: others.map(other => ({

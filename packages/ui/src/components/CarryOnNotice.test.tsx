@@ -140,6 +140,19 @@ it('Wait and Stop name no target', async () => {
   expect(decide).toHaveBeenCalledWith({ incidentId: 'incident-1', choice: 'stop', always: false })
 })
 
+it('once the limit has reset it offers going on where it is, for this once, with every other place behind the link', async () => {
+  vi.setSystemTime(new Date(2026, 10, 11, 17, 0))
+  const { decide } = mount(incident({ choices: { ...incident().choices, wait: false, continue: true } }))
+  expect(container.textContent).toContain('Alpha · work’s usage limit has reset.')
+  expect(container.textContent).toContain(`Reset at ${clock(RESET)}`)
+  expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Continue', 'Stop', 'Choose another…'])
+  expect(container.querySelector('[data-slot="checkbox"]'), 'going on now is never a rule').toBeNull()
+  await act(async () => button('Continue')!.click())
+  expect(decide).toHaveBeenLastCalledWith({ incidentId: 'incident-1', choice: 'continue', always: false })
+  await act(async () => button('Choose another…')!.click())
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual(['Alpha · personal', 'BetaNearly out'])
+})
+
 it('lists only places that can take the work, each kind under its own heading, and switches to the one picked', async () => {
   const TEAM = runtimeId('runtime-a3')
   const { decide } = mount(incident({ others: [

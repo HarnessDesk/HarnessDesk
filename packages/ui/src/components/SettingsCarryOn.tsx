@@ -14,7 +14,7 @@ import { useSnapshot, useStore } from '../state/context'
 export const CARRY_ON_ROWS: readonly { readonly value: CarryOnChoice; readonly title: string; readonly desc?: string; readonly tooltip: string }[] = [
   { value: 'ask', title: 'Ask me', tooltip: 'Shows a card over the conversation each time' },
   { value: 'switch', title: 'Switch to another account', tooltip: 'Carries on without asking, and says where' },
-  { value: 'wait', title: 'Wait until it resets', desc: 'Stops when no reset time is known', tooltip: 'Tries once more on the same account when it resets' },
+  { value: 'wait', title: 'Wait until it resets', desc: 'Asks before going on if you’re away, unless the agent may work then', tooltip: 'Tries once more on the same account when it resets, and stops when no reset time is known' },
   { value: 'stop', title: 'Stop', tooltip: 'Leaves the conversation stopped, and says so' },
 ]
 

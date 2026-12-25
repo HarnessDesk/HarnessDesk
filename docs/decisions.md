@@ -6692,7 +6692,7 @@ A conversation that reached its usage limit used to stop where it was. The usage
 - **Choose before waiting.** The candidates are ranked before any timer is set, so a conversation never waits for a reset while an account with room sits idle. Rejected: "retry at reset" alone (it waits even when the next account is free).
 - **"Soon" is five hours.** A reset retry comes before another agent only when the reset is within one five-hour window: a handoff to another agent loses its working context (it gets a packet, not its memory), and beyond a window a stopped conversation costs more than that loss. A weekly limit resetting in days always prefers a switch. It is a number to revisit with use.
 - **No automatic switch to an API-key slot.** A gateway slot bills a key by the token, which no rule the person set for their plans agreed to. The card may still list it, marked API key, for the person to pick.
-- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
+- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. (Changed 2026-12-25: at the reset it goes on only with a yes, see [After a reset the desk goes on only with a yes](#after-a-reset-the-desk-goes-on-only-with-a-yes--2026-12-25).) Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
 - **A seat's switch is a replacement seat.** A seat record is bound to its session and label, and the flow engine stalls a run whose seat changes label under it, so a Team seat that runs out is replaced by a new seat of the same run on the same card, after the same independence check a reviewer's provider takes. Rejected: mutating the seat in place (the evidence would describe a seat that never existed).
 - **Other agents are on by default.** The owner's rule asks every limit to carry on, and the same agent is not always there; the row's own line and `docs/data-boundaries.md` say the recent text goes to that agent's provider, and the switch turns it off.
 
@@ -11687,3 +11687,27 @@ short lines before the work starts, and the desk finds out which of them hold.
 - **Unasked work is said in plain words**: Off, Just note it, Do it.
 - **The morning summary is on by default.** The desk makes it from its own records, so it
   costs nothing. It says nothing on a day with nothing to say.
+
+## After a reset the desk goes on only with a yes — 2026-12-25
+
+A conversation that ran out went on by itself when its allowance came back: at three in the
+morning, on a card nobody had answered, in a project the person had put down. When an
+agent works without them is the person's to decide, and the desk already had a switch for
+it, for the Lead alone.
+
+- **Three things are a yes.** "Wait until reset" on the card, for that one reset; the
+  person being there; and **Work when I'm away** for that agent. Without one the desk
+  sends nothing and asks, with Continue first. Rejected: asking every time. A person who
+  is there, or who said to wait, has already answered.
+- **A rule is not a yes for when nobody is there.** "Wait until it resets" says what to do
+  about a limit, for every conversation from then on; it was not an answer about this
+  night. It still means wait: what it no longer means is starting unasked. The same holds
+  for the Lead, where no saved permission stands in for the switch.
+- **One switch, with the Lead off as well.** It is on the agent's own page beside what
+  happens when an account runs out, and on the Lead's. Rejected: a second switch for
+  ordinary chats, which would be two answers to one question.
+- **Being there is using a window.** A window says so at most once a minute, while it is
+  used, and nothing of it is kept. An open window nobody touches is not somebody there.
+- **A wait an older version left behind is asked about.** It does not say who chose it.
+- **A throttle's pause is not a reset.** A minute or five after "too many requests", the
+  same turn is tried again; no allowance came back and no new work starts.

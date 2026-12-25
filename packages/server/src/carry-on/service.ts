@@ -123,6 +123,11 @@ export interface CarryOnPorts {
   readonly runtimes: () => readonly string[]
   /** The pacing tier and reset, from cached usage; never a vendor call. */
   readonly rank: (runtime: string) => { readonly tier: 0 | 1 | 2 | 3; readonly resetsAt: number | null }
+  /**
+   * Whether an account may be sent on by the desk itself now: the person is there, or let its agent work while they
+   * are away. Asked when a reset comes that nobody said to go on at.
+   */
+  readonly mayGoOn: (runtime: string) => Promise<boolean>
   /** A fresh meter read of one account, null when it has none. */
   readonly meter: (runtime: string) => Promise<CarryOnMeter | null>
   readonly models: (runtime: string) => Promise<readonly ModelInfo[]>
@@ -401,7 +406,7 @@ export class CarryOnService {
       ...(record.link ? { link: { runtime: runtimeId(record.link.runtime), sessionId: makeSessionId(record.link.sessionId) } } : {}),
       ...(record.resetsAt !== null ? { resetsAt: record.resetsAt } : {}),
       ...(record.nextAt !== null && record.state === 'waiting-reset' ? { nextAt: record.nextAt } : {}),
-      openedAt: record.openedAt, choices: { ...(target ? { target } : {}), wait }, others, alwaysScope: record.alwaysScope,
+      openedAt: record.openedAt, choices: { ...(target ? { target } : {}), wait, ...(this.#back(record) ? { continue: true as const } : {}) }, others, alwaysScope: record.alwaysScope,
       ...(record.note ? { note: record.note } : {}),
     }
   }
@@ -485,14 +490,29 @@ export class CarryOnService {
     this.#timers.set(key, cancel)
   }
 
-  /** A timer came due: the retry at the reset, or an unanswered card resolving as "Wait until reset". */
+  /** An asked incident whose reset has come. One that may already have been sent on is not offered a second time. */
+  #back(record: CarryOnRecord): boolean {
+    return record.state === 'asked' && !record.uncertain && record.resetsAt !== null && record.resetsAt <= this.#now()
+  }
+
+  /**
+   * A timer came due. A throttle's short pause belongs to the turn it follows and is always retried. At a reset the
+   * desk goes on by itself only with a yes: the person chose to wait on this card, is there now, or let the agent work
+   * while they are away. Without one it sends nothing, and the card asks.
+   */
   async #due(runtime: string, sessionId: string, incident: string, fence: Fence): Promise<void> {
     const record = this.#incidents.get(runtime, sessionId)
     if (!record || record.incidentId !== incident || (record.state !== 'waiting-reset' && record.state !== 'asked') || record.uncertain) return
+    const may = record.throttle || record.agreed || await this.ports.mayGoOn(runtime).catch(() => false)
     if (!fence()) return
+    if (may) await this.#goOn(record, fence)
+    else await this.#settle(record, { state: 'asked', nextAt: null })
+  }
+
+  async #goOn(record: CarryOnRecord, fence: Fence): Promise<void> {
     // Someone is already using the conversation: their message is the continuation.
-    if (this.ports.busy(runtime, sessionId)) { await this.#settle(record, { state: 'cleared', nextAt: null }); return }
-    await this.#retry(record, fence)
+    if (this.ports.busy(record.runtime, record.sessionId)) await this.#settle(record, { state: 'cleared', nextAt: null })
+    else await this.#retry(record, fence)
   }
 
   // ------------------------------------------------------------ writing
@@ -824,6 +844,12 @@ export class CarryOnService {
         'This question has already been answered or has changed.', { incident: current && current.owner !== 'lead' ? this.#view(current) : null })
       if (!record || record.state !== 'asked' || record.owner === 'lead') throw stale(record)
       const fence = this.#fence(record.runtime, record.sessionId)
+      if (decision.choice === 'continue') {
+        if (!this.#back(record)) throw stale(record)
+        this.#cancelTimer(carryOnKey(record.runtime, record.sessionId))
+        await this.#goOn(record, fence)
+        return this.#view(this.#incidents.byId(record.incidentId) ?? record)
+      }
       const { otherAgents } = this.ports.policy(record.agent)
       if (decision.choice === 'switch' && decision.target !== undefined) {
         const action = decide(await this.#inputFor(record, 'ask', record.alwaysScope, otherAgents), this.#now())
@@ -836,7 +862,9 @@ export class CarryOnService {
       const action: CarryOnAction = decision.choice === 'stop' ? { kind: 'stop', phase: 'stopped', note: 'You stopped it' }
         : decide(await this.#inputFor(record, decision.choice, record.alwaysScope, otherAgents, decision.target), this.#now())
       const kind = action.kind === 'move' ? 'move' : action.kind === 'wait' ? 'wait' : action.kind === 'stop' ? 'stop' : undefined
-      const reserved = kind ? await this.#reserve(record, kind === 'move' ? 2 : 1, kind) : record
+      // Choosing to wait is the yes for this one reset, and is kept with it.
+      const agreed: CarryOnRecord = action.kind === 'wait' ? { ...record, agreed: true } : record
+      const reserved = kind ? await this.#reserve(agreed, kind === 'move' ? 2 : 1, kind) : record
       if (!reserved) return this.#view(record)
       if (decision.always) {
         try { await this.ports.writeRule(record.alwaysScope, record.agent, decision.choice) }
@@ -926,7 +954,7 @@ export class CarryOnService {
     // Preserve unknown accepted legacy fields; explicitly reset the previous incident's known transient fields.
     const claimed = await this.#put({
       ...previous, to: undefined, toRuntime: undefined, mode: undefined, link: undefined, watch: undefined,
-      turnStartedAt: undefined, note: undefined, uncertain: undefined, throttle: undefined, backoff: undefined, model: undefined,
+      turnStartedAt: undefined, note: undefined, uncertain: undefined, agreed: undefined, throttle: undefined, backoff: undefined, model: undefined,
       ...(waiting?.length ? { unwritten: waiting } : {}),
       incidentId: randomUUID(), runtime, sessionId, owner, state: 'deciding', cause, turnId, agent,
       from: side(described, runtime, model), ...(model ? { model } : {}),
@@ -946,7 +974,7 @@ export class CarryOnService {
     const model = this.ports.modelOf(runtime, sessionId)
     const resetsAt = cause === 'billing' ? null : firstReset(now, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
-    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, ...kept } = prior
+    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId
     const claimed = await this.#put({
       ...kept, runtime, sessionId, state: 'deciding', cause, turnId, agent, from: side(described, runtime, model), ...(model ? { model } : {}),
@@ -962,7 +990,7 @@ export class CarryOnService {
     const at = { runtime: record.runtime, sessionId: record.sessionId }
     switch (action.kind) {
       case 'ask': {
-        // An unanswered card never spends another account; at a known reset it resolves as "Wait until reset".
+        // An unanswered card never spends another account. A known reset is looked at once more when it comes (`#due`).
         const nextAt = action.wait && record.resetsAt !== null ? afterReset(record.resetsAt) : null
         return this.#settle(record, { state: 'asked', nextAt })
       }
@@ -990,12 +1018,12 @@ export class CarryOnService {
     }
   }
 
-  /** One retry on the same account: at the reset, or when an unanswered card's reset came. */
+  /** One retry on the same account, once its reset has come. The person's yes for that reset is used up by it. */
   async #retry(record: CarryOnRecord, fence: Fence): Promise<void> {
     const at = { runtime: record.runtime, sessionId: record.sessionId }
     const reserved = record.throttle ? record : await this.#reserve(record, 1, 'retry')
     if (!reserved) return
-    let sending = await this.#settle(reserved, { state: 'sending', nextAt: null, turnStartedAt: this.#now() })
+    let sending = await this.#settle(reserved, { state: 'sending', nextAt: null, turnStartedAt: this.#now(), agreed: undefined })
     if (!fence()) { await this.#settleReserved(sending, { state: 'cleared', nextAt: null, throttle: undefined, note: PERSON_FIRST }); return }
     let admitted = false
     try {

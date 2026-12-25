@@ -54,7 +54,7 @@ import { PhoneSignIns } from './phone-signin.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
-import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
+import { LEAD_HERE_MS, LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
 import { createLeadDigestObserver } from './lead/digest-observer.js'
 import { teamLeadStage } from './work-stage.js'
 import { loadLeadProjectPolicy } from './lead/project-policy.js'
@@ -6197,10 +6197,6 @@ export class Host {
     return [...this.#runtimes.values()].filter(runtime => leadSeatable(runtime.health())).map(runtime => runtime.info.id)
   }
 
-  #leadAgentView(): Promise<import('@harnessdesk/protocol').LeadAgentView> {
-    if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
-    return this.#leadManager().view()
-  }
   /**
    * Whether somebody is there for the Lead: at a window or phone of this desk, or with a message of theirs still being
    * answered, which is finished whether or not they stayed to watch. One they stopped is not being answered.
@@ -6209,6 +6205,18 @@ export class Host {
     const last = this.#leadJournal?.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
     if (last?.role === 'user' && (last.source ?? 'person') === 'person' && last.at !== undefined && Date.now() - last.at < LEAD_ANSWERING_MS && this.#leadControls?.answering) return true
     return await this.#leadPresence?.here() ?? false
+  }
+  /** When the person last used a window of this desk, or sent something from a phone. */
+  #personAt: number | null = null
+  #personIsHere(): void { this.#personAt = Date.now(); this.#leadPresence?.touched() }
+  /**
+   * Whether the desk may send on, by itself, a conversation whose account has its allowance back. The person is there,
+   * or let its agent work while they are away; the same switch the Lead goes by, and it stands with the Lead off.
+   */
+  async #mayGoOn(agent: string): Promise<boolean> {
+    const at = this.#personAt, now = Date.now()
+    if (at !== null && at <= now && now - at < (this.options.leadHereMs ?? LEAD_HERE_MS)) return true
+    return await this.#leadPresence?.here() || await this.#leadManager().mayWorkAlone(agent)
   }
   /** Why an agent may not work for the Lead now, in words for the Lead; null when it may. */
   async #leadAway(agents: readonly string[]): Promise<string | null> {
@@ -6759,7 +6767,8 @@ export class Host {
         return this.#leadLifetime!.track(() => this.#call(method, params))
       // These are desk views, independent of the optional Lead's owners. Their
       // passive handlers must remain usable by the bell and allowance surfaces.
-      const passive = method === 'lead/usage/summary' || method === 'lead/desk/summary' || method === 'lead/inbox/read'
+      // Which agents may work while nobody is there is asked with the Lead off as well: carry-on goes by it.
+      const passive = method === 'lead/usage/summary' || method === 'lead/desk/summary' || method === 'lead/inbox/read' || method === 'lead/agent/read' || method === 'lead/agent/away'
       // The existing disabled controls contract is an empty list, including
       // mutations that have nothing to control. Never reach a live store here.
       const emptyControl = (!this.#leadEnabled || this.#disposed) &&
@@ -6821,6 +6830,7 @@ export class Host {
     // A phone's reply, and the words it adds to a running turn, are the person's own as much as the window's are.
     if (method === 'workspace/session/send' || method === 'workspace/session/steer') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
+      this.#personIsHere()
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
       if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
     }
@@ -8216,6 +8226,7 @@ export class Host {
           agentOf(a.runtime) === agentOf(b.runtime) ? rank(a.runtime) - rank(b.runtime) || a.at - b.at : a.at - b.at)
           .map(({ runtime }) => String(runtime.info.id))
       },
+      mayGoOn: id => this.#mayGoOn(id),
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -8499,6 +8510,7 @@ export class Host {
       ...(this.options.computer ? { computer: this.options.computer } : {}),
       ...(this.options.phoneScreen ? { screen: this.options.phoneScreen } : {}),
       ...(this.options.simulator ? { simulator: this.options.simulator } : {}),
+      personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
       registry: this.registry,
@@ -8758,9 +8770,9 @@ export class Host {
       leadChats: { list: params => this.leadChats.list(params), read: params => this.leadChats.read(params),
         start: params => this.leadChats.start(params), send: params => this.leadChats.send(params), stop: params => this.leadChats.stop(params) },
       leadAgent: {
-        view: () => this.#leadAgentView(),
-        choose: async choice => { const manager = this.#leadManager(), service = this.#leadService; await manager.choose(choice, apply => service ? service.changeAgent(apply) : apply()); return this.#leadAgentView() },
-        setAway: async (agent, on) => { await this.#leadManager().setAway(agent, on); return this.#leadAgentView() } },
+        view: () => this.#leadManager().view(),
+        choose: async choice => { if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable'); const manager = this.#leadManager(), service = this.#leadService; await manager.choose(choice, apply => service ? service.changeAgent(apply) : apply()); return manager.view() },
+        setAway: async (agent, on) => { const manager = this.#leadManager(); await manager.setAway(agent, on); return manager.view() } },
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },

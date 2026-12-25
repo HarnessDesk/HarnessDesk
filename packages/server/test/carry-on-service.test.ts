@@ -48,6 +48,8 @@ const rig = async (t: TestContext, options: {
   readonly dir?: string
   readonly seat?: CarryOnSeatPorts
   readonly packets?: { blind?: boolean; billing?: boolean }[]
+  /** Nobody is there and the agent's switch is off: what the desk may not do by itself. */
+  readonly away?: boolean
 } = {}): Promise<Rig> => {
   const dir = options.dir ?? await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
   const file = join(dir, 'carry-on', 'incidents.json')
@@ -69,6 +71,7 @@ const rig = async (t: TestContext, options: {
     policy: () => ({ choice: options.choice ?? 'switch', from: options.from ?? 'desk', otherAgents: true }),
     describe: id => runtimes[id] ?? null,
     runtimes: () => available,
+    mayGoOn: async () => !options.away,
     rank: () => ({ tier: 1, resetsAt: null }),
     meter: async () => ({ reached: options.reached ?? true, blocked: options.reached ?? true, resetsAt: options.resetsAt === undefined ? null : options.resetsAt, known: true }),
     models: async (): Promise<readonly ModelInfo[]> => [],
@@ -187,6 +190,98 @@ test('waiting for the reset fires just after it, never before', async t => {
   assert.deepEqual(r.calls.map(call => call.split(' ').slice(0, 3).join(' ')), ['resume codex s1', 'send codex s1'])
   assert.equal(r.marks.at(-1)?.item.phase, 'resumed')
   assert.equal(r.published.at(-1)?.incident, null)
+})
+
+const short = (calls: readonly string[]) => calls.map(call => call.split(' ').slice(0, 3).join(' '))
+
+test('at a reset nobody is there for, a rule or an unanswered card sends nothing and asks; the answer goes on where it was', async t => {
+  for (const owner of ['chat', 'seat'] as const) for (const choice of ['wait', 'ask'] as const) {
+    const r = await rig(t, { choice, resetsAt: 1_000_000_000 + HOUR, away: true, owner, ...(owner === 'seat' ? { seat: seatPorts().ports } : {}) })
+    await r.service.ended('codex', 's1', LIMIT)
+    await r.tick(1_000_000_000 + HOUR + 1_250)
+    assert.deepEqual(r.calls, [], 'nothing leaves the desk')
+    const [view] = r.service.list()
+    assert.equal(view?.state, 'asked')
+    assert.deepEqual([view?.choices.continue, view?.choices.wait], [true, false], 'the wait is over; going on is the question now')
+    assert.equal(r.published.at(-1)?.incident?.choices.continue, true, 'every window hears of it')
+    await r.tick(1_000_000_000 + 40 * HOUR)
+    assert.deepEqual(r.calls, [], 'and it is asked once, not tried again later')
+    await r.service.decide({ incidentId: view!.incidentId, choice: 'continue', always: true })
+    await r.service.idle()
+    assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+    assert.deepEqual(r.rules, [], 'going on now is never a rule')
+    assert.equal(r.marks.at(-1)?.item.phase, 'resumed')
+  }
+})
+
+test('"Wait until reset" on the card is a yes for that one reset, through a restart, and not for the next', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = await rig(t, { dir, choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await before.service.ended('codex', 's1', LIMIT)
+  await before.service.decide({ incidentId: before.service.list()[0]!.incidentId, choice: 'wait', always: false })
+  before.service.close()
+
+  const r = await rig(t, { dir, choice: 'ask', resetsAt: 1_000_000_000 + 9 * HOUR, away: true })
+  await r.service.restore()
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
+  await r.service.idle()
+  await r.service.ended('codex', 's1', { ...LIMIT, id: 'continuation-turn' })
+  await r.service.idle()
+  assert.equal((await disk(r.file)).records[0]!['agreed'], undefined)
+  await r.tick(1_000_000_000 + 9 * HOUR + 1_250)
+  assert.equal(r.calls.length, 2, 'the next limit needs its own yes')
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('a wait an older desk left behind says nothing of who chose it, so it is asked about', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = await rig(t, { dir, choice: 'wait', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await before.service.ended('codex', 's1', LIMIT)
+  before.service.close()
+  const [record] = (await disk(before.file)).records
+  assert.deepEqual([record!['state'], 'agreed' in record!], ['waiting-reset', false])
+
+  const r = await rig(t, { dir, away: true })
+  r.clock = 1_000_000_000 + 3 * HOUR
+  await r.service.restore()
+  await r.tick(r.clock)
+  assert.deepEqual(r.calls, [])
+  assert.equal(r.service.list()[0]?.choices.continue, true)
+})
+
+test('going on is refused before the reset, and once the conversation has moved on by itself', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR, away: true })
+  await r.service.ended('codex', 's1', LIMIT)
+  const { incidentId } = r.service.list()[0]!
+  const stale = (error: Error & { wireCode?: string }) => error.wireCode === 'carryOnStale'
+  await assert.rejects(r.service.decide({ incidentId, choice: 'continue', always: false }), stale)
+  await r.tick(1_000_000_000 + HOUR + 1_250)
+  await r.service.personSent('codex', 's1')
+  await assert.rejects(r.service.decide({ incidentId, choice: 'continue', always: false }), stale)
+  assert.deepEqual(r.calls, [])
+})
+
+test('a message the person sends while the desk asks whether it may go on wins', async t => {
+  const r = await rig(t, { choice: 'ask', resetsAt: 1_000_000_000 + HOUR })
+  let asked = 0
+  const service: CarryOnService = r.reopen({ mayGoOn: async () => { asked++; void service.personSent('codex', 's1'); return true } })
+  await service.ended('codex', 's1', LIMIT)
+  r.clock = 1_000_000_000 + HOUR + 1_250
+  r.timers.findLast(timer => !timer.cancelled)!.run()
+  await service.idle()
+  assert.equal(asked, 1)
+  assert.deepEqual(r.calls, [])
+  assert.equal(service.list().length, 0)
+})
+
+test('a throttle’s short pause belongs to the turn it follows, and is retried with nobody there', async t => {
+  const r = await rig(t, { choice: 'ask', reached: false, away: true })
+  await r.service.ended('codex', 's1', { id: 't1', status: 'failed', error: { message: 'Slow down.', code: 'rateLimit' } })
+  await r.tick(r.clock + BACKOFF_MS[0])
+  assert.deepEqual(short(r.calls), ['resume codex s1', 'send codex s1'])
 })
 
 test('a reset the failure itself states is the one the card shows when the meter knows none (#2331)', async t => {

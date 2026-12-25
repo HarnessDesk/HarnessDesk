@@ -103,6 +103,18 @@ describe('carry-on in the store', () => {
     expect(store.getSnapshot().carryOnIncidents.has(KEY)).toBe(false)
   })
 
+  it('a limit that has reset is a second question: kept once, unread, and the first is settled', () => {
+    push(incident())
+    const back = incident({ choices: { ...incident().choices, wait: false, continue: true } })
+    push(back)
+    push(back)
+    const kept = () => store.getSnapshot().inbox.filter(entry => entry.kind === 'usage:carry-on')
+    expect(kept().map(entry => [entry.id, entry.read]).sort()).toEqual([['carry-on:incident-1:asked', true], ['carry-on:incident-1:back', false]])
+    expect(kept().find(entry => !entry.read)).toMatchObject({ tone: 'warning', title: 'Alpha · work’s usage limit has reset. Continue when you’re ready.' })
+    push(null)
+    expect(kept().every(entry => entry.read)).toBe(true)
+  })
+
   it('leaves a seat’s and a Lead chat’s incident to their own surfaces', () => {
     push(incident({ owner: 'seat' }))
     push(incident({ owner: 'lead', state: 'stopped' }))

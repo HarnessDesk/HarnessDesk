@@ -112,8 +112,9 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     if (asked === agentAsked) applyAgent(view)
     return view
   }
+  // Which agents may work while nobody is there is read and set with the Lead off as well.
   const applyAgent = (view: LeadAgentView) => {
-    if (!available() || !Array.isArray(view?.agents)) return
+    if (!Array.isArray(view?.agents)) return
     state = { ...state, agent: view }
     for (const listener of listeners) listener()
   }
@@ -191,12 +192,12 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     reset(): void { ++generation; ++autonomyVersion; ++controlVersion; cancelControlRetry(); retriedControl.clear(); state = initial(); wakeRevision = -1; for (const listener of listeners) listener() },
     subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener) } },
     changed(notification: WireNotification): void {
+      // Another window may have made the choice: one that shows it, or is about to, reads it again.
+      if (notification.method === 'lead/agent/changed') { if (agentAsked) void readAgentView().catch(() => {}); return }
       if (!available()) return
       if (notification.method === 'lead/changed') apply(notification.params)
       else if (notification.method === 'lead/chats/controlChanged') applyChats(notification.params)
       else if (notification.method === 'lead/work/changed') applyWork(notification.params)
-      // Another window may have made the choice: one that shows it, or is about to, reads it again.
-      else if (notification.method === 'lead/agent/changed') { if (agentAsked) void readAgentView().catch(() => {}) }
       else if (notification.method === 'lead/presence/changed') void transport.request('lead/presence/read', { device: device() }).then(applyAway, () => {})
       else if (notification.method === 'lead/memory/changed' && notification.params.revision > (state.memory?.revision ?? -1)) void readMemoryView().catch(() => {})
       else if (notification.method === 'lead/autonomy/changed') void settled(transport.request('lead/autonomy/read', {})).catch(() => {})
@@ -246,10 +247,10 @@ export const createLeadState = (source: LeadTransport, available: () => boolean)
     },
     /** The person's word on one line: they checked it, or it is not needed after all. */
     async judgeWork(id: string, line: string, say: LeadWorkJudge['say'], version: string | null): Promise<LeadWorkCard> { check(); const card = await transport.request('lead/work/judge', { id, line, say, ...(version === null ? {} : { version }) }); applyCard(card); return card },
-    async readAgent(): Promise<LeadAgentView> { check(); return readAgentView() },
+    readAgent: (): Promise<LeadAgentView> => readAgentView(),
     async chooseAgent(choice: LeadAgentChoose): Promise<LeadAgentView> { check(); const view = await transport.request('lead/agent/choose', choice); ++agentAsked; applyAgent(view); return view },
     /** Whether one agent may work while nobody is there. Either answer is kept, so the question is asked once. */
-    async setAgentAway(agent: string, on: boolean): Promise<LeadAgentView> { check(); const view = await transport.request('lead/agent/away', { agent, on }); ++agentAsked; applyAgent(view); return view },
+    async setAgentAway(agent: string, on: boolean): Promise<LeadAgentView> { const view = await transport.request('lead/agent/away', { agent, on }); ++agentAsked; applyAgent(view); return view },
     /** The person's cancel of a reminder that has not fired; the board comes back with it marked cancelled. */
     async cancelReminder(id: string) { check(); const board = await transport.request('lead/reminder/cancel', { id }); applyWork(board); return board },
     /** The person's clear of a reminder that fired: it leaves the board and the Lead's notes, and is never said again (#2144). */

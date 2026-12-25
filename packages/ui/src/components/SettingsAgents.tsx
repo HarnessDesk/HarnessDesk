@@ -4,6 +4,7 @@ import { useNewSessionDefaults } from '../lib/use-new-session-defaults'
 import { CheckIcon } from './Icons'
 import { DestinationBar, useDestinationActive } from '../panels/destination-page'
 import { PageExplanation, PageControls, PageOptions, MenuItem, MenuNote, Toolbar, SettingsBack } from '../design'
+import { AgentAwayRow } from './AgentAwayRow'
 import { AgentHistory } from './History'
 import { RuntimeResources } from './RuntimeResources'
 import { RuntimeFace } from './RuntimeFace'
@@ -1129,6 +1130,7 @@ const AgentAccounts = ({
             </NativeSelect>
           }
         />
+        <AgentAwayRow name={info.presentation.name} runtimes={siblings.map((entry) => String(entry.id))} />
       </Rows>
       {pools === 'unread'
         ? <Note ink="muted">The saved order and rule could not be read, so they cannot be changed here. Open this page again to try once more.</Note>

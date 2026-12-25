@@ -47,9 +47,9 @@ export const CARRY_ON_TARGET_CHIP: Readonly<Record<CarryOnTargetState, string>> 
   signedOut: 'Signed out',
 }
 
-/** The varying fact beside the card's sentence: when the account comes back. */
-export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt'>, now = Date.now()): string =>
-  incident.resetsAt === undefined ? 'No reset time known' : `Resets at ${formatReset(incident.resetsAt, now)}`
+/** The varying fact beside the card's sentence: when the account comes back, or came back. */
+export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt' | 'choices'>, now = Date.now()): string =>
+  incident.resetsAt === undefined ? 'No reset time known' : `${incident.choices.continue ? 'Reset' : 'Resets'} at ${formatReset(incident.resetsAt, now)}`
 
 /**
  * What happened, in a sentence that names who: a usage limit, or a refusal
@@ -58,6 +58,10 @@ export const carryOnResetLine = (incident: Pick<CarryOnIncidentView, 'resetsAt'>
  */
 export const carryOnCauseText = (incident: Pick<CarryOnIncidentView, 'cause'>, who: string): string =>
   incident.cause === 'billing' ? `${who} was refused for its account’s billing or balance` : `${who} reached its usage limit`
+
+/** What an asked incident says first: what stopped the conversation, or, once the limit has reset, that it can go on. */
+export const carryOnAskedText = (incident: Pick<CarryOnIncidentView, 'cause' | 'choices'>, who: string): string =>
+  incident.choices.continue ? `${who}’s usage limit has reset` : carryOnCauseText(incident, who)
 
 /**
  * A failed turn the agent refused over the account's billing or balance, as its record says: the adapter's own flag,
@@ -92,7 +96,7 @@ export const carryOnInboxTitle = (incident: CarryOnIncidentView, now = Date.now(
   const what = carryOnCauseText(incident, carryOnName(incident.from))
   switch (incident.state) {
     case 'asked':
-      return `${what}. Choose how to carry on.`
+      return incident.choices.continue ? `${carryOnAskedText(incident, carryOnName(incident.from))}. Continue when you’re ready.` : `${what}. Choose how to carry on.`
     case 'moved':
       return incident.to ? `${what}. Continued on ${carryOnName(incident.to)}.` : `${what}. Continued elsewhere.`
     case 'waiting-reset':

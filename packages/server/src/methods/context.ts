@@ -142,6 +142,8 @@ export interface HostContext {
     tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: import('@harnessdesk/protocol').IosFrame }>
   }
 
+  /** The person is at a window or phone of this desk now. */
+  readonly personHere: () => void
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   /** The commit a conversation started on, for the review that diffs from it. */

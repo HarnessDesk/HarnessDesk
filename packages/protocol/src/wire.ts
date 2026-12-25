@@ -4004,6 +4004,12 @@ export interface HostMethods {
   'app/approvals/remember': { params: { readonly path: string; readonly allow: boolean }; result: ApprovalsFoldersSnapshot }
 
   /**
+   * Window only. The person is using this window. What the desk may start by itself while nobody is there reads it; no
+   * record is kept of it.
+   */
+  'app/here': { params: Record<string, never>; result: Record<string, never> }
+
+  /**
    * The Chrome-like browsers installed on this machine, for the setting that
    * picks which one an agent's pages open in. Asked, not stored: somebody
    * installs Brave the week after they chose Chrome.

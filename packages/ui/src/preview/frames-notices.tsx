@@ -189,11 +189,13 @@ export const NoticesFrame = () => {
       Object.assign(store.getSnapshot(), { workbench, layout: workbench.main, activeSessionKey: PREVIEW_SESSION_KEY })
       if (carryOnScene && scene !== 'carry-on-settings') {
         // A conversation that reached its limit and asks; placeholder accounts only.
-        const reset = scene === 'carry-on-noreset' ? {} : { resetsAt: Date.now() + 2 * 3_600_000 }
+        // `carry-on-back` is the same card once the limit has reset with nobody there.
+        const back = scene === 'carry-on-back'
+        const reset = scene === 'carry-on-noreset' ? {} : { resetsAt: Date.now() + (back ? -1 : 2) * 3_600_000 }
         handlers.onNotification({ method: 'carryOn/changed', params: { key: { runtime: 'codex', sessionId: 's1' }, incident: {
           incidentId: 'preview-carry-on', runtime: 'codex', sessionId: 's1', owner: 'chat', state: 'asked', cause: 'credits',
           from: { name: 'Alpha', account: 'work' }, ...reset, openedAt: Date.now(),
-          choices: { target: { runtime: 'codex-2', name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0 }, wait: scene !== 'carry-on-noreset' },
+          choices: { target: { runtime: 'codex-2', name: 'Alpha', account: 'personal', mode: 'sameThread', tier: 0 }, wait: scene !== 'carry-on-noreset' && !back, ...(back ? { continue: true } : {}) },
           // Gamma is signed out: the card leaves it out, as it would any candidate that cannot take the work.
           others: [
             { runtime: 'codex-3', name: 'Alpha', account: 'team', mode: 'sameThread', tier: 2, state: 'nearlyOut' },

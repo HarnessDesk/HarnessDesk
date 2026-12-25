@@ -2655,9 +2655,24 @@ lists the rest by what they are — **Other account…**, **Other agent…**, or
 ones that can take the work now (an account nearly spent or on an API key wears
 a chip; one signed out or with no room is left out), and **Always do this** to keep the answer as
 the rule, for the desk or for that agent as the card says. Without the box the
-next limit asks again. An unanswered card spends nothing new: at a known reset it
-waits and retries once on the same account, and with no reset known the
-conversation stays stopped. The reset is the meter's, or, when the meter knows
+next limit asks again. An unanswered card spends nothing new, and with no reset
+known the conversation stays stopped.
+
+When the reset comes, the conversation goes on by itself, once and on the same
+account, in three cases: the person chose **Wait until reset** on that card, which
+is their yes for that one reset; they are there, because a window was used or a
+message sent from a paired phone in the last ten minutes; or the agent has **Work
+when I'm away** on. Otherwise nothing is sent, whatever the rule says, and the card
+asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the
+other places behind the same link, and no box, since going on now is for this once.
+The bell keeps a line of its own for it, and a Seat's card says the same on Work.
+The switch is on the agent's page in Settings › Runtimes, under **When an account
+runs out**, and on Settings › Lead; it is one switch, and it works with the Lead
+off. An agent that may not be left alone shows **Only while you're here** instead.
+A short pause after "too many requests" is part of the turn it follows, and is
+retried whoever is there.
+
+The reset is the meter's, or, when the meter knows
 none, the one the refusal's own words state ("resets in 1h 54m", a clock time,
 a provider's retry time), read for that time and never shown raw. The failed
 turn itself says the limit in the desk's words ("… reached its usage limit. It

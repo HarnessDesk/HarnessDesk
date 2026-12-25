@@ -1361,6 +1361,7 @@ class PreviewStore {
   async readComputer() { return this.computerState }
   async configureComputer(settings: import('@harnessdesk/protocol').ComputerSettings) { this.computerState = { ...this.computerState, settings }; return this.computerState }
   async requestComputerPermissions() { return this.computerState }
+  async personHere(): Promise<void> {}
   async openComputerPermissionSettings(_permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {}
 
   private simulatorState: import('@harnessdesk/protocol').SimulatorState = {
