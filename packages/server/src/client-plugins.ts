@@ -79,10 +79,10 @@ export async function useClientPlugin(ctx: HostContext, params: {
   readonly plugin: string; readonly tool: string; readonly arguments: Readonly<Record<string, unknown>>; readonly project?: string
 }): Promise<ClientPluginAnswer> {
   const plugin = pluginOf(ctx, params.plugin)
-  if (!plugin.enabled) return refused(`${plugin.identity.name} is turned off.`)
+  if (!plugin.enabled) return refused(`${plugin.identity.name} is turned off. plugin_set turns it on.`)
   if (plugin.state.type !== 'active') return refused([`${plugin.identity.name} is not running.`, problemOf(plugin)].filter(Boolean).join(' '))
   const tool = toolsOf(plugin).find(one => one.name === params.tool)
-  if (!tool) return refused(`${plugin.identity.name} has no tool called ${params.tool}.`, 'notFound')
+  if (!tool) return refused(`${plugin.identity.name} has no tool called ${params.tool}. plugin_tools lists the ones it has.`, 'notFound')
   const why = refuseAssistantTool(tool, plugin)
   if (why !== null) return refused(why)
   const builtIn = plugin.identity.source.kind === 'builtin'

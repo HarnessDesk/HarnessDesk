@@ -56,6 +56,14 @@ const UNFINISHED: Readonly<Record<string, string>> = {
 /** How `run wait` ended, by its exit code. These are answers, not failures. */
 const WAIT_ENDINGS: Readonly<Record<number, string>> = { 0: 'settled', 5: 'needsPerson', 7: 'stoppedOrStalled', 8: 'timeout' }
 
+/** What to do after a wait that ended before the work did. The answer to an agent is the person's, never the caller's. */
+function afterWait(ended: string, value: Readonly<Record<string, unknown>> | null): string | undefined {
+  if (ended === 'timeout') return 'It has not ended yet. Call run_wait again.'
+  if (ended !== 'needsPerson') return undefined
+  const what = value?.['outcome'] === 'asked' ? 'The agent has a question.' : value?.['outcome'] === 'blocked' ? 'The agent asks to be allowed something.' : 'The Flow waits for the person: waiting says for what.'
+  return `${what} Ask the person to answer it in HarnessDesk, then call run_wait again.`
+}
+
 interface Message { readonly id?: string | number | null; readonly method?: string; readonly params?: Record<string, unknown> }
 type Content = { content: { type: 'text'; text: string }[]; structuredContent?: Record<string, unknown>; isError?: true }
 
@@ -144,7 +152,8 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     if (signal.aborted || exit === 130 || exit === 143) return { content: [] }
     const parsed = parse(out)
     if (waits && Object.hasOwn(WAIT_ENDINGS, exit)) {
-      const value = { ...(parsed ?? {}), exit, ended: WAIT_ENDINGS[exit]! }
+      const ended = WAIT_ENDINGS[exit]!, next = afterWait(ended, parsed)
+      const value = { ...(parsed ?? {}), exit, ended, ...(next ? { next } : {}) }
       return structured(JSON.stringify(value), value)
     }
     if (exit !== 0) {

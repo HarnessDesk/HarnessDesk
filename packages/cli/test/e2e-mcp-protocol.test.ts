@@ -350,6 +350,7 @@ test('run_wait reports progress, can be cancelled, and ends on its timeout as an
   assert.equal(timedOut.structuredContent.exit, 8)
   assert.equal(timedOut.structuredContent.ended, 'timeout')
   assert.equal(timedOut.structuredContent.state, 'running')
+  assert.equal(timedOut.structuredContent.next, 'It has not ended yet. Call run_wait again.')
   assert.equal((await d.host.call('flow/execution', { run: run.id }) as FlowExecution).state, 'running', 'waiting changes nothing')
 })
 

@@ -187,7 +187,7 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
   },
   'run wait': {
     description: 'Waits for a task or a Flow run to finish or need the person, up to the requested timeout. When it needs the person, they answer in HarnessDesk; then call this again.',
-    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged` (only the files the agent reported: one it wrote with a command is missing, so read `run_changes` for what changed); a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
+    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged` (only the files the agent reported: one it wrote with a command is missing, so read `run_changes` for what changed); a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8). `next` says what to do when it has not ended.',
   },
   connect: {
     description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
