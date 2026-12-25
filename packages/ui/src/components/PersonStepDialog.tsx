@@ -173,9 +173,11 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     new Set(reviewDialog.candidates.map(one => one.at)).size === 1
   const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected?.at === landsOn))
   // Made on the destination itself, a change is compared with the commit the Team began from.
-  const beganAt = mergeAnswer && destination?.already && selected && !sameCommit
-    ? changeStart((snapshot.boardEvidence.get(room)?.cards ?? []).flatMap((one) => one.facts.map((view) => view.record.fact)), selected.at) : null
-  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : beganAt)
+  const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
+  const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
+  const recorded = inPlace ? snapshot.boardEvidence.get(room)?.cards : undefined
+  const beganAt = madeBy && recorded ? changeStart(madeBy, recorded) : null
+  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
@@ -197,7 +199,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
   const mergeNote = gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…'
     : nothingToMerge && destination ? sameCommit
       ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
-      : destination.already ? `The Team worked on ${destination.branch}, so ${attemptLabel(selected!.card)} is already there and nothing is left to merge. This records the answer.`
+      : destination.already ? `The Team worked on ${destination.branch}, so ${attemptLabel(selected!.card)} is already there and nothing is left to merge. This records the answer.${recorded && beganAt === null ? ' Where the change began was not recorded, so it is not compared here; read it in Changes.' : ''}`
       // One attempt on the destination's own tip was merged outside this question: a person did it, or the branch moved to it.
       : `${destination.branch} is already at ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
     : !candidate ? 'Choose an attempt to see its merge destination.'

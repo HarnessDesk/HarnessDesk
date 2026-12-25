@@ -14,7 +14,7 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === name)!
 
 const REFS = { branch: 'main', headSha: 'f'.repeat(40), branches: [], remotes: [], tags: [], stashes: [] }
-const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false) => {
+const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: [], merged: { branch: 'main', commit: SHAPE_REV[1]! } }, answer: string | readonly string[] = 'merged', bound = false, refs: object = REFS, answered = false, seated = false, holdCandidates?: Promise<void>, title?: string, unnamed = false, evidence?: readonly object[]) => {
   const input = shapeFixture('comparison')
   if (input.execution.document.format !== 'agents') throw new Error('wrong fixture')
   const execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow,
@@ -27,12 +27,13 @@ const rig = async (outcome: GitMergeOutcome = { summary: 'Merged', conflicts: []
   const candidates: ReviewCandidate[] = [1, 2].map((card, index) => ({ id: `candidate-${card}`, card, at: answered ? REFS.headSha : SHAPE_REV[index]!, branch: `lane-${card}`, holder: 'Builder', evidence: [], ...(typeof answer !== 'string' && answer.includes('accepted') && card === 2 ? { unchanged: true as const } : {}), ...(bound ? { reviewTarget: { repository: 'acme/widgets', number: 7, head: SHAPE_REV[index]!, baseRef: 'main', baseTip: 'b'.repeat(40) } } : {}) }))
   // Candidate order may differ from the order the comparison opened its cards.
   const snapshot = { ...emptySnapshot(), teams: new Map([['room', { room: 'room', root: '/code/project', cwd: null, intents: cards }]]), flowExecutions: new Map([[execution.id, execution]]),
+    ...(evidence ? { boardEvidence: new Map([['room', { room: 'room', stamp: 1, checks: [], refused: [], unreadable: null, cards: evidence }]]) } : {}),
     // Each attempt's seat, released when it finished: the model is read from the seat the run recorded for its card.
     ...(seated ? {
       goals: new Map([['room', { goal: { state: 'open' }, members: [], pastMembers: [{ id: 'seat-1', seat: unnamed ? { runtime: 'alpha' } : { runtime: 'alpha', model: 'alpha-large' }, seatLabel: 'Alpha · Alpha Large · High' }, { id: 'seat-2', seat: { runtime: 'alpha', model: 'alpha-small' } }] }]]),
       models: [{ id: 'alpha-large', displayName: 'Alpha Large' }, { id: 'alpha-small', displayName: 'Alpha Small' }],
     } : {}) }
-  const request = vi.fn(async (method: string) => {
+  const request = vi.fn(async (method: string, _params?: unknown) => {
     if (method === 'git/refs') return refs
     if (method === 'git/merge') return outcome
     if (method === 'git/diffRange') return { diff: '' }
@@ -266,6 +267,28 @@ it('approves a change made on the project’s own branch, with nothing to merge'
   expect(r.decideFlowReview).toHaveBeenCalledWith('run-comparison', 6, 'candidate-2', 'merged', 'lane-2')
   expect(r.request.mock.calls.some(([method]) => method === 'git/merge')).toBe(false)
   expect(r.onClose).toHaveBeenCalledOnce()
+})
+
+it('compares a change made on the project’s own branch with where the Team began, or says that it cannot', async () => {
+  const branches = [{ name: 'lane-2', sha: SHAPE_REV[1]!, current: true, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false }]
+  const refs = { ...REFS, branch: 'lane-2', branches }
+  const began = 'c'.repeat(40)
+  const cards = [1, 2].map((card, index) => ({ card, running: [], facts: [{ freshness: 'fresh', by: null, record: { id: `r${card}`, observedAt: 1, fact: { kind: 'diff', files: 1, added: 1, removed: 0, from: began, to: SHAPE_REV[index]! } } }] }))
+  const r = await rig(undefined, ['merged', 'dropped'], false, refs, false, false, undefined, undefined, false, cards)
+  await r.choose()
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  await act(async () => button('Show diff').click())
+  expect(r.request.mock.calls.find(([method]) => method === 'git/diffRange')?.[1]).toMatchObject({ from: began, to: SHAPE_REV[1]! })
+})
+
+it('offers no comparison when a first agent left no record of where it began', async () => {
+  const branches = [{ name: 'lane-2', sha: SHAPE_REV[1]!, current: true, committedAt: 0, upstream: null, ahead: 0, behind: 0, gone: false }]
+  const r = await rig(undefined, ['merged', 'dropped'], false, { ...REFS, branch: 'lane-2', branches }, false, false, undefined, undefined, false, [])
+  await r.choose()
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())
+  expect(button('Show diff')).toBeUndefined()
+  expect(document.body.textContent).toContain('Where the change began was not recorded')
+  expect(button('Approve').disabled).toBe(false)
 })
 
 it('records a drop without merging anything', async () => {
