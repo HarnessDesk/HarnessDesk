@@ -43,6 +43,17 @@ export const signedInOf = (status: AccountStatus | null): ClientAgentSignedIn =>
   return status.signInMethods.length > 0 ? 'no' : 'notNeeded'
 }
 
+/** Said when an agent stopped for want of a sign-in: which agent, and the step, which is the person's to take. */
+export const signInFirst = (ctx: HostContext, runtime: AgentRuntime, then: string, assistant = ctx.assistant !== undefined): string => {
+  const { name } = ctx.runtimes.infoOf(runtime).presentation
+  return assistant ? `${name} is signed out. Ask the person to sign in to it in HarnessDesk: agent_sign_in brings up the page. Then ${then}.`
+    : `${name} is signed out. Sign in to it in HarnessDesk, then try again.`
+}
+
+/** Whether the agent itself has just refused for want of a sign-in. One that only offers a sign-in may be working without. */
+export const refusedSignIn = async (runtime: AgentRuntime): Promise<boolean> =>
+  runtime.info.capabilities.account && Boolean((await within<AccountStatus | null>(() => readRuntimeAccount(runtime, true), null))?.refusal)
+
 /** The saved choices new work on this agent starts with. Anything else in the file is not one. */
 const savedDefaults = (ctx: HostContext, runtime: RuntimeId): Readonly<Record<string, OptionValue>> => {
   const all = ctx.state.state.preferences['draftValues']
@@ -164,7 +175,9 @@ const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
 async function starting(ctx: HostContext, runtime: AgentRuntime) {
   await ctx.runtimes.ensureStarted(runtime)
   const read = defaultsReader(ctx, runtime.info.id)
-  const declared = await read({})
+  const declared = await read({}).catch(async (error: unknown) => {
+    throw await refusedSignIn(runtime) ? Object.assign(new Error(signInFirst(ctx, runtime, 'call again')), { wireCode: 'refused' }) : error
+  })
   const stored = savedDefaults(ctx, runtime.info.id)
   const saved = modelFirst(stored, declared)
   // What the person let this agent do. A model without the control, or with it turned off, says nothing about it, and the choice is kept for the ones that have it.

@@ -279,6 +279,8 @@ test('a task from an assistant starts carefully, counts against the day, and is 
   assert.equal(await used(), 2)
 })
 
+
+
 // Codex did not keep a name given once its first turn was running, so the list showed the whole brief (2026-12-24).
 test('a task from an assistant has its name before its work begins, and one with no name of its own takes its first line', async t => {
   const { host, agent, assistant, work } = await rig(t)
@@ -296,6 +298,41 @@ test('a task from an assistant has its name before its work begins, and one with
   ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read', title: 'What price.js exports' }))
   ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read' }))
   assert.deepEqual(named, ['What price.js exports', 'Read price.js'])
+})
+
+test('a signed-out agent says who it is and what to do next, on a start, on its settings and in a task that ended for it', async t => {
+  const { host, agent, peer, assistant, work } = await rig(t)
+  await host.call('workspace/open', { path: work })
+  const client = await assistant({ start: true })
+  const told = (then: string) => `Tuned Agent is signed out. Ask the person to sign in to it in HarnessDesk: agent_sign_in brings up the page. Then ${then}.`
+  const task = { brief: 'Fix it', cwd: work, seat: { runtime: 'tuned' } }
+
+  const run = ok(await client.call('brief/start', task))
+  agent.opened[0]!.session.fail('Please log in. Use `/login`.', 'auth')
+  const read = ok(await client.call('brief/read', { run: run.run }))
+  assert.equal(read.outcome, 'failed')
+  assert.equal(read.error, `${told('start the task again')} It said: Please log in. Use \`/login\`.`)
+
+  agent.account = { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }], refusal: 'Authentication required' }
+  agent.createSession = async () => { throw new Error('Authentication required') }
+  const start = await client.call('brief/start', task)
+  assert.deepEqual([start.error?.code, start.error?.message], ['refused', told('call again')])
+  agent.reading = async () => { throw new Error('Authentication required') }
+  const shown = await client.call('client/agent', { runtime: 'tuned' })
+  assert.deepEqual([shown.error?.code, shown.error?.message], ['refused', told('call again')])
+
+  // Another program of the person's is told in their own terms.
+  const program = await peer()
+  await program.hello()
+  assert.match((await program.call('brief/start', { ...task, mode: 'read' })).error.message, /^Tuned Agent is signed out\. Sign in to it in HarnessDesk, then try again\.$/)
+
+  // An agent that only offers a sign-in was not stopped by one, so its own words stand.
+  agent.account = { accounts: [], signInMethods: [{ id: 'browser', label: 'Sign in', flow: 'browser' }] }
+  agent.reading = null
+  agent.createSession = async () => { throw new Error('The disk is full.') }
+  assert.equal((await client.call('brief/start', task)).error?.message, 'The disk is full.')
+
+
 })
 
 test('a task in a folder outside Git says its changes cannot be shown', async t => {

@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, turnWasStopped, turnId, wireCodeOf, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
 import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
-import { standsWide } from '../client-agents.js'
+import { refusedSignIn, signInFirst, standsWide } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
@@ -49,7 +49,7 @@ function lookup(ctx: HostContext, run: string, continuing = false) {
  * once it has, and as the brief is sent: an agent can take a minute to get that
  * far. A conversation opened for a brief that is then not sent is removed.
  */
-async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> {
+async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart, chosen?: (agent: AgentRuntime) => void): Promise<BriefRun> {
   assertAbsoluteCwd(params)
   if (params.commit !== undefined && params.mode !== 'read') refused('--commit requires --mode read.')
   if (params.continue && (params.cwd || params.seat || params.commit)) refused('A follow-up keeps its folder, seat and commit.')
@@ -62,6 +62,7 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const selected = previous?.runtime ?? params.seat?.runtime ?? preferences['activeRuntime']
   const agent = typeof selected === 'string' ? ctx.runtimes.get(selected) : ctx.runtimes.all()[0]
   if (!agent) refused('Choose an available agent on this desk.')
+  chosen?.(agent)
   await ctx.runtimes.ensureStarted(agent)
   const runtime = agent.info.id
   // Ordinary work needs no control held: the start below leaves every one on a choice that widens nothing, and `verify` reads it back.
@@ -179,12 +180,14 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
       const path = item.type === 'toolCall' && toolCallVerb(item) === 'fileChange' ? editedPathOf(item) : null
       return path ? [path] : []
     }) ?? []
+    const agent = turn?.error?.code === 'auth' ? ctx.runtimes.get(runtime) : null
     return {
       findings: [], ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),
-      ...(turn?.error ? { error: terminalText(turn.error.message, true) } : {}),
+      ...(turn?.error ? { error: terminalText(agent
+        ? `${signInFirst(ctx, agent, 'start the task again')} It said: ${turn.error.message}` : turn.error.message, true) } : {}),
     }
   }
   const withFindings = async (result: BriefResult) => ({
@@ -239,9 +242,12 @@ async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): P
 /** Said in their own code, so an assistant knows it is the person it has to ask. */
 const THE_PERSONS: ReadonlySet<string | null> = new Set(['assistantNotAllowed', 'folderNotOpen'])
 const started = async (ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> => {
-  try { return await start(ctx, params, assistant) }
+  let agent: AgentRuntime | undefined
+  try { return await start(ctx, params, assistant, one => { agent = one }) }
   catch (error) {
     if (assistant && THE_PERSONS.has(wireCodeOf(error))) throw error
+    // What the desk refused itself says what to do. The agent's own refusal for want of a sign-in does not.
+    if (agent && wireCodeOf(error) !== 'refused' && await refusedSignIn(agent)) return refused(signInFirst(ctx, agent, 'call again', assistant !== undefined))
     return refused(error instanceof Error ? error.message : String(error))
   }
 }
