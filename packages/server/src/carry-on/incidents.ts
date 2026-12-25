@@ -153,6 +153,9 @@ export class CarryOnCapacityError extends Error {}
 /** The live states: an incident in one of these is still the conversation's. */
 export const LIVE_STATES: ReadonlySet<CarryOnState> = new Set(['deciding', 'asked', 'waiting-reset', 'sending'])
 
+/** The account an agent says is signed in: the identity it tells accounts apart by, when it has one, and what it shows. */
+export interface CarryOnAccount { readonly id?: string; readonly shown?: string }
+
 export interface CarryOnRecord {
   readonly incidentId: string
   readonly runtime: string
@@ -203,10 +206,12 @@ export interface CarryOnRecord {
   readonly uncertain?: true
   /** The person chose "Wait until reset" on this card: their yes to going on at that one reset, whoever is there then. */
   readonly agreed?: true
-  /** Who was signed in when they did, as a digest: the yes is for that account. Absent when the agent did not say. */
-  readonly agreedFor?: string
+  /** Who was signed in when they did, as digests: the yes is for that account. Absent when the agent did not say. */
+  readonly agreedFor?: CarryOnAccount
   /** Counts the questions this incident has asked, each about a limit of its own; absent for the first. */
   readonly question?: number
+  /** The agents it ran out on before this one, kept by name: an account removed since still says whose it was. */
+  readonly agents?: readonly string[]
   /** Markers still to be written, oldest first. */
   readonly unwritten?: readonly CarryOnUnwritten[]
   readonly reservation?: { readonly id: string; readonly slots: number; readonly ceilingBytes: number; readonly action: 'move' | 'retry' | 'wait' | 'stop'; readonly stage: 'reserved' | 'effect' | 'awaitingReceipt'; readonly markerIds: readonly string[]; readonly incarnation?: string; readonly baseFileIdentity: string | null; readonly baseVersion: 1 }
@@ -266,6 +271,8 @@ const receiptOk = (value: unknown): boolean => {
     Number.isInteger(v['ceilingBytes']) && (v['ceilingBytes'] as number) > 0 && (v['ceilingBytes'] as number) <= CARRY_ON_LEDGER_BYTES &&
     (v['uncertain'] === undefined || v['uncertain'] === true)
 }
+const accountOk = (value: unknown): boolean => !!value && typeof value === 'object' && !Array.isArray(value) &&
+  optionalShort((value as Record<string, unknown>)['id'], 100) && optionalShort((value as Record<string, unknown>)['shown'], 100)
 const reservationOk = (value: unknown): boolean => {
   if (value === undefined) return true
   const v = value as Record<string, unknown> | null
@@ -297,7 +304,8 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
     (v['turnStartedAt'] === undefined || isTimestamp(v['turnStartedAt'])) && optionalShort(v['note'], 300) &&
     (v['handled'] === undefined || Array.isArray(v['handled']) && (v['handled'] as unknown[]).length <= HANDLED_LIMIT &&
       (v['handled'] as unknown[]).every(entry => short(entry, 1000))) &&
-    (v['uncertain'] === undefined || v['uncertain'] === true) && (v['agreed'] === undefined || v['agreed'] === true) && optionalShort(v['agreedFor'], 100) &&
+    (v['uncertain'] === undefined || v['uncertain'] === true) && (v['agreed'] === undefined || v['agreed'] === true) && (v['agreedFor'] === undefined || accountOk(v['agreedFor'])) &&
+    (v['agents'] === undefined || Array.isArray(v['agents']) && (v['agents'] as unknown[]).length <= 16 && (v['agents'] as unknown[]).every(entry => short(entry))) &&
     (v['question'] === undefined || Number.isSafeInteger(v['question']) && (v['question'] as number) > 0) && reservationOk(v['reservation']) &&
     (v['unwritten'] === undefined || Array.isArray(v['unwritten']) && (v['unwritten'] as unknown[]).length <= UNWRITTEN_LIMIT &&
       (v['unwritten'] as unknown[]).every(unwritten))
@@ -445,7 +453,7 @@ class CarryOnLedger {
       const value = next && typeof next === 'object' && !Array.isArray(next) ? next as Record<string, unknown> : {}
       return Object.entries(old as Record<string, unknown>).every(([field, data]) => known.includes(field) || isDeepStrictEqual(data, value[field]))
     }
-    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','agreed','agreedFor','question','unwritten','reservation']) ||
+    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','agreed','agreedFor','question','agents','unwritten','reservation']) ||
       !preservesUnknown(previous.from, record.from, ['name','account','model']) || !preservesUnknown(previous.to, record.to, ['name','account','model']) ||
       !preservesUnknown(previous.link, record.link, ['runtime','sessionId']) || !preservesUnknown(previous.watch, record.watch, ['runtime','sessionId','pending','skip','turnId']))) {
       throw new CarryOnCapacityError('Unknown carry-on history must be preserved.')

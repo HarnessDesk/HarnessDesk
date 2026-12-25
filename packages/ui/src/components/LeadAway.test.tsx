@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
 import { createLeadFixtureStore } from '../preview/frames-lead'
 import { LeadPage } from './LeadPage'
-import { LeadRecap, useLeadPresence, leadAsksAt, useLeadAsks, leadDigestLine, leadDigestNote, leadDigestSections, leadDigestTitle } from './LeadAway'
+import { LEAD_PRESENCE_IDLE_MS, LeadRecap, leadPresenceLooking, useLeadPresence, leadAsksAt, useLeadAsks, leadDigestLine, leadDigestNote, leadDigestSections, leadDigestTitle } from './LeadAway'
 import { openExternal } from '../lib/desktop'
 import { leadDigestTarget } from './LeadRefs'
 import { leadDigestMore } from '@harnessdesk/protocol'
@@ -51,6 +51,23 @@ it('shows the host digest at the top, names this window to the host, and replace
   expect(read.params.active).toBe(true)
   expect(localStorage.getItem('hd-lead-seen-v1')).toBeNull()
   expect(localStorage.getItem('hd-lead-device-v1')).toMatch(/^[0-9a-f]{24}$/)
+})
+
+it('a window nobody uses says so, also when a card in it takes the focus; the first key after says they are back', async () => {
+  const { calls, show } = await mount()
+  await show(false)
+  const now = vi.spyOn(Date, 'now'), start = Date.now()
+  clean.push(() => now.mockRestore())
+  const reads = () => calls.filter(call => call.method === 'lead/presence/read')
+  now.mockReturnValue(start + LEAD_PRESENCE_IDLE_MS + 1_000)
+  const before = reads().length, field = document.body.appendChild(document.createElement('input'))
+  clean.push(() => field.remove())
+  await act(async () => { field.focus(); window.dispatchEvent(new Event('focus')) })
+  expect(leadPresenceLooking()).toBe(false)
+  expect(reads()).toHaveLength(before)
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })) })
+  expect(reads()).toHaveLength(before + 1)
+  expect(reads().at(-1)!.params.active).toBe(true)
 })
 
 it('each item the desk can find opens it: a chat, a decision card, a pull request; one it cannot stays a reading', async () => {
@@ -271,7 +288,7 @@ it('#2147: an hour in other pages is an hour looked at, and opening the Lead aga
   await show(false)
   const before = reads().length
   for (let minute = 0; minute < 60; minute++) {
-    await act(async () => { window.dispatchEvent(new Event('pointermove')); vi.advanceTimersByTime(60_000) })
+    await act(async () => { window.dispatchEvent(new MouseEvent('pointermove', { screenX: minute })); vi.advanceTimersByTime(60_000) })
   }
   const away = reads().slice(before)
   // The window kept telling the host it was looked at, so the desk never sees an absence in that hour.

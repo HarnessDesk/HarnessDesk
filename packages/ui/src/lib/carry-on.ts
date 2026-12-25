@@ -90,6 +90,13 @@ export const keptCarryOnWords = (entry: { readonly title: string; readonly body?
 export const CARRY_ON_BILLING_LINE = 'Add credit to that account, or carry on with another account or agent'
 
 /**
+ * The id an incident's inbox copy is kept under, one for each question: what to do about a limit, whether to go on after
+ * its reset, and the same again each time a conversation that went on runs out.
+ */
+export const carryOnKept = (one: Pick<CarryOnIncidentView, 'incidentId' | 'question' | 'choices' | 'state'>): string =>
+  `carry-on:${one.incidentId}${one.question ? `:${one.question}` : ''}:${one.choices.continue ? 'back' : one.state}`
+
+/**
  * The kept copy of one state of an incident, or nothing for a state that is
  * not news (`deciding`, `sending`, `cleared`): the card and the transcript's
  * marker are where those show.

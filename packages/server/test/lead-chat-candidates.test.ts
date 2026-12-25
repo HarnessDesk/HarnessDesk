@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { AgentRuntime, RateLimits } from '@harnessdesk/protocol'
+import type { RateLimits } from '@harnessdesk/protocol'
 import { leadChatCandidates } from '../src/lead/chat-candidates.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 
-const alone = (runtime: AgentRuntime): string => String(runtime.info.id)
+const alone = (runtime: string): string => runtime
 
 test('candidate reads refresh reached limits after reset and never expose backend ids', async () => {
   const runtime = new FakeRuntime()
@@ -29,8 +29,10 @@ test('one model of an agent being out leaves the agent a candidate, and an accou
 test('other agents come first, and another account of the agent that ran out comes last', async () => {
   // Which agent an account belongs to is the host's to say: a runtime carries no slot of its own.
   const all = ['alpha', 'alpha-2', 'beta'].map(id => new FakeRuntime({ id: id as never, name: id }))
-  const agentOf = (runtime: AgentRuntime) => String(runtime.info.id).replace(/-2$/, '')
+  const agentOf = (runtime: string) => runtime.replace(/-2$/, '')
   assert.deepEqual((await leadChatCandidates(all, 'alpha:chat-1', new Map(), agentOf)).map(one => one.agent), ['beta', 'alpha-2'])
+  // The one that ran out may have signed out since, and is not among them any more.
+  assert.deepEqual((await leadChatCandidates(all.slice(1), 'alpha:chat-1', new Map(), agentOf)).map(one => one.agent), ['beta', 'alpha-2'])
 })
 
 test('an unresponsive sign-in read is bounded and cannot block another candidate', async () => {

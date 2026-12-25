@@ -2675,7 +2675,8 @@ not start asks again and says why.
 
 When the reset comes, the conversation goes on by itself, once and on the same
 account, in three cases: the person chose **Wait until reset** on that card, which
-is their yes for that one reset and the account signed in then; they are there, because a window was used or a
+is their yes for that one reset and the account signed in then (with another signed in,
+or none it can tell, it asks); they are there, because a window was used or a
 message sent from a paired phone in the last ten minutes; or the agent has **Work
 when I'm away** on. Otherwise nothing is sent, whatever the rule says, and the card
 asks: "Codex · work's usage limit has reset.", with **Continue**, **Stop** and the

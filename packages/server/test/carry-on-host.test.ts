@@ -53,10 +53,11 @@ interface Rig {
 }
 
 /** One agent with two accounts over one store (unless `sibling` is off), and a second agent. */
-const rig = async (t: TestContext, options: { readonly sibling?: boolean; readonly hereMs?: number } = {}): Promise<Rig> => {
+const rig = async (t: TestContext, options: { readonly sibling?: boolean; readonly account?: boolean; readonly gateway?: boolean; readonly hereMs?: number } = {}): Promise<Rig> => {
   const stateDir = await mkdtemp(join(tmpdir(), 'harnessdesk-carry-on-'))
-  const primary = new FakeRuntime({ id: PRIMARY, accountLabel: 'work', sessionStore: STORE })
-  const sibling = options.sibling === false ? null : new FakeRuntime({ id: SIBLING, name: 'Fake Runtime', accountLabel: 'personal', sessionStore: STORE })
+  const signsIn = options.account ? { capabilities: { account: true } } : {}
+  const primary = new FakeRuntime({ ...signsIn, id: PRIMARY, accountLabel: 'work', sessionStore: STORE })
+  const sibling = options.sibling === false ? null : new FakeRuntime({ ...signsIn, id: SIBLING, name: 'Fake Runtime', accountLabel: 'personal', sessionStore: STORE })
   const other = new FakeRuntime({ id: OTHER, name: 'Other Agent', accountLabel: 'Jane Doe' })
   const otherRead = other.readSession.bind(other)
   other.readSession = async id => ({ ...await otherRead(id), runtime: OTHER })
@@ -64,7 +65,7 @@ const rig = async (t: TestContext, options: { readonly sibling?: boolean; readon
   const accounts = {
     canAdd: () => false,
     slotOf: (info: RuntimeInfo) => String(info.id).startsWith('fake')
-      ? { agent: PRIMARY, home: null, removable: info.id !== PRIMARY }
+      ? { agent: PRIMARY, home: null, removable: info.id !== PRIMARY, ...(options.gateway && info.id === SIBLING ? { gateway: { name: 'Gateway' } } : {}) }
       : null,
     add: async () => { throw new Error('unused') },
     remove: async () => { throw new Error('unused') },
@@ -295,6 +296,32 @@ test('an answer naming a target that is no longer offered is refused as stale, a
     .call('carryOn/decide', { incidentId: asked.incidentId, choice: 'stop', always: false })
     .then(() => null, (error: unknown) => error as Error & { code?: string })
   assert.equal(again?.code, 'carryOnStale')
+})
+
+test('an account with nobody signed in says so in the list; one that pays through a gateway has none to sign in to', async t => {
+  for (const gateway of [false, true]) {
+    const r = await rig(t, { account: true, gateway })
+    await prefer(r, 'ask')
+    r.sibling!.loggedOut = true
+    r.sibling!.signInDriveable = true
+    await r.client.call('runtime/account', { runtime: SIBLING })
+    await stuck(r)
+    await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
+    assert.deepEqual(changes(r).find(one => one.state === 'asked')!.others.map(one => [one.runtime, one.state]), [[SIBLING, gateway ? 'apiKey' : 'signedOut']])
+  }
+})
+
+test('"Wait until reset" is for the account signed in when it was pressed', async t => {
+  const r = await rig(t, { account: true, sibling: false, hereMs: 1 })
+  await prefer(r, 'ask')
+  await stuckUntil(r, Date.now() + 3_000)
+  await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
+  const asked = changes(r).find(one => one.state === 'asked')!
+  await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
+  r.primary.getAccount = async () => ({ accounts: [{ kind: 'apiKey', label: 'other' }], signInMethods: [] })
+  await r.client.until(() => changes(r).some(one => one?.choices.continue === true), 15_000, 'the question after the reset')
+  assert.equal(changes(r).findLast(one => one !== null)?.note, 'The account signed in may not be the one you chose to wait for')
+  assert.equal(goneOn(r), 0)
 })
 
 test('a malformed answer never reaches the host', async t => {

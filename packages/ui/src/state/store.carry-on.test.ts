@@ -103,6 +103,17 @@ describe('carry-on in the store', () => {
     expect(store.getSnapshot().carryOnIncidents.has(KEY)).toBe(false)
   })
 
+  it('a conversation that went on and ran out again asks anew: its question is kept beside the first', () => {
+    push(incident())
+    push(incident({ question: 1 }))
+    const kept = () => store.getSnapshot().inbox.filter(entry => entry.kind === 'usage:carry-on').map(entry => [entry.id, entry.read]).sort()
+    expect(kept()).toEqual([['carry-on:incident-1:1:asked', false], ['carry-on:incident-1:asked', true]])
+    push(incident({ question: 1 }))
+    expect(kept()).toHaveLength(2)
+    push(null)
+    expect(kept()).toEqual([['carry-on:incident-1:1:asked', true], ['carry-on:incident-1:asked', true]])
+  })
+
   it('a limit that has reset is a second question: kept once, unread, and the first is settled', () => {
     push(incident())
     const back = incident({ choices: { ...incident().choices, wait: false, continue: true } })

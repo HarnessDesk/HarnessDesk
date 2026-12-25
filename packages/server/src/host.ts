@@ -5631,7 +5631,7 @@ export class Host {
         busy: id => this.#leadChatBusy(id),
         candidates: exclude => leadChatCandidates(this.#phoneWorkView().startableAgents().flatMap(id => {
           const runtime = this.#runtimes.get(id); return runtime ? [runtime] : []
-        }), exclude, this.#leadChatLimits, runtime => this.#agentOf(runtime)),
+        }), exclude, this.#leadChatLimits, id => { const runtime = this.#runtimes.get(runtimeId(id)); return runtime ? this.#agentOf(runtime) : id }),
         limits: async id => {
           const runtime = runtimeId(id.slice(0, id.indexOf(':')))
           const cached = this.#leadChatLimits.get(runtime), agent = this.#runtimes.get(runtime)
@@ -8237,13 +8237,15 @@ export class Host {
       mayGoOn: id => this.#mayGoOn(id),
       signedInAs: async id => {
         const runtime = runtimeOf(id)
-        if (!runtime?.info.capabilities.account) return null
+        if (!runtime?.info.capabilities.account) return {}
         let timer: ReturnType<typeof setTimeout> | undefined
-        const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000); timer.unref() })
+        const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })
         try {
-          const read = await Promise.race([runtime.getAccount(), late])
+          // An agent at rest answers with the account it last had, or with none.
+          await Promise.race([this.#ensureStarted(runtime).catch(() => {}), late])
+          const [snapshot, read] = await Promise.all([Promise.race([runtime.accountIdentitySnapshot?.().catch(() => null), late]), Promise.race([runtime.getAccount().catch(() => null), late])])
           const names = (read?.accounts ?? []).filter(one => !one.anonymous).map(one => `${one.kind} ${one.email ?? one.label}`)
-          return names.length ? names.sort().join('\n') : null
+          return { ...(snapshot ? { id: snapshot.key } : {}), ...(names.length ? { shown: names.sort().join('\n') } : {}) }
         } finally { clearTimeout(timer) }
       },
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
@@ -18855,6 +18857,9 @@ export class Host {
 
   /** Whether this agent wants a sign-in, from its latest account read or a usage read its service refused. */
   #needsSignIn(id: RuntimeId): boolean {
+    // One that pays through a gateway has no account to sign in to, whatever its agent says of itself.
+    const runtime = this.#runtimes.get(id)
+    if (runtime && this.options.accounts?.slotOf(runtime.info)?.gateway) return false
     const account = this.#runtimeCache.get(String(id)).account
     const required = this.#signInRequired.get(id)
     if (required ?? (account && !account.unchecked && !account.accounts.length &&

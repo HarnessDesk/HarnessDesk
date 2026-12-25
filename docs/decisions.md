@@ -11710,7 +11710,10 @@ it, for the Lead alone.
   used, and nothing of it is kept. An open window nobody touches is not somebody there,
   nor is one where a card opened and took the focus.
 - **A yes is for the account that ran out.** With somebody else signed in when the reset
-  comes, the desk asks. It keeps a digest to tell them apart, never a name.
+  comes, the desk asks, whoever is there. It looks after it has opened the conversation
+  and before it sends anything, since an agent at rest answers with the account it had
+  before. An agent that said who it was and now does not is asked about too. The desk
+  keeps digests to tell accounts apart, never a name.
 - **An answer is to one question.** A conversation that went on and ran out again asks anew,
   and an answer still on its way to the question before is refused. A box ticked before
   the reset is not a rule after it.

@@ -208,6 +208,9 @@ test('an agent stands for one account, the first signed in, and one that ran out
   const back = decide(input(later), NOW)
   assert.ok(back.kind === 'ask' && back.target === null && back.others.map(one => one.runtime).join() === 'codex-2')
   assert.equal(decide(input({ ...later, choice: 'switch' }), NOW).kind, 'stop', 'nor by an answer that names nobody')
+  // Also when the account it ran out on is gone since, and only the agent's name is left.
+  const gone = decide(input({ ...later, candidates: [sibling()], before: ['codex'] }), NOW)
+  assert.ok(gone.kind === 'ask' && gone.target === null && gone.others.map(one => one.runtime).join() === 'codex-2')
   const on = decide(input({ ...later, candidates: [...later.candidates, third()] }), NOW)
   assert.ok(on.kind === 'move' && on.target.runtime === 'cursor')
 })

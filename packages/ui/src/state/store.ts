@@ -228,7 +228,7 @@ import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPre
 import { readAccountPools, type AccountPool } from '../lib/account-pool'
 import { invalidateInstalledAgents } from '../lib/first-run'
 import { canBeFixedInATerminal, readyInsteadOf } from '../lib/readiness'
-import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
+import { carryOnInboxTitle, carryOnKept, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
 import { applyProfile, readAppIcon, readProfile, sameProfile, storedProfile, type ProfilePatch } from '../lib/profile'
@@ -894,11 +894,10 @@ export class AppStore {
 
   /** Marks read every kept carry-on question this window no longer sees asked. */
   #settleAnsweredCarryOn(): void {
-    const asked = new Set([...this.#snapshot.carryOnIncidents.values()].filter(entry => entry.state === 'asked').map(entry => entry.incidentId))
+    const asked = new Set([...this.#snapshot.carryOnIncidents.values()].filter(entry => entry.state === 'asked').map(carryOnKept))
     const answered = this.#snapshot.inbox.filter(entry => {
       if (entry.read || entry.kind !== 'usage:carry-on') return false
-      const match = /^carry-on:(.+):(?:asked|back)$/.exec(entry.id)
-      return match !== null && !asked.has(match[1]!)
+      return /^carry-on:.+:(?:asked|back)$/.test(entry.id) && !asked.has(entry.id)
     })
     if (answered.length > 0) this.#setInbox(answered.reduce((inbox, entry) => markedRead(inbox, entry.id), this.#snapshot.inbox))
   }
@@ -978,16 +977,14 @@ export class AppStore {
   }
 
   #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
-    // What to do about a limit is one question, and whether to go on after its reset another: each is kept once.
-    const kept = (one: CarryOnIncidentView) => `carry-on:${one.incidentId}:${one.choices.continue ? 'back' : one.state}`
     // An answered question is no longer waiting on anybody.
-    if (previous?.state === 'asked' && (incident?.state !== 'asked' || kept(incident) !== kept(previous))) {
-      const asked = kept(previous)
+    if (previous?.state === 'asked' && (incident?.state !== 'asked' || carryOnKept(incident) !== carryOnKept(previous))) {
+      const asked = carryOnKept(previous)
       if (this.#snapshot.inbox.some(entry => entry.id === asked && !entry.read)) this.markInboxRead(asked)
     }
-    if (!incident || incident.owner !== 'chat' || (previous && kept(previous) === kept(incident))) return
+    if (!incident || incident.owner !== 'chat' || (previous && carryOnKept(previous) === carryOnKept(incident))) return
     const title = carryOnInboxTitle(incident)
-    const id = kept(incident)
+    const id = carryOnKept(incident)
     if (!title || surfaceFor(this.#snapshot.noticePolicy, 'usage:carry-on') === null) return
     // Kept once: keeping again would mark a read copy unread.
     if (this.#snapshot.inbox.some(entry => entry.id === id)) return

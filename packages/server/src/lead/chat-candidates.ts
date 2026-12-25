@@ -17,10 +17,10 @@ const within = async <T>(read: () => Promise<T>, timeoutMs: number): Promise<T |
  * the same agent. Read-through only: never starts a runtime or shadows its account/configuration.
  */
 export const leadChatCandidates = async (runtimes: readonly AgentRuntime[], exclude: string | undefined,
-  latest: ReadonlyMap<string, RateLimits>, /** The agent an account belongs to: the host knows, a runtime does not. */ agentOf: (runtime: AgentRuntime) => string,
+  latest: ReadonlyMap<string, RateLimits>, /** The agent an account belongs to, by its id: the host knows, also for one that can't start now. */ agentOf: (runtime: string) => string,
   timeoutMs = READ_DEADLINE_MS): Promise<readonly (LeadChatCandidate & { readonly agent: string })[]> => {
   const source = exclude?.slice(0, exclude.indexOf(':'))
-  const stuck = runtimes.find(runtime => runtime.info.id === source), same = (runtime: AgentRuntime) => stuck !== undefined && agentOf(runtime) === agentOf(stuck)
+  const same = (runtime: AgentRuntime) => source !== undefined && agentOf(String(runtime.info.id)) === agentOf(source)
   const rest = runtimes.filter(runtime => runtime.info.id !== source)
   const choices = await Promise.all([...rest.filter(runtime => !same(runtime)), ...rest.filter(same)].slice(0, 8).map(async runtime => {
     const info = runtime.info

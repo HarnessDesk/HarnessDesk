@@ -54,6 +54,8 @@ export interface DecideInput {
   /** In the person's pool order; ranked here by tier. */
   readonly candidates: readonly CarryOnCandidate[]
   readonly tried: readonly string[]
+  /** The agents it ran out on before this one, also when their accounts are gone since. */
+  readonly before?: readonly string[]
   readonly hops: number
   /** A seat whose run is at or over its budget never moves. */
   readonly overBudget?: boolean
@@ -97,8 +99,8 @@ export const targetStateOf = (candidate: CarryOnCandidate): CarryOnTargetState |
   !candidate.signedIn ? 'signedOut' : candidate.gateway ? 'apiKey' : candidate.tier >= 2 ? 'nearlyOut' : undefined
 
 /** The agents this conversation has already run out or been tried on: the one it is on now, and those before it. */
-export const agentsTried = (input: Pick<DecideInput, 'stuck' | 'candidates' | 'tried'>): ReadonlySet<string> =>
-  new Set([input.stuck.agent, ...input.candidates.filter(candidate => input.tried.includes(candidate.runtime)).map(candidate => candidate.agent)])
+export const agentsTried = (input: Pick<DecideInput, 'stuck' | 'candidates' | 'tried' | 'before'>): ReadonlySet<string> =>
+  new Set([input.stuck.agent, ...input.before ?? [], ...input.candidates.filter(candidate => input.tried.includes(candidate.runtime)).map(candidate => candidate.agent)])
 
 /**
  * The other agent the card offers first, and a rule takes: the best one with room. Each agent stands for one account,
