@@ -96,7 +96,8 @@ and a repeat that changes nothing for that browser is not sent.
 
 A Team's run page (`workspace/team/run/read`) is cut the same way
 (`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
-without the name of whoever started the Run (`startedByName`) and without
+without the name of whoever started or stopped the Run (`startedByName`,
+`stoppedByName`) and without
 each need's `session` and `request`, the ids the answer calls take and a
 browser can never make. A field added to the phone's page later reaches no
 browser unless it is named there. The one answer a browser gets whole is the

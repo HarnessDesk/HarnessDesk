@@ -100,6 +100,11 @@ describe('crossings', () => {
     expect(crossings(before, after, nameFor, RUNTIMES, NOON)).toEqual([])
   })
 
+  it('says nothing about a model nobody is using, whatever its limit crosses', () => {
+    const model = (usedPercent: number): UsageLane => lane({ id: 'weekly:fable', scope: 'Fable', usedPercent, inactive: true })
+    expect(crossings([report('claude', [model(79)])], [report('claude', [model(100)])], nameFor, RUNTIMES, NOON)).toEqual([])
+  })
+
   it('ignores a lane whose usage the source never reported', () => {
     const before = [report('claude', [lane({ usedPercent: 0, usageKnown: false })])]
     const after = [report('claude', [lane({ usedPercent: 99, usageKnown: false })])]
@@ -286,6 +291,38 @@ describe('conditionFor', () => {
     expect(condition?.title).toBe('Claude Code will run out before it refills')
     expect(condition?.detail).toContain('60% left')
     expect(condition?.detail).toContain('At the average pace this period')
+  })
+
+  it('says nothing about the agent when only one model’s own limit runs low', () => {
+    // Fable at 97% was announced as "Claude will run out", over a chat on another model (2026-12-24).
+    const low = lane({ id: 'weekly:fable', usedPercent: 97, resetsAt: NOON + 4.5 * DAY, scope: 'Fable' })
+    expect(conditionFor(id('claude'), [report('claude', [low])], nameFor, NOON)).toBeNull()
+    // With the account's own weekly beside it, that one is what is said.
+    const own = lane({ usedPercent: 96, resetsAt: NOON + 4.5 * DAY })
+    expect(conditionFor(id('claude'), [report('claude', [low, own])], nameFor, NOON)?.detail).toContain('Weekly has 4% left')
+  })
+
+  it('warns about the limit that runs out first, past a healthy session that leads the card', () => {
+    const session = lane({ id: 'session', label: 'Session', usedPercent: 10, windowMinutes: 300, resetsAt: NOON + 2.5 * 3_600_000 })
+    const weekly = lane({ usedPercent: 96, resetsAt: NOON + 4.5 * DAY })
+    const monthly = lane({ id: 'monthly', label: 'Monthly', usedPercent: 60, windowMinutes: 30 * 24 * 60, resetsAt: NOON + 20 * DAY })
+    const fable = lane({ id: 'weekly:fable', usedPercent: 97, resetsAt: NOON + 4.5 * DAY, scope: 'Fable' })
+    const condition = conditionFor(id('claude'), [report('claude', [session, monthly, weekly, fable])], nameFor, NOON)
+    expect(condition?.detail).toContain('Weekly has 4% left')
+    expect(condition?.left).toBe(4)
+    expect(condition?.key).toContain(':weekly:')
+    // The session is the one that ends first when it is the one going fast.
+    const racing = conditionFor(id('claude'), [report('claude', [{ ...session, usedPercent: 99 }, weekly])], nameFor, NOON)
+    expect(racing?.detail).toContain('Session has 1% left')
+    // A session with room and a week that lasts say nothing.
+    expect(conditionFor(id('claude'), [report('claude', [session, { ...weekly, usedPercent: 5 }, fable])], nameFor, NOON)).toBeNull()
+  })
+
+  it('is not out, and warns of nothing, because a model nobody is using is spent', () => {
+    const spent = lane({ id: 'weekly:fable', usedPercent: 100, resetsAt: NOON + 4.5 * DAY, scope: 'Fable', severity: 'critical', inactive: true })
+    expect(conditionFor(id('claude'), [report('claude', [lane({ usedPercent: 5 }), spent])], nameFor, NOON)).toBeNull()
+    // Alone it is no reading of the account, so it cannot say that the account is out.
+    expect(conditionFor(id('claude'), [report('claude', [spent])], nameFor, NOON)).toBeNull()
   })
 
   it('keys a condition on the window, not on the sentence that moves', () => {

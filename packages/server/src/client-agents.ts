@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 
 import {
-  findOption, phonePermissionValues, recommendedOptionValues, refuseOptionValue,
+  findOption, isSignInRefusal, phonePermissionValues, recommendedOptionValues, refuseOptionValue,
   type AccountStatus, type AgentRuntime, type ClientAgent, type ClientAgentDetail, type ClientAgentOption, type ClientAgentSignedIn,
   type ClientProject, type ConfigOption, type OptionValue, type RuntimeId,
 } from '@harnessdesk/protocol'
@@ -30,7 +30,8 @@ const SETTABLE: ReadonlySet<string> = new Set(['model', 'thought_level', '_speed
 
 const refused = (message: string): never => { throw Object.assign(new Error(message), { wireCode: 'refused' }) }
 
-const within = <T>(read: () => T | Promise<T>, otherwise: T, ms = READ_MS): Promise<T> => new Promise(resolve => {
+/** What a read said, or `otherwise` when it failed or took longer. The read itself is not stopped. */
+export const within = <T>(read: () => T | Promise<T>, otherwise: T, ms = READ_MS): Promise<T> => new Promise(resolve => {
   const timer = setTimeout(() => resolve(otherwise), ms)
   void Promise.resolve().then(read).then(resolve, () => resolve(otherwise)).finally(() => clearTimeout(timer))
 })
@@ -42,6 +43,21 @@ export const signedInOf = (status: AccountStatus | null): ClientAgentSignedIn =>
   if (status.unchecked) return 'unknown'
   return status.signInMethods.length > 0 ? 'no' : 'notNeeded'
 }
+
+/** A command by the name its caller has for it: an assistant's tool, or what a person types. */
+export const called = (name: string, assistant: boolean): string => assistant ? name.replace(/[ -]/g, '_') : `harnessdesk ${name}`
+
+/** Said when an agent stopped for want of a sign-in: which agent, and the step, which is the person's to take. */
+export const signInFirst = (ctx: HostContext, runtime: AgentRuntime, then: string, assistant = ctx.assistant !== undefined): string => {
+  const { name } = ctx.runtimes.infoOf(runtime).presentation
+  const { noWindow } = ctx.assistants
+  return !assistant ? `${name} is signed out. Sign in to it ${noWindow ? 'on that computer' : 'in HarnessDesk'}, then try again.`
+    : `${name} is signed out. Ask the person to sign in to it ${noWindow ? 'on that computer.' : 'in HarnessDesk: agent_sign_in brings up the page.'} Then ${then}.`
+}
+
+/** The agent a program named. One the desk does not have is said with where the names are: a program types them. */
+export const agentCalled = (ctx: HostContext, id: string, assistant = ctx.assistant !== undefined): AgentRuntime =>
+  ctx.runtimes.get(id) ?? refused(`No agent called ${id} on this desk. ${called('agents', assistant)} lists the ones there are.`)
 
 /** The saved choices new work on this agent starts with. Anything else in the file is not one. */
 const savedDefaults = (ctx: HostContext, runtime: RuntimeId): Readonly<Record<string, OptionValue>> => {
@@ -160,11 +176,17 @@ const defaultsReader = (ctx: HostContext, runtime: RuntimeId) => {
   })
 }
 
+/** A read of an agent's settings that failed, said as the sign-in it wanted when that is why. */
+const unread = (ctx: HostContext, runtime: AgentRuntime) => (error: unknown): never => {
+  if (isSignInRefusal(error)) return refused(signInFirst(ctx, runtime, 'call again'))
+  throw error
+}
+
 /** What new work starts with now: the saved choices the agent still takes, and the controls as they then read. */
 async function starting(ctx: HostContext, runtime: AgentRuntime) {
   await ctx.runtimes.ensureStarted(runtime)
   const read = defaultsReader(ctx, runtime.info.id)
-  const declared = await read({})
+  const declared = await read({}).catch(unread(ctx, runtime))
   const stored = savedDefaults(ctx, runtime.info.id)
   const saved = modelFirst(stored, declared)
   // What the person let this agent do. A model without the control, or with it turned off, says nothing about it, and the choice is kept for the ones that have it.
@@ -192,7 +214,7 @@ function inTurn<T>(ctx: HostContext, runtime: RuntimeId, work: () => Promise<T>)
 }
 
 export async function clientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId }): Promise<ClientAgentDetail> {
-  const runtime = ctx.runtimes.resolve(params)
+  const runtime = agentCalled(ctx, params.runtime)
   if (runtime.health().state === 'unavailable') return { ...await agentOf(ctx, runtime), options: [] }
   const { options } = await starting(ctx, runtime)
   return { ...await agentOf(ctx, runtime), options: options.map(option => optionOf(options, option)) }
@@ -204,7 +226,7 @@ export async function clientAgent(ctx: HostContext, params: { readonly runtime: 
  * answered it would use.
  */
 export function setClientAgent(ctx: HostContext, params: { readonly runtime: RuntimeId; readonly set: Readonly<Record<string, OptionValue>> }): Promise<ClientAgentDetail> {
-  const runtime = ctx.runtimes.resolve(params)
+  const runtime = agentCalled(ctx, params.runtime)
   return inTurn(ctx, runtime.info.id, () => changeAgent(ctx, runtime, params))
 }
 

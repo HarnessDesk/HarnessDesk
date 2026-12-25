@@ -94,6 +94,11 @@ export const MCP_RUN_WAIT_MAX = 3600
 /** Flags no tool offers. */
 const DROPPED = new Set(['home', 'json', 'traceWire', 'yes', 'unattended', 'watch', 'until', 'seats', 'briefFile', 'contextFile'])
 const LISTS = new Set(['input', 'seat', 'set'])
+/** One item of each list, for the refusal of a call that sent it another way. */
+const LIST_ITEM: Readonly<Record<string, string>> = { input: 'brief=Fix the login', seat: 'reviewer=agent-id', set: 'effort=low' }
+/** What an item of each list looks like. A Flow's input may be left empty; a seat or a setting is always something. */
+const itemPattern = (key: string): string => key === 'input' ? '^[^=]+=[\\s\\S]*$' : '^[^=]+=[\\s\\S]+$'
+const listForm = (key: string): string => `${key} is a list of at most 32, each name=value, for example ["${LIST_ITEM[key] ?? 'name=value'}"]`
 /**
  * What one tool leaves out of its command or insists on. A task's words come in
  * the call, never from a file on the person's machine, and its end is waited for
@@ -187,16 +192,16 @@ const MCP_COPY: Readonly<Record<string, { description?: string; returns?: string
   },
   'run wait': {
     description: 'Waits for a task or a Flow run to finish or need the person, up to the requested timeout. When it needs the person, they answer in HarnessDesk; then call this again.',
-    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged`; a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8).',
+    returns: '`run`, `exit` and `ended`. A task adds `outcome`, `lastMessage` (what the agent said at the end) and `filesChanged` (only the files the agent reported: one it wrote with a command is missing, so read `run_changes` for what changed); a Flow adds `state` and `reason`. The ending is `settled` (0), `needsPerson` (5), `stoppedOrStalled` (7) or `timeout` (8). `next` says what to do when it has not ended.',
   },
   connect: {
-    description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
-    returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left).',
+    description: 'Opens HarnessDesk on this computer if it is not running, and connects to it. Call this first. The first time, HarnessDesk asks the person whether to allow this assistant; set start or settings to true when the task will need them, so the person is asked once. With folder, HarnessDesk goes to the project you work in; the person decides whether to add one that is not open. If it answers assistantWaiting, ask the person to answer in HarnessDesk, then call again.',
+    returns: '`opened`, `hostVersion`, `agents` (id, name and state), `may` (what the person allows: look, start, settings) and `starts` (how many of today\'s starts are left). With folder, also `project` (its path and name, or null when it is not open) and, when there is more to say, `note`.',
   },
   runs: { description: 'Lists tasks (their `kind` is `brief`) and Flow runs, newest first. Set all to include ended ones. With a team, only its Flow runs.' },
   'run show': {
     description: 'Reads a task or a Flow run as it stands now, without waiting.',
-    returns: 'For a task: `outcome` (null while it runs), `lastMessage`, `filesChanged`, `servers` and `usage`. For a Flow: its `state`, `rounds`, `reason` and `document`.',
+    returns: 'For a task: `outcome` (null while it runs), `lastMessage`, `filesChanged` (only the files the agent reported; `run_changes` has what changed), `servers` and `usage`. For a Flow: its `state`, `rounds`, `reason` and `document`.',
   },
   'library show': { returns: 'The library entry, usage and definition as JSON. With text set to true, returns the readable definition as plain text.' },
 }
@@ -214,6 +219,7 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
     : command.name.startsWith('flow ') && slot.key === 'flow' ? 'The id of a saved flow in the project, user or built-in catalogue, as flows lists it.'
     : slot.key === 'input' ? 'The flow\'s own inputs, each as name=value with the value in full. A flow that takes a brief gets it here, as brief=what to do.'
     : command.name === 'run stop' && slot.key === 'run' ? 'The run id from run_start, flow_start or runs.'
+    : command.name === 'connect' && slot.key === 'folder' ? 'The folder you are working in, as a full path. Give it when the person asks you to open HarnessDesk, and the first time you connect in a conversation; leave it out after that, because it moves the window they are looking at.'
     : command.name === 'connect' && slot.key === 'start' ? 'True when the task will start work: a Flow, a task or a plugin\'s tool.'
     : command.name === 'plugin install' && slot.key === 'source' ? 'An npm package, a Git address, or a folder on this computer as a full path.'
     : command.name === 'connect' && slot.key === 'settings' ? 'True when the task will change an agent\'s model or options, turn a plugin on or off, or bring up the page where the person signs an agent in or installs a plugin.'
@@ -226,7 +232,7 @@ function propertyOf(command: CommandLike, slot: Slot): Record<string, unknown> {
       : { type: 'string', minLength: 1, maxLength: 4096, pattern: '^[^-]', ...description }
   }
   if (slot.switch) return { type: 'boolean', ...description }
-  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: '^[^=]+=[\\s\\S]+$' }, maxItems: 32, ...description }
+  if (LISTS.has(slot.key)) return { type: 'array', items: { type: 'string', pattern: itemPattern(slot.key) }, maxItems: 32, ...description }
   if (slot.key === 'timeout') return { type: 'integer', minimum: 1, maximum: MCP_RUN_WAIT_MAX, description: `${described ?? ''} From an MCP client: ${MCP_RUN_WAIT_DEFAULT} seconds when left out, and at most ${MCP_RUN_WAIT_MAX}.`.trim() }
   if (slot.key === 'kind') return { type: 'string', enum: ['skill', 'mcp'], ...description }
   return { type: 'string', minLength: 1, maxLength: 4096, ...description }
@@ -251,7 +257,8 @@ function textOf(key: string, schema: Record<string, unknown>, value: unknown): s
     if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ToolInputError(`${key} is an object`)
     return JSON.stringify(value)
   }
-  if (typeof value !== 'string') throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
+  if (typeof value !== 'string' || (key === 'card' && !/^[0-9]+$/.test(value))) throw new ToolInputError(key === 'card' ? 'card is a string of digits, for example "42"' : `${key} is a string`)
+  if (value === '') throw new ToolInputError(`${key} is empty`)
   const allowed = schema['enum'] as readonly string[] | undefined
   if (allowed && !allowed.includes(value)) throw new ToolInputError(`${key} is one of ${allowed.join(', ')}`)
   return value
@@ -268,6 +275,7 @@ function toolOf(command: CommandLike): McpTool {
   const properties: Record<string, Record<string, unknown>> = {}
   for (const slot of slots) properties[slot.key] = propertyOf(command, slot)
   const required = slots.filter(slot => slot.required || shape?.required.includes(slot.key)).map(slot => slot.key)
+  for (const key of required) if (LISTS.has(key)) properties[key] = { ...properties[key], minItems: 1 }
   const confirms = command.flags.includes('yes')
   const description = [
     MCP_COPY[command.name]?.description ?? command.description,
@@ -284,7 +292,12 @@ function toolOf(command: CommandLike): McpTool {
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
     toArgv: input => {
       const argv = command.name.split(' ')
-      for (const key of Object.keys(input)) if (!Object.hasOwn(properties, key)) throw new ToolInputError(`${name} takes no ${key}`)
+      const given = (key: string) => input[key] !== undefined && input[key] !== null
+      const lists = required.filter(key => LISTS.has(key) && !given(key)).map(key => `. ${listForm(key)}`).join('')
+      const takes = slots.length ? `It takes ${slots.map(slot => slot.key).join(', ')}` : 'It takes nothing'
+      for (const key of Object.keys(input)) if (!Object.hasOwn(properties, key)) throw new ToolInputError(`${name} takes no ${key}. ${takes}${lists}`)
+      const missing = required.filter(key => !given(key))
+      if (missing.length) throw new ToolInputError(`${name} needs ${missing.join(' and ')}${lists}`)
       for (const slot of positional) {
         const raw = input[slot.key]
         if (raw === undefined || raw === null) continue
@@ -301,8 +314,10 @@ function toolOf(command: CommandLike): McpTool {
           continue
         }
         if (properties[slot.key]!['type'] === 'array') {
-          if (!Array.isArray(value) || value.length > 32) throw new ToolInputError(`${slot.key} is a list of at most 32 strings`)
-          for (const one of value) argv.push(slot.spelling!, textOf(slot.key, { type: 'string' }, one))
+          const form = new RegExp(itemPattern(slot.key))
+          if (!Array.isArray(value) || value.length > 32 || !value.every(one => typeof one === 'string' && form.test(one))
+            || (required.includes(slot.key) && !value.length)) throw new ToolInputError(listForm(slot.key))
+          for (const one of value as string[]) argv.push(...one.startsWith('--') ? [`${slot.spelling!}=${one}`] : [slot.spelling!, one])
           continue
         }
         const text = textOf(slot.key, properties[slot.key]!, value)

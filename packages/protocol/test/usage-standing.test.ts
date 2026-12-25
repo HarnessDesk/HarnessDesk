@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { bindingLane, isBlocked, keptReading, laneRunsOutAt, markLanesResetSinceRead, markResetSinceRead, overageCovering, resetSinceRead, runtimeId, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
+import { accountBackAt, bindingLane, hitLimitOf, isBlocked, keptReading, laneRunsOutAt, markLanesResetSinceRead, markResetSinceRead, overageCovering, paceRankOf, resetSinceRead, runtimeId, usageIsFresh, usageStandingOf, type UsageLane, type UsageReport } from '../src/index.js'
 
 const NOW = Date.UTC(2026, 10, 1, 12, 0)
 const HOUR = 3_600_000
@@ -402,4 +402,71 @@ test('a read time ahead of the clock is an unknown age: a passed reset still mar
   }
   assert.equal(resetSinceRead(report, now), true)
   assert.equal(markResetSinceRead(report, now).stale, 'reset')
+})
+
+const inactiveModel = lane({ id: 'weekly:fable', label: 'Weekly', scope: 'Fable', usedPercent: 100, windowMinutes: 10_080, resetsAt: NOW + 90 * HOUR, severity: 'critical', inactive: true })
+
+test('a model\'s limit that is not in force is shown as spent and decides nothing about the account', () => {
+  const one = report({ lanes: [inactiveModel, lane()] })
+  assert.equal(bindingLane(one.lanes)?.id, 'session')
+  assert.equal(isBlocked(one), false)
+  const standing = usageStandingOf(one, NOW)
+  assert.equal(standing.status, 'ready')
+  assert.equal(standing.scopedOut?.scope, 'Fable', 'the card may still say that this model is out')
+  assert.equal(hitLimitOf(one.lanes), null)
+  // Alone it is no reading of the account, spent or not.
+  assert.equal(bindingLane([inactiveModel]), null)
+  assert.equal(isBlocked({ lanes: [inactiveModel], reached: null }), false)
+})
+
+test('of several limits that were hit, the one that holds the account is named', () => {
+  const hit = (over: Partial<UsageLane>): UsageLane => lane({ usedPercent: 100, severity: 'critical', ...over })
+  const session = hit({ resetsAt: NOW + 2 * HOUR })
+  const weekly = hit({ id: 'weekly', windowMinutes: 10_080, resetsAt: NOW + 70 * HOUR })
+  const model = hit({ id: 'weekly:fable', scope: 'Fable', windowMinutes: 10_080, resetsAt: NOW + 90 * HOUR })
+  assert.equal(hitLimitOf([model, session, weekly]), 'weekly', 'the last of the account\'s own to refill')
+  assert.equal(hitLimitOf([model, session]), 'session', 'the account\'s own before a model\'s')
+  assert.equal(hitLimitOf([model, lane()]), 'weekly:fable')
+  assert.equal(hitLimitOf([lane({ usedPercent: 100 }), inactiveModel]), null, 'a spent lane its source does not call critical is no hit')
+})
+
+test('a model\'s limit that is not in force does not make the account\'s reading old when it refills', () => {
+  const refilled = { ...inactiveModel, resetsAt: NOW - 10_000 }
+  const weekly = lane({ id: 'weekly', usedPercent: 96, windowMinutes: 10_080, resetsAt: NOW + 100 * HOUR })
+  const one = report({ lanes: [lane(), weekly, refilled], fetchedAt: NOW - 30_000 })
+  assert.equal(usageIsFresh(one, NOW), true)
+  const marked = markResetSinceRead(one, NOW)
+  assert.equal(marked.lanes[2]?.resetSinceRead, true, 'its own figure is still the last cycle\'s')
+  assert.equal(usageStandingOf(marked, NOW).status, 'short')
+  assert.equal(usageStandingOf(marked, NOW).lane?.id, 'weekly')
+  assert.equal(usageIsFresh({ ...one, lanes: [{ ...refilled, inactive: undefined }] }, NOW), false, 'one in force does')
+})
+
+test('an account that is out is back when the last limit that keeps it out refills, whichever one its source names', () => {
+  const session = lane({ usedPercent: 100, severity: 'critical', resetsAt: NOW + 2 * HOUR })
+  const weekly = lane({ id: 'weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: NOW + 70 * HOUR })
+  const back = (lanes: readonly UsageLane[], reached: string | null = null) => accountBackAt({ lanes, reached })
+  assert.equal(back([session, weekly], 'session'), NOW + 70 * HOUR)
+  assert.equal(back([session], 'session'), NOW + 2 * HOUR)
+  assert.equal(back([lane()], 'spend_limit_reached'), null, 'a healthy window does not say when the money is back')
+  assert.equal(back([weekly], 'spend_limit_reached'), null, 'nor does a spent one')
+  assert.equal(back([lane(), { ...inactiveModel, inactive: undefined }], 'weekly:fable'), null, 'the account is not out')
+  assert.equal(back([{ ...session, resetsAt: null }, weekly], 'session'), null, 'one that gives no time leaves none to wait for')
+  // With only models reported, the first one back is enough, and one that gives no time does not hide it.
+  const model = (id: string, resetsAt: number | null) => lane({ id, scope: id, usedPercent: 100, resetsAt })
+  assert.equal(back([model('a', NOW + 9 * HOUR), model('b', NOW + 3 * HOUR), model('c', null)]), NOW + 3 * HOUR)
+  // A window whose overrun something else pays for keeps nobody out.
+  const cap = (usedPercent: number) => lane({ id: 'cap', beyondPlan: true, windowMinutes: null, resetsAt: NOW + 400 * HOUR, usedPercent })
+  assert.equal(back([session, cap(20)]), null)
+  assert.equal(back([session, cap(100)]), NOW + 400 * HOUR)
+})
+
+test('the card, and the order of accounts, use that same time', () => {
+  const session = lane({ usedPercent: 100, severity: 'critical', resetsAt: null })
+  const weekly = lane({ id: 'weekly', usedPercent: 100, windowMinutes: 10_080, resetsAt: NOW - HOUR })
+  // Read after the weekly's reset had passed: it says nothing of the session, which still keeps the account out.
+  const one = report({ lanes: [session, weekly], reached: 'session', fetchedAt: NOW - 1_000 })
+  assert.deepEqual([usageStandingOf(one, NOW).status, usageStandingOf(one, NOW).backAt], ['out', null])
+  assert.deepEqual(paceRankOf([one], NOW), { tier: 3, resetsAt: null })
+  assert.equal(paceRankOf([{ ...one, lanes: [{ ...session, resetsAt: NOW - 1 }, weekly] }], NOW).tier, 1)
 })

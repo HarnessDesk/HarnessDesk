@@ -6708,7 +6708,7 @@ A conversation that reached its usage limit used to stop where it was. The usage
 - **A failed start is refunded.** A start the desk refuses after admitting it gives its slot back, so a typo does not use up the day.
 - **Only saved flows, attended.** The start's source must be exactly a flow saved in the project, the person's flows or the app, and the run is attended, so a seat whose ceiling it cannot hold asks the person. An MCP client never raises a ceiling: `--unattended` is not offered, and the desk refuses it anyway. Rejected: flows written by the agent (it would choose its own permissions).
 - **The framing is not shared with `packages/mcp-tools`.** That binary reads stdin as soon as it is imported, and the command line may import only the protocol and the client, so the forty lines of JSON-RPC framing are mirrored and a test holds the two to the same rules.
-- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run.
+- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run. Who stopped one is stamped the same way (`end.via`): a stop an assistant or the Lead asked for used to read "Stopped by you", because every stop through a door was recorded as the person's. `end.by` stays `person` for them, since the engine only asks whether somebody chose the stop.
 
 ## The menu bar figure follows the current agent — 2026-11-11
 
@@ -10594,6 +10594,11 @@ go through the same dialog. The digest is defined over files and links by
 path, without times or modes, so an index author can compute it from any
 unpacked copy.
 
+HarnessDesk keeps an index of its own at `https://harnessdesk.app/plugins.json`
+(owner, 2026-12-24). It stays off by default like any other: while no index is
+set, the page has one button that sets it, and nothing is saved or read until
+that is pressed.
+
 Uninstall deleted a plugin's stored secrets on one click from its page. A
 secret is not shown again, so deleting one costs a trip to the service that
 issued it. Uninstall now asks first from every place that offers it, names
@@ -11694,3 +11699,37 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## An assistant opens HarnessDesk on the project it works in — 2026-12-25
+
+A person working in a folder asked their assistant to open HarnessDesk, and it
+came up on whatever it had last shown. `connect` now takes that folder.
+
+- **A call of its own, not a field in the greeting.** `client/project/show` is
+  asked after the desk has let the assistant in, and only when the desk lists it.
+  Rejected: the folder in `client/hello`, which a desk from before this refuses
+  whole, so a newer assistant would not have connected at all; and which would
+  have put the folder on the page that asks about the assistant itself.
+- **Read is enough.** It adds nothing and starts nothing: the window goes to a
+  project that is open, or the person is asked about one that is not. Asking for
+  Start work to be shown a page would have ticked more than the sentence meant.
+- **The person's no holds.** `connect` begins every conversation, so it asks about
+  a folder once while HarnessDesk is open, whatever the answer. `open` passes on
+  the person's own request and asks each time. A question nobody answered is not
+  an answer.
+- **Everything else is one sentence.** A folder that is missing, is the home
+  folder or was turned down gets the same words, so an assistant learns nothing of
+  the computer by naming folders. Only a folder the person is being asked about is
+  answered differently, as `open` always did.
+- **Add project goes there.** The question from `open` still leaves the page the
+  person is on alone; from `connect` going there is what was asked for.
+- **Going to a project never adds it.** Opening a folder is what adds it, so a
+  project closed while the window was on its way would have come back. The desk
+  refuses that in the step that writes the list (`listed`). A person who goes
+  somewhere else meanwhile stays there.
+- **What an assistant asked for goes with it.** Taking Read from an assistant, or
+  removing it, takes down its question, and a page no window has opened yet,
+  unless another one that still may has asked for the same. What a window has
+  already opened is the person's to close.
+- **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
+  and its folder is shown on it, as when they change project themselves.

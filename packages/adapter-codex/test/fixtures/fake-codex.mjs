@@ -3054,7 +3054,8 @@ rl.on('line', (line) => {
 
     case 'thread/name/set':
       if (process.env['FAKE_CODEX_MUTABLE_HISTORY'] === '1') threadNames.set(params.threadId, params.name)
-      send({ id, result: {} })
+      // FAKE_CODEX_NAME_HOLD=<file> takes the name at once and answers only when the file is gone, as a busy Codex can.
+      replyAfterHold(process.env.FAKE_CODEX_NAME_HOLD, id, {}, 'THREAD_NAME')
       notify('thread/name/updated', { threadId: params.threadId, threadName: params.name })
       return
 

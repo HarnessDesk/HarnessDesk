@@ -1,7 +1,7 @@
 import type { ConversationLoadouts, ConversationLoadout } from '@harnessdesk/protocol'
 import { connect, WireCallError, type Client, type ClientEvent, type ClientTransport } from '@harnessdesk/client'
-import { teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
-import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, resolveDesk, type DeskPointer } from '@harnessdesk/client/node'
+import { runStopper, stoppedLine, stepWords, teamOverviewOf, runTimelineOf } from '@harnessdesk/client/views'
+import { writeResultFile, readTextFile, repositoryRoot, readConfirmation, canonicalProject, findDesks, localTransport, openDesk, ownVersion, packagedApp, resolveDesk, versionOrder, type DeskPointer } from '@harnessdesk/client/node'
 import { ASSISTANT_WAIT_MAX_MS, type AssistantHelloAsk, type ClientAgent, type ClientAgentDetail, type ClientPlugin, type ClientPluginDetail, checkoutWait, gitSpecifier, pullRequestWait, terminalText, type BriefMode, type BriefResult, entryHasProblem, shortPath, parseSeat, seatSpec, doingSentence, type FlowExecution, type FlowPreview, type FlowSeat, type SessionUsage, type ClientTier, type ClientMethodName, type ClientTopic, type GoalView, type HostParams, type HostResult, type FindingView, type LibraryEntry, type Library } from '@harnessdesk/protocol'
 import { PluginAuthorError, checkPlugin, devPlugin, packPlugin, scaffoldPlugin, type DevReload } from './plugin-author.js'
 import { AGENT_ARGUMENT, CARD_ARGUMENT, EXIT_CODES, GLOBAL_OPTIONS, MCP_COMMAND, FLOW_ARGUMENT, FLOW_OPTIONS, LIBRARY_ISSUES_OPTION, LIBRARY_OPTIONS, LIBRARY_TEXT_OPTION, PLUGIN_ARGUMENT, RUN_ARGUMENT, TEAM_ARGUMENT, YES_OPTION, type ArgumentDoc, type OptionDoc } from './reference.js'
@@ -12,6 +12,7 @@ interface Arguments {
   json?: boolean
   traceWire?: boolean
   project?: string
+  folder?: string
   kind?: 'skill' | 'mcp'
   issues?: boolean
   text?: boolean
@@ -79,15 +80,16 @@ interface Command {
 /** The executable dispatch table is also the client-surface coverage contract. */
 export const COMMANDS = [
   {
-    name: 'connect', tier: 'read', methods: ['client/hello'], flags: ['start', 'settings'], execute: connectDesk,
-    usage: 'connect [--start] [--settings]',
+    name: 'connect', tier: 'read', methods: ['client/hello', 'client/project/show'], flags: ['folder', 'start', 'settings'], execute: connectDesk,
+    usage: 'connect [--folder DIR] [--start] [--settings]',
     description: 'Opens HarnessDesk when it is not running, waits until it is ready, and says which agents it has and what you may do. Only the app this command came with is opened; run from anywhere else, it finds a desk that is already running. From an assistant, this is also where the person is asked to allow it: `harnessdesk mcp` below.',
     arguments: [],
     options: [
+      { flag: '--folder', value: 'DIR', description: 'Also bring HarnessDesk to the open project this folder is in. From an assistant, HarnessDesk asks you whether to add a folder that is in none, once.' },
       { flag: '--start', description: 'From an assistant: also ask to start work.' },
       { flag: '--settings', description: 'From an assistant: also ask to change settings.' },
     ],
-    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`).',
+    json: 'A single object: `opened` (whether this call opened the app), `desk` (`home`, `pid` and `startedAt`), `hostVersion`, `tiers` and `agents` (`id`, `name` and `state` of each). From an assistant also `may` (`look`, `start` and `settings`) and `starts` (`remaining` of `daily`). With `--folder` also `project`, the open project the folder is in (`path` and `name`) or null, and `note` when there is something to say about it.',
     exits: { 0: 'The desk is running.', 3: 'HarnessDesk is not running and could not be opened, or is still opening.' },
   },
   {
@@ -334,7 +336,7 @@ export const COMMANDS = [
       { flag: '--timeout', value: 'SECONDS', description: 'Limit the wait as in `run wait`. The turn keeps running if the wait expires. Requires `--wait`.' },
       YES_OPTION,
     ],
-    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (reported paths), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
+    json: 'Without `--wait`, the start receipt contains `run`, `runtime`, `sessionId`, `mode` and the full `commit` hash when pinned. Waiting adds `outcome`, `lastMessage` (cleaned text or null), `filesChanged` (the paths the agent reported; `run changes` has what changed), `servers` (still running), `findings` (play reports from this turn), and conversation `usage` and `error` when available. A pending question or elicitation gives `asked`, and an approval gives `blocked`. Message wording never determines the outcome.',
     exits: { 0: 'Started, or finished with `--wait`.', 2: 'Invalid flags or no terminal and no `--yes`.', 4: 'You declined or the desk refused the start.', 5: '`asked` or `blocked`.', 7: '`stopped` or `failed`.', 8: '`timedOut`.' },
   },
   {
@@ -358,7 +360,7 @@ export const COMMANDS = [
   {
     name: 'run stop', tier: 'run', methods: ['flow/execution/stop', 'brief/stop'], flags: ['target', 'reason', 'yes'], execute: stopRun,
     usage: 'run stop <run> --reason TEXT [--yes]',
-    description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
+    description: "Stops a flow or interrupts a brief started from the command line. A flow stop interrupts its seats without opening the next card. It ends the run's current round and fires no rule, so no reviewer or fixer card opens afterwards. The run then reads stopped, by you, with your reason; one an assistant or the Lead stopped says so instead. Stopping a run that has already ended answers with that run unchanged. On a terminal it asks `Stop this run? [y/N]`; `--yes` answers for you, and is needed when there is no terminal.",
     arguments: [{ name: 'run', description: 'The flow or brief run id from `harnessdesk runs`.' }],
     options: [{ flag: '--reason', value: 'TEXT', description: 'Why the run is stopped. Required, and recorded with a flow run.' }, YES_OPTION],
     json: 'The stopped run: the object `run show` prints.',
@@ -374,7 +376,7 @@ export const COMMANDS = [
     description: 'Waits for a run to end and says how it ended in its exit code. A brief returns the same result and exit code as `run start --wait`. A run that has already ended answers at once. A person card, question, tool approval or evidence that needs your attention ends the wait with exit 5. For a pull request wait, the command asks the desk to look once before deciding. A script can push the named branch, open its pull request and call `run wait` again. If the desk sees the required pull request state at the reviewed revision, the command keeps waiting until the next stop. If the run still needs you after the look, it exits 5. The desk also checks pull request waits on its own about once a minute. CI waits for a result and keeps the command waiting.',
     arguments: [RUN_ARGUMENT],
     options: [{ flag: '--timeout', value: 'SECONDS', description: 'Give up after this many seconds, counted from when the command starts, and exit 8. Accepts finite numbers from 0 through 2147483.647; leave it out to wait without a deadline.' }],
-    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none.',
+    json: 'For a brief, the `run start --wait` result, or just `run` and `outcome` set to `timedOut` if the deadline passed first. For a flow, `{ "run": "<run id>", "state": "<state>", "reason": "<reason>" }`. `state` is `null` when the timeout or a signal came before the desk had answered, and `reason` is `null` when the run has none. A run that was stopped also has `end`, which says who stopped it, as `run show` prints it.',
     exits: {
       0: 'The run settled.',
       5: 'The run needs a person to act on a card, question, tool approval or evidence.',
@@ -412,7 +414,7 @@ export const COMMANDS = [
     description: "One card on a Team's board: its role, state, outcome, note, handoff and recorded result. A person card shows its choices and any pull request and revision the desk observed when it opened the card. An open card also shows how to answer and whether the desk grants command-line answers.",
     arguments: [TEAM_ARGUMENT, CARD_ARGUMENT],
     options: [],
-    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
+    json: 'The card as the board holds it: `id`, `title`, `state`, `role`, `outcome`, `note`, `handoff`, `result` and more. A person card includes `decision`, with its `outcomes`, `pullRequests` and, when applicable, `detail` (what the step asks), `answerCommand` and `answerTierGranted`. The result is the worker’s final answer when available, or the note the worker saved when completing the card.',
     exits: { 0: 'Done.', 4: 'The Team has no such card.' },
   },
   {
@@ -583,7 +585,7 @@ export const GLOBAL_FLAG_KEYS: readonly string[] = ['home', 'json', 'traceWire']
 const repeated = new Set(['input', 'seat', 'set'])
 const switches = new Set(['wait', 'json', 'all', 'raw', 'traceWire', 'unattended', 'yes', 'watch', 'issues', 'text', 'epochs', 'seats', 'start', 'settings'])
 /** Every flag's spelling, and the key the parser stores it under. */
-export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
+export const FLAG_KEYS: Readonly<Record<string, keyof Arguments>> = { '--brief': 'brief', '--task': 'task', '--set': 'set', '--cwd': 'cwd', '--mode': 'mode', '--commit': 'commit', '--continue': 'continue', '--out': 'out', '--wait': 'wait', '--runtime': 'runtime', '--epochs': 'epochs', '--seats': 'seats', '--home': 'home', '--json': 'json', '--trace-wire': 'traceWire', '--project': 'project', '--folder': 'folder', '--kind': 'kind', '--issues': 'issues', '--text': 'text', '--team': 'team', '--run': 'run', '--all': 'all', '--raw': 'raw', '--until': 'until', '--title': 'title', '--brief-file': 'briefFile', '--input': 'input', '--seat': 'seat', '--unattended': 'unattended', '--yes': 'yes', '--timeout': 'timeout', '--reason': 'reason', '--context-file': 'contextFile', '--watch': 'watch', '--turn': 'turn', '--start': 'start', '--settings': 'settings', '--arguments': 'arguments' }
 
 /** `--set model=x --set effort=high` as the settings it names. */
 function settingsOf(pairs: readonly string[]): Record<string, string> {
@@ -717,6 +719,14 @@ export function errorText(error: unknown): string {
   return [`${code}${first}`, ...rest.map(line => `${CONTINUATION}${line}`)].join('\n')
 }
 
+/** `errorText` for who asked: an assistant has no command line to be shown, and a run nobody has is looked up. */
+function refusalText(error: unknown, io: CommandIo): string {
+  const assistant = io.surface === 'mcp'
+  if (error instanceof UsageError && assistant) return error.message
+  if (!(error instanceof WireCallError) || error.code !== 'runMissing') return errorText(error)
+  return `${errorText(error)} ${assistant ? 'runs with all set to true lists every one.' : 'harnessdesk runs --all lists every one.'}`
+}
+
 export function errorExit(error: unknown): number {
   if (error instanceof UsageError) return 2
   if (!(error instanceof WireCallError)) return 1
@@ -808,6 +818,33 @@ async function teamIdOf(client: Client, value: string): Promise<string> {
   return matches[0]!.id
 }
 
+/**
+ * A refusal that only means the open desk and this command are from different builds, said as that: both versions and
+ * the one step that ends it. An older desk refuses a field it does not know, or lacks a method. Anything else, and
+ * two builds whose order cannot be told, keeps the desk's own words.
+ */
+async function apart(error: unknown, desk: string, io: CommandIo): Promise<unknown> {
+  if (!(error instanceof WireCallError)) return error
+  const unknownField = error.code === 'badRequest' && error.message.endsWith(': unexpected field')
+  if (!unknownField && error.code !== 'deskTooOld' && error.code !== 'incompatible') return error
+  const own = await ownVersion()
+  const order = own === null ? null : versionOrder(desk, own)
+  const both = `HarnessDesk ${desk} is open, and this command is from ${own}.`
+  const assistant = io.surface === 'mcp'
+  if (order === -1) {
+    // Closed, the desk is opened by connect, which opens the app this command is in.
+    const step = packagedApp() === null
+      ? assistant ? `Ask the person to quit HarnessDesk and open ${own} or later, then call connect again.` : `Quit HarnessDesk and open ${own} or later, then run this again.`
+      : assistant ? `Ask the person to quit HarnessDesk, then call connect: it opens ${own}.` : `Quit HarnessDesk, then run harnessdesk connect: it opens ${own}.`
+    // A desk that refused the handshake itself keeps its code; the other two refusals only mean that it is older.
+    return new WireCallError(error.code === 'incompatible' ? error.code : 'deskTooOld', `${both} ${step}`)
+  }
+  if (order === 1 && error.code === 'incompatible') {
+    return new WireCallError('incompatible', `${both} ${assistant ? 'Ask the person to start a new session with you, which starts the newer command.' : 'Install the command again from HarnessDesk’s menu.'}`)
+  }
+  return error
+}
+
 async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscribe?: HostParams<'client/subscribe'>, onTransport?: (transport: ClientTransport) => void,
   policy: { outliveRestart?: boolean; signal?: AbortSignal } = {}): Promise<Client> {
   // The command line keeps the desk it found for the whole invocation. An MCP
@@ -820,7 +857,7 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
   io.signal?.addEventListener('abort', () => { client?.close(); connecting?.close() }, { once: true })
   const cancelled = () => { if (io.signal?.aborted) throw new WireCallError('interrupted', 'The call was cancelled.') }
   cancelled()
-  client = await connect({
+  const connected = await connect({
     rawNotifications: true,
     checkoutWaitSurface: 'cli',
     client: io.peer ?? { name: 'harnessdesk', version: '0.1.0' },
@@ -843,24 +880,39 @@ async function open(args: Arguments, io: CommandIo, desk?: DeskPointer, subscrib
         onMessage: listener => transport.onMessage(message => { trace('receive', message); listener(message) }),
       } satisfies ClientTransport
     },
-  })
+  }).catch(async (error: unknown) => { throw await apart(error, pointer.hostVersion, io) })
+  client = connected
   try { cancelled() } catch (error) { client.close(); throw error }
-  return client
+  return Object.assign(Object.create(connected) as Client, {
+    call: ((...request) => connected.call(...request).catch(async (error: unknown) => { throw await apart(error, connected.hello.hostVersion, io) })) as Client['call'],
+  })
 }
 
 /** How long the app has to be ready within one call: the rest of the call's time is the person's, to answer. */
 const OPENING_MS = 30_000
 
+/** Brings the desk to the folder's project. A desk from before this is connected to all the same, and is not sent what it does not know. */
+async function showFolder(client: Client, folder: string, io: CommandIo): Promise<HostResult<'client/project/show'>> {
+  const { methods, hostVersion } = client.hello
+  if (!methods.includes('client/project/show')) return { project: null, note: `HarnessDesk ${hostVersion} is open, and cannot go to a folder by itself.` }
+  return await client.call('client/project/show', { folder: io.surface === 'mcp' ? folder : await canonicalProject(folder) })
+}
+
 async function connectDesk(args: Arguments, io: CommandIo): Promise<number> {
+  // An assistant's server runs in a folder nobody chose, so a relative one would name something else.
+  if (args.folder !== undefined && io.surface === 'mcp' && !args.folder.startsWith('/')) usage('A folder is given as a full path')
   const until = Date.now() + ASSISTANT_WAIT_MAX_MS
-  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, ...(io.signal ? { signal: io.signal } : {}) })
+  const { opened } = await openDesk({ home: args.home, withinMs: OPENING_MS, assistant: io.surface === 'mcp', ...(io.signal ? { signal: io.signal } : {}) })
   const needs = [...(args.start ? ['start'] as const : []), ...(args.settings ? ['settings'] as const : [])]
   const client = await open(args, { ...io, ask: { needs, waitMs: Math.max(0, until - Date.now()) } })
   try {
     const { desk, hostVersion, tiers, runtimes, assistant } = client.hello
     const agents = runtimes.map(runtime => ({ id: runtime.id, name: runtime.name, state: runtime.health.state }))
-    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, agents }, () => {
+    const shown = args.folder === undefined ? null : await showFolder(client, args.folder, io)
+    output(io, args, { opened, desk, hostVersion, tiers, ...assistant, ...shown, agents }, () => {
       line(io, [opened ? 'Opened' : 'Running', desk.home, hostVersion])
+      if (shown?.project) line(io, ['Project', shown.project.name, shown.project.path])
+      if (shown?.note) line(io, [shown.note])
       for (const agent of agents) line(io, [agent.name, agent.id, agent.state])
     })
     return 0
@@ -1180,7 +1232,7 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
     return await COMMANDS.find(command => command.name === args.command)!.execute(args, io)
   } catch (error) {
     if (error instanceof UsageError) error.command = command
-    io.err(errorText(error) + '\n')
+    io.err(refusalText(error, io) + '\n')
     return errorExit(error)
   }
 }
@@ -1835,7 +1887,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
       header.revision ? `revision ${header.revision}` : null, header.continues ? `continues ${header.continues}` : null,
       header.publication?.label, header.needsYou ? 'Needs you' : null])
     for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
-    for (const row of timeline.rows) line(io, [row.title, row.status, row.publication?.label, row.detail,
+    for (const row of timeline.rows) line(io, [row.title, row.kind === 'end' ? runStopper(run.end)?.name : null, row.status, row.publication?.label, row.detail,
       row.durationMs === null ? null : `${row.durationMs}ms`])
     if (run.state === 'running' && run.rounds.at(-1)?.state === 'waiting-evidence' && run.reason) {
       line(io, ['Waiting', checkoutWait(run, 'cli')?.summary ?? run.reason])
@@ -1888,6 +1940,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   let lookedForPullRequest = false
   let refreshed: { round: number; card: number; run: FlowExecution } | undefined
   let state: FlowExecution['state'] | null = null
+  let stopped = null as FlowExecution | null
   const decide = async () => {
     if (code !== undefined || !client) return
     let snapshot = client.snapshot()
@@ -1918,6 +1971,7 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
     if (run.state !== 'running') {
       code = run.state === 'settled' ? 0 : 7
       reason = run.reason
+      if (run.end?.kind === 'stopped') stopped = run
       return
     }
     const person = snapshot.boards.some(board => board.id === run.goal && board.intents.some(card =>
@@ -1964,7 +2018,8 @@ async function waitRun(args: Arguments, io: CommandIo): Promise<number> {
   }
   if (rawFailure && code === undefined) throw rawFailure
   state ??= client?.snapshot().runs.find(run => run.id === args.target)?.state ?? null
-  output(io, args, { run: args.target, state, reason }, () => line(io, [args.target, state, reason]))
+  output(io, args, { run: args.target, state, reason, ...(stopped ? { end: stopped.end } : {}) },
+    () => line(io, [args.target, state, stopped && stoppedWords(stopped), reason]))
   return code!
 }
 
@@ -1978,6 +2033,12 @@ async function confirmAction(args: Arguments, io: CommandIo, prompt: string): Pr
   return args.yes === true || /^y(?:es)?$/i.test((await readConfirmation(prompt)).trim())
 }
 
+/** Who stopped a Run, with the name an assistant gave: nothing for one that ended any other way. */
+const stoppedWords = (run: FlowExecution): string | null => {
+  const stopper = runStopper(run.end)
+  return stopper && stoppedLine(stopper)
+}
+
 async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
   if (!await confirmAction(args, io, 'Stop this run? [y/N] ')) return 4
   const client = await open(args, io)
@@ -1988,7 +2049,7 @@ async function stopRun(args: Arguments, io: CommandIo): Promise<number> {
       return 0
     }
     const run = await client.call('flow/execution/stop', { run: args.target!, reason: args.reason! })
-    output(io, args, run, () => line(io, [run.id, run.state, run.reason]))
+    output(io, args, run, () => line(io, [run.id, run.state, stoppedWords(run), run.reason]))
     return 0
   } finally { client.close() }
 }
@@ -2009,8 +2070,10 @@ async function personDecision(client: Client, team: string, card: number) {
   if (!client.hello.methods.includes('flow/person-card')) return null
   const decision = await client.call('flow/person-card', { room: team, card })
   if (!decision) return null
+  const { detail: words, ...rest } = decision, detail = stepWords(words)
   return {
-    ...decision,
+    ...(detail ? { detail } : {}),
+    ...rest,
     ...(decision.open && !decision.reviewInApp ? {
       answerCommand: `harnessdesk card answer ${team} ${card} <outcome>`,
       answerTierGranted: client.hello.tiers.includes('answer'),
@@ -2019,6 +2082,7 @@ async function personDecision(client: Client, team: string, card: number) {
 }
 
 function printPersonDecision(io: CommandIo, decision: NonNullable<Awaited<ReturnType<typeof personDecision>>>): void {
+  if (decision.detail) line(io, ['step', decision.detail])
   line(io, ['outcomes', decision.outcomes.join(' | ')])
   for (const attempt of decision.attempts ?? []) {
     line(io, [`attempt #${attempt.card}${attempt.recommended ? ' (picked)' : ''}`, attempt.outcomes.join(' | ')])

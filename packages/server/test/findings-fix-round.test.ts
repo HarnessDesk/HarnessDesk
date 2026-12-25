@@ -117,6 +117,10 @@ test('a security finding the person declined does not send the writer back', asy
   await goOn(f)
   assert.equal(f.cards('fixer').length, 1, 'a declined finding is not the writer’s to answer')
   assert.deepEqual(titles(f, 'referee'), ['Hand over, open 0'])
+  // The list beside that sentence names what it counts, and the Goal's own list still holds the declined one.
+  const left = await f.plane.list({ goal: f.goal, filter: 'open', run: f.run })
+  assert.deepEqual([left.rows.length, left.totals!.open], [0, 0])
+  assert.deepEqual((await f.plane.list({ goal: f.goal, filter: 'open' })).rows.map((one) => one.id), [security])
 })
 
 test('a security finding the person admitted goes to the writer', async (t) => {

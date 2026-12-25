@@ -67,6 +67,41 @@ test('a recovered run reads back the review a person sent back, and refuses one 
   }
 })
 
+test('a recovered run reads back where it began and what was approved in place, and refuses either it cannot describe', async t => {
+  const rig = await goalRig(t)
+  const source = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer, grant: edit }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source, sourcePath: null, compiled: rig.compile(source, [agent('writer', ['done'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id)))
+  const on = { branch: 'main', at: 'a'.repeat(40) }
+  stored.startedOn = on
+  stored.rounds[0].inPlace = on
+  assert.deepEqual([executionOf(stored).startedOn, executionOf(stored).rounds[0]?.inPlace], [on, on])
+  for (const bad of [true, { branch: '', at: on.at }, { branch: 'main' }, { branch: 'main', at: 'main' }]) {
+    assert.throws(() => executionOf({ ...stored, startedOn: bad }), /where it began/)
+    assert.throws(() => executionOf({ ...stored, rounds: [{ ...stored.rounds[0], inPlace: bad }] }), /a round it cannot describe/)
+  }
+})
+
+test('a recovered run says who stopped it, and refuses a stop it cannot describe', async t => {
+  const rig = await goalRig(t)
+  const source = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer, grant: edit }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source, sourcePath: null, compiled: rig.compile(source, [agent('writer', ['done'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  await rig.flows.stopRun(run.id, 'Not needed now', 'person', { via: 'mcp', client: 'example-client@1.0.0' })
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id)))
+  assert.deepEqual(executionOf(stored).end, { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'example-client@1.0.0' } })
+  const stop = { kind: 'stopped', by: 'person' }
+  for (const via of [undefined, { via: 'cli', client: 'a@1' }, { via: 'phone', client: 'device-1', name: 'Jane’s phone' }, { via: 'lead' }]) {
+    stored.end = via ? { ...stop, via } : stop
+    assert.deepEqual(executionOf(stored).end, stored.end)
+  }
+  for (const end of [{ ...stop, via: null }, { ...stop, via: { via: 'mcp' } }, { ...stop, via: { via: 'elsewhere', client: 'a' } }, { ...stop, via: { via: 'phone', client: 'd', name: 7 } }, { ...stop, by: 'desk', via: { via: 'lead' } }]) {
+    stored.end = end
+    assert.throws(() => executionOf(stored), /who stopped it/)
+  }
+})
+
 test('a half-open review-again round resumes once with the original writer dependency', async t => {
   const rig = await goalRig(t)
   const old = 'a'.repeat(40), moved = 'b'.repeat(40)

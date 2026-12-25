@@ -1,12 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react'
 
-import type { ImportableConfig } from '@harnessdesk/protocol'
+import type { Library, LibraryKind } from '@harnessdesk/protocol'
 
 import { useRuntime, useSnapshot, useStore } from '../state/context'
+import type { AppSnapshot } from '../state/store'
 import type { NoticeMessage } from '../design'
 import { useShell } from '../panels/views'
 import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { hasWorkedHere } from '../lib/first-run'
+import { importable } from '../lib/library-import'
 
 /**
  * The first-run pointer to the Library.
@@ -32,6 +34,11 @@ import { hasWorkedHere } from '../lib/first-run'
  * a pointer to more setup is not what a person who has not sent a first
  * message needs first.
  *
+ * It waits for a second runtime too, and for something one added runtime
+ * could take from another. What is detected can belong to an agent that is on
+ * this machine and not on the desk, and the detection does not say whose it
+ * is, so the desk's own reading of its runtimes decides (#2933).
+ *
  * What it found goes under the title rather than inside it, and by *kind*,
  * never by the detector's own label — those labels carry full absolute paths
  * (four lines of `/private/tmp/...` in one live run), and a banner that
@@ -47,13 +54,7 @@ const OFFER: NoticeIdentity = { key: 'import:offer', kind: 'import:offer', lifet
 // person on "Nothing to import".
 const IMPORTABLE = new Set(['SKILLS', 'MCP_SERVER_CONFIG'])
 
-const KIND_NOUN: Readonly<Record<string, string>> = {
-  SKILLS: 'skills',
-  MCP_SERVER_CONFIG: 'MCP servers',
-}
-
-const kindNoun = (kind: string): string =>
-  KIND_NOUN[kind] ?? kind.toLowerCase().replace(/_/g, ' ')
+const KIND_NOUN: Readonly<Record<LibraryKind, string>> = { skill: 'skills', mcp: 'MCP servers' }
 
 /**
  * One detection, shared by every mounted caller.
@@ -67,7 +68,7 @@ const kindNoun = (kind: string): string =>
  */
 interface ImportCache {
   readonly key: string
-  readonly items: readonly ImportableConfig[] | null
+  readonly kinds: readonly LibraryKind[] | null
 }
 
 let importCache: ImportCache | null = null
@@ -84,28 +85,30 @@ const subscribeImportCache = (listener: () => void): (() => void) => {
 
 const readImportCache = (): ImportCache | null => importCache
 
-/** Starts a detection for this key, unless one is already running or done for it. */
-const ensureImportDetection = (key: string, detect: () => Promise<readonly ImportableConfig[]>): void => {
+/** Starts a detection for this key, unless one is already running or done for it. One that could not read (null) is not an answer, and is asked again. */
+const ensureImportDetection = (key: string, detect: () => Promise<readonly LibraryKind[] | null>): void => {
   if (importCache?.key === key) return
-  importCache = { key, items: null }
+  importCache = { key, kinds: null }
   notifyImportCache()
   void detect().then((found) => {
     // A later call may have moved the cache on to a different key (the
     // runtime changed, or the workspace did) before this one answers; an
     // answer that no longer matches the current question is dropped.
     if (importCache?.key === key) {
-      importCache = { key, items: found }
+      importCache = found && { key, kinds: found }
       notifyImportCache()
     }
   })
 }
 
-/** "skills", "skills and MCP servers", "skills, MCP servers and more". */
-const whatWasFound = (items: readonly ImportableConfig[]): string => {
-  const nouns = [...new Set(items.map((item) => kindNoun(item.kind)))]
-  if (nouns.length === 1) return nouns[0] ?? ''
-  return `${nouns.slice(0, -1).join(', ')} and ${nouns[nouns.length - 1] ?? ''}`
-}
+/** What one added runtime loads and another could be given, in the order the card names it. */
+const shareable = (library: Library): readonly LibraryKind[] =>
+  (['skill', 'mcp'] as const).filter((kind) => library.runtimes.some((source) =>
+    library.runtimes.some((target) => importable(library, source, target).some((entry) => entry.kind === kind))))
+
+/** How many runtimes are added, by brand: accounts of one keep the same skills and servers, so the host's reading counts them as one, and so does this. */
+const brandCount = ({ runtimes }: Pick<AppSnapshot, 'runtimes'>): number =>
+  new Set(runtimes.map(({ presentation }) => presentation.brand ?? presentation.name.toLowerCase().replace(/\s+/g, ''))).size
 
 /**
  * The offer to import what the other agents on this machine already have, as
@@ -120,19 +123,23 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
   const runtime = useRuntime()
   // Not before a runtime has been used here: a newcomer's first card asked them to import skills before they had sent
   // anything (#2333). It is not answered, only not yet asked.
-  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot)
-  const cacheKey = `${runtime.id}:${snapshot.workspace?.path ?? ''}`
+  const answered = !snapshot.preferencesLoaded || isSilenced(snapshot.noticePolicy, OFFER) || !hasWorkedHere(snapshot) || brandCount(snapshot) < 2
+  const cwd = snapshot.workspace?.path
+  const cacheKey = `${runtime.id}:${snapshot.runtimes.map((one) => one.id).sort().join()}:${cwd ?? ''}`
+  const open = snapshot.status === 'open'
 
   useEffect(() => {
-    if (!runtime.capabilities.extensionStore || answered) return
-    ensureImportDetection(cacheKey, () => store.detectImports())
-  }, [store, runtime.capabilities.extensionStore, answered, cacheKey])
+    if (!runtime.capabilities.extensionStore || answered || !open) return
+    ensureImportDetection(cacheKey, async () => {
+      if (!(await store.detectImports()).some((item) => IMPORTABLE.has(item.kind))) return []
+      return store.transport.request('library/read', cwd ? { cwd } : {}).then(shareable, () => null)
+    })
+  }, [store, runtime.capabilities.extensionStore, answered, open, cacheKey, cwd])
 
   const cache = useSyncExternalStore(subscribeImportCache, readImportCache)
-  const items =
-    cache?.key === cacheKey && cache.items !== null ? cache.items.filter((item) => IMPORTABLE.has(item.kind)) : []
+  const kinds = cache?.key === cacheKey ? cache.kinds ?? [] : []
 
-  if (items.length === 0 || answered) return null
+  if (kinds.length === 0 || answered) return null
 
   const dismiss = (): void => {
     store.dismissStanding(OFFER)
@@ -141,7 +148,7 @@ export const useImportOffer = (): { readonly message: NoticeMessage; readonly di
     message: {
       id: OFFER.key,
       title: 'Skills and servers to share',
-      body: `Your other runtimes have ${whatWasFound(items)} this machine could use. Nothing is copied until you confirm it.`,
+      body: `Your other runtimes have ${kinds.map((kind) => KIND_NOUN[kind]).join(' and ')} this machine could use. Nothing is copied until you confirm it.`,
       action: {
         label: 'Review in Customize',
         onSelect: () => {

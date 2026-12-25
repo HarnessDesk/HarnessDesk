@@ -1,7 +1,7 @@
 import type { SeatRecord } from './evidence.js'
 import { followOf } from './flow-follow.js'
-import type { FlowExecution, FlowPolicy, ReviewCandidate } from './flow-policy.js'
-import { mergeBranchFor } from './merge-branch.js'
+import type { FlowExecution, FlowLanded, FlowPolicy, ReviewCandidate } from './flow-policy.js'
+import { landedWords, mergeBranchFor, type LandedRevision } from './merge-branch.js'
 import type { GitRefsSummary } from './wire.js'
 
 /*
@@ -39,6 +39,16 @@ export const personMergeDestination = (refs: GitRefsSummary, attemptBranch: stri
   return branch === null ? null : { branch, checkedOut: branch === refs.branch, ...(branch === attemptBranch ? { already: true as const } : {}) }
 }
 
+/**
+ * Where one attempt's merge answer lands, and what its Team already put there, as the host read it (#2932). A branch
+ * checked out since that reading is another question, so what was read of the other one is left out.
+ */
+export const attemptDestination = (refs: GitRefsSummary, attempt: Pick<ReviewCandidate, 'branch' | 'landed'>): { readonly destination: MergeDestination | null; readonly landed?: FlowLanded } => {
+  const lands = personMergeDestination(refs, attempt.branch)
+  const landed = lands && attempt.landed?.branch === lands.branch ? attempt.landed : undefined
+  return { destination: lands && landed?.inPlace ? { ...lands, already: true } : lands, ...(landed ? { landed } : {}) }
+}
+
 /** Where picking an attempt leaves Git, read before a merge answer is offered. */
 export interface AttemptLanding {
   /** The destination's tip, which the attempt is compared with. */
@@ -52,10 +62,10 @@ export interface AttemptLanding {
   readonly nothingToMerge: boolean
 }
 
-export const attemptLanding = (refs: GitRefsSummary | null, candidates: readonly ReviewCandidate[], selected: ReviewCandidate | undefined, destination: MergeDestination | null): AttemptLanding => {
+export const attemptLanding = (refs: GitRefsSummary | null, candidates: readonly ReviewCandidate[], selected: ReviewCandidate | undefined, destination: MergeDestination | null, landed?: LandedRevision): AttemptLanding => {
   const landsOn = destination && !destination.checkedOut ? refs?.branches.find(one => one.name === destination.branch)?.sha ?? null : refs?.headSha ?? null
   const sameCommit = candidates.length > 1 && !candidates.some(one => one.reviewTarget) && new Set(candidates.map(one => one.at)).size === 1
-  const nothingToMerge = selected !== undefined && !selected.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected.at === landsOn))
+  const nothingToMerge = selected !== undefined && !selected.reviewTarget && (Boolean(destination?.already) || Boolean(landed?.whole) || (landsOn !== null && selected.at === landsOn))
   return { landsOn, sameCommit, nothingToMerge }
 }
 
@@ -93,25 +103,51 @@ export const changeStart = (run: Pick<FlowExecution, 'document' | 'rounds'>, sea
 }
 
 /**
+ * A merge card keeps the words it was made with, and the question asks what is left to answer now: `attempts` and
+ * `refs` as they are read, or null before that. It names no branch, since where it lands is said beside it.
+ */
+export const mergeQuestion = (title: string, refs: GitRefsSummary | null, attempts: readonly Pick<ReviewCandidate, 'branch' | 'landed'>[]): string => {
+  const read = refs !== null && attempts.length > 0
+  const restLeft = attempts.some(one => one.landed && !one.landed.whole && !one.landed.apart)
+  const madeThere = refs !== null && attempts.some(one => one.landed?.inPlace || personMergeDestination(refs, one.branch)?.already)
+  return title
+    .replace(/^Approve publishing the reviewed change[.!]?$/i, 'Merge the reviewed change')
+    .replace(/^(Merge the (?:rest of the|reviewed|picked) change) into .+$/i, '$1')
+    .replace(/^Merge the rest of the change$/, read && !restLeft ? 'Merge the reviewed change' : '$&')
+    .replace(/^Approve the reviewed change$/, read && !madeThere ? 'Merge the reviewed change' : '$&')
+}
+
+/** What a person is told beside an attempt when part of its Team's work is on that branch already. `whole` says where the whole change is shown. */
+export const landedNote = (landed: LandedRevision, attempt: string, whole: string): string =>
+  landed.whole ? landedWords(landed) : `${landedWords(landed)} ${landed.apart ? `${attempt} was made without it.` : whole}`
+
+/**
  * A person's answer in words that say what choosing it does. The outcome a
  * Flow names is past tense ("merged") because it is what gets recorded; the
  * choice in front of a person is the act, and whether Git changes with it.
  */
-export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null } | null): { readonly title: string; readonly desc?: string } => {
+export const personAnswerWords = (outcome: string, merge: { readonly attempt: string | null; readonly destination: MergeDestination | null; readonly landed?: LandedRevision } | null): { readonly title: string; readonly desc?: string } => {
+  // Part of the change is on that branch whatever is answered (#2932): merging adds the rest, and dropping takes nothing back.
+  const landed = merge?.landed
+  const stays = landed ? `Revision ${landed.at.slice(0, 7)} stays on ${landed.branch}` : null
   if (outcome === 'merged' && merge?.destination?.already) {
-    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Records merged.` }
+    return { title: 'Approve', desc: `Already on ${merge.destination.branch}, where the Team worked. Nothing is merged.` }
   }
   if (outcome === 'dropped' && merge?.destination?.already) {
-    return { title: 'Drop it', desc: `Records dropped. The change stays on ${merge.destination.branch}.` }
+    return { title: 'Drop it', desc: `Records dropped. ${stays ?? `The change stays on ${merge.destination.branch}`}.` }
   }
   if (outcome === 'merged' && merge) {
     const what = merge.attempt ?? 'the picked attempt'
+    if (landed?.whole) return { title: 'Approve and merge', desc: `${what[0]!.toUpperCase()}${what.slice(1)} is already on ${landed.branch}. Records merged.` }
     return {
       title: 'Approve and merge',
-      desc: merge.destination ? `Merges ${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
+      desc: merge.destination ? `Merges ${landed && !landed.apart ? 'the rest of ' : ''}${what} into ${merge.destination.branch}, then records merged.` : 'Records merged once the attempt is on the branch it merges into.',
     }
   }
   if (outcome === 'accepted') return { title: 'Accept' }
+  if (outcome === 'dropped' && stays) {
+    return { title: 'Drop it', desc: landed?.whole ? `Records dropped. ${stays}.` : `Records dropped. ${stays}; ${landed?.apart ? 'the attempt is not merged, and its branch' : 'the rest is not merged, and the attempt’s branch'} is left as it is.` }
+  }
   if (outcome === 'dropped') return { title: 'Drop it', desc: 'Records dropped. Nothing is merged, and the attempt’s branch is left as it is.' }
   if (outcome === 'request-changes') return { title: 'Request changes' }
   // A plan sent back is a decision with a next step, not a refusal: the proposer drafts it again from the feedback.

@@ -116,7 +116,7 @@ it('lists what the project names, with the state and the reason, and asks the ho
 it.each([
   ['Install and enable', undefined],
   ['Update and enable', { from: { version: '1.3.0' }, changes: [] }],
-] as const)('a project install refusal explains why "%s" is disabled', async (action, update) => {
+] as const)('a project install refusal explains why "%s" is not offered, and can be tried again', async (action, update) => {
   const request = vi.fn(async (method: string) => method === 'plugin/inspect'
     ? { id: 'notes', name: 'Notes', version: '1.4.0', permissions: ['Read workspace files'], alreadyInstalled: true, manifestDigest: 'a'.repeat(64),
         update, refused: 'This package is notes 1.4.0, and this project accepts ^2.0.0. Nothing was installed.' }
@@ -127,8 +127,10 @@ it.each([
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('Install for this project')
   expect(dialog.textContent).toContain('This package is notes 1.4.0, and this project accepts ^2.0.0.')
-  const install = [...dialog.querySelectorAll('button')].find((button) => button.textContent === action)!
-  expect(install.hasAttribute('disabled')).toBe(true)
+  const buttons = [...dialog.querySelectorAll('button')]
+  expect(buttons.some((button) => button.textContent === action)).toBe(false)
+  await act(async () => buttons.find((button) => button.textContent === 'Try again')!.click())
+  expect(request.mock.calls.filter(([method]) => method === 'plugin/inspect')).toHaveLength(2)
 })
 
 it('a project that names nothing, or no project, draws no section', () => {

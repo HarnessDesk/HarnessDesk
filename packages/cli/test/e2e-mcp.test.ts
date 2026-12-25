@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
-import type { McpStartsView } from '@harnessdesk/protocol'
+import { approvalId, type McpStartsView } from '@harnessdesk/protocol'
 import { allow, askedPage, bin, cleanEnv, initialize, LOADED_MACHINE_MS, mcpServer, type McpMessage } from './mcp-server.js'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
 const { silent, start, stop } = await import(new URL('../../../server/dist/test/fixtures/harness.js', import.meta.url).href) as typeof import('../../server/test/fixtures/harness.js')
@@ -130,7 +130,13 @@ test('an assistant finds an agent, sets its model, hands it a task, reads what c
   assert.deepEqual(files.map((one: any) => [one.path, one.added, one.removed]), [['added.txt', 1, 0]])
   assert.match(files[0].diff, /^\+hello$/m)
   assert.ok((await answered('runs')).runs !== undefined)
-  assert.equal((await h.host.call('app/mcpStarts/get', {}) as McpStartsView).started, 1)
+  // The agent asks before it goes on: whose answer it is, and what to do after, come with the wait.
+  const asks = await answered('run_start', { task: 'And another', cwd: project.path, seat: 'tuned' })
+  void agent.opened[1]!.session.askApproval(approvalId('ask-1')).catch(() => {})
+  const held = await answered('run_wait', { run: asks.run, timeout: 60 })
+  assert.deepEqual([held.ended, held.outcome, held.next], ['needsPerson', 'blocked',
+    'The agent asks to be allowed something. Ask the person to answer it in HarnessDesk, then call run_wait again.'])
+  assert.equal((await h.host.call('app/mcpStarts/get', {}) as McpStartsView).started, 2)
 
   assert.deepEqual((await answered('plugins')).plugins.map((one: any) => [one.id, one.enabled, one.tools]), [['counter', true, 1]])
   const [tool] = (await answered('plugin_tools', { plugin: 'counter' })).tools
@@ -138,7 +144,7 @@ test('an assistant finds an agent, sets its model, hands it a task, reads what c
   const counted = await answered('plugin_use', { plugin: 'counter', tool: tool.name, arguments: { path: 'added.txt' }, project: project.path })
   assert.deepEqual([counted.text, counted.project], ['5 letters', await realpath(repo.dir)])
   assert.equal((await answered('plugin_set', { plugin: 'counter', state: 'off' })).enabled, false)
-  assert.match(JSON.stringify(await server.tool('plugin_use', { plugin: 'counter', tool: tool.name })), /Counter is turned off/)
+  assert.match(JSON.stringify(await server.tool('plugin_use', { plugin: 'counter', tool: tool.name })), /Counter is turned off\. plugin_set turns it on\./)
 
   assert.deepEqual((await answered('agent_sign_in', { agent: 'tuned' })).opened, true)
   const page = async () => ({ ...(await h.host.call('assistants/state', {})).page, id: '' })

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AccountStatus, AgentEvent } from '@harnessdesk/protocol'
+import { isSignInRefusal, type AccountStatus, type AgentEvent } from '@harnessdesk/protocol'
 
 import { EventEmitter } from 'node:events'
 
@@ -589,7 +589,8 @@ test('a refused key switch preserves the earlier successful key mode on removal'
     key = undefined
     await runtime.reloadSecrets()
     const status = await runtime.getAccount()
-    await assert.rejects(runtime.createSession({ cwd: process.cwd() }), /Authentication required/)
+    // The error says itself that the agent refused for want of a sign-in, so the host need not guess from the account.
+    await assert.rejects(runtime.createSession({ cwd: process.cwd() }), error => isSignInRefusal(error) && /Authentication required/.test(String(error)))
     assert.match(status.refusal ?? '', /key was removed/)
   } finally { await runtime.dispose() }
 })

@@ -121,7 +121,7 @@ test('work nobody reviewed says so, and can go back to the reviewer', async () =
 test('work that is on its branch already is approved, never merged again', async () => {
   const there = desk({ candidates: [[candidate({ branch: 'main', at: TIP })]], typed: ['1', 'y'] })
   assert.equal(await there.command(['answer']), 0)
-  assert.match(there.shown(), /1\. Approve\n {5}Already on main, where the Team worked\. Records merged\.\n {2}2\. Drop it\n/)
+  assert.match(there.shown(), /1\. Approve\n {5}Already on main, where the Team worked\. Nothing is merged\.\n {2}2\. Drop it\n/)
   assert.match(there.shown(), /Change: +git -C '\/code\/acme shop' diff aaaaaaaaaaaaaaaa\.\.\.ffffffffffffffff\n/, 'compared with the commit the Team began from')
   assert.equal(there.wrote()[0]!.params['merge'], undefined)
 })

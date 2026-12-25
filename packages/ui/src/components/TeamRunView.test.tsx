@@ -477,6 +477,22 @@ it('abandons a card from its inspector with the request the board makes', async 
     expect(teamIntent).toHaveBeenCalledWith('overview-team', 4, 'abandon')
   } finally { view.close() }
 })
+it('reads what the Run still leaves open for the person it asks, and only then', async () => {
+  const fixture = runFixture('person')
+  const execution = { ...fixture.execution, findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, series: [] } as never }
+  const rows = runFixture('findings').findings!.slice(0, 1)
+  const request = vi.fn(async (method: string, _params?: unknown) => method === 'finding/list'
+    ? { goal: execution.goal, stamp: 's', rows, next: null, totals: { all: 4, open: 1, blocking: 0 }, problem: null } : null)
+  const store = storeWith(snapshot => ({ teams: new Map([['overview-team', { ...snapshot.teams.get('overview-team')!, intents: fixture.cards }]]), flowExecutions: new Map([[execution.id, execution]]) }), { transport: { request } })
+  const lists = () => request.mock.calls.filter(([method]) => method === 'finding/list')
+  const other = await mountScene('person', store, { execution, selectedRow: 'card-3-3' })
+  try { expect(lists()).toEqual([]) } finally { other.close() }
+  const view = await mountScene('person', store, { execution, onPickAttempt: () => {} })
+  try {
+    expect(lists()).toEqual([['finding/list', { goal: execution.goal, run: execution.id, filter: 'open' }]])
+    expect(view.container.querySelector('[aria-label="Findings still open"]')?.textContent).toContain(rows[0]!.title)
+  } finally { view.close() }
+})
 it('leaves the keyed abandon question for the Run’s stop question without abandoning its card', async () => {
   const teamIntent = vi.fn()
   const onStop = vi.fn()
