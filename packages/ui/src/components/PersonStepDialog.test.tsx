@@ -332,7 +332,8 @@ it('says that an attempt was made without what the Team put on the branch', asyn
 
 it('leaves a merge made outside the question the person’s own', async () => {
   const landed = { branch: 'main', at: SHAPE_REV[1]!, since: 'd'.repeat(40), whole: true as const }
-  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, undefined, false, undefined, landed)
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Merge the rest of the change into main', false, undefined, landed)
+  expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-label'), 'no rest is left').toBe('Merge the reviewed change')
   await r.choose()
   expect(document.body.textContent).toContain(`This Team’s revision ${SHAPE_REV[1]!.slice(0, 7)} is already on main.`)
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve and merge'))!.click())
@@ -346,7 +347,7 @@ it('asks for an answer, not a merge, when the whole change is on the branch unde
   const r = await rig(undefined, ['merged', 'dropped'], false, REFS, false, false, undefined, 'Approve the reviewed change', false, undefined, landed)
   await r.choose()
   expect([...document.querySelectorAll('[role="radiogroup"][aria-label="Answer"] [role="radio"]')].map(one => one.textContent)).toEqual([
-    'ApproveAlready on main, where the Team worked. Records merged.',
+    'ApproveAlready on main, where the Team worked. Nothing is merged.',
     `Drop itRecords dropped. Revision ${SHAPE_REV[1]!.slice(0, 7)} stays on main.`,
   ])
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent?.startsWith('Approve'))!.click())

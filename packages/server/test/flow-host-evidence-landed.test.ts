@@ -18,12 +18,12 @@ import { tempDir } from './scratch.js'
  */
 
 /** The shipped "Write and review", with its shipped writer, on a project that has `main` and nothing else. */
-const started = async (t: TestContext): Promise<{ d: Desk; run: FlowExecution; before: string }> => {
+const started = async (t: TestContext, source?: string): Promise<{ d: Desk; run: FlowExecution; before: string }> => {
   const d = await desk(t, undefined, { onMain: true })
   const implementer = await readFile(join(builtinAgentRoot(), 'implementer', 'AGENT.md'), 'utf8')
   await writeFile(join(d.stateDir, 'agents', 'implementer', 'AGENT.md'), implementer.replace(/^prefer:.*$/m, 'prefer: [fake]'))
   const before = await git(d.root, 'rev-parse', 'main')
-  return { d, run: await start(d, await shipped(d, 'fix-and-review'), { work: TASK.task }), before }
+  return { d, run: await start(d, source ?? await shipped(d, 'fix-and-review'), { work: TASK.task }), before }
 }
 const writer = async (d: Desk, run: FlowExecution): Promise<Intent> => (await claimed(d, run.goal, 'writer', 1))[0]!
 const reviewer = async (d: Desk, run: FlowExecution): Promise<Intent> => (await claimed(d, run.goal, 'reviewer', 1))[0]!
@@ -157,6 +157,30 @@ test('an attempt made without what the Team put on main says so', E2E, async (t)
   assert.equal(step.title, 'Merge the reviewed change into main', 'it is no rest of what is there')
   assert.match(step.detail ?? '', new RegExp(`^This Team’s revision ${fix.slice(0, 7)} is already on main\\. The change under review was made without it\\. .* ${fix.slice(0, 7)} stays on main\\.`))
   assert.deepEqual((await candidatesOf(d, run, step))[0]?.landed, { branch: 'main', at: fix, since: before, apart: true })
+})
+
+/* A step a pull request opened is about that request: where its base is, is not this desk's to say. */
+test('a step opened by a pull request says nothing of the branch checked out here', E2E, async (t) => {
+  const { d, run } = await started(t, [
+    'version: 2', 'name: Publish a fix', 'inputs:', '  work: { label: Work }', 'roles:', '  writer: { kind: agent, uses: implementer, grant: edit }',
+    '  referee: { kind: person, outcomes: [merged, dropped] }', 'complete: { referee: [merged, dropped] }',
+    'seed: { role: writer, title: "{{work}}" }', 'rules:', '  - id: ask', '    on: writer', '    when: { evidence: [{ pr: open }] }',
+    '    then: { role: referee, title: Merge the pull request }', '',
+  ].join('\n'))
+  const card = await writer(d, run)
+  const cwd = cwdOf(d, card)
+  await writeFile(join(cwd, 'first.txt'), 'the fix\n')
+  await git(cwd, 'add', 'first.txt')
+  await git(cwd, 'commit', '-q', '-m', 'the fix')
+  await git(cwd, 'checkout', '-q', '-b', 'repair')
+  d.forge.open.add('repair')
+  await write(d, card, 'and its test', 'published')
+  const step = await asked(d, run, 'referee')
+  assert.deepEqual([step.title, step.detail?.includes('already on')], ['Merge the pull request', false])
+  assert.deepEqual((await d.host.call('workspace/team/run/read', { id: run.goal }) as PhoneTeamRun).needs.map(one => one.detail), ['This step is decided at the computer.'])
+  await d.host.call('team/intent', { room: run.goal, id: step.id, action: 'done', outcome: 'dropped' })
+  await settled(d, run.id)
+  assert.match((await execution(d, run.id)).reason ?? '', /answered dropped; this run is complete\.$/)
 })
 
 /* What somebody else put on main while the Team worked is not the Team's, even once the Team's branch holds it. */

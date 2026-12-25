@@ -1041,8 +1041,11 @@ export const landedRevision = async (root: string, branch: string, since: string
   const list = async (...args: string[]): Promise<readonly string[]> =>
     (await git(root, ['--no-replace-objects', 'rev-list', ...args, '--'])).split('\n').filter(Boolean)
   const spans = [...new Set(made.filter((one) => isSha(one.from) && isSha(one.to)).map((one) => `${one.from}..${one.to}`))]
-  if (spans.length === 0 || !isSha(since) || !isRevisionName(branch)) return null
-  const there = await list('--topo-order', `${since}..refs/heads/${branch}`)
+  if (spans.length === 0 || !isSha(since)) return null
+  // The whole name of one branch, read as nothing else: any name Git allows, and no revision syntax.
+  const tip = (await git(root, ['show-ref', '--verify', '--hash', `refs/heads/${branch}`]).catch(() => '')).trim()
+  if (!isSha(tip)) return null
+  const there = await list('--topo-order', `${since}..${tip}`)
   if (there.length === 0) return null
   const own = new Set((await Promise.all(spans.map((span) => list('--first-parent', span).catch(() => [])))).flat())
   return there.find((sha) => own.has(sha)) ?? null

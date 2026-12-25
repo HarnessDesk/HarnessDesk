@@ -2798,14 +2798,17 @@ export class FlowExecutions {
    * branch in has made nothing there. Null when there is none, when the answer
    * lands elsewhere, and for a Run that does not say where it began.
    */
-  async #landed(run: StoredFlowExecution, attempts: readonly { readonly branch: string | null; readonly at: string | null }[]): Promise<readonly (FlowLanded | null)[]> {
+  async #landed(run: StoredFlowExecution, round: FlowRoundState | undefined, attempts: readonly { readonly branch: string | null; readonly at: string | null }[]): Promise<readonly (FlowLanded | null)[]> {
     const began = run.startedOn, none = attempts.map(() => null)
     if (!began || !this.#port.landedOn || !this.#records || this.#targetPr(run) !== null) return none
     try {
       const here = await Promise.all(attempts.map(async ({ branch }) => await this.#port.mergeInto?.(run.goal, branch) === began.branch))
       if (!here.includes(true)) return none
       await this.#port.settledDiffsFor?.(run.goal)
-      const made = (await this.#records(run.goal)).flatMap((record) => {
+      const records = await this.#records(run.goal)
+      // A step a pull request opened is about that request, whose base is not this checkout's to say.
+      if (records.some((one) => one.fact.kind === 'pr' && round?.evidence.includes(one.id))) return none
+      const made = records.flatMap((record) => {
         const { fact, card } = record
         if (fact.kind !== 'diff' || record.restored || card?.board !== run.goal || fact.from === null || fact.to === null || fact.from === fact.to || !this.#writer(run, card.id)) return []
         const seat = this.#seatForCard(run, card.id).seat
@@ -2824,12 +2827,12 @@ export class FlowExecutions {
   }
 
   /** The same for the work a person's card waits on. `onIt`: that work is on a branch of that very name, so the card's own words already say so. */
-  async #landedBefore(run: StoredFlowExecution, dependsOn: readonly number[]): Promise<FlowLanded & { readonly onIt: boolean } | null> {
+  async #landedBefore(run: StoredFlowExecution, round: FlowRoundState, dependsOn: readonly number[]): Promise<FlowLanded & { readonly onIt: boolean } | null> {
     if (!run.startedOn) return null
     const { subjects, unsettled } = await this.#closure(run, dependsOn, true)
     const subject = subjects.length === 1 ? subjects[0] : undefined
     const branch = subject?.checkout.branch ?? unsettled[0]?.checkout?.branch ?? null
-    const [landed] = await this.#landed(run, [{ branch, at: subject?.at ?? null }])
+    const [landed] = await this.#landed(run, round, [{ branch, at: subject?.at ?? null }])
     return landed ? { ...landed, onIt: branch === landed.branch } : null
   }
 
@@ -2838,14 +2841,14 @@ export class FlowExecutions {
     const run = this.#runs.get(id), round = run?.rounds.at(-1)
     if (!run || run.state !== 'running' || !round || round.state === 'closed' || policyOf(run).roles.find((one) => one.id === round.role)?.kind !== 'person') return null
     const card = this.#team.stateFor(run.goal).intents.find((one) => round.cards.includes(one.id))
-    return card ? this.#landedBefore(run, card.dependsOn) : null
+    return card ? this.#landedBefore(run, round, card.dependsOn) : null
   }
 
   /** Each attempt a person's card offers, with what of the Run's own is already where its answer merges. */
   async withLanded(id: string, card: number, candidates: readonly ReviewCandidate[]): Promise<readonly ReviewCandidate[]> {
     const run = this.#runs.get(id)
     if (!run?.startedOn || candidates.length === 0) return candidates
-    const landed = await this.#landed(run, candidates)
+    const landed = await this.#landed(run, run.rounds.find((round) => round.cards.includes(card)), candidates)
     return candidates.map((candidate, index) => {
       const one = candidate.reviewTarget ? null : landed[index]
       return one ? { ...candidate, landed: { ...one, ...(one.whole && this.askedInPlace(id, card, one) ? { inPlace: true as const } : {}) } } : candidate
@@ -4226,7 +4229,7 @@ export class FlowExecutions {
     if (mergeInto !== null && mergeInto === evidence['review.branch']) {
       then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
     } else if (role.kind === 'person' && role.outcomes.includes('merged') && !kept) {
-      const landed = await this.#landedBefore(run, dependsOn)
+      const landed = await this.#landedBefore(run, round, dependsOn)
       if (landed && !landed.onIt) {
         then = { ...then, ...mergeWordsLanded(then, landed) }
         mergeInto = landed.branch
@@ -5643,7 +5646,7 @@ export class FlowExecutions {
           : rules.length === 0)
       // An answer that merges nothing takes nothing back either.
       const landed = byPerson && !cards.some((card) => card.outcome === 'merged') && policyOf(run).roles.some((role) => role.id === last.role && role.kind === 'person' && role.outcomes.includes('merged'))
-        ? await this.#landedBefore(run, [...new Set(cards.flatMap((card) => card.dependsOn))]) : null
+        ? await this.#landedBefore(run, last, [...new Set(cards.flatMap((card) => card.dependsOn))]) : null
       const stays = landed ? `; revision ${landed.at.slice(0, 7)} stays on ${landed.branch}` : ''
       await this.#finish(id, 'settled', complete ? `${answered}${stays}; this run is complete.` : `${answered}${stays}; no rule continues from ${from}, so this waits for you${why ? ` — ${why}` : ''}`,
         complete ? { kind: 'complete' } : { kind: 'unrouted', card: card.id, outcome: card.outcome ?? 'nothing' })
