@@ -27,8 +27,37 @@ manifest and an `apply` function, and it never imports Cordis, never touches
 
 ### The shape
 
+For an **installable plugin**, run `harnessdesk plugin new greeter`. In the
+new `greeter` folder, `harnessdesk.plugin.json` holds the manifest and
+permissions. Here is the `plugin` that `index.js` exports.
+
+```js
+export const plugin = {
+  name: 'greeter',
+  inject: ['tools'],
+  apply(ctx) {
+    ctx.tools.register({
+      name: 'hello',
+      description: 'Greets someone by name.',
+      inputSchema: {
+        type: 'object',
+        properties: { name: { type: 'string', description: 'Who to greet.' } },
+      },
+      execute: (args) => `Hello, ${args?.name ?? 'world'}!`,
+    })
+  },
+}
+```
+
+`inject` names the services the plugin needs. Cordis holds the plugin **pending**
+until every one exists, and unloads it again if one disappears — so a plugin
+never runs half-wired.
+
+**Built-ins** in `packages/plugins` keep the manifest and plugin together
+in TypeScript. This second example is for contributors to that package.
+
 ```ts
-import type { HarnessPlugin } from '@harnessdesk/cordis-host'
+import type { HarnessContext, HarnessPlugin } from '@harnessdesk/cordis-host'
 
 export const githubPlugin: HarnessPlugin = {
   manifest: {
@@ -40,7 +69,7 @@ export const githubPlugin: HarnessPlugin = {
   plugin: {
     name: 'github',
     inject: ['tools', 'http'],
-    apply(ctx, config) {
+    apply(ctx: HarnessContext) {
       ctx.tools.register({
         name: 'list_issues',
         description: 'List open issues on a repository.',
@@ -49,16 +78,12 @@ export const githubPlugin: HarnessPlugin = {
           properties: { repo: { type: 'string' } },
           required: ['repo'],
         },
-        execute: (args) => ctx.http.json(`https://api.github.com/repos/${args.repo}/issues`),
+        execute: (args: { repo: string }) => ctx.http.json(`https://api.github.com/repos/${args.repo}/issues`),
       })
     },
   },
 }
 ```
-
-`inject` names the services the plugin needs. Cordis holds the plugin **pending**
-until every one exists, and unloads it again if one disappears — so a plugin
-never runs half-wired.
 
 ### What `ctx` offers
 
@@ -70,10 +95,10 @@ never runs half-wired.
 | `ctx.commands` | Slash commands |
 | `ctx.ui` | Panels, rows, and settings sections; `ctx.ui.blocks` writes a panel's blocks, and a panel can also be a card in the phone app |
 | `ctx.app` | Proposed: the plugin's side of its own screen, to answer its page's calls and post it events. Name `"app"` in `proposedApi` to get it; see [A screen of its own](#a-screen-of-its-own) |
-| `ctx.fs` | Filesystem access, confined to the checkout the call runs in; with the `files` proposed API, `write` takes bytes and makes folders, and a job reaches its own folder. See [data and files](#data-and-files) |
-| `ctx.http` | Network access, limited to declared hosts; with the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret. The answer is text; for bytes see `ctx.binary` |
+| `ctx.fs` | Within the current checkout, use `read(path)`, `write(path, text)`, `exists(path)` and `list(path)`. Call `list()` for the checkout root. Each entry has a `name` and a `directory` flag. The [`files` proposed API](#data-and-files) lets `write` take bytes and, with `write(path, content, { folders: true })`, create missing folders. It also lets a job reach its own folder. |
+| `ctx.http` | For declared hosts, `fetch(url, init?)` returns the status, headers and text body. `json(url, init?)` parses the body as JSON. With the `secrets` proposed API, `fetch(url, { auth: { secret } })` has the host sign the request with a declared secret. For bytes see `ctx.binary`. |
 | `ctx.binary` | A request whose body and answer are bytes: an image, a recording, an archive. A proposed API: name `binary` in `proposedApi`; it is held to the same `network` grant. See [bytes over the network](#bytes-over-the-network) |
-| `ctx.shell` | Running a program, arguments never shell-interpreted |
+| `ctx.shell` | `run(command, args?, options?)` runs a program without shell interpretation of its arguments. See [running programs](#running-programs). |
 | `ctx.programs` | The same with variables of its own, in a job's own folder, and with its output as it comes. A proposed API: name `programs` in `proposedApi`; it is held to the same `shell` grant. See [running programs](#running-programs) |
 | `ctx.pictures` | Save a PNG in the invoking conversation with a browser, simulator or Android grant. A browser or simulator grant permits comparison. Reporting requires the browser grant. |
 | `ctx.servers` | Manage named development servers in the calling conversation’s checkout with the shell permission |

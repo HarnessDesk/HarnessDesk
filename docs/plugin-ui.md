@@ -34,7 +34,9 @@ Keep the generated package and replace the empty `permissions` field in `harness
 { "permissions": { "ui": { "contribute": true } } }
 ```
 
-Replace `index.js` with this file. The helper sends a label and a Markdown block to the desktop renderer. The renderer supplies the fold, spacing and theme.
+Replace `index.js` with this file. This removes the `hello` tool, so delete the test named `it loads in the kernel and its tool runs` from `plugin.test.js`. Keep the test that checks the manifest and entry agree.
+
+The helper sends a label and a Markdown block to the desktop renderer. The renderer supplies the fold, spacing and theme.
 
 ```js
 export const plugin = {
@@ -121,7 +123,7 @@ This line only displays text. To let someone edit and save a setting, declare a 
 
 ## 6 Right panel
 
-Add a report alongside the sidebar summary. Give it a distinct label so the generated command is easy to find.
+Add a report alongside the sidebar summary. The `label` names the generated command and `data.title` sets the heading in the panel.
 
 ```js
 ctx.ui.register({
@@ -129,7 +131,7 @@ ctx.ui.register({
   mounts: ['right'],
   label: 'Build report',
   component: 'hd.panel',
-  data: { blocks: [
+  data: { title: 'Build report', blocks: [
     { type: 'progress', label: 'Tests', fraction: 0.8, value: '32 of 40' },
     { type: 'markdown', text: '**8 tests** left in Checkout.' },
   ] },
@@ -169,7 +171,15 @@ Inside the plugin folder, create an `app` directory and save this page as `index
   <title>Release Board</title>
   <h1>Release Board</h1>
   <details><summary>Build 42</summary>Ready for review.</details>
+  <script src="/.harnessdesk/kit/1/kit.js"></script>
+  <script src="./main.js"></script>
 </html>
+```
+
+Even a static page must tell the desk it is ready. The desk blocks inline scripts, so save this call in `main.js` beside `index.html` in the `app` directory.
+
+```js
+HarnessDesk.connect()
 ```
 
 Check and install the folder as in [1](#1-sidebar). Released builds require **Allow proposed APIs** under **Customize → Plugins**. Choose **Apps → Release Board** to open the page in the main area. Expand **Build 42** to see its status.
@@ -195,6 +205,7 @@ Reload the plugin. In a conversation, have the agent call the plugin's generated
 
 ## If a panel is missing
 
+- **“Release Board is not answering” after 15 seconds?** Check that `index.html` loads the kit before `main.js` and that `main.js` calls `HarnessDesk.connect()` as in [7](#7-apps). Choose **Restart** to try again.
 - **No inline content?** Check the UI grant, `inject`, scope and `component: 'hd.panel'`. Omit `mounts` for inline content. Expand folded sections.
 - **A slot type checks but nothing appears?** The [protocol](../packages/protocol/src/capability.ts) also names `sidebar.header`, `conversation.hero`, `conversation.item`, `details.tab` and `status.bar`. The desktop has no inline outlet for those names. In [6](#6-right-panel), the mount opens the report.
 - **Need a different entry point?** Use [Add context](extending.md#context-chips-the-extension-point) to attach material to a prompt, [commands](extending.md#slash-commands) for verbs, or [phone cards](extending.md#on-the-phone-too) for mobile. Each has its own registration rules.
