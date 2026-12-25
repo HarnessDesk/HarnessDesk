@@ -11,6 +11,8 @@ export interface ComparisonMergeReceipt {
   readonly commit: string
   readonly branch: string
   readonly at: number
+  /** The change was made on this branch, so the answer approved it there and merged nothing. */
+  readonly already?: true
 }
 export const encodeComparisonMerge = (receipt: ComparisonMergeReceipt): string => JSON.stringify({ comparisonMerge: receipt })
 export const comparisonMergeOf = (run: string, cards: readonly Pick<Intent, 'state' | 'outcome' | 'handoff'>[]): ComparisonMergeReceipt | null => {
@@ -35,7 +37,9 @@ export const comparisonMergeOf = (run: string, cards: readonly Pick<Intent, 'sta
 export const comparisonResults = (execution: FlowExecution | null, cards: readonly Intent[], evidence?: BoardEvidence) => {
   const rows = execution ? runTimeline({ execution, cards, evidence }).rows : []
   const attempts = rows.filter(row => row.kind === 'card' && row.attempt !== null)
-  const merged = new Set(rows.filter(row => row.kind === 'person' && row.status === 'Merged')
+  // By the answer recorded, not the word shown for it: a change approved where it already was is kept all the same.
+  const answeredMerged = new Set(cards.filter(card => card.outcome === 'merged').map(card => card.id))
+  const merged = new Set(rows.filter(row => row.kind === 'person' && row.card !== null && answeredMerged.has(row.card))
     .flatMap(row => row.pick?.attempts.filter(attempt => attempt.keep === 'kept').map(attempt => attempt.card) ?? []))
   const notKept = new Set(attempts.flatMap(row => row.keep === 'not-kept' && row.card !== null ? [row.card] : []))
   const receipt = execution ? comparisonMergeOf(execution.id, cards.filter(intent =>

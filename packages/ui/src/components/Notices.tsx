@@ -150,6 +150,8 @@ interface Notice extends NoticeIdentity {
    * relaunch.
    */
   readonly inboxOpen?: string
+  /** For a quota forecast, what is left of the limit it names (`UsageCondition.left`). */
+  readonly quotaLeft?: number
 }
 
 /** The identity of a notice, without what it looks like. */
@@ -177,6 +179,8 @@ interface Standing {
   readonly inboxBody?: string
   /** See `Notice.inboxOpen`. */
   readonly inboxOpen?: string
+  /** See `Notice.quotaLeft`. */
+  readonly quotaLeft?: number
   readonly dismiss: () => void
   readonly mute?: () => void
 }
@@ -291,6 +295,7 @@ const useStanding = (): Standing | null => {
         tone: condition.tone,
         title: condition.title,
         body: condition.detail,
+        ...(condition.left !== undefined ? { quotaLeft: condition.left } : {}),
         ...(elsewhere
           ? {
               action: {
@@ -390,6 +395,7 @@ const useStanding = (): Standing | null => {
     runtime: runtime.id,
     ...(notice.inboxBody !== undefined ? { inboxBody: notice.inboxBody } : {}),
     ...(notice.inboxOpen !== undefined ? { inboxOpen: notice.inboxOpen } : {}),
+    ...(notice.quotaLeft !== undefined ? { quotaLeft: notice.quotaLeft } : {}),
     dismiss: () => {
       if (notice.lifetime === 'session') setPutAway(notice.key)
       else store.dismissStanding(identity)
@@ -614,7 +620,7 @@ const standingOutlet = (snapshot: AppSnapshot, standing: Standing, mounts: reado
   if (standing.identity.kind === 'usage:pace' && place !== 'inbox') {
     const destination = snapshot.workbench.navigation.current
     if (destination.kind === 'dashboard') return 'strip'
-    if (destination.kind !== 'work' || !hasComposer || !composerPaceVisible(snapshot, standing.runtime)) return null
+    if (destination.kind !== 'work' || !hasComposer || !composerPaceVisible(snapshot, standing.quotaLeft)) return null
   }
   if (place === 'composer' && !hasComposer) return 'strip'
   return place

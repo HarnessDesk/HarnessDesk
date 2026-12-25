@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
-  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, turnWasStopped, turnId, wireCodeOf, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
+  editedPathOf, effectiveItemStatus, findOption, movedFrom, terminalText, toolCallVerb, isSignInRefusal, turnWasStopped, turnId, wireCodeOf, type AgentRuntime, type AgentSession, type BriefMode, type BriefResult, type BriefRun, type BriefRunSummary, type ClientRunChanges,
   type HostParams, type RuntimeInfo, type Session,
 } from '@harnessdesk/protocol'
 import { availableModels, openedOtherwise, runningOf } from '../agent-seating.js'
 import { projectHolding, type AssistantStart } from '../assistant-door.js'
 import { holdsSecret, settingsFile } from '../assistant-screen.js'
 import { setAndReadBack } from '../ceilings/hold.js'
-import { standsWide } from '../client-agents.js'
+import { agentCalled, called, signInFirst, standsWide, within } from '../client-agents.js'
 import { leadContainsSecret } from '../lead/secrets.js'
 import { sameCanonicalPath } from '../path-identity.js'
 import { checkoutChanges } from '../phone-thread.js'
@@ -20,6 +20,8 @@ import { createConversation, removeConversation, sessionMethods } from './sessio
 import { sendTurn, stopAsPerson } from './turns.js'
 import { sessionCheckout } from './walkthrough.js'
 
+/** How long a task waits for its name. The caller has 30 seconds for the whole start, and an agent can take minutes to answer. */
+const NAME_MS = 3_000
 /** What a program reads in one answer. A phone draws ten times this; a model has to read every line of it. */
 const CHANGES_BYTES = 96 * 1024
 
@@ -33,10 +35,14 @@ function controls(info: RuntimeInfo, mode: BriefMode) {
   return control.settings
 }
 
-function lookup(ctx: HostContext, run: string, continuing = false) {
+function lookup(ctx: HostContext, run: string, continuing = false, assistant = false) {
   const found = ctx.briefs.brief(run)
+  // The list of runs still has an archived one, so it is not said to be missing.
+  if (found && continuing && !ctx.briefs.isOwn(found.runtime, found.sessionId) && ctx.briefs.isOwn(found.runtime, found.sessionId, true)) {
+    refused(`This task is archived. ${assistant ? 'Ask the person to unarchive it' : 'Unarchive it'} in HarnessDesk, then try again.`)
+  }
   if (!found || !ctx.briefs.isOwn(found.runtime, found.sessionId, !continuing)) {
-    throw Object.assign(new Error('There is no such brief run on this desk.'), { wireCode: 'runMissing' })
+    throw Object.assign(new Error('There is no such task on this desk.'), { wireCode: 'runMissing' })
   }
   const test = ctx.sessionWorktrees.test(found.runtime, found.sessionId)
   return { ...found, ...(test ? { commit: test.hash } : {}) }
@@ -49,19 +55,20 @@ function lookup(ctx: HostContext, run: string, continuing = false) {
  * once it has, and as the brief is sent: an agent can take a minute to get that
  * far. A conversation opened for a brief that is then not sent is removed.
  */
-async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> {
+async function start(ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart, chosen?: (agent: AgentRuntime) => void): Promise<BriefRun> {
   assertAbsoluteCwd(params)
   if (params.commit !== undefined && params.mode !== 'read') refused('--commit requires --mode read.')
   if (params.continue && (params.cwd || params.seat || params.commit)) refused('A follow-up keeps its folder, seat and commit.')
-  const previous = params.continue ? lookup(ctx, params.continue, true) : undefined
+  const previous = params.continue ? lookup(ctx, params.continue, true, assistant !== undefined) : undefined
   if (previous && params.mode && previous.mode !== params.mode) refused('A follow-up keeps its permission mode.')
   const mode = previous?.mode ?? params.mode ?? 'write'
   if (assistant && mode === 'full') refused(previous
     ? 'This task has full access, so the person continues it in HarnessDesk.' : 'An assistant cannot start work with full access. The person can, in HarnessDesk.')
   const preferences = ctx.state.state.preferences
   const selected = previous?.runtime ?? params.seat?.runtime ?? preferences['activeRuntime']
-  const agent = typeof selected === 'string' ? ctx.runtimes.get(selected) : ctx.runtimes.all()[0]
-  if (!agent) refused('Choose an available agent on this desk.')
+  const agent = typeof selected === 'string' ? agentCalled(ctx, selected, assistant !== undefined) : ctx.runtimes.all()[0]
+  if (!agent) refused('This desk has no agent yet. The person adds one in HarnessDesk, in Settings.')
+  chosen?.(agent)
   await ctx.runtimes.ensureStarted(agent)
   const runtime = agent.info.id
   // Ordinary work needs no control held: the start below leaves every one on a choice that widens nothing, and `verify` reads it back.
@@ -123,7 +130,11 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
   const at = { runtime, sessionId: receipt.sessionId }
   const title = params.title ?? (!previous ? params.brief.trim().split(/\r?\n/, 1)[0] : undefined)
   const name = async () => { if (title) await sessionMethods['session/setTitle'](ctx, { ...at, title }) }
+  // A new task is named before its work begins: Codex 0.173 now and then refuses a name that reaches it as the first turn
+  // begins, and the task is then left with its opening words (2026-12-25). For an assistant a name that does not stick refuses
+  // nothing, and one that does not answer holds nothing up: the agent was asked before the work, so it still gets the name first.
   if (!assistant) await name()
+  else if (!previous) await within(name, undefined, NAME_MS)
   const check = async (live: AgentSession) => {
     const record = ctx.sessions.record(at)
     if (record.running.size || record.approvals.size || record.queue.messages.length) refused('Wait for this conversation to become idle.')
@@ -147,8 +158,8 @@ async function start(ctx: HostContext, params: HostParams<'brief/start'>, assist
     })
   if (previous) ctx.briefs.beginBrief(receipt, turnId)
   else ctx.briefs.acceptBrief(run, turnId)
-  // The work is under way, so a name that does not stick is no reason to say it is not.
-  if (assistant) await name().catch(() => {})
+  // One that goes on is renamed only once its turn is under way, so a refused one keeps the name it had.
+  if (assistant && previous) await within(name, undefined, NAME_MS)
   return receipt
 }
 
@@ -176,12 +187,14 @@ async function read(ctx: HostContext, params: HostParams<'brief/read'>): Promise
       const path = item.type === 'toolCall' && toolCallVerb(item) === 'fileChange' ? editedPathOf(item) : null
       return path ? [path] : []
     }) ?? []
+    const agent = turn?.error?.code === 'auth' ? ctx.runtimes.get(runtime) : null
     return {
       findings: [], ...receipt, outcome, lastMessage: message ? terminalText(message.text, true) : null,
       filesChanged: [...new Set(paths)],
       servers: ctx.servers.merge(receipt, []).flatMap(task => task.state === 'running' && task.server ? [task.server] : []),
       ...(session?.usage ? { usage: session.usage } : {}),
-      ...(turn?.error ? { error: terminalText(turn.error.message, true) } : {}),
+      ...(turn?.error ? { error: terminalText(agent
+        ? `${signInFirst(ctx, agent, 'start the task again')} It said: ${turn.error.message}` : turn.error.message, true) } : {}),
     }
   }
   const withFindings = async (result: BriefResult) => ({
@@ -236,9 +249,12 @@ async function changes(ctx: HostContext, params: HostParams<'brief/changes'>): P
 /** Said in their own code, so an assistant knows it is the person it has to ask. */
 const THE_PERSONS: ReadonlySet<string | null> = new Set(['assistantNotAllowed', 'folderNotOpen'])
 const started = async (ctx: HostContext, params: HostParams<'brief/start'>, assistant?: AssistantStart): Promise<BriefRun> => {
-  try { return await start(ctx, params, assistant) }
+  let agent: AgentRuntime | undefined
+  try { return await start(ctx, params, assistant, one => { agent = one }) }
   catch (error) {
     if (assistant && THE_PERSONS.has(wireCodeOf(error))) throw error
+    if (wireCodeOf(error) === 'runMissing') return refused(`There is no such task on this desk to go on with. ${called('runs', assistant !== undefined)} ${assistant ? 'with all set to true' : '--all'} lists every one.`)
+    if (agent && isSignInRefusal(error)) return refused(signInFirst(ctx, agent, 'call again', assistant !== undefined))
     return refused(error instanceof Error ? error.message : String(error))
   }
 }

@@ -276,7 +276,7 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' })
   const run = await host.call('flow/execution', { run: started.run! }) as FlowExecution
   assert.equal(run.state, 'stopped')
-  assert.deepEqual(run.end, { kind: 'stopped', by: 'person' })
+  assert.deepEqual(run.end, { kind: 'stopped', by: 'person', via: { via: 'phone', client: '0a1b2c3d-device', name: 'Jane’s phone' } })
   assert.equal(run.reason, 'Stopped from Jane’s phone')
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' }, 'the same key answers the same')
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })

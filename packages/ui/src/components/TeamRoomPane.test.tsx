@@ -2339,7 +2339,10 @@ it('routes a Seat-opening refusal to Run without repeating its full reason in Ov
   const review = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Review stopped Run')!
   act(() => review.click())
   await act(async () => {})
-  expect(container.textContent?.split(reason)).toHaveLength(2)
+  // This harness draws the Details panel open at all times; with no row chosen it holds the Run's own facts, reason included.
+  const page = container.cloneNode(true) as HTMLElement
+  page.querySelectorAll('[data-slot="run-inspector"]').forEach(one => one.remove())
+  expect(page.textContent?.split(reason)).toHaveLength(2)
 })
 
 it('offers to continue a kept answer and disables the action with the visible refusal when its Seat is gone', async () => {

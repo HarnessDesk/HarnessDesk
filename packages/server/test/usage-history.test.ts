@@ -81,6 +81,12 @@ test('a cap on spend past the plan keeps its mark on disk (#2564)', async () => 
   assert.equal(saved?.lanes[1]?.beyondPlan, true)
 })
 
+test('a model\'s limit that was not in force keeps its mark on disk, since its scope is not kept', async () => {
+  const store = new UsageHistory(join(tempDir('hd-history-inactive-'), 'history'), () => 2000)
+  await store.write(one, await store.begin(one), { lanes: [observation.lanes[0]!, { id: 'weekly:model', label: 'Weekly', scope: 'Example', usedPercent: 100, windowMinutes: 10_080, resetsAt: 3000, inactive: true }], credits: null, fetchedAt: 1000 })
+  assert.deepEqual((await store.read(one))?.lanes.map(lane => lane.inactive), [undefined, true])
+})
+
 test('an interrupted owner leaves history unavailable rather than replaying an uncertain forget', async () => {
   const { writeFile } = await import('node:fs/promises')
   const path = join(tempDir('hd-history-lock-'), 'history')

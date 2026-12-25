@@ -208,6 +208,12 @@ the commit it read is not the subject. A verdict approves only when its word is
 person on recorded evidence, it is the word that rule requires. A request for
 changes is never an approval, whatever rules the Flow routes on it.
 
+A person's `merged` answer reads `landed`. Where the Team worked on the branch
+the change belongs on, as in a project with only `main`, the answer approved
+the change there and nothing was merged: `landedInPlace` is then `true` and the
+step's `outcome` is `approved`, so a phone says approved and not merged. The
+outcome the desk keeps, which a Flow routes on, is `merged` in both.
+
 Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 `waiting-for-you` only when every check passed, a role the Flow declares
 independent of a writing role approved the subject, no review of the subject
@@ -282,6 +288,14 @@ at.
 `startedBy` is `phone` for a Run this door started, `desk` for one the person
 started in the window, and `other` for every other origin: a trigger, the MCP
 door, and the Lead, which the host reports for the Run itself.
+
+A Run that was stopped also says who stopped it. `stoppedBy` is `person` for a
+stop from the window, a command line or a phone, `assistant` for one an MCP
+client asked for (with `stoppedByName`, the name the client gave), `lead` for
+the Lead's and `desk` for the desk's own. The host stamps it from the
+connection, as it does `startedBy`; no call can say it for itself. The field is
+absent on a Run that is going or ended any other way, and a Run stopped before
+the desk kept this reads `person` or `desk`.
 
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once

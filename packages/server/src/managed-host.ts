@@ -24,6 +24,8 @@ interface Status {
   readonly protocolVersion: number
   readonly port: number
   readonly token: string
+  /** Whether it was started with its passphrase, so that its encrypted storage is open. */
+  readonly unlocked: boolean
 }
 interface OwnerState extends Status {
   readonly pid: number
@@ -192,9 +194,10 @@ const serveDetached = async (options: Options, file: string): Promise<number> =>
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   try {
-    running = await options.serveHost(door, options.unlock ? await receiveKey() : undefined)
+    const key = options.unlock ? await receiveKey() : undefined
+    running = await options.serveHost(door, key)
     const record: OwnerState = { version: options.version, protocolVersion: PROTOCOL_VERSION,
-      port: running.port, token: running.token, pid: process.pid, control }
+      port: running.port, token: running.token, unlocked: key !== undefined, pid: process.pid, control }
     await writeFile(pending, JSON.stringify(record) + '\n', { mode: 0o600, flag: 'wx' })
     await rename(pending, file)
     published = true
@@ -242,7 +245,7 @@ export const managedHostCommand = async (options: Options): Promise<number> => {
     }
     return report('The host is still shutting down. Check its status again shortly.')
   }
-  const { version, protocolVersion, port, token } = record
-  process.stdout.write(JSON.stringify({ version, protocolVersion, port, token }) + '\n')
+  const { version, protocolVersion, port, token, unlocked } = record
+  process.stdout.write(JSON.stringify({ version, protocolVersion, port, token, unlocked }) + '\n')
   return 0
 }

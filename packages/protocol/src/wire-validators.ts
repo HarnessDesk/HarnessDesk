@@ -628,6 +628,7 @@ const goalValidators = {
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
+  'client/project/show': goalShape({ folder: atMost(4096, isFilled) }),
   'client/plugins': goalShape({}),
   'client/plugin': goalShape({ plugin: clientName }),
   'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),
@@ -722,7 +723,7 @@ const findingValidators = {
   'finding/play': goalShape({ goal: goalId, run: findingRun, finding: findingId,
     state: literalUnion('real', 'not real', 'intended', 'split', 'card'), fault: optional(goalInteger(0)) }),
   'finding/list': goalShape({
-    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')),
+    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')), run: optional(findingRun),
   }),
   'finding/read': goalShape({ goal: goalId, finding: findingId, cursor: optional(findingCursor) }),
   'finding/carry': goalShape({
@@ -1989,7 +1990,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
     return paths
   } }),
-  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,

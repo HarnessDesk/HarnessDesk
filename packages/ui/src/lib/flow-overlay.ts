@@ -1,4 +1,4 @@
-import { hostOutcomeWords, pendingFlowCards, type LiveFlowConsent } from '@harnessdesk/client/views'
+import { hostOutcomeWords, pendingFlowCards, shownOutcome, type LiveFlowConsent } from '@harnessdesk/client/views'
 import type { FlowExecution, Intent, Session, SessionKey } from '@harnessdesk/protocol'
 import type { FlowModel, FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
 export type { FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
@@ -83,7 +83,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     // A closed card's creation time is not the start of its later retry. The
     // overwritten operation keeps no retry timestamp, so that time is unknown.
     const since = ended || stopped || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
-    const answers = latest?.cards.flatMap(id => { const answer = byCard.get(id)?.outcome; return answer ? [answer] : [] }) ?? []
+    const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && (step.kind === 'person' ? shownOutcome(card) : card.outcome); return answer ? [answer] : [] }) ?? []
     let runs: number | null = visits.length
     if (step.kind === 'check' && visits.length) {
       runs = 0

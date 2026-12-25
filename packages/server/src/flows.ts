@@ -23,7 +23,9 @@ import type {
   FlowPermission,
   FlowSeat,
   FlowSeatRecord,
+  FlowStoppedVia,
   Intent,
+  FlowLanded,
   ReviewCandidate,
   ReviewInput,
   RuntimeId,
@@ -513,7 +515,7 @@ export class Flows implements TeamFlows {
       ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
       : recommended.outcomes : step.outcomes
     const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return { outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
+    return { ...(intent.detail ? { detail: intent.detail } : {}), outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
   }
 
@@ -537,8 +539,14 @@ export class Flows implements TeamFlows {
     return this.#executions?.personReviewAdmitted(goal, card, round) ?? false
   }
 
-  personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
-    return this.#review?.personCandidates(run, card) ?? Promise.resolve([])
+  async personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
+    const candidates = await this.#review?.personCandidates(run, card) ?? []
+    return this.#executions?.withLanded(run, card, candidates) ?? candidates
+  }
+
+  /** What of a Run's own is already on the branch its person's open step would merge into (#2932). */
+  landedAt(run: string): Promise<FlowLanded | null> {
+    return this.#executions?.landedAt(run) ?? Promise.resolve(null)
   }
 
   /** Records the pick, then answers the person's card through the Board's own Team action. */
@@ -573,7 +581,9 @@ export class Flows implements TeamFlows {
       const merged = merge
         ? await this.#port.mergePersonAttempt!(stored.goal, picked.at, expectedBranch, prepare)
         : await this.#port.verifyPersonMerge(stored.goal, picked.at, expectedBranch)
-      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now() } })
+      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now(),
+        // The Team worked on this branch itself: the answer approves the change there, and nothing was merged.
+        ...(!merge && (picked.branch === merged.branch || this.#executions?.askedInPlace(run, card, { branch: merged.branch, at: picked.at })) ? { already: true } : {}) } })
     }
     return this.#review.decidePerson(stored.goal, run, card, candidate, verdict, async () => {
       const key = `${run}:${card}`
@@ -638,9 +648,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', via?: FlowStoppedVia): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by)
+    const stopped = await this.#executions.stop(id, why, by, via)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }
@@ -1537,6 +1547,11 @@ export class Flows implements TeamFlows {
       })
     }
     this.#save(run.id)
+  }
+
+  /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
   }
 
   /**

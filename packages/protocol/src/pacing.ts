@@ -1,4 +1,4 @@
-import { bindingLane, idleCap, isBlocked, isLaneKnown, reachedLaneOf, remainingOf, type UsageLane, type UsageReport } from './usage.js'
+import { accountBackAt, idleCap, isBlocked, isLaneKnown, laneDecides, remainingOf, type UsageLane, type UsageReport } from './usage.js'
 
 /**
  * Account pacing: which of an agent's accounts to use first so that nothing is
@@ -79,13 +79,13 @@ const rankOfReport = (report: UsageReport, now: number): PaceRank => {
   // A failed or stale reading proves nothing, in either direction: a "reached" it still carries may be long over.
   if (report.error || isStale(report, now)) return { tier: 1, resetsAt: null }
   if (isBlocked(report)) {
-    // Out until the window that spent it refills; once its reset has passed, nobody has read it since.
-    const spent = reachedLaneOf(report) ?? bindingLane(report.lanes)
-    return spent && spent.resetsAt !== null && spent.resetsAt <= now ? { tier: 1, resetsAt: null } : { tier: 3, resetsAt: null }
+    // Out until every window that spent it refills; once the last reset has passed, nobody has read it since.
+    const back = accountBackAt(report)
+    return back !== null && back <= now ? { tier: 1, resetsAt: null } : { tier: 3, resetsAt: null }
   }
   const wide = wideLanes(report)
   // A window whose reset has passed has refilled whatever it last read, so it neither limits nor leads.
-  const live = (wide.length > 0 ? wide : report.lanes.filter(lane => lane.placeholder !== true && isLaneKnown(lane)))
+  const live = (wide.length > 0 ? wide : report.lanes.filter(lane => laneDecides(lane) && isLaneKnown(lane)))
     .filter(lane => lane.resetsAt === null || lane.resetsAt > now)
   // An account is only as roomy as its tightest window.
   if (live.some(lane => (remainingOf(lane) ?? 100) < PACE_HEADROOM_PERCENT)) return { tier: 2, resetsAt: null }
@@ -171,6 +171,6 @@ export const pacingAdvice = (
   if (!soonest) return null
   // The window whose refill ranked it: account-wide first, as the rank reads them.
   const lane = wideLanes(soonest.report).find(each => each.resetsAt === soonest.resetsAt) ??
-    soonest.report.lanes.find(each => each.placeholder !== true && isLaneKnown(each) && each.resetsAt === soonest.resetsAt)
+    soonest.report.lanes.find(each => laneDecides(each) && isLaneKnown(each) && each.resetsAt === soonest.resetsAt)
   return lane ? of(soonest.id, soonest.report, lane.id, 'resets-soonest') : null
 }

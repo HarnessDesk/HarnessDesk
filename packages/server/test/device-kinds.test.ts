@@ -9,7 +9,7 @@ import { AssistantEnrollOk, CloseCode, EnrollOk, decodePairingOffer } from '@har
 import { DeviceKindConflict, DeviceRegistry, type Device } from '@harnessdesk/phone-link'
 import { RelaySim } from '@harnessdesk/phone-link/relay-sim'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { assistantName, type AssistantsState, type HarnessDeskAccountStatus, type PhoneLinkState, type PhoneTier, type WireNotification } from '@harnessdesk/protocol'
+import { assistantName, type AssistantsState, type HarnessDeskAccountStatus, type HostMethodName, type PhoneLinkState, type PhoneTier, type WireNotification } from '@harnessdesk/protocol'
 import { ASSISTANT_SURFACE } from '../src/assistant-device.js'
 import { Assistants } from '../src/assistants.js'
 import { BROWSER_SURFACE, browserResult, browserTeamRun, browserWorkSnapshot } from '../src/browser-device.js'
@@ -164,7 +164,7 @@ const COMMIT = 'b4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9'
 /** A Team's run page as a phone is sent it, every field filled, with fields a later change might add. */
 const RUN_PAGE = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review', laterField: 'later-value' }, startedBy: 'phone', startedByName: 'Jane’s phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you', reason: 'later-value', laterField: 'later-value',
+  state: 'needs-you', reason: 'later-value', stoppedBy: 'assistant', stoppedByName: 'later-value', laterField: 'later-value',
   needs: [
     { kind: 'approval', title: 'Run the tests', detail: 'pnpm test', session: 'agent-a:s1', request: 'approval-7', risk: 'high', laterField: 'later-value' },
     { kind: 'desk', title: 'Merge the change', detail: 'later-value' },
@@ -182,11 +182,11 @@ const RUN_PAGE = {
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1, laterField: 'later-value' },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000, laterField: 'later-value' }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'later-value', agent: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false, laterField: 'later-value' }],
-  landing: 'waiting-for-you',
+  landing: 'landed', landedInPlace: true,
 }
 const RUN_PAGE_FOR_A_BROWSER = {
   run: 'flow-run-1', team: 'goal-1', flow: { name: 'Build and review' }, startedBy: 'phone', startedAt: 1_798_000_000_000, endedAt: 1_798_000_600_000,
-  state: 'needs-you',
+  state: 'needs-you', stoppedBy: 'assistant',
   needs: [{ kind: 'approval', title: 'Run the tests', detail: 'pnpm test', risk: 'high' }, { kind: 'desk', title: 'Merge the change' }],
   steps: [
     { n: 1, at: 0, role: 'implement', kind: 'agent', state: 'done', outcome: 'committed', agent: { name: 'Builder', model: 'fixture-model', brand: 'codex' } },
@@ -200,7 +200,7 @@ const RUN_PAGE_FOR_A_BROWSER = {
   subject: { commit: COMMIT, branch: 'team/goal-1', candidates: 1 },
   checks: [{ name: 'verify', command: 'pnpm test', state: 'passed', exit: 0, timedOut: true, outcome: 'pass', commit: COMMIT, at: 1_798_000_300_000 }, { name: 'lint', command: 'pnpm lint', state: 'not-run', exit: null, commit: null }],
   reviews: [{ role: 'review', reviewer: { name: 'Reader' }, independent: true, verdict: 'approve', approves: true, commit: COMMIT, at: 1_798_000_400_000, stale: false }],
-  landing: 'waiting-for-you',
+  landing: 'landed', landedInPlace: true,
 }
 
 const KEY = '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e004'
@@ -423,7 +423,7 @@ test('a browser let in under older words is held to four calls and one topic, wh
   // ids the answer calls take, which a browser can never make; and a field it does not name stays behind.
   const page = (await sim.request('workspace/team/run/read', { id: 'goal-1' })).result
   assert.deepEqual(page, RUN_PAGE_FOR_A_BROWSER)
-  for (const kept of ['startedByName', 'Jane’s phone', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
+  for (const kept of ['startedByName', 'Jane’s phone', 'stoppedByName', 'Jane’s helper', 'agent-a:s1', 'approval-7', 'laterField', 'later-value']) assert.ok(!JSON.stringify(page).includes(kept), kept)
   sim.close()
 })
 
@@ -548,6 +548,13 @@ test('a browser let in under today’s words reads conversations, and does nothi
   const others = Object.keys(PHONE_POLICY.methods).filter(method => !Object.hasOwn(BROWSER_DESK_SURFACE.methods, method))
   for (const method of ['screen/state', 'phone/signin/start', 'workspace/session/delete', 'workspace/team/wrap', 'lead/settings/phone', 'lead/repeat/control', 'lead/steer', 'workspace/undo']) assert.ok(!Object.hasOwn(BROWSER_DESK_SURFACE.methods, method), method)
   for (const method of others) assert.equal((await sim.request(method, {})).error.code, 'notOnPhoneSurface', method)
+  // The questions asked before something may act for the first time (a plugin's install and what its steps may do, an
+  // assistant, a folder that becomes a project) are asked and answered at the computer. No paired device can do either.
+  for (const method of ['plugin/inspect', 'plugin/install', 'plugin/setEnabled', 'plugin/rollback', 'plugin/reload/allow', 'plugin/proposedApi/set', 'consent/policy/set', 'consent/policy/propose', 'consent/policy/decline',
+    'assistants/state', 'assistants/answer', 'assistants/update', 'client/hello', 'client/project/show', 'client/plugin/install', 'client/plugin/set', 'workspace/open'] satisfies readonly HostMethodName[]) {
+    assert.ok(!Object.hasOwn(PHONE_POLICY.methods, method), method)
+    assert.equal((await sim.request(method, {})).error.code, 'notOnPhoneSurface', method)
+  }
   // Each call it has is a phone's too, at the tier a phone needs for it.
   for (const [method, tier] of Object.entries(BROWSER_DESK_SURFACE.methods)) assert.equal(PHONE_POLICY.methods[method], tier, method)
   sim.close()

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
+import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type FlowStoppedVia, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
@@ -101,6 +101,7 @@ const door = async (home?: string) => {
     /** The Team a phone reads: its Run as the desk recorded it, and what stopping it was asked with. */
     team: null as PhoneTeamRunSource | null,
     stops: [] as [string, string][],
+    stopVia: undefined as FlowStoppedVia | undefined,
     /** Held by a test to keep a stop in flight. */
     stopGate: null as Promise<void> | null,
     pending: [] as Approval[],
@@ -168,8 +169,9 @@ const door = async (home?: string) => {
     startTeam: async (_root, goal) => { state.plans.push(goal); return `plan-${state.plans.length}` },
     flowDoor,
     teamRun: async team => team === TEAM ? state.team : null,
-    stopTeamRun: async (run, reason) => {
+    stopTeamRun: async (run, reason, via) => {
       state.stops.push([run, reason])
+      state.stopVia = via
       await state.stopGate
       // As the engine does it: the Run is stopped, and then what the stop still owes (the person's cards) is cleaned
       // up, which is the part that can fail and be asked for again.
@@ -181,7 +183,7 @@ const door = async (home?: string) => {
         throw new Error('Person card #4 could not be saved as abandoned. Retry stop to finish this run’s cleanup.')
       }
       const held = state.team
-      if (held?.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person' }, reason } } }
+      if (held?.facts.execution.id === run) state.team = { ...held, facts: { ...held.facts, execution: { ...held.facts.execution, state: 'stopped', end: { kind: 'stopped', by: 'person', via }, reason } } }
     },
     // One Run by its id and the Team it is of: the Team's own while it is on it, what a test says became of an earlier
     // one, a Run of another Team, or nothing where the desk has no such Run.
@@ -691,7 +693,9 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
     // still owed is closed; no other Run is touched, and the answer says nothing changed.
     assert.deepEqual(d.state.stops.map(([run]) => run), ['run-1', 'run-1'])
     const after = (await phone.request('workspace/team/run/read', { id: TEAM })).result
-    assert.deepEqual([after.state, after.reason], ['stopped', 'Stopped from Jane’s phone'])
+    assert.deepEqual([after.state, after.reason, after.stoppedBy], ['stopped', 'Stopped from Jane’s phone', 'person'])
+    const paired = d.running.control.state().devices.find(one => one.tiers.includes('run'))!.id
+    assert.deepEqual(d.state.stopVia, { via: 'phone', client: paired, name: 'Jane’s phone' }, 'the Run keeps which phone it was')
     assert.equal(PHONE_POLICY.methods['workspace/team/run/read'], 'read')
     assert.equal(PHONE_POLICY.methods['workspace/team/changes'], 'read')
     assert.equal(PHONE_POLICY.methods['workspace/team/stop'], 'run')

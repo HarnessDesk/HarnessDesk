@@ -8,7 +8,8 @@ import { Markdown } from './Markdown'
 import { shortPath } from '../lib/paths'
 import { REACH_NAME, REACH_SENTENCE } from '../lib/reach-states'
 import { McpConnectionTest } from './McpConnectionTest'
-import { installSource, type LibraryColumn, type LibraryFlow } from './LibraryActions'
+import type { LibraryColumn, LibraryFlow } from './LibraryActions'
+import { installSource } from '../lib/library-import'
 
 /** What a project file the last commit does not have means for a conversation cut from that commit (#2414). */
 export const UNCOMMITTED_SENTENCE = {

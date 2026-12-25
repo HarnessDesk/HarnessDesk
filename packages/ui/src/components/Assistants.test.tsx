@@ -228,7 +228,7 @@ it('an answer the desk has already moved past is not put back over its newer sta
 it('opens a page an assistant asked for once, and tells the desk it did', async () => {
   const { store, assistants, calls } = desk(assistantsFixture(NOW))
   const opened: string[] = []
-  const open = (page: Exclude<AssistantPage, { page: 'addProject' }>) => { opened.push(page.page === 'signIn' ? page.runtime : page.source) }
+  const open = (page: Exclude<AssistantPage, { page: 'addProject' }>) => { opened.push(page.page === 'signIn' ? page.runtime : page.page === 'project' ? page.path : page.source) }
   const Page = () => { useAssistantPage(open); return null }
   await mount(<Page />, store as never)
   expect(opened).toEqual([])
@@ -246,6 +246,9 @@ it('opens a page an assistant asked for once, and tells the desk it did', async 
   expect(opened).toEqual(['one', 'two'])
   await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p3', page: 'installPlugin', source: '/plugins/example' } } }) })
   expect(opened).toEqual(['one', 'two', '/plugins/example'])
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...assistants.state, page: { id: 'p4', page: 'project', path: '/work/example' } } }) })
+  expect(opened.splice(3)).toEqual(['/work/example'])
+  expect(calls).toContainEqual(['assistants/pageOpened', { id: 'p4' }])
   // A folder is a question. It is not a page to open, and the desk is not told it was.
   calls.length = 0
   await act(async () => { assistants.changed({ method: 'assistants/changed', params: assistantProjectFixture(NOW) }) })
@@ -257,7 +260,7 @@ it('says what Read reaches, where it goes, and how much work Start work can star
   const { store } = desk(assistantAskFixture(NOW))
   await mount(<AssistantAsk />, store as never)
   const read = tick(page()!, 'Read').closest('label')!.textContent!
-  for (const word of ['Agents', 'projects', 'plugins', 'tasks', 'results', 'code changes', 'not your own chats', 'that assistant’s provider']) expect(read).toContain(word)
+  for (const word of ['Agents', 'projects', 'plugins', 'tasks', 'results', 'code changes', 'not your own chats', 'that assistant’s provider', 'ask you to add one']) expect(read).toContain(word)
   const start = tick(page()!, 'Start work').closest('label')!.textContent!
   expect(start).toContain('Up to 20 a day')
   expect(start).toContain('in the projects you have open')
@@ -322,6 +325,22 @@ it('adds the folder an assistant asked for only when the person says so, and sta
   await press(page()!, 'Don’t add')
   expect(reopen).not.toHaveBeenCalled()
   expect(calls).toHaveLength(2)
+  expect(page()).toBeNull()
+})
+
+it('goes to a folder added while HarnessDesk was opened on it, and nowhere for one that was not added', async () => {
+  const asked = assistantProjectFixture(NOW)
+  const { store, assistants, calls } = desk({ ...asked, page: { ...asked.page!, show: true } as never })
+  const show = vi.fn(async (_folder: unknown) => true), stay = vi.fn(async () => true)
+  Object.assign(store, { goToAddedProject: show, reopenWorkspaceInPlace: stay })
+  await mount(<AssistantProject />, store as never)
+  await press(page()!, 'Don’t add')
+  expect(show).not.toHaveBeenCalled()
+  expect(calls).toEqual([['assistants/pageOpened', { id: 'page-1' }]])
+  await act(async () => { assistants.changed({ method: 'assistants/changed', params: { ...asked, page: { ...asked.page!, show: true } as never } }) })
+  await press(page()!, 'Add project')
+  expect(show).toHaveBeenCalledWith(FOLDER)
+  expect(stay).not.toHaveBeenCalled()
   expect(page()).toBeNull()
 })
 

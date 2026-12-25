@@ -126,6 +126,20 @@ it('records a pick that merged nothing as the chosen attempt, in no Git words', 
   expect(box.textContent).not.toContain('merged into')
   expect(box.textContent).not.toContain('View change')
 })
+it('says a changed attempt was approved, not merged, where it was made on the branch it belongs on', async () => {
+  const { store } = await mount('merged')
+  expect(box.textContent).toContain('merged into main')
+  const patch = store as unknown as { patch: (next: Partial<ReturnType<typeof store.getSnapshot>>) => void }
+  const inPlace = <T extends { intents: readonly { handoff?: string | null }[] }>(team: T): T => ({ ...team, intents: team.intents.map(card => {
+    if (!card.handoff?.includes('comparisonMerge')) return card
+    const { comparisonMerge } = JSON.parse(card.handoff) as { comparisonMerge: object }
+    return { ...card, handoff: JSON.stringify({ comparisonMerge: { ...comparisonMerge, already: true } }) }
+  }) })
+  const { teams } = store.getSnapshot()
+  await act(async () => patch.patch({ teams: new Map([...teams].map(([id, team]) => [id, inPlace(team)])) }))
+  expect(box.textContent).toContain('approved, already in main')
+  expect(box.textContent).not.toContain('merged into')
+})
 it('records completion only after a conflict-free merge and retains the merge receipt', async () => {
   const {store} = await mount('picked')
   const intent = vi.spyOn(store, 'teamIntent')

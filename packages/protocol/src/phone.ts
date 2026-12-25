@@ -1292,9 +1292,9 @@ export interface BrowserRunNeed {
 
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
- * in, as the rows are: the phone's page without the name of whoever started the Run, without the desk's own sentence
- * for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which only
- * the answer calls take and a browser can never make. A field added to the phone's page
+ * in, as the rows are: the phone's page without the name of whoever started or stopped the Run, without the desk's own
+ * sentence for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which
+ * only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
 export interface BrowserTeamRun {
@@ -1305,6 +1305,7 @@ export interface BrowserTeamRun {
   readonly startedAt?: number
   readonly endedAt?: number
   readonly state: PhoneRunState
+  readonly stoppedBy?: PhoneRunStopper
   readonly needs: readonly BrowserRunNeed[]
   /** Bounded display data for the whole Flow, shared with phones. Absent on older desks. */
   readonly plan?: PhoneRunPlan
@@ -1313,6 +1314,7 @@ export interface BrowserTeamRun {
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: PhoneTeamRun['landing']
+  readonly landedInPlace?: PhoneTeamRun['landedInPlace']
 }
 
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
@@ -1624,6 +1626,8 @@ export interface PhoneRunReview {
   readonly stale: boolean
 }
 
+export type PhoneRunStopper = 'person' | 'assistant' | 'lead' | 'desk'
+
 /**
  * A Team's latest Flow run as a phone reads it. Every state here is derived by the host from what it recorded: a
  * check's exit status and commit, a review's verdict and commit, the head of the writing seat's checkout. Never from
@@ -1640,6 +1644,13 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
+   * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.
+   */
+  readonly stoppedBy?: PhoneRunStopper
+  /** What that assistant calls itself. */
+  readonly stoppedByName?: string
   readonly needs: readonly PhoneRunNeed[]
   /** The same recorded progress as the row. Absent on older desks. */
   readonly path?: readonly PhoneRunPathStep[]
@@ -1651,6 +1662,8 @@ export interface PhoneTeamRun {
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: 'not-ready' | 'waiting-for-you' | 'landed'
+  /** With `landed`: the change was made on the branch it belongs on, so the person approved it there and nothing was merged. */
+  readonly landedInPlace?: true
 }
 
 /**

@@ -310,3 +310,12 @@ export const refusedToOpen = <E>(error: E): E => {
 
 /** Whether a failed start is known to have made no conversation. Without the mark, one may be there. */
 export const openedNone = (error: unknown): boolean => (error as { readonly openedNone?: unknown } | null)?.openedNone === true
+
+/**
+ * Marks an agent's own refusal to work for want of a sign-in, by the adapter that read it, on the very error that is
+ * thrown. The account's status keeps an earlier refusal, so it cannot say why this attempt failed; the mark does. The
+ * error keeps its words and its code.
+ */
+export const asSignInRefusal = <E extends Error>(error: E): E => Object.assign(error, { signInRefused: true as const })
+export const isSignInRefusal = (error: unknown): boolean =>
+  error instanceof Error && (error as { readonly signInRefused?: unknown }).signInRefused === true

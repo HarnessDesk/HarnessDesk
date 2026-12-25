@@ -81,7 +81,7 @@ test('an agent’s settings are named values, and changing them is not a read or
   assert.equal(clientTierFor('client/agent/set'), 'settings')
   assert.equal(isLeadTier(clientTierFor('client/agent/set')), false)
   assert.equal(clientTierFor('client/agent/signIn'), 'settings', 'it brings up a page')
-  for (const method of ['client/agents', 'client/agent', 'client/projects', 'brief/changes']) assert.equal(clientTierFor(method), 'read', method)
+  for (const method of ['client/agents', 'client/agent', 'client/projects', 'client/project/show', 'brief/changes']) assert.equal(clientTierFor(method), 'read', method)
   for (const method of Object.keys(NOT_FOR_LEAD_METHODS)) assert.ok(Object.hasOwn(CLIENT_METHODS, method), method)
   assert.doesNotThrow(() => request('client/agent/set', { runtime: 'fake', set: { model: 'large', fast: true } }))
   for (const params of [{ runtime: 'fake', set: {} }, { runtime: 'fake', set: { model: 3 } }, { runtime: '', set: { model: 'a' } }, { set: { model: 'a' } },

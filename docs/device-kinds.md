@@ -247,9 +247,10 @@ and a repeat that changes nothing for that browser is not sent.
 
 A Team's run page (`workspace/team/run/read`) is cut the same way
 (`browserTeamRun`, type `BrowserTeamRun`): the phone's page field by field,
-without the name of whoever started the Run (`startedByName`), without the
-desk's own sentence for why it stopped or stalled (`reason`, and the `detail`
-of what waits at the desk), which can name accounts, with the agent
+without the name of whoever started or stopped the Run (`startedByName`,
+`stoppedByName`), without the desk's own sentence for why it stopped or
+stalled (`reason`, and the `detail` of what waits at the desk), which can name
+accounts, with the agent
 itself where the phone reads the name of its account and its model only where
 no such name can be in it (`runs`), and without
 each need's `session` and `request`, the ids the answer calls take and a

@@ -83,7 +83,7 @@ export class McpStarts {
     return this.#transact<McpAdmission>(state => {
       if (this.#newer) return { next: null, value: { ok: false, code: 'mcpDailyCap', detail: NEWER_FILE } }
       if (state.started >= state.dailyStarts) {
-        return { next: null, value: { ok: false, code: 'mcpDailyCap', detail: `Today's ${state.dailyStarts} starts from assistants are used. They reset at midnight.` } }
+        return { next: null, value: { ok: false, code: 'mcpDailyCap', detail: `Today's ${state.dailyStarts} starts from assistants are used. They reset at midnight, and the person can change the number in HarnessDesk.` } }
       }
       return { next: { ...state, started: state.started + 1 }, value: { ok: true, ticket: { day: state.day } } }
     }, now)

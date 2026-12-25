@@ -77,7 +77,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { SignInMode } from '../components/SignInMode'
-import { EMPTY_FINDINGS_STATE, findingDetail, findingsListState } from './findings-fixture'
+import { EMPTY_FINDINGS_STATE, findingDetail, findingsListState, isOpen } from './findings-fixture'
 import { focus as focusPaneIn } from '../state/layout'
 import type { FindingFilter } from '../lib/findings'
 import { Boundary } from './boundary'
@@ -2503,6 +2503,12 @@ class PreviewStore {
         return this.#snapshot.features
       }
       if (method === 'app/features/repair') { await this.repairFeatures(); return this.#snapshot.features }
+      if (method === 'finding/list') {
+        const { goal, filter } = params as { goal: string; filter?: FindingFilter }
+        const { rows: all, totals, problem } = this.#snapshot.findings.get(goal) ?? (goal === PREVIEW_GOAL.goal.id ? findingsListState('all') : EMPTY_FINDINGS_STATE)
+        const rows = filter === 'open' ? all.filter(one => isOpen(one) && !one.inactiveReason) : all
+        return { goal, stamp: 'preview', rows, next: null, totals: totals && { ...totals, open: all.filter(isOpen).length }, problem }
+      }
       const phone = this.answerPhone(method, params)
       if (phone !== undefined) return phone
       if (method.startsWith('account/')) {

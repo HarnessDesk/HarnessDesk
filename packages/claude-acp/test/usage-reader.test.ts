@@ -134,6 +134,79 @@ test('modern active rows date the response without legacy reset precision or ina
   assert.equal(result?.fetchedAt, 100_000)
 })
 
+test('the account\'s own weekly stays when a model\'s limit is the tighter, active one', async () => {
+  const path = join(scratch('usage-tightest-'), '.claude.json')
+  const response = { ...payload(), rate_limits: { limits: [
+    { kind: 'weekly_all', percent: 96, resets_at: '2026-12-04T00:00:00Z', is_active: false },
+    { kind: 'weekly_scoped', percent: 97, resets_at: '2026-12-04T00:00:00Z', is_active: true, scope: { model: { display_name: 'Fable' } } },
+  ] } }
+  writeFileSync(path, JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account', emailAddress: 'dev@example.com' },
+    cachedUsageUtilization: { accountUuid: 'fixture-account', fetchedAtMs: 100_000, utilization: response.rate_limits } }))
+  const result = await new UsageReader(() => 110_000, () => 0, 100, path).read([query('dev@example.com', async () => response)])
+  assert.deepEqual(result?.lanes?.map(lane => [lane.id, lane.usedPercent]), [['weekly_all', 96], ['weekly_scoped:fable', 97]])
+  assert.equal(bindingLane(result!.lanes!)?.id, 'weekly_all')
+})
+
+test('a spent model that is not in use is a figure, and the account\'s own spent weekly is the limit that was hit', async () => {
+  const read = async (weekly: number) => {
+    const response = { ...payload(), rate_limits: { limits: [
+      { kind: 'session', percent: 40, severity: 'normal', resets_at: '2026-12-01T00:00:00Z', is_active: true },
+      { kind: 'weekly_scoped', percent: 100, severity: 'critical', resets_at: '2026-12-05T00:00:00Z', is_active: false, scope: { model: { display_name: 'Fable' } } },
+      { kind: 'weekly_all', percent: weekly, severity: weekly >= 100 ? 'critical' : 'normal', resets_at: '2026-12-04T00:00:00Z', is_active: false },
+    ] } }
+    const path = join(scratch('usage-idle-model-'), '.claude.json')
+    writeFileSync(path, JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account', emailAddress: 'dev@example.com' },
+      cachedUsageUtilization: { accountUuid: 'fixture-account', fetchedAtMs: 100_000, utilization: response.rate_limits } }))
+    return new UsageReader(() => 110_000, () => 0, 100, path).read([query('dev@example.com', async () => response)])
+  }
+  const room = await read(60)
+  assert.deepEqual(room?.lanes?.map(lane => [lane.id, lane.usedPercent, lane.inactive ?? false]),
+    [['session', 40, false], ['weekly_scoped:fable', 100, true], ['weekly_all', 60, false]])
+  assert.equal(room?.reached, null)
+  assert.equal((await read(100))?.reached, 'weekly_all')
+})
+
+test('a limit for one model that names no model is still not the account\'s', async () => {
+  const response = { ...payload(), rate_limits: { limits: [
+    { kind: 'session', percent: 40, severity: 'normal', resets_at: '2026-12-01T00:00:00Z', is_active: true, scope: { model: null, surface: null } },
+    { kind: 'weekly_scoped', percent: 100, severity: 'critical', resets_at: '2026-12-05T00:00:00Z', is_active: false, scope: { model: { id: null, display_name: null } } },
+  ] } }
+  const path = join(scratch('usage-unnamed-model-'), '.claude.json')
+  writeFileSync(path, JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account', emailAddress: 'dev@example.com' },
+    cachedUsageUtilization: { accountUuid: 'fixture-account', fetchedAtMs: 100_000, utilization: response.rate_limits } }))
+  const result = await new UsageReader(() => 110_000, () => 0, 100, path).read([query('dev@example.com', async () => response)])
+  assert.deepEqual(result?.lanes?.map(lane => [lane.id, lane.scope, lane.inactive ?? false]), [['session', null, false], ['weekly_scoped:one-model', 'One model', true]])
+  assert.equal(result?.reached, null)
+})
+
+test('the live reader keeps the account\'s own limits, an id for each row, and a spend limit that was reached', async () => {
+  const read = async (rate_limits: Record<string, unknown>) => {
+    const response = { ...payload(), rate_limits }
+    const path = join(scratch('usage-second-read-'), '.claude.json')
+    writeFileSync(path, JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account', emailAddress: 'dev@example.com' },
+      cachedUsageUtilization: { accountUuid: 'fixture-account', fetchedAtMs: 100_000, utilization: rate_limits } }))
+    return new UsageReader(() => 110_000, () => 0, 100, path).read([query('dev@example.com', async () => response)])
+  }
+  const session = { kind: 'session', percent: 40, resets_at: '2026-12-01T00:00:00Z', is_active: true }
+  const model = { kind: 'weekly_scoped', percent: 100, severity: 'critical', resets_at: '2026-12-05T00:00:00Z', is_active: false, scope: { model: { id: null, display_name: null } } }
+  const own = await read({ limits: [session, { kind: 'weekly_all', percent: 100, severity: 'critical', resets_at: '2026-12-04T00:00:00Z', is_active: false, scope: { surface: 'Desktop' } }] })
+  assert.deepEqual([own?.reached, own?.lanes?.[1]?.scope, own?.lanes?.[1]?.inactive ?? false], ['weekly_all', null, false])
+
+  const two = await read({ limits: [session, model, { ...model, resets_at: '2026-12-08T00:00:00Z', is_active: true }] })
+  assert.deepEqual(two?.lanes?.map(lane => lane.id), ['session', 'weekly_scoped:one-model', 'weekly_scoped:one-model-2'])
+  assert.equal(two?.reached, 'weekly_scoped:one-model-2')
+
+  const extra = { is_enabled: true, monthly_limit: 50, used_credits: 50 }
+  const stopped = await read({ limits: [model], extra_usage: { ...extra, spend_limit_reached: true } })
+  assert.deepEqual([stopped?.reached, stopped?.credits?.remaining], ['spend_limit_reached', 0])
+
+  // Figures of models nobody uses are passed on as such: refused here, an older file would speak for the account.
+  for (const percent of [0, 100]) {
+    const alone = await read({ limits: [{ ...model, percent }] })
+    assert.deepEqual([alone?.reached, alone?.lanes?.map(lane => [lane.usedPercent, lane.inactive])], [null, [[percent, true]]])
+  }
+})
+
 test('saved file-meter lane pins survive a switch to the live source', async () => {
   const path = join(scratch('usage-lane-pin-'), '.claude.json')
   const response = { ...payload(), rate_limits: { limits: [

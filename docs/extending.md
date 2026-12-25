@@ -633,7 +633,8 @@ each one goes ahead.
 | `fromNowOn` | Whether the person may answer "From now on". Absent is no |
 
 A manifest whose `actions` are malformed declares none — the plugin still
-loads, and the problem is logged. Nothing falls back to a looser default.
+loads, its review says the list cannot be read, and the problem is logged.
+Nothing falls back to a looser default.
 
 A tool names the action it performs, and the host decides before the plugin's
 code runs:
@@ -2274,8 +2275,15 @@ plugins offer it ([using another plugin's tools](#using-another-plugins-tools)).
 Install it from **Customize › Plugins → Add plugin**. Three install sources
 exist, each recording its provenance so Customize can badge it: a **local
 path**, an **npm** package name, and a **git** repository at a tag or a
-commit. The manifest is read and its requested grants are shown *before* any
-code is imported or run; npm packages are fetched with `npm pack`, so package
+commit. The manifest is read and what it asks for is shown *before* any code is
+imported or run: its permissions, the steps it declares, and the proposed APIs
+it uses. The steps are grouped by how they will really start: a mode the person
+chose for a step is kept by the plugin's id, also after an uninstall, and the
+review counts it in and names the project. A step at Act is said to be one that
+"may" start without asking, since a limit, a hook or another plugin that calls
+it still has the host ask. The yes is to all of this: if a choice made meanwhile
+would start a step another way, the install is refused and the package read
+again. npm packages are fetched with `npm pack`, so package
 install scripts never run. Installation copies the directory into
 `~/.harnessdesk/plugins/<id>` (or `$HARNESSDESK_PLUGINS`) and records where it
 came from.
@@ -2302,7 +2310,9 @@ Nothing checks on a timer. The row then offers **Update to v1.3.0**, which
 opens the update dialog. That dialog shows only what the new version changes
 in what the plugin may do — its permissions, the steps that wait for a person,
 the proposed APIs it uses, and what it needs on the computer (`requires`) —
-marked New, Changed or Removed, and not the rest of the manifest again. It
+marked New, Changed or Removed, and not the rest of the manifest again. A step
+that would start another way than it does now is listed too, also when only the
+person's own choice for it makes the difference. It
 compares with the manifest you agreed to; an installed copy whose manifest is
 no longer that one gets every grant listed instead. A version made for a
 newer major plugin API links to that step's upgrade guide in
@@ -2331,7 +2341,8 @@ so the installed copy and the kept one are exactly as they were, byte for
 byte.
 
 **The plugin index.** Customize › Plugins can read an index of plugins you
-choose to trust — none is set by default. It is a JSON file over `https://`,
+choose to trust — none is set by default, and **Use HarnessDesk’s index** sets
+HarnessDesk's own, `https://harnessdesk.app/plugins.json`. It is a JSON file over `https://`,
 or a `file://` path:
 
 ```json

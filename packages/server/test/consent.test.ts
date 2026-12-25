@@ -492,6 +492,7 @@ const shipper = (
   code: { readonly version?: string; readonly tools?: readonly (readonly [string, string])[] } = {},
 ): PluginInstance => ({
   identity: { id: 'shipper', name: 'Shipper', source, ...(code.version ? { version: code.version } : {}) },
+  state: { type: 'active' },
   actions: readPluginActions(declared as never).actions,
   contributions: (code.tools ?? [['upload', 'upload-testing']]).map(([name, action]) => ({ kind: 'tool', name, action })),
 } as never)
@@ -547,6 +548,142 @@ test('a lasting yes holds for the code it was given to: another tool claiming th
   // A tool of the plugin's that claims another step, or none, changes nothing for this one.
   plugins = [shipper(npm, undefined, { version: '1.2.0', tools: [['upload', 'upload-testing'], ['tidy', 'archive']] })]
   assert.equal(await mode(), 'act')
+})
+
+test('a review says how each step would start: the default, or the choice the person made before, which outlives an uninstall', async () => {
+  const acme = await realpath(tempDir('hd-consent-review-acme-')), shop = await realpath(tempDir('hd-consent-review-shop-'))
+  const git = (commit: string) => ({ kind: 'git' as const, url: 'https://example.com/acme/shipper.git', ref: 'v1', commit })
+  const declared = [
+    { id: 'upload-testing', sentence: 'Upload {build} to testing', undoable: true, fromNowOn: true },
+    { id: 'announce', sentence: 'Tell the team', undoable: true, audience: 'private', default: 'act', fromNowOn: true },
+    { id: 'tidy', sentence: 'Tidy up', undoable: true },
+  ]
+  const one = shipper(git('a'), declared, { version: '1.0.0' })
+  let plugins: PluginInstance[] = [one]
+  const directory = tempDir('hd-consent-review-state-')
+  const store = new ConsentPolicyStore(directory)
+  const policy = new ConsentPolicy(store, () => plugins)
+  const pack = (plugin: PluginInstance) => ({ id: plugin.identity.id, version: plugin.identity.version!, source: plugin.identity.source, actions: plugin.actions! })
+  const review = async (plugin: PluginInstance) => Object.fromEntries((await policy.review(pack(plugin))).map((step) => [step.action.id, [step.mode, step.chosen]]))
+  const set = (project: string, action: string, mode: ConsentMode) => policy.set({ project, plugin: 'shipper', action, mode })
+  assert.deepEqual(await review(one), { 'upload-testing': ['ask', []], announce: ['act', []], tidy: ['ask', []] }, 'nothing chosen: the defaults')
+
+  await set(acme, 'upload-testing', 'act')
+  await set(shop, 'announce', 'off')
+  // A choice that is the default decides nothing else than the default does.
+  await set(shop, 'tidy', 'ask')
+  plugins = []
+  const kept = { 'upload-testing': ['ask', [{ project: acme, mode: 'act' }]], announce: ['act', [{ project: shop, mode: 'off' }]], tidy: ['ask', []] }
+  assert.deepEqual(await review(one), kept, 'uninstalled: the choices decide again')
+  // The review is what the table then says, step by step, once the same package is installed.
+  plugins = [one]
+  const modes = async (project: string) => Object.fromEntries((await policy.view(project)).rows.map((row) => [row.action.id, row.mode]))
+  assert.deepEqual(await modes(acme), { 'upload-testing': 'act', announce: 'act', tidy: 'ask' })
+  assert.deepEqual(await modes(shop), { 'upload-testing': 'ask', announce: 'off', tidy: 'ask' })
+
+  // Another commit is another package: the lasting yes ends, and an update of the installed one says so.
+  const two = shipper(git('b'), declared, { version: '1.1.0' })
+  assert.deepEqual((await review(two))['upload-testing'], ['ask', [{ project: acme, mode: 'ask', was: 'act', lapsed: 'act' }]])
+  assert.deepEqual((await review(two))['announce'], ['act', [{ project: shop, mode: 'off', was: 'off' }]])
+  // Back to the copy it was given to, the step starts by itself again, which it does not do now.
+  plugins = [two]
+  assert.deepEqual((await review(one))['upload-testing'], ['ask', [{ project: acme, mode: 'act', was: 'ask' }]])
+
+  // From a folder the code can change in place, so the yes holds only if it did not.
+  const local = { kind: 'local' as const, path: '/plugins/shipper' }
+  const here = shipper(local, declared, { version: '1.0.0' })
+  plugins = [here]
+  await set(acme, 'upload-testing', 'act')
+  plugins = []
+  assert.deepEqual((await review(here))['upload-testing'], ['ask', [{ project: acme, mode: 'act', unsure: true }]])
+  // Over the copy it was given to, what the two manifests say already ends it.
+  plugins = [here]
+  assert.deepEqual((await review(shipper(local, declared, { version: '2.0.0' })))['upload-testing'], ['ask', [{ project: acme, mode: 'ask', was: 'act', lapsed: 'act' }]])
+  assert.deepEqual((await review(here))['upload-testing'], ['ask', [{ project: acme, mode: 'act', was: 'act', unsure: true }]])
+
+  // A mode the new version no longer allows is asked about, and no table that cannot be read leaves a default in force.
+  await set(acme, 'tidy', 'observe')
+  const final = shipper(local, declared.map((step) => step.id === 'tidy' ? { ...step, undoable: false } : step), { version: '1.0.0' })
+  assert.deepEqual((await review(final))['tidy'], ['ask', [{ project: acme, mode: 'ask', was: 'observe', lapsed: 'observe' }]])
+  await writeFile(store.file, 'not a table')
+  const damaged = new ConsentPolicy(new ConsentPolicyStore(directory), () => [])
+  assert.deepEqual((await damaged.review(pack(here))).map((step) => [step.mode, step.chosen]), [['ask', []], ['ask', []], ['ask', []]])
+})
+
+test('a review of an update counts the yes given to a plugin that is off now, whose tools the desk does not know', async () => {
+  const acme = await realpath(tempDir('hd-consent-off-'))
+  const git = (commit: string) => ({ kind: 'git' as const, url: 'https://example.com/acme/shipper.git', ref: 'v1', commit })
+  const local = { kind: 'local' as const, path: '/plugins/shipper' }
+  // An installed plugin that is off, or that failed, reports what it declares and none of its tools.
+  const off = (plugin: PluginInstance): PluginInstance => ({ ...plugin, state: { type: 'disposed' }, contributions: [] })
+  let plugins: PluginInstance[] = []
+  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-consent-off-state-')), () => plugins)
+  const chosen = async (plugin: PluginInstance) =>
+    (await policy.review({ id: 'shipper', version: plugin.identity.version!, source: plugin.identity.source, actions: plugin.actions! }))[0]!.chosen
+  const give = async (plugin: PluginInstance) => {
+    plugins = [plugin]
+    await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+    plugins = [off(plugin)]
+  }
+  await give(shipper(git('a'), undefined, { version: '1.0.0' }))
+  assert.deepEqual(await chosen(shipper(git('b'), undefined, { version: '1.0.0' })), [{ project: acme, mode: 'ask', was: 'act', lapsed: 'act' }], 'another commit ends it, and the review says so')
+  assert.deepEqual(await chosen(shipper(git('a'), undefined, { version: '1.0.0' })), [{ project: acme, mode: 'act', was: 'act' }], 'the same commit keeps it')
+  // From a folder there is no telling which copy it was given to while the plugin is off, so the review does not say it ends.
+  await give(shipper(local, undefined, { version: '1.0.0' }))
+  assert.deepEqual(await chosen(shipper(local, undefined, { version: '2.0.0' })), [{ project: acme, mode: 'act', was: 'act', unsure: true }])
+})
+
+test('an install is held to how its steps were shown to start: a choice made since has it read again', async () => {
+  const acme = await realpath(tempDir('hd-consent-held-'))
+  const plugin = shipper({ kind: 'local', path: '/plugins/shipper' }, undefined, { version: '1.0.0' })
+  const store = new ConsentPolicyStore(tempDir('hd-consent-held-state-'))
+  const policy = new ConsentPolicy(store, () => [plugin])
+  const pack = { id: 'shipper', version: '1.0.0', source: plugin.identity.source, actions: plugin.actions! }
+  await policy.review(pack, 'one')
+  await policy.checkReview('one')
+  await assert.rejects(policy.checkReview('unknown'), /no longer has the review you answered, so nothing was installed\. Read it again/)
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  await assert.rejects(policy.checkReview('one'), /steps start changed after this was shown to you, so nothing was installed\. Read it again/)
+  await policy.review(pack, 'two')
+  await policy.checkReview('two')
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'off' })
+  await assert.rejects(policy.checkReview('two'), /Read it again/)
+  // Chosen as it would start anyway: nothing is different.
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: null })
+  await policy.review(pack, 'three')
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'ask' })
+  await policy.checkReview('three')
+  // A choice still being written counts.
+  const writing = store.set(acme, 'shipper', 'upload-testing', 'off')
+  await assert.rejects(policy.checkReview('three'), /How its steps start changed/)
+  await writing
+  // So does one whose project the host is still finding out.
+  await policy.review(pack, 'four')
+  const choosing = policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  await assert.rejects(policy.checkReview('four'), /How its steps start changed/)
+  await choosing
+  // A choice that is refused changes nothing, and holds nothing up.
+  await policy.review(pack, 'five')
+  const refused = assert.rejects(policy.set({ project: acme, plugin: 'shipper', action: 'none', mode: 'act' }), /No installed plugin declares/)
+  await policy.checkReview('five')
+  await refused
+  // Only so many are kept, and one that is gone installs nothing.
+  for (let i = 0; i < 64; i += 1) await policy.review(pack, `later-${i}`)
+  await assert.rejects(policy.checkReview('five'), /no longer has the review/)
+  await policy.checkReview('later-0')
+})
+
+test('a plugin that stops or starts while its review is open changes nothing of what the review said', async () => {
+  const acme = await realpath(tempDir('hd-consent-stops-'))
+  const local = { kind: 'local' as const, path: '/plugins/shipper' }
+  const one = shipper(local, undefined, { version: '1.0.0' }), two = shipper(local, undefined, { version: '2.0.0' })
+  let plugins: PluginInstance[] = [one]
+  const policy = new ConsentPolicy(new ConsentPolicyStore(tempDir('hd-consent-stops-state-')), () => plugins)
+  await policy.set({ project: acme, plugin: 'shipper', action: 'upload-testing', mode: 'act' })
+  const [step] = await policy.review({ id: 'shipper', version: '2.0.0', source: local, actions: two.actions! }, 'update')
+  assert.deepEqual(step!.chosen, [{ project: acme, mode: 'ask', was: 'act', lapsed: 'act' }])
+  plugins = [{ ...one, state: { type: 'failed', message: 'It stopped.' }, contributions: [] }]
+  await policy.checkReview('update')
 })
 
 test('a project is one key: the folder as the disk spells it, never a guess when git cannot say', async () => {

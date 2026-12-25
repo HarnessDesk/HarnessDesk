@@ -81,7 +81,7 @@ test('the launcher keeps using the Node it was installed with when PATH has none
   await writeFile(join(fixture, 'packages/ui/dist/index.html'), 'interface')
   await mkdir(join(fixture, 'packages/cli/dist/src'), { recursive: true })
   await writeFile(join(fixture, 'packages/cli/package.json'), JSON.stringify({ name: '@harnessdesk/cli', files: ['dist'] }))
-  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '')
+  await writeFile(join(fixture, 'packages/cli/dist/src/bin.js'), '// The command.')
   const dest = join(fixture, 'stage')
   await stageHeadless({ root: fixture, destination: dest, version: '1.2.3', target: here })
   // Only the install shell knows the version manager's folder. An SSH command does not.
@@ -122,7 +122,7 @@ const commandFixture = async (t, name) => {
   }
   const { bin, files } = JSON.parse(await readFile(new URL('../packages/cli/package.json', import.meta.url), 'utf8'))
   await put('packages/server/package.json', JSON.stringify({ name: '@harnessdesk/server', type: 'module', files: ['dist'] }))
-  await put('packages/server/dist/src/bin.js', 'console.log("host")')
+  await put('packages/server/dist/src/bin.js', 'process.emitWarning("SQLite", "ExperimentalWarning"); console.log("host")')
   // The real command's entry and published files, so moving either fails here and not on a person's server.
   await put('packages/cli/package.json', JSON.stringify({ name: '@harnessdesk/cli', type: 'module', files, bin }))
   await put(join('packages/cli', bin.harnessdesk), 'console.log(JSON.stringify([process.env.HARNESSDESK_HOME, ...process.argv.slice(2)]))')
@@ -145,10 +145,52 @@ test('the archive installs the harnessdesk command beside the host, and it talks
   // The host keeps a home of its own. Without this the command would look for the app's and find no desk.
   assert.deepEqual(ask({}), [join(home, '.harnessdesk-host'), 'sessions', '--json'])
   assert.deepEqual(ask({ HARNESSDESK_HOME: '/srv/desk' }), ['/srv/desk', 'sessions', '--json'])
-  assert.equal(execFileSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' }), 'host\n')
+  // Node's note about its own SQLite reads like a fault at every start, so neither program prints it.
+  const host = spawnSync(join(home, '.local/bin/harnessdesk-host'), { env, encoding: 'utf8' })
+  assert.deepEqual([host.stdout, host.stderr], ['host\n', ''])
   // Installing the same archive again changes nothing and still succeeds.
   install()
   assert.equal(await readlink(command), join(dest, 'bin/harnessdesk'))
+})
+
+test('an archive whose files were lost is named at the start instead of ending as if all were well', supported, async t => {
+  const { dest, home, env, install, command } = await commandFixture(t, 'hd-empty-test-')
+  const host = join(home, '.local/bin/harnessdesk-host')
+  // An empty program runs, says nothing and succeeds. A power cut soon after unpacking leaves files like that.
+  const flushed = join(home, 'flushed')
+  await mkdir(join(home, 'tools'))
+  await writeFile(join(home, 'tools/sync'), `#!/bin/sh\n[ -L "${host}" ] || : > "${flushed}"\n`, { mode: 0o755 })
+  execFileSync('/bin/sh', [join(dest, 'install.sh')], { env: { ...env, PATH: `${join(home, 'tools')}:${env.PATH}` } })
+  await readFile(flushed)
+  for (const [link, program] of [[host, 'packages/server/dist/src/bin.js'], [command, 'packages/cli/dist/src/bin.js']]) {
+    const body = await readFile(join(dest, program), 'utf8')
+    await writeFile(join(dest, program), '')
+    const { status, stdout, stderr } = spawnSync(link, ['status'], { env, encoding: 'utf8' })
+    assert.deepEqual([status, stdout], [69, ''], program)
+    assert.match(stderr, /This archive is not complete: .* is missing or empty\. Unpack it again/)
+    assert.throws(install, error => error.status !== 0)
+    await writeFile(join(dest, program), body)
+  }
+  // A launcher that is empty cannot speak for itself.
+  for (const name of ['harnessdesk-host', 'harnessdesk']) {
+    const body = await readFile(join(dest, 'bin', name), 'utf8')
+    await writeFile(join(dest, 'bin', name), '')
+    assert.throws(install, error => error.status === 1 && error.stderr.includes(`bin/${name} is missing or empty`), name)
+    await writeFile(join(dest, 'bin', name), body)
+  }
+  install()
+})
+
+test('an older Node is told which one is needed, not which option it does not know', supported, async t => {
+  const { dest, home, env } = await commandFixture(t, 'hd-old-node-')
+  await mkdir(join(home, 'old'))
+  for (const [version, refused] of [['v18.19.1', true], ['v20.10.0', true], ['v22.19.0', false], ['v26.0.0', false]]) {
+    // It answers for its version, and stops at an option as Node 18 does.
+    await writeFile(join(home, 'old/node'), `#!/bin/sh\ncase "$2" in process.version) echo ${version}; exit ;; esac\n${refused ? 'echo "bad option: $1" >&2; exit 9' : `exec "${process.execPath}" "$@"`}\n`, { mode: 0o755 })
+    const { status, stderr } = spawnSync('/bin/sh', [join(dest, 'install.sh')], { env: { ...env, PATH: `${join(home, 'old')}:${env.PATH}` }, encoding: 'utf8' })
+    assert.equal(status, refused ? 69 : 0, version + stderr)
+    if (refused) assert.match(stderr, /^HarnessDesk host requires Node\.js 22\.19 or later\..*\n$/)
+  }
 })
 
 test('installing the host leaves a harnessdesk command that is already there alone, and says so', supported, async t => {

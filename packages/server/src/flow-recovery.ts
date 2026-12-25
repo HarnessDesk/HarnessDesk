@@ -43,7 +43,13 @@ type StoredLegacyRun = FlowRun & { readonly version?: 1; readonly room: string }
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string'
+/** Who a stop came through: a client or a paired device by the name it gave, or the Lead. */
+const stoppedVia = (value: unknown): boolean => object(value) && (value['via'] === 'lead' ||
+  (text(value['client']) && value['client'] !== '' && (value['via'] === 'cli' || value['via'] === 'mcp' ||
+    (value['via'] === 'phone' && (value['name'] === undefined || text(value['name']))))))
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every(text)
+/** A branch and the commit it stood on. */
+const commitOn = (value: unknown): boolean => object(value) && text(value['branch']) && value['branch'] !== '' && text(value['at']) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value['at'])
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
@@ -308,6 +314,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
         break
       case 'stopped':
         if (cause['by'] !== 'person' && cause['by'] !== 'desk') bad('has an unreadable stop')
+        if (cause['via'] !== undefined && (cause['by'] !== 'person' || !stoppedVia(cause['via']))) bad('names who stopped it in a way it cannot describe')
         break
       case 'budget':
         if ((cause['which'] !== 'rounds' && cause['which'] !== 'without-progress') || !integer(cause['used']) || cause['used'] < 0) bad('has an unreadable budget end')
@@ -339,6 +346,10 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     (startedBy['via'] === 'phone' || startedBy['via'] === 'browser' || startedBy['via'] === 'assistant'
       ? (startedBy['name'] !== undefined && !text(startedBy['name'])) || (startedBy['request'] !== undefined && (!text(startedBy['request']) || !startedBy['request']))
       : startedBy['name'] !== undefined || startedBy['request'] !== undefined))) bad('names who started it in a way it cannot describe')
+  const startedOn = raw['startedOn']
+  if (startedOn !== undefined && !commitOn(startedOn)) {
+    bad('names where it began in a way it cannot describe')
+  }
   const reserving = raw['reserving']
   if (reserving !== undefined && (!object(reserving) || !text(reserving['goal']) || !reserving['goal'] || !integer(reserving['revision']))) {
     bad('names a Goal reservation it cannot describe')
@@ -376,7 +387,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     if (!object(round) || !integer(round['n']) || numbers.has(round['n'] as number) || !text(round['role']) ||
       !Array.isArray(round['cards']) || !(round['cards'] as unknown[]).every(integer) || !texts(round['seats']) ||
       !texts(round['evidence']) || !ROUND_STATES.includes(String(round['state'])) || !text(round['cause']) ||
-      (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1))) bad('has a round it cannot describe')
+      (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
+      (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')

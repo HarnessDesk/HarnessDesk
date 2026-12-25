@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   comparePluginVersionText,
   describePermissions,
+  HARNESSDESK_PLUGIN_INDEX,
   indexSpecifier,
   splitSessionKey,
   type CapabilityContribution,
@@ -202,7 +203,7 @@ export const stateLabel = (state: PluginState): string => {
     case 'unloading':
       return 'Unloading'
     case 'disposed':
-      return 'Disposed'
+      return 'Off'
   }
 }
 
@@ -455,9 +456,10 @@ const newestEntries = (entries: readonly PluginIndexEntry[]): PluginIndexEntry[]
 /**
  * The plugin index: an address, empty by default, that lists plugins to
  * install. Setting it reads it at once; each listed plugin installs through
- * the same dialog as any other, held to the digest the index lists.
+ * the same dialog as any other, held to the digest the index lists. While
+ * none is set, one button sets HarnessDesk's own.
  */
-const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void }) => {
+const PluginIndexSection = ({ onInstall, onRead }: { onInstall: (opened: Opened) => void; onRead: () => void }) => {
   const store = useStore()
   const snapshot = useSnapshot()
   const index = snapshot.pluginIndex
@@ -466,11 +468,13 @@ const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void
   const [saving, setSaving] = useState(false)
   useEffect(() => { setDraft(index?.url ?? '') }, [index?.url])
   if (!index) return null
-  const save = async (): Promise<void> => {
+  const save = async (address = draft.trim()): Promise<void> => {
     setSaving(true)
     setError(null)
     try {
-      await store.setPluginIndex(draft.trim() === '' ? null : draft.trim())
+      await store.setPluginIndex(address === '' ? null : address)
+      // The Installed rows and the sentence over them say what this index offers, not what the last one did.
+      void store.checkPluginUpdates()
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
@@ -482,11 +486,13 @@ const PluginIndexSection = ({ onInstall }: { onInstall: (opened: Opened) => void
   const entries = newestEntries(index.entries)
   return (
     <Section title="Plugin index" level="heading" data-plugin-section="index"
-      {...(index.url ? { action: <Button variant="outline" size="sm" onClick={() => void store.readPluginIndex(true)}>Read again</Button> } : {})}>
+      action={index.url ? <Button variant="outline" size="sm" onClick={onRead}>Read again</Button>
+        // Ours is never set by itself: nothing is saved or read until this is pressed (docs/decisions.md).
+        : <Button variant="outline" size="sm" title={HARNESSDESK_PLUGIN_INDEX} disabled={saving} onClick={() => void save(HARNESSDESK_PLUGIN_INDEX)}>Use HarnessDesk’s index</Button>}>
       <Rows>
         <Row
           title="Index address"
-          desc="A JSON list of plugins to install, read when this page opens. None is set unless you set one."
+          desc="A JSON list of plugins to install, read when this page opens."
           layout="stacked-control"
           control={<Toolbar>
             <Input aria-label="Plugin index address" placeholder="https://example.com/plugins.json" value={draft}
@@ -1008,7 +1014,7 @@ const PluginsBody = ({ section, id: openId, onSection, onPlugin: setOpenId }: Pl
           {superseded.length > 0 && (
             <Rows>{superseded.map((plugin) => <SupersededRow key={plugin.instanceId} plugin={plugin} marked={marked} />)}</Rows>
           )}
-          {!query && <PluginIndexSection onInstall={setOpened} />}
+          {!query && <PluginIndexSection onInstall={setOpened} onRead={() => void checkForUpdates()} />}
           {!query && <ProposedApiSection />}
         </>
       ) : (
