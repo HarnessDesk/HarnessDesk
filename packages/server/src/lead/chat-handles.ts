@@ -15,6 +15,11 @@ export interface LeadChatHandlesPort {
   name(ids: readonly string[]): Promise<ReadonlyMap<string, string>>
 }
 
+/** Whether `text` names this chat, by its id or by its whole handle: `web-opus-2` does not name `web-opus`. */
+export const namesChat = (text: string, id: string, handle: string | undefined): boolean => text.includes(id) ||
+  // A handle is only letters a to z, digits and hyphens (`LEAD_CHAT_HANDLE`), so it is its own pattern.
+  handle !== undefined && new RegExp(`(?<![a-z0-9-])${handle}(?!-?[a-z0-9])`, 'i').test(text)
+
 export const leadChatHandlesPort = (options: {
   readonly journal: Pick<LeadJournal, 'state' | 'nameChats'>
   /** The folder of the project a chat is in. */

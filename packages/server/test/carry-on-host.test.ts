@@ -328,14 +328,15 @@ test('who is signed in at the reset is looked at last, and again when the agent 
   for (const [during, goes] of [['another signs in', false], ['the agent speaks up', true]] as const) {
     const r = await rig(t, { account: true, sibling: false })
     await prefer(r, 'ask')
-    let who = 'one', reads = 0, look: (() => Promise<void>) | undefined
+    let who = 'one', reads = 0, identities = 0, look: (() => Promise<void>) | undefined
     const read = r.primary.getAccount.bind(r.primary)
-    Object.assign(r.primary, { accountIdentitySnapshot: async () => ({ key: who, generation: 1 }) })
+    Object.assign(r.primary, { accountIdentitySnapshot: async () => { identities++; return { key: who, generation: 1 } } })
     r.primary.getAccount = async () => { const answer = await read(); await look?.(); return answer }
     await stuckFor(r, 3_000)
     await r.client.until(() => changes(r).some(one => one.state === 'asked'), 10_000, 'the question')
     const asked = changes(r).find(one => one.state === 'asked')!
     await r.client.call('carryOn/decide', { incidentId: asked.incidentId, choice: 'wait', always: false })
+    identities = 0
     look = async () => {
       reads++
       await new Promise(resolve => setTimeout(resolve, 30))
@@ -344,6 +345,7 @@ test('who is signed in at the reset is looked at last, and again when the agent 
     }
     await r.client.until(() => goes ? goneOn(r) > 0 : changes(r).some(one => one?.choices.continue === true), 15_000, during)
     assert.equal(goneOn(r), goes ? 1 : 0, during)
+    if (goes) assert.ok(identities >= 2, 'what it said before it spoke up is not used')
   }
 })
 

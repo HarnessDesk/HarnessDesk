@@ -167,6 +167,8 @@ export class LeadDeskChats {
     return room ? room.changed(runtime, session, turn, ranOutOn)
       : Promise.all([...this.#rooms.values()].map(one => one.changed(runtime, session, turn, ranOutOn))).then(() => {})
   }
+  /** The person wrote to the Lead, about a chat of any project. */
+  personWrote(): void { for (const room of this.#rooms.values()) room.personWrote() }
   /** A followed chat of a project the person has opened again: its controller takes up its list. */
   async #back(id: string): Promise<LeadChats | undefined> {
     const home = await this.#home(id)

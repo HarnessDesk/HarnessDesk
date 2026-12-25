@@ -9,12 +9,12 @@ import { runtimeId, sessionId, sessionIndexCursorOf, type HostParams, type HostR
 import type { SessionIndex } from '../session-index.js'
 import type { PhoneWork } from '../phone-work.js'
 import { folderName, scrub } from '../phone-redact.js'
-import { LeadChatIncidents, type LeadChatWord } from './incidents.js'
+import { LeadChatIncidents } from './incidents.js'
 import type { AgentError, LeadChatCandidate, LeadChatIncidentObservation, RateLimits, Turn } from '@harnessdesk/protocol'
 import { boundLeadChatRead } from './chat-read.js'
 import { leadAskOption } from './presence.js'
 import type { LeadWorkClaim, LeadWorkLedger, LeadWorkLinkState } from './work.js'
-import type { LeadChatHandlesPort } from './chat-handles.js'
+import { namesChat, type LeadChatHandlesPort } from './chat-handles.js'
 import type { LeadSlots } from './slots.js'
 import type { LeadChatChoice } from './chat-choice.js'
 import type { LeadWorkStart } from './work-version.js'
@@ -131,10 +131,13 @@ export class LeadChats {
   #changes: Promise<unknown> = Promise.resolve()
   readonly incidents: LeadChatIncidents | undefined
   readonly #ready: Promise<void>
+  /** The person's newest message looked at, by its revision. One from before this desk began is not read as if it came now. */
+  #heard: number
   constructor(private readonly ports: LeadChatsPorts) {
     this.#lane = ports.lane ?? new LeadChatLane()
     this.incidents = this.#createIncidents(); this.#ready = this.incidents?.restore() ?? Promise.resolve()
     void this.#ready.catch(() => {})
+    this.#heard = this.#personsLast()?.message.revision ?? 0
   }
   restore(): Promise<void> { return this.#ready }
   /** Chats the Lead holds that are working right now. */
@@ -465,15 +468,33 @@ export class LeadChats {
    * and an answer to a question stored before the `starts` rule, which carries no `startsMarked` and keeps the old way.
    */
   #answerWithoutStart(): { readonly question: string; readonly label: string } | null {
+    const { ask, option } = this.#personsLast() ?? {}
+    return ask?.startsMarked && option && !option.starts ? { question: ask.question, label: option.label } : null
+  }
+  /** The person's newest message, with the Lead's question just before it and the option of it that they picked, if any. */
+  #personsLast() {
     const messages = this.ports.state().messages
     const person = (one: (typeof messages)[number]) => one.role === 'user' && !one.wake && (one.source === undefined || one.source === 'person')
-    const at = messages.findLastIndex(person)
-    if (at < 0) return null
+    const at = messages.findLastIndex(person), message = messages[at]
+    if (!message) return null
     const since = messages.slice(0, at).findLastIndex(person)
     const asked = messages.slice(since + 1, at).findLast(one => one.role === 'assistant' && leadMessageAsk(one) !== undefined)
     const ask = asked ? leadMessageAsk(asked) : undefined
-    const option = ask ? leadAskOption(ask.options, messages[at]!.text) : undefined
-    return ask?.startsMarked && option && !option.starts ? { question: ask.question, label: option.label } : null
+    return { message, ask, option: ask ? leadAskOption(ask.options, message.text) : undefined }
+  }
+  /**
+   * The person wrote to the Lead. For each chat stuck on a limit that they wrote about, who is signed in is read now. They
+   * wrote about a chat when the message names it, or picks an answer to a question that does: a message about anything else
+   * is no word on it, and the desk does not guess.
+   */
+  personWrote(): void {
+    const { message, ask, option } = this.#personsLast() ?? {}
+    if (!message || message.revision <= this.#heard) return
+    this.#heard = message.revision
+    const stuck = this.incidents?.stuck() ?? [], named = (text: string) => stuck.filter(id => namesChat(text, id, this.ports.handles?.of(id)))
+    const direct = named(message.text)
+    for (const id of direct.length ? direct : ask && option ? named(ask.question) : [])
+      void this.incidents!.said(id, message.revision).catch(() => this.ports.recovery?.problem?.('What the person said about a stuck chat could not be kept.'))
   }
   #envelope(text: string): string { return leadMessageEnvelope(leadDisplayName(this.ports.state().name), text) }
   /** The person messages a start comes from: the ones it quotes, or the latest that was not an option's answer. */
@@ -710,10 +731,10 @@ export class LeadChats {
       if (params.retryAt === 'reset') {
         await admit(); await this.#notHeld(params.id)
         if (!this.incidents) refuse('Chat recovery is unavailable.')
-        if (!await this.incidents!.beginRetry(params.id, true, await this.incidents!.word(params.id))) refuse('A reset retry needs the person’s answer first.')
+        if (!await this.incidents!.beginRetry(params.id, true)) refuse('A reset retry needs the person’s answer first.')
         effectStarted(); return { queued: true }
       }
-      let beganRetry = false, started = false, dispatched = false, word: LeadChatWord | null = null
+      let beganRetry = false, started = false, dispatched = false
       let unconfirmed: (() => Promise<void>) | undefined
       const renewal: { lease: Awaited<ReturnType<LeadChatIncidents['beginRetry']>> } = { lease: null }
       const settle = async () => {
@@ -726,9 +747,9 @@ export class LeadChats {
       if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
       const admission = this.#liveScope(call, attemptId, () => params.id, currentRetry, cause === 'automatic')
       const scope: DispatchAdmission<string> = Object.assign(async (cwd: string) => {
-        try { await admission(cwd); if (word) await this.incidents?.heard(params.id, word) } catch (error) { await settle(); throw error }
+        try { await admission(cwd) } catch (error) { await settle(); throw error }
       }, {
-        lastLook: async () => { await this.incidents?.lastLook(params.id, word) },
+        lastLook: async () => { await this.incidents?.lastLook(params.id) },
         assertDispatch: () => { try { admission.assertDispatch?.() } catch (error) { discard(); throw error } },
         dispatchStarted: () => {
           dispatched = true
@@ -743,10 +764,7 @@ export class LeadChats {
           await admit(); await this.#notHeld(params.id); await this.#watch(params.id); await this.#record(params.id, envelope); await admit(); await this.#notHeld(params.id)
           if (currentRetry && !currentRetry()) refuse('That recovery retry was cancelled.')
           if (currentRetry && this.ports.recovery?.busy?.(params.id)) { retryBusy?.(); throw new LeadChatBusyError() }
-          if (!currentRetry && !beganRetry) {
-            word = await this.incidents?.word(params.id) ?? null
-            renewal.lease = await this.incidents?.beginRetry(params.id, false, word) ?? null; beganRetry = true
-          }
+          if (!currentRetry && !beganRetry) { renewal.lease = await this.incidents?.beginRetry(params.id) ?? null; beganRetry = true }
         }, () => { started = true; effectStarted(); retryStarted?.() }, scope, [deskContextContent(envelope)])
       } catch (error) { await settle(); throw error }
     })

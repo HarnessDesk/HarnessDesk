@@ -3927,8 +3927,9 @@ the Lead has work under way it asks once, for the agent that runs it: **Let Code
 Codex** and **Only when I write**. Without it, what is running finishes and notices still arrive; the Lead checks and starts
 the next step when somebody is back. A chat that ran out of its allowance is then brought to the person when the allowance
 is back, and does not go on by itself. So is one whose agent has another account signed in than the one that ran out, or
-one the desk can't tell, whoever is there. The desk offers no such switch for an agent whose adapter says it may not be
-left alone, and shows **Only while you're here** in its place.
+one the desk can't tell, whoever is there. To send it on with the new account, the person picks an answer to the Lead's
+question that names the chat, or names it themselves; a message about something else does not. The desk offers no such
+switch for an agent whose adapter says it may not be left alone, and shows **Only while you're here** in its place.
 
 The Lead can start and follow chats in every open project at the same time. Each piece of work names its project, and
 a project closed on the desk is out of its reach. When the person names an agent or a model for a task, the chat

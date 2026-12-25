@@ -5684,6 +5684,7 @@ export class Host {
       if (['stopped', 'accepted', 'declined'].includes(journal.state.phase)) this.#leadChats?.incidents?.cancel()
       const id = journal.state.budget!.logicalGoalId
       if (id !== budgetGoal) { this.#leadChats?.incidents?.cancel(); budgetOwner.close(); budgetOwner = this.registerLead(journal, project); budgetGoal = id }
+      this.#leadChats?.personWrote()
     }))
     const stopOwned = async (reason: string) => {
       this.#clearLeadChatEffects()

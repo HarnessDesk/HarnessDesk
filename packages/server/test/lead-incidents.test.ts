@@ -25,7 +25,7 @@ const rig = async (t: TestContext) => {
     publish: async (incident: any) => { wakes.push(incident) } }
   let service = new LeadChatIncidents(ports)
   t.after(async () => { service.close(); await service.idle(); await rm(home, { recursive: true, force: true }) })
-  return { retryEntered, answer: () => { personRevision++ }, get service() { return service }, retries, wakes, scheduled, state, before, file,
+  return { retryEntered, answer: () => ++personRevision, get service() { return service }, retries, wakes, scheduled, state, before, file,
     problems, stayAsleep: () => { alone = false }, revoke: () => { allowed = false }, allow: () => { allowed = true }, setBusy: (value: boolean) => { busy = value },
     elapse: (ms: number) => { now += ms },
     signIn: (who: Who) => { signedIn = who },
@@ -376,7 +376,7 @@ test('after a limit a chat goes on by itself only with the account that ran out,
   for (const { name, meant, now, goes } of WHO) {
     const r = await rig(t)
     let sent = 0
-    r.onRetry(async () => { try { await r.service.lastLook(chat, null) } catch { return 'not-started' }; sent++ })
+    r.onRetry(async () => { try { await r.service.lastLook(chat) } catch { return 'not-started' }; sent++ })
     await r.service.ended(chat, 'one', spent, until5000, undefined, async () => meant)
     assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
     r.signIn(now)
@@ -390,30 +390,54 @@ test('after a limit a chat goes on by itself only with the account that ran out,
 })
 
 test('a chat the person sends on goes to the account signed in when they said so', async t => {
-  for (const { name, meant, now, goes } of WHO) for (const atReset of [false, true]) {
+  for (const { name, meant, now, goes } of WHO) for (const how of ['now', 'at the reset', 'without a claim'] as const) {
     const r = await rig(t)
     let sent = 0
-    const send = async (word: Awaited<ReturnType<typeof r.service.word>>) => { try { await r.service.lastLook(chat, word) } catch { return 'not-started' as const }; sent++ }
-    r.onRetry(() => send(null))
+    const send = async () => { try { await r.service.lastLook(chat) } catch { return 'not-started' as const }; sent++ }
+    r.onRetry(send)
     await r.service.ended(chat, 'one', { code: 'credits', message: 'Credits' }, null, undefined, async () => ({ id: 'ran-out' }))
-    r.answer()
     r.signIn(meant)
-    const word = await r.service.word(chat)
-    assert.ok(word)
-    assert.ok(await r.service.beginRetry(chat, atReset, word))
+    void r.service.said(chat, r.answer())
+    // Whoever signs in next, the word is for who was there as it came in.
     r.signIn(now)
-    if (atReset) await r.advance(3_600_000); else { await r.service.heard(chat, word); await send(word) }
-    // Not known when they said so: with the chat open it is asked again, and at a reset it is still the one that ran out.
-    const expected = atReset ? goes && told(meant) : goes || !told(meant) && (told(now) || now === null)
-    assert.equal(sent, expected ? 1 : 0, `${name}, ${atReset ? 'at the reset' : 'now'}`)
+    if (how !== 'without a claim') assert.ok(await r.service.beginRetry(chat, how === 'at the reset'))
+    await r.service.idle()
+    assert.ok(!(await readFile(r.file, 'utf8')).includes('jane'), 'the file never holds a name')
+    if (how === 'at the reset') await r.advance(3_600_000); else await send()
+    // Not known when they said so: it is still the account that ran out.
+    assert.equal(sent, goes && told(meant) ? 1 : 0, `${name}, ${how}`)
   }
+})
+
+test('a word that could not tell the account leaves the one that ran out, and an old word is not an answer to a new question', async t => {
+  const r = await rig(t), ranOut = { id: 'ran-out' }
+  await r.service.ended(chat, 'one', spent, until5000, undefined, async () => ranOut)
+  r.signIn({})
+  await r.service.said(chat, r.answer())
+  r.signIn(ranOut)
+  await r.service.lastLook(chat)
+  // Said while it still waits for the reset: the Lead may send it on with the new one, the timer may not.
+  r.signIn({ id: 'two' })
+  await r.service.said(chat, r.answer())
+  await r.service.lastLook(chat)
+  let sent = 0
+  r.onRetry(async () => { try { await r.service.lastLook(chat) } catch { return 'not-started' }; sent++ })
+  await r.advance(6000)
+  assert.deepEqual([sent, r.service.get(chat)!.state], [0, 'asked'])
+  await assert.rejects(r.service.lastLook(chat), /may not be the one that ran out/)
+  r.answer()
+  await assert.rejects(r.service.lastLook(chat), /may not be the one that ran out/, 'a message about something else')
+  await r.service.said(chat, r.answer())
+  await r.service.lastLook(chat)
+  await r.restart()
+  await r.service.lastLook(chat)
 })
 
 test('a wait an older version left goes on by itself only for an agent with no account to tell', async t => {
   for (const [now, goes] of [[{ id: 'one' }, false], [{}, false], [null, true]] as const) {
     const r = await rig(t)
     let sent = 0
-    r.onRetry(async () => { try { await r.service.lastLook(chat, null) } catch { return 'not-started' }; sent++ })
+    r.onRetry(async () => { try { await r.service.lastLook(chat) } catch { return 'not-started' }; sent++ })
     await r.service.ended(chat, 'one', spent, until5000, undefined, async () => ({ id: 'one' }))
     const kept = JSON.parse(await readFile(r.file, 'utf8')); delete kept.records[0].account
     await writeFile(r.file, JSON.stringify(kept))
@@ -428,13 +452,12 @@ test('the Lead’s own message into a chat that ran out is held to the same acco
   const r = await rig(t)
   await r.service.ended(chat, 'one', { code: 'credits', message: 'Credits' }, null, undefined, async () => ({ id: 'one' }))
   r.signIn({ id: 'two' })
-  assert.equal(await r.service.word(chat), null)
-  await assert.rejects(r.service.lastLook(chat, null), /may not be the one that ran out/)
-  r.answer()
-  await r.service.lastLook(chat, await r.service.word(chat))
+  await assert.rejects(r.service.lastLook(chat), /may not be the one that ran out/)
+  await r.service.said(chat, r.answer())
+  await r.service.lastLook(chat)
   await r.service.ended(chat, 'two', null)
   r.signIn({ id: 'three' })
-  await r.service.lastLook(chat, null)
+  await r.service.lastLook(chat)
   await r.service.ended(chat, 'three', { code: 'network', message: 'Lost' }, null, undefined, async () => ({ id: 'one' }))
-  await r.service.lastLook(chat, null)
+  await r.service.lastLook(chat)
 })

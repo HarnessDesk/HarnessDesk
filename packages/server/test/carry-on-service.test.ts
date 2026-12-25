@@ -375,12 +375,15 @@ test('a timer already on its way when Continue was pressed sends nothing after i
   await s.ended('codex', 's1', LIMIT)
   r.clock = 1_000_000_000 + HOUR + 1_250
   const timer = r.timers.findLast(one => !one.cancelled)!
+  const ranOut = (await disk(r.file)).records[0]!['account'] as CarryOnAccount
+  r.signedInAs = { id: 'two' }
   const answer = s.decide({ incidentId: s.list()[0]!.incidentId, choice: 'continue', always: false })
   timer.run()
   await answer
   await s.idle()
   assert.deepEqual([r.calls, s.list()[0]?.state, s.list()[0]?.choices.continue], [['resume codex s1'], 'asked', true])
-  assert.ok((await disk(r.file)).records[0]!['account'], 'and who it was pressed for is kept')
+  const kept = (await disk(r.file)).records[0]!['account'] as CarryOnAccount
+  assert.ok(ranOut.id && kept.id && kept.id !== ranOut.id, 'and it keeps the account it was pressed on, not the one that ran out')
 })
 
 test('a desk that quits before it has read who ran out asks at the reset, with an account to tell or none', async t => {
