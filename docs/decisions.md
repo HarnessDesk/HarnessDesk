@@ -10169,6 +10169,15 @@ computer stays in view: Codex states that Workspace write asks before each
 edit where its Windows sandbox is not ready as one option note under the
 list, rather than as that row's second line.
 
+On Linux the system may not let that sandbox start at all: a new Ubuntu 24.04
+does not. Codex has no call that says so, and its cards ask to "retry without
+sandbox" as if the command were at fault. So the adapter has Codex run a
+program that does nothing inside the sandbox, in the background, when it is up
+and as each turn starts, and such a card then says what stands in the way. The
+card and not a note under the list: it is where the person decides, a phone
+shows it, and an open list would go on saying it after the fix, which needs no
+restart.
+
 The same audit found menus whose rows grew a line only while something
 ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
 moment printed every hover at once. Changing what `disabled` does would have
@@ -10874,6 +10883,30 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
+- **A host starts again after the power was cut.** A host that ends without closing
+  leaves `desk-writer.lock` with its process number, and the next boot gives the
+  same low numbers out again, so a host could be refused by its own old lock at
+  every boot. On Linux the lock now also says which boot and which start of a
+  process took it, and it is left over once its number means another process.
+  A number that is alive here and cannot be told apart counts as running. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  taken over, as before.
+- **Another boot is proof only when both hosts had the lock on a disk of their own.**
+  Two machines made from one image can have the same id, and their boots differ
+  while both run. So each host asks its own kernel by which file system the lock
+  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
+  one machine mounts at a time. The old host's answer is in its lock. One side is
+  not enough, because a disk that is local here can be shared from here, and the
+  type a folder reports is not asked, because a file server can pass on its own.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, a host that was
+  frozen and restored in place, which keeps its number and has a new start, and a
+  shared folder mounted over the data folder in the instant between the last look
+  at an old lock and its removal, which goes by path as it always did.
+- **Still for a hand:** a cut while the lock is being written, or while an old one
+  is being taken over. Both are short, two seconds longer while another disk of the
+  machine hangs, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back

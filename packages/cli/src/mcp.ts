@@ -235,9 +235,10 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
     })
     process.stdin.once('end', () => resolve())
     process.stdin.once('close', () => resolve())
+    process.stdout.once('error', () => resolve())
   })
   closing = true
-  // Standard input ended: the client is gone. Cancel what is running, and give it two seconds to close its connections.
+  // Standard input ended, or nobody reads the answers: the client is gone. Cancel what is running, and give it two seconds to close its connections.
   const running = [...inFlight.values()]
   for (const one of running) one.controller.abort()
   await Promise.race([Promise.all(running.map(one => one.done)), new Promise(resolve => setTimeout(resolve, 2_000).unref())])

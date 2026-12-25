@@ -132,6 +132,7 @@ test('pairing from a terminal shows the code, asks before it lets the phone in, 
   const plain = await attempt(['y', 'n'])
   assert.equal(plain.code, 0)
   assert.match(plain.said(), /█|▀|▄/)
+  assert.ok(plain.asked[0]!.includes(`Its screen shows ${plain.phone.id.slice(0, 4)} ${plain.phone.id.slice(4, 8)}.`), 'the characters the phone shows are there to compare')
   assert.equal(plain.asked.length, 2)
   assert.ok(!plain.asked.join('').includes('\u001b') && !plain.asked.join('').includes('\u202e'), 'a phone’s name cannot steer the terminal')
   assert.match(await ok('phone', 'list'), /\(read, run, answer\)/)
@@ -254,11 +255,15 @@ test('a browser and an assistant are listed as what they are, and only a phone m
   })
   const state = {
     enabled: true, port: 4100, relay: 'off', usedCodes: [], replacedCodes: [], refusals: [],
-    pending: [{ id: 'ask-1', deviceId: 'x', name: '', kind: 'assistant', requestedAt: 1 }],
+    pending: [{ id: 'ask-1', deviceId: 'x', name: '', kind: 'assistant', requestedAt: 1 },
+      { id: 'ask-2', deviceId: 'aB3dEf9hIjK', name: 'Jane’s other phone', requestedAt: 1 },
+      { id: 'ask-3', deviceId: 'cD4eFg0iJkL', name: 'Jane Doe’s laptop', kind: 'browser', requestedAt: 1 }],
     devices: [device('browser-1', 'Jane Doe’s browser', 'browser'), device('phone-1', 'Jane’s phone'), device('assistant-1', '', 'assistant')],
   } as unknown as Parameters<typeof phoneSummary>[0]
   const listed = phoneSummary(state)
-  assert.match(listed, /Waiting for your answer:\n {2}ask-1\n {4}Assistant \(assistant\)/)
+  assert.match(listed, /Waiting for your answer:\n {2}ask-1\n {4}Assistant \(assistant\)\n/, 'an assistant shows nothing to compare')
+  assert.match(listed, /ask-3\n {4}Jane Doe’s laptop \(browser\)\. Its screen shows cD4e Fg0i\./)
+  assert.match(listed, /ask-2\n {4}Jane’s other phone\. Its screen shows aB3d Ef9h\./)
   assert.match(listed, /Paired phones:\n {2}phone-1\n {4}Jane’s phone \(read\)/)
   assert.match(listed, /Browsers:\n {2}browser-1\n {4}Jane Doe’s browser \(read\)/)
   assert.match(listed, /Assistants:\n {2}assistant-1\n {4}Assistant \(read\)/)
@@ -272,4 +277,28 @@ test('a browser and an assistant are listed as what they are, and only a phone m
   assert.ok(!called.includes('phone/device/update'), 'nothing was changed')
   assert.equal(await phoneCommand(host, ['sign-ins', 'phone-1', 'on'], io), 0)
   assert.ok(called.includes('phone/device/update'))
+})
+
+test('a person with no window lets paired phones start a saved Flow, and takes it back', { timeout: 60_000 }, async t => {
+  const { home, cli, ok } = rig(t)
+  await ok('start')
+  await ok('phone', 'on')
+  const kept = async () => {
+    const link = await HostConnection.open((await runningManagedHost(home))!)
+    try { return await link.call('phone/starts/get', {}) } finally { link.close() }
+  }
+  assert.equal((await kept()).mayStart, false)
+  assert.match(await ok('phone', 'list'), /Starting a saved Flow from a phone: off\./)
+  for (const args of [['phone', 'flows'], ['phone', 'flows', 'maybe'], ['phone', 'flows', 'on', 'more']]) assert.equal((await cli(args)).code, 1, args.join(' '))
+  assert.equal((await kept()).mayStart, false)
+
+  assert.match(await ok('phone', 'flows', 'on'), /can start a saved Flow here.*\d+ of \d+ starts left today/s)
+  assert.equal((await kept()).mayStart, true)
+  assert.match(await ok('phone', 'list'), /Starting a saved Flow from a phone: on, \d+ of \d+ starts left today\./)
+  await ok('stop')
+  await ok('start')
+  assert.equal((await kept()).mayStart, true, 'it stays when the host starts again')
+
+  assert.match(await ok('phone', 'flows', 'off'), /can no longer start a saved Flow here/)
+  assert.equal((await kept()).mayStart, false)
 })
