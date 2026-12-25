@@ -13,7 +13,7 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(frame).toContainText('Keep the last failure visible')
         await expect(frame).toContainText('Card title not recorded')
       } else if (scene === 'check') {
-        await expect(frame).toContainText('This run is settled. Start a new run to run this check again.')
+        await expect(frame).toContainText('This run is done. Start a new run to run this check again.')
         await expect(frame.getByRole('button', { name: 'Run again…' })).toHaveCount(0)
       } else if (scene === 'review') {
         await expect(frame).toContainText('No review recorded')

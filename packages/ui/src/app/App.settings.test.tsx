@@ -57,6 +57,16 @@ it('keeps a project detail after consuming its one-shot request and mounts Setti
   expect(container.querySelector('[data-page-destination="settings"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="retained-work"]')?.hasAttribute('hidden')).toBe(true)
 })
+it('coming back to the window looks again for a runtime that was missing', async () => {
+  const store = routedStore()
+  store.lookAgainIfMissing = vi.fn(async () => {})
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await settle()
+  expect(store.lookAgainIfMissing).not.toHaveBeenCalled()
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(store.lookAgainIfMissing).toHaveBeenCalledTimes(1)
+  expect(store.refreshCatalogIfStale).toHaveBeenCalledTimes(1)
+})
 it('an Agent destination deactivates retained Settings readers', async () => {
   const store = routedStore('/synthetic/project')
   await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))

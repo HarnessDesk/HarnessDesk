@@ -56,7 +56,7 @@ it('keeps state counts in View while search and a state filter survive hiding an
   const source = trigger()
   render(true, source)
   await open('view')
-  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All2', 'Running1', 'Needs you0', 'Settled1', 'Stopped0'])
+  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All2', 'Running1', 'Needs you0', 'Done1', 'Stopped0'])
   const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Runs"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Run 2')
@@ -64,14 +64,14 @@ it('keeps state counts in View while search and a state filter survive hiding an
   })
   expect(container.querySelectorAll('[data-run]')).toHaveLength(1)
   expect(container.querySelector('[data-slot="page-options"] [data-filtered="true"]')).not.toBeNull()
-  await act(async () => switchNamed('Settled').click())
+  await act(async () => switchNamed('Done').click())
   render(false, source)
   expect(container.querySelector('[data-slot="page-options"] button[title="View"]')).toBeNull()
   render(true, source)
   await open('view')
   expect(document.querySelector<HTMLInputElement>('input[placeholder="Filter Runs"]')!.value).toBe('Run 2')
-  expect(switchNamed('Settled').getAttribute('aria-checked')).toBe('true')
-  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All2', 'Running1', 'Needs you0', 'Settled1', 'Stopped0'])
+  expect(switchNamed('Done').getAttribute('aria-checked')).toBe('true')
+  expect([...document.querySelectorAll('[role="switch"]')].map(one => one.textContent)).toEqual(['All2', 'Running1', 'Needs you0', 'Done1', 'Stopped0'])
   expect(container.querySelector('[data-run="second-run"]')).not.toBeNull()
 })
 

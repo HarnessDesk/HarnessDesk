@@ -593,8 +593,9 @@ Choosing **No folder** clears a prior choice without losing the draft.
 New Team opens the shared dialog with its task, searchable Flow picker, roles
 and optional Done when. Runtime, model and effort use the shared choice menus.
 The automatic runtime supplies its models immediately; changing a model or
-effort makes that seat explicit. Escape closes an open picker before the
-dialog. Just a Team opens a shared board without fixed steps. Its card stays
+effort makes that seat explicit. **How it runs** is the same drawing the Team
+opens with, whole and without canvas controls, and each step's pickers stand in
+one column above it. Escape closes an open picker before the dialog. Just a Team opens a shared board without fixed steps. Its card stays
 in the first position while the project’s Flows load, so the same click still
 chooses it when the catalogue arrives.
 **Most used** appears only for Flows that have actually been started on this
@@ -1835,7 +1836,9 @@ that is not installed the commands that install it, each with Copy); the
 draft's own carries a **Selected** chip on its name's line (its hover names
 any runtime that is out of quota); each runtime installed on this Mac is a row with **Add**, and a runtime
 an Add makes is asked at once, its chip reading **Checking…** until it answers
-Ready or the reason it cannot run. Below it, the
+Ready or the reason it cannot run. A runtime installed from a terminal is found
+when the person comes back to the window, here and on every page that calls it
+**Not installed**, without a restart. Below it, the
 folder (**Working in storefront · Change**, or **Choose folder…**) and three
 examples (**Explain this project**, **Find and fix a failing test**, **Add a
 README**) that fill the text box without sending. Last, while the draft
@@ -3364,7 +3367,7 @@ effort controls. **Judge · optional** defaults to **You**, and an agent judge
 may also run either attempt. This is the same form and full dry run as New Team.
 A Goal a flow opened shows its own status strip
 beside the ordinary Goal header — Running, Waiting for evidence, Waiting for
-a person, Interrupted, Stopped or Settled — and an interrupted check's own
+a person, Interrupted, Stopped or Done — and an interrupted check's own
 **Review and run again…** action, which asks for a fresh confirmation
 (showing the original command, unchanged) before spending anything a second
 time. Nothing here names a runtime by brand; every word comes from what the
@@ -3417,7 +3420,11 @@ two or three reviews. Its writer may edit and commit locally. An approve that st
 **Merge the reviewed change into main** (the branch the answer's dialog merges
 into, named when the card is made) hands the reviewed revision to you: merge it
 there, or drop it. The card, its detail and the dialog's button name one
-destination, so none of them speaks of publishing (UX round 12-15).
+destination, so none of them speaks of publishing (UX round 12-15). A Team that
+worked on the project's own branch, as in a project with only `main`, has
+nothing to merge: the card reads **Approve the reviewed change**, **Approve**
+records the answer, **Show diff** compares the work with the commit the Team
+began from, and **Drop it** says that the change stays on that branch.
 
 When the reviewer's provider, or the writer's, cannot be read, **One question
 before it starts** asks once, in the person's terms, naming both agents when

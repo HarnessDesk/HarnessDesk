@@ -4,8 +4,12 @@ import { Chip } from '../design'
 import { seatCeilingWords } from '../lib/agents'
 import { ceilingTitle, ceilingTone } from '../lib/ceilings'
 
-/** A seat's ceiling and whether its runtime holds it, drawn one way everywhere. */
-export const CeilingChip = ({ ceiling, note, showHold = true }: { readonly ceiling: SeatCeiling; readonly note?: string | null; readonly showHold?: boolean }) => (
+/**
+ * A seat's ceiling and whether its runtime holds it, drawn one way everywhere.
+ * `compact` is for a line it shares with a seat's name: "Edit · asked", which
+ * still says nothing holds it, with the whole sentence on hover.
+ */
+export const CeilingChip = ({ ceiling, note, compact = false }: { readonly ceiling: SeatCeiling; readonly note?: string | null; readonly compact?: boolean }) => (
   <span
     className="inline-flex flex-none"
     title={ceilingTitle(ceiling, note)}
@@ -14,7 +18,6 @@ export const CeilingChip = ({ ceiling, note, showHold = true }: { readonly ceili
   >
     <Chip
       tone={ceilingTone()}
-      variant={!showHold && ceiling.hold === 'asked' ? 'outline' : 'default'}
-    >{seatCeilingWords(showHold ? ceiling : { ...ceiling, hold: 'held' })}</Chip>
+    >{seatCeilingWords(ceiling, compact)}</Chip>
   </span>
 )

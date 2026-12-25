@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
 import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowChoice, Rows, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
-import { personAnswerWords, personMergeDestination } from '../lib/person-answer'
+import { changeStart, personAnswerWords, personMergeDestination } from '../lib/person-answer'
 import { stepDoor } from '../lib/needs-you'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { Markdown } from './Markdown'
@@ -171,8 +171,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
      (UX round 12-15, sam-46). */
   const sameCommit = reviewDialog.candidates.length > 1 && !reviewDialog.candidates.some(one => one.reviewTarget) &&
     new Set(reviewDialog.candidates.map(one => one.at)).size === 1
-  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && landsOn !== null && selected?.at === landsOn
-  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : null)
+  const nothingToMerge = mergeAnswer && Boolean(selected) && !selected?.reviewTarget && (Boolean(destination?.already) || (landsOn !== null && selected?.at === landsOn))
+  // Made on the destination itself, a change is compared with the commit the Team began from.
+  const inPlace = mergeAnswer && Boolean(destination?.already) && Boolean(selected) && !selected?.reviewTarget && !sameCommit
+  const madeBy = inPlace && role.run ? snapshot.flowExecutions.get(role.run) : undefined
+  const beganAt = madeBy ? changeStart(madeBy, [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])], destination?.branch ?? null) : null
+  const diffBase = selected?.reviewTarget?.baseTip ?? (mergeAnswer && !nothingToMerge ? landsOn : beganAt === selected?.at ? null : beganAt)
   const showDiff = Boolean(root && selected && diffBase)
   const title = mode === 'review' && (sameCommit || role.unchanged) ? 'Choose an attempt'
     : mergeOffered ? intent.title
@@ -189,11 +193,12 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
     else if (destination?.checkedOut) setGitDialog('merge')
     else void confirmReview(true).catch(() => {})
   }
-  const mergeLabel = selected && nothingToMerge ? sameCommit ? `Choose ${attemptLabel(selected.card)}` : 'I merged it'
+  const mergeLabel = selected && nothingToMerge ? sameCommit ? `Choose ${attemptLabel(selected.card)}` : destination?.already ? 'Approve' : 'I merged it'
     : selected && destination ? `Merge ${attemptLabel(selected.card)} into ${destination.branch}${destination.checkedOut ? '…' : ''}` : selected ? 'Merge' : 'Choose an attempt'
   const mergeNote = gitError ?? (!root ? 'The merge destination is unavailable.' : !refs ? 'Reading the merge destination…'
     : nothingToMerge && destination ? sameCommit
       ? `${attemptLabel(selected!.card)} changed no files, so nothing merges: ${destination.branch} already has it. Choosing it records its answer.`
+      : destination.already ? `The Team worked on ${destination.branch}, so ${attemptLabel(selected!.card)} is already there and nothing is left to merge. This records the answer.${inPlace && beganAt === null ? ' The commit it began from could not be confirmed, so there is no diff here; read it in Changes.' : ''}`
       // One attempt on the destination's own tip was merged outside this question: a person did it, or the branch moved to it.
       : `${destination.branch} is already at ${attemptLabel(selected!.card)}, so nothing is left to merge. This records the answer.`
     : !candidate ? 'Choose an attempt to see its merge destination.'
@@ -211,7 +216,6 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         // It never turns on a pick: a title that changes under the choice reads as another question.
         title={title}
         description={reviewDialog.mode === 'review' ? 'Choose the attempt this step answers for.' : 'Choose the answer for this step.'}
-        flush
         tall={mode === 'review'}
         onClose={dismiss}
         footerReadingOrder

@@ -169,7 +169,7 @@ const TeamsList = ({onNew,onChooseFolder}: TeamsPageProps) => {
   {items.length===0 && problem===null && snapshot.goalList.status==='ready' && <EmptyState fill icon={<TeamIcon/>} title="No Teams yet"
    description={snapshot.workspace?'Create a Team to bring agents together on a project.':'A Team works in a project folder. Choose one to create the first.'}
    footer={<>Want set roles, such as one agent writing and another reviewing?{' '}
-    <Button variant="quiet" size="inline-link" onClick={()=>store.openDestination({kind:'flows',root:snapshot.workspace?.path ?? null,id:null,origin:null})}>Start from a Flow</Button></>}>
+    <Button variant="quiet" size="inline-link" onClick={()=>store.openDestination({kind:'flows',root:null,id:null,origin:null})}>Start from a Flow</Button></>}>
    {snapshot.workspace || !onChooseFolder
     ? <Button variant="outline" disabled={!snapshot.workspace} title={!snapshot.workspace?'Open a project folder first.':undefined} onClick={create}>New Team</Button>
     : <Button variant="outline" onClick={onChooseFolder}>Choose folder…</Button>}

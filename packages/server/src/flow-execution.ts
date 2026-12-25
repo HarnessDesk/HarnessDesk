@@ -9,7 +9,7 @@ import { isAbsolute, join } from 'node:path'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -405,6 +405,8 @@ export interface FlowExecutionPort {
    * never.
    */
   busy?(seat: SeatRecord): boolean
+  /** The last turn of a Seat's conversation, running or ended. Absent or null when it is not known. */
+  lastTurn?(seat: SeatRecord): string | null
   /**
    * Interrupts a Seat's live turn, keeping what it already said: what a
    * trigger's run does to every Seat it releases, so no turn it started
@@ -1073,6 +1075,14 @@ export class FlowExecutions {
   /** Set when a run file names no readable Goal: nothing new starts anywhere. */
   #corrupt: string | null = null
   #rearms = new Map<string, number[]>()
+  /**
+   * The last turn each Seat had when its card was sent to it. One ended turn
+   * can be reported twice, by the turn and by the idle signal behind it, and an
+   * agent takes a moment to begin the turn it accepted. Until it does, the
+   * second report finds the Seat idle, with the same last turn as here: the end
+   * that was already answered, not another one.
+   */
+  #sentAfter = new Map<string, string>()
   /**
    * Cards whose finish was refused for uncommitted work, by `goal#card`: the
    * Seat's turn it was last refused on (counted by its re-arms) and on how
@@ -4081,6 +4091,10 @@ export class FlowExecutions {
     const mergeInto = [then.title, then.detail ?? ''].some((text) => text.search(MERGE_INTO) >= 0)
       ? await this.#port.mergeInto?.(run.goal, evidence['review.branch'] ?? null).catch(() => null) ?? MERGE_INTO_WORDS
       : null
+    // The Team worked on that branch itself: the card asks for an answer, not for a merge into the same branch.
+    if (mergeInto !== null && mergeInto === evidence['review.branch']) {
+      then = { ...then, title: mergeWordsInPlace(then.title), ...(then.detail ? { detail: mergeWordsInPlace(then.detail) } : {}) }
+    }
     /* Each card's own part of an agreed split, read from what the agreeing
        card recorded, before any card exists: with no usable split the round
        stops here, rather than handing every card the same paths. */
@@ -4883,8 +4897,11 @@ export class FlowExecutions {
     if (this.#get(id).stepProject && !await this.#providersCurrent(this.#get(id))) throw new StopPending()
     try {
       const order = this.#cardOrder(this.#get(id), cardNow(), binding, seat.session)
+      const last = this.#port.lastTurn?.(seat) ?? null
+      if (last !== null) this.#sentAfter.set(String(seat.id), last)
       await this.#port.order(seat, lead ? `${lead}\n\n${order}` : order)
     } catch (error) {
+      this.#sentAfter.delete(String(seat.id))
       // A turn that began between the look and the send is the same Seat at work, not a refusal.
       if (this.#port.busy?.(seat) || done(cardNow())) {
         await turn(done(cardNow()) ? 'finished' : 'prepared')
@@ -5185,7 +5202,7 @@ export class FlowExecutions {
     const operation = run.operations.find((one) => one.key === key)
     if (role?.kind !== 'check' || !operation || !['finished', 'uncertain'].includes(operation.state)) throw new Error('This check is not waiting to be run again.')
     if (run.intake?.dispatchHeld) throw new Error(DISPATCH_HELD)
-    if (run.state === 'settled' || run.state === 'stopped') throw new Error(`This run is ${run.state}. Start a new run to run this check again.`)
+    if (run.state === 'settled' || run.state === 'stopped') throw new Error(`This run is ${run.state === 'settled' ? 'done' : run.state}. Start a new run to run this check again.`)
     if (!['running', 'stalled'].includes(run.state)) throw new Error('This flow run cannot run a check.')
     this.#port.assertCheckCleanup?.(run.goal, card)
     const mutable = this.#port.canDispatch(run.goal)
@@ -6112,6 +6129,10 @@ export class FlowExecutions {
     }
     // Inside a turn is where a working Seat lives: there is nothing to hand it until that turn ends.
     if (this.#port.busy?.(seat)) return
+    if (why === 'turn-ended') {
+      const last = this.#port.lastTurn?.(seat) ?? null
+      if (last !== null && this.#sentAfter.get(String(seat.id)) === last) return
+    }
     const found = this.#cardOf(run.goal, card.id)
     if (!found || found.run.id !== run.id) {
       if (why === 'relaunched') await this.#stall(id, `Card #${card.id} no longer matches a Seat of its round, so it was not handed back after the desk restarted.`)

@@ -397,7 +397,7 @@ export const SideBySide = ({
                   <Text role="meta">{entry.waitingForYou ? 'Waiting' : entry.busy ? 'Working' : entry.ended === 'done' ? 'Done' : 'Stopped'}</Text>
                 </span>}
                 {entry?.keep && <Chip tone={entry.keep === 'kept' ? 'success' : 'neutral'} size="sm">{entry.keep === 'kept' ? 'Picked' : 'Not kept'}</Chip>}
-                {entry?.ceiling && <CeilingChip ceiling={entry.ceiling.ceiling} note={entry.ceiling.note} />}
+                {entry?.ceiling && <CeilingChip compact ceiling={entry.ceiling.ceiling} note={entry.ceiling.note} />}
                 {entry?.queued && <Chip tone="neutral" size="sm" title="Queued — next after this turn">Queued</Chip>}
                 <span className={styles.view}><Button type="button" variant="ghost" size="icon-sm"
                   aria-label={state.modes[key] === 'browser' ? 'Back to the conversation' : 'Show the browser'}

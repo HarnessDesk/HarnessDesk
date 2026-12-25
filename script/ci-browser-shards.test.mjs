@@ -275,12 +275,12 @@ test('only heavy UI jobs are conditional; required check names stay conclusive',
   }
 })
 
-test('Node tests run as the manifest deals them, each on its group’s runtime, with the fixture shell', () => {
+test('Node tests run as the manifest deals them, each on its group’s runtime, with the fixture shell and ripgrep', () => {
   const node = job('node-tests')
   assert.match(node, /^    needs: changes$/m)
   assert.match(node, /^        include: \$\{\{ fromJSON\(needs\.changes\.outputs\.node_jobs\) \}\}$/m)
   assert.match(node, /^          node-version: \$\{\{ matrix\.node \}\}$/m)
-  assert.match(node, /sudo apt-get update && sudo apt-get install --yes zsh/)
+  assert.match(node, /sudo apt-get update && sudo apt-get install --yes zsh ripgrep/)
   assert.match(node, /^        run: node script\/node-tests\.mjs --job \$NODE_JOB$/m)
   for (const gone of ['node-e2e', 'lead-e2e']) assert.throws(() => job(gone), undefined, `${gone} is dealt by the manifest now`)
 })

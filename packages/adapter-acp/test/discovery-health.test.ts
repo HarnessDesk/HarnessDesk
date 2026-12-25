@@ -326,7 +326,7 @@ test('a program that is there and needs one that is not may answer a later ask',
     state: 'unavailable',
     reason: 'unreadable',
     message: 'Fake Agent is installed, but a program it needs to start was not found (exit code 127).',
-    remediation: `Run \`"${cli}"\` in a terminal to see which one, then restart HarnessDesk.`,
+    remediation: `Run \`"${cli}"\` in a terminal to see which one, then return here.`,
   })
 })
 
@@ -549,4 +549,22 @@ test('a saved session waiting on its folder never sends load after a transport s
   release.resolve()
   await assert.rejects(reopening, /restart/i)
   assert.doesNotMatch(await readFile(log, 'utf8'), /"session\/load"/)
+})
+
+test('looking for a program that was missing says whether it is there now, and shows and starts nothing', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = await folder(t)
+  const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake Agent', command: 'hd-fake-agent', env: { PATH: dir }, installCommand: 'install-fake-agent' })
+  t.after(() => runtime.dispose())
+  await discover(runtime)
+  const missing = runtime.health()
+  assert.equal(missing.state === 'unavailable' && missing.reason, 'notInstalled')
+  const spawn = t.mock.method(runtime.connection, 'start')
+  const changes: RuntimeHealth[] = []
+  runtime.onHealthChange((health) => changes.push(health))
+
+  assert.equal(await runtime.canRunProgram(), false)
+  await writeFile(join(dir, 'hd-fake-agent'), '#!/bin/sh\nexit 91\n', { mode: 0o755 })
+  assert.equal(await runtime.canRunProgram(), true)
+
+  assert.deepEqual([runtime.health(), changes, spawn.mock.callCount()], [missing, [], 0])
 })

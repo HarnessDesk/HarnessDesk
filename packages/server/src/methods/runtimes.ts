@@ -35,6 +35,11 @@ export const runtimeMethods = {
     return null
   },
 
+  'runtime/lookAgain': async (ctx) => {
+    await ctx.runtimes.lookAgain()
+    return null
+  },
+
   'runtime/models': (ctx, params) => ctx.runtimes.resolve(params).listModels(),
 
   'runtime/account': (ctx, params) => readRuntimeAccount(ctx.runtimes.resolve(params), params.background === true),

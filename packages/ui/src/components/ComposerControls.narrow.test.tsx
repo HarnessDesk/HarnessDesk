@@ -353,10 +353,10 @@ it('keeps the selected Mode fact whole in a live toolbar until the mode is the c
   const at = foldThreshold('mode', 'folded', ['work-in'], 'live')
   draw(at, 'live')
   const track = (): HTMLElement => container.querySelector<HTMLElement>('[data-composer-track="mode"]')!
-  expect(track().querySelector('[data-slot="chip-words"] > span:not(.sr-only)')?.textContent).toBe('Default')
+  expect(track().querySelector('[data-slot="composer-fact"] > span:not(.sr-only)')?.textContent).toBe('Default')
   resize(at - 1)
   expect(track().hasAttribute('data-folded')).toBe(true)
-  expect(track().querySelector<HTMLElement>('[data-slot="chip"]')?.title).toBe('Collaboration mode: Default')
+  expect(track().querySelector<HTMLElement>('[data-slot="composer-fact"]')?.title).toBe('Collaboration mode: Default')
 })
 
 it('counts the declared turn actions even when the corner only shows one coin', () => {
@@ -387,7 +387,7 @@ it('counts the declared turn actions even when the corner only shows one coin', 
 it('uses the Mode mark instead of a clipped initial after the fact folds', () => {
   draw(300)
   const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
-  const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
+  const chip = track?.querySelector<HTMLElement>('[data-slot="composer-fact"]')
   expect(track?.hasAttribute('data-folded')).toBe(true)
   if (chip) {
     expect(chip.title).toBe('Collaboration mode: Default')
@@ -400,11 +400,11 @@ it('keeps a conversation’s single Mode as its mark once the chip is tight, nev
   draw(160, 'live')
   const track = container.querySelector<HTMLElement>('[data-composer-track="mode"]')
   expect(track?.hasAttribute('data-tight')).toBe(true)
-  const chip = track?.querySelector<HTMLElement>('[data-slot="chip"]')
+  const chip = track?.querySelector<HTMLElement>('[data-slot="composer-fact"]')
   expect(chip?.title).toBe('Collaboration mode: Default')
   expect(chip?.querySelector('svg')).not.toBeNull()
   expect(chip?.querySelector('.sr-only')?.textContent).toBe('Default')
-  expect(chip?.querySelector('[data-slot="chip-words"] > span:not(.sr-only)')).toBeNull()
+  expect(chip?.querySelector('span:not(.sr-only)')).toBeNull()
 })
 
 it('leaves a new conversation’s single Mode out at the tightest width', () => {

@@ -1,10 +1,10 @@
 {
   "name": "harnessdesk",
-  "version": "0.8.0-beta.3",
+  "version": "0.8.0-beta.5",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "One desk for every coding agent: Codex, Claude Code, Cursor and DeepSeek Harness side by side on your own machine, with one history, one permission policy and one audit log.",
+  "description": "One desk for every coding agent: Codex, Claude Code, Grok Build and DeepSeek Harness side by side on your own machine, with one history, one permission policy and one audit log.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/HarnessDesk/HarnessDesk.git"

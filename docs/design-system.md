@@ -1547,6 +1547,14 @@ picker here, beside worktree choices, on the row's common centre line.
 No folder choice adds a row or changes the text well's height; folder
 names may shorten, and their full paths stay in titles.
 
+### `ComposerFact`
+
+`packages/ui/src/design/patterns/ComposerTrack.tsx`
+
+A toolbar value with nothing else to pick: the mark and the word its menu
+would have, without the chevron that would promise one. Folded, the mark
+stays and the word is kept for assistive technology.
+
 ### `ConfirmDialog`
 
 `packages/ui/src/design/patterns/ConfirmDialog.tsx`
@@ -3502,7 +3510,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1882 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1875 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

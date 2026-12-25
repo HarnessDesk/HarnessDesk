@@ -514,6 +514,8 @@ export interface HostContext {
     prepareIntent(runtime: AgentRuntime): Promise<void>
     ensureStarted(runtime: AgentRuntime): Promise<void>
     warm(runtime: AgentRuntime): void
+    /** Reads the PATH again, then asks again, in the background, the runtimes that had no program they could run. */
+    lookAgain(): Promise<void>
     start(runtime: AgentRuntime): Promise<void>
     bindUsage(runtime: RuntimeId, binding: { meter?: UsageMeter; corpus?: CorpusSpec['kind']; root?: string; remote?: RemoteEventsSource; deskTurns?: boolean }): void
   }

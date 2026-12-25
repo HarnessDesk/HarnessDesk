@@ -2303,7 +2303,23 @@ is asked again on a short schedule from the moment the desk starts
 (`retryDelaysMs`), which a quit ends. Each runtime is judged after its own start
 only, up to the deadline every start has, because one agent that never answers
 `initialize` must not turn the look off for the others. A missing program is not
-on the schedule: what it waits for is a PATH.
+on the schedule: what it waits for is a PATH, or a person.
+
+**A person coming back is the sign that something was installed.** The page that
+says "not installed" gives a command and sends the person to a terminal. In a
+walk of 0.8.0-beta.4 a Codex installed that way was still "not installed" half a
+minute after the return, until its page in Settings was opened. Nothing on the
+machine says that an install is done, but coming back to the window does. So each
+return reads the PATH again (an installer may have written a new folder into the
+shell's files) and asks again the runtimes that read `notInstalled`, `unreadable`
+or `versionTooOld`, which are what a terminal can fix (`runtime/lookAgain`). It
+looks before it asks (`canRunProgram`): a program that is still missing shows
+nothing, so its row does not flicker each time the window comes forward. The two
+pages that list what is installed, the welcome and Settings › Runtimes › Add a
+runtime, read their list again on the same return. The welcome also looks every
+ten seconds while it is in front and a program is missing, since a person who uses
+the desk's own terminal never leaves the window. A runtime that failed for a
+reason of its own is not asked: coming back changes nothing about it.
 
 *Open:* the install lookup that picks which copy of an ACP agent runs
 (`installs/locate.ts`) has the same shape — an unreadable copy is never chosen,
@@ -11580,3 +11596,33 @@ Run's graph shrank to fit its pane, so a long Flow was read at 60%.
   with no tile behind it; faces keep their tile where the face is the subject.
 - **The Receipt opens on its own words.** What finished is the page's first
   paragraph, not a card with a heading over it.
+
+## Eight things a walk through the whole app found — 2026-12-24
+
+A walk through every page of a packed build, in both themes, with scripted
+agents. Each piece had passed on its own board; what was left showed only where
+two pieces met.
+
+- **New Team draws its Flow the way the Team page does.** The dialog kept the old
+  editing canvas, which cut the drawing at both sides and left half a frame of
+  nothing under it. Rejected: fitting that canvas to the dialog, which shrinks a
+  long Flow past reading. The pickers are a list above the drawing, so a card
+  holds a name and never a form.
+- **A Run's state has one word on every page.** Run history said *Running* while
+  the panel said *Needs you*, and *Settled* where the rest of the app says
+  *Done*. The words live in `lib/run-state.ts`, and a Run that waits on the
+  person says so wherever it is listed.
+- **A choice of one is a fact, not a control.** An agent with a single mode drew a
+  grey chip in one place and a menu's shape in another. It is now the mark and
+  the word its menu would have, with no chevron (`ComposerFact`).
+- **In a narrow head the name outlasts the rest.** Split chat cut names to two
+  letters to keep a permission in full. The permission is said in two words there
+  and whole on hover, and the model gives way before the name does.
+- **The full record wears the marks the rest of the page wears.** It had its own
+  glyphs, a tag for each kind and a grey plate that touched the words. The kind is
+  now a word on the second line, and the plate stands 8px clear of the text.
+- **The line over a list wraps as one thing.** The jobs list left its menu alone on
+  a second line. The filter, the states and the menu are one shared part now
+  (`PanelFilterBar`), where the states and the menu move together.
+- **A person never reads a wire word.** *landed*, *writer* and their kin are
+  spelled as names wherever a step, a role or an answer is shown.

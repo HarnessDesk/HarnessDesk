@@ -1,7 +1,8 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import { cn } from '../../lib/utils'
 import { Button } from './button'
-import { Text } from '../patterns/Settings'
+import { CheckIcon } from '../../components/Icons'
+import { Dot, Spinner, Text } from '../patterns/Settings'
 import styles from './timeline.module.css'
 import { GroupLine } from '../patterns/InspectorPanel'
 
@@ -30,7 +31,10 @@ export const TimelineItem = ({ state, meta, title, detail, actions, children, se
   onSelect?: () => void
 }) => section ? <li data-slot="timeline-section" role="presentation" className={styles.section} {...props}><span data-slot="timeline-rail" className={styles.rail} aria-hidden="true" />{title != null && <GroupLine left={title} />}{children}</li> : <li data-slot="timeline-item" data-state={state} data-has-meta={meta != null || undefined} className={cn(styles.item, flat && styles.flat)} aria-current={flat && selected ? 'true' : undefined} onClick={flat ? event => { if (event.target === event.currentTarget) onSelect?.() } : undefined} {...(flat ? props : {})}>
   <span data-slot="timeline-rail" className={styles.rail} aria-hidden="true" />
-  <span data-slot="timeline-indicator" className={styles.indicator} role="img" aria-label={LABEL[state]} />
+  <span data-slot="timeline-indicator" className={styles.indicator} role="img" aria-label={LABEL[state]}>
+    {flat && (state === 'active' ? <Spinner size="sm" aria-hidden="true" /> : state === 'done' ? <CheckIcon size={12} />
+      : state === 'pending' ? null : <Dot tone={state} />)}
+  </span>
   <div className={styles.content}>
     <div data-slot="timeline-summary" aria-current={selected ? 'true' : undefined} className={cn(styles.summary, selected && styles.selected, className)} onClick={event => { if (event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest('button')) onSelect?.() }} {...(!flat ? props : {})}>
       {meta != null && <div data-slot="timeline-meta" className={styles.meta}><Text as="div" role="meta" numeric>{meta}</Text></div>}
