@@ -179,7 +179,7 @@ them in `docs/decisions.md`.
 The website's embedded demos (`packages/ui/site-demo/`, copied into the
 `harnessdesk-site` repository) follow these rules whenever they are refreshed:
 
-- **Real names only.** Scenes say Codex, Claude Code and Cursor, and real model
+- **Real names only.** Scenes say Codex, Claude Code and Grok Build, and real model
   names (Sol, Opus, Auto; the fourth seat is `Codex 2` on `Sol High`) — never the gallery's Alpha, Beta, Gamma, Delta,
   `Assistant A` or `Model A`. `packages/ui/site-demo/real-names.ts` does the renaming.
 - **Not every demo is clickable.** Interactive demos are the exception, chosen

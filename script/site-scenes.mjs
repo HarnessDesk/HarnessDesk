@@ -379,7 +379,11 @@ try {
   assert.deepEqual(polishFailures, [], 'Focused Dashboard polish regressions')
   // The tour's pages: the whole App window on one destination, at 1:1.
   const TOUR_TEXT = { 'tour-teams': 'Needs you', 'tour-run': 'Writer', 'tour-flows': 'matching Runs', 'tour-library': 'code-review', 'tour-runtimes': 'Ready', 'tour-chats': 'Chats', 'hero-race': 'To: Both',
-    'showcase-run': 'Write → Check', 'showcase-board': 'Add jitter to the backoff' }
+    'showcase-run': 'Write → Check', 'showcase-board': 'Add jitter to the backoff',
+    // The home page's story, each scene and its phone-wide twin by something only it draws.
+    'home-team': 'A decision is waiting', 'home-team-narrow': 'A decision is waiting', 'home-race': 'To: Both', 'home-race-narrow': 'The judge picked',
+    'home-limits': 'What is left', 'home-switch': 'Switched from Codex to Claude Code',
+    'home-point': 'The class page', 'home-walkthrough': 'Take the seat in one step', 'home-walkthrough-narrow': 'Take the seat in one step' }
   for (const [name, scene] of Object.entries(SCENES).filter(([name]) => !isDashboardScene(name))) for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: scene.width, height: scene.height }, colorScheme: theme })
     const errors = [], external = []
@@ -390,7 +394,9 @@ try {
     const box = page.locator('[data-site-scene]')
     await expect(box).toHaveAttribute('data-site-scene', name)
     assert.ok(TOUR_TEXT[name], `${name} needs a line of text only it renders`)
-    await expect(box).toContainText(TOUR_TEXT[name])
+    // The annotation scene's words are inside the page it annotates: its frame is named for it.
+    if (name.startsWith('home-point')) await expect(box.locator('iframe')).toHaveAttribute('title', /The class page/)
+    else await expect(box).toContainText(TOUR_TEXT[name], { timeout: 15_000 })
     // The chat's composer offers a model list under the placeholder account.
     if (name === 'tour-chats') await expect(box).toContainText('GPT-6.2-Sol')
     // The Flows diagrams build themselves: some step or rule is not drawn yet while it plays.

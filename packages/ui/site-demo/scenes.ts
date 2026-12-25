@@ -16,6 +16,21 @@ export const SCENES = {
   // The showcase band: a Run's path, and the Team's board.
   'showcase-run': { width: 1260, height: 520 },
   'showcase-board': { width: 1480, height: 540 },
+  // The home page's story (site-demo/home.tsx): one project, one change, start to merge.
+  'home-team': { width: 1200, height: 656 },
+  // The same page as a phone-wide window, for a narrow screen: the picture stays readable instead of shrinking.
+  'home-team-narrow': { width: 480, height: 712 },
+  // The README's race on the home page: it opens on the pick, as its still does, and starts at the agents' headers.
+  'home-race': { width: 1200, height: 618 },
+  'home-race-narrow': { width: 520, height: 760 },
+  // The smaller pictures. Two share a row, a wide one beside a phone-wide one of the same height, and each is
+  // drawn at the size the page shows it, so none is stretched.
+  'home-limits': { width: 588, height: 510 },
+  'home-switch': { width: 440, height: 510 },
+  'home-point': { width: 440, height: 556 },
+  'home-walkthrough': { width: 588, height: 556 },
+  // On a phone a walkthrough at 588 would shrink its code past reading.
+  'home-walkthrough-narrow': { width: 440, height: 636 },
 } as const
 
 export type SceneName = keyof typeof SCENES
