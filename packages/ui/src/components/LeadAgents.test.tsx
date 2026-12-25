@@ -204,6 +204,21 @@ it('settings: who runs it, who takes over, and who may work alone, each kept as 
   expect(sent('lead/agent/choose')).toHaveLength(2)
 })
 
+it('settings: on an agent with no key stored there is no key to remove, though the status says one is configured', async () => {
+  const { box, store } = await mount('settings-agents')
+  expect(store.lead.state.settings!.key.configured).toBe(true)
+  expect(box.querySelector('section[aria-label="API key"]')).toBeNull()
+  expect(button('Remove')).toBeUndefined()
+})
+
+it('settings: set to run on a key that is gone, they offer to add one', async () => {
+  const { box } = await mount('settings-agents', method => method === 'lead/agent/read' ? { ...leadAgentView('settings-agents'), use: { kind: 'key' }, runs: 'key', keyStored: false, current: null, model: null } : undefined)
+  expect(box.textContent).toContain('Not set')
+  expect(button('Remove')).toBeUndefined()
+  await press('Add…')
+  expect(box.querySelector('input[aria-label="Provider key"]')).not.toBeNull()
+})
+
 it('settings: with nothing chosen a stored key answers, so the key is what they show, and nobody is offered to take over', async () => {
   const { box } = await mount('settings-agents', method => method === 'lead/agent/read' ? { ...leadAgentView('settings-agents'), use: { kind: 'auto' }, runs: 'key', keyStored: true, current: null, model: null } : undefined)
   expect(box.querySelector<HTMLSelectElement>('select[aria-label="Runs on"]')!.value).toBe(':key')
