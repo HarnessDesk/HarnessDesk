@@ -277,8 +277,8 @@ it('a first install groups the steps by how each really starts, with its id besi
     step(declared('draft', 'Draft the notes', 'observe')), step(declared('announce', 'Tell the team', 'off')),
   ] }, (dialog, groups) => {
     expect(groups).toEqual({
-      'Steps that wait for you': ['Release {build} to everyonereleaseCannot be undone'],
-      'Steps that start without asking you': ['Upload {build} for testingupload'],
+      'Steps that wait for you': ['Release build to everyonereleaseCannot be undone'],
+      'Steps that may start without asking you': ['Upload build for testingupload'],
       'Steps the plugin is asked to try as a dry run': ['Draft the notesdraft'],
       'Steps that are off': ['Tell the teamannounce'],
     })
@@ -301,10 +301,10 @@ it('a reinstall says what the person’s earlier choices do: a step that goes ah
   ] }, (_dialog, groups) => expect(groups).toEqual({
     // A dry run that is no longer offered never asked before.
     'Steps that wait for you': ['Post the countpostOff in acme-app, as you chose before', 'Draft the notesdraftAsks you in shop'],
-    'Steps that start without asking you': [
+    'Steps that may start without asking you': [
       // The open project is named first.
-      'Upload for testinguploadGoes ahead without asking in acme-app and shop, as you chose before. Waits for you in other projects',
-      'Sync the foldersyncGoes ahead without asking in shop, as you chose before, unless it changed since. Waits for you in other projects',
+      'Upload for testinguploadMay go ahead without asking in acme-app and shop, as you chose before. Waits for you in other projects',
+      'Sync the foldersyncMay go ahead without asking in shop, as you chose before, unless it changed since. Waits for you in other projects',
       'Publish the pagepublishAsks you in acme-app, as you chose before',
       'Tag the buildtagAsks you again in a, b and 2 more',
     ],
@@ -324,21 +324,21 @@ it('an update says how a step starts from now on, also where only the person’s
     { area: 'action', change: 'removed', line: 'Tag the build', step: { id: 'tag', was: 'ask' } },
   ] } }, (_dialog, groups) => expect(groups).toEqual({
     'Steps that wait for you': ['Post the countpostChangedIt now waits for you. Before: Post the count\\u2800now', 'Sync the foldersyncChangedAsks you again in acme-app'],
-    'Steps that start without asking you': [
-      'Upload for testinguploadChangedIt now goes ahead without asking. It now offers From now on',
-      'Tidy uptidyChangedGoes ahead without asking in acme-app, as you chose before. Waits for you in other projects',
+    'Steps that may start without asking you': [
+      'Upload for testinguploadChangedIt may now go ahead without asking. It now offers From now on',
+      'Tidy uptidyChangedMay go ahead without asking in acme-app, as you chose before. Waits for you in other projects',
     ],
     'Steps it no longer declares': ['Tag the buildtagRemoved'],
   }), 'update')
   // Nothing declared differs and a step still starts otherwise: the review does not say that nothing is new.
   await reviewed({ alreadyInstalled: true, steps: [step(declared('tidy', 'Tidy up'), [{ project, mode: 'act', was: 'ask' }])], update: { from: { version: '0.9.0' }, changes: [] } },
-    (dialog, groups) => { expect(Object.keys(groups)).toEqual(['Steps that start without asking you']); expect(dialog.textContent).not.toContain('asks for nothing new') }, 'update')
+    (dialog, groups) => { expect(Object.keys(groups)).toEqual(['Steps that may start without asking you']); expect(dialog.textContent).not.toContain('asks for nothing new') }, 'update')
   // A table of choices that cannot be read has every step asked about, whatever its default.
   await reviewed({ alreadyInstalled: true, steps: [step(declared('upload', 'Upload', 'act'), [], 'ask')], update: { from: { version: '0.9.0' }, changes: [change('upload', 'ask', 'act')] } },
     (_dialog, groups) => expect(groups).toEqual({ 'Steps that wait for you': ['UploaduploadChanged'] }), 'update')
   // A yes in force that this version may end: said, and not as a change it may not be.
   await reviewed({ alreadyInstalled: true, steps: [step(declared('sync', 'Sync the folder'), [{ project, mode: 'act', was: 'act', unsure: true }])], update: { from: { version: '0.9.0' }, changes: [] } }, (dialog, groups) => {
-    expect(groups).toEqual({ 'Steps that start without asking you': ['Sync the foldersyncGoes ahead without asking in acme-app, as you chose before, unless it changed since. Waits for you in other projects'] })
+    expect(groups).toEqual({ 'Steps that may start without asking you': ['Sync the foldersyncMay go ahead without asking in acme-app, as you chose before, unless it changed since. Waits for you in other projects'] })
     expect(dialog.textContent).toContain('Change how a step starts in Settings')
   }, 'update')
   // A host from before this review says neither how a step starts nor its id: no heading claims to know, and two of one sentence are two.
@@ -352,19 +352,19 @@ it('two projects of one folder name are told apart, and the row names every proj
     step(declared('upload', 'Upload for testing'), [{ project: '/work/client-a/site', mode: 'act' }, { project: '/work/client-b/site', mode: 'off' }]),
     step(declared('sync', 'Sync the folder'), [{ project: 'C:\\work\\shop', mode: 'act' }]),
   ] }, (dialog, groups) => {
-    expect(groups).toEqual({ 'Steps that start without asking you': [
-      'Upload for testinguploadGoes ahead without asking in client-a/site, as you chose before. Off in client-b/site, as you chose before. Waits for you in other projects',
-      'Sync the foldersyncGoes ahead without asking in shop, as you chose before. Waits for you in other projects',
+    expect(groups).toEqual({ 'Steps that may start without asking you': [
+      'Upload for testinguploadMay go ahead without asking in client-a/site, as you chose before. Off in client-b/site, as you chose before. Waits for you in other projects',
+      'Sync the foldersyncMay go ahead without asking in shop, as you chose before. Waits for you in other projects',
     ] })
     expect(dialog.querySelector('[data-install-area="steps-act"] [data-slot="row"]')!.getAttribute('title')).toBe('/work/client-a/site\n/work/client-b/site')
   })
   // The open project counts though nothing was chosen in it: "Off in site" would read as this one.
   await reviewed({ steps: [step(declared('upload', 'Upload for testing', 'act'), [{ project: '/work/client-b/site', mode: 'off' }])] },
-    (_dialog, groups) => expect(groups).toEqual({ 'Steps that start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that may start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
     'index', { workspace: { path: '/work/client-a/site', name: 'site' } as never })
   // So it does when a folder inside it is the one opened.
   await reviewed({ steps: [step(declared('upload', 'Upload for testing', 'act'), [{ project: '/work/client-b/site', mode: 'off' }])] },
-    (_dialog, groups) => expect(groups).toEqual({ 'Steps that start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
+    (_dialog, groups) => expect(groups).toEqual({ 'Steps that may start without asking you': ['Upload for testinguploadOff in client-b/site, as you chose before'] }),
     'index', { workspace: { path: '/work/client-a/site/packages/web', name: 'web', repo: { root: '/work/client-a/site', worktree: false }, checkoutRoot: '/work/client-a/site' } as never })
 })
 
@@ -412,7 +412,7 @@ it('a step’s words cannot hide or pass for a heading of the review', async () 
     expect(titles).toEqual(['Run commands', '\\u2800one', 'Post\\u00ad the countthree', 'Steps that wait for youtwo'])
     // The headings are not rows, and no row holds one: the plugin's look-alike is a line of a card, with its id, under the real one.
     const headings = [...dialog.querySelectorAll('[role="group"]')].map(group => document.getElementById(group.getAttribute('aria-labelledby')!)!)
-    expect(headings.map(one => one.textContent)).toEqual(['This plugin will be able to', 'Steps that wait for you', 'Steps that start without asking you'])
+    expect(headings.map(one => one.textContent)).toEqual(['This plugin will be able to', 'Steps that wait for you', 'Steps that may start without asking you'])
     expect(headings.every(one => one.closest('[data-slot="row"]') === null)).toBe(true)
   })
 })

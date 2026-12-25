@@ -4,6 +4,7 @@ import {
   parsePluginVersion,
   permissionHint,
   visibleLine,
+  visibleStepLine,
   visibleText,
   type PluginGrantChange,
   type PluginInstance,
@@ -443,9 +444,9 @@ const Steps = ({ inspected: { steps = [], stepsUnread, alreadyInstalled }, chang
   const name = projectNames(steps, open)
   const row = (key: string, id: string | undefined, sentence: string, chips: ReactNode, lines: readonly (string | undefined)[], tooltip?: string) => {
     const desc = lines.filter(Boolean).join('. ')
-    return <Row key={key} title={visibleLine(sentence)} titleChip={<>{id && <CodeText as="code">{id}</CodeText>}{chips}</>} {...(desc ? { desc } : {})} {...(tooltip ? { tooltip } : {})} />
+    return <Row key={key} title={visibleStepLine(sentence)} titleChip={<>{id && <CodeText as="code">{id}</CodeText>}{chips}</>} {...(desc ? { desc } : {})} {...(tooltip ? { tooltip } : {})} />
   }
-  const said = (change: PluginGrantChange | undefined) => [change?.note, change?.was ? `Before: ${visibleLine(change.was)}` : undefined]
+  const said = (change: PluginGrantChange | undefined) => [change?.note, change?.was ? `Before: ${visibleStepLine(change.was)}` : undefined]
   return <>
     {stepsUnread && <Note icon={<AlertIcon size={13} />} data-install-area="steps-unread">Its list of steps cannot be read, so it asks you before each one, every time.</Note>}
     {STEP_GROUPS.map(({ mode, title }) => {

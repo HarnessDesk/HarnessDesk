@@ -5,10 +5,14 @@ import { CONSENT_MODES, shortestUniquePathLabels, type ConsentMode, type PluginG
  * each to, the person's own kept choices counted in, never from the default the plugin names.
  */
 
-/** The groups a review lists steps under, by the loosest mode one has in any project here: a step that starts by itself anywhere is never under the ones that wait. */
+/**
+ * The groups a review lists steps under, by the loosest mode one has in any project here: a step that starts by itself
+ * anywhere is never under the ones that wait. An Act is said as "may": a limit, a hook or another plugin that calls the
+ * step still has the host ask.
+ */
 export const STEP_GROUPS: readonly { readonly mode: ConsentMode; readonly title: string }[] = [
   { mode: 'ask', title: 'Steps that wait for you' },
-  { mode: 'act', title: 'Steps that start without asking you' },
+  { mode: 'act', title: 'Steps that may start without asking you' },
   { mode: 'observe', title: 'Steps the plugin is asked to try as a dry run' },
   { mode: 'off', title: 'Steps that are off' },
 ]
@@ -33,16 +37,16 @@ const places = (projects: readonly string[], open: string | null, name: ProjectN
 const choiceLine = (choice: PluginReviewStepChoice, where: string): string =>
   // "Again" is for a yes that ends here. A dry run no longer offered never asked, and neither did a yes that ended before.
   choice.lapsed ? `Asks you${choice.lapsed === 'act' && choice.was !== 'ask' ? ' again' : ''} in ${where}`
-    : choice.mode === 'act' ? `Goes ahead without asking in ${where}, as you chose before${choice.unsure ? ', unless it changed since' : ''}`
+    : choice.mode === 'act' ? `May go ahead without asking in ${where}, as you chose before${choice.unsure ? ', unless it changed since' : ''}`
       : choice.mode === 'observe' ? `A dry run in ${where}, as you chose before`
         : choice.mode === 'off' ? `Off in ${where}, as you chose before`
           : `Asks you in ${where}, as you chose before`
 
 const ELSEWHERE: Readonly<Record<ConsentMode, string>> = {
-  ask: 'Waits for you in other projects', act: 'Goes ahead without asking in other projects', observe: 'A dry run in other projects', off: 'Off in other projects',
+  ask: 'Waits for you in other projects', act: 'May go ahead without asking in other projects', observe: 'A dry run in other projects', off: 'Off in other projects',
 }
 const NOW: Readonly<Record<ConsentMode, string>> = {
-  ask: 'It now waits for you', act: 'It now goes ahead without asking', observe: 'It now starts as a dry run', off: 'It is now off',
+  ask: 'It now waits for you', act: 'It may now go ahead without asking', observe: 'It now starts as a dry run', off: 'It is now off',
 }
 
 /** What the step's group does not say: a default this update changes, and the projects where the person's choice decides. */

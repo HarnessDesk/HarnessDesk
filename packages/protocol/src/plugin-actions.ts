@@ -223,6 +223,10 @@ export const visibleLine = (text: string): string =>
     return chars.map(char => char === ' ' ? char : char === '\n' ? '\\n' : char === '\t' ? '\\t' : escaped(char)).join('')
   })
 
+/** A step's sentence before it is agreed to: its placeholders named as `actionLabel` names them, whole, and every character of it shown. */
+export const visibleStepLine = (sentence: string): string =>
+  visibleLine(sentence.replace(PLACEHOLDER, (_, name: string) => name.replace(/_/g, ' ')))
+
 /** Text on one line, with nothing invisible in it; cut to `limit`, saying how much was cut. */
 const oneLine = (text: string, limit: number): string => {
   const flat = text.replace(CONTROLS, ' ').replace(/\s+/g, ' ').trim()
