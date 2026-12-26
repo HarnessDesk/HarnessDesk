@@ -8,7 +8,7 @@ import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
-import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
+import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
@@ -672,18 +672,20 @@ const guarded = async <T>(work: () => Promise<T>): Promise<T> => {
   }
 }
 
-/** The board as the phone gets it: the same items in the same order, its prose through the same scrub as any other. */
+/** One item as the phone gets it: its prose through the same scrub as any other text. */
+export const phoneWorkCard = (card: LeadWorkCard): LeadWorkCard => {
+  const out = { ...card, title: scrub(card.title, 120) || 'Work' }
+  for (const key of ['blocker', 'fact', 'note'] as const) {
+    const text = card[key] === undefined ? '' : scrub(card[key], key === 'note' ? 300 : 160)
+    if (text) out[key] = text
+    else delete out[key]
+  }
+  return out
+}
+/** The board as the phone gets it: the same items in the same order. */
 export const phoneWorkBoard = (board: LeadWorkBoard): LeadWorkBoard => ({
   version: 1, more: board.more,
-  items: board.items.map(card => {
-    const out = { ...card, title: scrub(card.title, 120) || 'Work' }
-    for (const key of ['blocker', 'fact', 'note'] as const) {
-      const text = card[key] === undefined ? '' : scrub(card[key], key === 'note' ? 300 : 160)
-      if (text) out[key] = text
-      else delete out[key]
-    }
-    return out
-  }),
+  items: board.items.map(phoneWorkCard),
   // Reminders ride the same board: what the phone lists with its due time and cancels through lead/reminder/cancel.
   ...(board.reminders?.length ? { reminders: board.reminders.map(entry => ({ ...entry, text: scrub(entry.text, 200) || 'Reminder' })) } : {}),
 })

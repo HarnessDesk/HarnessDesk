@@ -449,8 +449,10 @@ review's findings (each one's title, text of at most 1,200 characters,
 category, state, round, and a repository-relative file and line). With Run it
 is sent, before a check is run again, that check's exact command and the commit
 it would run at; a command that names a home folder or holds what reads as a
-key is not sent and not run from a phone. The Lead's timetable reaches a phone
-with each project's name in place of its folder's path.
+key is not sent and not run from a phone. The Lead's timetable and the Lead's
+window reach a phone with each project's name in place of its folder's path; a
+worker's request there keeps the command, file and working folder it asks about,
+which the person reads before answering.
 A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
 with **Show link** and reaching this computer through the account's relay only.
 It is granted reading, and Start work and Answer only by the two switches on
