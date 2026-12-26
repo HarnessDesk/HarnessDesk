@@ -758,6 +758,24 @@ test('run show prints each distinct Seat report, closed roster members, allowlis
   ])
 })
 
+test('run show says what a step waits for that was not opened completely', async t => {
+  const waiting = (rounds: readonly object[], reason: string | null) => ({ ...runLoadoutFixture(), operations: [], state: 'running', reason, rounds })
+  const half = { n: 1, role: 'gate', state: 'opening', cards: [], seats: [], evidence: [] }
+  for (const [run, said] of [
+    [waiting([half], 'Rule to-merge: Waiting for an approving review.'), /Waiting  Rule to-merge: Waiting for an approving review\./],
+    [waiting([half], null), null],
+  ] as const) {
+    await libraryDesk(t, [], {}, {}, {
+      'client/subscribe': { baseline: 1 }, baseline: [{ method: 'flow/execution-changed', params: { execution: run } }], 'flow/execution': run,
+      'evidence/board': { seats: [], records: [] }, 'finding/list': { rows: [] }, 'finding/run': { run: run.id, goal: run.goal, rounds: [] },
+    })
+    const shown = await runCli(t, ['run', 'show', run.id])
+    assert.equal(shown.code, 0, shown.stderr)
+    if (said) assert.match(shown.stdout, said)
+    else assert.doesNotMatch(shown.stdout, /Waiting/)
+  }
+})
+
 test('run show says who stopped a Run once, and keeps a reason somebody gave', async t => {
   const stopped = (reason: string) => ({ ...runLoadoutFixture(), operations: [], state: 'stopped', reason, end: { kind: 'stopped', by: 'person' } })
   for (const [reason, ending] of [['You stopped this Run. No further step starts.', /^Stopped by you$/m], ['Wrong branch', /^Stopped by you  Wrong branch$/m]] as const) {

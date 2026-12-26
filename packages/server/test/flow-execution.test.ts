@@ -2560,7 +2560,7 @@ for (const [name, more] of [
   rig.facts.set(run.goal, rig.facts.get(run.goal)!.map((one) => one === review ? { ...one, fact: { ...one.fact, verdict: 'request-changes' } as typeof one.fact } : one))
   await wake()
   assert.equal(read().state, 'stalled')
-  assert.equal(read().reason, 'HarnessDesk stopped while it opened this step, and the step’s rule no longer applies. Start the Run again to go on.')
+  assert.equal(read().reason, `This step was not opened completely, and its rule no longer applies${more ? '' : ': no required reviewer answered approve'}. Start the Run again to go on.`)
   assert.equal(read().seats, 2)
   assert.deepEqual(rig.board(run.goal).intents.map((card) => card.title), ['Write', 'Read the committed work', 'Finish it'])
 })
@@ -2578,6 +2578,20 @@ test('a step stopped before it had a card opens on the evidence that is there no
   assert.deepEqual({ ...read(), cards: read().cards.length }, { state: 'running', reason: null, round: [3, 'running'], cards: 1, board: 1, seats: 3 })
   assert.deepEqual(rig.flows.executionOf(run.id)!.rounds[2]!.evidence, ['review-again'])
   assert.equal(rig.board(run.goal).intents.at(-1)!.title, `Finish ${'a'.repeat(7)}`)
+})
+
+test('a step stopped with its card opens it in its own words when other evidence of the same kind arrives (#2945)', async (t) => {
+  for (const at of [CARDS_KEPT, SEATS_PLANNED]) {
+    const { rig, run, read, wake, review } = await halfOpened(t, at, { title: 'Finish {{evidence.review.short}}' })
+    rig.staleFacts.add(review.id)
+    await wake()
+    assert.match(read().reason ?? '', WAITS_FOR_REVIEW)
+    rig.facts.get(run.goal)!.push({ ...review, id: 'review-again' })
+    await wake()
+    assert.deepEqual(read(), { state: 'running', reason: null, round: [3, 'running'], cards: [3], board: 1, seats: 3 })
+    assert.deepEqual(rig.flows.executionOf(run.id)!.rounds[2]!.evidence, [review.id], 'the card was written from these')
+    assert.equal(rig.board(run.goal).intents.at(-1)!.title, `Finish ${'a'.repeat(7)}`)
+  }
 })
 
 test('a step stopped with its card still looks for the pull request it waits for (#2945)', async (t) => {

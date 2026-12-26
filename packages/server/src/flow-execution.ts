@@ -4358,18 +4358,19 @@ export class FlowExecutions {
         ...(mergeInto === null ? {} : { 'merge.into': mergeInto }),
       }
       const answers = role.kind === 'agent' ? roleAnswers(policy, role.id, bindings[index]!.agent.answers) : role.kind === 'person' ? role.outcomes : []
-      const title = kept?.title ?? render(then.title, vars as Record<string, string>)
+      // A card the board kept is the card, in its own words: they were rendered from evidence that may read as stale by now.
+      const saved = board.intents.find((one) => one.dispatch === `${id}:${round.n}:${index}`)
+      const title = saved?.title ?? render(then.title, vars as Record<string, string>)
       // Keep stored recipe bytes stable; the current host brief gives checks
       // their revision-bound instructions once, including for older recipes.
       const brief = repairing ? then.detail?.replace('Fix only the failed assertions listed; leave the passed ones. Re-run only the failed and errored checks.', LEAD_REPAIR_INSTRUCTIONS) : then.detail
-      // A kept card's words were rendered from evidence that may read as stale by now.
-      const said = brief && !kept ? render(brief, vars as Record<string, string>) : null
+      const said = brief && !saved ? render(brief, vars as Record<string, string>) : null
       const refused = [title, said].find((one): one is Error => one instanceof Error)
       if (refused) {
         await this.#stall(id, refused.message)
         return this.#get(id).rounds.find((one) => one.n === round.n)!
       }
-      const detail = kept ? kept.detail : board.intents.find((one) => one.dispatch === `${id}:${round.n}:${index}`)?.detail ?? [
+      const detail = saved ? saved.detail : [
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
@@ -5669,7 +5670,8 @@ export class FlowExecutions {
       }
       if (earlier?.decision.kind === 'wait') await this.#wait(run, last, earlier.decision)
       else if (earlier) {
-        await this.#stall(id, 'HarnessDesk stopped while it opened this step, and the step’s rule no longer applies. Start the Run again to go on.')
+        const why = earlier.decision.kind === 'none' ? earlier.decision.passed?.find((one) => last.cause === `after:${previous.n}:${one.rule}`)?.reason : null
+        await this.#stall(id, `This step was not opened completely, and its rule no longer applies${why ? `: ${why}` : ''}. Start the Run again to go on.`)
       }
       return
     }
