@@ -5,6 +5,34 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.8.0-beta.6 — 2026-12-26
+
+Four things lead this beta. Dex, who runs your desk in Settings › Lead, works on an agent you are already signed in to, with no API key. A Team no longer stands still with nobody working. A browser you pair can do work, not only look. And Cursor's agent goes by its new name, Grok Build. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+- **Dex works without an API key.** It runs on an agent you are already signed in to: Codex or Claude. Claude runs it only while you are there. The name beside Send says which one, and a click changes it. A key you saved keeps working.
+- **Finished work shows what was checked.** Dex writes down what you asked for, line by line, and each line says what shows it is done: a check your computer ran, the files that changed, another agent's opinion, or your own look. A line nothing shows says Not shown, with Check it beside it. Dex can't tick a line itself.
+- **Work in several projects at once.** Dex can start and follow tasks in every project you have open, and keeps them in one list: Needs you, Working, To check and Done. "Use Opus for this" starts on Opus; if this computer has no such model, nothing starts and Dex says what there is.
+- **You decide who carries on.** When the agent Dex runs on reaches its limit, another one you chose can take over, or Dex waits. Which agents may work while you are away is off for each until you allow it.
+- **The morning summary is on by default.** At 7:30 Dex tells you what finished, what waits for you and what stopped, and says nothing when there is nothing to tell. Change the time or turn it off in Settings › Lead.
+- **Lead settings are shorter.** The first page is who runs it and what it may do on its own. The rest is one click further.
+- **A Team no longer stands still.** When an agent ended while it held a card, or its conversation would not open again, nobody had the card and the run went on saying Working. The card is now handed out again, and if the agent still does not begin, the run stops and says why.
+- **A run says who stopped it**, and a step nobody had answered then says Stopped, not Done. After a restart, a stopped Team shows no work under way.
+- **A Team that worked on your own branch is approved, not merged.** The question names what is already on the branch and shows the whole change, and the answer, the chat and the terminal say approved.
+- **A Team's last step names the findings that are still open.** It used to give only their number. They stand beside your answer, and one opens to be read whole. The keyboard reaches the answers too.
+- **A browser you pair can do work.** Two switches for each browser in Settings › Mobile, both off, let it start work and answer what waits for you. It can read your conversations, and what it asks is checked again at the moment it would act. A switch goes off after thirty days without use. The website needs an update before it shows this.
+- **After a limit resets, a chat goes on by itself only if you said so.** That is when you chose Wait until reset on its card, when you are there, or when you let that agent work while you are away. Otherwise the card says the limit has reset, and Continue is one click.
+- **A second account is always your pick.** No rule moves a chat to another account of the same agent any more; the card still lists it, for that one time. A new rule, Continue with another agent, can take its place, for every agent or for one.
+- **An account keeps its number.** Account 2 used to become account 1 when the first one signed out.
+- **Usage shows the account's weekly limit again when one model's limit is tighter.** The warning that an agent will run out names the limit that ends first.
+- **A plugin says how each of its steps will start before your first yes:** by itself, after asking you, or not at all.
+- **An assistant opens HarnessDesk on the project it works in**, when you have opened that project before. It is told what a new task will really be allowed to do, and the task keeps its name in the list.
+- **On a computer with no screen**, you can answer a Team's step from the terminal, which prints what it asks first. After a power cut the host starts again by itself where it can prove the machine restarted, and otherwise says what to do. A card says when Linux keeps an agent's sandbox from starting.
+- **A second copy of the app closes quietly**, and one opened on sessions a newer version saved says what to do.
+- **An agent that is still starting is listed under Not checked yet**, and an agent is listed once.
+- **A command you decline reads as declined**, not as failed.
+- **"Skills and servers to share" appears only when one of your agents has something another could use.**
+- **Small things line up.** The dot beside a chat event, a run's page when it scrolls, the tabs in Customize and the command boxes on a project's page no longer sit a few pixels off, and New job opens a dialog with that name.
+
 ## 0.8.0-beta.5 — 2026-12-25
 
 This beta fixes what we found walking through the whole app, from a computer with no agents to a finished Team. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
