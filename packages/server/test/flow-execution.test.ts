@@ -2487,8 +2487,8 @@ const CARDS_KEPT = (run: StoredFlowExecution) => run.rounds.length === 3 && run.
 const SEATS_PLANNED = (run: StoredFlowExecution) => run.seatPlans?.['3'] !== undefined
 
 /** A Run whose third step was being opened when a save failed: `at` says which save, as a stopped desk would leave it. */
-const halfOpened = async (t: TestContext, at: (run: StoredFlowExecution) => boolean, { needs = 'review: approve', title = 'Finish it', more = '', rig: options = {} }:
-  { readonly needs?: string; readonly title?: string; readonly more?: string; readonly rig?: Parameters<typeof goalRig>[1] } = {}) => {
+const halfOpened = async (t: TestContext, at: (run: StoredFlowExecution) => boolean, { needs = 'review: approve', title = 'Finish it', more = '', count = 1, rig: options = {} }:
+  { readonly needs?: string; readonly title?: string; readonly more?: string; readonly count?: number; readonly rig?: Parameters<typeof goalRig>[1] } = {}) => {
   const rig = await goalRig(t, options)
   rig.heads.set('/repo', { at: 'a'.repeat(40), dirty: false })
   const entry = agent('reviewer', ['approve'])
@@ -2499,7 +2499,7 @@ name: Hand over what was approved
 roles:
   writer: { kind: agent, uses: writer, grant: edit }
   reviewer: { kind: agent, uses: reviewer, grant: read }
-  finisher: { kind: agent, uses: finisher, grant: read }
+  finisher: { kind: agent, uses: finisher, grant: read, count: ${count} }
 seed: { role: writer, title: Write }
 rules:
   - { id: review, on: writer, then: { role: reviewer, title: Read the committed work } }
@@ -2560,7 +2560,7 @@ for (const [name, more] of [
   rig.facts.set(run.goal, rig.facts.get(run.goal)!.map((one) => one === review ? { ...one, fact: { ...one.fact, verdict: 'request-changes' } as typeof one.fact } : one))
   await wake()
   assert.equal(read().state, 'stalled')
-  assert.equal(read().reason, `This step was not opened completely, and its rule no longer applies${more ? '' : ': no required reviewer answered approve'}. Start the Run again to go on.`)
+  assert.equal(read().reason, `This step was not opened completely, and its rule no longer applies${more ? '' : ': no required reviewer answered approve'}. Choose Run again to go on.`)
   assert.equal(read().seats, 2)
   assert.deepEqual(rig.board(run.goal).intents.map((card) => card.title), ['Write', 'Read the committed work', 'Finish it'])
 })
@@ -2580,17 +2580,17 @@ test('a step stopped before it had a card opens on the evidence that is there no
   assert.equal(rig.board(run.goal).intents.at(-1)!.title, `Finish ${'a'.repeat(7)}`)
 })
 
-test('a step stopped with its card opens it in its own words when other evidence of the same kind arrives (#2945)', async (t) => {
-  for (const at of [CARDS_KEPT, SEATS_PLANNED]) {
-    const { rig, run, read, wake, review } = await halfOpened(t, at, { title: 'Finish {{evidence.review.short}}' })
+test('a step stopped with its cards opens them in their own words when other evidence of the same kind arrives (#2945)', async (t) => {
+  for (const [at, count] of [[CARDS_KEPT, 1], [SEATS_PLANNED, 1], [SEATS_PLANNED, 2]] as const) {
+    const { rig, run, read, wake, review } = await halfOpened(t, at, { title: 'Finish {{evidence.review.short}}', count })
     rig.staleFacts.add(review.id)
     await wake()
     assert.match(read().reason ?? '', WAITS_FOR_REVIEW)
     rig.facts.get(run.goal)!.push({ ...review, id: 'review-again' })
     await wake()
-    assert.deepEqual(read(), { state: 'running', reason: null, round: [3, 'running'], cards: [3], board: 1, seats: 3 })
-    assert.deepEqual(rig.flows.executionOf(run.id)!.rounds[2]!.evidence, [review.id], 'the card was written from these')
-    assert.equal(rig.board(run.goal).intents.at(-1)!.title, `Finish ${'a'.repeat(7)}`)
+    assert.deepEqual(read(), { state: 'running', reason: null, round: [3, 'running'], cards: [3, 4].slice(0, count), board: count, seats: 2 + count })
+    assert.deepEqual(rig.flows.executionOf(run.id)!.rounds[2]!.evidence, [review.id], 'the cards were written from these')
+    assert.deepEqual(rig.board(run.goal).intents.slice(2).map((card) => card.title), Array(count).fill(`Finish ${'a'.repeat(7)}`))
   }
 })
 

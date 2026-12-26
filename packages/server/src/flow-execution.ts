@@ -5671,7 +5671,7 @@ export class FlowExecutions {
       if (earlier?.decision.kind === 'wait') await this.#wait(run, last, earlier.decision)
       else if (earlier) {
         const why = earlier.decision.kind === 'none' ? earlier.decision.passed?.find((one) => last.cause === `after:${previous.n}:${one.rule}`)?.reason : null
-        await this.#stall(id, `This step was not opened completely, and its rule no longer applies${why ? `: ${why}` : ''}. Start the Run again to go on.`)
+        await this.#stall(id, `This step was not opened completely, and its rule no longer applies${why ? `: ${why}` : ''}. Choose Run again to go on.`)
       }
       return
     }
