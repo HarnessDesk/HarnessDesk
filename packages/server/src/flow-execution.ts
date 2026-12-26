@@ -5526,7 +5526,7 @@ export class FlowExecutions {
     const run = this.#runs.get(id)
     if (this.#disposed || run?.state !== 'running' || run.intake?.dispatchHeld) return
     const round = run.rounds.at(-1)
-    if (round?.state === 'waiting-evidence' && round.pullRequestWait !== undefined && !this.#continued(run)) return round
+    if ((round?.state === 'waiting-evidence' || round?.state === 'opening') && round.pullRequestWait !== undefined && !this.#continued(run)) return round
   }
 
   #syncPullRequestPoll(id: string): void {
@@ -5641,25 +5641,32 @@ export class FlowExecutions {
     if (last.state === 'opening' || (last.state === 'waiting-evidence' && last.cards.length === 0)) {
       // Half opened before a crash or a failed write: the same cause opens it the same way.
       const previous = run.rounds.find((one) => one.n === last.n - 1)
-      const cause = { key: last.cause, evidence: last.evidence }
-      const reopen = async (then: FlowThen, dependsOn: readonly number[]): Promise<void> => {
-        if (last.state !== 'opening') {
-          const { pullRequestWait: _prior, ...round } = last
-          await this.#put({ ...this.#round(run, { ...round, state: 'opening' }), reason: null })
-        } else if (last.cards.length > 0 && run.reason?.startsWith('Rule ')) await this.#put({ ...run, reason: null })
-        await this.#open(id, then, cause, dependsOn)
+      const reopen = async (then: FlowThen, dependsOn: readonly number[], evidence = last.evidence): Promise<void> => {
+        const { pullRequestWait, ...round } = last
+        const waited = last.state !== 'opening' || pullRequestWait !== undefined || (last.cards.length > 0 && run.reason?.startsWith('Rule '))
+        if (waited || JSON.stringify(evidence) !== JSON.stringify(last.evidence)) {
+          await this.#put({ ...this.#round(run, { ...round, evidence, state: 'opening' }), ...(waited ? { reason: null } : {}) })
+        }
+        await this.#open(id, then, { key: last.cause, evidence }, dependsOn)
         if (this.#get(id).rounds.at(-1)?.state !== 'opening') await this.#advance(id)
       }
       if (last.cause.startsWith('cause:intake:') && run.intake?.again) return reopen(run.intake.again, [])
       if (last.cause === 'seed' || !previous) return reopen(policyOf(run).seed, [])
+      // No rule opened the Lead's repair, its second look or a round for an outside cause. Whoever asked for one opens
+      // it, and a held one is left opening on purpose.
+      if (!last.cause.startsWith(`after:${previous.n}:`)) return
+      const kept = this.#team.stateFor(run.goal).intents.find((one) => one.dispatch?.startsWith(`${id}:${last.n}:`))
       /* A person who was already asked keeps the question, whatever the project has checked out by now: the rule fired
          and was saved, and their answer reads the branch and the revision again (#2945). */
       const rule = policyOf(run).rules.find((one) => last.cause === `after:${previous.n}:${one.id}`)
-      const asked = policyOf(run).roles.find((one) => one.id === last.role)?.kind === 'person'
-        ? this.#team.stateFor(run.goal).intents.find((one) => one.dispatch === `${id}:${last.n}:0`) : undefined
-      if (rule?.then.role === last.role && asked) return reopen(rule.then, asked.dependsOn)
+      if (kept && rule?.then.role === last.role && policyOf(run).roles.find((one) => one.id === last.role)?.kind === 'person') {
+        return reopen(rule.then, kept.dependsOn)
+      }
       const earlier = await this.#decision(run, previous)
-      if (earlier?.decision.kind === 'fire') return reopen(earlier.decision.rule.then, earlier.completed)
+      if (earlier?.decision.kind === 'fire' && last.cause === `after:${previous.n}:${earlier.decision.rule.id}`) {
+        // A card already on the Board was written from the facts the round kept; without one, it opens on what matched now.
+        return reopen(earlier.decision.rule.then, earlier.completed, kept ? last.evidence : earlier.decision.evidence)
+      }
       if (earlier?.decision.kind === 'wait') await this.#wait(run, last, earlier.decision)
       else if (earlier) {
         await this.#stall(id, 'HarnessDesk stopped while it opened this step, and the step’s rule no longer applies. Start the Run again to go on.')
@@ -5744,15 +5751,12 @@ export class FlowExecutions {
       return
     }
     const reason = `Rule ${decision.rule.id}: ${decision.reason ?? 'Waiting for its evidence.'}`
-    // A round stopped halfway with cards of its own is still to be opened, and only `opening` says so.
-    if (last.state === 'opening' && last.cards.length > 0) {
-      if (run.reason !== reason) await this.#put({ ...run, reason })
-      return
-    }
     const { pullRequestWait } = decision
-    if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
+    // A round stopped halfway with cards of its own is still to be opened, and only `opening` says so.
+    const state = last.state === 'opening' && last.cards.length > 0 ? 'opening' : 'waiting-evidence'
+    if (last.state !== state || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
       const { pullRequestWait: _prior, ...round } = last
-      await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
+      await this.#put({ ...this.#round(run, { ...round, state,
         ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
     } else this.#syncPullRequestPoll(run.id)
   }

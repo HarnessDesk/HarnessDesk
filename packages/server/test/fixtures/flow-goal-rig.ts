@@ -229,7 +229,7 @@ export interface GoalRig {
 
 export const goalRig = async (
   t: { after(fn: () => Promise<void>): void },
-  options: { readonly executionOptions?: object; readonly mutate?: TeamPort['mutate']; readonly releaseStallMs?: number; readonly publicationChanged?: (goal: string) => void; readonly reviewTarget?: FlowExecutionPort['reviewTarget']; readonly hasReviewCommit?: FlowExecutionPort['hasReviewCommit']; readonly fetchBase?: FlowExecutionPort['fetchBase']; readonly checkoutAt?: FlowExecutionPort['checkoutAt']; readonly dropBase?: (root: string, run: string) => Promise<void>; readonly settleApprovals?: FlowExecutionPort['settleApprovals'] } = {},
+  options: { readonly executionOptions?: object; readonly mutate?: TeamPort['mutate']; readonly releaseStallMs?: number; readonly publicationChanged?: (goal: string) => void; readonly reviewTarget?: FlowExecutionPort['reviewTarget']; readonly hasReviewCommit?: FlowExecutionPort['hasReviewCommit']; readonly fetchBase?: FlowExecutionPort['fetchBase']; readonly checkoutAt?: FlowExecutionPort['checkoutAt']; readonly dropBase?: (root: string, run: string) => Promise<void>; readonly settleApprovals?: FlowExecutionPort['settleApprovals']; readonly lookForPullRequest?: FlowExecutionPort['lookForPullRequest'] } = {},
 ): Promise<GoalRig> => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-flow-goal-'))
   const peers: TeamPeer[] = []
@@ -439,6 +439,7 @@ export const goalRig = async (
     agentState: () => rig.agentIs,
     turnCutOff: () => rig.turnCutOff,
     ...(options.settleApprovals ? { settleApprovals: options.settleApprovals } : {}),
+    ...(options.lookForPullRequest ? { lookForPullRequest: options.lookForPullRequest } : {}),
     interrupt: async (seat) => {
       rig.events.push(`interrupt:${seat.id}`)
       if (rig.turnsEndLater) setTimeout(() => rig.busySeats.delete(String(seat.id)), rig.turnEndDelayMs)
