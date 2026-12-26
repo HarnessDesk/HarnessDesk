@@ -639,6 +639,8 @@ export async function phoneSessionValues(
   // control was sent, it reads what it opens on, and that is judged, so no path leaves it there unseen, an empty list included.
   // The one control a phone's own pick stands on is the person's choice and is not judged.
   const opensOrdinary = (options: readonly ConfigOption[]): void => {
+    // A pick was offered as something less than the most an agent can do. One the agent now says does the most never was.
+    if (options.some(option => picked.has(option.id) && highRisk(options, option.id, option.currentValue))) refuse('That permission choice lets the agent do more now than when you picked it. Refresh and try again.')
     if (cautious && options.some(option => !(picked.has(option.id) && option.id in saved) && widens(options, option.id, option.currentValue))) refuse(NO_ORDINARY_START_SETTING)
   }
   // Recommendations dependent on a model/profile are read only after those
