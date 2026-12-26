@@ -136,6 +136,18 @@ it('names each attempt by the model it ran on, shows more of each answer and the
   expect(titled('Attempt A').querySelector('[data-attempt-answer]')?.className).toContain('line-clamp-6')
 })
 
+it('lets Tab reach the answers before one is chosen, and only the chosen one after', async () => {
+  const r = await rig(undefined, ['merged', 'dropped'], false, REFS, true)
+  await r.choose()
+  const answers = () => [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Answer"] [role="radio"]')]
+  expect(answers().length).toBeGreaterThan(1)
+  expect(answers().every(one => one.getAttribute('aria-checked') === 'false')).toBe(true)
+  expect(answers().map(one => one.tabIndex)).toEqual(answers().map((_, index) => index === 0 ? 0 : -1))
+  await act(async () => { answers()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect(answers()[1]?.getAttribute('aria-checked')).toBe('true')
+  expect(answers().map(one => one.tabIndex)).toEqual(answers().map((_, index) => index === 1 ? 0 : -1))
+})
+
 it('focuses the first attempt as the list arrives, one Tab stop, and the arrows choose', async () => {
   await rig(undefined, 'merged', false, REFS, true)
   const rows = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Attempts"] [role="radio"]')]

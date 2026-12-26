@@ -340,7 +340,7 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
         />}
         {!reading && (role.unchanged ? outcomes.length > 1 : reviewDialog.mode === 'answer' || outcomes.length > 1) && (
           <Rows role="radiogroup" aria-label="Answer">
-            {outcomes.map((outcome) => {
+            {outcomes.map((outcome, index) => {
               const words = personAnswerWords(outcome, reviewDialog.mode === 'review' ? { attempt: selected ? attemptLabel(selected.card) : null, destination, ...(landed ? { landed } : {}) } : null)
               return (
               <RowChoice
@@ -348,6 +348,8 @@ export const PersonStepDialog = ({ room, intent, role, mode, onClose }: {
                 title={words.title}
                 desc={words.desc ?? effectOf(outcome)}
                 selected={answer === outcome}
+                // Tab reaches the first answer until one is chosen; nothing is chosen for the person.
+                tabStop={index === 0 && !outcomes.some(one => one === answer)}
                 onClick={() => setReviewDialog({ ...reviewDialog, answer: outcome, error: null })}
               />
               )
