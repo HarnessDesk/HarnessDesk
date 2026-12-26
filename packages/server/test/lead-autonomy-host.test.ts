@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises'
 import test, { type TestContext } from 'node:test'
 import { createLeadJournal, type LeadJournalRecord, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
 import type { LeadAutonomyKind, LeadAutonomyMode, LeadScheduledTask, WireNotification } from '@harnessdesk/protocol'
-import { evidenceDesk } from './fixtures/evidence-desk.js'
+import { evidenceDesk, personLooks } from './fixtures/evidence-desk.js'
 
 /**
  * The autonomy table through the real host: the mode is set with the host's own settings method, the real trigger is
@@ -27,6 +27,7 @@ const rig = async (t: TestContext) => {
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
   const notifications: WireNotification[] = []
   desk.host.addBroadcaster(notification => { notifications.push(notification) })
   let attempt = 0
@@ -49,6 +50,7 @@ test('host wiring: a due repeat honours the mode the person set', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     await r.host.call('lead/schedule/update', { schedule: { version: 1, tasks: [task], quiet: null } })
     t.mock.timers.setTime(Date.now() + 26 * 3_600_000)
+    await personLooks(r.host)
     await r.host.leadTick()
     t.mock.timers.reset()
     const run = (await r.host.call('lead/schedule/read', {})).tasks[0]!.runs!.at(-1)
@@ -82,7 +84,7 @@ test('host wiring: a mention offered to the Lead honours the mode the person set
     await r.setMode('mention', mode)
     const fact = { source: 'mention' as const, event: 'comment', subject: '7', url: 'https://github.com/acme/web/issues/7', title: 'Bug', body: 'Please look', action: 'commented', thread: 'issue' as const }
     const delivery = await r.host.leadOfferTrigger({ key: `k-${mode}`, project: r.project.path, sentence: '@lead look', fact: fact as never })
-    const refusedByMode = !delivery.delivered && /Mention triggers/.test((delivery as { reason?: string }).reason ?? '')
+    const refusedByMode = !delivery.delivered && /Answering comments that name it/.test((delivery as { reason?: string }).reason ?? '')
     assert.equal(refusedByMode, mode !== 'act', `${mode}: ${JSON.stringify(delivery)}`)
     assert.equal(r.observed().filter(wake => wake.observed === 'mention').length, mode === 'observe' ? 1 : 0, mode)
   }
@@ -94,17 +96,17 @@ test('host wiring: the morning brief honours the mode the person set', async t =
     await r.setMode('brief', mode)
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     await r.host.leadPresence.updateBrief({ enabled: true, at: '00:00' })
-    // A brief shows only when it has something to say; a kept note is one, and nothing a push counts. The memory store
-    // dates it by the real clock, so the brief falls exactly a day later, with the note still inside its day.
+    // A brief shows only when it has work to tell: a note kept in memory alone makes none, a finished piece of work does.
     await r.host.call('lead/memory/change', { action: 'add', text: 'Keep pull requests small.', kind: 'preference' })
+    assert.equal((await r.execute({ method: 'lead/chat/start', params: { text: `Tidy the changelog, ${mode}`, cause: 'person' } })).outcome, 'succeeded')
+    await r.host.call('lead/work/close', { id: 'work-1', outcome: 'done' })
     t.mock.timers.setTime(Date.now() + 24 * 3_600_000)
     await r.host.leadTick()
     const made = (await r.host.leadPresence.read({ id: 'window:check', label: 'Desktop' })).digest?.kind === 'brief'
     t.mock.timers.reset()
     assert.equal(made, mode === 'act', `${mode}: the brief ${made ? 'was made' : 'stayed home'}`)
-    // A note alone is on every device's card but pushes nothing: "Nothing new." on a lock screen is noise (#2147).
-    const sent = r.notifications.some(one => one.method === 'lead/presence/changed' && !!one.params.notice)
-    assert.equal(sent, false, `${mode}: a brief with only a note pushes nothing`)
+    const pushed = r.notifications.flatMap(one => one.method === 'lead/presence/changed' && one.params.notice ? [one.params.notice.phone.body] : [])
+    assert.deepEqual(pushed, mode === 'act' ? ['1 finished (not checked)'] : [], `${mode}: what was pushed`)
     assert.equal(r.observed().filter(wake => wake.observed === 'brief').length, mode === 'observe' ? 1 : 0, mode)
   }
 })

@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { NO_CAPABILITIES, runtimeId, type RuntimeInfo, type RuntimeHealth } from '@harnessdesk/protocol'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, AppStore } from '../state/store'
+import { noLead } from '../test-support/no-lead'
 import { AgentControl } from './ComposerControls'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -15,6 +16,7 @@ const mount = async (settings: boolean) => {
   const listeners = new Set<() => void>()
   const request = vi.fn(async (_method: string, _params?: unknown) => null)
   const store = {
+    lead: noLead,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) }, getSnapshot: () => snapshot,
     transport: { request }, selectRuntime: vi.fn(async () => {}),
     loadAccounts: vi.fn(async () => {}), agentCatalog: vi.fn(async () => []), acpRegistry: vi.fn(async () => ({ agents: [], fetchedAt: 1 })),

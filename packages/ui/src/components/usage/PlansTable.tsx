@@ -36,7 +36,7 @@ import { accountActivitySummary, UNAVAILABLE_LABEL, UNAVAILABLE_TITLE, type Acco
 import { accountForUsage, runtimeAccountBadge, runtimeTint, shownAccountLabel } from '../../lib/accounts'
 import type { AppSnapshot } from '../../state/store'
 import { CaretIcon } from '../Icons'
-import { RuntimeMark } from '../BrandIcons'
+import { RuntimeMark } from '../RuntimeBrandIcons'
 import { Card, HistoricalReading } from './shared'
 import { AllowanceBody, BalanceBody, FreeBody, KeyBody } from './ShapeBodies'
 import { MoneyRowView } from './PlanFrame'

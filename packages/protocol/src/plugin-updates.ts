@@ -10,6 +10,7 @@
  */
 
 import type { PluginSource } from './capability.js'
+import type { ConsentMode } from './plugin-actions.js'
 
 /** A plugin version read for ordering: its numbers, and its pre-release parts. */
 export interface PluginVersion {
@@ -80,9 +81,16 @@ export interface PluginGrantChange {
   readonly line: string
   /** For a change, how the installed version says it. */
   readonly was?: string
-  /** For a change to a step that waits for a person, what changed about it beyond its sentence. */
+  /** For a change to a step, what changed about it beyond its sentence and how it starts. */
   readonly note?: string
+  /** For a step: its id, and the default the host holds it to, before and now. One default is absent for a step added or removed. */
+  readonly step?: { readonly id: string; readonly was?: ConsentMode; readonly now?: ConsentMode }
 }
+
+/**
+ * HarnessDesk's own plugin index. Never set by itself: Customize › Plugins offers it on a button while no index is set.
+ */
+export const HARNESSDESK_PLUGIN_INDEX = 'https://harnessdesk.app/plugins.json'
 
 /**
  * What an update changes, for the update dialog, which shows only this and

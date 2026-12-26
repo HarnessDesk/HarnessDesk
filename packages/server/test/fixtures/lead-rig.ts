@@ -1,3 +1,4 @@
+import { personLooks } from './evidence-desk.js'
 import assert from 'node:assert/strict'
 import { whichOnPath } from '../../src/installs/which.js'
 import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -417,6 +418,8 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
         await host.call('workspace/open', { path: foreignRoot })
         const foreign = await host.call('session/create', { runtime: 'rig-writer' as RuntimeId, options: { cwd: foreignRoot } })
         ordinaryForeign = `rig-writer:${foreign.id}`
+        // Not a project the person has open: the Lead looks after every open one, and reaches nothing in any other folder.
+        await host.call('workspace/forget', { path: foreignRoot })
       }
       storage = await LeadFileJournal.open(home, 'synthetic-thread', { canaries: [LEAD_RIG_KEY] })
       journal = await createLeadJournal(storage)
@@ -511,6 +514,7 @@ export async function createLeadRig(options: LeadRigOptions = {}) {
         },
       })
       await service.setEnabled(true)
+      await personLooks(host!)
     }
     if (options.workerSpend) {
       // This process-wide patch requires the cases of each lead-e2e-*.test.ts file to stay sequential (concurrency: false);

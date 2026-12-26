@@ -1,25 +1,9 @@
-import { hostOutcomeWords, pendingFlowCards, type LiveFlowConsent } from '@harnessdesk/client/views'
+import { hostOutcomeWords, pendingFlowCards, shownOutcome, type LiveFlowConsent } from '@harnessdesk/client/views'
 import type { FlowExecution, Intent, Session, SessionKey } from '@harnessdesk/protocol'
-import type { FlowModel } from './flow-model'
+import type { FlowModel, FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
+export type { FlowOverlay, FlowRuleRun, FlowStepRun, FlowStepState } from './flow-view'
 import { currentRunEnd, runCardTiming, type RunTimelineRow } from './run-timeline'
 
-export type FlowStepState = 'future' | 'done' | 'working' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
-export interface FlowStepRun {
-  readonly state: FlowStepState
-  /** Null when earlier check results are unavailable or damaged. */
-  readonly runs: number | null
-  readonly durationMs: number | null
-  readonly since: number | null
-  readonly line: string | null
-  readonly seats: readonly string[]
-  /** How many of the round's own answers are in, for a step that asked several Seats at once. */
-  readonly answers?: { readonly done: number; readonly total: number }
-}
-export interface FlowRuleRun { readonly count: number; readonly current: boolean }
-export interface FlowOverlay {
-  readonly steps: ReadonlyMap<string, FlowStepRun>
-  readonly rules: ReadonlyMap<string, FlowRuleRun>
-}
 /** The part of flow/check/attempts the drawing reads. Only recorded results can be counted. */
 export interface OverlayCheckHistory {
   readonly attempts: readonly { readonly id: string; readonly at: number }[]
@@ -65,6 +49,8 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const held = current?.cards.map(id => byCard.get(id)) ?? []
     const answered = held.length > 0 && held.every(card => card?.state === 'done' || card?.state === 'abandoned')
     const ended = execution.state === 'settled' || execution.state === 'stopped'
+    // A stop gives up the cards nobody answered: that step was cut short, not done.
+    const givenUp = execution.state === 'stopped' && held.length > 0 && held.every(card => card?.state === 'abandoned')
     const timingOf = (card: Intent) => runCardTiming(execution, card, step.kind === 'check'
       ? checkOperations.some(one => one.card === card.id && one.state === 'started') && hasActiveCard(card.id)
       : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions)
@@ -79,7 +65,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const approvalWaiting = step.kind === 'agent' && current?.state === 'running'
       && (execution.state === 'running' || execution.state === 'stalled')
       && current.seats.some(seat => waitingSeats?.has(seat) === true)
-    const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished ? 'stopped' : 'done'
+    const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished || givenUp ? 'stopped' : 'done'
       : current?.state === 'waiting-evidence' ? 'blocked' : !unfinished ? 'done'
       : approvalWaiting ? 'waiting' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
       : execution.state === 'stalled' ? 'blocked' : 'working'
@@ -99,7 +85,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     // A closed card's creation time is not the start of its later retry. The
     // overwritten operation keeps no retry timestamp, so that time is unknown.
     const since = ended || stopped || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
-    const answers = latest?.cards.flatMap(id => { const answer = byCard.get(id)?.outcome; return answer ? [answer] : [] }) ?? []
+    const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && (step.kind === 'person' ? shownOutcome(card) : card.outcome); return answer ? [answer] : [] }) ?? []
     let runs: number | null = visits.length
     if (step.kind === 'check' && visits.length) {
       runs = 0
@@ -143,4 +129,17 @@ export const stepForRow = (execution: Pick<FlowExecution, 'rounds'>, rows: reado
 export const rowsForStep = (execution: Pick<FlowExecution, 'rounds'>, rows: readonly RunTimelineRow[], step: string | null): readonly string[] => {
   const rounds = new Set(execution.rounds.filter(round => round.role === step).map(round => round.n))
   return rows.filter(row => row.round !== null && rounds.has(row.round)).map(row => row.id)
+}
+
+/** A step stays selected as its cards arrive. A newer bare round leaves the last recorded card in view. */
+export const shownRow = (execution: FlowExecution, rows: readonly RunTimelineRow[], selectedRow: string | null): RunTimelineRow | undefined => {
+  const exact = rows.find(row => row.id === selectedRow)
+  if (exact || !selectedRow?.startsWith('step:')) return exact
+  const step = selectedRow.slice(5)
+  if (!execution.document.flow.roles.some(role => role.id === step)) return
+  const rounds = execution.rounds.filter(round => round.role === step).sort((a, b) => b.n - a.n)
+  for (const round of rounds) {
+    const recorded = rows.find(row => row.round === round.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind))
+    if (recorded) return recorded
+  }
 }

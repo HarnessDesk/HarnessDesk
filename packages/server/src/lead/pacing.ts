@@ -7,6 +7,8 @@ export interface PacingRuntime {
   readonly agent: string
   /** The presentation name, the only name the Lead sees. */
   readonly name: string
+  /** Its number among its agent's accounts on the desk, which is not its place among those that can start. */
+  readonly account: number | null
 }
 
 /**
@@ -47,13 +49,15 @@ export const choosePacedAccount = (input: {
   if (!chosen) return null
   const report = input.reportOf(chosen.id)
   const plan = report ? report.planLabel ?? report.plan : null
-  return { agent: chosen.id, label: `${scrub(chosen.name, 80)}${plan ? ` · ${scrub(plan, 40)}` : ''} · account ${siblings.indexOf(chosen) + 1}` }
+  return { agent: chosen.id, label: `${scrub(chosen.name, 80)}${plan ? ` · ${scrub(plan, 40)}` : ''}${chosen.account === null ? '' : ` · account ${chosen.account}`}` }
 }
 
 /** What the host knows, read at the moment of a start. The host wires these; nothing here reaches into it. */
 export interface PacingSources {
   readonly startableAgents: () => readonly string[]
   readonly infoOf: (runtime: string) => { readonly slot?: { readonly agent?: string } | null; readonly presentation: { readonly name: string } } | undefined
+  /** The desk's number for an account, the one every other place says; null for an agent's only account. */
+  readonly accountNumber: (runtime: string) => number | null
   readonly defaultRuntime: () => string | null
   readonly preferences: () => Readonly<Record<string, unknown>>
   readonly usage: (runtime: string) => UsageReport | null
@@ -82,7 +86,7 @@ export const pacingPort = (sources: PacingSources): PacingPort => {
   const input = () => ({
     startable: sources.startableAgents().flatMap(id => {
       const info = sources.infoOf(id); if (!info) return []
-      return [{ id, agent: String(info.slot?.agent ?? id), name: info.presentation.name }]
+      return [{ id, agent: String(info.slot?.agent ?? id), name: info.presentation.name, account: sources.accountNumber(id) }]
     }),
     defaultRuntime: sources.defaultRuntime(),
     pools: sources.preferences()['accountPools'],

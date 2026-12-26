@@ -1,23 +1,22 @@
-import { useMemo, type ReactNode } from 'react'
+import { useContext, useMemo, type ReactNode } from 'react'
 
 import {
   FLOW_FAN_INSET, FLOW_FAN_RISE, FLOW_CARD_W, FLOW_CARD_H, FLOW_GAP, FLOW_ROW_GAP, FLOW_MARGIN, analyseFlow, flowLayout,
 } from '../../lib/flow-layout'
-import { stepName, type FlowModel, type FlowStep } from '../../lib/flow-model'
-import { ROLE_KIND_WORDS } from '../../lib/shapes'
+import { ROLE_KIND_WORDS, stepName, type FlowModel, type FlowStep, type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-view'
 import { Card } from '../ui/card'
 import { FlowControlCard, FlowStepSurface } from '../ui/flow-step'
 import { StateMark, type WorkState } from '../ui/state-mark'
-import { type FlowOverlay, type FlowRuleRun, type FlowStepRun } from '../../lib/flow-overlay'
-import { sanitizeText } from '../../lib/sanitize'
+import { sanitizeText } from '../../lib/sanitize-text'
 
-import { formatDuration } from '../../components/TurnTail'
+import { formatDuration } from '../../lib/duration'
 import { AgentIcon } from '../../components/Icons'
 import type { Tint } from '../ui/tone'
 import { EmptyState } from '../ui/empty-state'
 import { ListRows } from '../ui/list-row'
+import { FlowWordsContext } from '../../lib/flow-words'
 import { FlowDrawing } from './FlowDrawing'
-import { FLOW_STEP_KINDS, FlowStepRow, stepEnding, words } from './FlowStepRow'
+import { FLOW_STEP_KINDS, FlowStepRow, stepEnding } from './FlowStepRow'
 import { Chip, Row, RowButton, Rows, SectionHead, Text } from './Settings'
 import { IssueMark } from './Menu'
 import { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type FlowCanvasNodeProps } from './FlowCanvas'
@@ -31,7 +30,7 @@ const durationOf = (run: FlowStepRun | undefined, now: number): string | null =>
 const statusOf = (run: FlowStepRun): string => ({ future: 'Not reached', done: 'Done', working: 'Working', waiting: 'Needs you', blocked: 'Waiting', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
 
 /** Sanitize once for both views, then take file objects only from file activity. */
-const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing']): { text: string; object: string } => {
+const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing'], words: typeof sanitizeText): { text: string; object: string } => {
   const lines = run?.state === 'working' ? [...new Set(run.seats.flatMap(id => {
     const line = doing?.get(id)
     return line ? [words(line)] : []
@@ -42,17 +41,17 @@ const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing']
   })
   return { text: lines.join(' · '), object: [...new Set(objects)].join(' · ') }
 }
-const lineOf = (step: FlowStep, run: FlowStepRun | undefined, object: string): string =>
+const lineOf = (step: FlowStep, run: FlowStepRun | undefined, object: string, words: typeof sanitizeText): string =>
   (step.kind === 'consent' || step.kind === 'job') && run?.line ? words(run.line)
     : step.kind === 'person' && (!run || run.state === 'future') ? 'Planned decision'
     : run?.state === 'working' ? object || ROLE_KIND_WORDS[step.kind] : run?.state === 'stopped' || run?.state === 'stopping' ? statusOf(run) : words(run?.line ?? step.line)
 
 /** A working Agent shows an activity object; otherwise its line keeps the command or ceiling title. */
-const titleOf = (step: FlowStep, run: FlowStepRun | undefined, object: string): string =>
-  step.kind === 'agent' && run?.state === 'working' ? lineOf(step, run, object) : sanitizeText(step.title ?? lineOf(step, run, object))
+const titleOf = (step: FlowStep, run: FlowStepRun | undefined, object: string, words: typeof sanitizeText): string =>
+  step.kind === 'agent' && run?.state === 'working' ? lineOf(step, run, object, words) : sanitizeText(step.title ?? lineOf(step, run, object, words))
 
 /** What a step in a Run says about itself: the state in a word, then how far along it is, or how long it took. */
-const standingOf = (step: FlowStep, run: FlowStepRun, now: number): { readonly mark: WorkState; readonly says: string; readonly details: readonly string[] } => {
+const standingOf = (step: FlowStep, run: FlowStepRun, now: number, words: typeof sanitizeText): { readonly mark: WorkState; readonly says: string; readonly details: readonly string[] } => {
   const time = durationOf(run, now), again = run.runs !== null && run.runs > 1 ? `×${run.runs}` : null
   const line = (mark: WorkState, says: string, detail: string | null = null) => ({ mark, says, details: [detail, again].flatMap(part => part ?? []) })
   switch (run.state) {
@@ -62,14 +61,14 @@ const standingOf = (step: FlowStep, run: FlowStepRun, now: number): { readonly m
     case 'stopping': return line('working', 'Stopping')
     case 'blocked': return line('quiet', 'Waiting', time)
     case 'done': case 'stopped': {
-      const ending = stepEnding(run, step)
+      const ending = stepEnding(run, step, words)
       return line(ending.failed ? 'failed' : run.state === 'done' ? 'done' : 'quiet', ending.word, time)
     }
   }
 }
 
 /** A step's one line before a Run: what it runs or may do. A person's outcomes read as if one had already happened, so theirs stays a plan. */
-const planOf = (step: FlowStep): string => (step.kind === 'person' ? 'Planned decision' : words(step.line))
+const planOf = (step: FlowStep, words: typeof sanitizeText): string => (step.kind === 'person' ? 'Planned decision' : words(step.line))
 
 export interface FlowGraphProps {
   readonly model: FlowModel
@@ -100,6 +99,7 @@ const FACES_SHOWN = 3
 
 /** A Flow: its steps and rules at reading size, with a Run's recorded state on them, and the same in words. */
 export const FlowGraph = (props: FlowGraphProps) => {
+  const words = useContext(FlowWordsContext)
   const { model, overlay, selectedStep, onSelectStep, selectedRule, onSelectRule, faces, doing, now = Date.now(), title, inert, tabStops = true, stepContent, listPlacement = 'below' } = props
   if (model.steps.length === 0) return <Text role="muted" as="p" data-slot="flow-graph">This Flow has no steps.</Text>
   const stepsById = new Map(model.steps.map(step => [step.id, step]))
@@ -107,14 +107,14 @@ export const FlowGraph = (props: FlowGraphProps) => {
     const step = stepsById.get(id)!, run = overlay?.steps.get(id)
     const { Mark } = FLOW_STEP_KINDS[step.kind]
     const seats = step.kind === 'agent' ? run?.seats ?? [] : []
-    const standing = run && standingOf(step, run, now)
+    const standing = run && standingOf(step, run, now, words)
     const line = standing
-      ? <StateMark state={standing.mark} details={standing.details} title={[[standing.says, ...standing.details].join(' · '), activityOf(run, doing).text || (run.state === 'blocked' ? 'Waiting for evidence' : '')].filter(Boolean).join('\n')}>{standing.says}</StateMark>
-      : <Text role="meta" truncate title={sanitizeText(step.title ?? planOf(step))}>{planOf(step)}</Text>
+      ? <StateMark state={standing.mark} details={standing.details} title={[[standing.says, ...standing.details].join(' · '), activityOf(run, doing, words).text || (run.state === 'blocked' ? 'Waiting for evidence' : '')].filter(Boolean).join('\n')}>{standing.says}</StateMark>
+      : <Text role="meta" truncate title={sanitizeText(step.title ?? planOf(step, words))}>{planOf(step, words)}</Text>
     // A step nobody has started is only a name: its marks arrive with whoever takes it.
     return <div data-slot="flow-step" data-step={id} data-kind={step.kind} data-state={run?.state} data-selected={selectedStep === id || undefined} className="h-full">
       <FlowStepSurface state={run?.state} selected={selectedStep === id} name={step.name} about={step.about} line={line}
-        label={[step.name, ...(standing ? [standing.says, ...standing.details] : [planOf(step)])].filter(Boolean).join(', ')} tabIndex={tabStops ? undefined : -1}
+        label={[step.name, ...(standing ? [standing.says, ...standing.details] : [planOf(step, words)])].filter(Boolean).join(', ')} tabIndex={tabStops ? undefined : -1}
         onSelect={onSelectStep && (() => onSelectStep(id))}
         marks={run?.state === 'future' ? undefined : seats.length > 0
           ? seats.slice(0, FACES_SHOWN).map(seat => <span key={seat} aria-hidden="true" className="inline-flex size-4 items-center justify-center [&_svg]:size-4">{faces?.get(seat) ?? <AgentIcon size={16} />}</span>)
@@ -194,18 +194,20 @@ const FlowControls = ({ model, stepContent, cardHeight = FLOW_CANVAS_RUN_CARD_HE
 
 /** A step beside ones that hold controls, with nothing to set itself: a check, or a person. */
 const FlowPlainStep = ({ step }: { readonly step: FlowStep }) => {
+  const words = useContext(FlowWordsContext)
   const { Mark } = FLOW_STEP_KINDS[step.kind]
   return <div className="flex min-w-0 flex-col gap-1">
     <span className="flex min-w-0 items-center gap-2">
       <span data-slot="flow-node-mark" aria-hidden="true" className="inline-flex shrink-0 text-(--hd-muted-foreground)"><Mark size={16} /></span>
       <Text role="row" truncate title={step.about ?? step.name}>{step.name}</Text>
     </span>
-    <Text role="meta" truncate title={sanitizeText(step.title ?? planOf(step))}>{planOf(step)}</Text>
+    <Text role="meta" truncate title={sanitizeText(step.title ?? planOf(step, words))}>{planOf(step, words)}</Text>
   </div>
 }
 
 /** The drawing in words: every step with its state, and every rule with its whole condition. */
 const FlowWords = ({ model, overlay, selectedStep, onSelectStep, selectedRule, onSelectRule, faces, faceTints, doing, now = Date.now(), listPlacement }: FlowGraphProps) => {
+  const words = useContext(FlowWordsContext)
   const hidden = listPlacement === 'summary'
   const stepsById = new Map(model.steps.map(step => [step.id, step]))
   const loops = useMemo(() => new Set(analyseFlow(model).links.flatMap(link => (link.kind === 'loop' ? link.rules : []))), [model])
@@ -214,12 +216,12 @@ const FlowWords = ({ model, overlay, selectedStep, onSelectStep, selectedRule, o
       <SectionHead name="Steps" />
       <ListRows>
         {model.steps.map((step) => {
-          const run = overlay?.steps.get(step.id), activity = activityOf(run, doing)
+          const run = overlay?.steps.get(step.id), activity = activityOf(run, doing, words)
           const more = [...(step.count > 1 ? [`${step.count} at once`] : []), ...step.agents]
           return <FlowStepRow key={step.id} step={step} run={run} selected={selectedStep === step.id}
             onSelect={onSelectStep} faces={faces} faceTints={faceTints} now={now}
             tabIndex={onSelectStep && hidden ? -1 : undefined}
-            subtitle={<span title={titleOf(step, run, activity.object)}>{[step.kind === 'agent' && (run?.state === 'stopped' || run?.state === 'stopping') ? step.line : lineOf(step, run, activity.object), activity.text, ...more].filter(Boolean).join(' · ')}</span>}
+            subtitle={<span title={titleOf(step, run, activity.object, words)}>{[step.kind === 'agent' && (run?.state === 'stopped' || run?.state === 'stopping') ? step.line : lineOf(step, run, activity.object, words), activity.text, ...more].filter(Boolean).join(' · ')}</span>}
           />
         })}
       </ListRows>

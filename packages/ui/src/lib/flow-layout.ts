@@ -1,5 +1,4 @@
-import type { FlowModel } from './flow-model'
-import { defaultGraphPosition, type GraphPoint } from './shapes'
+import { defaultGraphPosition, type FlowModel, type GraphPoint } from './flow-view'
 
 /**
  * Where a Flow's drawing puts things: one card for each step, one line for

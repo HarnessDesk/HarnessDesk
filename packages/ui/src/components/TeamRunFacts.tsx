@@ -6,7 +6,7 @@ import { runTimeline, currentRunEnd, type RunTimelineInput } from '../lib/run-ti
 import { sanitizeText } from '../lib/sanitize'
 import { openExternal } from '../lib/desktop'
 import { fullWhen, shortWhen } from '../lib/when'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 import { CheckAllIcon, CommentIcon, CommitIcon, CostIcon, DiffIcon, FlowIcon, FolderIcon, PullRequestIcon, RefreshIcon, RouteIcon, ZapIcon } from './Icons'
 
 /** A commit is read by its first seven characters; anything that is not a hash is said whole. */

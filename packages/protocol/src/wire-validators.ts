@@ -59,7 +59,9 @@ import type { UserContent } from './items.js'
 import type { LibraryIntent, LibraryPlannedOp } from './library.js'
 import { runtimeId, type RuntimeId, type SessionId } from './ids.js'
 import type { ReviewRequest } from './runtime.js'
-import { parseLeadWorkClose, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
+import { parseLeadWorkApprove, parseLeadWorkCheck, parseLeadWorkClose, parseLeadWorkJudge, parseLeadWorkList, parseLeadWorkNote, parseLeadWorkRead, parseLeadReminderSet, parseLeadReminderCancel } from './lead-work.js'
+import { parseLeadProofAsks } from './lead-proof.js'
+import { parseLeadAgentAwaySet, parseLeadAgentChoose } from './lead-agent.js'
 import { parseLeadAutonomySet, parseLeadDeadlineSet, parseLeadRulesUpdate } from './lead-autonomy.js'
 import { parseLeadAutonomyPropose, parseLeadRulesPropose, parseLeadSettingsDecide } from './lead-autonomy.js'
 import { parseLeadBriefUpdate, parseLeadDeviceRef, parseLeadPresenceDismiss, parseLeadPresenceRead } from './lead-presence.js'
@@ -628,12 +630,13 @@ const goalValidators = {
   'client/agent/set': goalShape({ runtime: clientRuntime, set: clientSettings }),
   'client/agent/signIn': goalShape({ runtime: clientRuntime }),
   'client/projects': goalShape({}),
+  'client/project/show': goalShape({ folder: atMost(4096, isFilled) }),
   'client/plugins': goalShape({}),
   'client/plugin': goalShape({ plugin: clientName }),
   'client/plugin/use': goalShape({ plugin: clientName, tool: clientName, arguments: isObject, project: optional(atMost(4096, isFilled)) }),
   'client/plugin/set': goalShape({ plugin: clientName, enabled: isBoolean }),
   'client/plugin/install': goalShape({ source: atMost(4096, isFilled) }),
-  'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)) })) }),
+  'client/subscribe': goalShape({ topics: arrayOf(literalUnion('runs', 'cards', 'teams', 'waiting', 'notices', 'seats', 'reviews', 'chats')), scope: optional(goalShape({ team: optional(goalId), run: optional(isFilled), project: optional(atMost(4096, isFilled)), chats: optional(literalUnion('desk')) })) }),
   'flow/executions': goalShape({ team: optional(goalId), project: optional(atMost(4096, isFilled)), active: optional(isBoolean) }),
   'goal/list': goalShape({ root: optional(atMost(4096, isFilled)) }),
   'goal/read': goalShape({ goal: goalId }),
@@ -722,7 +725,7 @@ const findingValidators = {
   'finding/play': goalShape({ goal: goalId, run: findingRun, finding: findingId,
     state: literalUnion('real', 'not real', 'intended', 'split', 'card'), fault: optional(goalInteger(0)) }),
   'finding/list': goalShape({
-    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')),
+    goal: goalId, cursor: optional(findingCursor), filter: optional(literalUnion('all', 'open', 'blocking')), run: optional(findingRun),
   }),
   'finding/read': goalShape({ goal: goalId, finding: findingId, cursor: optional(findingCursor) }),
   'finding/carry': goalShape({
@@ -1198,9 +1201,12 @@ const authoringValidators = {
   'authoring/triggers/render': goalShape({ definitions: triggerDefinitionsValidator }),
 }
 
-/** The carry-on rule, whole: both fields, nothing else. */
+/**
+ * The carry-on rule, whole: both fields, nothing else. `switch` is a rule older settings hold; it is let in, from a
+ * backup for one, and the host keeps it as asking.
+ */
 const carryOnPolicyValidator = goalShape({
-  onLimit: literalUnion(...CARRY_ON_CHOICES),
+  onLimit: literalUnion(...CARRY_ON_CHOICES, 'switch'),
   otherAgents: isBoolean,
 })
 
@@ -1373,7 +1379,17 @@ const planBudgetInputValidator = shape({
   currency: isString,
 })
 
+const literalTrue: Validator<true> = (value, path = '') => {
+  if (value !== true) throw new ValidationError(path, 'expected true')
+  return true
+}
 const phoneTier = literalUnion('read', 'run', 'answer', 'screen', 'signIn')
+/** One change a call: a device's whole list, one switch of a browser's, or its older words agreed to again. */
+const phoneDeviceUpdate: Validator<HostParams<'phone/device/update'>> = (value, path = '') => {
+  const { device, tiers, turn, agree } = shape({ device: phoneText(64), tiers: optional(arrayOf(phoneTier)), turn: optional(shape({ tier: literalUnion('run', 'answer'), on: isBoolean })), agree: optional(literalTrue) })(value, path)
+  if ([tiers, turn, agree].filter(change => change !== undefined).length !== 1) throw new ValidationError(path, 'expected one change to the device')
+  return turn ? { device, turn } : agree ? { device, agree } : { device, tiers: tiers! }
+}
 
 /*
  * The phone screen's bounds (docs/phone-screen.md). A refusal never repeats what was sent: text events carry
@@ -1548,7 +1564,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'phone/alerts/read': phoneShape({ device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)),
     notifications: optional(literalUnion('allowed', 'denied', 'notAsked')), registered: optional(isBoolean),
     account: optional(literalUnion('signedIn', 'signedOut')) }),
-  'phone/device/update': shape({ device: phoneText(64), tiers: arrayOf(phoneTier) }),
+  'phone/device/update': phoneDeviceUpdate,
   'phone/sessions/list': shape({ state: optional(literalUnion('running', 'needs-you', 'done', 'archived')), limit: optional(isNumber), cursor: optional(isString) }),
   'phone/teams/list': shape({ limit: optional(isNumber) }),
   'phone/dashboard/read': shape({ range: optional(literalUnion('today', '7d', '30d')) }),
@@ -1576,8 +1592,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/team/run/read': phoneShape({ id: phoneText(128) }),
   'workspace/team/changes': phoneShape({ id: phoneText(128) }),
   'workspace/team/stop': phoneShape({ id: phoneText(128), run: phoneText(128), key: phoneStartKey, device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
-  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks) }),
-  'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000) }),
+  'workspace/session/start': phoneShape({ images: optional(phoneImages), text: phoneText(32_000), project: optional(phoneText(120)), agent: optional(phoneText(120)), model: optional(phoneText(300)), effort: optional(literalUnion('low', 'medium', 'high', 'extra')), permissions: optional(phonePermissionPicks), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
+  'workspace/session/send': phoneShape({ images: optional(phoneImages), id: phoneText(300), text: phoneText(32_000), key: optional(phoneStartKey), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'workspace/session/option': phoneShape({ id: phoneText(300), optionId: phoneText(120), value: phoneText(300) }),
   'workspace/session/rename': phoneShape({ id: phoneText(300), title: (value, path) => phoneText(200)(value, path).trim() }),
   'workspace/session/archive': phoneShape({ id: phoneText(300), archived: isBoolean }),
@@ -1585,7 +1601,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'workspace/session/delete': phoneShape({ id: phoneText(300) }),
   'workspace/stop': phoneShape({ id: phoneText(300) }),
   'workspace/session/queue': (value, path = '') => {
-    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)) })(value, path)
+    const params = phoneShape({ id: phoneText(300), action: literalUnion('continue', 'discard', 'now'), reply: optional(phoneText(120)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) })(value, path)
     // Continue releases the whole queue; only a discard can be about one reply.
     if (params.action === 'continue' && params.reply !== undefined) throw new ValidationError(`${path}.reply`, 'continue takes no reply')
     // Now is about one waiting reply, named.
@@ -1609,7 +1625,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     id: phoneText(120), session: phoneText(300),
     answers: arrayOf(phoneShape({ choices: arrayOf(phoneText(4)), text: optional(phoneText(10_000)) })),
   }),
-  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)), reason: optional(phoneText(TYPED_ANSWER_MAX)) }),
+  'workspace/approval/decide': shape({ id: isString, session: isString, allow: isBoolean, scope: optional(literalUnion('once', 'session')), notice: optional(atMost(64, isFilled)), reason: optional(phoneText(TYPED_ANSWER_MAX)), device: optional(parseLeadDeviceRef), phone: optional(phoneText(256)) }),
   'lead/usage/summary': phoneShape({}),
   'lead/desk/summary': phoneShape({ limit: (value, path = '') => {
     if (value === undefined) return undefined
@@ -1617,13 +1633,13 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new ValidationError(path, 'expected an integer from 1 to 20')
     return limit
   } }),
-  'lead/chat/list': phoneShape({ cursor: optional(phoneText(2048)), limit: optional((value, path = '') => {
+  'lead/chat/list': phoneShape({ project: optional(phoneText(4096)), cursor: optional(phoneText(2048)), limit: optional((value, path = '') => {
     const limit = isNumber(value, path)
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new ValidationError(path, 'expected an integer from 1 to 50')
     return limit
   }) }),
   'lead/chat/read': phoneShape({ id: phoneText(300) }),
-  'lead/chat/start': phoneShape({ commit: optional(phoneText(512)), text: phoneText(16_384), agent: optional(phoneText(300)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
+  'lead/chat/start': phoneShape({ lines: optional(parseLeadProofAsks), commit: optional(phoneText(512)), text: phoneText(16_384), agent: optional(phoneText(300)), model: optional(phoneText(300)), project: optional(phoneText(4096)), moveFrom: optional(phoneText(300)), quote: optional((value, path = '') => {
     const ids = arrayOf((value, at = '') => {
       const id = phoneText(256)(value, at)
       if (!/^[A-Za-z0-9._:/@-]+$/.test(id)) throw new ValidationError(at, 'expected a message id')
@@ -1724,6 +1740,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'carryOn/list': goalShape({}),
   'carryOn/decide': goalShape({
     incidentId: atMost(300, isFilled),
+    question: optional(nonNegativeSafeInteger),
     choice: literalUnion(...CARRY_ON_DECISIONS),
     target: optional(atMost(300, isFilled)),
     always: isBoolean,
@@ -1979,7 +1996,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     if (paths.length > 500) throw new ValidationError(path, `expected at most 500 paths, got ${paths.length}`)
     return paths
   } }),
-  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding) }),
+  'workspace/open': shape({ path: isString, expectedFolder: optional(workspaceFolderBinding), listed: optional(onlyTrue) }),
   'workspace/forget': shape({ path: isString }),
   'workspace/reveal': shape({ path: isString }),
   'workspace/pick': isObject,
@@ -2464,6 +2481,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   }),
   'app/state/set': shape({ patch: windowPreferences, noticeBase: optional(shape({ inbox: optional(arrayOf(isObject)), noticePolicy: optional(isObject) })) }),
   'app/approvals/remember': shape({ path: isString, allow: isBoolean }),
+  'app/here': goalShape({}),
   'app/browsers': isObject,
   'app/mcpStarts/get': isObject,
   'app/mcpStarts/set': goalShape({ revision: goalInteger(0), dailyStarts: mcpDailyStarts }),
@@ -2482,6 +2500,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/work/list': parseLeadWorkList,
   'lead/work/read': parseLeadWorkRead,
   'lead/work/note': parseLeadWorkNote,
+  'lead/work/check': parseLeadWorkCheck,
+  'lead/work/approve': parseLeadWorkApprove,
+  'lead/work/judge': parseLeadWorkJudge,
   'lead/work/close': parseLeadWorkClose,
   'lead/presence/read': parseLeadPresenceRead,
   'lead/presence/dismiss': parseLeadPresenceDismiss,
@@ -2489,6 +2510,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'lead/brief/update': parseLeadBriefUpdate,
   'lead/autonomy/read': parseLeadEmpty,
   'lead/autonomy/set': parseLeadAutonomySet,
+  'lead/agent/read': parseLeadEmpty,
+  'lead/agent/choose': parseLeadAgentChoose,
+  'lead/agent/away': parseLeadAgentAwaySet,
   'lead/rules/read': parseLeadEmpty,
   'lead/rules/update': parseLeadRulesUpdate,
   'lead/deadline/set': parseLeadDeadlineSet,

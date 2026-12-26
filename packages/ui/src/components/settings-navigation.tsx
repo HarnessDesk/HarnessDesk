@@ -25,9 +25,9 @@ export interface SettingsNavGroup {
  * the protocol's own labels, so a renamed row is still found. */
 const LEAD_KEYWORDS: readonly string[] = [
   'feature', 'features', 'enable lead', 'disable lead', 'enabling lead', 'disabling lead', 'turn on lead', 'turn off lead',
-  'dex', 'lex', 'who runs your desk', 'provider key', 'model', 'allowances', 'spending limit', 'round allowance', 'plan consent',
+  'dex', 'lex', 'who runs your desk', 'runs on', 'agent', 'when it runs out', 'work when i\'m away', 'away', 'on its own', 'always allowed', 'api key', 'provider key', 'model', 'limits', 'allowances', 'spending limit', 'round allowance', 'plan consent',
   'permissions', 'permission mode', 'rules', 'triggers', 'checks failed', 'review comment', 'follow pull requests',
-  'conversation', 'context', 'cache', 'summarise', 'summaries', 'autonomy', 'goal deadline',
+  'autonomy', 'unasked', 'goal deadline', 'recent changes',
   ...Object.values(LEAD_AUTONOMY_LABELS).map(label => label.title.toLowerCase()), 'mention', 'stuck', 'repeat',
   ...Object.values(LEAD_RULE_TITLES).map(title => title.toLowerCase()), 'morning brief', 'brief',
   'scheduled tasks', 'reminder', 'reminders', 'quiet hours', 'memory', 'notes', 'remember', 'forget',

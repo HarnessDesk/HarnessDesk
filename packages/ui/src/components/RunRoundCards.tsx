@@ -7,7 +7,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { mayBeDocument, useCommittedDocument } from '../state/committed-document'
 import { AgentIcon, CheckIcon, FileIcon, UserIcon } from './Icons'
 import { Markdown } from './Markdown'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 /** A Seat as the Run names it: what it is called, and the one line that says which model it ran. */
 export interface SeatName {

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { scriptedFlow, scriptedFlowPrompt } from './scripted-flow.mjs'
+import { scriptedManager, scriptedWorker } from './fake-manager.mjs'
 
 // A real file on disk, so the adapter's icon inlining is exercised rather than
 // mocked. Codex resolves an installed package's icon to an absolute path.
@@ -25,6 +26,12 @@ const ICON = fileURLToPath(new URL('./plugin-icon.svg', import.meta.url))
    by writing the file, and the next `--version` and the next app-server are the
    new build. Without the file, the variable; without either, 0.149.0. */
 const versionFile = process.env['FAKE_CODEX_VERSION_FILE']
+/**
+ * What a Linux system makes of the sandbox: `refused`, `works` or `silent`, and
+ * `retry` when a card asks to go on without it. In a file, read each time, so
+ * that a test can change the system while the agent runs.
+ */
+const sandboxSays = (word) => !!process.env['FAKE_CODEX_SANDBOX'] && readFileSync(process.env['FAKE_CODEX_SANDBOX'], 'utf8').split(' ').includes(word)
 const installed = versionFile && existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : ''
 const version = installed || (process.env['FAKE_CODEX_VERSION'] ?? '0.149.0')
 const mode = process.env['FAKE_CODEX_MODE'] ?? 'turn'
@@ -960,7 +967,7 @@ const playTurn = (openingAlreadySent = false) => {
       turnId: TURN,
       itemId: 'call-c1',
       startedAtMs: nowMs(),
-      reason: 'Needs to read the working directory',
+      reason: sandboxSays('retry') ? 'command failed; retry without sandbox?' : 'Needs to read the working directory',
       command: nativeCommand,
       cwd: settingsState.cwd,
       commandActions: [{ type: 'listFiles', command: nativeCommand, path: settingsState.cwd }],
@@ -1515,6 +1522,11 @@ const fuzzy = (query, candidate) => {
   return indices
 }
 
+// Null unless a test or a rig scripts one; see `fake-manager.mjs`.
+const manager = scriptedManager({ send, notify })
+const managerThreads = new Set()
+const worker = scriptedWorker({ send, notify })
+
 let currentRequest = null
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
@@ -1535,6 +1547,7 @@ rl.on('line', (line) => {
   // Client answering one of our server-initiated requests.
   if (message.id !== undefined && message.method === undefined) {
     if (flowWorker?.answer(message)) return
+    if (manager?.answered(message) || worker?.answered(message)) return
     if (typeof message.result?.errorMessage === 'string') {
       notify('warning', {
         threadId: THREAD,
@@ -1678,7 +1691,9 @@ rl.on('line', (line) => {
       loadMcpChild(THREAD, params.config ?? {})
       gitSteerEnvironments.set(THREAD, params.config?.['shell_environment_policy.set'] ?? {})
       logThread(method, params)
-      const result = { ...startResponse(), thread: thread({ preview: '', cwd: settingsState.cwd }) }
+      const managed = manager !== null && params?.ephemeral === true
+      if (managed) managerThreads.add(THREAD)
+      const result = { ...startResponse(), thread: thread({ preview: '', cwd: settingsState.cwd }), ...(managed ? manager.started(THREAD, params) : {}) }
       const announced = thread()
       afterHold(process.env.FAKE_CODEX_HOLD_THREAD_OPEN, () => {
         if (process.env.FAKE_CODEX_PROCESS_CALLS) {
@@ -1983,6 +1998,15 @@ rl.on('line', (line) => {
         send({ id, result: { exitCode: 1, stdout: '', stderr: 'touch: Operation not permitted\n' } })
         return
       }
+      if (sandboxSays('refused')) {
+        send({ id, result: { exitCode: 1, stdout: '', stderr: 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n' } })
+        return
+      }
+      if (sandboxSays('works')) {
+        send({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
+        return
+      }
+      if (sandboxSays('silent')) return
       const child = spawn(params.command[0], params.command.slice(1), {
         cwd: params.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -2689,6 +2713,14 @@ rl.on('line', (line) => {
       return
 
     case 'turn/start': {
+      if (managerThreads.has(params.threadId)) {
+        void manager.turn(params.threadId, params.input ?? [], (turnId, refused) => send(refused ? { id, error: { code: -32600, message: refused } } : { id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }))
+        return
+      }
+      if (worker) {
+        void worker.turn(params.threadId, params.input ?? [], turnId => send({ id, result: { turn: { id: turnId, items: [], itemsView: 'full', status: 'inProgress', error: null } } }), cwdByThread.get(params.threadId))
+        return
+      }
       THREAD = params.threadId
       TURN = `turn-${THREAD}`
       workingThreads.add(THREAD)
@@ -2959,6 +2991,11 @@ rl.on('line', (line) => {
       return
 
     case 'turn/interrupt':
+      if (worker) {
+        send({ id, result: {} })
+        worker.interrupted(params.threadId)
+        return
+      }
       if (flowWorker) {
         send({ id, result: {} })
         flowWorker.interrupt(params.threadId)
@@ -3039,7 +3076,8 @@ rl.on('line', (line) => {
 
     case 'thread/name/set':
       if (process.env['FAKE_CODEX_MUTABLE_HISTORY'] === '1') threadNames.set(params.threadId, params.name)
-      send({ id, result: {} })
+      // FAKE_CODEX_NAME_HOLD=<file> takes the name at once and answers only when the file is gone, as a busy Codex can.
+      replyAfterHold(process.env.FAKE_CODEX_NAME_HOLD, id, {}, 'THREAD_NAME')
       notify('thread/name/updated', { threadId: params.threadId, threadName: params.name })
       return
 

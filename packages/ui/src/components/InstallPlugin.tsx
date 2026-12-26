@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   describePermissions,
+  parsePluginVersion,
   permissionHint,
+  visibleLine,
+  visibleStepLine,
+  visibleText,
   type PluginGrantChange,
   type PluginInstance,
   type PluginReplaces,
+  type PluginReviewStep,
   type PluginSource,
   type PluginUpdateReview,
 } from '@harnessdesk/protocol'
@@ -17,6 +22,8 @@ import {
   Dialog,
   Input,
   Field,
+  InlineParts,
+  SectionHead,
   Rows,
   Row,
   Note,
@@ -24,6 +31,8 @@ import {
   Text,
 } from '../design'
 import { openExternal } from '../lib/desktop'
+import { loosestMode, mayStartOtherwise, projectNames, startsOtherwise, stepLines, STEP_GROUPS } from '../lib/plugin-steps'
+import { projectGroupRootOf } from '../lib/projects'
 import { useSnapshot, useStore } from '../state/context'
 import { AlertIcon, FolderIcon } from './Icons'
 
@@ -77,19 +86,31 @@ interface Inspected {
   readonly replaces?: PluginReplaces
   readonly packageDigest?: string
   readonly proposedApi?: readonly string[]
+  readonly steps?: readonly PluginReviewStep[]
+  readonly stepsUnread?: true
   readonly keptSecrets?: readonly string[]
 }
+
+/** The answer as the dialog says it: nothing the package wrote about itself stays hidden. */
+const read = ({ name, description, refused, keptSecrets, ...rest }: Inspected): Inspected => ({
+  ...rest, name: visibleLine(name),
+  ...(description !== undefined ? { description: visibleText(description) } : {}),
+  ...(refused !== undefined ? { refused: visibleText(refused) } : {}),
+  ...(keptSecrets ? { keptSecrets: keptSecrets.map(visibleLine) } : {}),
+})
 
 /** What the dialog was opened for, which names it: a folder read again, an update a check found, or an index entry. */
 export type InstallPurpose = 'source' | 'update' | 'index'
 
-export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, projectPlugin, gitCommit, reason }: {
+export const InstallPlugin = ({ onClose, source, purpose = 'source', pluginName, suggested, projectPlugin, gitCommit, reason }: {
   onClose: () => void
   /** Read at once: an installed plugin's source folder, an update's package, or an index entry (`index:<id>@<version>`). */
   source?: string
   /** Filled in for the person to read or change, and not looked at until they go on. */
   suggested?: string
   purpose?: InstallPurpose
+  /** The name on the row, available before the package can be read. */
+  pluginName?: string
   /** Started from this plugin's row of the open project: held to that plugin, and the range and build the project names for it. */
   projectPlugin?: string
   /** The commit the update check offered for this git source. */
@@ -98,42 +119,54 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
   reason?: string
 }) => {
   const project = projectPlugin !== undefined
+  // An update or an index entry was chosen on the page: there is no address to type, change or go back to.
+  const chosen = purpose === 'update' || purpose === 'index'
   const store = useStore()
   const plugins = useSnapshot().plugins
   const [specifier, setSpecifier] = useState(source ?? suggested ?? '')
   const [inspected, setInspected] = useState<Inspected | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [doing, setDoing] = useState<'reading' | 'installing' | null>(null)
+  const busy = doing !== null
   const [error, setError] = useState<string | null>(null)
 
-  const look = useCallback(async () => {
+  const look = useCallback(async (offered?: string) => {
     const value = specifier.trim()
     if (value.length === 0) return
-    setBusy(true)
-    setError(null)
+    setDoing('reading')
     try {
-      setInspected(await store.transport.request('plugin/inspect', {
+      const answer = read(await store.transport.request('plugin/inspect', {
         specifier: value,
         ...(projectPlugin !== undefined ? { projectPlugin } : {}),
-        ...(gitCommit !== undefined ? { gitCommit } : {}),
+        ...(offered !== undefined ? { gitCommit: offered } : {}),
       }))
+      setInspected(answer)
+      setError(null)
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
       setInspected(null)
     } finally {
-      setBusy(false)
+      setDoing(null)
     }
-  }, [gitCommit, projectPlugin, specifier, store])
+  }, [projectPlugin, specifier, store])
+
+  // The host installs from the index as it last read it, so another try reads it first: that is where a refused package
+  // is put right. The commit an update check offered is that check's: another try reads what the source names now.
+  const again = useCallback(async () => {
+    setDoing('reading')
+    if (chosen) await store.readPluginIndex(true)
+    await look()
+  }, [chosen, look, store])
 
   const started = useRef(false)
   useEffect(() => {
     if (!source || started.current) return
     started.current = true
-    void look()
-  }, [look, source])
+    void look(gitCommit)
+  }, [gitCommit, look, source])
 
   const confirm = useCallback(async () => {
     if (!inspected || inspected.refused !== undefined) return
-    setBusy(true)
+    setDoing('installing')
     setError(null)
     try {
       await store.transport.request('plugin/install', {
@@ -156,11 +189,13 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
     } catch (thrown) {
       setError(thrown instanceof Error ? thrown.message : String(thrown))
     } finally {
-      setBusy(false)
+      setDoing(null)
     }
   }, [inspected, onClose, project, projectPlugin, purpose, source, specifier, store])
 
   const review = inspected?.update
+  // Refused as it was read, or at the yes: either way what is shown is not installed, and reading it again is the way on.
+  const refused = inspected ? (error === null ? inspected.refused : visibleText(error)) : undefined
   return (
     <Dialog
       title={project ? 'Install for this project' : inspected && (review || purpose === 'update') ? `Update ${inspected.name}`
@@ -168,17 +203,21 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         : purpose === 'update' ? 'Update a plugin'
           : purpose === 'index' ? 'Install from the index'
             : 'Update from source'}
-      description={inspected ? undefined : 'Enter a plugin folder or package to review it before installing.'}
+      description={inspected ? undefined : chosen ? (pluginName ? visibleLine(pluginName) : undefined)
+        : 'Enter a plugin folder or package to review it before installing.'}
       size="md"
       onClose={onClose}
       footer={
         inspected ? (
           <>
-            <Button variant="default" disabled={busy || inspected.refused !== undefined} onClick={() => void confirm()}>
-              {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
-            </Button>
-            {/* An update or an index entry was chosen on the page, so there is no address to go back and change. */}
-            {purpose === 'update' || purpose === 'index' ? (
+            {refused !== undefined ? (
+              <Button variant="default" disabled={busy} onClick={() => void again()}>{busy ? 'Reading…' : 'Try again'}</Button>
+            ) : (
+              <Button variant="default" disabled={busy} onClick={() => void confirm()}>
+                {busy ? (review ? 'Updating…' : 'Installing…') : review ? 'Update and enable' : 'Install and enable'}
+              </Button>
+            )}
+            {chosen ? (
               <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
             ) : (
               <Button variant="secondary"
@@ -193,24 +232,30 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
             )}
           </>
         ) : <>
-          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void look()}>
-            {busy ? 'Reading…' : 'Continue'}
+          <Button variant="default" disabled={busy || specifier.trim().length === 0} onClick={() => void again()}>
+            {busy ? 'Reading…' : chosen ? 'Try again' : 'Continue'}
           </Button>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
         </>
       }
     >
       {reason && <Note ink="muted">{reason}</Note>}
-      {!inspected ? (
+      {/* Before what the package asks for, which can be longer than the dialog: it is why there is nothing to install. */}
+      {refused !== undefined && <ActionError>{refused}</ActionError>}
+      {!inspected ? chosen ? (
+        busy && <Note ink="muted">Reading what this plugin asks for…</Note>
+      ) : (
         <>
           <Field label="Plugin folder or package">{control =>
             <Input {...control}
               placeholder="/path/to/plugin  or  @scope/plugin-name"
               value={specifier}
+              // What is being read is what is then shown and installed.
+              readOnly={busy}
               autoFocus
               onChange={(event) => setSpecifier(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') void look()
+                if (event.key === 'Enter' && !busy) void look()
               }}
             />
           }</Field>
@@ -227,21 +272,22 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         <UpdateReview inspected={inspected} review={review} />
       ) : (
         <>
-          <Text as="div" role="subject">{inspected.name}</Text>
-          <Text as="p" role="muted">
-            {inspected.description ?? 'No description provided.'}
-            {inspected.version ? ` · v${inspected.version}` : ''}
-          </Text>
+          <InlineParts>
+            <Text role="subject">{inspected.name}</Text>
+            {inspected.version && <Chip tone="neutral" variant="quiet" size="sm" label={named(inspected.version, undefined)!} />}
+          </InlineParts>
+          <Text as="p" role="muted">{inspected.description ?? 'No description provided.'}</Text>
           <FromAnotherPlace inspected={inspected} />
 
-          <Rows>
-            <Row title="This plugin will be able to" />
+          <Group title="This plugin will be able to">
             {inspected.permissions.map((line, index) => {
               const hint = permissionHint(line)
-              return <Row key={`${index}:${line}`} title={line} {...(hint ? { desc: hint } : {})}
+              return <Row key={`${index}:${line}`} title={visibleLine(line)} {...(hint ? { desc: hint } : {})}
                 {...(agreedLines(plugins, inspected)?.has(line) === false ? { titleChip: <Chip tone="info" variant="quiet" size="sm" label="New" /> } : {})} />
             })}
-          </Rows>
+          </Group>
+
+          <Steps inspected={inspected} />
 
           {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={inspected.proposedApi} /> : null}
 
@@ -266,20 +312,19 @@ export const InstallPlugin = ({ onClose, source, purpose = 'source', suggested, 
         </>
       )}
 
-      {inspected?.refused && <ActionError>{inspected.refused}</ActionError>}
-      {error && (
-        <ActionError>{error}</ActionError>
-      )}
+      {!inspected && !busy && error && <ActionError>{visibleText(error)}</ActionError>}
     </Dialog>
   )
 }
 
-const AREAS: readonly { readonly area: PluginGrantChange['area']; readonly title: string }[] = [
-  { area: 'permission', title: 'What it may do' },
-  { area: 'action', title: 'Steps that wait for you' },
-  { area: 'proposal', title: 'Proposed APIs' },
-  { area: 'requirement', title: 'What it needs' },
-]
+/** A titled group of the review. The title is a legend over the card, never a row in it, so a line a plugin wrote cannot pass for one. */
+const Group = ({ title, children, ...data }: { title: string; children: ReactNode; 'data-install-area'?: string; 'data-update-area'?: string }) => {
+  const id = useId()
+  return <>
+    <SectionHead level="label" id={id} name={title} />
+    <Rows role="group" aria-labelledby={id} {...data}>{children}</Rows>
+  </>
+}
 
 const CHANGE_CHIP: Readonly<Record<PluginGrantChange['change'], { readonly label: string; readonly tone: 'info' | 'neutral' | 'warning' }>> = {
   added: { label: 'New', tone: 'info' },
@@ -287,9 +332,28 @@ const CHANGE_CHIP: Readonly<Record<PluginGrantChange['change'], { readonly label
   changed: { label: 'Changed', tone: 'warning' },
 }
 
-/** A version or a commit, as the review's header line names it. */
+const ChangeChip = ({ change }: { change: PluginGrantChange['change'] }) =>
+  <Chip tone={CHANGE_CHIP[change].tone} variant="quiet" size="sm" label={CHANGE_CHIP[change].label} />
+
+/** What an update changes in one area. The steps are grouped by how they start instead (`Steps`). */
+const UpdateArea = ({ area, title, changes }: { area: Exclude<PluginGrantChange['area'], 'action'>; title: string; changes: readonly PluginGrantChange[] }) => {
+  const here = changes.filter(change => change.area === area)
+  if (here.length === 0) return null
+  return (
+    <Group title={title} data-update-area={area}>
+      {here.map((change, index) => {
+        const desc = [change.note, change.was ? `Before: ${visibleLine(change.was)}` : undefined, change.change === 'added' ? permissionHint(change.line) : undefined]
+          .filter(Boolean).join('. ')
+        return <Row key={`${index}:${change.line}`} title={visibleLine(change.line)} titleChip={<ChangeChip change={change.change} />} {...(desc ? { desc } : {})} />
+      })}
+    </Group>
+  )
+}
+
+const UNKNOWN_VERSION = 'Unknown version'
+/** A version or a commit, as the review names it. A manifest may write anything for a version, and only one is shown as one. */
 const named = (version: string | undefined, commit: string | undefined): string | null =>
-  version ? `v${version}` : commit ? commit.slice(0, 7) : null
+  version && parsePluginVersion(version) ? `v${version.trim()}` : commit ? commit.slice(0, 7) : version ? UNKNOWN_VERSION : null
 
 /**
  * The update dialog's body: the version it moves from and to, and only what
@@ -310,27 +374,16 @@ const UpdateReview = ({ inspected, review }: { inspected: Inspected; review: Plu
           <Button variant="link" size="inline" onClick={() => void openExternal(review.apiStep!.guide)}>Read the upgrade guide</Button>
         </Note>
       )}
-      {review.changes.length === 0 ? (
+      {review.changes.length === 0 && !inspected.stepsUnread && !inspected.steps?.some(mayStartOtherwise) ? (
         <Note ink="muted">
           {inspected.replaces ? 'It asks for the same as the installed one.' : 'This version asks for nothing new, and gives up nothing it had.'}
         </Note>
-      ) : AREAS.map(({ area, title }) => {
-        const changes = review.changes.filter(change => change.area === area)
-        if (changes.length === 0) return null
-        return (
-          <Rows key={area} data-update-area={area}>
-            <Row title={title} />
-            {changes.map((change, index) => {
-              const chip = CHANGE_CHIP[change.change]
-              const desc = [change.note, change.was ? `Before: ${change.was}` : undefined, change.change === 'added' ? permissionHint(change.line) : undefined]
-                .filter(Boolean).join('. ')
-              return <Row key={`${index}:${change.line}`} title={change.line}
-                titleChip={<Chip tone={chip.tone} variant="quiet" size="sm" label={chip.label} />}
-                {...(desc ? { desc } : {})} />
-            })}
-          </Rows>
-        )
-      })}
+      ) : <>
+        <UpdateArea area="permission" title="What it may do" changes={review.changes} />
+        <Steps inspected={inspected} changes={review.changes} />
+        <UpdateArea area="proposal" title="Proposed APIs" changes={review.changes} />
+        <UpdateArea area="requirement" title="What it needs" changes={review.changes} />
+      </>}
       {inspected.proposedApi?.length ? <ProposedApis inspected={inspected} names={[]} /> : null}
     </>
   )
@@ -363,16 +416,65 @@ const ProposedApis = ({ inspected, names }: { inspected: Inspected; names: reado
   const offer = state?.packaged === true
   if (names.length === 0 && !offer) return null
   return (
-    <Rows data-install-area="proposal">
-      {names.length > 0 && <Row title="Proposed APIs" />}
+    <Group title="Proposed APIs" data-install-area="proposal">
       {names.map(name => <Row key={name} title={`Uses the proposed API ${name}`} />)}
       {offer && (
         <Row title="Allow proposed APIs"
           desc={`${inspected.name} starts only with this on. A proposed API can change or be removed in any update.`}
           control={<Switch aria-label="Allow proposed APIs" checked={state.allowed} onCheckedChange={next => void store.setProposedApi(next)} />} />
       )}
-    </Rows>
+    </Group>
   )
+}
+
+/**
+ * The steps a plugin declares, grouped by how each will really start on this
+ * desk: its default, and the choices the person made for it before, which
+ * outlive an uninstall. An update passes its changes and lists only the steps
+ * that are new, that say something else, or that start, or may start, another
+ * way than they do now. The sentence is the plugin's, so nothing in it stays
+ * hidden and its id, which the host checked, stands beside it.
+ */
+const Steps = ({ inspected: { steps = [], stepsUnread, alreadyInstalled }, changes }: { inspected: Inspected; changes?: readonly PluginGrantChange[] }) => {
+  // The host keeps choices by a repository's main checkout, whichever folder of it is open.
+  const workspace = useSnapshot().workspace, open = workspace?.repo?.root ?? projectGroupRootOf(workspace)
+  const changed = (changes ?? []).filter(change => change.area === 'action')
+  const changeOf = (step: PluginReviewStep) => changed.find(change => change.step?.id === step.action.id)
+  const listed = changes ? steps.filter(step => changeOf(step) || mayStartOtherwise(step)) : steps
+  const removed = changed.filter(change => change.change === 'removed')
+  // A host from before this review names a changed step and not how it starts, so neither does the heading.
+  const unsaid = changed.filter(change => change.change !== 'removed' && !steps.some(step => changeOf(step) === change))
+  const name = projectNames(steps, open)
+  const row = (key: string, id: string | undefined, sentence: string, chips: ReactNode, lines: readonly (string | undefined)[], tooltip?: string) => {
+    const desc = lines.filter(Boolean).join('. ')
+    return <Row key={key} title={visibleStepLine(sentence)} titleChip={<>{id && <CodeText as="code">{id}</CodeText>}{chips}</>} {...(desc ? { desc } : {})} {...(tooltip ? { tooltip } : {})} />
+  }
+  const said = (change: PluginGrantChange | undefined) => [change?.note, change?.was ? `Before: ${visibleStepLine(change.was)}` : undefined]
+  return <>
+    {stepsUnread && <Note icon={<AlertIcon size={13} />} data-install-area="steps-unread">Its list of steps cannot be read, so it asks you before each one, every time.</Note>}
+    {STEP_GROUPS.map(({ mode, title }) => {
+      const here = listed.filter(step => loosestMode(step) === mode)
+      return here.length > 0 && <Group key={mode} title={title} data-install-area={`steps-${mode}`}>
+        {here.map(step => {
+          const change = changeOf(step)
+          return row(step.action.id, step.action.id, step.action.sentence, <>
+            {!step.action.undoable && <Chip tone="neutral" variant="quiet" size="sm" label="Cannot be undone" />}
+            {changes && (change || startsOtherwise(step)) && <ChangeChip change={change?.change ?? 'changed'} />}
+          </>, [...stepLines(step, open, name, change?.step), ...said(change)], step.chosen.map(choice => choice.project).join('\n'))
+        })}
+      </Group>
+    })}
+    {unsaid.length > 0 && <Group title="Steps it declares" data-install-area="steps-unsaid">
+      {unsaid.map((change, index) => row(String(index), change.step?.id, change.line, <ChangeChip change={change.change} />, said(change)))}
+    </Group>}
+    {removed.length > 0 && <Group title="Steps it no longer declares" data-install-area="steps-removed">
+      {removed.map((change, index) => row(String(index), change.step?.id, change.line, <ChangeChip change="removed" />, []))}
+    </Group>}
+    {listed.some(step => loosestMode(step) !== 'ask' || step.chosen.length > 0) && <Note ink="muted">
+      {/* The table lists the steps of installed plugins, so there is no row for this one before it is. */}
+      {alreadyInstalled ? 'Change' : 'Once it is installed, change'} how a step starts in Settings › Lead › Plugin steps.
+    </Note>}
+  </>
 }
 
 /** What the notice says once it is done. */
@@ -380,7 +482,7 @@ const doneSentence = (inspected: Inspected, source: string | undefined, purpose:
   if (inspected.update) {
     const to = named(inspected.version, inspected.source?.kind === 'git' ? inspected.source.commit : undefined)
     if (source && purpose === 'source') return `${inspected.name} updated from ${source}.`
-    return to ? `${inspected.name} updated to ${to}.` : `${inspected.name} updated.`
+    return to && to !== UNKNOWN_VERSION ? `${inspected.name} updated to ${to}.` : `${inspected.name} updated.`
   }
   return source && purpose === 'source' ? `${inspected.name} updated from ${source}.` : `${inspected.name} installed.`
 }

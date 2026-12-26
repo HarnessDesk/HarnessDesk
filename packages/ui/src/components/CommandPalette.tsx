@@ -70,7 +70,7 @@ import {
   MergeIcon,
   TrashIcon,
 } from './Icons'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { summonable } from '../panels/views'
 import { showTerminal, terminalShown, toggleTerminal } from './TerminalToggle'
 import { workFolderGone } from '../lib/terminal-scope'

@@ -7,11 +7,12 @@ import {
   type LeadSettingsProjection, type LeadSettingsUpdate, type LeadNameReceipt, type LeadThreadSend, type WireNotification, type LeadPresence,
 } from '@harnessdesk/protocol'
 import { isLeadPlanRenewal, hasUncertainLeadChatEffect, leadDecisionRevisionMatches, canOfferAutomaticLeadGoal, canBeginLeadGoal, canReplaceLeadPlan, leadPlanRuns, leadBudgetWorkHeld, leadLimitedCaps, leadApprovedPlan, leadPlanMoment, leadWithPlan, leadHistory, leadAppendUser, type LeadContextMark, type LeadJournal, type LeadState, type LeadStopFrom, type MessagesTurn } from '@harnessdesk/lead'
-import type { LeadService } from './service.js'
+import type { LeadService, LeadServiceStatus } from './service.js'
 import { admitLeadCard, leadApprovalCards, leadProgress, leadRunTeam, leadWindowThread } from './projection.js'
 import { leadContainsSecret } from './secrets.js'
 import { fitLeadTrigger } from './automatic-goals.js'
 import { leadMemoryScan, leadRememberRequest } from './memory-scan.js'
+import { LEAD_REPEAT_REDRAFT, LEAD_SCHEDULED } from './scheduled-words.js'
 import type { LeadContextStore } from './context-store.js'
 import type { LeadContextFacts } from '@harnessdesk/protocol'
 
@@ -81,6 +82,8 @@ interface LeadControlsOptions {
   readonly journal: LeadJournal
   readonly service: Pick<LeadService, 'status' | 'setKey' | 'deleteKey' | 'send' | 'assertPublic'>
   readonly automaticProject?: (path: string) => Promise<void>
+  /** Whether the desk may wake the Lead by itself now. Left out: it may. */
+  readonly mayWake?: () => Promise<boolean>
   readonly project: LeadProject
   readonly model: string
   readonly now: () => number
@@ -142,6 +145,15 @@ const leadAnsweredRequest = (journal: LeadJournal, seq: number): boolean => {
   }
   return false
 }
+
+/**
+ * What stands in the way of a request when an agent runs the Lead: nobody can, it is signed out, or the desk stopped it.
+ * A spent allowance refuses nothing here. The message is kept, and the wait it ends in says when there is room again.
+ */
+const AGENT_REFUSALS = { missing: 'lead-agent-missing', 'signed-out': 'lead-agent-signed-out', stopped: 'lead-agent-stopped' } as const
+const agentRefusal = ({ agent }: { readonly agent?: LeadServiceStatus['agent'] }): LeadControlRefusal | null =>
+  agent?.problem && Object.hasOwn(AGENT_REFUSALS, agent.problem) ? AGENT_REFUSALS[agent.problem as keyof typeof AGENT_REFUSALS] : null
+const refuseForAgent = (status: { readonly agent?: LeadServiceStatus['agent'] }): void => { const refusal = agentRefusal(status); if (refusal) throw leadRefusal(refusal) }
 
 /** One host owner, no transport or rendering. Child ports never contain these operations. */
 export class LeadControls {
@@ -249,7 +261,9 @@ export class LeadControls {
     const { policy, budget } = this.options.journal.state
     if (!policy || !budget) throw leadRefusal('lead-unavailable')
     const key = await this.options.service.status('anthropic')
-    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen, model: this.options.model, ...(leadModelName(this.options.model) ? { modelName: leadModelName(this.options.model)! } : {}),
+    return parseLeadSettingsProjection({ version: 1, name: this.options.journal.state.name, nameChosen: this.options.journal.state.nameChosen,
+      ...(key.agent ? { model: key.agent.model ?? key.agent.name ?? 'agent', runsOn: { name: key.agent.name, ...(key.agent.problem ? { problem: key.agent.problem } : {}), ...(key.agent.retryAt === undefined ? {} : { retryAt: key.agent.retryAt }) } }
+        : { model: this.options.model, ...(leadModelName(this.options.model) ? { modelName: leadModelName(this.options.model)! } : {}) }),
       ...(key.unavailable ? { unavailable: key.unavailable, ...(key.unavailableReason ? { unavailableReason: key.unavailableReason } : {}) } : {}),
       follow: this.options.journal.state.follow, key: { configured: key.configured, protection: key.protection === 'file permissions only' ? 'unavailable' : 'encrypted', ...(key.configured && key.readable === false ? { unreadable: true } : {}) }, policy, caps: budget.caps,
       ...(this.options.journal.state.spendLimit ? { spendLimitUsdMicros: this.options.journal.state.spendLimit.usdMicros } : {}) })
@@ -316,6 +330,8 @@ export class LeadControls {
     try { await this.options.service.assertPublic(result, state.seq) } catch (error) { this.#publicFailure(error) }
     return result
   }
+  /** Whether a reply is under way, from the message that asked for it until the Lead has said or done all it will. */
+  get answering(): boolean { return this.#inFlight() }
   #inFlight(): boolean {
     return this.#requestInFlight || this.options.readRequestInFlight?.() === true
   }
@@ -382,7 +398,9 @@ export class LeadControls {
     return this.#projection()
   }) }
   /** `automaticTrigger` describes the event an automatic goal opened on; the journal keeps it with the model's text (#2183). */
-  send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger) { return this.#queue(async () => {
+  send(value: LeadThreadSend, automaticOrigin?: LeadOrigin, automaticProject?: string, automaticTrigger?: LeadMessageTrigger,
+    /** Asked right before the message is written down, and before a goal is opened for it: throws when who sent it may no longer. */
+    stillAllowed?: () => void) { return this.#queue(async () => {
     const input = parseLeadThreadSend(value), { journal, service } = this.options
     // The trigger only describes the turn: what fails it is dropped, never a reason to refuse the send (#2183).
     const trigger = automaticOrigin ? fitLeadTrigger(automaticTrigger) : undefined
@@ -408,6 +426,7 @@ export class LeadControls {
     const status = await service.status('anthropic', !origin).catch(() => { throw leadRefusal('lead-protection-unavailable') })
     if (status.unavailable) throw leadRefusal('lead-runtime-unsupported')
     configured = status.configured
+    refuseForAgent(status)
     if (!configured) throw leadRefusal('lead-key-missing')
     // A key this build cannot read sends nothing either: say so now, where the person can act, never after a request.
     if (status.readable === false) throw leadRefusal('lead-key-unreadable')
@@ -427,6 +446,7 @@ export class LeadControls {
       if (this.#continuation) await this.#continuation
       // The person's own message moves the thread on: what it stood on is kept first, where it happened. Only once
       // nothing above can still refuse the message, so a refused one writes nothing.
+      stillAllowed?.()
       if (!origin) await this.#keepStanding()
       await journal.beginGoal(this.options.nextId(), this.options.now())
     }
@@ -441,6 +461,7 @@ export class LeadControls {
     const resume = !newGoal && this.#resumable(journal.state)
     if (journal.state.phase === 'waiting-for-user' && (journal.state.recoveryBlocked ||
       journal.state.consent && journal.state.consent.expiresAt <= this.options.now())) throw leadRefusal('lead-no-person-wait')
+    if (!newGoal) stillAllowed?.()
     if (!origin && !newGoal) await this.#keepStanding()
     return this.#commitRequest(async committed => {
       // The surface stays with the person's message (#2166): a tool continuation and every later turn read it there.
@@ -610,7 +631,8 @@ export class LeadControls {
       // this catch runs); a generic failure never overwrites it, whichever order the two arrive in.
       // A child that could not start for want of a key is that cause, by name, never a generic failed request.
       const code = (failure as { wireCode?: unknown } | null)?.wireCode
-      const reason = code === 'lead-key-missing' ? 'lead-request-key-missing' : code === 'lead-key-unreadable' ? 'lead-request-key-unreadable' : code === 'lead-key-locked' ? 'lead-request-key-locked' : 'lead-request-failed'
+      const reason = code === 'lead-key-missing' ? 'lead-request-key-missing' : code === 'lead-key-unreadable' ? 'lead-request-key-unreadable' : code === 'lead-key-locked' ? 'lead-request-key-locked'
+        : code === 'lead-agent-missing' ? 'lead-request-agent-missing' : 'lead-request-failed'
       if (!['accepted', 'declined', 'stopped'].includes(journal.state.phase) && !['lead-child-exited-again', 'lead-worker-completion-unconfirmed'].includes(journal.state.managementReason ?? '')) await journal.setManagementPhase('waiting-for-user', reason)
       if (journal.state.seq === revision) await journal.settingsChanged()
     }
@@ -824,8 +846,16 @@ export class LeadControls {
       await journal.appendReply(said, undefined, undefined, undefined, wake.reminder)
       return true
     }
+    if (this.options.mayWake && !await this.options.mayWake()) {
+      // Nobody is there and no agent may work alone. The person's own reminder needs none: the desk says it on time.
+      // The Lead's own look at the work waits for them.
+      if (!wake?.person || !['draft', 'running', 'following'].includes(journal.state.phase)) return false
+      await journal.appendMessage(key, text, 'schedule', undefined, marked)
+      await journal.appendReply(said, undefined, undefined, undefined, wake.reminder)
+      return true
+    }
     const status = await service.status('anthropic').catch(() => null)
-    if (!status?.configured || status.unavailable) return false
+    if (!status?.configured || status.unavailable || status.agent && agentRefusal(status)) return false
     if (begin && wake && canBeginLeadGoal(journal.state)) {
       try { await this.options.stopRequest?.() } catch { return false }
       if (this.#continuation) await this.#continuation
@@ -845,6 +875,7 @@ export class LeadControls {
     // The same scan as a typed send: a scheduled title or goal reaches the thread and the model.
     if (leadContainsSecret([task.title, task.goal])) throw leadRefusal('lead-secret-refused')
     const status = await service.status('anthropic')
+    refuseForAgent(status)
     if (!status.configured || status.unavailable) throw leadRefusal('lead-key-missing')
     if (status.readable === false) throw leadRefusal('lead-key-unreadable')
     if (status.locked) throw leadRefusal('lead-key-locked')
@@ -857,7 +888,7 @@ export class LeadControls {
     if (task.project && task.project !== this.options.project.path) await this.options.automaticProject?.(task.project)
     const key = `schedule-${task.id}-${slot}`
     await journal.setOrigin({ source: 'schedule', event: 'scheduled-run', subject: String(slot), url: null }, key)
-    await journal.appendMessage(key, `Scheduled: ${task.title}${task.goal.trim() === task.title.trim() ? '' : `\n${task.goal}`}`, 'schedule')
+    await journal.appendMessage(key, `${LEAD_SCHEDULED}${task.title}${task.goal.trim() === task.title.trim() ? '' : `\n${task.goal}`}`, 'schedule')
     const logicalGoalId = journal.state.budget!.logicalGoalId
     if (!task.approved || !this.options.freezeRepeat || !this.options.validateRepeat) {
       this.#requestInFlight = true; this.#automaticRequest = true; this.#detachContinue()
@@ -869,7 +900,7 @@ export class LeadControls {
     const perRun = leadLimitedCaps(journal.state.spendLimit, task.perRunCaps ?? original.caps)
     if (reason) {
       await journal.appendReply(`This run needs your approval: ${reason}`)
-      await journal.appendMessage(`${key}-changed`, `Draft a fresh reviewed plan for this recurring task. Repeat ${task.every} at ${task.at}, with ${leadNoSpendLimit(perRun.usdMicros) ? 'no spending limit' : `up to ${perRun.usdMicros} microdollars`} and ${perRun.rounds} rounds per run. ${task.goal}`, 'schedule')
+      await journal.appendMessage(`${key}-changed`, `${LEAD_REPEAT_REDRAFT} Repeat ${task.every} at ${task.at}, with ${leadNoSpendLimit(perRun.usdMicros) ? 'no spending limit' : `up to ${perRun.usdMicros} microdollars`} and ${perRun.rounds} rounds per run. ${task.goal}`, 'schedule')
       this.#requestInFlight = true; this.#requestConversation = false; this.#detachContinue()
       return { logicalGoalId, approved: false, reason }
     }
@@ -986,6 +1017,7 @@ export class LeadControls {
     if (wayOut !== 'resume') throw leadRefusal('lead-no-person-wait')
     // Resuming without a key the desk can use would only fail the same way: the reason comes back at once, nothing
     // is recorded, and the wait stands as it was.
+    refuseForAgent(status)
     if (!status.configured) throw leadRefusal('lead-key-missing')
     // This press is one of the person's tries: asked again, and counted, here.
     const now = await this.options.service.status('anthropic', true)

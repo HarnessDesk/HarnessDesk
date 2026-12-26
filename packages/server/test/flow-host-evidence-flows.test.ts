@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { ReviewCandidate } from '@harnessdesk/protocol'
+import { shownOutcome } from '@harnessdesk/client/views'
 
 import { builtinAgentRoot, builtinFlowRoot } from '../src/host.js'
 import { answer, board, claimed, cwdOf, desk, E2E, execution, explained, git, person, review, scopeOf, settled, shipped, start, TASK, whenChanged, write } from './fixtures/flow-host-evidence.js'
@@ -141,7 +142,14 @@ test('Write and review on the project\'s own branch asks for an answer, not a me
   assert.equal(candidate?.branch, 'main')
   await d.host.call('flow/review/decide', { run: run.id, card: handoff.id, candidate: candidate!.id, verdict: 'merged', expectedBranch: 'main', merge: false })
   await settled(d, run.id)
-  assert.equal((await board(d, run.goal)).find(card => card.id === handoff.id)?.outcome, 'merged')
+  const answered = (await board(d, run.goal)).find(card => card.id === handoff.id)!
+  assert.equal(answered.outcome, 'merged', 'the word a Flow routes on')
+  assert.equal(shownOutcome(answered), 'approved', 'the word a person is told, since nothing was merged')
+  const said = (await d.host.call('team/state', { room: run.goal }) as { channel: readonly { kind: string; intent?: number; signal?: string; detail?: string | null }[] }).channel
+    .find((one) => one.kind === 'signal' && one.signal === 'completed' && one.intent === handoff.id)
+  assert.equal(said?.detail, 'you answered approved', 'and what the Team’s chat keeps')
+  const { reason } = await d.host.call('flow/execution', { run: run.id }) as { reason: string | null }
+  assert.match(reason ?? '', /answered approved; /, 'and the reason the Run ended says the same')
   assert.equal(await git(d.root, 'rev-parse', 'main'), head, 'the branch is where the writer left it')
 })
 

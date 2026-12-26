@@ -1,4 +1,5 @@
-import type { LeadName } from '@harnessdesk/protocol'
+/** The names there are faces for. The protocol's `LeadName` fits it, and one added there without a face does not. */
+export type LeadFaceName = 'dex' | 'lex'
 
 /** How the Lead looks right now; one face per presence, never animated. */
 export type LeadMood = 'neutral' | 'working' | 'done' | 'alert' | 'sleeping'
@@ -13,5 +14,5 @@ export type LeadMood = 'neutral' | 'working' | 'done' | 'alert' | 'sleeping'
 const SMALL = import.meta.glob<string>('../../../../assets/lead/48/*.png', { eager: true, query: '?url', import: 'default' })
 const LARGE = import.meta.glob<string>('../../../../assets/lead/112/*.png', { eager: true, query: '?url', import: 'default' })
 
-export const leadFaceSrc = (name: LeadName, mood: LeadMood, large: boolean): string | null =>
+export const leadFaceSrc = (name: LeadFaceName, mood: LeadMood, large: boolean): string | null =>
   large ? LARGE[`../../../../assets/lead/112/${name}-${mood}.png`] ?? null : SMALL[`../../../../assets/lead/48/${name}-neutral.png`] ?? null

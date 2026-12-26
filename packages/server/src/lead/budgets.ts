@@ -22,6 +22,8 @@ export interface LeadBudgetPort {
   now(): number
   /** Whether the goal's deadline has passed: no new round starts for it, as for a spending cap. */
   deadlinePassed?(logicalGoalId: string): boolean | Promise<boolean>
+  /** Whether the agents of a Team may work now: somebody is there, or the person switched them on for when nobody is. Left out: always. */
+  mayWork?(teamId: string): Promise<boolean>
   runs(): readonly StoredFlowExecution[]
   /** Re-check the canonical project is still admitted, before every effect. */
   member(project: LeadProject): Promise<boolean>
@@ -134,8 +136,11 @@ export class LeadBudgets implements FlowLeadGuard {
     // The journal atomically claims the stop and admits one round from the
     // existing ledger and spending limit. Flow marks the run active next; its existing
     // dispatch gate then meters cumulative usage afresh before any new work.
+    if (!await this.mayReopen(run)) throw new Error('lead-second-look-away')
     await journal.reopenSecondLook(run.id, key, roundId, this.port.now())
   }
+  /** Whether a second look may open its round: asked before the claim, and by Flow right before it changes the run. */
+  async mayReopen(run: StoredFlowExecution): Promise<boolean> { return await this.port.mayWork?.(run.goal) !== false }
   /**
    * Claims a second look that only writes to the worker. It opens no round, so nothing after this looks at the goal's
    * time: it is looked at before the claim, and again after, because the claim waits its turn to be written.

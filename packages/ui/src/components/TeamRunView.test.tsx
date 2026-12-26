@@ -9,6 +9,7 @@ import { overviewReport } from '../preview/team-overview-fixture'
 import { runFixture, runTeamStore } from '../preview/run-view-fixture'
 import { runTimeline } from '../lib/run-timeline'
 import { TeamRunView } from './TeamRunView'
+import { RunInspector } from './RunInspector'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 it('Try again retries the inspector’s failed review read and clears its warning', async () => {
@@ -477,6 +478,59 @@ it('abandons a card from its inspector with the request the board makes', async 
     expect(teamIntent).toHaveBeenCalledWith('overview-team', 4, 'abandon')
   } finally { view.close() }
 })
+it('reads what the Run still leaves open for the person it asks, and only then', async () => {
+  const fixture = runFixture('person')
+  const execution = { ...fixture.execution, findings: { version: 1, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, series: [] } as never }
+  const rows = runFixture('findings').findings!.slice(0, 1)
+  const request = vi.fn(async (method: string, _params?: unknown) => method === 'finding/list'
+    ? { goal: execution.goal, stamp: 's', rows, next: null, totals: { all: 4, open: 1, blocking: 0 }, problem: null } : null)
+  const store = storeWith(snapshot => ({ teams: new Map([['overview-team', { ...snapshot.teams.get('overview-team')!, intents: fixture.cards }]]), flowExecutions: new Map([[execution.id, execution]]) }), { transport: { request } })
+  const lists = () => request.mock.calls.filter(([method]) => method === 'finding/list')
+  const other = await mountScene('person', store, { execution, selectedRow: 'card-3-3' })
+  try { expect(lists()).toEqual([]) } finally { other.close() }
+  const view = await mountScene('person', store, { execution, onPickAttempt: () => {} })
+  try {
+    expect(lists()).toEqual([['finding/list', { goal: execution.goal, run: execution.id, filter: 'open' }]])
+    expect(view.container.querySelector('[aria-label="Findings still open"]')?.textContent).toContain(rows[0]!.title)
+  } finally { view.close() }
+})
+it('waits for findings when a person step selected before opening gets its card', async () => {
+  const fixture = runFixture('person')
+  const execution = { ...fixture.execution, findings: { version: 1 as const, budget: { rounds: 3, withoutProgress: 2 }, closedRounds: [], idleRounds: 0, progress: [], series: [], stopped: null, extraRound: null, overrides: [], lastDecision: null } }
+  const before = { ...execution, rounds: execution.rounds.slice(0, -1) }
+  const cards = fixture.cards.slice(0, -1)
+  const rows = runFixture('findings').findings!.slice(0, 1)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const request = vi.fn(async (method: string) => {
+    if (method !== 'finding/list') return null
+    await pending
+    return { goal: execution.goal, stamp: 's', rows, next: null, totals: { all: 1, open: 1, blocking: 0 }, problem: null }
+  })
+  const store = (opened: boolean) => storeWith(snapshot => ({
+    teams: new Map([[execution.goal, { ...snapshot.teams.get(execution.goal)!, intents: opened ? fixture.cards : cards }]]),
+    flowExecutions: new Map([[execution.id, opened ? execution : before]]),
+  }), { transport: { request } })
+  const select = vi.fn()
+  const view = await mount(store(false), { drawFlow: true, unified: true, execution: before, model: runTimeline({ execution: before, cards }),
+    selectedRow: null, onSelect: select, onPickAttempt: () => {} })
+  try {
+    act(() => view.container.querySelector<HTMLButtonElement>('[data-slot="run-flow-section"] button[data-step-row="person"]')!.click())
+    expect(select).toHaveBeenCalledWith('step:person')
+    const selectedRow = 'step:person'
+    await view.show({ selectedRow })
+    expect(view.container.textContent).toContain('This step has not opened a round.')
+    expect(request).not.toHaveBeenCalledWith('finding/list', expect.anything())
+    await view.show({ selectedRow, execution, model: runTimeline({ ...fixture, execution }) }, store(true))
+    const answer = () => view.container.querySelector<HTMLButtonElement>('[aria-label="Your answer"] button')
+    const left = () => view.container.querySelector('[aria-label="Findings still open"]')?.textContent
+    expect(answer()?.disabled).toBe(true)
+    expect(left()).toContain('Reading findings…')
+    await act(async () => release())
+    expect(left()).toContain(rows[0]!.title)
+    expect(answer()?.disabled).toBe(false)
+  } finally { view.close() }
+})
 it('leaves the keyed abandon question for the Run’s stop question without abandoning its card', async () => {
   const teamIntent = vi.fn()
   const onStop = vi.fn()
@@ -602,6 +656,22 @@ it('opens the exact recorded person card when choosing its Flow step', async () 
     const person = view.container.querySelector<HTMLButtonElement>('button[data-step-row="person"]')!
     act(() => person.click())
     expect(select).toHaveBeenCalledWith('person-4-4')
+  } finally { view.close() }
+})
+
+it('shows an agent step’s card in Details when the step is chosen in the Flow drawing, as the timeline does (#2952)', async () => {
+  const fixture = runFixture('person'), select = vi.fn()
+  const props = { drawFlow: true, unified: true, execution: fixture.execution, model: runTimeline(fixture), onSelect: select }
+  const view = await mount(storeWith(), props)
+  try {
+    const round = fixture.execution.rounds.find(one => fixture.execution.document.flow.roles.some(role => role.id === one.role && role.kind === 'agent'))!
+    act(() => view.container.querySelector<HTMLButtonElement>(`button[data-step-row="${round.role}"]`)!.click())
+    const chosen = select.mock.calls.at(-1)![0] as string
+    const details = document.createElement('div'), root = createRoot(details)
+    act(() => root.render(<RunInspector input={fixture} seats={[]} selectedRow={chosen} inspectionOnly />))
+    const card = fixture.execution.rounds.filter(one => one.role === round.role).at(-1)!.cards[0]!
+    expect(details.textContent).toContain(`#${card} · ${fixture.cards.find(one => one.id === card)!.title}`)
+    act(() => root.unmount())
   } finally { view.close() }
 })
 

@@ -1,4 +1,4 @@
-import type { HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneLinkState, PhonePairing, PhoneStartsView, PhoneTier, ScreenState, WireNotification } from '@harnessdesk/protocol'
+import type { BrowserDeviceChange, HostMethodName, HostParams, HostResult, PhoneDeviceKind, PhoneLinkState, PhonePairing, PhoneStartsView, PhoneTier, ScreenState, WireNotification } from '@harnessdesk/protocol'
 
 interface PhoneTransport {
   request<M extends HostMethodName>(method: M, params: HostParams<M>): Promise<HostResult<M>>
@@ -50,6 +50,8 @@ export const createPhoneState = (transport: PhoneTransport) => {
     async revoke(device: string) { set(await current(transport.request('phone/revoke', { device }))) },
     /** What a phone may do, `screen` (Use apps) among it. */
     async setTiers(device: string, tiers: readonly PhoneTier[]) { set(await current(transport.request('phone/device/update', { device, tiers }))) },
+    /** One switch of a browser's, or its older words agreed to again: only that, whatever this window last read. */
+    async changeBrowser(device: string, change: BrowserDeviceChange) { set(await current(transport.request('phone/device/update', { device, ...change }))) },
     async refreshScreen() { setScreen(await current(transport.request('screen/state', {}))) },
     async setScreenEnabled(enabled: boolean) { setScreen(await current(transport.request('screen/settings/update', { enabled }))) },
     async refreshStarts() { setStarts(await current(transport.request('phone/starts/get', {}))) },

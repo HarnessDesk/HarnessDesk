@@ -5,10 +5,12 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { approvalId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
+import { approvalId, HOST_APPROVALS_OPTION_ID, sessionId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
 
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
+import { PhoneActs } from '../src/phone-acts.js'
+import { PhoneStarts } from '../src/phone-starts.js'
 import { phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent } from './fixtures/harness.js'
@@ -67,16 +69,17 @@ const desk = async (t: TestContext) => {
   let tiers: readonly PhoneTier[] = ['read', 'run', 'answer']
   // When the phone paired, or null once it is removed: pairing it again is a later time.
   let pairedAt: number | null = 1
-  let kind: PhoneDeviceKind = 'phone'
+  let kind: PhoneDeviceKind | undefined = 'phone'
   let enabled = true
-  host.attachPhoneLink({
+  const attach = () => host.attachPhoneLink({
     state: () => ({ ...phoneLinkOff, enabled, deskName: 'Studio', deskId: 'desk-1',
-      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, kind, createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
+      devices: pairedAt === null ? [] : [{ id: PHONE.phone, name: 'Jane’s phone', tiers, ...(kind ? { kind } : {}), createdAt: pairedAt, lastSeenAt: null, route: 'nearby' }] }),
     onChange: () => () => {}, refresh: () => {},
     signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
   } as unknown as PhoneLinkControl)
+  attach()
   const allow = async (mayStart: boolean) => host.call('phone/starts/set', { revision: (await host.call('phone/starts/get', {})).revision, mayStart })
-  return { host, runtime, work, project: basename(work), allow, stateDir, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind) => { kind = next }, setEnabled: (next: boolean) => { enabled = next } }
+  return { host, runtime, work, project: basename(work), allow, stateDir, attach, setTiers: (next: readonly PhoneTier[]) => { tiers = next }, setPaired: (at: number | null) => { pairedAt = at }, setKind: (next: PhoneDeviceKind | undefined) => { kind = next }, setEnabled: (next: boolean) => { enabled = next } }
 }
 
 test('a paired phone starts a saved Flow as a real Team run, stamped as the phone’s, once', async (t) => {
@@ -104,7 +107,7 @@ test('a paired phone starts a saved Flow as a real Team run, stamped as the phon
   assert.equal(preview.project, project)
   assert.equal(preview.machine, 'Studio')
   assert.deepEqual(preview.checks, [{ name: 'verify', command: 'node -e 0' }])
-  assert.deepEqual(preview.seats[0]?.agent, { name: 'Fake Runtime', model: 'Fake One' }, JSON.stringify(preview.seats))
+  assert.deepEqual(preview.seats[0]?.agent, { name: 'Fake Runtime', agent: 'Fake Runtime', model: 'Fake One', runs: 'Fake One' }, JSON.stringify(preview.seats))
   assert.ok(!JSON.stringify(preview).includes(work), 'no path of the desk reaches the phone')
 
   const started = await host.call('workspace/team/start', { project, flow: 'fix-and-check', goal, key: KEY, ...PHONE })
@@ -212,7 +215,7 @@ test('the phone reads what the desk recorded: a failed check on the writer’s c
   assert.deepEqual(before.subject, { commit: null, ...(before.subject.branch ? { branch: before.subject.branch } : {}), candidates: 1 }, 'a checkout that stands where it was cut holds no change yet')
   assert.deepEqual(before.steps.map(step => [step.role, step.kind, step.state]), [['fixer', 'agent', 'running']])
   const listed = (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
-  assert.deepEqual(listed?.team?.run, { id: started.run, state: before.state, needs: before.needs.length, fromPhone: true }, 'the list and the page agree')
+  assert.deepEqual(listed?.team?.run, { id: started.run, state: before.state, needs: before.needs.length, path: [{ name: 'Fixer', state: 'working' }, { name: 'Verify', state: 'future' }], fromPhone: true }, 'the list and the page agree')
 
   // The writer commits its change and finishes its card; the desk then runs the Flow's check itself.
   const card = await until(async () => ((await host.call('goal/read', { goal: started.id })) as GoalView).board.intents.find(one => one.role === 'fixer' && one.state === 'claimed'), 'a claimed card')
@@ -273,7 +276,7 @@ test('a phone stops a Run it can see, once per key, and the Run records the phon
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' })
   const run = await host.call('flow/execution', { run: started.run! }) as FlowExecution
   assert.equal(run.state, 'stopped')
-  assert.deepEqual(run.end, { kind: 'stopped', by: 'person' })
+  assert.deepEqual(run.end, { kind: 'stopped', by: 'person', via: { via: 'phone', client: '0a1b2c3d-device', name: 'Jane’s phone' } })
   assert.equal(run.reason, 'Stopped from Jane’s phone')
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: stopKey, ...PHONE }), { state: 'stopped' }, 'the same key answers the same')
   assert.deepEqual(await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${stopKey}-2`, ...PHONE }), { state: 'not-running' })
@@ -313,7 +316,7 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
   assert.deepEqual({ kind: need.kind, session: need.session, risk: need.risk }, { kind: 'approval', session: `${runtime.info.id}:${seat.session.sessionId}`, risk: 'high' })
   assert.ok(need.request && need.request !== 'ap-install', 'the request is named by its phone id, never the agent’s own')
   const listed = (await host.call('workspace/read', {})).items.find(item => item.id === started.id)
-  assert.deepEqual(listed?.team?.run, { id: started.run, state: 'needs-you', needs: 1, fromPhone: true })
+  assert.deepEqual(listed?.team?.run, { id: started.run, state: 'needs-you', needs: 1, path: [{ name: 'Fixer', state: 'waiting' }, { name: 'Verify', state: 'future' }], fromPhone: true })
   // What raises the push: the Inbox lists the Team as needing the person, under the id a push opens the Team by.
   const inbox = await host.call('lead/inbox/read', {})
   const item = inbox.items.find(one => one.id === `team:${started.id}`)
@@ -329,6 +332,61 @@ test('a Run whose seat asks needs its person: the page says what, the Inbox rais
   assert.deepEqual(await answered, { type: 'option', optionId: 'opt-0' })
   const after = await host.call('workspace/team/run/read', { id: started.id })
   assert.deepEqual([after.state, after.needs.length], ['running', 0])
+})
+
+test('a paired browser starts a saved Flow by Start work on its own row, not the phones’ switch, stamped as a browser’s, once', async (t) => {
+  const { host, project, allow, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  const KEY_B = KEY.replace(/11$/, '21'), goal = 'Fix the reconnect banner'
+  // The phones' switch is off all along: it says nothing about a browser.
+  assert.equal((await host.call('phone/starts/get', {})).mayStart, false)
+  setTiers(['read'])
+  const off = await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string; problem?: string }
+  assert.deepEqual([off.code, /Turn on Start work/.test(off.problem ?? '')], ['off', true])
+  setTiers(['read', 'run'])
+  const choice = (await host.call('workspace/team/flows', { project, ...PHONE })).flows.find(flow => flow.id === 'fix-and-check')!
+  const asked = { project, flow: 'fix-and-check', goal, key: KEY_B, ...PHONE }
+  const preview = await host.call('workspace/team/preview', { ...asked, revision: choice.revision })
+  assert.ok(!('code' in preview), JSON.stringify(preview))
+  assert.deepEqual([preview.seats[0]?.agent?.agent, preview.seats[0]?.agent?.runs], ['Fake Runtime', 'Fake One'], 'what a browser is shown of a seat: the agent and what it runs')
+  // Two presses that arrive together, and one after: one Team.
+  const [first, second] = await Promise.all([host.call('workspace/team/start', asked), host.call('workspace/team/start', asked)])
+  assert.match(first.id, /^goal-/, JSON.stringify(first))
+  assert.deepEqual([second, await host.call('workspace/team/start', asked)], [first, first])
+  const run = await host.call('flow/execution', { run: first.run! }) as FlowExecution
+  assert.deepEqual(run.startedBy, { via: 'browser', client: PHONE.phone, name: 'Jane’s phone', request: KEY_B })
+  assert.equal((await host.call('flow/executions', { active: false })).length, 1)
+  // Its start is one of the day's, which phones and browsers share, and it is no phone's on the list.
+  assert.equal((await host.call('phone/starts/get', {})).started, 1)
+  assert.equal((await host.call('workspace/read', {})).items.find(item => item.id === first.id)?.team?.run?.fromPhone, undefined)
+  // Start work taken back while the desk was writing down a stop: the Run goes on.
+  const { claimStop } = PhoneStarts.prototype, claimed = t.mock.method(PhoneStarts.prototype, 'claimStop', async function (this: PhoneStarts, ...given: Parameters<typeof claimStop>) {
+    const claim = await claimStop.apply(this, given)
+    setTiers(['read'])
+    return claim
+  })
+  const stop = { id: first.id, run: first.run!, key: KEY.replace(/11$/, '23'), ...PHONE }
+  await assert.rejects(host.call('workspace/team/stop', stop), { wireCode: 'tierNotGranted' })
+  assert.notEqual((await host.call('flow/execution', { run: first.run! })).state, 'stopped')
+  claimed.mock.restore()
+  setTiers(['read', 'run'])
+  assert.deepEqual(await host.call('workspace/team/stop', stop), { state: 'stopped' })
+  // Taken away: the next one is refused at once. And what a phone may start is still the phones' switch.
+  setTiers(['read', 'answer'])
+  assert.equal(((await host.call('workspace/team/preview', { ...asked, key: KEY.replace(/11$/, '22'), revision: choice.revision })) as { code?: string }).code, 'off')
+  setTiers(['read', 'run', 'answer']); setKind('phone')
+  assert.equal(((await host.call('workspace/team/flows', { project, ...PHONE })) as { code?: string }).code, 'off')
+  await allow(true)
+  assert.ok((await host.call('workspace/team/flows', { project, ...PHONE })).flows.length > 0)
+})
+
+test('a key that was a browser’s and is now a phone’s is held to what a phone is', async (t) => {
+  const { host, project, setKind, attach } = await desk(t)
+  setKind('browser')
+  attach()
+  assert.equal((await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string }).code, undefined, 'by its own row')
+  setKind(undefined)
+  assert.equal((await host.call('workspace/team/flows', { project, ...PHONE }) as { code?: string }).code, 'off', 'by the phones’ switch, which is off')
 })
 
 test('a phone that loses its right while its start is being prepared gets no Team, and its place in the day goes back', async (t) => {
@@ -359,8 +417,8 @@ test('a phone that loses its right while its start is being prepared gets no Tea
     ['the phone removed', () => setPaired(null), /no longer allowed/],
     // Removed and paired again while its start was under way, with the same rights: that is another pairing.
     ['the phone removed and paired again', () => setPaired(2), /no longer allowed/],
-    // Mobile being turned off: the phone is still in the list while what is under way ends.
-    ['Mobile turned off', () => setEnabled(false), /no longer allowed/],
+    // Mobile being turned off: the phone is still in the list, and still allowed, so what is said is that the computer closed.
+    ['Mobile turned off', () => setEnabled(false), /closed its connections before this start finished\. Nothing was started\./],
     ['starting turned off', () => allow(false), /is off on this computer/],
     // Held as a browser by then, with Run still on its row: only a phone starts through the phone's door.
     ['the device no longer a phone', () => setKind('browser'), /no longer allowed/],
@@ -388,3 +446,266 @@ test('a phone that loses its right while its start is being prepared gets no Tea
   assert.equal((await host.call('phone/starts/get', {})).started, before + 1)
 })
 
+test('a browser that may no longer start work, or is gone, makes no session and sends no words, whatever it was let do when it asked', async (t) => {
+  const { host, runtime, project, setTiers, setKind, setPaired } = await desk(t)
+  setKind('browser')
+  const create = t.mock.method(runtime, 'createSession')
+  const start = (n: string) => host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY.replace(/11$/, n), ...PHONE })
+  const made = await start('31')
+  assert.ok(made.id, JSON.stringify(made))
+  assert.equal(create.mock.callCount(), 1)
+  // What the person does while the desk is still working on a call that had been let in.
+  let meanwhile = () => {}
+  const { once } = PhoneActs.prototype
+  t.mock.method(PhoneActs.prototype, 'once', function (this: PhoneActs, ...given: Parameters<typeof once>) {
+    const act = given[4]
+    given[4] = (async () => { meanwhile(); return act() }) as typeof act
+    return once.apply(this, given)
+  })
+  let n = 40
+  for (const [why, taken, back] of [
+    ['Start work off', () => setTiers(['read', 'answer']), () => setTiers(['read', 'run', 'answer'])],
+    ['removed', () => setPaired(null), () => setPaired(1)],
+    ['paired again', () => setPaired(2), () => setPaired(1)],
+  ] as const) {
+    meanwhile = taken
+    const key = String(n++)
+    await assert.rejects(start(key), { wireCode: 'tierNotGranted' }, why)
+    back()
+    await assert.rejects(host.call('workspace/session/send', { id: made.id, text: 'Tests first', key: KEY.replace(/11$/, String(n++)), ...PHONE }), { wireCode: 'tierNotGranted' }, why)
+    back()
+  }
+  assert.equal(create.mock.callCount(), 1)
+  assert.doesNotMatch(JSON.stringify(await host.call('workspace/thread/read', { id: made.id, ...PHONE })), /Tests first/)
+  // Words a phone sends to a session it has are asked about when its call arrives, as they were.
+  setKind('phone')
+  meanwhile = () => setTiers(['read'])
+  assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'Tests next', key: KEY.replace(/11$/, '60'), ...PHONE }).then(() => 'sent'), 'sent')
+})
+
+test('a phone that may no longer run things, is gone or has paired again while its start is prepared makes no session', async (t) => {
+  const { host, runtime, project, setTiers, setPaired, setKind } = await desk(t)
+  setKind(undefined) // as a phone paired before kinds were kept
+  const create = t.mock.method(runtime, 'createSession')
+  let meanwhile = () => {}
+  const defaults = t.mock.method(runtime, 'defaultSessionOptions', async () => { meanwhile(); return [] })
+  let n = 40
+  for (const keyed of [true, false]) {
+    const start = () => host.call('workspace/session/start', { text: 'Fix the banner', project, ...(keyed ? { key: KEY.replace(/11$/, String(n++)) } : {}), ...PHONE })
+    for (const [why, taken] of [['Run off', () => setTiers(['read', 'answer'])], ['removed', () => setPaired(null)], ['paired again', () => setPaired(2)]] as const) {
+      const before = create.mock.callCount(), asked = defaults.mock.callCount()
+      meanwhile = taken
+      await assert.rejects(start(), { wireCode: 'tierNotGranted', message: 'This phone is no longer allowed to start work on this computer.' }, why)
+      assert.ok(defaults.mock.callCount() > asked, 'it was taken back while the start was prepared')
+      assert.equal(create.mock.callCount(), before, why)
+      setTiers(['read', 'run', 'answer']); setPaired(1)
+    }
+    meanwhile = () => {}
+    assert.ok((await start()).id, 'one that may is started')
+  }
+  // Taken back once the session is made: its first message stays here.
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const make = runtime.createSession.bind(runtime)
+  t.mock.method(runtime, 'createSession', async (...given: Parameters<typeof make>) => { const made = await make(...given); setTiers(['read']); return made })
+  const late = await host.call('workspace/session/start', { text: 'Not sent', project, ...PHONE })
+  assert.ok(late.id && late.problem, JSON.stringify(late))
+  assert.deepEqual(said, [])
+})
+
+test('a browser with Start work alone reaches a session only while it asks, at the moment the words would go', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  let n = 70
+  const keyed = () => KEY.replace(/11$/, String(n++))
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: keyed(), ...PHONE })
+  assert.ok(made.id, JSON.stringify(made))
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const set = (value: 'ask' | 'allow') => live.setOption(HOST_APPROVALS_OPTION_ID, value)
+  const send = (text: string) => host.call('workspace/session/send', { id: made.id, text, key: keyed(), ...PHONE })
+  const queue = async () => host.registry.get(at.runtime, at.sessionId)!.queue
+  const idle = () => until(async () => !live.busy || null, 'the turn to end')
+
+  // Written while the session asks, behind the turn that runs; the person then has it run without asking.
+  assert.deepEqual(await send('Then the tests'), { queued: true })
+  await set('allow')
+  live.finish()
+  await until(async () => (await queue()).status === 'paused' || null, 'the reply to be held')
+  assert.deepEqual([said, (await queue()).messages.map(one => one.state)], [[], ['queued']])
+  assert.match((await queue()).reason ?? '', /Send now sends it anyway/)
+  // Neither the browser's own Continue nor a new reply of its gets past that.
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE }), /does not ask before it runs commands/)
+  await assert.rejects(send('And the docs'), /does not ask before it runs commands/)
+  assert.deepEqual(said, [])
+  // The person's own Continue does.
+  await host.call('turn/queue/flush', at)
+  await until(async () => said.length === 1 || null, 'the reply to go')
+  assert.deepEqual(said, ['Then the tests'])
+  live.finish(); await idle()
+
+  // A turn that began without asking takes nothing from the browser, whatever is picked while it runs.
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Run it all' }] })
+  said.length = 0
+  const steer = () => host.call('workspace/session/steer', { id: made.id, text: 'That too', key: keyed(), ...PHONE })
+  await assert.rejects(steer(), /does not ask before it runs commands/)
+  await set('ask')
+  await assert.rejects(steer(), /This turn has run without asking/)
+  assert.deepEqual(await send('And the docs'), { queued: true }, 'it waits for the next turn, which asks')
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'now', reply: (await queue()).messages[0]!.id, ...PHONE }), /This turn has run without asking/)
+  assert.deepEqual([live.steers.length, (await queue()).messages.map(one => one.state)], [0, ['queued']])
+  live.finish()
+  await until(async () => said.length === 1 || null, 'the reply to go')
+  assert.deepEqual(said, ['And the docs'])
+  assert.deepEqual(await steer(), { state: 'added' }, 'this one asks')
+  live.finish(); await idle()
+  said.length = 0
+
+  // What the person wrote is the person's: the browser may let it go on while the session asks, and what the person
+  // changes after that is theirs to change.
+  await set('ask')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Look first' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Publish it' }] })
+  await host.call('turn/interrupt', at)
+  live.finish(); await idle()
+  await until(async () => (await queue()).status === 'paused' || null, 'the stop to hold the queue')
+  await set('allow')
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE }), /does not ask before it runs commands/)
+  await set('ask')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'One more look' }] })
+  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+  await set('allow')
+  live.finish()
+  await until(async () => said.length === 3 || null, 'it to go')
+  assert.equal(said[2], 'Publish it')
+})
+
+test('a waiting reply goes only while the browser that wrote it may, and a refused one keeps its place', async (t) => {
+  const { host, runtime, project, setTiers, setKind, setPaired } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  let n = 30
+  const keyed = () => KEY.replace(/11$/, String(n++))
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: keyed(), ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const set = (value: 'ask' | 'allow') => live.setOption(HOST_APPROVALS_OPTION_ID, value)
+  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
+  const paused = () => until(async () => queue().status === 'paused' || null, 'the queue to stop')
+  const type = (text: string, sendAt?: number) => host.call('turn/queue', { ...at, input: [{ type: 'text', text }], ...(sendAt ? { sendAt } : {}) })
+
+  // Start work turned off, or the browser removed, while its reply waits: the reply stays, and the person may send it.
+  for (const [taken, back] of [[() => setTiers(['read']), () => setTiers(['read', 'run'])], [() => setPaired(null), () => setPaired(1)]] as const) {
+    said.length = 0
+    assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'Then the tests', key: keyed(), ...PHONE }), { queued: true })
+    taken()
+    live.finish()
+    await paused()
+    assert.deepEqual([said, /may not start work any more/.test(queue().reason ?? '')], [[], true])
+    await host.call('turn/queue/now', { ...at, id: queue().messages[0]!.id })
+    await until(async () => said.length === 1 || null, 'the reply to go')
+    back()
+  }
+
+  // Refused mid-turn, a reply keeps its place in the line and the time it was given.
+  live.finish()
+  await until(async () => !live.busy || null, 'the turn to end')
+  await set('allow')
+  await host.call('turn/send', { ...at, input: [{ type: 'text', text: 'Run it all' }] })
+  await type('Three'); await type('Later', Date.now() + 3_600_000)
+  await set('ask')
+  const before = queue().messages
+  await assert.rejects(host.call('workspace/session/queue', { id: made.id, action: 'now', reply: before[1]!.id, ...PHONE }), /This turn has run without asking/)
+  assert.deepEqual(queue().messages, before)
+})
+
+test('a browser that lets a stopped queue go on takes none of the person’s replies as its own, and answers for its own still', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  runtime.hostApprovalsOffered = true
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  const queue = () => host.registry.get(at.runtime, at.sessionId)!.queue
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Two' }] })
+  assert.deepEqual(await host.call('workspace/session/send', { id: made.id, text: 'And the docs', key: KEY.replace(/11$/, '12'), ...PHONE }), { queued: true })
+  await host.call('turn/interrupt', at)
+  live.finish()
+  await until(async () => queue().status === 'paused' || null, 'the queue to stop')
+  await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+  setTiers(['read'])
+  for (const left of [2, 1]) {
+    await until(async () => (live.busy && queue().messages.length === left) || null, 'the person’s reply to go')
+    live.finish()
+  }
+  await until(async () => queue().status === 'paused' || null, 'the browser’s own to wait')
+  assert.deepEqual([said, queue().messages.length], [['One', 'Two'], 1])
+  assert.match(queue().reason ?? '', /may not start work any more/)
+})
+
+test('a Send now that is refused leaves no waiting reply to answer for', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run', 'answer'])
+  const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+  const id = made.id.slice(String(runtime.info.id).length + 1), at = { runtime: runtime.info.id, sessionId: sessionId(id) }
+  const live = await until(async () => runtime.sessions.get(sessionId(id)), 'the session')
+  const record = () => host.registry.get(at.runtime, at.sessionId)!
+  const holds = () => record().queue.messages.map(message => host.registry.queuedHold(record(), message.id))
+  const now = (reply: string) => host.call('workspace/session/queue', { id: made.id, action: 'now', reply, ...PHONE })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+  await host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'Tomorrow' }], sendAt: Date.now() + 86_400_000 })
+
+  // The turn is one the agent cannot add to at this moment.
+  const steer = live.steer
+  live.steer = async () => { throw new Error('no turn is currently running') }
+  const before = record().queue.messages
+  await assert.rejects(now(before[1]!.id))
+  assert.deepEqual([record().queue.messages.length, holds()], [2, [undefined, undefined]])
+  live.steer = steer
+
+  // One that waits for the agent to be done is not sent now, and the stopped replies beside it keep what they had.
+  const one = () => {}
+  host.registry.enqueue(record(), 'fixed', [{ type: 'text', text: 'Walk me through it' }], undefined, Object.assign(async () => {}, { fixedQueueEntry: true as const }))
+  host.registry.holdQueued(record(), one, before[0]!.id)
+  await host.call('turn/interrupt', at)
+  await until(async () => record().queue.status === 'paused' || null, 'the queue to stop')
+  const stopped = record().queue, had = holds()
+  assert.equal(had.filter(hold => hold === one).length, 1)
+  await assert.rejects(now('fixed'), /waits until the agent is done/)
+  assert.deepEqual([record().queue, holds()], [stopped, had])
+
+  // Not taken on its way, with nothing running: it waits as the person's, not as the browser's.
+  const tomorrow = record().queue.messages.find(message => message.id === before[1]!.id)!
+  runtime.onSend = () => { throw new Error('nothing goes here') }
+  await now(tomorrow.id)
+  assert.equal(record().queue.status, 'paused')
+  assert.deepEqual(holds().filter(Boolean), [one])
+})
+
+test('a new session that opens on a setting that does not ask is not given a browser’s first message', async (t) => {
+  const { host, runtime, project, setTiers, setKind } = await desk(t)
+  setKind('browser')
+  setTiers(['read', 'run'])
+  const said: string[] = []
+  runtime.onSend = (_session, text) => { said.push(text) }
+  // This agent shows no permission setting at all: how it stands is not known.
+  const start = (n: string) => host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY.replace(/11$/, n), ...PHONE })
+  const made = await start('90') as { id: string; problem?: string }
+  assert.match(JSON.stringify(made), /does not ask before it runs commands/)
+  assert.deepEqual(said, [])
+  runtime.hostApprovalsOffered = true
+  assert.ok((await start('91')).id)
+  assert.deepEqual(said, ['Fix the banner'])
+})

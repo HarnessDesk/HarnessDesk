@@ -6,20 +6,22 @@ import { createLeadJournal, initialLeadState, type LeadJournal, type LeadPermiss
 import { canonicalTranscriptBody, runtimeId, sessionId, turnId, type AgentError, type WireNotification } from '@harnessdesk/protocol'
 import { TranscriptStore } from '../src/transcripts.js'
 import { LeadFileJournal } from '../src/lead/journal.js'
-import { evidenceDesk } from './fixtures/evidence-desk.js'
+import { evidenceDesk, personLooks } from './fixtures/evidence-desk.js'
 import { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
+import { namesChat } from '../src/lead/chat-handles.js'
 
 const policySnapshot = (r: { journal: { state: { policy: unknown; budget: { caps: unknown } | null; workerApprovals: unknown } } }) => JSON.stringify([r.journal.state.policy, r.journal.state.budget?.caps, r.journal.state.workerApprovals])
 
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
 const after = async (r: { idle(): Promise<void> }, probe: () => unknown | Promise<unknown>, label: string) => { await r.idle(); assert.ok(await probe(), label) }
 
-const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidenceDesk>> & { journal?: LeadJournal; now?: () => number }, durable = false) => {
+const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidenceDesk>> & { journal?: LeadJournal; now?: () => number; signedIn?: string }, durable = false) => {
   let clock = previous?.now?.() ?? 1_800_000_000_000
   const scheduled = new Map<() => void, number>()
   const now = () => clock
   const recovery = { now, schedule: (run: () => void, delay: number) => { scheduled.set(run, clock + delay); return () => { scheduled.delete(run) } } }
   const desk = await evidenceDesk(t, { leadEnabled: true }, previous)
+  if (previous?.signedIn) signIn(desk.runtime, previous.signedIn)
   if (previous) for (const [id, cwd] of previous.runtime.minted) {
     desk.runtime.minted.set(id, cwd)
     desk.runtime.sessions.set(id, new FakeSession(desk.runtime, sessionId(id), { cwd, model: 'fake-1' }, { model: 'fake-1', tone: 'plain', uppercase: false }))
@@ -43,6 +45,9 @@ const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidence
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => { modelRequests++; return { status: 'completed', text: '' } }, stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
+  // These chats go on by themselves after a reset, which an agent does only when the person switched it on for that.
+  await desk.host.call('lead/agent/away', { agent: String(desk.runtime.info.id), on: true })
   const notifications: WireNotification[] = [], prompts: string[] = []
   desk.host.addBroadcaster(notification => { notifications.push(notification) })
   desk.runtime.onSend = (_session, text) => { prompts.push(text) }
@@ -50,7 +55,7 @@ const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidence
   await idle()
   const advance = async (ms: number) => { clock += ms; for (const [run, at] of [...scheduled]) if (at <= clock) { scheduled.delete(run); run() }; await idle() }
   const nextRetry = async () => { await idle(); assert.ok(scheduled.size, 'one retry is scheduled'); await advance(Math.max(0, Math.min(...scheduled.values()) - clock)) }
-  const execute = async (call: LeadPermissionCall, expected: 'succeeded' | 'uncertain' = 'succeeded') => {
+  const execute = async (call: LeadPermissionCall, expected: 'succeeded' | 'uncertain' | 'failed' = 'succeeded') => {
     const result = await journal.execute({ id: `fixture-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
       async parsed => ({ value: await desk.host.call(parsed.method, parsed.params as never), identity: null }))
     assert.equal(result.decision.effect, 'allow', result.decision.reason)
@@ -61,7 +66,7 @@ const rig = async (t: TestContext, previous?: Awaited<ReturnType<typeof evidence
   const incident = () => notifications.filter(one => one.method === 'lead/chat/changed' && one.params.incident)
   const start = () => execute({ method: 'lead/chat/start', params: { text: 'Add the helper\n\nPreserve its API.' } })
   const fail = (id: string, code: AgentError['code']) => desk.runtime.sessions.get(id.slice(id.indexOf(':') + 1))!.fail('Synthetic provider failure', code)
-  const stored = async () => JSON.parse(await readFile(join(desk.stateDir, 'lead', 'incidents.json'), 'utf8'))
+  const stored = async () => JSON.parse(await readFile(join(desk.stateDir, 'lead', 'incidents', `${project.id}.json`), 'utf8'))
   return { ...desk, now, idle, advance, nextRetry, initialPolicy, onResolve: (hook: typeof resolveHook) => { resolveHook = hook }, project, journal, service, notifications, prompts, execute, start, fail, incident, stored, disk, models: () => modelRequests }
 }
 
@@ -70,7 +75,7 @@ test('fake provider reset gives one retry at a time with no model request or all
   const created = await r.start()
   const reset = r.now() + 200
   r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
-    limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'persisted reset wait')
   const allowance = JSON.stringify(r.journal.state.budget)
@@ -85,7 +90,7 @@ test('fake provider reset gives one retry at a time with no model request or all
   assert.ok(r.now() >= reset)
   assert.match(r.prompts[1]!, /Continue from where you stopped\./)
   assert.match(r.prompts[1]!, /Lead/)
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
   r.fail(created.id, 'rateLimit')
   await r.nextRetry()
   await after(r, () => r.prompts.length === 3 ? true : null, 'second bounded retry')
@@ -110,8 +115,8 @@ test('credits asks immediately with eligible presentation candidates, then moves
   ] as const) {
     const unavailable = new FakeRuntime({ id: runtimeId(id), capabilities }); unavailable.loggedOut = signedOut
     r.host.register(unavailable); await unavailable.start()
-    if (reached) unavailable.getRateLimits = async () => ({ reached: 'Weekly' })
-    if (reached) unavailable.emit({ type: 'limits/updated', runtime: unavailable.info.id, limits: { reached: 'Weekly' } })
+    if (reached) unavailable.getRateLimits = async () => ({ reached: 'weekly' })
+    if (reached) unavailable.emit({ type: 'limits/updated', runtime: unavailable.info.id, limits: { reached: 'weekly' } })
   }
   const created = await r.start()
   r.fail(created.id, 'credits')
@@ -152,7 +157,7 @@ for (const held of [true, false]) test(held ? 'a person-held chat never creates 
 
 test('host restart mid-reset preserves the pending retry and reschedules exactly once', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'reset wait before restart')
   await r.stop()
@@ -167,7 +172,7 @@ test('host restart mid-reset preserves the pending retry and reschedules exactly
 
 test('a successful automatic retry clears its incident and emits completion from turn/completed alone', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 2000 }] } })
   r.fail(created.id, 'rateLimit')
   await r.nextRetry()
   await after(r, () => r.prompts.length === 2 ? true : null, 'retry')
@@ -180,7 +185,7 @@ test('a successful automatic retry clears its incident and emits completion from
 
 test('phone Stop during a queued reset cancels recovery instead of sending later', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 1000 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before phone stop')
   Object.assign(r.runtime.info, { capabilities: { ...r.runtime.info.capabilities, interrupt: false } })
@@ -194,7 +199,7 @@ test('Stop revokes a retry already claimed but still awaiting ordinary send admi
   const entered = deferred()
   let release: (() => void) | undefined, hold = true, sendChecks = 0
   r.onResolve(async call => { if (hold && call.method === 'lead/chat/send' && ++sendChecks > 1) { hold = false; await new Promise<void>(resolve => { release = resolve; entered.resolve() }) } })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
   r.fail(created.id, 'rateLimit')
   const advancing = r.nextRetry()
   try {
@@ -210,7 +215,7 @@ test('Stop revokes a retry already claimed but still awaiting ordinary send admi
 
 test('take-over during waiting-reset cancels the retry and preserves policy, caps and approvals; hand-back permits fresh failures', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before take-over')
   const policy = policySnapshot(r)
@@ -228,12 +233,12 @@ test('take-over during waiting-reset cancels the retry and preserves policy, cap
 
 test('an overdue-on-restart reset fires exactly once through journal.execute without changing policy, caps or approvals', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 10_000, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 10_000, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before restart')
   await r.stop()
   const disk = await r.stored(); disk.records[0].resetsAt = r.now() - 2000; disk.records[0].nextAt = r.now() - 1000
-  await writeFile(join(r.stateDir, 'lead', 'incidents.json'), JSON.stringify(disk))
+  await writeFile(join(r.stateDir, 'lead', 'incidents', `${r.project.id}.json`), JSON.stringify(disk))
   const next = await rig(t, r), policy = next.initialPolicy
   await next.nextRetry()
   await after(next, () => next.prompts.length === 1 ? true : null, 'one overdue retry')
@@ -244,7 +249,7 @@ test('an overdue-on-restart reset fires exactly once through journal.execute wit
 
 test('changing the Lead key preserves a pending provider reset wait', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 2000, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 2000, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'wait before key change')
   await r.service.deleteKey('anthropic')
@@ -263,7 +268,7 @@ test('a person-chosen reset retry uses the deterministic host continue and a new
   r.fail(created.id, 'credits')
   await after(r, () => r.incident().length === 2 ? true : null, 'retry failure wakes again')
   // Use an exhausted quota incident to give the next chosen retry a future provider reset.
-  const file = join(r.stateDir, 'lead', 'incidents.json')
+  const file = join(r.stateDir, 'lead', 'incidents', `${r.project.id}.json`)
   await r.stop()
   const disk = await r.stored(); disk.records[0].kind = 'quota'; disk.records[0].resetsAt = r.now() + 2000
   await writeFile(file, JSON.stringify(disk))
@@ -282,7 +287,7 @@ test('a person-chosen reset retry uses the deterministic host continue and a new
 
 test('a direct send awaiting turn-start is busy to recovery and cannot queue a continue behind it', async t => {
   const r = await rig(t), created = await r.start()
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 500, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 500, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'reset wait')
   const due = (await r.stored()).records[0].nextAt
@@ -303,7 +308,7 @@ for (const failAt of [2, 3]) test(`a late pre-effect retry admission failure (${
   const r = await rig(t), created = await r.start()
   let admissions = 0
   r.onResolve(async call => { if (call.method === 'lead/chat/send' && ++admissions >= failAt) throw new Error('Synthetic temporary admission refusal') })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   await r.idle(); await r.nextRetry()
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.blocked === 1 ? true : null, 'retry re-armed after refused tool resolution')
@@ -318,7 +323,7 @@ test('a person turn superseding an undispatched retry inherits no automatic atte
   const entered = deferred()
   let release: (() => void) | undefined, admissions = 0
   r.onResolve(async call => { if (call.method === 'lead/chat/send' && ++admissions === 2) await new Promise<void>(resolve => { release = resolve; entered.resolve() }) })
-  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'Daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'daily', windows: [{ label: 'Daily', resetsAt: r.now() + 200, usedPercent: 100, windowMinutes: 1440 }] } })
   r.fail(created.id, 'rateLimit')
   const advancing = r.nextRetry()
   try {
@@ -616,7 +621,7 @@ test('a stuck-chat retry the host schedules is refused once the goal\'s deadline
   const deadlineAt = Date.now() + 1000
   await r.host.leadAutonomy.setDeadline({ logicalGoalId: 'recovery-fixture', deadlineAt })
   r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id,
-    limits: { reached: 'Weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
+    limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: reset }] } })
   r.fail(created.id, 'rateLimit')
   await after(r, async () => (await r.stored().catch(() => null))?.records[0]?.state === 'waiting-reset' ? true : null, 'persisted reset wait')
   // The autonomy store keeps real time, the retry clock is the rig's: wait until the deadline has really passed.
@@ -635,4 +640,315 @@ test('a stuck-chat retry the host schedules is refused once the goal\'s deadline
     const records = await replay.read()
     assert.ok(records.some(record => record.type === 'result' && record.id === retries[0]!.id && record.outcome === 'failed'))
   } finally { await replay.close() }
+})
+
+/** Who the fake agent says is signed in: a name, nobody it can tell ('?'), or no account at all (null). */
+const signIn = (runtime: FakeRuntime, who: string | null) => {
+  Object.assign(runtime.info, { capabilities: { ...runtime.info.capabilities, account: who !== null } })
+  runtime.getAccount = async () => ({ accounts: who && who !== '?' ? [{ kind: 'apiKey', label: who }] : [], signInMethods: [], ...(who === '?' ? { unchecked: true } : {}) })
+}
+const handleOf = (r: Awaited<ReturnType<typeof rig>>, id: string) => r.journal.state.chatHandles.entries.find(one => one.id === id)!.handle
+const WHO_NOW: readonly (readonly [then: string | null, now: string | null, goes: boolean])[] = [
+  ['one', 'one', true], [null, null, true], ['one', 'two', false], ['one', '?', false], ['?', 'one', false], [null, 'one', false], ['one', null, false],
+]
+
+test('after a reset the desk sends a Lead chat on only with the account that ran out, and asks at once otherwise', async t => {
+  for (const [then, now, goes] of WHO_NOW) {
+    const r = await rig(t), created = await r.start(), name = `${then} then, ${now} now`
+    signIn(r.runtime, then)
+    r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+    r.fail(created.id, 'rateLimit'); await r.idle()
+    signIn(r.runtime, now)
+    await r.nextRetry()
+    assert.equal(r.prompts.length, goes ? 2 : 1, name)
+    if (goes) continue
+    const [record] = (await r.stored()).records
+    assert.deepEqual([record.state, record.attempts, r.incident().length], ['asked', 0, 1], name)
+    assert.match(record.lastError.message, /may not be the one that ran out/)
+    assert.equal([...r.journal.state.attempts.values()].at(-1)!.outcome, 'failed', 'a message that never left is not an uncertain one')
+    await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, now === 'two' || now === 'one' ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, now === 'two' || now === 'one' ? 2 : 1, `${name}: and it goes on when the person says so, with an account that can be told`)
+  }
+})
+
+test('a sign-in that changes as the turn ends leaves nothing to compare with', async t => {
+  const r = await rig(t), created = await r.start()
+  signIn(r.runtime, 'one')
+  const read = r.runtime.getAccount
+  r.runtime.getAccount = async () => { const answer = await read(); await new Promise(resolve => setTimeout(resolve, 30)); return answer }
+  r.runtime.emit({ type: 'limits/updated', runtime: r.runtime.info.id, limits: { reached: 'weekly', windows: [{ label: 'Weekly', usedPercent: 100, windowMinutes: 10080, resetsAt: r.now() + 200 }] } })
+  r.fail(created.id, 'rateLimit')
+  r.runtime.emit({ type: 'account/changed', runtime: r.runtime.info.id })
+  await r.idle()
+  assert.deepEqual((await r.stored()).records[0].account, {})
+  await r.nextRetry()
+  assert.equal(r.prompts.length, 1)
+})
+
+test('a message the person sent on that waited behind a running turn is looked at again before it leaves', async t => {
+  for (const [then, now, goes] of [['one', 'one', true], ['one', 'two', false], ['one', '?', false], [null, null, true]] as const) {
+    const r = await rig(t), created = await r.start(), name = `${then} then, ${now} now`
+    signIn(r.runtime, then)
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.appendMessage('go-on', 'Go on with it', 'person')
+    await r.host.call('workspace/session/send', { id: created.id, text: 'Person turn still running' })
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on after this turn' } })
+    signIn(r.runtime, now)
+    const target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+    r.runtime.emit({ type: 'session/detached', sessionId: target.sessionId }); await r.idle()
+    const settings = r.runtime.sessions.get(String(target.sessionId))!.settings()
+    r.runtime.sessions.set(String(target.sessionId), new FakeSession(r.runtime, target.sessionId, settings, { model: 'fake-1', tone: 'plain', uppercase: false }))
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    assert.equal(r.prompts.length, goes ? 3 : 2, name)
+    if (goes) continue
+    const { queue } = r.host.registry.get(target.runtime, target.sessionId)!
+    assert.deepEqual([queue.status, queue.messages.length], ['paused', 1], `${name}: it stays, and the queue stops`)
+    assert.match(queue.reason!, /may not be the one that ran out/)
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    assert.equal(r.prompts.length, 2, `${name}: sending the queue on is no word on the account`)
+    if (now === '?') continue
+    await r.journal.appendMessage('yes', `Yes, ${handleOf(r, created.id)}`, 'person'); await r.idle()
+    await r.host.call('turn/queue/flush', target); await r.idle()
+    assert.equal(r.prompts.length, 3, `${name}: and the word is`)
+  }
+})
+
+test('a message about another chat is no word on the one that ran out: it stays with the account that ran out', async t => {
+  for (const [now, goes] of [['two', false], ['one', true]] as const) for (const first of ['signs in', 'writes'] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    if (first === 'signs in') signIn(r.runtime, now)
+    await r.journal.appendMessage('other', 'How is the chat about the menu doing? Tell it to go on.', 'person'); await r.idle()
+    signIn(r.runtime, now)
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, `${first} first, then ${now}`)
+    assert.equal((await r.stored()).records[0].state, goes ? 'retrying' : 'asked')
+  }
+})
+
+test('the person’s word on a chat is for the account signed in as they wrote it, not as the Lead acts on it', async t => {
+  for (const [wrote, acts, goes] of [['one', 'two', false], ['two', 'two', true], ['two', 'three', false], ['?', 'two', false], ['?', 'one', true]] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    signIn(r.runtime, wrote)
+    await r.journal.appendMessage('go-on', `Please go on with ${handleOf(r, created.id)}.`, 'person')
+    await r.idle()
+    signIn(r.runtime, acts)
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, `wrote on ${wrote}, acts on ${acts}`)
+  }
+})
+
+test('an answer to the Lead’s question about the chat sends it on with the account signed in as it was given', async t => {
+  for (const [about, goes] of [[true, true], [false, false]] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    signIn(r.runtime, 'two')
+    await r.journal.appendMessage('other', 'What else is running?', 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, 'failed')
+    const options = [{ id: 'go', label: 'Go on', starts: true as const }, { id: 'stop', label: 'Stop' }]
+    await r.journal.appendReply('It stopped.', undefined, { question: about ? `Go on with ${handleOf(r, created.id)}, on the account signed in now?` : `Go on with ${handleOf(r, created.id)}-9?`, options, recommended: 'go' })
+    await r.journal.appendMessage('picked', 'Go on', 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, String(about))
+  }
+})
+
+test('a message names a chat by its whole handle, in any language around it, or by its id', () => {
+  const named = (text: string) => namesChat(text, 'fake:one', 'web-opus-2')
+  for (const text of ['Go on with web-opus-2.', 'WEB-OPUS-2', '让web-opus-2继续吧', '(web-opus-2)', 'fake:one please']) assert.ok(named(text), text)
+  for (const text of ['Go on with web-opus-21', 'web-opus-2-b', 'my-web-opus-2', 'web-opus', 'the other one', '']) assert.ok(!named(text), text)
+  assert.ok(!namesChat('Go on with web-opus-2', 'fake:two', 'web-opus'), 'another chat of the same name with a number')
+  assert.ok(!namesChat('Go on', 'fake:three', undefined))
+})
+
+test('a message from before a restart is not read as if it came now', async t => {
+  const r = await rig(t), created = await r.start()
+  signIn(r.runtime, 'one')
+  r.fail(created.id, 'credits'); await r.idle()
+  const handle = handleOf(r, created.id)
+  await r.journal.appendMessage('go-on', `Go on with ${handle}`, 'person')
+  await r.idle(); await r.stop()
+  const file = join(r.stateDir, 'lead', 'incidents', `${r.project.id}.json`), disk = await r.stored()
+  delete disk.records[0].said // The desk quit before it was kept.
+  await writeFile(file, JSON.stringify(disk))
+  const next = await rig(t, { ...r, signedIn: 'two' })
+  await next.journal.appendReply('Welcome back.'); await next.idle()
+  await next.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, 'failed')
+  assert.equal(next.prompts.length, 0)
+  await next.journal.appendMessage('again', `Go on with ${handle}`, 'person')
+  await next.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } })
+  assert.equal(next.prompts.length, 1)
+})
+
+test('a request that is over does not free the chat that ran out: a later message about something else still leaves it with that account', async t => {
+  for (const [now, names, goes] of [['two', false, false], ['one', false, true], ['two', true, true], ['?', true, false]] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.stop(); await r.idle()
+    signIn(r.runtime, now)
+    await r.journal.beginGoal('next-request', Date.now())
+    await r.journal.appendMessage('next', names ? `Go on with ${handleOf(r, created.id)}` : 'Look at the menu instead', 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, `${now}, ${names ? 'named' : 'not named'}`)
+  }
+})
+
+test('a message the desk refused does not let the Lead’s next one through', async t => {
+  const r = await rig(t), created = await r.start()
+  signIn(r.runtime, 'one')
+  r.fail(created.id, 'credits'); await r.idle()
+  await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person'); await r.idle()
+  signIn(r.runtime, 'two')
+  for (const text of ['Go on', 'Go on again', 'And again']) await r.execute({ method: 'lead/chat/send', params: { id: created.id, text } }, 'failed')
+  assert.equal(r.prompts.length, 1)
+  // The person's word, once more and by name, is what sends it on.
+  await r.journal.appendMessage('yes', `Yes, ${handleOf(r, created.id)}, with the new one`, 'person')
+  await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on now' } })
+  assert.equal(r.prompts.length, 2)
+})
+
+test('a chat that has worked again since is compared no more, whoever held it and whether or not the Lead was looking', async t => {
+  for (const how of ['taken over', 'the request over', 'the Lead off'] as const) for (const then of ['works', 'is stopped', 'runs out again'] as const) {
+    const r = await rig(t), created = await r.start(), name = `${how}, ${then}`
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    if (how === 'taken over') await r.host.call('lead/chat/takeOver', { id: created.id })
+    if (how === 'the request over') { await r.journal.stop(); await r.idle() }
+    if (how === 'the Lead off') await r.service.setEnabled(false)
+    signIn(r.runtime, 'two')
+    // The person's own message, in the chat itself.
+    await r.host.call('turn/send', { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)), input: [{ type: 'text', text: 'Go on, this is mine' }] })
+    const session = r.runtime.sessions.get(created.id.slice(created.id.indexOf(':') + 1))!
+    if (then === 'works') session.finish('Done'); else if (then === 'is stopped') await session.interrupt(); else session.fail('Synthetic provider failure', 'credits')
+    await r.host.leadChats?.idle()
+    if (how === 'taken over') await r.host.call('lead/chat/handBack', { id: created.id })
+    if (how === 'the request over') await r.journal.beginGoal('next-request', Date.now())
+    if (how === 'the Lead off') await r.service.setEnabled(true)
+    await r.idle()
+    await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, then === 'works' ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, then === 'works' ? 3 : 2, name)
+  }
+})
+
+test('a chat that worked again before its body left memory, or before the desk was closed, is compared no more', async t => {
+  for (const what of ['the chat', 'the desk'] as const) for (const works of [true, false]) {
+    const r = await rig(t), created = await r.start(), target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.host.call('lead/chat/takeOver', { id: created.id })
+    signIn(r.runtime, 'two')
+    await r.host.call('turn/send', { ...target, input: [{ type: 'text', text: 'Go on, this is mine' }] })
+    const session = r.runtime.sessions.get(String(target.sessionId))!
+    if (works) session.finish('Done'); else await session.interrupt()
+    await r.idle()
+    await r.host.call('lead/chat/handBack', { id: created.id })
+    const sent = r.prompts.length
+    if (what === 'the chat') {
+      await r.host.call('session/close', target)
+      assert.equal(r.host.registry.get(target.runtime, target.sessionId)!.session.itemsLoaded, false)
+    } else await r.stop()
+    const next = what === 'the chat' ? r : await rig(t, { ...r, signedIn: 'two' })
+    await next.journal.appendMessage('next', 'And the menu, please', 'person'); await next.idle()
+    await next.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } }, works ? 'succeeded' : 'failed')
+    assert.equal(next.prompts.length, (what === 'the chat' ? sent : 0) + (works ? 1 : 0), `${what}, ${works}`)
+  }
+})
+
+test('a message that waited behind a turn leaves when that turn went well, each time, and not when it was stopped', async t => {
+  for (const [works, times] of [[true, 3], [false, 1]] as const) for (let time = 0; time < times; time++) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.host.call('workspace/session/send', { id: created.id, text: 'Go on, this is mine' })
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'One more thing' } })
+    signIn(r.runtime, 'two')
+    const session = r.runtime.sessions.get(created.id.slice(created.id.indexOf(':') + 1))!
+    if (works) session.finish('Done'); else await session.interrupt()
+    await r.idle(); await new Promise(resolve => setTimeout(resolve, 100)); await r.idle()
+    if (!works) await r.host.call('turn/queue/flush', { runtime: r.runtime.info.id, sessionId: session.id }).catch(() => {})
+    await r.idle()
+    assert.equal(r.prompts.length, works ? 3 : 2, String(works))
+  }
+})
+
+test('a send that could not be confirmed leaves the chat with the account that ran out', async t => {
+  for (const [now, goes] of [['two', false], ['one', true]] as const) {
+    const r = await rig(t), created = await r.start()
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person'); await r.idle()
+    await r.host.call('workspace/session/send', { id: created.id, text: 'Person turn still running' })
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on after this turn' } })
+    const target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+    r.runtime.emit({ type: 'session/detached', sessionId: target.sessionId }); await r.idle()
+    const again = new FakeSession(r.runtime, target.sessionId, r.runtime.sessions.get(String(target.sessionId))!.settings(), { model: 'fake-1', tone: 'plain', uppercase: false })
+    r.runtime.sessions.set(String(target.sessionId), again)
+    // The agent goes away as it is handed the message, which is what a sign-in change can do.
+    again.sendFailure = new Error('Synthetic send rejection')
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    const record = (await r.stored()).records[0]
+    assert.deepEqual([record.kind, record.state, r.prompts.length], ['failed', 'asked', 2])
+    signIn(r.runtime, now)
+    await r.host.call('turn/queue/flush', target).catch(() => {}); await r.idle()
+    assert.equal(r.prompts.length, goes ? 3 : 2, now)
+  }
+})
+
+test('a chat that ran out and then failed for another reason is still for the account that ran out', async t => {
+  for (const code of ['network', 'unknown'] as const) for (const [now, goes] of [['two', false], ['one', true]] as const) {
+    const r = await rig(t), created = await r.start(), name = `${code}, then ${now}`
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    await r.journal.appendMessage('go-on', `Go on with ${handleOf(r, created.id)}`, 'person'); await r.idle()
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } })
+    r.fail(created.id, code); await r.idle()
+    signIn(r.runtime, now)
+    // After a network failure the desk tries again by itself; after another one the Lead does, on a word about something else.
+    if (code === 'network') await r.nextRetry()
+    else {
+      await r.journal.appendMessage('next', 'And the menu, please', 'person'); await r.idle()
+      await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on again' } }, goes ? 'succeeded' : 'failed')
+    }
+    assert.equal(r.prompts.length, goes ? 3 : 2, name)
+  }
+})
+
+test('after Stop a chat goes on nowhere, on its own agent or another, until the person has it go on', async t => {
+  for (const [said, goes] of [['Stop', false], ['And the menu, please', false], ['go', true]] as const) for (const where of ['same', 'moved', 'reset'] as const) {
+    const r = await rig(t), second = new FakeRuntime({ id: runtimeId('second') }), created = await r.start(), handle = handleOf(r, created.id)
+    Object.assign(second.info, { presentation: { ...second.info.presentation, name: 'Agent Two' } })
+    r.host.register(second); await second.start()
+    r.fail(created.id, 'credits'); await r.idle()
+    const options = [{ id: 'go', label: 'Go on', starts: true as const }, { id: 'stop', label: 'Stop' }]
+    await r.journal.appendReply('It stopped.', undefined, { question: `${handle} ran out. Go on with it?`, options, recommended: 'go', startsMarked: true })
+    await r.journal.appendMessage('picked', 'Stop', 'person')
+    if (said !== 'Stop') await r.journal.appendMessage('next', said === 'go' ? `Do go on with ${handle}` : said, 'person')
+    await r.idle()
+    await r.execute(where === 'moved' ? { method: 'lead/chat/start', params: { text: 'Finish the helper', agent: 'Agent Two', moveFrom: created.id } }
+      : { method: 'lead/chat/send', params: { id: created.id, text: 'Go on', ...(where === 'reset' ? { retryAt: 'reset' as const } : {}) } }, goes ? 'succeeded' : 'failed')
+    const state = (await r.stored()).records[0].state
+    assert.deepEqual([r.prompts.length, second.sessions.size, state], !goes ? [1, 0, 'asked'] : where === 'moved' ? [1, 1, 'moved'] : where === 'reset' ? [1, 0, 'waiting-reset'] : [2, 0, 'retrying'], `${said}, ${where}`)
+  }
+})
+
+test('only an answer that starts the chat is a word on the account', async t => {
+  for (const [picked, goes] of [['Go on', true], ['When it resets', true], ['Stop', false], ['Leave it', false]] as const) {
+    const r = await rig(t), created = await r.start(), handle = handleOf(r, created.id)
+    signIn(r.runtime, 'one')
+    r.fail(created.id, 'credits'); await r.idle()
+    signIn(r.runtime, 'two')
+    const options = [{ id: 'go', label: 'Go on', starts: true as const }, { id: 'reset', label: 'When it resets', starts: true as const }, { id: 'stop', label: 'Stop' }, { id: 'leave', label: `Leave ${handle}` }]
+    await r.journal.appendReply('It stopped.', undefined, { question: `Go on with ${handle}?`, options, recommended: 'go' })
+    await r.journal.appendMessage('picked', picked === 'Leave it' ? `Leave ${handle}` : picked, 'person'); await r.idle()
+    if (!goes) await r.journal.appendMessage('next', 'And the menu, please', 'person')
+    await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Go on' } }, goes ? 'succeeded' : 'failed')
+    assert.equal(r.prompts.length, goes ? 2 : 1, picked)
+  }
 })

@@ -44,3 +44,9 @@ export const recommendAcpOptions = (options: readonly ConfigOption[], defaultMod
       : option
     return value !== undefined && refuseOptionValue(marked, value) === null ? { ...marked, recommendedValue: value } : marked
   })
+
+/** A live session's options with every risk known here marked: the modes above, and commands run outside the sandbox. */
+export const markAcpOptions = (options: readonly ConfigOption[]): readonly ConfigOption[] => recommendAcpOptions(options, null).map(option =>
+  option.id === 'sandbox' && option.type === 'select'
+    ? { ...option, choices: option.choices.map(choice => choice.value === 'disabled' && choice.risk === undefined ? { ...choice, risk: 'high' as const } : choice) }
+    : option)

@@ -157,8 +157,26 @@ focus asks again through the cache. No new perpetual host poller is added.
 
 The shared compact projection refuses expired observations and windows whose
 reset passed. Details keep their historical figures with an explicit stale
-message. No reading, an undated reading, and an inactive model allowance are
-never interpreted as a fresh zero-percent-used allowance.
+message. No reading, an undated reading, and an unused model's inactive
+allowance are never interpreted as a fresh zero-percent-used allowance.
+
+A source may mark a limit as not active. For the account's own limits the mark
+is ignored: Claude Code has marked its own weekly limit inactive at 96% while
+one model's led at 97%, and that weekly stops all work. One model's inactive
+limit keeps its figure on the card (`UsageLane.inactive`) and decides nothing
+about the account: not whether it is spent or past its plan, not which limit was
+hit, not whether carry-on switches or waits. When several limits were hit, the
+one reported is the one that holds the account, an account-wide one before a
+model's and the last to refill (`hitLimitOf`). An account that is out is back
+when the last of its own spent limits refills, which need not be the one its
+source names, and there is no time to wait for when one of them says none
+(`accountBackAt`, for the card, carry-on and the account order alike). An agent
+that says only that a limit was reached, not which (`LIMIT_REACHED`), is out
+until the spent ones among its own figures refill. A limit
+for one model that names no model is still one model's, and the session and the
+whole week are the account's own whatever scope is written beside them. Figures
+of unused models alone say nothing of the account (`onlyUnusedModels`): it
+stands as unknown, and unattended work waits.
 The legacy footer and composer use the same source clock and account-wide
 binding lane. Accepted same-account usage reports also update their timestamped
 limits directly, without another request. Older runtime replies cannot roll

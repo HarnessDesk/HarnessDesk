@@ -5,7 +5,6 @@ import type { LeadContextFacts } from '@harnessdesk/protocol'
 
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppStore } from '../state/store'
-import { LeadContextSection, leadContextWords } from './LeadCheckpoint'
 import { LeadHostNotice } from './LeadMessage'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -79,51 +78,4 @@ it('says when a summary is no longer kept, and when the desk wrote it itself', a
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('no longer kept')
   expect(dialog.textContent).toContain('Put together by the desk from the conversation itself.')
-})
-
-it('shows context use and the cache hit rate as facts, and Summarise now compacts', async () => {
-  const lead = { readContext: vi.fn(async () => facts()), compactContext: vi.fn(async () => facts({ usedTokens: 30_000, checkpoints: [...facts().checkpoints, { ...facts().checkpoints[0]!, id: 'checkpoint-2' }] })) }
-  await act(async () => render(<LeadContextSection />, lead))
-  expect(container.textContent).toContain('25% of 200k tokens')
-  expect(container.textContent).toContain('87% of the prompt read from the cache')
-  await act(async () => button('Summarise now').click())
-  expect(lead.compactContext).toHaveBeenCalledTimes(1)
-  expect(container.textContent).toContain('15% of 200k tokens')
-  expect(leadContextWords(facts({ usedTokens: null, cacheHitRate: null, checkpoints: [] }))).toEqual({ used: 'Nothing sent yet', cache: 'No requests yet', summaries: 'None yet' })
-})
-
-it('says when the last summary was made, as the phone does', () => {
-  const hour = 60 * 60_000, now = 10 * hour
-  const two = facts({ checkpoints: [{ ...facts().checkpoints[0]!, at: now - 9 * hour }, { ...facts().checkpoints[0]!, id: 'checkpoint-2', at: now - 8 * hour }] })
-  expect(leadContextWords(two, now).summaries).toBe('2 · last 8h ago')
-  expect(leadContextWords(facts({ checkpoints: [{ ...facts().checkpoints[0]!, at: now - 10_000 }] }), now).summaries).toBe('1 · last just now')
-  expect(leadContextWords({ ...two, compacting: true }, now).summaries).toBe('Summarising now')
-})
-
-it('counts every summary the thread marks, not the eight the list keeps (#2149)', () => {
-  const now = 10 * 60 * 60_000
-  const eight = Array.from({ length: 8 }, (_, n) => ({ ...facts().checkpoints[0]!, id: `checkpoint-${n + 3}`, at: now - (8 - n) * 60_000 }))
-  expect(leadContextWords(facts({ checkpoints: eight, count: 10 }), now).summaries).toBe('10 · last 1m ago')
-  // A desk that does not count them: the list's length stands in.
-  expect(leadContextWords(facts({ checkpoints: eight }), now).summaries).toBe('8 · last 1m ago')
-})
-
-it('shows a recovered count when no kept summary is left to date it, not "None yet" (#2149)', () => {
-  expect(leadContextWords(facts({ checkpoints: [], count: 10 })).summaries).toBe('10')
-  expect(leadContextWords(facts({ checkpoints: [], count: 0 })).summaries).toBe('None yet')
-  expect(leadContextWords(facts({ checkpoints: [] })).summaries).toBe('None yet')
-})
-
-it('keeps a refused Summarise now on screen in the person\'s words', async () => {
-  const lead = { readContext: vi.fn(async () => facts()), compactContext: vi.fn(async () => { throw Object.assign(new Error('x'), { wireCode: 'lead-request-in-flight' }) }) }
-  await act(async () => render(<LeadContextSection />, lead))
-  await act(async () => button('Summarise now').click())
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Wait for the current request to finish.')
-})
-
-it('says once the latest messages alone fill the Lead\'s room, and says nothing otherwise', async () => {
-  await act(async () => render(<LeadContextSection />, { readContext: vi.fn(async () => facts()) }))
-  expect(container.textContent).not.toContain('Summaries pause')
-  await act(async () => render(<LeadContextSection key="full" />, { readContext: vi.fn(async () => facts({ full: true })) }))
-  expect(container.textContent).toContain('The latest messages alone fill most of the Lead\'s room. Summaries pause until the conversation grows.')
 })

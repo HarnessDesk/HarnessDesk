@@ -1,9 +1,9 @@
-import { LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen } from '../../preview/frames-lead'
+import { LeadAgentPickerSpecimen, LeadAvatarSpecimen, LeadContractSpecimen, LeadPlanFlowSpecimen, LeadTurnSpecimen, LeadWorkCardsSpecimen } from '../../preview/frames-lead'
 import { flowModel } from '../../lib/flow-model'
 import { PagePreview } from '../../preview/page-preview'
 import { CopyButton, DocumentTabStrip, FindBar, InfoCardBody, SubjectActionsMenu } from '..'
 import { PlanMetersSpecimen, TerminalToggleSpecimen, MainWorkActionsSpecimen } from '../../preview/frames-supported-controls'
-import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
+import { FRAME, FixedShell, SeatList, ToolBody, ToolBodySections, ToolBodyControls, ToolSection, ToolProse, ToolEntries, ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, SummaryList, SummaryItem, Checklist, ChecklistItem } from '../index'
 import { Timeline, TimelineItem, type TimelineState } from '../ui/timeline'
 import { TimelineCard, TimelineCardRow, TimelineCards, TimelineCardWords, TimelineDocument } from '../ui/timeline-cards'
 import { LibrarySection } from '../../components/Library'
@@ -3207,6 +3207,11 @@ export const ToolBodyBoard = () => <div data-catalog-variants={TOOLBODY_CATALOG_
     <SummaryItem label="Branch" kind="path" icon={<BranchIcon />}>feature/長いブランチ名</SummaryItem>
     <SummaryItem label="Elapsed" icon={<ClockIcon />}>Time not recorded</SummaryItem>
   </SummaryList></ToolSection></ToolBody>
+  <ToolBody><ToolSection label="#5 · Approve the reviewed change, or send it back with what is missing" wrapLabel fold value="Needs you"><ToolProse>A card named by a sentence wraps it, and its state stays whole.</ToolProse></ToolSection></ToolBody>
+  <ToolBody><ToolSection label="Findings"><SectionBody spacing="inline"><ToolEntries entries={[
+    { key: 'one', content: <><Text role="prose">The last failure is not shown</Text><Text role="meta">Open</Text></> },
+    { key: 'two', content: <><Text role="prose">A retry can send the same order twice</Text><Text role="meta">Repaired, not confirmed</Text></> },
+  ]} /></SectionBody></ToolSection></ToolBody>
   <ToolBody><ToolSection label="Conversation"><SummaryList surface="panel">
     <SummaryItem label="Folder" kind="path">/work/storefront/packages/interface-with-a-long-name</SummaryItem>
     <SummaryItem label="Branch" kind="path">feature/長いブランチ名</SummaryItem>
@@ -3446,6 +3451,8 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
     about: 'Assistant prose and the shared docked approval surface.',
     render: LeadContractSpecimen,
   },
+  { id: 'lead-work-cards', title: 'Lead work cards', about: 'Finished work, read back against what was asked for, and the jobs a reply handed out. Without actions a card only shows.', render: LeadWorkCardsSpecimen },
+  { id: 'lead-agent-picker', title: 'Lead agent picker', about: 'What runs the Lead, with and without a choice, and the one question about working while nobody is there.', render: LeadAgentPickerSpecimen },
   {
     id: 'plan-card',
     title: 'Plan card',

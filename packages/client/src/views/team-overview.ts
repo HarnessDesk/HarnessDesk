@@ -122,6 +122,8 @@ export interface TeamOverviewInput {
   readonly team: string
   readonly seats: readonly TeamOverviewSeat[]
   readonly cards: readonly Intent[]
+  /** Cards of a Run a newer Run continues: readable, and nobody's work any more. */
+  readonly leftBehind?: ReadonlySet<number>
   readonly run: { readonly execution: FlowExecution; readonly startedAt: number | null } | null
   readonly findingRun?: FindingRunView | null
   readonly publicationOn?: boolean
@@ -213,40 +215,59 @@ export function teamTotals(input: TeamOverviewInput): RunStrip['total'] {
   return { money, turns: totals ? observed(totals.turns) : null }
 }
 
+/** What says whose a card is: the seats, the board's signals in the order written, and the Run's own journal of openings. */
+export interface CardOwnerFacts<Seat> {
+  readonly seats: readonly Seat[]
+  readonly signals?: readonly TeamSignal[] | undefined
+  readonly operations?: FlowExecution['operations'] | undefined
+}
+
+/** The seat a card is with, while it is claimed and after its claim is cleared. */
+export function cardOwner<Seat extends { readonly record: Pick<SeatRecord, 'id' | 'session'> }>(card: Intent, facts: CardOwnerFacts<Seat>): Seat | undefined {
+  if (card.claim) return facts.seats.find((seat) =>
+    seat.record.session.runtime === card.claim?.runtime && seat.record.session.sessionId === card.claim?.sessionId)
+  if (card.state === 'done') {
+    // Completion clears the claim, including on manual cards and earlier
+    // Runs whose seat/card journal is not the current Run's. Metadata writes
+    // and refused claims do not supersede the completing actor.
+    const signal = [...(facts.signals ?? [])].reverse().find((one) =>
+      one.intent === card.id && one.signal !== 'conflict')
+    if (signal && signal.signal !== 'completed') return undefined
+    const actor = signal?.by
+    if (actor?.kind === 'agent') return facts.seats.find((seat) =>
+      seat.record.session.runtime === actor.runtime && seat.record.session.sessionId === actor.sessionId)
+  }
+  if (card.state === 'blocked' && card.blockedBy === 'hand') {
+    // Stop capture and other metadata writes advance updatedAt without
+    // changing the block. Only a later lifecycle transition supersedes it;
+    // a refused claim's conflict signal does not change card ownership.
+    const signal = [...(facts.signals ?? [])].reverse().find((one) =>
+      one.intent === card.id && one.signal !== 'conflict')
+    if (signal && signal.signal !== 'blocked') return undefined
+    const actor = signal?.by
+    if (actor?.kind === 'agent') return facts.seats.find((seat) =>
+      seat.record.session.runtime === actor.runtime && seat.record.session.sessionId === actor.sessionId)
+  }
+  // Blocking clears the claim. The run's explicit seat/card journal retains
+  // attribution; round.seats is not zipped to cards (recovery can reorder it).
+  const opening = [...(facts.operations ?? [])].reverse().find((operation) => operation.kind === 'seat' && operation.card === card.id && operation.seat !== null)
+  return opening ? facts.seats.find((seat) => seat.record.id === opening.seat) : undefined
+}
+
+/** The seats whose current card was blocked by hand with a reason: each waits for the person, with no request open. */
+export function seatsBlockedByHand<Seat extends { readonly record: Pick<SeatRecord, 'id' | 'session'> }>(cards: readonly Intent[], facts: CardOwnerFacts<Seat>): ReadonlySet<string> {
+  const active = cards.filter((card) => card.state !== 'done' && card.state !== 'abandoned').sort((a, b) => a.id - b.id)
+  return new Set(facts.seats.flatMap(({ record }) => {
+    const card = active.find((one) => cardOwner(one, facts)?.record.id === record.id)
+    return card?.state === 'blocked' && card.blockedBy === 'hand' && card.blockedReason?.trim() ? [String(record.id)] : []
+  }))
+}
+
 export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; needsYou: NeedsYouItem[]; seats: SeatRow[] } {
   const execution = input.run?.execution.goal === input.team ? input.run.execution : null
   const rounds = execution?.rounds ?? []
-  const activeCards = input.cards.filter((card) => card.state !== 'done' && card.state !== 'abandoned').sort((a, b) => a.id - b.id)
-  const ownerOf = (card: Intent): TeamOverviewSeat | undefined => {
-    if (card.claim) return input.seats.find((seat) =>
-      seat.record.session.runtime === card.claim?.runtime && seat.record.session.sessionId === card.claim?.sessionId)
-    if (card.state === 'done') {
-      // Completion clears the claim, including on manual cards and earlier
-      // Runs whose seat/card journal is not the current Run's. Metadata writes
-      // and refused claims do not supersede the completing actor.
-      const signal = [...(input.signals ?? [])].reverse().find((one) =>
-        one.intent === card.id && one.signal !== 'conflict')
-      if (signal && signal.signal !== 'completed') return undefined
-      const actor = signal?.by
-      if (actor?.kind === 'agent') return input.seats.find((seat) =>
-        seat.record.session.runtime === actor.runtime && seat.record.session.sessionId === actor.sessionId)
-    }
-    if (card.state === 'blocked' && card.blockedBy === 'hand') {
-      // Stop capture and other metadata writes advance updatedAt without
-      // changing the block. Only a later lifecycle transition supersedes it;
-      // a refused claim's conflict signal does not change card ownership.
-      const signal = [...(input.signals ?? [])].reverse().find((one) =>
-        one.intent === card.id && one.signal !== 'conflict')
-      if (signal && signal.signal !== 'blocked') return undefined
-      const actor = signal?.by
-      if (actor?.kind === 'agent') return input.seats.find((seat) =>
-        seat.record.session.runtime === actor.runtime && seat.record.session.sessionId === actor.sessionId)
-    }
-    // Blocking clears the claim. The run's explicit seat/card journal retains
-    // attribution; round.seats is not zipped to cards (recovery can reorder it).
-    const opening = execution ? [...execution.operations].reverse().find((operation) => operation.kind === 'seat' && operation.card === card.id && operation.seat !== null) : undefined
-    return opening ? input.seats.find((seat) => seat.record.id === opening.seat) : undefined
-  }
+  const activeCards = input.cards.filter((card) => card.state !== 'done' && card.state !== 'abandoned' && !input.leftBehind?.has(card.id)).sort((a, b) => a.id - b.id)
+  const ownerOf = (card: Intent): TeamOverviewSeat | undefined => cardOwner(card, { seats: input.seats, signals: input.signals, operations: execution?.operations })
   const pending = execution ? pendingFlowCards(execution, input.pendingConsent) : new Set<number>()
   const personRoles = new Set(execution?.document.flow.roles.filter((role) => role.kind === 'person').map((role) => role.id) ?? [])
   const personCards = activeCards.filter((card) => (execution?.state === 'running' || execution?.state === 'stalled') &&

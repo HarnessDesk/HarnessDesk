@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import { approvalId, runtimeId, sessionKey, sessionId, turnId, type AgentItem, type FileChange, type SessionId, type SessionQueue, type Turn } from '@harnessdesk/protocol'
 
-import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoPendingIcon, UsageIcon, UserIcon } from '../../components/Icons'
+import { AgentIcon, AlertIcon, BranchIcon, CaretIcon, CheckIcon, CrossIcon, FilterIcon, FolderGoneIcon, FolderIcon, MoreIcon, NotSoIcon, PinIcon, PlusIcon, PluginIcon, SearchIcon, SettingsIcon, TeamIcon, TerminalIcon, TodoDoneIcon, TodoPendingIcon, UnknownIcon, UsageIcon, UserIcon } from '../../components/Icons'
 import { libraryNoticeResults } from '../../preview/notice-fixture'
 import { MessageQueue } from '../../components/MessageQueue'
-import { RuntimeMark } from '../../components/BrandIcons'
+import { RuntimeMark } from '../../components/RuntimeBrandIcons'
 import { DiffView, DiffFilesView } from '../../editor'
 import { TurnFiles } from '../../components/TurnFiles'
 import { Notices } from '../../components/Notices'
@@ -63,6 +63,7 @@ import {
   BubbleContent,
   Button,
   Card,
+  ChangeDiff,
   ChangeStats,
   AgentCard,
   MemberName,
@@ -96,6 +97,7 @@ import {
   Keycap,
   Dialog,
   Dot,
+  OutcomeMark,
   NativeSelect,
   PatchHeader,
   Row,
@@ -404,6 +406,12 @@ const StateBoard = () => (
         <Dot state="unknown" />
         <Dot state="starting" />
         <Dot state="signin" pulse />
+      </Case>
+      <Case label="outcome mark">
+        <OutcomeMark tone="success" aria-label="Done"><TodoDoneIcon size={16} /></OutcomeMark>
+        <OutcomeMark tone="danger" aria-label="Failed"><NotSoIcon size={16} /></OutcomeMark>
+        <OutcomeMark tone="warning" aria-label="Not shown"><UnknownIcon size={16} /></OutcomeMark>
+        <OutcomeMark aria-label="Not needed"><TodoDoneIcon size={16} /></OutcomeMark>
       </Case>
       <Case label="chip">
         <Chip state="ready" />
@@ -1126,6 +1134,15 @@ const AlertAndBannerExamples = () => (
           <ChangeStats added={12} removed={3} className="ml-auto" />
         </section>
       </Card>
+      <ChangeDiff files={[{
+        path: 'src/summary.ts', added: 1, removed: 1,
+        hunks: [{ header: '@@ -8,3 +8,3 @@', lines: [
+          { kind: 'context', number: 8, text: 'export const summary = (count: number) => {' },
+          { kind: 'remove', number: 9, text: '  return count + " files"' },
+          { kind: 'add', number: 9, text: '  return count === 1 ? "1 file" : count + " files"' },
+          { kind: 'context', number: 10, text: '}' },
+        ] }],
+      }]} />
       <Banner tone="warning" title="Alpha can continue." actions={<BannerAction onClick={() => {}}>Continue with Alpha</BannerAction>} onDismiss={() => {}} />
       <div style={{ width: 'calc(var(--hd-space-16) * 5)' }}>
         <Banner

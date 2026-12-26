@@ -29,7 +29,7 @@
  * set. `^{commit}`, `^{}` and `^2` are single revisions and still pass.
  */
 export const isRevisionName = (ref: string): boolean =>
-  /^[\w][\w./@{}~^-]*$/.test(ref) && !ref.includes('..') && !/\^[-@]/.test(ref)
+  /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_./@{}~^-]*$/u.test(ref) && !ref.includes('..') && !/\^[-@]/.test(ref)
 
 /**
  * A commit id: hex, from git's shortest abbreviation (4) to a full SHA-256

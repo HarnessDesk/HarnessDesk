@@ -7,7 +7,7 @@ import { Session, b64u } from '@harnessdesk/crypto'
 import { AssistantAuthOk, AssistantEnrollOk, AuthOk, CloseCode, EnrollOk, decodePairingOffer } from '@harnessdesk/contract'
 import {
   DEVICE_KINDS, DeviceKindConflict, DeviceRegistry, KIND_CEILING, MAX_DEVICES, PhoneLinkService, RelayLink, tiersOnAllow,
-  type AccountOffer, type Device, type DeviceKind, type DeviceSurface, type PhonePolicy,
+  type AccountOffer, type Device, type PhoneTier, type DeviceKind, type DeviceSurface, type DeviceSurfaces, type PhonePolicy,
 } from '../src/index.js'
 import { RelaySim } from '../src/relay-sim.js'
 import { PhoneSim } from '../src/sim.js'
@@ -41,13 +41,16 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
 const phone = (id: string, over: Partial<Device> = {}): Device => ({ id: id.repeat(22).slice(0, 22), pub: 'p', name: `Phone ${id}`, tiers: ['read', 'run'], pushKey: 'k', kid: 1, createdAt: 1, lastSeenAt: null, ...over })
 const aBrowser = (id: string, over: Partial<Device> = {}): Device => phone(id, { kind: 'browser', name: `Browser ${id}`, tiers: ['read'], ...over })
+/** The ids `phone` makes from one letter. */
+const ID = { a: 'a'.repeat(22), b: 'b'.repeat(22), p: 'p'.repeat(22), r: 'r'.repeat(22) }
 const anAssistant = (id: string, over: Partial<Device> = {}): Device => phone(id, { kind: 'assistant', name: `Assistant ${id}`, tiers: ['read'], ...over })
 
 describe('what each kind may hold', () => {
   test('a kind is let in with what it is for, and never past its ceiling', () => {
     assert.deepEqual(DEVICE_KINDS, ['phone', 'browser', 'assistant'])
-    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen', 'signIn'], browser: ['read'], assistant: ['read', 'run'] })
-    // A phone has what was ticked and no more; the other kinds are let in to read, and what is ticked beside it is cut.
+    assert.deepEqual(KIND_CEILING, { phone: ['read', 'run', 'answer', 'screen', 'signIn'], browser: ['read', 'run', 'answer'], assistant: ['read', 'run'] })
+    // A phone has what was ticked and no more; the other kinds are let in to read. A browser is let in to nothing more,
+    // whatever comes with the answer; what is ticked for an assistant is cut to its kind.
     assert.deepEqual(tiersOnAllow('phone', ['run']), ['run'])
     assert.deepEqual(tiersOnAllow('browser', ['run', 'answer', 'screen', 'signIn']), ['read'])
     assert.deepEqual(tiersOnAllow('assistant', []), ['read'])
@@ -112,17 +115,125 @@ describe('the device file', () => {
     assert.equal(moved.isUnknownKind(unknown.id), true)
   })
 
-  test('a restored file cannot widen a browser, wherever in the file it puts it', async () => {
+  test('one switch is changed against what is kept, never against what a window had read', async () => {
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    const one = aBrowser('b')
+    await registry.add(one)
+    const tiers = () => registry.get(one.id)!.tiers
+    // Two windows that both read "read only" each turn one on, at once.
+    await Promise.all([registry.turnTier(one.id, 'run', true), registry.turnTier(one.id, 'answer', true)])
+    assert.deepEqual(tiers(), ['read', 'run', 'answer'])
+    // Start work is turned off while the other window still shows it on; its Answer press does not bring it back.
+    await registry.turnTier(one.id, 'run', false)
+    await registry.turnTier(one.id, 'answer', false)
+    await registry.turnTier(one.id, 'answer', true)
+    assert.deepEqual(tiers(), ['read', 'answer'])
+    // A kind's ceiling holds here too, and a device that is gone has nothing to change.
+    assert.deepEqual((await registry.turnTier(one.id, 'screen', true))?.tiers, ['read', 'answer'])
+    assert.equal(await registry.turnTier('nobody', 'run', true), null)
+  })
+
+  test('a browser’s switches go off once it has stayed away for thirty days, and the row can say so', async () => {
+    const path = join(dir, 'devices.json'), day = 24 * 60 * 60 * 1000, all: PhoneTier[] = ['read', 'run', 'answer']
+    const registry = await DeviceRegistry.open(path), nobody = () => null
+    const seen = { createdAt: 0, lastSeenAt: 10 * day }
+    await registry.add(aBrowser('b', { ...seen, tiers: all }))
+    await registry.add(aBrowser('r', seen))
+    await registry.add(phone('p', { ...seen, tiers: all }))
+    await registry.add(anAssistant('a', { ...seen, tiers: ['read', 'run'] }))
+    const others = JSON.stringify([registry.get(ID.r), registry.get(ID.p), registry.get(ID.a)])
+    assert.equal(await registry.restUnused(40 * day - 1, nobody), false)
+    assert.deepEqual(registry.get(ID.b)!.tiers, all, 'the last moment of the thirtieth day')
+    // One with a connection was here when it last said something on it, however long ago it signed in: it is asked as it goes.
+    for (const at of [20, 30, 45]) assert.equal(await registry.restUnused(at * day, id => id === ID.b ? at * day : null), false)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.lastSeenAt], [all, 45 * day])
+    assert.equal(await registry.restUnused(75 * day, nobody), true)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff], [['read'], ['run', 'answer']])
+    assert.equal(await registry.restUnused(75 * day, nobody), false, 'said once')
+    assert.equal(JSON.stringify([registry.get(ID.r), registry.get(ID.p), registry.get(ID.a)]), others, 'a browser that only reads, a phone and an assistant are left as they are')
+    // Kept through a restart, and through its coming back, until the person moves each switch.
+    await registry.signedIn(ID.b, 76 * day)
+    const again = await DeviceRegistry.open(path)
+    assert.deepEqual([again.get(ID.b)!.tiers, again.get(ID.b)!.unusedOff, again.get(ID.b)!.lastSeenAt], [['read'], ['run', 'answer'], 76 * day])
+    await again.turnTier(ID.b, 'run', true, 77 * day)
+    assert.deepEqual([again.get(ID.b)!.tiers, again.get(ID.b)!.unusedOff], [['read', 'run'], ['answer']])
+    await again.turnTier(ID.b, 'answer', false, 77 * day)
+    assert.equal(again.get(ID.b)!.unusedOff, undefined)
+  })
+
+  test('a browser that comes back after thirty days signs in with its switches off, and one turned on while it is away has its own thirty', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'run'] }))
+    // The desk was off all that time: nothing looked before the browser came.
+    await registry.signedIn(ID.b, 31 * day)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff, registry.get(ID.b)!.lastSeenAt], [['read'], ['run'], 31 * day])
+    await registry.turnTier(ID.b, 'run', true, 100 * day)
+    assert.equal(await registry.restUnused(101 * day, () => null), false)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
+    assert.equal(await registry.restUnused(130 * day, () => null), true)
+    // Leaving after a long visit is not staying away.
+    await registry.turnTier(ID.b, 'run', true, 131 * day)
+    for (const at of [150, 175]) await registry.restUnused(at * day, () => at * day)
+    await registry.left(ID.b, 200 * day, 200 * day)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
+  })
+
+  test('turning one switch on brings back no other whose thirty days are over, whether or not anything had looked', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'answer'] }))
+    await registry.turnTier(ID.b, 'run', true, 31 * day)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.unusedOff], [['read', 'run'], ['answer']])
+  })
+
+  test('a connection that only looks open is not being here: a computer that slept with it open counts from the last word', async () => {
+    const day = 24 * 60 * 60 * 1000
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    await registry.add(aBrowser('b', { createdAt: 0, lastSeenAt: 0, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(32 * day, () => 1 * day), true)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.lastSeenAt], [['read'], 1 * day])
+    // And its end, noticed after the wake, is when it last spoke: it never moves an earlier time later, or a later one back.
+    await registry.turnTier(ID.b, 'run', true, 33 * day)
+    await registry.left(ID.b, 40 * day, 41 * day)
+    await registry.left(ID.b, 2 * day, 41 * day)
+    assert.deepEqual([registry.get(ID.b)!.lastSeenAt, registry.get(ID.b)!.tiers], [40 * day, ['read', 'run']])
+    // A word that had waited in the socket all along and is read as the computer wakes makes up for nothing.
+    await registry.left(ID.b, 80 * day, 80 * day)
+    assert.deepEqual([registry.get(ID.b)!.lastSeenAt, registry.get(ID.b)!.tiers], [80 * day, ['read']])
+  })
+
+  test('a clock put right neither keeps a browser’s switches on for good nor takes one just turned on', async () => {
+    const day = 24 * 60 * 60 * 1000, year = 365 * day
+    const registry = await DeviceRegistry.open(join(dir, 'devices.json'))
+    // Seen and turned on while the clock ran a year ahead: once it is right, the thirty days start over from then.
+    await registry.add(aBrowser('b', { createdAt: 2 * year, lastSeenAt: 2 * year, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(year, () => null), false)
+    assert.deepEqual([registry.get(ID.b)!.tiers, registry.get(ID.b)!.createdAt], [['read', 'run'], 2 * year], 'which pairing it is does not change')
+    assert.equal(await registry.restUnused(year + 30 * day - 1, () => null), false)
+    assert.equal(await registry.restUnused(year + 30 * day, () => null), true)
+    // A pairing time that was only some days ahead comes true meanwhile, and adds nothing to the thirty.
+    await registry.add(aBrowser('r', { createdAt: year + 20 * day, lastSeenAt: null, tiers: ['read', 'run'] }))
+    assert.equal(await registry.restUnused(year, id => id === ID.b ? year : null), false)
+    await registry.restUnused(year + 30 * day, () => null)
+    assert.deepEqual(registry.get(ID.r)!.tiers, ['read'])
+    // Turned on now, though every other time it holds is still to come.
+    await registry.turnTier(ID.b, 'run', true, year + 31 * day)
+    assert.equal(await registry.restUnused(year + 32 * day, () => null), false)
+    assert.deepEqual(registry.get(ID.b)!.tiers, ['read', 'run'])
+  })
+
+  test('a restored file cannot widen a browser past its kind, wherever in the file it puts it', async () => {
     const path = join(dir, 'devices.json')
-    const wide = aBrowser('b', { tiers: ['read', 'run', 'answer', 'screen'] })
+    const wide = aBrowser('b', { tiers: ['read', 'run', 'answer', 'screen', 'signIn'] })
     // In the second list, as this build writes it; and in the phones' list with its kind still on it, as a hand might.
     for (const stored of [{ v: 1, devices: [], revoked: {}, others: [wide] }, { v: 1, devices: [wide], revoked: {} }]) {
       await writeFile(path, JSON.stringify(stored))
       const registry = await DeviceRegistry.open(path)
-      assert.deepEqual(registry.get(wide.id)?.tiers, ['read'], 'cut to the kind’s ceiling as it is read')
+      assert.deepEqual(registry.get(wide.id)?.tiers, ['read', 'run', 'answer'], 'cut to the kind’s ceiling as it is read')
       assert.equal(registry.get(wide.id)?.kind, 'browser')
       // Nor can any caller add to it afterwards.
-      assert.deepEqual((await registry.setTiers(wide.id, ['read', 'run', 'answer', 'screen']))?.tiers, ['read'])
+      assert.deepEqual((await registry.setTiers(wide.id, ['read', 'answer', 'screen', 'signIn']))?.tiers, ['read', 'answer'])
       assert.deepEqual((await registry.setTiers(wide.id, ['run']))?.tiers, [])
     }
     // An entry in the second list that calls itself a phone is not one: phones are read from `devices` alone.
@@ -235,9 +346,9 @@ describe('a browser or an assistant on the link', () => {
   /** Runs while a call is being answered, before its answer leaves. */
   let during: ((method: string) => Promise<unknown>) | null = null
   /** The desk, and the account's relay beside it: a browser's and an assistant's one way in, and a way in for a phone too. */
-  const start = async (confirmTimeoutMs = 400) => {
+  const start = async (confirmTimeoutMs = 400, surfaces: DeviceSurfaces = { browser, assistant }) => {
     service = await PhoneLinkService.start({
-      dir, policy, surfaces: { browser, assistant }, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
+      dir, policy, surfaces, host: '127.0.0.1', includeLoopback: true, name: 'Test desk', confirmTimeoutMs,
       call: async (method, _params, device) => { calls.push({ method, kind: device.kind ?? 'phone' }); await during?.(method); return { echoed: method } },
     })
     link?.stop()
@@ -339,6 +450,43 @@ describe('a browser or an assistant on the link', () => {
     silent.sim.close()
   })
 
+  test('a browser let in under older words keeps the older table until the person agrees again', async () => {
+    const wider: DeviceSurface = {
+      methods: { ...browser.methods, 'work/start': 'run' }, topics: { work: 'read', lead: 'read' }, agreement: 2, signals: new Set(['lead']),
+      event: (topic, data, device) => topic === 'lead' ? { moved: true } : { rows: (data as { rows: unknown }).rows, may: device.tiers.includes('run') },
+    }
+    await start(400, { browser: held => (held.agreed ?? 1) >= 2 ? wider : { ...browser, agreement: 2 }, assistant })
+    const { sim } = await enroll('browser', 'browser')
+    await allowNext()
+    await sim.next(m => m.t === 'enroll.ok')
+    assert.equal(service.devices()[0]!.agreed, 2, 'one let in now is let in under the words of now')
+    await service.setTiers(sim.id, ['read', 'run'])
+    assert.equal((await sim.request('work/start', {})).ok, true)
+    // The same word twice on a topic that only says something moved is two pieces of news; a state said twice is one.
+    service.publish('lead', {}); service.publish('lead', {}); service.publish('work', { rows: [1] }); service.publish('work', { rows: [1] })
+    const said = [await sim.next(m => m.t === 'evt'), await sim.next(m => m.t === 'evt'), await sim.next(m => m.t === 'evt')]
+    assert.deepEqual(said.map(m => [m.topic, m.data]), [['lead', { moved: true }], ['lead', { moved: true }], ['work', { rows: [1], may: true }]])
+    // What the device may do is read as it is when the event is cut, so a permission taken back is said.
+    await service.setTiers(sim.id, ['read'])
+    service.publish('work', { rows: [1] })
+    assert.deepEqual((await sim.next(m => m.t === 'evt')).data, { rows: [1], may: false })
+    // The same browser as a file from before those words has it: held to the older table, whatever tiers it carries.
+    await service.registry.add({ ...service.devices()[0]!, tiers: ['read', 'run', 'answer'], agreed: 1 })
+    assert.equal((await sim.request('work/start', {})).error.code, 'notOnPhoneSurface')
+    assert.equal(service.listening('lead'), false)
+    // Agreeing at the desk gives reading and nothing else: what it carried from before was never asked for in these words.
+    assert.equal(await service.agree(sim.id), true)
+    assert.deepEqual([service.devices()[0]!.agreed, service.devices()[0]!.tiers], [2, ['read']])
+    assert.equal((await sim.request('work/start', {})).error.code, 'tierNotGranted')
+    assert.equal(await service.turnTier(sim.id, 'run', true), true)
+    assert.equal((await sim.request('work/start', {})).ok, true)
+    // Said again, by a window that had not heard, it takes nothing away.
+    assert.equal(await service.agree(sim.id), true)
+    assert.deepEqual(service.devices()[0]!.tiers, ['read', 'run'])
+    assert.equal(await service.agree('nobody'), false)
+    sim.close()
+  })
+
   test('a browser is held to its own table and its own events, whatever tiers it carries', async () => {
     await start()
     const { sim } = await enroll('browser', 'browser')
@@ -351,9 +499,9 @@ describe('a browser or an assistant on the link', () => {
       assert.equal(answer.error.code, 'notOnPhoneSurface', method)
     }
     assert.deepEqual(calls, [{ method: 'work/read', kind: 'browser' }], 'nothing else reached the host')
-    // No tier can be added to it: the ceiling is its kind's.
+    // What the person turns on for it stops at its kind's ceiling, and opens nothing its table does not name.
     assert.equal(await service.setTiers(sim.id, ['read', 'run', 'answer', 'screen']), true)
-    assert.deepEqual(service.devices()[0]!.tiers, ['read'])
+    assert.deepEqual(service.devices()[0]!.tiers, ['read', 'run', 'answer'])
     assert.equal((await sim.request('work/start', {})).error.code, 'notOnPhoneSurface')
     // It hears its one topic, cut to what a browser is sent; a topic a phone hears is not a browser's.
     assert.equal(service.listening('work'), true)
@@ -711,10 +859,10 @@ describe('a browser or an assistant on the link', () => {
       await allowNext()
       await sim.next(m => m.t === 'enroll.ok')
       sim.close()
-      const { touch } = DeviceRegistry.prototype
+      const { signedIn } = DeviceRegistry.prototype
       let release = () => {}, asked = () => {}
       const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
-      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const held = t.mock.method(DeviceRegistry.prototype, 'signedIn', async function (this: DeviceRegistry, ...args: Parameters<typeof signedIn>) { asked(); await gate; return signedIn.apply(this, args) })
       const back = await PhoneSim.create(sim.key)
       await connect(back, sim.offer!.deskPub, kind === 'phone' ? 'nearby' : 'account')
       await back.auth()
@@ -729,7 +877,7 @@ describe('a browser or an assistant on the link', () => {
 
   test('one that is let in again while it is signing in comes in as what the desk holds now', async t => {
     await start()
-    const { touch } = DeviceRegistry.prototype
+    const { signedIn } = DeviceRegistry.prototype
     /** A phone signing in on this network, let in again as `change` says before its sign-in is through. */
     const letInAgain = async (change: (held: Device) => Device, remove: boolean) => {
       const { sim } = await enroll('phone')
@@ -738,7 +886,7 @@ describe('a browser or an assistant on the link', () => {
       sim.close()
       let release = () => {}, asked = () => {}
       const gate = new Promise<void>(resolve => { release = resolve }), signing = new Promise<void>(resolve => { asked = resolve })
-      const held = t.mock.method(DeviceRegistry.prototype, 'touch', async function (this: DeviceRegistry, ...args: Parameters<typeof touch>) { asked(); await gate; return touch.apply(this, args) })
+      const held = t.mock.method(DeviceRegistry.prototype, 'signedIn', async function (this: DeviceRegistry, ...args: Parameters<typeof signedIn>) { asked(); await gate; return signedIn.apply(this, args) })
       const back = await PhoneSim.create(sim.key)
       await connect(back, sim.offer!.deskPub, 'nearby')
       await back.auth()

@@ -447,6 +447,7 @@ export const MenuAccountRow = ({
   current,
   expanded,
   keepOpen,
+  disabled,
   onSelect,
 }: {
   mark?: ReactNode
@@ -458,10 +459,12 @@ export const MenuAccountRow = ({
   current?: boolean
   expanded?: boolean
   keepOpen?: boolean
+  /** Refused now; a string says why, as `MenuItem` does. */
+  disabled?: string | boolean
   onSelect: () => void
 }) => (
   <MenuItem icon={mark} label={<span data-menu-account-name="" data-identity={identity} title={identity}>{name}</span>} badge={tag}
-    value={figure ? <Text role={figure.kind === 'reading' ? 'muted' : 'meta'} tone={figure.tone} numeric={figure.kind === 'reading'}>{figure.text}</Text> : undefined} current={current} expanded={expanded} keepOpen={keepOpen} onSelect={onSelect} />
+    value={figure ? <Text role={figure.kind === 'reading' ? 'muted' : 'meta'} tone={figure.tone} numeric={figure.kind === 'reading'}>{figure.text}</Text> : undefined} current={current} expanded={expanded} keepOpen={keepOpen} disabled={disabled} onSelect={onSelect} />
 )
 
 /** A switch stays open; Base UI supplies checkbox-menu keyboard semantics. */

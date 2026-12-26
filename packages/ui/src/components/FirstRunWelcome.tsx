@@ -14,7 +14,7 @@ import {
   Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Menu, MenuItem, MenuNote, Popover, Row, Rows, Text,
 } from '../design'
 import { runtimeTint } from '../lib/accounts'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { chooseProjectForDraft } from './ComposerControls'
 import { FolderIcon } from './Icons'
 import { RuntimeFace } from './RuntimeFace'

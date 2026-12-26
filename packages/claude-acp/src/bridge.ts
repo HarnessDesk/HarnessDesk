@@ -56,6 +56,8 @@ import {
 
 import { SESSION_SOURCE, SESSION_SOURCE_CAPABILITY } from './session-source-wire.js'
 import { SESSION_LOADOUT, SESSION_LOADOUT_CAPABILITY } from './loadout-wire.js'
+import { ManagerDoor, MANAGER_MIN_CLAUDE_CODE } from './manager.js'
+import { MANAGER_CAPABILITY, MANAGER_OPEN, MANAGER_TURN } from './manager-wire.js'
 import { USAGE_READ, USAGE_CAPABILITY, UsageReader } from './usage.js'
 
 /**
@@ -1460,6 +1462,8 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
           skillShellGuard: this.#skillShellGuarded,
           [SESSION_SOURCE_CAPABILITY]: true,
           [SESSION_LOADOUT_CAPABILITY]: true,
+          // It can hold a conversation to the tools it is handed. False for a Claude Code older than what that rests on.
+          [MANAGER_CAPABILITY]: claudeCodeAtLeast(claudeCodeVersionFor(), MANAGER_MIN_CLAUDE_CODE),
           [TASKS_CAPABILITY]: true,
           [USAGE_CAPABILITY]: true,
           [SESSION_DELETE_CAPABILITY]: 'trash',
@@ -2172,6 +2176,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // Upstream registers the v1 methods, capabilities and connection-scoped
     // MCP transport together. Its handlers dispatch through this subclass.
     let agent: HarnessDeskClaudeAgent
+    const manager = new ManagerDoor(() => ({ ...process.env, ...SESSION_ENV }))
     const app = v1AgentApp(undefined, undefined, (client, mcp) => {
       agent = new HarnessDeskClaudeAgent(client, options, mcp)
       return agent
@@ -2185,8 +2190,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       .onRequest(TASKS_CLEAR, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(TASKS_CLEAR, ctx.params))
       .onRequest(DELEGATION_LIST, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(DELEGATION_LIST, ctx.params))
       .onRequest(ATTACHMENT_RECEIPT, (params: unknown) => params as Record<string, unknown>, (ctx) => agent.extMethod(ATTACHMENT_RECEIPT, ctx.params))
+      .onRequest(MANAGER_OPEN, (params: unknown) => params as Record<string, unknown>, (ctx) => manager.open(ctx.params, ctx.client))
+      .onRequest(MANAGER_TURN, (params: unknown) => params as Record<string, unknown>, (ctx) => manager.turn(ctx.params))
       .connect(stream)
-    void app.closed.then(() => agent?.dispose()).catch((error: unknown) => {
+    void app.closed.then(() => Promise.all([agent?.dispose(), manager.close()])).catch((error: unknown) => {
       const log = options.log ?? console.error
       log(`claude-acp: connection closed with an error: ${String(error)}`)
     })

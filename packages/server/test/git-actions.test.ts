@@ -15,6 +15,7 @@ import {
   deleteTag,
   diffRange,
   isAncestor,
+  landedRevision,
   discardFiles,
   fetch,
   listRemotes,
@@ -106,6 +107,21 @@ const seedRemote = async (): Promise<{ origin: string; work: string }> => {
   await git(work, 'push', '-qu', 'origin', 'main')
   return { origin, work }
 }
+
+test('a change already on a branch is found whatever the branch is called, and never through a name that is not one', async () => {
+  const dir = await seedRepo()
+  const since = await sha(dir, 'HEAD')
+  await writeFile(join(dir, 'a.txt'), 'the fix\n')
+  await git(dir, 'commit', '-qam', 'the fix')
+  const fix = await sha(dir, 'HEAD')
+  for (const name of ['main', 'release+1', 'é/{{x}}']) {
+    if (name !== 'main') await git(dir, 'branch', name)
+    assert.equal(await landedRevision(dir, name, since, [{ from: since, to: fix }]), fix, name)
+  }
+  for (const name of ['gone', 'main~0', 'main^{commit}', '../heads/main', '-n1', '']) {
+    assert.equal(await landedRevision(dir, name, since, [{ from: since, to: fix }]), null, name)
+  }
+})
 
 // -------------------------------------------------------------- refusals
 
@@ -554,6 +570,34 @@ test('merge binds the expected destination in the host before changing Git', asy
   const dir = await seedRepo()
   await git(dir, 'checkout', '-qb', 'release')
   await assert.rejects(merge(dir, 'main', 'main'), /destination branch changed/)
+})
+
+test('a person can merge into a branch with a non-ASCII name and verify the result', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'branch', '发布')
+  await git(dir, 'branch', 'größe')
+  await git(dir, 'checkout', '-qb', '試作')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'attempt')
+  const commit = await sha(dir, 'HEAD')
+
+  await git(dir, 'checkout', '-q', '发布')
+  for (const branch of ['发布', 'größe']) {
+    assert.deepEqual(await mergeVerified(dir, commit, branch, async () => () => {}), { branch, commit })
+    assert.deepEqual(await verifyMerge(dir, '試作', branch), { branch, commit })
+  }
+  assert.equal((await git(dir, 'branch', '--show-current')).trim(), '发布')
+})
+
+test('a merge leaves the destination tip alone if the host cannot resolve its name', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'release+1')
+  const before = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-qb', 'attempt')
+  await git(dir, 'commit', '--allow-empty', '-qm', 'attempt')
+  await git(dir, 'checkout', '-q', 'release+1')
+
+  await assert.rejects(merge(dir, 'attempt', 'release+1'), /not a usable revision name/)
+  assert.equal(await sha(dir, 'HEAD'), before)
 })
 
 test('merge returns the destination commit even when another checkout changes HEAD', async () => {
@@ -1356,6 +1400,27 @@ test('a base branch that moved on, or is checked out elsewhere, is refused and l
   await git(dir, 'worktree', 'add', '-q', linked, 'release')
   await assert.rejects(mergeVerified(dir, picked, 'release', async () => () => {}), /release is checked out in linked/)
   await assert.rejects(mergeVerified(dir, picked, 'no-such-branch', async () => () => {}), /There is no branch no-such-branch/)
+})
+
+test('a checkout switched while a person merge is prepared is neither merged into nor moved under its files', async () => {
+  const dir = await seedRepo()
+  await git(dir, 'checkout', '-qb', 'team-branch')
+  await writeFile(join(dir, 'attempt.txt'), 'chosen attempt\n')
+  await git(dir, 'add', '.')
+  await git(dir, 'commit', '-qm', 'attempt')
+  const picked = await sha(dir, 'HEAD')
+  await git(dir, 'checkout', '-q', 'main')
+  const before = await sha(dir, 'main')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'checkout', '-qb', 'other'); return () => {} }), /destination branch changed/)
+  assert.deepEqual([await sha(dir, 'main'), await sha(dir, 'other')], [before, before])
+  // Git has this one beside `main`: its name ends in a no-break space.
+  await git(dir, 'checkout', '-q', 'main')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'checkout', '-qb', 'main\u00a0'); return () => {} }), /destination branch changed/)
+  assert.equal(await sha(dir, 'HEAD'), before)
+
+  const linked = join(await tempDir(), 'linked')
+  await assert.rejects(mergeVerified(dir, picked, 'main', async () => { await git(dir, 'worktree', 'add', '-q', linked, 'main'); return () => {} }), /main is checked out in linked/)
+  assert.equal(await sha(dir, 'main'), before)
 })
 
 // ------------------------------------------------------- stage and discard

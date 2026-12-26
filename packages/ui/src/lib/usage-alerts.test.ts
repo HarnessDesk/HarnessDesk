@@ -100,6 +100,11 @@ describe('crossings', () => {
     expect(crossings(before, after, nameFor, RUNTIMES, NOON)).toEqual([])
   })
 
+  it('says nothing about a model nobody is using, whatever its limit crosses', () => {
+    const model = (usedPercent: number): UsageLane => lane({ id: 'weekly:fable', scope: 'Fable', usedPercent, inactive: true })
+    expect(crossings([report('claude', [model(79)])], [report('claude', [model(100)])], nameFor, RUNTIMES, NOON)).toEqual([])
+  })
+
   it('ignores a lane whose usage the source never reported', () => {
     const before = [report('claude', [lane({ usedPercent: 0, usageKnown: false })])]
     const after = [report('claude', [lane({ usedPercent: 99, usageKnown: false })])]
@@ -205,70 +210,25 @@ describe('conditionFor', () => {
     expect(condition?.handoff).toBeNull()
   })
 
-  it('offers the agent\'s own next account, in its pool\'s order, before a roomier stranger', () => {
-    const reports = [
-      report('codex', [lane({ usedPercent: 100 })], { reached: 'weekly' }),
-      report('codex-2', [lane({ usedPercent: 60 })]),
-      report('claude', [lane({ usedPercent: 5 })]),
-    ]
-    const condition = conditionFor(id('codex'), reports, nameFor, NOON, { prefer: [id('codex'), id('codex-2')] })
-    expect(condition?.handoff?.runtime).toBe(id('codex-2'))
-    // A sibling that is spent too is passed over for the roomiest elsewhere.
-    const spent = [reports[0]!, report('codex-2', [lane({ usedPercent: 100 })], { reached: 'weekly' }), reports[2]!]
-    expect(conditionFor(id('codex'), spent, nameFor, NOON, { prefer: [id('codex'), id('codex-2')] })?.handoff?.runtime).toBe(id('claude'))
-  })
-
-  it('offers a signed-in sibling that has no report yet', () => {
-    const reports = [
-      report('codex', [lane({ usedPercent: 100 })], { reached: 'weekly' }),
-      report('claude', [lane({ usedPercent: 5 })]),
-    ]
-    const condition = conditionFor(id('codex'), reports, nameFor, NOON, { prefer: [id('codex'), id('codex-2')] })
-    expect(condition?.handoff?.runtime).toBe(id('codex-2'))
-  })
-
-  it('offers the next sibling that is not out, however little room it has, as the pool would move', () => {
-    const reports = [
-      report('codex', [lane({ usedPercent: 100 })], { reached: 'weekly' }),
-      report('codex-2', [lane({ usedPercent: 90 })]),
-      report('claude', [lane({ usedPercent: 5 })]),
-    ]
-    const condition = conditionFor(id('codex'), reports, nameFor, NOON, { prefer: [id('codex'), id('codex-2')] })
-    expect(condition?.handoff?.runtime).toBe(id('codex-2'))
-  })
-
-  it('never falls back to an account that could not take a turn, however roomy its cached report', () => {
+  it('never offers a place it was told not to, however roomy its cached report', () => {
     const reports = [
       report('codex', [lane({ usedPercent: 100 })], { reached: 'weekly' }),
       report('codex-2', [lane({ usedPercent: 10 })]),
       report('claude', [lane({ usedPercent: 5 })]),
     ]
-    // codex-2 has signed out: its report is still cached, but it is not in
-    // `prefer` and cannot take a turn, so neither the pool nor the fallback offers it.
+    // Another account of the same agent, or one that signed out with its report still cached.
     const canTake = (runtime: RuntimeId) => runtime !== id('codex-2')
-    expect(conditionFor(id('codex'), reports, nameFor, NOON, { prefer: [], canTake })?.handoff?.runtime).toBe(id('claude'))
-    expect(conditionFor(id('codex'), reports, nameFor, NOON, { prefer: [], canTake: () => false })?.handoff).toBeNull()
+    expect(conditionFor(id('codex'), reports, nameFor, NOON, { canTake })?.handoff?.runtime).toBe(id('claude'))
+    expect(conditionFor(id('codex'), reports, nameFor, NOON, { canTake: () => false })?.handoff).toBeNull()
   })
 
-  it('offers the account after the spent one, wrapping, as the pool moves', () => {
-    const reports = [
-      report('codex', [lane({ usedPercent: 30 })]),
-      report('codex-2', [lane({ usedPercent: 100 })], { reached: 'weekly' }),
-      report('codex-3', [lane({ usedPercent: 50 })]),
-    ]
-    const prefer = [id('codex'), id('codex-2'), id('codex-3')]
-    expect(conditionFor(id('codex-2'), reports, nameFor, NOON, { prefer })?.handoff?.runtime).toBe(id('codex-3'))
-    const lastSpent = [reports[0]!, report('codex-2', [lane({ usedPercent: 40 })]), report('codex-3', [lane({ usedPercent: 100 })], { reached: 'weekly' })]
-    expect(conditionFor(id('codex-3'), lastSpent, nameFor, NOON, { prefer })?.handoff?.runtime).toBe(id('codex'))
-  })
-
-  it('offers nothing when the pool says to stop', () => {
+  it('offers nothing when the rule is to stop', () => {
     const condition = conditionFor(
       id('codex'),
       [report('codex', [lane({ usedPercent: 100 })], { reached: 'weekly' }), report('codex-2', [lane({ usedPercent: 10 })])],
       nameFor,
       NOON,
-      { prefer: [id('codex'), id('codex-2')], offer: false },
+      { offer: false },
     )
     expect(condition?.title).toBe('OpenAI Codex is out of quota')
     expect(condition?.handoff).toBeNull()
@@ -286,6 +246,38 @@ describe('conditionFor', () => {
     expect(condition?.title).toBe('Claude Code will run out before it refills')
     expect(condition?.detail).toContain('60% left')
     expect(condition?.detail).toContain('At the average pace this period')
+  })
+
+  it('says nothing about the agent when only one model’s own limit runs low', () => {
+    // Fable at 97% was announced as "Claude will run out", over a chat on another model (2026-12-24).
+    const low = lane({ id: 'weekly:fable', usedPercent: 97, resetsAt: NOON + 4.5 * DAY, scope: 'Fable' })
+    expect(conditionFor(id('claude'), [report('claude', [low])], nameFor, NOON)).toBeNull()
+    // With the account's own weekly beside it, that one is what is said.
+    const own = lane({ usedPercent: 96, resetsAt: NOON + 4.5 * DAY })
+    expect(conditionFor(id('claude'), [report('claude', [low, own])], nameFor, NOON)?.detail).toContain('Weekly has 4% left')
+  })
+
+  it('warns about the limit that runs out first, past a healthy session that leads the card', () => {
+    const session = lane({ id: 'session', label: 'Session', usedPercent: 10, windowMinutes: 300, resetsAt: NOON + 2.5 * 3_600_000 })
+    const weekly = lane({ usedPercent: 96, resetsAt: NOON + 4.5 * DAY })
+    const monthly = lane({ id: 'monthly', label: 'Monthly', usedPercent: 60, windowMinutes: 30 * 24 * 60, resetsAt: NOON + 20 * DAY })
+    const fable = lane({ id: 'weekly:fable', usedPercent: 97, resetsAt: NOON + 4.5 * DAY, scope: 'Fable' })
+    const condition = conditionFor(id('claude'), [report('claude', [session, monthly, weekly, fable])], nameFor, NOON)
+    expect(condition?.detail).toContain('Weekly has 4% left')
+    expect(condition?.left).toBe(4)
+    expect(condition?.key).toContain(':weekly:')
+    // The session is the one that ends first when it is the one going fast.
+    const racing = conditionFor(id('claude'), [report('claude', [{ ...session, usedPercent: 99 }, weekly])], nameFor, NOON)
+    expect(racing?.detail).toContain('Session has 1% left')
+    // A session with room and a week that lasts say nothing.
+    expect(conditionFor(id('claude'), [report('claude', [session, { ...weekly, usedPercent: 5 }, fable])], nameFor, NOON)).toBeNull()
+  })
+
+  it('is not out, and warns of nothing, because a model nobody is using is spent', () => {
+    const spent = lane({ id: 'weekly:fable', usedPercent: 100, resetsAt: NOON + 4.5 * DAY, scope: 'Fable', severity: 'critical', inactive: true })
+    expect(conditionFor(id('claude'), [report('claude', [lane({ usedPercent: 5 }), spent])], nameFor, NOON)).toBeNull()
+    // Alone it is no reading of the account, so it cannot say that the account is out.
+    expect(conditionFor(id('claude'), [report('claude', [spent])], nameFor, NOON)).toBeNull()
   })
 
   it('keys a condition on the window, not on the sentence that moves', () => {

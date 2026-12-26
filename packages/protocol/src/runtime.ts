@@ -7,6 +7,7 @@ import type { CeilingLevel } from './evidence.js'
 import type { ApprovalId, RuntimeId, SessionId, TurnId } from './ids.js'
 import type { UserContent } from './items.js'
 import type { ConfigOption, OptionValue } from './options.js'
+import type { ManagerControl, ManagerSession, ManagerSessionOptions } from './manager.js'
 import type { BackgroundTask } from './tasks.js'
 import type { FileMatch } from './wire.js'
 import type {
@@ -190,6 +191,12 @@ export interface AccountStatus {
    * none.
    */
   readonly unasked?: boolean
+  /**
+   * True when `accounts` is the last answer, because what says who is signed
+   * in could not be read just now. It is right to show, and no proof that the
+   * same account is still signed in.
+   */
+  readonly lastKnown?: boolean
 }
 
 /**
@@ -628,6 +635,13 @@ export interface RuntimeInfo {
   readonly ceilings?: Readonly<Partial<Record<CeilingLevel, CeilingControl>>>
   /** How this runtime holds a narrowed grant, per dimension; absent means it holds none and every list is asked. */
   readonly grantControls?: { readonly write?: GrantControl }
+  /** How this runtime holds a manager session (`AgentRuntime.openManager`); absent means it cannot hold one. */
+  readonly manager?: ManagerControl
+  /**
+   * `never`: the desk does not offer this agent for work it starts by itself while nobody is there. Absent: the person
+   * may switch that on for it, and until they do it is off.
+   */
+  readonly unattended?: 'never'
   readonly presentation: RuntimePresentation
   /**
    * Phase 12's stronger session contract: whether this runtime build can
@@ -1499,6 +1513,13 @@ export interface AgentRuntime {
   /** The runtime's configured hooks, with their trust state. Read-only. */
   listHooks?(cwd?: string): Promise<readonly HookInfo[]>
 
+  /**
+   * Open a conversation that can only talk and call the tools it is handed; see `ManagerSession`. Declared by
+   * `info.manager`. It is never listed, stored or resumed: the desk keeps the conversation and opens a new session
+   * when it needs one. Rejects with a `ManagerError`.
+   */
+  openManager?(options: ManagerSessionOptions): Promise<ManagerSession>
+
   createSession(options: SessionOptions): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
@@ -1548,6 +1569,13 @@ export interface AgentSession {
    * away is not missing: a call to it is answered with why it failed.
    */
   unofferedTools?(): readonly string[]
+
+  /**
+   * `options()` with the risk of a permission choice marked where the agent left it out and the adapter knows it, as
+   * `defaultSessionOptions` marks it. For the desk's own decisions; the window goes on drawing `options()`. Absent:
+   * `options()` says it all.
+   */
+  markedOptions?(): readonly ConfigOption[]
 
   /**
    * Start a turn. Resolves once the runtime has accepted the input.

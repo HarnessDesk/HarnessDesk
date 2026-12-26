@@ -4,7 +4,7 @@ import { mayBeDocument } from '../state/committed-document'
 import { ToolProse, ToolSection, ToolFold, ToolBodyPinnedFoot, SectionHead, ListRows, ListRow } from '../design'
 import { PluginIcon, ShieldIcon, AgentIcon, CheckIcon, UserIcon } from './Icons'
 import { openExternal } from '../lib/desktop'
-import { checkoutWait, type FindingRoundPublication, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
+import { checkoutWait, type FindingRoundPublication, type FindingView, type FlowCheckAttempt, type GoalState } from '@harnessdesk/protocol'
 import { attemptWords, runTimeline, type RunTimelineInput } from '../lib/run-timeline'
 import { costWords, runSeatCosts } from '../lib/run-cost'
 import { runStateWord } from '../lib/run-state'
@@ -46,6 +46,8 @@ export interface RunInspectorProps {
    * Unset once every finding has been read. With no `input.findings` at all nothing has landed, so `reading`.
    */
   findingsRead?: 'reading' | 'failed'
+  /** What this run still leaves open, for a person's step that is waiting: the same list its question shows. */
+  findingsLeft?: FindingsLeft | null
   /**
    * Why this check's attempts are not in `input.attempts`: they are still being `read`, or the read `failed`. Incomplete
    * histories are card-scoped on `input.incompleteAttempts` so another check's damaged record does not taint this one.
@@ -53,17 +55,20 @@ export interface RunInspectorProps {
   attemptsRead?: 'reading' | 'failed'
 }
 
-import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
+import { FlowConsentFacts, FlowOutputFacts, Button, SummaryList, SummaryItem, Chip, CodeText, MiddleTruncate, Note, FormStack, ChangeStats, PanelBody, SectionBody, PanelFooter, PanelFrame, PanelRow, ToolBodyControls, ToolEntries, Progress, RunStateChip, stateTone, Text, type Tint } from '../design'
 import { commandShown } from '../lib/projects'
 import { sanitizeText } from '../lib/sanitize'
 import { wordOf } from '../lib/agents'
+import { approvedInPlace, runStopper, shownOutcome, stoppedWords } from '@harnessdesk/client/views'
 import { flowModel } from '../lib/flow-model'
+import { shownRow } from '../lib/flow-overlay'
 import { ROLE_KIND_WORDS } from '../lib/shapes'
-import { lifecycleWords } from '../lib/findings'
+import { lifecycleWords, moreLeft } from '../lib/findings'
+import type { FindingsLeft } from '../state/findings-left'
 import { reviewPublication } from '../lib/review-publication'
 import { ReviewPublicationActions, type ReviewActionsTarget } from './ReviewPublicationActions'
 import { commitDate } from '../lib/git-refs'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 import { useState, type ReactNode } from 'react'
 import { RunAgain } from './RetryCheck'
 import { isRecordState, RECORD_REASON } from '../lib/team-record'
@@ -111,16 +116,12 @@ const detailWords = (detail: string | null | undefined): string | null => {
 }
 
 /** Frozen step declarations and recorded detail; no transcript copies or guessed results. */
-export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
+export const RunInspector = ({ inspectionOnly = false, home, teamState, input, waiting, selectedRow, onSelect, doing, seats, onAbandon, onStop, onAnswer, onPickAttempt, publication, reviewActions, findingsRead, findingsLeft, attemptsRead, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution, cards, evidence } = input
   const model = runTimeline(input)
   const stepId = selectedRow?.startsWith('step:') ? selectedRow.slice(5) : null
   const declaredRole = execution.document.flow.roles.find(one => one.id === stepId)
-  const latestStepRound = declaredRole ? execution.rounds.filter(one => one.role === declaredRole.id).sort((a, b) => b.n - a.n)[0] : undefined
-  // Keep a selected future step attached to its first/newest recorded card as
-  // the Run advances, without changing the person's retained step selection.
-  const selected = model.rows.find(row => row.id === selectedRow)
-    ?? (latestStepRound ? model.rows.find(row => row.round === latestStepRound.n && ['card', 'check', 'person', 'job', 'consent'].includes(row.kind)) : undefined)
+  const selected = shownRow(execution, model.rows, selectedRow)
   const round = execution.rounds.find(one => one.n === selected?.round)
   const card = cards.find(one => one.id === selected?.card)
   const duration = selected?.durationMs ?? (selected?.working && selected.since !== null ? Math.max(0, Date.now() - selected.since) : null)
@@ -130,9 +131,10 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     && (selected?.kind === 'findings' || one.origin.card === selected?.card))
   // None is only said of a read that is whole: until then, say what is happening to it instead.
   const unread = findingsRead ?? (input.findings ? undefined : 'reading')
-  const showFindings = <Section title="Findings">{findings.length ? findings.map(finding => <div key={finding.id} className="flex min-w-0 flex-col gap-1">
+  const listOf = (all: readonly FindingView[]): ReactNode => <ToolEntries entries={all.map(finding => ({ key: finding.id, content: <>
     <Words>{finding.title}</Words><Text role="meta">{lifecycleWords(finding)}{finding.inactiveReason ? ' · Not published' : ''}</Text><Words fold>{finding.body}</Words>{finding.problem && <Words>{finding.problem}</Words>}
-  </div>) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
+  </> }))} />
+  const showFindings = <Section title="Findings">{findings.length ? listOf(findings) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
   const abandon = onAbandon && card
@@ -141,10 +143,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   // Until a selected step has a recorded card, inspect its frozen declaration
   // without presenting planned answers as live actions.
   if (declaredRole && !selected) {
+    const hasRound = execution.rounds.some(round => round.role === declaredRole.id)
     const step = flowModel(execution.document.flow, { home }).steps.find(one => one.id === declaredRole.id)!
     return <div data-slot="run-inspector">
-      <ToolSection key={selectedRow} label={sanitizeText(step.name)} fold value={latestStepRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
-        <ToolProse>{latestStepRound ? 'This round has no recorded card yet.' : 'This step has not opened a round.'}</ToolProse>
+      <ToolSection key={selectedRow} label={sanitizeText(step.name)} wrapLabel fold value={hasRound ? 'No card recorded' : 'Not reached'}><FormStack spacing="section">
+        <ToolProse>{hasRound ? 'This round has no recorded card yet.' : 'This step has not opened a round.'}</ToolProse>
         <SummaryList surface="panel">
           <SummaryItem label="Kind">{ROLE_KIND_WORDS[step.kind]}</SummaryItem>
           {declaredRole.kind === 'person' && declaredRole.outcomes.length > 0 && <SummaryItem label="Outcomes">{declaredRole.outcomes.map(wordOf).map(sanitizeText).join(' · ')}</SummaryItem>}
@@ -197,16 +200,26 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     const earlier = round ? execution.rounds.filter(one => one.n < round.n).sort((a, b) => b.n - a.n)[0] : undefined
     const waitedOn = cards.filter(one => one.id !== card.id && card.dependsOn.includes(one.id) && (one.handoff || one.note))
     const answering = waitedOn.length > 0 ? waitedOn : cards.filter(one => earlier?.cards.includes(one.id) && (one.handoff || one.note))
+    // The step's sentence only counts them, and which they are is what the answer turns on. Once answered, the count is history and today's list is not it.
+    const left = door ? findingsLeft : null
     body = <>{detailWords(card.detail) && <Section title="Step"><Words>{detailWords(card.detail)!}</Words></Section>}
+      {left && (left.read === 'failed' || left.page === null || left.page.rows.length > 0 || left.page.problem) && <Section title="Findings still open">
+        {left.read === 'failed' && <Note tone="warn" action={<Button variant="secondary" size="sm" onClick={left.again}>Try again</Button>}>{left.page ? 'They could not be read again, so this list may be out of date.' : 'They could not be read.'}</Note>}
+        {left.page === null && left.read === 'reading' && <Text role="meta" as="div">Reading findings…</Text>}
+        {left.page?.problem && <Words>{left.page.problem}</Words>}
+        {left.page && left.page.rows.length > 0 && listOf(left.page.rows)}
+        {left.page?.next && <Text role="meta" as="div">{moreLeft(left.page)}</Text>}
+      </Section>}
       {answering.length > 0 && <Section title="What you are answering">{answering.map(one => answering.length === 1
         ? <Words key={one.id} fold>{(one.handoff || one.note)!}</Words>
         : <div key={one.id}><Text role="meta">From #{one.id}</Text><Words fold>{(one.handoff || one.note)!}</Words></div>)}</Section>}
       {door && onAnswer && onPickAttempt
         // The answer, its note and Abandon stay in view while a long proposal scrolls above them (sam-52).
-        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
+        ? <ToolBodyPinnedFoot><Section title="Your answer"><StepAnswer key={JSON.stringify([execution.id, card.id])} door={door} waiting={left?.page === null && left.read === 'reading'} onAnswer={onAnswer} onPickAttempt={onPickAttempt} /></Section>
           {abandon}</ToolBodyPinnedFoot>
-        : <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(wordOf).join(' · ') : 'Not recorded'}</Words></Section>}
-      {card.outcome && <Section title="Answer"><Words>{wordOf(card.outcome)}</Words>
+        // A step that was given up can take no answer any more.
+        : card.state !== 'abandoned' && <Section title="Outcomes"><Words>{role?.kind === 'person' ? role.outcomes.map(one => wordOf(one === card.outcome && approvedInPlace(card) ? 'approved' : one)).join(' · ') : 'Not recorded'}</Words></Section>}
+      {card.outcome && <Section title="Answer"><Words>{wordOf(shownOutcome(card)!)}</Words>
         {/* The note given with the answer, which the next step reads; a merge's receipt is not a note (sam-57). */}
         {card.handoff && !comparisonMergeOf(execution.id, [card]) && <Words fold>{`${card.outcome === 'revise' ? 'You asked for a revision' : 'Your note'}: ${card.handoff}`}</Words>}</Section>}
       {!(door && onAnswer && onPickAttempt) && abandon}
@@ -243,7 +256,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
     return <RunSummary input={input} waiting={waiting} selectedRow={null} seats={seats} faces={faces} faceTints={faceTints} pullRequest={pullRequest} flowFile={flowFile} />
   }
   return <div data-slot="run-inspector" className="min-h-0 min-w-0 flex-1">
-    <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
+    <ToolSection key={selected?.id ?? selectedRow} label={sanitizeText(title)} wrapLabel fold value={selected?.status ? sanitizeText(selected.status) : undefined}><FormStack spacing="section">
       {/* The head carries a state whole; only a sentence, which it cuts, is said again in full. */}
       {card && selected?.status && selected.status.length > HEAD_STATUS && <ToolProse>{sanitizeText(selected.status)}</ToolProse>}
       {round && <Section title={roundWords(execution, round.n)}><Words>{model.rows.find(row => row.kind === 'round' && row.round === round.n)?.detail ?? 'Progress not recorded'}</Words></Section>}
@@ -287,7 +300,8 @@ const HEAD_STATUS = 20
 const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullRequest, flowFile }: RunInspectorProps) => {
   const { execution } = input
   const checkout = checkoutWait(execution)
-  const reason = checkout?.summary ?? execution.reason
+  const stopper = runStopper(execution.end)
+  const reason = checkout?.summary ?? (stopper ? stoppedWords(stopper, execution.reason) : execution.reason || null)
   const { header, rows } = runTimeline(input)
   const budget = execution.findings?.budget
   const extra = execution.findings?.extraRound

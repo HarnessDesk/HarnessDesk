@@ -57,7 +57,7 @@ import {
   TranscriptIcon,
   ZapIcon,
 } from './Icons'
-import { ModelMark, RuntimeMark } from './BrandIcons'
+import { ModelMark, RuntimeMark } from './RuntimeBrandIcons'
 import { Menu, MenuGroup, MenuItem, MenuLabel, MenuNote, MenuSearch, MenuSeparator, MenuToggle, RefusedAction, Submenu, useMenuClose } from '../design'
 import { useOptionConfirm } from './OptionConfirm'
 import { useShell } from '../panels/views'

@@ -1,3 +1,4 @@
+import { formatDuration } from '../lib/duration'
 import { useMemo, useState } from 'react'
 
 import { continueStoppedTurnContent, sessionKey, stoppedTurnLine, type Session, type Turn } from '@harnessdesk/protocol'
@@ -24,10 +25,6 @@ import styles from './Conversation.module.css'
  * clock's tooltip: every one comes from the runtime, and anything the runtime
  * did not report is absent rather than guessed at.
  */
-
-/** A duration, in the shortest unit that still reads as one figure — "496ms", "1.2s", "3m". Shared with any live line that reads the same clock. */
-export const formatDuration = (ms: number): string =>
-  ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`
 
 /** Items that represent work, as opposed to the prose describing it. */
 const STEP_TYPES = new Set(['command', 'fileChange', 'toolCall', 'webSearch'])

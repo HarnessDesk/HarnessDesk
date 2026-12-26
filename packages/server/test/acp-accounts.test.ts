@@ -204,6 +204,8 @@ for (const rows of [
     for (const row of rows) {
       assert.equal(accounts.canAdd(row.id), false)
       assert.equal(accounts.slotOf(row.id), null)
+      // It still says it is an account of another row, where it names one that is not itself.
+      assert.equal(accounts.isAccountRow(row.id), row.accountOf !== row.id)
     }
   })
 }

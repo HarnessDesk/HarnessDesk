@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { createLeadJournal, type LeadPermissionCall, type LeadPermissionContext } from '@harnessdesk/lead'
 import { leadMessageEnvelope, itemId, turnId } from '@harnessdesk/protocol'
-import { evidenceDesk, until } from './fixtures/evidence-desk.js'
+import { evidenceDesk, until, personLooks } from './fixtures/evidence-desk.js'
 
 const rig = async (t: TestContext) => {
   const desk = await evidenceDesk(t, { leadEnabled: true })
@@ -22,6 +22,7 @@ const rig = async (t: TestContext) => {
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
   const session = await desk.host.call('session/create', { runtime: desk.runtime.info.id, options: { cwd: project.path } })
   desk.host.registry.delete(desk.runtime.info.id, session.id)
   let actualCwd = foreign, reads = 0, sends = 0

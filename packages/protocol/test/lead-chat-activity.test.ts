@@ -10,7 +10,9 @@ test('chat activity validates bounded identity, project and three states', () =>
   for (const patch of [{ id: '' }, { id: 'x'.repeat(301) }, { project: '' }, { project: 'x'.repeat(4097) }, { state: 'complete' }, { state: null }, { stage: 'needs-you' }])
     assert.throws(() => parse!({ ...value, ...patch }), protocol.ValidationError)
   assert.deepEqual(protocol.parseClientMessage({ id: 1, method: 'client/subscribe', params: { topics: ['chats'], scope: { project: value.project } } }).params,
-    { topics: ['chats'], scope: { project: value.project, team: undefined, run: undefined } })
+    { topics: ['chats'], scope: { project: value.project, team: undefined, run: undefined, chats: undefined } })
+  assert.equal((protocol.parseClientMessage({ id: 1, method: 'client/subscribe', params: { topics: ['chats'], scope: { project: value.project, chats: 'desk' } } }).params as { scope: { chats?: string } }).scope.chats, 'desk')
+  assert.throws(() => protocol.parseClientMessage({ id: 1, method: 'client/subscribe', params: { topics: ['chats'], scope: { chats: 'all' } } }), protocol.ValidationError)
 })
 
 test('an older host chat event without stage remains readable', () => {

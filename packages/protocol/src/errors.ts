@@ -293,3 +293,29 @@ export class NoModelsAvailableError extends Error {
 }
 
 export const isNoModelsAvailable = (error: unknown): boolean => wireCodeOf(error) === NO_MODELS_AVAILABLE
+
+/**
+ * Marks an agent's own answer to the request that opens a conversation, where that answer is a refusal: a JSON-RPC
+ * error (a number for its code), or no models to open one on. Only the adapter knows which request an error came from.
+ * A refusal of something asked later (an effort, a mode) comes back in the same shape with the conversation already
+ * made, and is never marked, nor is a timeout, a lost link or a process that ended.
+ */
+export const refusedToOpen = <E>(error: E): E => {
+  const said = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
+  if (typeof said === 'object' && said !== null && said.exitCode === undefined && (typeof said.rpcCode === 'number' || typeof said.code === 'number' || isNoModelsAvailable(said))) {
+    Object.assign(said, { openedNone: true })
+  }
+  return error
+}
+
+/** Whether a failed start is known to have made no conversation. Without the mark, one may be there. */
+export const openedNone = (error: unknown): boolean => (error as { readonly openedNone?: unknown } | null)?.openedNone === true
+
+/**
+ * Marks an agent's own refusal to work for want of a sign-in, by the adapter that read it, on the very error that is
+ * thrown. The account's status keeps an earlier refusal, so it cannot say why this attempt failed; the mark does. The
+ * error keeps its words and its code.
+ */
+export const asSignInRefusal = <E extends Error>(error: E): E => Object.assign(error, { signInRefused: true as const })
+export const isSignInRefusal = (error: unknown): boolean =>
+  error instanceof Error && (error as { readonly signInRefused?: unknown }).signInRefused === true

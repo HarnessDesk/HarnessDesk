@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { runtimeId } from '@harnessdesk/protocol'
+import { TopBarOutlet, TopBarProvider } from '../panels/top-bar'
 import { AppStore } from '../state/store'
 import { StoreProvider } from '../state/context'
 import { MainPages } from './MainPages'
@@ -29,7 +30,7 @@ const libraryStore = (): AppStore => {
   store.transport.request = (async (method: string) => {
     if (method === 'library/read') return { generatedAt: 1, home: '/home/u', runtimes: [], locations: [], entries: [], gaps: [] }
     if (method === 'library/usage') return { generatedAt: 1, sessionsScanned: 0, skills: {} }
-    if (method === 'agent/list' || method === 'agent/seat/dry') return []
+    if (method === 'agent/list' || method === 'agent/seat/dry' || method === 'audit/query') return []
     return {}
   }) as typeof store.transport.request
   store.loadAgents = vi.fn(async () => {})
@@ -69,6 +70,38 @@ it('Back to Customize steps onto the skill detail it came from, not a fresh Skil
   // A visit to the section would have dropped the id and pushed, not stepped.
   expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'library', section: 'skill', id: 'code-review' })
   expect(store.getSnapshot().workbench.navigation.back.length).toBe(before - 1)
+})
+
+it('opens the import dialog once per request across Changes made here', async () => {
+  const store = libraryStore()
+  store.openDestination({ kind: 'library', section: 'skill' })
+  const draw = (intent: number) => act(async () => root.render(
+    <StoreProvider store={store}><TopBarProvider>
+      <MainPages onSignIn={() => {}} onNewTeam={() => {}} libraryImportIntent={intent} />
+      <TopBarOutlet owner="destination:library" fallback={{ place: 'Customize', more: () => null }} />
+    </TopBarProvider></StoreProvider>,
+  ))
+  const dialog = () => document.body.querySelector('[role="dialog"][aria-label="Import between runtimes"]')
+  const press = async (label: string, selector = 'button') => {
+    const button = [...document.body.querySelectorAll<HTMLElement>(selector)].find(one => one.textContent === label)
+    expect(button).toBeDefined()
+    await act(async () => button!.click())
+    await settle()
+  }
+
+  await draw(1)
+  expect(dialog()).not.toBeNull()
+  await press('Cancel', '[role="dialog"] button')
+  expect(dialog()).toBeNull()
+
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click())
+  await press('Changes made here…', '[role="menuitem"]')
+  await press('Back to Customize')
+  expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'library', section: 'skill' })
+  expect(dialog()).toBeNull()
+
+  await draw(2)
+  expect(dialog()).not.toBeNull()
 })
 
 

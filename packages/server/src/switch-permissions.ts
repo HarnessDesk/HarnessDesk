@@ -1,4 +1,4 @@
-import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { HOST_APPROVALS_OPTION_ID, refuseOptionValue, type AgentSession, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 import { fallbackValue } from './option-fallback.js'
 
 export const isSwitchPermission = (option: ConfigOption): boolean =>
@@ -17,6 +17,25 @@ const allowsWithoutAsking = (option: ConfigOption, value: OptionValue): boolean 
   option.id === HOST_APPROVALS_OPTION_ID && value === 'allow'
 
 const widened = (option: ConfigOption, value: OptionValue): boolean => elevated(option, value) || allowsWithoutAsking(option, value)
+
+/**
+ * Whether a conversation is known to stand on permission settings that leave the approving to the person: none lets
+ * its agent do more than it would by itself or answers in the person's place. One that shows no such setting, stands
+ * on a value it does not list, or on one its agent left out when it ranked them by care, does not say how it stands,
+ * and is not known to.
+ */
+export const leavesApproving = (options: readonly ConfigOption[]): boolean => {
+  const held = permissions(options)
+  return held.length > 0 && held.every(option => !widened(option, option.currentValue) && placed(option))
+}
+
+const placed = (option: ConfigOption): boolean => option.type === 'boolean' || option.choices.some(choice => choice.value === option.currentValue) &&
+  (!option.carefulOrder || option.carefulOrder.includes(option.currentValue) || option.currentValue === option.collaboration?.planValue)
+
+/** `leavesApproving` of an open conversation, as it stands at this moment. One that cannot say is not known to. */
+export const asksThePerson = (live: AgentSession): boolean => {
+  try { return leavesApproving(live.markedOptions?.() ?? live.options()) } catch { return false }
+}
 
 /**
  * The setting a switch to another agent counts as ordinary: the first that widens nothing of the value its agent

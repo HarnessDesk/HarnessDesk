@@ -50,3 +50,15 @@ test('the Lead door refuses every run call but a stop while a request awaits its
   awaits = false
   for (const request of [start, send, flow, workspace]) assert.equal(await authority.authorize(request), null)
 })
+
+test('the Lead may have finished work checked, and may not press for the person, approve a command or judge a line', async t => {
+  const directory = await mkdtemp('/tmp/hd-chat-authority-')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const project = await realpath(directory)
+  const host = { clientScopeViews: () => [], call: async () => { throw new Error('Not needed.') } } as unknown as Pick<Host, 'call' | 'clientScopeViews'>
+  const authority = await createLeadClientAuthority({ host, project, owned: [] })
+  const asks = (method: string, params: object) => authority.authorize({ id: 0, method, params } as never)
+  assert.equal(await asks('lead/work/check', { id: 'work-1', line: 'line-1' }), null)
+  for (const [method, params] of [['lead/work/check', { id: 'work-1', asked: true }], ['lead/work/approve', { id: 'work-1', line: 'line-1' }], ['lead/work/judge', { id: 'work-1', line: 'line-1', say: 'checked' }]] as const)
+    assert.notEqual(await asks(method, params), null, method)
+})

@@ -19,6 +19,7 @@ import { RepositoryMenuRepairsPreview } from './repository-menu-repairs'
 import { WorkspaceRecoveryPreview } from './workspace-recovery'
 import { CurrentPagePreview, PagePreview } from './page-preview'
 import { DashboardDestinationFixture } from './dashboard-destination-fixture'
+import { withAwaySwitches } from './away-fixture'
 import { SettingsPreview as Settings, RuntimesPreview as RuntimesSection, WorkspacesPreview as WorkspacesSection } from './settings-pages'
 import { FRAME } from '../design'
 import { NativeServersPreview } from './native-servers'
@@ -588,9 +589,9 @@ const RuntimesPreview = () => {
   const own = useMemo(() => {
     // `?key-scene=` puts DeepSeek's key where one of the sign-in scenes does.
     const query = new URLSearchParams(window.location.search)
-    if (query.get('accounts') === 'pool') return previewStore(accountPoolSeed())
+    if (query.get('accounts') === 'pool') return withAwaySwitches(previewStore(accountPoolSeed()))
     const scene = query.get('key-scene')
-    return previewStore(runtimesSeed(SIGN_IN_SCENES.find((one) => one === scene)))
+    return withAwaySwitches(previewStore(runtimesSeed(SIGN_IN_SCENES.find((one) => one === scene))))
   }, [])
   return (
     <StoreProvider store={own}>

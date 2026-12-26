@@ -23,7 +23,9 @@ import type {
   FlowPermission,
   FlowSeat,
   FlowSeatRecord,
+  FlowStoppedVia,
   Intent,
+  FlowLanded,
   ReviewCandidate,
   ReviewInput,
   RuntimeId,
@@ -222,12 +224,15 @@ export const runCheck = async (
   where: Parameters<typeof runCommand>[1],
 ): Promise<{ readonly status: number | null }> => ({ status: (await runCommand(command, where)).exit })
 
+/** The kinds of paired device that start a saved Flow through a door of their own, as each stamps its Runs. */
+export type DeviceDoor = 'phone' | 'browser' | 'assistant'
+
 /**
  * The Run a paired device's request started, by the stamp the host wrote on it: the newest one, and only one started at or
  * after `since`, the moment its key was admitted. A key is forgotten after two days and may then be used again, so an
  * older Run can carry the same stamp; it is not the answer to a later request. `runs` are oldest first.
  */
-export const newestDeviceRun = <R extends Pick<FlowExecution, 'startedBy' | 'startedAt'>>(runs: readonly R[], via: 'phone' | 'assistant', device: string, request: string, since = 0): R | undefined =>
+export const newestDeviceRun = <R extends Pick<FlowExecution, 'startedBy' | 'startedAt'>>(runs: readonly R[], via: DeviceDoor, device: string, request: string, since = 0): R | undefined =>
   runs.findLast(one => one.startedBy?.via === via && one.startedBy.client === device && one.startedBy.request === request && (one.startedAt ?? 0) >= since)
 
 /**
@@ -410,17 +415,17 @@ export class Flows implements TeamFlows {
   phoneDoneRuns(): FlowExecution[] { return this.#executions?.phoneDoneRuns() ?? [] }
 
   /** The Run a paired device's request started, found by the stamp the host wrote on it (`startedBy`); null when none was made. */
-  startedFromDevice(via: 'phone' | 'assistant', device: string, request: string, since = 0): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
+  startedFromDevice(via: DeviceDoor, device: string, request: string, since = 0): { readonly id: string; readonly goal: string; readonly running: boolean } | null {
     const run = newestDeviceRun(this.#executions?.runs() ?? [], via, device, request, since)
     return run ? { id: run.id, goal: run.goal, running: run.state === 'running' } : null
   }
 
   /**
-   * How many starts phones made at a time `when` accepts: the day's count, read from the Runs themselves. A start
+   * How many starts phones and browsers made at a time `when` accepts: the day's count, read from the Runs themselves. A start
    * that ended before its Team was made is not one (`phoneStartStands`): its place in the day was given back.
    */
   phoneStartsWhere(when: (ms: number) => boolean): number {
-    return (this.#executions?.runs() ?? []).filter(one => one.startedBy?.via === 'phone' && one.startedAt !== undefined && when(one.startedAt) &&
+    return (this.#executions?.runs() ?? []).filter(one => (one.startedBy?.via === 'phone' || one.startedBy?.via === 'browser') && one.startedAt !== undefined && when(one.startedAt) &&
       phoneStartStands({ goal: one.goal, running: one.state === 'running' })).length
   }
 
@@ -510,7 +515,7 @@ export class Flows implements TeamFlows {
       ? step.outcomes.filter(outcome => attempts.some(one => one.outcomes.includes(outcome)))
       : recommended.outcomes : step.outcomes
     const current = this.#team.stateFor(goal).intents.find(one => one.id === card)
-    return { outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
+    return { ...(intent.detail ? { detail: intent.detail } : {}), outcomes, open: step.live && (current?.state === 'open' || current?.state === 'claimed'),
       reviewInApp: step.review === true || (attempts !== undefined && !recommended), pullRequests, ...(attempts ? { attempts } : {}) }
   }
 
@@ -534,8 +539,14 @@ export class Flows implements TeamFlows {
     return this.#executions?.personReviewAdmitted(goal, card, round) ?? false
   }
 
-  personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
-    return this.#review?.personCandidates(run, card) ?? Promise.resolve([])
+  async personReviewCandidates(run: string, card: number): Promise<readonly ReviewCandidate[]> {
+    const candidates = await this.#review?.personCandidates(run, card) ?? []
+    return this.#executions?.withLanded(run, card, candidates) ?? candidates
+  }
+
+  /** What of a Run's own is already on the branch its person's open step would merge into (#2932). */
+  landedAt(run: string): Promise<FlowLanded | null> {
+    return this.#executions?.landedAt(run) ?? Promise.resolve(null)
   }
 
   /** Records the pick, then answers the person's card through the Board's own Team action. */
@@ -570,7 +581,9 @@ export class Flows implements TeamFlows {
       const merged = merge
         ? await this.#port.mergePersonAttempt!(stored.goal, picked.at, expectedBranch, prepare)
         : await this.#port.verifyPersonMerge(stored.goal, picked.at, expectedBranch)
-      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now() } })
+      context = JSON.stringify({ comparisonMerge: { version: 1, run, card: picked.card, revision: picked.at, ...merged, at: now(),
+        // The Team worked on this branch itself: the answer approves the change there, and nothing was merged.
+        ...(!merge && (picked.branch === merged.branch || this.#executions?.askedInPlace(run, card, { branch: merged.branch, at: picked.at })) ? { already: true } : {}) } })
     }
     return this.#review.decidePerson(stored.goal, run, card, candidate, verdict, async () => {
       const key = `${run}:${card}`
@@ -602,9 +615,9 @@ export class Flows implements TeamFlows {
   readonly #verifiedPersonMerges = new Set<string>()
 
   /** Runs an interrupted check again, once a person has reviewed it. The only way a v2 check ever runs a second time. */
-  retryCheck(run: string, card: number, approved?: CheckRetry): Promise<FlowExecution> {
+  retryCheck(run: string, card: number, approved?: CheckRetry, stillAllowed?: () => void): Promise<FlowExecution> {
     if (!this.#executions) throw new Error(`There is no flow run ${run}.`)
-    return this.#executions.retryCheck(run, card, approved)
+    return this.#executions.retryCheck(run, card, approved, stillAllowed)
   }
 
   /** Sends a person review card whose branch moved after its approving review back for another agent review. */
@@ -635,9 +648,9 @@ export class Flows implements TeamFlows {
    * the run is stopped for good: asking again has to finish it, and a run
    * that settled around an unfinished batch has a Stop that reaches that too.
    */
-  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person'): Promise<FlowExecution> {
+  async stopRun(id: string, why?: string, by: 'person' | 'desk' = 'person', via?: FlowStoppedVia): Promise<FlowExecution> {
     if (!this.#executions?.stored(id)) throw Object.assign(new Error(`There is no flow run ${id}.`), { wireCode: 'runMissing' })
-    const stopped = await this.#executions.stop(id, why, by)
+    const stopped = await this.#executions.stop(id, why, by, via)
     for (const listener of this.#runStopped) await listener(id)
     return stopped
   }
@@ -1534,6 +1547,11 @@ export class Flows implements TeamFlows {
       })
     }
     this.#save(run.id)
+  }
+
+  /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
   }
 
   /**

@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { PhoneActProblem } from '@harnessdesk/protocol'
@@ -13,7 +14,9 @@ import type { PhoneActProblem } from '@harnessdesk/protocol'
  * phone is told to look before sending again, never that it failed. The same holds for an action whose outcome is not
  * known (`PhoneActUnsettled`): it may have happened. Only a refusal that is known to have done nothing frees its key.
  *
- * The file holds keys, what each was for and the small answer. It never holds the words a phone sent.
+ * The file holds keys, what each was for and the small answer. It never holds the words a phone sent. Only a file that
+ * is not there is an empty one: while it cannot be read no key is used and nothing is written over it, and one that is
+ * damaged is set aside under another name, never deleted.
  */
 
 const KEPT_MS = 48 * 60 * 60 * 1000
@@ -28,6 +31,8 @@ export const NOT_SETTLED = 'This may already have been done. Look before sending
 export class PhoneActUnsettled extends Error {
   constructor() { super(NOT_SETTLED) }
 }
+const NOT_READ = 'The computer cannot read what it keeps of earlier requests, so nothing was sent. Try again in a moment.'
+const NOT_WRITTEN = 'The computer could not write this request down, so nothing was sent. Try again in a moment.'
 export const KEY_USED_ELSEWHERE = 'That key was already used for something else. Send this again as a new request.'
 
 /**
@@ -42,9 +47,13 @@ export const KEY_USED_ELSEWHERE = 'That key was already used for something else.
 export const steerRejection = (error: unknown): 'ended' | { readonly refused: string } | null => {
   const why = error instanceof Error ? error.message : ''
   if (/ended before it could take|no (running|active) turn|no turn is currently running/i.test(why)) return 'ended'
+  return agentRefused(error) ? { refused: why } : null
+}
+
+/** Whether an error is the agent's own answer to the request, so that it did not do it (see `steerRejection`). */
+export const agentRefused = (error: unknown): boolean => {
   const answered = error as { readonly code?: unknown; readonly rpcCode?: unknown; readonly exitCode?: unknown } | null
-  if (answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')) return { refused: why }
-  return null
+  return !!answered && typeof answered === 'object' && answered.exitCode === undefined && (typeof answered.rpcCode === 'number' || typeof answered.code === 'number')
 }
 
 interface Act {
@@ -61,18 +70,19 @@ const problem = (text: string): PhoneActProblem => ({ problem: text, code: 'keyU
 const isProblem = (answer: unknown): answer is PhoneActProblem =>
   typeof answer === 'object' && answer !== null && typeof (answer as { code?: unknown }).code === 'string' && typeof (answer as { problem?: unknown }).problem === 'string'
 
-const parse = (text: string): Act[] => {
-  try {
-    const stored = JSON.parse(text) as { version?: unknown; acts?: unknown }
-    if (stored?.version !== 1 || !Array.isArray(stored.acts)) return []
-    return stored.acts.flatMap((one): Act[] => {
-      const act = one as Partial<Act> | null
-      if (!act || typeof act.device !== 'string' || typeof act.key !== 'string' || typeof act.kind !== 'string' || typeof act.target !== 'string' ||
-        typeof act.at !== 'number' || (act.state !== 'pending' && act.state !== 'done')) return []
-      const answer = act.answer && typeof act.answer === 'object' && !Array.isArray(act.answer) ? { answer: act.answer } : {}
-      return [{ device: act.device, key: act.key, kind: act.kind, target: act.target, at: act.at, state: act.state, ...answer }]
-    })
-  } catch { return [] }
+/** The rows that can be read, and whether that is all the file held. */
+const parse = (text: string): { readonly acts: Act[]; readonly whole: boolean } => {
+  let stored: { version?: unknown; acts?: unknown } | null
+  try { stored = JSON.parse(text) as typeof stored } catch { return { acts: [], whole: false } }
+  if (stored?.version !== 1 || !Array.isArray(stored.acts)) return { acts: [], whole: false }
+  const acts = stored.acts.flatMap((one): Act[] => {
+    const act = one as Partial<Act> | null
+    if (!act || typeof act.device !== 'string' || typeof act.key !== 'string' || typeof act.kind !== 'string' || typeof act.target !== 'string' ||
+      typeof act.at !== 'number' || (act.state !== 'pending' && act.state !== 'done')) return []
+    const answer = act.answer && typeof act.answer === 'object' && !Array.isArray(act.answer) ? { answer: act.answer } : {}
+    return [{ device: act.device, key: act.key, kind: act.kind, target: act.target, at: act.at, state: act.state, ...answer }]
+  })
+  return { acts, whole: acts.length === stored.acts.length }
 }
 
 export class PhoneActs {
@@ -80,13 +90,41 @@ export class PhoneActs {
   #writes: Promise<void> = Promise.resolve()
   readonly #running = new Map<string, { readonly kind: string; readonly target: string; readonly done: Promise<unknown> }>()
 
-  constructor(private readonly path: string, private readonly now: () => number = Date.now) {}
+  #loading: Promise<void> | null = null
+  /** Whether a read has failed since the last that did not: said once in the log, not at every use. */
+  #unread = false
 
-  async #load(): Promise<Act[]> {
-    if (this.#acts) return this.#acts
-    let text = ''
-    try { text = await readFile(this.path, 'utf8') } catch { /* No file yet: no key was ever sent. */ }
-    return this.#acts ??= parse(text)
+  constructor(private readonly path: string, private readonly now: () => number = Date.now, private readonly warn: (line: string) => void = () => {}) {}
+
+  /** Reads the file once. A read that fails leaves nothing in hand and throws, so the next use reads it again. */
+  #setAside = false
+  #load(): Promise<void> {
+    if (this.#acts) return Promise.resolve()
+    return this.#loading ??= (async () => {
+      let text: string
+      try { text = await readFile(this.path, 'utf8') } catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code
+        if (code !== 'ENOENT') {
+          if (!this.#unread) this.warn(`the record of keyed requests could not be read (${code ?? 'error'}); none is taken until it can be`)
+          this.#unread = true
+          throw error
+        }
+        this.#acts = []
+        return
+      }
+      this.#unread = false
+      const { acts, whole } = parse(text)
+      // What of a damaged file can be read still holds, on the disk as here: the next start of the desk reads it there.
+      // A file that cannot be set aside is not written over either.
+      if (!whole) {
+        // Once: a disk that takes the copy and not the new file would collect one for every request.
+        if (!this.#setAside) await copyFile(this.path, `${this.path}.damaged-${this.now()}-${randomUUID().slice(0, 8)}`)
+        this.#setAside = true
+        await this.#put(acts)
+        this.warn('the record of keyed requests was damaged; it was set aside and a new one begun')
+      }
+      this.#acts = acts
+    })().finally(() => { this.#loading = null })
   }
 
   #kept(acts: readonly Act[]): Act[] {
@@ -102,13 +140,22 @@ export class PhoneActs {
     }).reverse()
   }
 
-  #save(acts: Act[]): Promise<void> {
-    this.#acts = this.#kept(acts)
-    const body = JSON.stringify({ version: 1, acts: this.#acts })
+  async #put(acts: readonly Act[]): Promise<void> {
+    await mkdir(dirname(this.path), { recursive: true })
+    await writeFile(`${this.path}.tmp`, JSON.stringify({ version: 1, acts }), { mode: 0o600 })
+    await rename(`${this.path}.tmp`, this.path)
+  }
+
+  /**
+   * One change to the record, made and written in its turn, so that no write holds a change that was not kept. A change
+   * that cannot be written is not made, unless it says what has `happened`: that is true here whatever the disk took,
+   * and goes out with the next write.
+   */
+  #save(change: (acts: readonly Act[]) => Act[], happened: boolean): Promise<void> {
     const write = this.#writes.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
-      await writeFile(`${this.path}.tmp`, body, { mode: 0o600 })
-      await rename(`${this.path}.tmp`, this.path)
+      const next = this.#kept(change(this.#acts ?? []))
+      try { await this.#put(next) } catch (error) { if (happened) this.#acts = next; throw error }
+      this.#acts = next
     })
     this.#writes = write.catch(() => {})
     return write
@@ -127,9 +174,7 @@ export class PhoneActs {
     if (under) return under.kind === kind && under.target === target ? under.done as Promise<T | PhoneActProblem> : problem(KEY_USED_ELSEWHERE)
     const done = (async (): Promise<T | PhoneActProblem> => {
       // What is past its two days is forgotten here too, not only when the file is next written.
-      // The record is read after the wait and written below with no wait between: a key that came in at the same
-      // moment is already in it, and is not lost when this one is written.
-      await this.#load()
+      try { await this.#load() } catch { return { problem: NOT_READ, code: 'failed' } }
       const acts = this.#kept(this.#acts ?? [])
       const mine = (one: Act): boolean => one.device === device && one.key === key
       const held = acts.find(mine)
@@ -138,20 +183,24 @@ export class PhoneActs {
         return held.state === 'done' && held.answer ? held.answer as T : problem(NOT_SETTLED)
       }
       // Written before the action begins: a desk that stops in the middle still knows the key was taken.
-      await this.#save([...acts, { device, key, kind, target, at: this.now(), state: 'pending' }])
+      try { await this.#save(now => [...now, { device, key, kind, target, at: this.now(), state: 'pending' }], false) } catch {
+        return { problem: NOT_WRITTEN, code: 'failed' }
+      }
+      const freed = (): Promise<void> => this.#save(now => now.filter(one => !mine(one)), true).catch(() => {})
       let answer: T | PhoneActProblem
       try { answer = await act() } catch (error) {
         // It may have happened: the record stays as it is, pending, and every later call is told to look first.
         if (error instanceof PhoneActUnsettled) return problem(NOT_SETTLED)
-        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        await freed()
         throw error
       }
       if (isProblem(answer)) {
-        await this.#save((this.#acts ?? []).filter(one => !mine(one))).catch(() => {})
+        await freed()
         return answer
       }
       // The action is done whether or not this write lands: a record left pending reads as not settled, never as free.
-      await this.#save((this.#acts ?? []).map(one => mine(one) ? { ...one, state: 'done' as const, answer: answer as Record<string, unknown> } : one)).catch(() => {})
+      // It is the newest answer now, however long ago the key came: the page may be asking for it at this moment.
+      await this.#save(now => [...now.filter(one => !mine(one)), { device, key, kind, target, at: this.now(), state: 'done', answer: answer as Record<string, unknown> }], true).catch(() => {})
       return answer
     })()
     this.#running.set(slot, { kind, target, done })

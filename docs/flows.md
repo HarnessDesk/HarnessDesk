@@ -394,7 +394,10 @@ cannot hold the repair, its re-review and the handoff after it; and a
 declined exception does not count. When it is passed over, the next rule
 fires as it would have, and a card may say how many findings are open with
 `{{findings.open}}`, so nothing is dropped without being counted. The
-writer reads what it was sent back for with `list_findings`.
+writer reads what it was sent back for with `list_findings`. `finding/list`
+with a `run` answers with that run's own open findings by the same rule, a
+losing attempt's and a declined exception left out, so the list a person reads
+beside such a card is what its number counts.
 
 ### The brief input
 
@@ -554,6 +557,27 @@ own default — measured after a desk restart, a re-armed Gemini seat billed as
 `default`, Cursor's Auto. A flow whose reviewers quietly become Auto cannot say
 who did the work, so the seat's picks are re-applied and read back before its
 order goes out, and a seat that comes back on something else is said so.
+
+**An agent that goes away mid-turn is a turn that ended.** When an agent's
+program exits while its Seat is working, no turn end is reported, so the host
+tells the run itself. The card goes back to the same conversation as soon as the
+agent can be reached: at once, then after 2, 10 and 30 seconds. An agent whose
+program does not come up again by itself is started by the desk, once for each
+of these tries; one that was stopped on purpose is not, and a conversation
+closed or removed while its agent starts is not opened after all. An order the
+program took with it before any turn answered goes out again the same way, and
+so does one it went away in the middle of being sent; an order whose turn did
+begin is never sent a second time for the same end. All of it spends the same
+re-arm budget. A run whose agent does not come back stalls, saying that the
+agent stopped, whether it had begun the card, why it could not go on, and what
+to do next (#2935).
+
+**A running run always has something that will move it.** Every hand-back, sent
+or not, ends on one check: the seat holding an open card has a turn, an order
+still to begin, a later look, or a hold somebody lifts. With none of them the
+card is looked at again, a few times, or the run stalls and says why. Every
+order is watched until its turn begins, whatever sent it: a seat that takes its
+card and has not begun after a minute stalls the run, which says so.
 
 **What is the lever: how often a seat is made to think.** A seat whose turn
 ends while its run is going is handed its order again — but only when there is

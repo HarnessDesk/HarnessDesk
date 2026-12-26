@@ -150,6 +150,8 @@ export const chooseLeadRuntime = async (candidates: readonly LeadRuntime[], prob
 export const leadRuntimeUnsupported = (reason: string) => Object.assign(new Error('lead-runtime-unsupported'), { wireCode: 'lead-runtime-unsupported' as const, reason })
 
 export interface LeadSupervisorOptions {
+  /** How long one step may take before its child is stopped; absent is `LEAD_SEND_DEADLINE_MS`. Read at each send. */
+  readonly sendDeadlineMs?: () => number
   /** The runtimes the child may run on, in order of preference; absent is this host's own. */
   readonly runtimes?: readonly LeadRuntime[]
   /** Test seam for the capability probe; absent is the real, cached one. */
@@ -168,6 +170,8 @@ export interface LeadSupervisorOptions {
   /** The desk's memory status for a desk wake the child builds (`leadMemoryStatus`), or null. A rejection answers null
    * and warns `lead-memory-status-unavailable`; it never stops the child. */
   readonly readMemoryStatus?: () => Promise<string | null>
+  /** Whether the desk may wake the Lead by itself now; left out, it always may. */
+  readonly mayWake?: () => Promise<boolean>
   readonly admitCardOffer?: (card: LeadCard) => void
   readonly admitBudgetEvent?: (event: LeadBudgetEvent) => void
   readonly committedBudgetEvent?: (event: LeadBudgetEvent) => void
@@ -570,6 +574,8 @@ export class LeadSupervisor {
           value = typeof status === 'string' && Buffer.byteLength(status) <= LEAD_MEMORY_LIMITS.statusBytes ? status : null
           break
         }
+        // Asked before the desk wakes the Lead by itself. An answer that cannot be read keeps it asleep: the wake waits.
+        case 'mayWake': value = await Promise.resolve().then(() => this.options.mayWake?.() ?? true).catch(() => false); break
         case 'compactContext': {
           const trigger = args[0]
           if (trigger !== 'due' && trigger !== 'overflow') throw error('protocol')
@@ -584,7 +590,7 @@ export class LeadSupervisor {
       const coded = operation === 'offerCard' && (code === 'lead-card-too-large' || code === 'lead-card-stale') ? code
         : operation === 'freezePlan' && (code === 'lead-plan-unseatable' || code === 'lead-plan-not-independent') ? code
         // A handle the desk does not hold is the model's mistake, told back to it, never a broken child.
-        : operation === 'resolveTool' && code === 'lead-chat-unknown' ? code : null
+        : operation === 'resolveTool' && (code === 'lead-chat-unknown' || code === 'lead-project-unknown') ? code : null
       if (coded) {
         if (!running.exited) write(running, { type: 'reply', id, ok: false, value: coded, state: journal.state })
         return
@@ -651,7 +657,7 @@ export class LeadSupervisor {
           // Use the same kill/exit path as a wedged or invalid child. Reverse
           // dispatches finish their uncertain records before recovery observes them.
           this.#kill(running)
-        }, LEAD_SEND_DEADLINE_MS)
+        }, this.options.sendDeadlineMs?.() ?? LEAD_SEND_DEADLINE_MS)
         try { write(running, { type: 'request', id, input }) }
         catch { running.pending.delete(id); reject(error('request-invalid')) }
       })

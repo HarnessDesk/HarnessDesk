@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AgentRuntime, LeadChatCandidate, RateLimits } from '@harnessdesk/protocol'
 import { scrub } from '../phone-redact.js'
+import { leadLimitIn } from './limits.js'
 
 const READ_DEADLINE_MS = 2000
 const within = async <T>(read: () => Promise<T>, timeoutMs: number): Promise<T | null> => {
@@ -11,16 +12,22 @@ const within = async <T>(read: () => Promise<T>, timeoutMs: number): Promise<T |
   } finally { clearTimeout(timer) }
 }
 
-/** Read-through only: never starts a runtime or shadows its account/configuration. */
+/**
+ * Where a chat that ran out could go on, for the person to pick from: other agents first, then the other accounts of
+ * the same agent. Read-through only: never starts a runtime or shadows its account/configuration.
+ */
 export const leadChatCandidates = async (runtimes: readonly AgentRuntime[], exclude: string | undefined,
-  latest: ReadonlyMap<string, RateLimits>, timeoutMs = READ_DEADLINE_MS): Promise<readonly (LeadChatCandidate & { readonly agent: string })[]> => {
+  latest: ReadonlyMap<string, RateLimits>, /** The agent an account belongs to, by its id: the host knows, also for one that can't start now. */ agentOf: (runtime: string) => string,
+  timeoutMs = READ_DEADLINE_MS): Promise<readonly (LeadChatCandidate & { readonly agent: string })[]> => {
   const source = exclude?.slice(0, exclude.indexOf(':'))
-  const choices = await Promise.all(runtimes.filter(runtime => runtime.info.id !== source).slice(0, 8).map(async runtime => {
+  const same = (runtime: AgentRuntime) => source !== undefined && agentOf(String(runtime.info.id)) === agentOf(source)
+  const rest = runtimes.filter(runtime => runtime.info.id !== source)
+  const choices = await Promise.all([...rest.filter(runtime => !same(runtime)), ...rest.filter(same)].slice(0, 8).map(async runtime => {
     const info = runtime.info
     if (!info.capabilities.resume || !info.capabilities.listHistory) return null
     const [account, freshLimits] = await Promise.all([within(() => runtime.getAccount(), timeoutMs), within(() => runtime.getRateLimits(), timeoutMs)])
     const limits = freshLimits ?? latest.get(info.id)
-    if (info.capabilities.account && (!account || account.unchecked || !account.accounts.length) || limits?.reached) return null
+    if (info.capabilities.account && (!account || account.unchecked || !account.accounts.length) || leadLimitIn(limits).out) return null
     const name = scrub(info.presentation.name, 80)
     if (!name) return null
     return { key: `agent-${createHash('sha256').update(info.id).digest('hex').slice(0, 16)}`, name, agent: String(info.id) }

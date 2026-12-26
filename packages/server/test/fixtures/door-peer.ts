@@ -38,6 +38,11 @@ export class Peer {
       this.messages.push(value)
       if ('id' in value) { this.pending.get(value.id)?.(value); this.pending.delete(value.id) }
     })
+    // A call the desk hung up on is answered as such: left waiting, it would hold the whole file until its time ran out.
+    socket.on('close', (code, reason) => {
+      for (const [id, answer] of this.pending) answer({ id, ok: false, error: { code: 'connectionClosed', message: `${code} ${String(reason)}`.trim() } })
+      this.pending.clear()
+    })
   }
   static async open(path: string) {
     const socket = new WebSocket(`ws+unix://${path}:/client`)

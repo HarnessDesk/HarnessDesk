@@ -610,7 +610,7 @@ everything but `screen/state` and `screen/settings/update`.
 | `screen/stats` | `screen` | `{stream: number, seq: number, decodeMs?: number}` | `{}` |
 | `screen/stop` | `screen` | `{stream?: number}`; without it, the phone's own session | `{restored: boolean}` |
 | `screen/settings/update` | window only | `{enabled: boolean}` | `ScreenState` |
-| `phone/device/update` | window only | `{device: string, tiers: PhoneTier[]}` | `PhoneLinkState` |
+| `phone/device/update` | window only | `{device: string, tiers: PhoneTier[]}` for a phone; a browser's switches go one at a time ([device-kinds.md](device-kinds.md)) | `PhoneLinkState` |
 
 ```ts
 type ScreenState = {

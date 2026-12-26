@@ -1,4 +1,4 @@
-import { pendingFlowCards } from '@harnessdesk/client/views'
+import { pendingFlowCards, shownOutcome } from '@harnessdesk/client/views'
 import { FlowHostWork } from './FlowHostWork'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -20,7 +20,7 @@ import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList
 import { chipOf, ciVerdict, evidenceSummary, isCurrent, standingWords } from '../lib/evidence'
 import { openExternal } from '../lib/desktop'
 import { compactTeamSeatName, teamSeats, type TeamSeat } from '../lib/team-seats'
-import { FACT_COLUMNS, flowStepOf, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
+import { FACT_COLUMNS, cardsInPlay, flowStepOf, runOfCard, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
 import { brandForRuntime } from '../lib/brands'
 import { stepName } from '../lib/flow-model'
 import { namedGoalRun } from '../lib/goal-run'
@@ -350,7 +350,6 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   const record = isRecord(goal)
   const namedRun = namedGoalRun(goal)
   const intents = board?.intents ?? []
-  const openCards = intents.filter((one) => one.state === 'open' && !one.claim).length
   /* The front door's own reusable-empty-Goal rule: no Seats yet. A Goal
      already carrying one is a live effort, not a blank slate — reusing it
      from here would start a second, unrelated run beside it rather than
@@ -456,6 +455,9 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
     () => [...snapshot.flowExecutions.values()].filter((one) => one.goal === room),
     [snapshot.flowExecutions, room],
   )
+  // What can be handed to a member: never a card an earlier Run left behind.
+  const inPlay = useMemo(() => cardsInPlay(intents, executions), [intents, executions])
+  const openCards = inPlay.filter((one) => one.state === 'open' && !one.claim).length
   const attempts = useMemo(() => {
     const labels = new Map<number, string>()
     for (const execution of executions) {
@@ -543,8 +545,8 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
      that reads it, and handing the other four an explicit `undefined` makes
      every call site look like it might have meant something by it. */
   /**
-   * The person's verb over a card. `outcome` is what they answered, on a card
-   * a flow addressed to them.
+   * The person's verb over a card. A step a flow addressed to them is answered
+   * in `PersonStepDialog`, never here.
    *
    * Called with exactly the arguments that mean something — a trailing
    * `undefined` is dropped from the request either way, and sending one says
@@ -552,17 +554,15 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
    * all, which is what the wire's optional fields are for.
    */
   const [retryCard, setRetryCard] = useState<{ run: string; card: number } | null>(null)
-  const act = (id: number, verb: Verb, reason?: string, outcome?: string): void => {
+  const act = (id: number, verb: Verb, reason?: string): void => {
     if (verb === 'reopen') {
       const card = board?.intents.find((one) => one.id === id)
       const step = card ? flowStepOf(card, undefined, [...snapshot.flowExecutions.values()].filter((one) => one.goal === room)) : null
       if (step?.kind === 'check' && step.run) { setRetryCard({ run: step.run, card: id }); return }
     }
-    void (outcome !== undefined
-      ? store.teamIntent(room, id, verb, reason, outcome)
-      : reason !== undefined
-        ? store.teamIntent(room, id, verb, reason)
-        : store.teamIntent(room, id, verb)
+    void (reason !== undefined
+      ? store.teamIntent(room, id, verb, reason)
+      : store.teamIntent(room, id, verb)
     )
       .then(() => setTrouble(null))
       .catch((error: unknown) =>
@@ -664,13 +664,13 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
             ])}
             searchText={intent => {
               const copy = jobCopy(intent, room, snapshot)
-              const stranded = strandedFor(intent, now, attached)
               const placement = placed.get(intent.id)
+              const stranded = placement?.column === 'aside' ? null : strandedFor(intent, now, attached)
               const reason = stranded !== null ? strandedCopy(intent, room, snapshot, stranded).listed
-                : placement?.column === 'needs' ? placement.why : null
+                : placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-              const outcome = intent.state === 'done' && !reason ? intent.outcome : null
+              const outcome = intent.state === 'done' && !reason ? shownOutcome(intent) : null
               return [copy.holderName, copy.note, reason, stateWords, intent.role && stepName(intent.role),
                 outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
@@ -679,8 +679,8 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
               placement={placed.get(intent.id) ?? null} now={now} attached={attached}
               evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)} checks={evidence ?? NO_CHECKS}
               onRunCheck={name => runCheck(intent.id, name)}
-              onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
-              onAct={(verb, outcome) => verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)} />
+              onAssign={goal && !intent.claim && intent.state === 'open' && inPlay.includes(intent) ? () => setAssigning(intent.id) : undefined}
+              onAct={verb => verb === 'block' ? setStopping(intent) : act(intent.id, verb)} />
           )} />
         ) : (
           <Board derived data-layout="columns">
@@ -700,9 +700,9 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
                       evidence={evidenceForCard(intent, intents, evidence, flowRun, executions)}
                       checks={evidence ?? NO_CHECKS}
                       onRunCheck={(name) => runCheck(intent.id, name)}
-                      onAssign={goal && !intent.claim && intent.state === 'open' ? () => setAssigning(intent.id) : undefined}
-                      onAct={(verb, outcome) =>
-                        verb === 'block' ? setStopping(intent) : act(intent.id, verb, undefined, outcome)
+                      onAssign={goal && !intent.claim && intent.state === 'open' && inPlay.includes(intent) ? () => setAssigning(intent.id) : undefined}
+                      onAct={(verb) =>
+                        verb === 'block' ? setStopping(intent) : act(intent.id, verb)
                       }
                     />
                   ))}
@@ -742,13 +742,13 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
       {handing && (
         <HandOut
           room={room}
-          intents={intents}
+          intents={inPlay}
           peers={peers ?? []}
           onClose={() => setHanding(false)}
           onTrouble={setTrouble}
         />
       )}
-      {assigning !== null && goal ? (
+      {assigning !== null && goal && inPlay.some(one => one.id === assigning) ? (
         <GoalAssign view={goal} card={assigning} onClose={() => setAssigning(null)} />
       ) : null}
       {detailed && (
@@ -893,8 +893,7 @@ const IntentCard = ({
   checks: BoardChecks
   onRunCheck: (name: string) => void
   onAssign?: () => void
-  /** `outcome` is what the person answered, on a card a flow addressed to them. */
-  onAct: (verb: Verb, outcome?: string) => void
+  onAct: (verb: Verb) => void
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
@@ -916,7 +915,7 @@ const IntentCard = ({
     [intent, room, snapshot.flowRuns, snapshot.flowExecutions],
   )
 
-  const hostRun = [...snapshot.flowExecutions.values()].find(run => run.goal === room && run.rounds.some(round => round.role === intent.role && round.cards.includes(intent.id)))
+  const hostRun = runOfCard(intent, [...snapshot.flowExecutions.values()].filter(run => run.goal === room))
   const host = role?.kind === 'job' || role?.kind === 'consent'
   const restricted = host || Boolean(hostRun?.providers && (hostRun.state === 'stopped' || hostRun.state === 'stalled'))
   const hostWork = host && hostRun ? <FlowHostWork execution={hostRun} card={intent.id} /> : null
@@ -934,7 +933,7 @@ const IntentCard = ({
   const session = assignee
     ? snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))
     : null
-  const stranded = strandedFor(intent, now, attached)
+  const stranded = role?.continued ? null : strandedFor(intent, now, attached)
   const strandedWords = stranded !== null ? strandedCopy(intent, room, snapshot, stranded) : null
   const holderCeiling = intent.claim
     ? seatCeilingOf(session?.settings, snapshot.flowRuns.get(room) ?? [], intent.claim.runtime, intent.claim.sessionId)
@@ -949,29 +948,24 @@ const IntentCard = ({
     verb: Verb
     label: string
     danger?: boolean
-    outcome?: string
     review?: true
     answer?: true
   }[] = restricted ? [] : [
     /* A card a flow addressed to *the person* is a step, not an absence: the
        round opened, the loop is waiting, and what they answer is what the next
-       rule branches on. So the menu offers the words the role declared rather
-       than "Mark done", which would finish the card and leave the run with
-       nothing to read. A person role that declares no outcomes at all — UC1's
+       rule branches on. So the menu opens its question, which reads what is
+       still open before it takes a word the role declared, rather than "Mark
+       done", which would finish the card and leave the run with nothing to
+       read. A person role that declares no outcomes at all — UC1's
        own referee (`kind: person`, no `outcomes:`) is exactly this shape —
        has nothing to "Answer", but the person still needs a way to finish the
        card, so this falls back to "Mark done" rather than leaving the menu
        with no finishing verb at all. */
-    ...(role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
+    ...(role?.continued ? [] // Nothing reads an answer to a Run that a newer Run continues.
+      : role?.kind === 'person' && role.review && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
       ? [{ verb: 'done' as const, label: 'Pick an attempt…', review: true as const }]
-      : role?.kind === 'person' && role.unchanged && intent.state !== 'done' && intent.state !== 'abandoned'
+      : role?.kind === 'person' && (role.unchanged || role.outcomes.length > 0) && intent.state !== 'done' && intent.state !== 'abandoned'
         ? [{ verb: 'done' as const, label: 'Answer…', answer: true as const }]
-      : role?.kind === 'person' && role.outcomes.length > 0 && intent.state !== 'done' && intent.state !== 'abandoned'
-      ? role.outcomes.map((word) => ({
-          verb: 'done' as const,
-          label: `Answer ${word}`,
-          outcome: word,
-        }))
       : intent.state !== 'done' && intent.state !== 'abandoned'
         ? [{ verb: 'done' as const, label: 'Mark done' }]
         : []),
@@ -1004,7 +998,7 @@ const IntentCard = ({
     readonly label: string
     readonly why: string | null
   }[] =
-    intent.state === 'abandoned'
+    intent.state === 'abandoned' || role?.continued
       ? []
       : [
           ...checks.checks.map((name) => ({
@@ -1025,10 +1019,10 @@ const IntentCard = ({
             : []),
         ]
 
-  const primary = intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
+  const primary = role?.continued ? undefined : intent.state === 'done' || intent.state === 'abandoned' || (intent.state === 'blocked' && intent.blockedBy === 'hand')
     ? verbs.find(one => one.verb === 'reopen')
     : intent.state !== 'claimed' && role?.kind === 'person' && role.outcomes.length > 0
-      ? role.review || role.unchanged ? verbs.find(one => one.review || one.answer) : { label: 'Answer…', answer: true as const }
+      ? verbs.find(one => one.review || one.answer)
       // Nobody is working on it: taking it back is the one move, and it is on the card.
       : strandedWords ? verbs.find(one => one.verb === 'release')
       : undefined
@@ -1053,10 +1047,10 @@ const IntentCard = ({
                   {checkItems.length > 0 && menuVerbs.length > 0 && <MenuSeparator />}
                   {menuVerbs.map((one) => (
                     <MenuItem
-                      key={one.outcome ? `${one.verb}:${one.outcome}` : one.verb}
+                      key={one.verb}
                       label={one.label}
                       danger={one.danger}
-                      onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb, one.outcome)}
+                      onSelect={() => one.review ? openReviewDialog() : one.answer ? openAnswerDialog() : onAct(one.verb)}
                     />
                   ))}
                 </MenuGroup>
@@ -1085,9 +1079,9 @@ const IntentCard = ({
     : checksNow.every(one => chipOf(one).outcome === 'passed') ? 'Passed' : 'Not passed'
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? placement.why : null))
-  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(intent.outcome) : null
-  const needsOwner = !host && !assignee && (intent.state === 'open' || intent.state === 'blocked')
+  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null))
+  const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent)!) : null
+  const needsOwner = !host && !role?.continued && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
   const attribution = assignee && intent.state === 'done' ? 'Completed by'
     : assignee && intent.state === 'blocked' && intent.blockedBy === 'hand' ? 'Stopped by' : null
@@ -1098,13 +1092,14 @@ const IntentCard = ({
   const face = assignee ? <IconTile variant="bare" shape="face" size="navigation">{mark}</IconTile> : null
   /* The card in columns: what it asks of a person, the answer it left, its age and the part it plays. */
   const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? placement.why : null)
-  const answer = !asks && intent.outcome ? stepName(intent.outcome) : null
+  const left = placement?.column === 'aside' && placement.why ? sentence(placement.why) : null
+  const answer = !asks && intent.outcome ? stepName(shownOutcome(intent)!) : null
   const age = describeAge(now - intent.updatedAt)
   const summary = evidenceSummary(evidence, intent.state === 'done')
   const waitsOn = !dependency && intent.dependsOn.length > 0
   const part = intent.role ? <Text role="muted" ink="muted" truncate className="min-w-0" title={stepName(intent.role)}>{(assignee || needsOwner) && '· '}{stepName(intent.role)}</Text> : null
   const primaryButton = primary && !record ? (
-    <Button variant="outline" size="sm" shorten title={primary.label} onClick={() => 'answer' in primary ? openAnswerDialog() : primary.review ? openReviewDialog() : onAct(primary.verb, primary.outcome)}>
+    <Button variant="outline" size="sm" shorten title={primary.label} onClick={() => primary.answer ? openAnswerDialog() : primary.review ? openReviewDialog() : onAct(primary.verb)}>
       {/* A long agent name shortens here: the button never leaves its card. */}
       {primary.label}
     </Button>
@@ -1261,9 +1256,9 @@ const IntentCard = ({
          before it. */
       standing={
         <StateMark state={placement?.column === 'working' ? 'working' : 'quiet'}
-          details={answer ? [age] : []}
+          details={left || answer ? [age] : []}
           title={`Last changed ${new Date(intent.updatedAt).toLocaleString()}`}>
-          {answer ?? age}
+          {left ?? answer ?? age}
         </StateMark>
       }
       meta={summary || intent.files.length > 0 || waitsOn || intent.handoff ? (

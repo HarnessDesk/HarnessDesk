@@ -87,6 +87,12 @@ export interface UsageLane {
    * spent too, or when the account reports no plan window at all (`idleCap`).
    */
   readonly beyondPlan?: boolean
+  /**
+   * Set on one model's limit (`scope`) that its source says is not the one in force. Its figure is real and is shown,
+   * and it still speaks for that model. It says nothing about the account: another model is in use, so a spent one is
+   * not a spent plan, a limit that was hit, or a reason to switch or to wait (`laneDecides`).
+   */
+  readonly inactive?: true
 }
 
 /**
@@ -528,6 +534,35 @@ const clamp = (value: number, low: number, high: number): number =>
 /** Whether the source reported a usage figure for this lane — see `UsageLane.usageKnown`. */
 export const isLaneKnown = (lane: UsageLane): boolean => lane.usageKnown !== false
 
+/** Whether a lane may decide anything about its account: a real one, and not a model's limit that is not in force. */
+export const laneDecides = (lane: Pick<UsageLane, 'placeholder' | 'inactive'>): boolean =>
+  lane.placeholder !== true && lane.inactive !== true
+
+/**
+ * An id for each lane of one reading, in the source's order: a base already taken gets the first free number after it.
+ * Two limits that name their model alike, or not at all, must not share one, because `reached` is looked up by it.
+ */
+export const distinctLaneIds = (): ((base: string) => string) => {
+  const taken = new Set<string>()
+  return (base) => {
+    let id = base
+    for (let nth = 2; taken.has(id); nth += 1) id = `${base}-${nth}`
+    taken.add(id)
+    return id
+  }
+}
+
+/** Whether a reading holds only figures of models that are not in use: they say nothing of the account, neither room nor a stop. */
+export const onlyUnusedModels = (lanes: readonly UsageLane[]): boolean =>
+  lanes.some((lane) => lane.inactive === true) && !lanes.some(laneDecides)
+
+/**
+ * The lanes worth keeping of one reading: a model nobody uses, at nothing, is left out beside limits that count. With
+ * none that counts it stays, because it is then all that tells such a reading from an account that has no limits.
+ */
+export const lanesWorthKeeping = (lanes: readonly UsageLane[]): UsageLane[] =>
+  lanes.some(laneDecides) ? lanes.filter((lane) => lane.inactive !== true || lane.usedPercent > 0) : [...lanes]
+
 /** What a lane has left, or null when the source never said. */
 export const remainingOf = (lane: UsageLane): number | null =>
   isLaneKnown(lane) ? 100 - clamp(lane.usedPercent, 0, 100) : null
@@ -627,7 +662,8 @@ export const overageCovering = (lane: UsageLane, lanes: readonly UsageLane[]): U
  * A lane whose usage the source never reported can only be the headline when
  * nothing measurable exists, because "unknown" is not evidence of trouble.
  * Placeholders — lanes synthesized to stand in for one that was not reported —
- * are never candidates at all.
+ * are never candidates at all, and neither is one model's limit that is not in
+ * force (`inactive`).
  *
  * **A lane scoped to one model is not the account's headline.** Claude Code
  * reports a weekly limit for the account and a second one for Fable alone;
@@ -654,7 +690,7 @@ export const bindingLane = (
   preference: UsagePreference = {},
 ): UsageLane | null => {
   // A cap on spend past the plan, while the plan still has room, binds nothing (#2564).
-  const real = lanes.filter((lane) => lane.placeholder !== true && !idleCap(lane, lanes))
+  const real = lanes.filter((lane) => laneDecides(lane) && !idleCap(lane, lanes))
   if (real.length === 0) return null
   const isSpent = (lane: UsageLane): boolean => {
     const remaining = remainingOf(lane)
@@ -720,6 +756,14 @@ export const reachedLaneOf = (report: Pick<UsageReport, 'lanes' | 'reached'>): U
   report.reached === null ? null : (report.lanes.find((lane) => lane.id === report.reached) ?? null)
 
 /**
+ * The limit a source says was hit, or null: a lane it calls critical, all used. A spent lane alone is not one, since
+ * turns may still run. Of several, the one that holds the account is named, because its reset is the one to wait for:
+ * an account-wide limit before a model's, and the last of them to refill (`bindingLane`).
+ */
+export const hitLimitOf = (lanes: readonly UsageLane[]): string | null =>
+  bindingLane(lanes.filter((lane) => laneDecides(lane) && lane.severity === 'critical' && lane.usedPercent >= 100))?.id ?? null
+
+/**
  * Whether this account cannot be worked with at all.
  *
  * True when the lane that decides — the account-wide binding lane — is spent,
@@ -744,6 +788,33 @@ export const isBlocked = (report: Pick<UsageReport, 'lanes' | 'reached'>): boole
   const lane = bindingLane(report.lanes)
   const remaining = lane ? remainingOf(lane) : null
   return remaining !== null && remaining <= 0
+}
+
+/** What `reached` holds when a source says that one of the account's limits was hit, and not which. */
+export const LIMIT_REACHED = 'rate_limit_reached'
+
+/**
+ * When an account that is out works again, or null: when it is not out, and when nothing says when it is back.
+ *
+ * Its own limits all have to refill, so it is back at the last of their resets, and with no time at all if one of them
+ * gives none. The limit its source names is one of them and need not be the last: a source names the one it calls
+ * critical, and a weekly that refills days later can be spent beside it without that word. A `reached` that is no lane
+ * (a spend limit) has no reset, and a healthy window's reset is no answer to when that clears. `LIMIT_REACHED` leaves
+ * it to the figures: the spent ones among them, and nothing when none is. With only models reported, any one of them
+ * coming back is enough, so the first of their resets is the answer.
+ */
+export const accountBackAt = (given: Pick<UsageReport, 'lanes' | 'reached'>): number | null => {
+  const report = { lanes: given.lanes, reached: given.reached === LIMIT_REACHED ? null : given.reached }
+  if (!isBlocked(report)) return null
+  const reached = reachedLaneOf(report)
+  if (report.reached !== null && reached === null) return null
+  const spent = report.lanes.filter((lane) => laneDecides(lane) && !idleCap(lane, report.lanes) && (remainingOf(lane) ?? 1) <= 0)
+  const wide = spent.filter((lane) => !lane.scope && overageCovering(lane, report.lanes) === null)
+  if (reached && !reached.scope && !wide.includes(reached) && overageCovering(reached, report.lanes) === null) wide.push(reached)
+  const resets = (wide.length > 0 ? wide : spent.filter((lane) => lane.scope)).map((lane) => lane.resetsAt)
+  const known = resets.filter((at): at is number => at !== null)
+  if (known.length === 0) return null
+  return wide.length === 0 ? Math.min(...known) : known.length === resets.length ? Math.max(...known) : null
 }
 
 // ---------------------------------------------------------------- standing
@@ -830,8 +901,8 @@ export const laneRunsOutAt = (lane: UsageLane, now: number): number | null => {
 }
 
 /** Whether a report carries figures of its own: a measured window, or a prepaid balance. */
-export const hasReading = (report: UsageReport): boolean =>
-  report.lanes.some((lane) => lane.placeholder !== true && isLaneKnown(lane)) ||
+export const hasReading = (report: Pick<UsageReport, 'lanes' | 'credits'>): boolean =>
+  report.lanes.some((lane) => laneDecides(lane) && isLaneKnown(lane)) ||
   (report.credits !== null &&
     (report.credits.unlimited === true || (typeof report.credits.remaining === 'number' && Number.isFinite(report.credits.remaining))))
 
@@ -843,11 +914,14 @@ export const hasReading = (report: UsageReport): boolean =>
  */
 export const keptReading = (report: UsageReport): boolean => report.error !== null && hasReading(report)
 
-/** A current observation, rather than a recent read of an old cache or a window from a previous cycle. */
+/**
+ * A current observation, rather than a recent read of an old cache or a window from a previous cycle. A model's limit
+ * that is not in force refilling makes its own figure old (`resetSinceRead` on the lane), not the account's reading.
+ */
 export const usageIsFresh = (report: Pick<UsageReport, 'fetchedAt' | 'staleAfterMs' | 'lanes'>, now: number): boolean =>
   Number.isFinite(report.fetchedAt) && report.fetchedAt > 0 && report.fetchedAt <= now &&
   now - report.fetchedAt < report.staleAfterMs &&
-  !report.lanes.some(lane => lane.placeholder !== true && lane.resetsAt !== null && lane.resetsAt <= now)
+  !report.lanes.some(lane => laneDecides(lane) && lane.resetsAt !== null && lane.resetsAt <= now)
 
 /**
  * Whether a window this reading covers has refilled since it was read: its figure describes the previous cycle, not
@@ -905,7 +979,7 @@ export const markResetSinceRead = (report: UsageReport, now: number): UsageRepor
   }
   const lanes = markLanesResetSinceRead(report.lanes, report.fetchedAt, now)
   const refilled = new Set(lanes.filter((lane) => lane.resetSinceRead).map((lane) => lane.id))
-  const current = lanes.some((lane) => lane.placeholder !== true && isLaneKnown(lane))
+  const current = lanes.some((lane) => laneDecides(lane) && isLaneKnown(lane))
   const { stale: _stale, ...rest } = report
   return {
     ...rest,
@@ -934,6 +1008,9 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   // them below, as of when they were read.
   if (report.error && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
 
+  // A balance beside unused models' figures is no answer either: it is what may be spent on top of a plan nobody read.
+  if (report.reached === null && onlyUnusedModels(report.lanes)) return { ...base, status: 'unknown', runsOutAt: null, backAt: null }
+
   // A prepaid balance with no measured plan lane beside it is the account's
   // whole allowance: below zero is a debt, at zero there is nothing to run on.
   // Ahead of `isBlocked`, which also trusts a source's "credits" reached. Beside a measured lane a balance is a
@@ -951,24 +1028,7 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
   }
 
   if (isBlocked(report)) {
-    // Only a lane known to be spent says when it is back. A `reached` naming no lane (a spend limit, say) gives no
-    // reset, and a healthy binding lane's reset is not when that limit clears.
-    const isSpent = (each: UsageLane): boolean => each.placeholder !== true && (remainingOf(each) ?? 1) <= 0
-    // Account-wide limits all have to clear, so it is back at the last of their resets — and with no time at
-    // all if one of them gives none.
-    const blockers = report.lanes.filter((each) => !each.scope && isSpent(each))
-    if (reached && !reached.scope && !blockers.includes(reached)) blockers.push(reached)
-    // With only models left, any one coming back is enough: the first of their resets.
-    const models = lane?.scope && left !== null && left <= 0 ? report.lanes.filter((each) => each.scope && isSpent(each)) : []
-    const resets = (blockers.length > 0 ? blockers : models).map((each) => each.resetsAt)
-    const known = resets.filter((at): at is number => at !== null)
-    // A `reached` this report cannot resolve to a lane is a blocker with no known reset, whatever else is spent.
-    const unresolved = report.reached !== null && reached === null
-    const backAt = unresolved
-      ? null
-      : blockers.length > 0
-        ? known.length === resets.length ? Math.max(...known) : null
-        : known.length > 0 ? Math.min(...known) : null
+    const backAt = accountBackAt(report)
     // A kept reading that was Out stops being evidence once the windows that stopped it have refilled: it was read
     // before they reset, and the refresh that would say what is left now failed. Unknown, not Out with a Back time
     // already past, and not Ready on figures that still say 0% left.

@@ -44,6 +44,8 @@ export const appMethods = {
 
   'app/approvals/remember': (ctx, params) => ctx.state.rememberApprovalsFolder(params.path, params.allow),
 
+  'app/here': ctx => { ctx.personHere(); return {} },
+
   'app/browsers': () => installedBrowsers(),
 
   'app/mcpStarts/get': (ctx) => ctx.mcpStarts.view(),

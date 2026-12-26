@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AcpRuntime, type AcpLaunchDecision } from '@harnessdesk/adapter-acp'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
-import { runtimeId, type LoginStart, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneSignInList, type PhoneTier } from '@harnessdesk/protocol'
+import { runtimeId, type LoginStart, type PhoneSignInAnswer, type PhoneSignInAttempt, type PhoneSignInList, type PhoneTier, type PhoneWorkSnapshot } from '@harnessdesk/protocol'
 
-import { Logger } from '../src/index.js'
+import { Logger, type Host } from '../src/index.js'
 import { PHONE_POLICY } from '../src/phone-link.js'
 import { UsageService } from '../src/usage/service.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -453,26 +453,152 @@ test('an agent is not put to rest while a phone is signing it in', { timeout: 60
   phone.close()
 })
 
-test('an account a person named reaches a phone by its number, not by that name', { timeout: 60_000 }, async t => {
-  const row = (id: string, name: string): FakeRuntime => {
-    const runtime = new FakeRuntime({ id: runtimeId(id), name })
-    Object.assign(runtime.info, { presentation: { ...runtime.info.presentation, name } })
-    return runtime
-  }
-  const harness = await start({ mobileEnabled: true, phoneLink: { host: '127.0.0.1', port: 0, includeLoopback: true },
-    accounts: { canAdd: () => true, slotOf: (info: { id: string }) => ({ agent: runtimeId('alpha'), home: null, removable: info.id !== 'alpha', asksName: true }) } } as never, undefined, row('alpha', 'Agent Alpha'))
-  t.after(() => stop(harness))
-  const { host } = harness
-  host.register(row('alpha-1a2b3c', 'Acme payroll'))
-  // It looks like a name the desk gives, and nothing tells that a person typed it.
-  host.register(row('alpha-4d5e6f', 'Agent Alpha 4155550100'))
+/** One account's row: a scripted agent under the name the desk shows for it. */
+const accountRow = (id: string, name: string, capabilities: object = {}): FakeRuntime => {
+  const runtime = new FakeRuntime({ id: runtimeId(id), name, capabilities })
+  Object.assign(runtime.info, { presentation: { ...runtime.info.presentation, name } })
+  return runtime
+}
+const LINKED = { mobileEnabled: true, phoneLink: { host: '127.0.0.1', port: 0, includeLoopback: true } }
+const phoneOn = async (host: Host, tiers: readonly PhoneTier[]): Promise<PhoneSim> => {
   const phone = await PhoneSim.fromCode((await host.call('phone/pairing', {})).url)
   await phone.open((await host.call('phone/state', {})).port!, phone.offer!.deskPub)
   await phone.enroll(phone.offer!.enroll, 'Jane’s phone')
   await eventually(async () => (await host.call('phone/state', {})).pending.length === 1)
-  await host.call('phone/allow', { id: (await host.call('phone/state', {})).pending[0]!.id, tiers: ['signIn'] })
+  await host.call('phone/allow', { id: (await host.call('phone/state', {})).pending[0]!.id, tiers })
   await phone.next(m => m.t === 'enroll.ok')
+  return phone
+}
+const namesOn = async (phone: PhoneSim): Promise<string[][]> =>
+  ((await phone.request('phone/signin/list', {})).result as PhoneSignInList).agents.map(one => [one.agent, one.name])
+
+test('an account a person named reaches a phone by its number, not by that name', { timeout: 60_000 }, async t => {
+  // The last one's own record cannot be read: what it is an account of is not known, and its name is still a typed one.
+  const harness = await start({ ...LINKED, accounts: { canAdd: () => true, isAccountRow: (info: { id: string }) => info.id !== 'alpha',
+    slotOf: (info: { id: string }) => info.id === 'alpha-7a8b9c' ? null : { agent: runtimeId('alpha'), home: null, removable: info.id !== 'alpha', asksName: true } } } as never, undefined, accountRow('alpha', 'Agent Alpha'))
+  t.after(() => stop(harness))
+  const { host } = harness
+  host.register(accountRow('alpha-1a2b3c', 'Acme payroll'))
+  // It looks like a name the desk gives, and nothing tells that a person typed it.
+  host.register(accountRow('alpha-4d5e6f', 'Agent Alpha 4155550100'))
+  host.register(accountRow('alpha-7a8b9c', 'Acme travel'))
+  const phone = await phoneOn(host, ['signIn'])
+  assert.deepEqual(await namesOn(phone), [['alpha', 'Agent Alpha'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'], ['alpha-4d5e6f', 'Agent Alpha (account 3)'], ['alpha-7a8b9c', 'Agent']])
+  phone.close()
+})
+
+/** Accounts nobody names: every one of them is shown by the agent's own name. */
+const UNNAMED = { canAdd: () => true, slotOf: (info: { id: string }) => ({ agent: runtimeId(info.id.split('-')[0]!), home: null, removable: info.id.includes('-') }) }
+
+test('an account keeps its number wherever it is told, signed out or in, until one before it is removed', { timeout: 60_000 }, async t => {
+  const at = tempDir('hd-phone-signin-')
+  // The prices the ledger would otherwise ask the network for: cached, fresh and empty.
+  await mkdir(join(at, 'cache'), { recursive: true })
+  await writeFile(join(at, 'cache', 'model-pricing.json'), JSON.stringify({ fetchedAt: Date.now(), catalogue: {} }))
+  const own = (id: string, name = 'Agent Alpha'): FakeRuntime => {
+    const runtime = accountRow(id, name, { account: true, metered: true })
+    runtime.signInDriveable = true
+    runtime.setHealth({ state: 'ready' })
+    // Signed out, it has no allowance to say.
+    runtime.getRateLimits = async () => runtime.loggedOut ? null : { hasCredits: true, unlimited: false, balance: 42 }
+    return runtime
+  }
+  const harness = await start({ ...LINKED, accounts: UNNAMED } as never, at, own('alpha'))
+  t.after(() => stop(harness))
+  const { host } = harness
+  const second = own('alpha-1a2b3c')
+  for (const one of [second, own('alpha-4d5e6f'), own('alpha-7a8b9c'), own('beta', 'Agent Beta')]) host.register(one)
+  const phone = await phoneOn(host, ['read', 'signIn'])
+
+  /** What every place that tells an account by a number calls it, by the account's own id. */
+  const told = async () => {
+    let desk: PhoneWorkSnapshot | undefined
+    // Usage is left out until the desk's first scan is done.
+    await eventually(async () => (desk = (await phone.request('workspace/read', { refreshUsage: true })).result as PhoneWorkSnapshot).usage !== undefined)
+    const usage = desk!.usage!.runtimes, by = (rows: readonly (readonly [string, string | undefined])[]) => Object.fromEntries([...rows].sort(([a], [b]) => a < b ? -1 : 1))
+    const lead = (await host.call('lead/usage/summary', {})).accounts
+    return {
+      signIns: by((await namesOn(phone)).map(([id, name]) => [id!, name])),
+      usage: by(usage.map(row => [row.id, row.name])),
+      newChat: by(desk!.agents!.map(one => [one.id, one.name])),
+      browser: by(desk!.agents!.map(one => [one.id, one.agent])),
+      // The Lead is given no id, so its rows are read beside Usage's: both list what `trackedUsage` answers, in its order.
+      lead: by(lead.map((account, n) => [usage[n]!.id, account.label])),
+      order: usage.map(row => row.id),
+    }
+  }
+  const numbered = (say: (n: number) => string, beta: string, ids: readonly string[]) =>
+    ({ ...Object.fromEntries(ids.map((id, n) => [id, say(n + 1)])), beta })
+  const all = (ids: readonly string[]) => ({
+    signIns: numbered(n => `Agent Alpha (account ${n})`, 'Agent Beta', ids),
+    usage: numbered(n => `Agent Alpha ${n}`, 'Agent Beta', ids),
+    newChat: numbered(n => `Agent Alpha (account ${n})`, 'Agent Beta', ids),
+    browser: numbered(n => n === 1 ? 'Agent Alpha' : `Agent Alpha ${n}`, 'Agent Beta', ids),
+    lead: numbered(n => `Agent Alpha · account ${n}`, 'Agent Beta', ids),
+  })
+  const four = ['alpha', 'alpha-1a2b3c', 'alpha-4d5e6f', 'alpha-7a8b9c']
+  // Before anything is read the sign-in page already says the same numbers.
+  assert.deepEqual(Object.fromEntries(await namesOn(phone)), all(four).signIns)
+  await host.call('usage/refresh', {})
+  assert.deepEqual(await told(), { ...all(four), order: [...four, 'beta'] })
+
+  await host.call('runtime/logout', { runtime: second.info.id })
+  await host.call('usage/refresh', {})
+  // Usage lists one it cannot read last, as before. Its number goes with it.
+  assert.deepEqual(await told(), { ...all(four), order: ['alpha', 'alpha-4d5e6f', 'alpha-7a8b9c', 'beta', 'alpha-1a2b3c'] })
+
+  second.loggedOut = false
+  second.emit({ type: 'account/loginCompleted', runtime: second.info.id, loginId: null, success: true })
+  await host.call('usage/refresh', {})
+  assert.deepEqual(await told(), { ...all(four), order: [...four, 'beta'] })
+
+  // What an older desk sent while the second was signed out: numbers by the order of the list, and in the ids. A phone
+  // keeps these rows until this desk's first reading, and takes a row by the agent's id, else the only one of its name.
+  const kept = [['alpha', 'Agent Alpha 1'], ['alpha-4d5e6f:2', 'Agent Alpha 2'], ['alpha-7a8b9c:3', 'Agent Alpha 3'], ['beta', 'Agent Beta'], ['alpha-1a2b3c:4', 'Agent Alpha 4']] as const
+  for (const [id, name] of Object.entries((await told()).newChat)) {
+    const named = kept.filter(row => row[1] === name), row = kept.find(one => one[0] === id) ?? (named.length === 1 ? named[0] : undefined)
+    assert.ok(row === undefined || row[0].replace(/:\d+$/, '') === id, `${id} is given the figures of ${row?.[0]}`)
+  }
+
+  // One the person takes off Usage is not on it, and moves no other's number.
+  await host.call('app/state/set', { patch: { usageOff: [second.info.id] } })
+  const without = await told(), { 'alpha-1a2b3c': _off, ...listed } = all(four).usage as Record<string, string>
+  assert.deepEqual([without.usage, without.signIns, without.newChat], [listed, all(four).signIns, all(four).newChat])
+  await host.call('app/state/set', { patch: { usageOff: [] } })
+
+  // Removing one is all that moves a number, and only those after it.
+  await host.unregister(second.info.id)
+  await host.call('usage/refresh', {})
+  const three = ['alpha', 'alpha-4d5e6f', 'alpha-7a8b9c']
+  assert.deepEqual(await told(), { ...all(three), order: [...three, 'beta'] })
+  phone.close()
+})
+
+test('a sign-in from a phone reaches the account its row is of', { timeout: 60_000 }, async t => {
+  const rows = ['alpha', 'alpha-1a2b3c', 'alpha-4d5e6f'].map(id => {
+    const runtime = accountRow(id, 'Agent Alpha', { account: true })
+    runtime.loggedOut = id !== 'alpha'
+    runtime.getAccount = async () => ({ accounts: runtime.loggedOut ? [] : [{ kind: 'chatgpt', label: `${id}@example.com` }],
+      signInMethods: [{ id: 'device', label: 'Sign in with a device code', flow: 'deviceCode' }] })
+    runtime.login = async (method, beforeStart) => {
+      beforeStart?.()
+      runtime.logins.push(method)
+      return { type: 'deviceCode', loginId: `login-${id}`, url: 'https://auth.example.com/device', code: 'ABCD-1234' }
+    }
+    return runtime
+  })
+  const harness = await start({ ...LINKED, accounts: UNNAMED } as never, undefined, rows[0])
+  t.after(() => stop(harness))
+  const { host } = harness
+  for (const one of rows.slice(1)) host.register(one)
+  const phone = await phoneOn(host, ['signIn'])
   const list = (await phone.request('phone/signin/list', {})).result as PhoneSignInList
-  assert.deepEqual(list.agents.map(one => [one.agent, one.name]), [['alpha', 'Agent Alpha'], ['alpha-1a2b3c', 'Agent Alpha (account 2)'], ['alpha-4d5e6f', 'Agent Alpha (account 3)']])
+  assert.deepEqual(list.agents.map(one => [one.agent, one.name, one.state]), [['alpha', 'Agent Alpha (account 1)', 'signedIn'],
+    ['alpha-1a2b3c', 'Agent Alpha (account 2)', 'needed'], ['alpha-4d5e6f', 'Agent Alpha (account 3)', 'needed']])
+  assert.ok(!JSON.stringify(list).includes('example.com'), 'never whose account it is')
+  const chosen = list.agents.find(one => one.name === 'Agent Alpha (account 3)')!
+  const answer = (await phone.request('phone/signin/start', { agent: chosen.agent, way: chosen.ways[0]!.id })).result as PhoneSignInAnswer
+  assert.ok('attempt' in answer, JSON.stringify(answer))
+  assert.deepEqual(rows.map(one => one.logins.length), [0, 0, 1])
   phone.close()
 })

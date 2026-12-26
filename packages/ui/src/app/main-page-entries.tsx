@@ -1,4 +1,4 @@
-import { lazy, type ReactNode } from 'react'
+import { lazy, useRef, type ReactNode } from 'react'
 import type { RuntimeId } from '@harnessdesk/protocol'
 import type { PageDestination } from '../state/destinations'
 import { libraryBack } from '../state/destinations'
@@ -38,6 +38,8 @@ export interface MainPageInput {
  */
 const LibraryPage = ({ page, visit, libraryImportIntent }: MainPageInput) => {
   const store = useStore()
+  // Returning from Changes remounts the section with the same request.
+  const lastHandledImport = useRef(0)
   if (page.kind !== 'library') return null
   const back = (): void => {
     const target = libraryBack(store.getSnapshot().workbench.navigation)
@@ -46,7 +48,8 @@ const LibraryPage = ({ page, visit, libraryImportIntent }: MainPageInput) => {
   }
   return <Page width="wide">{page.section === 'changes'
     ? <LibraryChanges onBack={back} />
-    : <LibrarySection id={page.id} section={page.section} onSection={section => visit({ kind: 'library', section })} importIntent={libraryImportIntent} />}</Page>
+    : <LibrarySection id={page.id} section={page.section} onSection={section => visit({ kind: 'library', section })}
+        importIntent={libraryImportIntent} lastHandledImport={lastHandledImport} />}</Page>
 }
 export const MAIN_PAGE_ENTRIES: Partial<Record<PageDestination['kind'], (input: MainPageInput) => ReactNode>> = {
   lead: ({page}) => <LeadPage focus={page.kind === 'lead' ? page.focus : null} nonce={page.kind === 'lead' ? page.nonce : undefined} />,

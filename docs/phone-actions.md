@@ -18,6 +18,8 @@ may do, each to something it is already shown. The code is
   length, and through the filter a thread's text goes through.
 - **A refusal the person can act on is a result**, `{ problem, code }`, with a
   sentence that says what to do. It is never an error with no words.
+- **A paired browser asks the same way**, for all of these but words for the
+  Lead's worker, when Start work is on for it ([device kinds](device-kinds.md)).
 - **Once means once.** An action that must not happen twice carries a key the
   phone made. The desk writes the key down before the action begins and its
   answer after, in `phone-acts.json`, for 48 hours. A later call with the key
@@ -27,7 +29,15 @@ may do, each to something it is already shown. The code is
   words, or went away. Only a refusal that is known to have done nothing frees
   its key. A key that is not settled is never forgotten inside its 48 hours,
   however many came after it; of answered keys the newest 40 a phone are
-  kept. The file never holds the words.
+  kept. The file never holds the words. A new session and a message carry a key
+  when the device sends one: a browser always does, a phone from before does not.
+  A new session's key is freed by a refusal from before the session was made;
+  once one may have been made, the key stays taken and no second is.
+- **The file is not guessed at.** Only a file that is not there is an empty one.
+  While it cannot be read, or a key cannot be written down, nothing is done
+  under a key, the phone is told so (`failed`), and the next use tries again. A
+  damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
+  deleted, with one line in the log; the keys that can be read in it still hold.
 
 ## The six
 
@@ -93,5 +103,4 @@ may do, each to something it is already shown. The code is
 
 ## Not here
 
-A Team seat's turn or tasks, photos with added words, deciding a finding, and
-anything on a paired browser: none of these calls is on a browser's table.
+A Team seat's turn or tasks, photos with added words, and deciding a finding.

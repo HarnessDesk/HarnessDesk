@@ -1249,6 +1249,21 @@ test('a high-risk value a model only declares once it is chosen is not carried i
   assert.equal(lead['model'], 'two')
 })
 
+test('a permission picked on the phone is refused when the agent says at the last reading that it does the most', async () => {
+  const agent = (late: 'high' | 'elevated' | undefined) => async (params: { values?: Record<string, unknown> }) => {
+    const picked = params.values?.['mode'] === 'edits'
+    return [
+      { id: 'mode', type: 'select' as const, category: '_permissions' as const, label: 'Mode', currentValue: (params.values?.['mode'] ?? 'ask') as string,
+        choices: [{ value: 'ask', label: 'Ask' }, { value: 'edits', label: 'Accept edits', ...(picked && late ? { risk: late } : {}) }] },
+    ]
+  }
+  const start = (late: 'high' | 'elevated' | undefined) => phoneSessionValues(RT, undefined, {}, agent(late), { permissions: { mode: 'edits' } }, true)
+  await assert.rejects(start('high'), /lets the agent do more now/)
+  // What was offered stays the person's choice.
+  assert.deepEqual(await start(undefined), { mode: 'edits' })
+  assert.deepEqual(await start('elevated'), { mode: 'edits' })
+})
+
 test('an elevated choice is judged on what the agent declares before a model is chosen and again once it is: either mark keeps it out of a cautious start', async () => {
   const resolve = (marks: 'base' | 'chosen') => async (params: { values?: Record<string, unknown> }) => {
     const model = (params.values?.['model'] ?? 'one') as string

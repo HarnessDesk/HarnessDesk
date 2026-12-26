@@ -187,8 +187,9 @@ export const refs = async (root: string): Promise<GitRefsSummary | null> => {
     asked(root, ['rev-parse', 'HEAD']).then((out) => out?.trim() ?? null),
     // symbolic-ref knows the branch even before the first commit; it fails
     // exactly when HEAD is detached, which is what null means here.
+    // Its line end alone is taken off, so the name is the one the list of branches has.
     asked(root, ['symbolic-ref', '--short', '-q', 'HEAD']).then((out) => {
-      const name = out?.trim()
+      const name = out?.replace(/\n$/, '')
       return name && name.length > 0 ? name : null
     }),
     asked(root, [

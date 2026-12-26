@@ -165,6 +165,10 @@ test('the instructions tell memory from autonomy from rules, propose settings ra
   assert.match(text, /Work the person stopped is their call/)
   assert.doesNotMatch(text, /stopped twice/)
   assert.match(text, /Mark "starts":true on each option that starts or restarts a chat/)
+  // Only an answer with the mark, to a question that names the chat, is a word on the account a stuck chat goes on with.
+  const stuck = JSON.parse(/On a stuck-chat incident.*?(\{"question".*?"recommended":"reset"\})/.exec(text)![1]!) as { question: string; options: { id: string; starts?: true }[] }
+  assert.match(stuck.question, /web-opus-2/)
+  assert.deepEqual(stuck.options.map(one => [one.id, one.starts === true]), [['now', true], ['reset', true], ['stop', false]])
   // #2166: one source names the surface, the desk note on each message.
   assert.match(text, /Each person message carries a desk note naming the surface that sent it, phone or desktop window: where to press follows/)
   assert.doesNotMatch(text, /person-device/)
@@ -182,7 +186,7 @@ test('#2182: the Lead knows one person message reads as one reply, so a lead lin
 })
 
 test('#2182: the device note says what the person\'s surface opens: the phone opens a Team or chat from its Inbox', () => {
-  assert.match(LEAD_SURFACE_LINES.phone, /^Desk note: the person sent the message above from their phone, which opens any Team or chat from its Inbox or Work tab and answers questions and cards there\.$/)
+  assert.match(LEAD_SURFACE_LINES.phone, /^Desk note: the person sent the message above from their phone or from a browser\. Each opens any Team or chat, the phone from its Inbox or Work tab, and answers questions and cards there\.$/)
   assert.match(LEAD_SURFACE_LINES.desktop, /^Desk note: the person sent the message above from the desktop window\b/)
 })
 

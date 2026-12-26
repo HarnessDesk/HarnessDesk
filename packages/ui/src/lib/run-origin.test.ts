@@ -17,6 +17,10 @@ describe('runOrigin', () => {
     expect(runOrigin({ id: 'flow-abc-12ef', startedBy: { via: 'phone', client: 'device-1' } }, 'flow')).toBe('Started from a phone · Run ID flow-abc-12ef')
     expect(runOrigin({ startedBy: { via: 'phone', client: 'device-1', name: '\u001b[31mJane\u001b[0m' } }, 'flow')).toBe('Started from a phone · Jane')
   })
+  it('names the browser a Run was started from, as plain text', () => {
+    expect(runOrigin({ id: 'flow-abc-12ef', startedBy: { via: 'browser', client: 'device-3', name: 'Chrome on macOS', request: 'key-3' } }, 'flow')).toBe('Started from a browser · Chrome on macOS')
+    expect(runOrigin({ startedBy: { via: 'browser', client: 'device-3' } }, 'flow')).toBe('Started from a browser')
+  })
   it('names the assistant a Run was started by, as plain text', () => {
     expect(runOrigin({ id: 'flow-abc-12ef', startedBy: { via: 'assistant', client: 'device-2', name: '\u001b[31mExample Assistant\u001b[0m', request: 'key-2' } }, 'flow')).toBe('Started by an assistant · Example Assistant')
     expect(runOrigin({ startedBy: { via: 'assistant', client: 'device-2' } }, 'flow')).toBe('Started by an assistant')

@@ -65,9 +65,11 @@ export const GROUPS = [
     // the runner cuts the file before the case can say what did not move.
     // The Lead journal's disk-rotation file is here for the same cap: about
     // 90s of real checkpoint and reopen cycles measured in CI, which a loaded
-    // nightly carried past 120s.
+    // nightly carried past 120s. So is the file whose agents go away and are
+    // waited for: two of its cases sit through all three waits, 40s each time.
     patterns: [
       'packages/server/dist/test/flow-host-evidence-*.test.js',
+      'packages/server/dist/test/flow-host-hand-back.test.js',
       'packages/server/dist/test/intake-*.test.js',
       'packages/cli/dist/test/e2e*.test.js',
       'packages/server/dist/test/lead-journal.test.js',
@@ -91,6 +93,10 @@ export const GROUPS = [
       'packages/server/dist/test/lead-attempts-wire.test.js',
       // The observer Host integration starts the real Lead child for its active-goal case.
       'packages/server/dist/test/issue-2066-host-integration.test.js',
+      // A whole desk whose Lead runs on a scripted agent, so its child is real.
+      'packages/server/dist/test/lead-agent-host.test.js',
+      'packages/server/dist/test/lead-projects-host.test.js',
+      'packages/server/dist/test/lead-proof-host.test.js',
     ],
     timeout: 120_000, node: 26,
   },

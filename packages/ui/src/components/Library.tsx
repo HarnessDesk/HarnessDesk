@@ -1,5 +1,5 @@
 import { RuntimeSkillRows } from './RuntimeSkills'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import {
   runtimeId,
@@ -22,7 +22,7 @@ import { isPathInside } from '../lib/paths'
 import { useLibraryView, useSnapshot, useStore } from '../state/context'
 import { leaveSkillDetail } from '../state/destinations'
 import { type LibraryViewFilter, emptyLibraryView, type LibraryViewState } from '../state/library-views'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import {
   AlertIcon,
   CrossIcon,
@@ -50,11 +50,11 @@ import {
   EmptyState,
 } from '../design'
 import {
-  installSource,
   LibraryFlows,
   type LibraryColumn,
   type LibraryFlow,
 } from './LibraryActions'
+import { installSource } from '../lib/library-import'
 import { chipFor, SkillList, SkillRow, type SkillChip } from './SkillRow'
 import { SkillCard } from './SkillCard'
 import { LibrarySkillsControls } from '../panels/library-skills-controls'
@@ -230,9 +230,15 @@ const mcpListTest = (entry: LibraryEntry, cwd: string | undefined, home: string 
   return copy ? <McpConnectionTest key={copy.path} compact name={entry.name} path={copy.path} cwd={cwd} readBy={copy.readBy} home={home} /> : undefined
 }
 
-interface LibrarySectionProps { readonly id?: string; readonly section: LibraryKind; readonly onSection: (kind: LibraryKind) => void; readonly importIntent: number }
+interface LibrarySectionProps {
+  readonly id?: string
+  readonly section: LibraryKind
+  readonly onSection: (kind: LibraryKind) => void
+  readonly importIntent: number
+  readonly lastHandledImport?: RefObject<number>
+}
 export const LibrarySection = (props: LibrarySectionProps) => <LibraryBody {...props} />
-const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: LibrarySectionProps) => {
+const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent, lastHandledImport }: LibrarySectionProps) => {
   const { active } = useDestinationPage()
   const alive = useRef(active)
   alive.current = active
@@ -290,7 +296,8 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
   const flow = held.owner === id ? held.flow : null
   const setReading = useCallback((next: string | null) => setHeld(prev => ({ owner: id, reading: next, flow: prev.owner === id ? prev.flow : null })), [id])
   const setFlow = useCallback((next: LibraryFlow | null) => setHeld(prev => ({ owner: id, reading: prev.owner === id ? prev.reading : null, flow: next })), [id])
-  const lastImport = useRef(0)
+  const localLastImport = useRef(0)
+  const lastImport = lastHandledImport ?? localLastImport
   useEffect(() => {
     if (!active) setHeld(prev => ({ ...prev, reading: null, flow: null }))
   }, [active])
@@ -300,7 +307,7 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
     if (!active || importIntent === 0 || importIntent === lastImport.current) return
     lastImport.current = importIntent
     setFlow({ type: 'import' })
-  }, [active, importIntent])
+  }, [active, importIntent, lastImport, setFlow])
   /** `''` is every Agent; otherwise `${origin}:${id}` of one on the current roster. */
   const [agentFilter, setAgentFilter] = useState('')
   /** `${kind}:${name}` -> every Agent (winner, never a shadowed origin) that declared it. Bounded to the visible roster — never a background scan of every repository. */
@@ -723,7 +730,7 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
           <Button variant="ghost" size="sm" onClick={back}>Back to Customize</Button>
         </EmptyState>}
       </>}
-      <LibraryFlows flow={active ? flow : null} setFlow={setFlow} library={library} columns={columns} cwd={cwd} onApplied={() => void load()} />
+      <LibraryFlows flow={active ? flow : null} setFlow={setFlow} library={library} columns={columns} cwd={cwd} loading={loading} failed={failed} onApplied={() => void load()} />
     </>
   }
   return (
@@ -902,6 +909,8 @@ const LibraryBody = ({ id, section: kind, onSection: setKind, importIntent }: Li
         library={library}
         columns={columns}
         cwd={cwd}
+        loading={loading}
+        failed={failed}
         onApplied={() => void load()}
       />
     </>

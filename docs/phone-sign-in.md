@@ -216,7 +216,7 @@ A wrong code can also end the attempt as `failed`: that is the agent's choice. S
 ## Limits
 
 - One sign-in at a time for each agent. One started in the desk's own window is not shown to phones, and either can replace the other.
-- When an agent holds several accounts as separate entries, each is its own row. An extra one a person could name is shown as the agent and a number, `Agent (account 2)`, whatever it is called on the computer.
+- When an agent holds several accounts as separate entries, each is its own row, shown as the agent and a number: `Agent (account 2)`. It is the computer's own number for that account, the one Usage and New chat show too. Signing out or in, or leaving the account out of Usage, does not change it; removing an account moves the ones after it up. So tell rows apart by `agent`, never by the name. An extra account a person could name is shown the same way, whatever it is called on the computer.
 
 ## What leaves the computer, and what is kept
 

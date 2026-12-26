@@ -117,6 +117,10 @@ it('the list asks for updates and the index when it opens, and again only when a
   expect(store.readPluginIndex).toHaveBeenCalledTimes(2)
   expect(store.readPluginIndex).toHaveBeenLastCalledWith(true)
   expect(container.textContent).toContain('One update found at')
+  // Read again asks both too: an index that lists a newer version never stands under a stale "Up to date".
+  await act(async () => button('Read again')!.click())
+  expect(store.checkPluginUpdates).toHaveBeenCalledTimes(3)
+  expect(store.readPluginIndex).toHaveBeenCalledTimes(3)
 })
 
 it('a row offers Update when the check found something newer, and Roll back when a copy was kept', async () => {
@@ -165,6 +169,21 @@ it('the index address is empty by default, and setting it hands the address to t
   })
   await act(async () => button('Save', section)!.click())
   expect(store.setPluginIndex).toHaveBeenCalledWith('https://example.com/plugins.json')
+})
+
+it('with no index set, one button sets HarnessDesk’s own, and nothing is set or read before it is pressed', async () => {
+  const { store } = mount({ pluginIndex: { url: null, entries: [] } })
+  const section = container.querySelector('[data-plugin-section="index"]')!
+  expect(store.setPluginIndex).not.toHaveBeenCalled()
+  expect(button('Read again', section)).toBeUndefined()
+  await act(async () => button('Use HarnessDesk’s index', section)!.click())
+  expect(store.setPluginIndex).toHaveBeenCalledOnce()
+  expect(store.setPluginIndex).toHaveBeenCalledWith('https://harnessdesk.app/plugins.json')
+  // An index of the person's own is never offered another.
+  act(() => root.unmount())
+  root = createRoot(container)
+  mount()
+  expect(button('Use HarnessDesk’s index', container.querySelector('[data-plugin-section="index"]')!)).toBeUndefined()
 })
 
 it('a git install’s page names the commit it runs and the digest it was installed with', async () => {

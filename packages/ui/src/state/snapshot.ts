@@ -608,6 +608,8 @@ export interface AppSnapshot {
    * server pages the ledger it is actually showing, never all three at once.
    */
   readonly findings: ReadonlyMap<string, FindingsListState>
+  /** Moves each time a Goal's findings may read differently, keyed by Goal id: what a surface with its own read of them follows. */
+  readonly findingRevisions: ReadonlyMap<string, number>
   /** A run's findings, as a person reads and decides them (`finding/run`), keyed by run id. */
   readonly findingRuns: ReadonlyMap<string, FindingRunView>
   readonly goalMigrationPending: boolean
@@ -1195,6 +1197,7 @@ const EMPTY: AppSnapshot = {
   goalList: { status: 'loading' },
   goalProblem: null,
   findings: new Map(),
+  findingRevisions: new Map(),
   findingRuns: new Map(),
   goalMigrationPending: false,
   lanePreferences: null,
@@ -1333,6 +1336,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   browserTiles: new Map(),
   seatActivities: new Map(),
   findings: new Map(),
+  findingRevisions: new Map(),
   findingRuns: new Map(),
   carryOnIncidents: new Map(),
   seatCarryOn: new Map(),

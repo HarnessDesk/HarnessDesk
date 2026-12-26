@@ -1,4 +1,4 @@
-import { RuntimeMark } from '../components/BrandIcons'
+import { RuntimeMark } from '../components/RuntimeBrandIcons'
 import { AlertIcon, CheckIcon, DiffIcon, FileIcon, ServerIcon, SparkIcon } from '../components/Icons'
 import { Markdown } from '../components/Markdown'
 import {

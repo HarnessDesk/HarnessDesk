@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import type { AccountStatus, AgentEvent } from '@harnessdesk/protocol'
+import { isSignInRefusal, type AccountStatus, type AgentEvent } from '@harnessdesk/protocol'
 
 import { EventEmitter } from 'node:events'
 
@@ -589,7 +589,8 @@ test('a refused key switch preserves the earlier successful key mode on removal'
     key = undefined
     await runtime.reloadSecrets()
     const status = await runtime.getAccount()
-    await assert.rejects(runtime.createSession({ cwd: process.cwd() }), /Authentication required/)
+    // The error says itself that the agent refused for want of a sign-in, so the host need not guess from the account.
+    await assert.rejects(runtime.createSession({ cwd: process.cwd() }), error => isSignInRefusal(error) && /Authentication required/.test(String(error)))
     assert.match(status.refusal ?? '', /key was removed/)
   } finally { await runtime.dispose() }
 })
@@ -1795,9 +1796,13 @@ test('an unreadable cold identity record cannot prove sign-out or erase the last
   t.after(() => runtime.dispose())
   assert.equal((await runtime.getAccount()).unchecked, true)
   identity = DEV
-  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  const read = await runtime.getAccount()
+  assert.deepEqual([read.accounts, read.lastKnown], [[DEV], undefined])
   identity = undefined
-  assert.deepEqual((await runtime.getAccount()).accounts, [DEV])
+  const unread = await runtime.getAccount()
+  assert.deepEqual([unread.accounts, unread.lastKnown], [[DEV], true], 'shown, and said to be the last answer')
+  identity = DEV
+  assert.equal((await runtime.getAccount()).lastKnown, undefined, 'a record that reads again is an answer again')
   identity = null
   const empty = await runtime.getAccount()
   assert.deepEqual(empty.accounts, [])

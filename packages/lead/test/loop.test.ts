@@ -794,13 +794,15 @@ test('repeated relevant events do not append duplicate management waits', async 
   await loop.close()
 })
 
-test('permission-gate denials still park an all-refused turn', async () => {
-  const s = await fixture([message([tool('catalog', 'flow_catalog', { root: contract.project.path })], { stop_reason: 'tool_use' })])
+test('a look the permission gate denies is told to the model, and three in a row park the Lead', async () => {
+  const s = await fixture(Array.from({ length: 4 }, (_, i) => message([tool(`catalog-${i}`, 'flow_catalog', { root: contract.project.path })], { stop_reason: 'tool_use' })))
   await s.journal.setPolicy({ version: 1, revision: 2, mode: 'manage', rules: [{ id: 'deny', method: 'flow/catalog', action: null, project: null, effect: 'deny' }] })
   const loop = exported('createLeadLoop')(s.options); await loop.request(input)
+  assert.notEqual(loop.state.phase, 'waiting-for-user')
+  for (let i = 0; i < 4; i++) { await s.tick(); await loop.idle() }
   assert.equal(loop.state.phase, 'waiting-for-user')
   assert.equal(loop.state.reason, 'lead-tools-refused')
-  await s.tick(); await loop.idle(); assert.equal(s.fake.requests.length, 1)
+  assert.equal(s.fake.requests.length, 3)
   await loop.close()
 })
 
@@ -891,7 +893,9 @@ test('a proactive turn one block under the cap keeps its automatic-wake instruct
 })
 
 for (const variant of ['expired consent', 'wrong recipe', 'unknown tool', 'malformed arguments', 'host scope', 'dispatch scope']) {
-  test(`${variant} parks after one refused tool turn`, async () => {
+  // A look, or words that fit no tool, did nothing: the model hears why and answers. A refused start ends the turn.
+  const goesOn = ['malformed arguments', 'host scope', 'dispatch scope'].includes(variant)
+  test(`${variant} ${goesOn ? 'is told to the model, which goes on' : 'parks after one refused tool turn'}`, async () => {
     const use = variant === 'unknown tool' ? tool('refused', 'approval_answer', {})
       : variant === 'malformed arguments' ? tool('refused', 'flow_catalog', { root: 3 })
       : variant === 'host scope' || variant === 'dispatch scope' ? tool('refused', 'flow_catalog', { root: contract.project.path })
@@ -906,14 +910,32 @@ for (const variant of ['expired consent', 'wrong recipe', 'unknown tool', 'malfo
       return resolve(call)
     }
     const loop = exported('createLeadLoop')(s.options); await loop.request(input)
-    assert.equal(loop.state.phase, 'waiting-for-user')
-    assert.equal(loop.state.reason, 'lead-tools-refused')
+    if (!goesOn) {
+      assert.equal(loop.state.phase, 'waiting-for-user')
+      assert.equal(loop.state.reason, 'lead-tools-refused')
+    }
     await s.tick(); await loop.idle()
-    assert.equal(s.fake.requests.length, 1)
+    assert.equal(s.fake.requests.length, goesOn ? 2 : 1)
+    if (goesOn) assert.notEqual(loop.state.reason, 'lead-tools-refused')
     assert.equal(s.calls.filter(call => call.method === 'flow/start-goal' || call.method === 'flow/catalog').length, 0)
     await loop.close()
   })
 }
+
+test('a reply nobody can read is asked for once more, and only once', async () => {
+  const broken = message([{ type: 'text', text: JSON.stringify({ version: 1, type: 'lead-output', text: 'Ready.', surprise: true }) }])
+  const s = await fixture([broken, message([{ type: 'text', text: 'Ready, in words.' }])])
+  const loop = exported('createLeadLoop')(s.options); await loop.request(input)
+  assert.equal(s.fake.requests.length, 2)
+  assert.match(s.fake.requests[1].body, /Your last reply could not be read/)
+  assert.equal(s.journal.state.messages.at(-1)!.text, 'Ready, in words.')
+  await loop.close()
+  const again = await fixture([broken, broken, message()])
+  const second = exported('createLeadLoop')(again.options); await second.request(input)
+  assert.equal(again.fake.requests.length, 2)
+  assert.equal(second.state.reason, 'lead-request-invalid-response')
+  await second.close()
+})
 
 test('three consecutive transient read failures park without a fourth request', async () => {
   const s = await fixture(Array.from({ length: 4 }, (_, i) => message([tool(`read-${i}`, 'flow_catalog', { root: contract.project.path })], { stop_reason: 'tool_use' })))
@@ -1072,9 +1094,8 @@ test('ordinary chat work returns completion to the same Lead conversation withou
   assert.match(s.fake.requests.at(-1).body, /fixture:capture/)
   assert.match(s.journal.state.messages.at(-1)!.text, /screenshot is saved/)
   for (let i = 0; i < 8; i++) s.emit({ type: 'chat.changed', id: 'fixture:capture', project: contract.project.path, state: 'idle', stage: 'idle' })
-  s.emit({ type: 'chat.changed', id: 'other:chat', project: '/workspace/foreign', state: 'waiting', stage: 'you-answer' })
   await s.drain(); await s.tick(); await loop.idle()
-  assert.equal(s.fake.requests.length, 3, 'unchanged or foreign work stays quiet')
+  assert.equal(s.fake.requests.length, 3, 'unchanged work stays quiet')
   await loop.close()
 })
 
@@ -2486,6 +2507,7 @@ test('a failed request waits under its own cause, and one that cost nothing is r
     [unsent('lead-provider-key-unreadable'), 'lead-request-key-unreadable', 'nothing'],
     [unsent('lead-provider-key-locked'), 'lead-request-key-locked', 'nothing'],
     [unsent('lead-provider-unreachable'), 'lead-request-unreachable', 'nothing'],
+    ...(['missing', 'signed-out', 'limit', 'breach', 'failed'] as const).map(kind => [unsent(`lead-provider-agent-${kind}`), `lead-request-agent-${kind}`, 'nothing'] as const),
     [{ status: 401, processing: 'not-started', body: '' }, 'lead-request-key-refused', 'nothing'],
     [{ status: 403, processing: 'not-started', body: '' }, 'lead-request-key-refused', 'nothing'],
     [{ status: 400, processing: 'not-started', body: 'synthetic invalid request' }, 'lead-request-rejected', 'nothing'],
@@ -2547,6 +2569,45 @@ test('trying a request that was never sent again costs nothing again; trying aga
     }
     assert.equal(f.fake.requests.length, 3, 'one request per try, never a retry of its own')
   } finally { await again.close() }
+})
+
+test('with nobody there a wake waits with everything that changed, and goes once somebody is back', async () => {
+  const s = await fixture(Array.from({ length: 4 }, () => message([{ type: 'text', text: 'Acknowledged.' }])))
+  let may = false, asked = 0, compacted = 0
+  s.options.context = { record: async () => {}, read: async () => null, compact: async () => { compacted++; return false }, mayWake: async () => { asked++; return may } }
+  const loop = exported('createLeadLoop')(s.options)
+  const turn = async () => { await s.drain(); await s.tick(); await loop.idle() }
+  const change = (id: string) => s.emit({ type: 'chat.changed', id, project: contract.project.path, state: 'idle', stage: 'idle' })
+  try {
+    await loop.request({ ...input, conversation: true })
+    const answered = s.fake.requests.length, wakes = s.journal.state.wakes.length
+    assert.equal(asked, 0, 'a message of the person is answered without asking')
+    change('fixture:one'); await turn()
+    change('fixture:two'); await turn()
+    loop.poke(); await turn()
+    assert.equal(s.fake.requests.length, answered, 'nothing is sent to the agent')
+    assert.equal(compacted, 0, 'and nothing is summed up by it either')
+    assert.equal(s.journal.state.wakes.length, wakes, 'a wake that has not happened leaves no row')
+    may = true
+    loop.refreshSoon(); await turn()
+    assert.equal(s.fake.requests.length, answered + 1, 'one wake for all of it')
+    const said = JSON.stringify(s.fake.requests.at(-1))
+    assert.ok(said.includes('fixture:one') && said.includes('fixture:two'), 'and it hears of both')
+  } finally { await loop.close() }
+})
+
+test('what the person asked for is finished with nobody there, and an answer that cannot be read keeps the Lead asleep', async () => {
+  const s = await fixture([message([tool('look', 'desk_summary', {})], { stop_reason: 'tool_use' }), message([{ type: 'text', text: 'Two chats are done.' }]), message([{ type: 'text', text: 'Woken.' }])])
+  s.options.context = { record: async () => {}, read: async () => null, mayWake: async () => { throw new Error('unreadable') } }
+  const loop = exported('createLeadLoop')(s.options)
+  try {
+    await loop.request({ ...input, conversation: true, wakeSource: 'person' })
+    await s.drain(); await s.tick(); await loop.idle()
+    assert.equal(s.fake.requests.length, 2, 'the tool result went back and the answer came')
+    s.emit({ type: 'chat.changed', id: 'fixture:one', project: contract.project.path, state: 'idle', stage: 'idle' })
+    await s.drain(); await s.tick(); await loop.idle()
+    assert.equal(s.fake.requests.length, 2)
+  } finally { await loop.close() }
 })
 
 test('#2172: the minute tick over an unchanged desk records no wake, while a desk change the gate lets pass records one wake', async () => {

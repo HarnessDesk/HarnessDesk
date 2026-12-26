@@ -8,7 +8,7 @@ import { planLabel } from '../../lib/usage'
 import { formatMoney } from '../../lib/usage'
 import { statusPresentation, type MoneyRow, type RowShape, type RowStatus } from '../../lib/plans-table'
 import { useAccountLabel } from '../../state/context'
-import { RuntimeMark } from '../BrandIcons'
+import { RuntimeMark } from '../RuntimeBrandIcons'
 import {
   Button,
   Card as SurfaceCard,

@@ -1,5 +1,5 @@
 import type { LeadState } from '@harnessdesk/lead'
-import { LEAD_AUTONOMY_LABELS, LEAD_DIGEST_GROUP_LABELS, LEAD_PRESENCE_LIMITS, LEAD_RULE_TITLES, leadDigestGroup, capLeadPushText, leadMessageAsk, quoteLeadWorkText, leadDigestPushParts, leadDigestPushText, parseLeadBriefSettings, parseLeadDigest, parseLeadPresenceView, parseStoredLeadDigest, isLeadDigestRefId,
+import { LEAD_AUTONOMY_LABELS, LEAD_AUTONOMY_MODE_LABELS, LEAD_DIGEST_GROUP_LABELS, LEAD_PRESENCE_LIMITS, LEAD_RULE_TITLES, leadDigestGroup, capLeadPushText, leadMessageAsk, quoteLeadWorkText, leadDigestPushParts, leadDigestPushText, leadProofCount, leadWorkShown, parseLeadBriefSettings, parseLeadDigest, parseLeadPresenceView, parseStoredLeadDigest, isLeadDigestRefId,
   type LeadAsk, type LeadAskState, type LeadProactive, type LeadBriefSettings, type LeadBriefUpdate, type LeadDeviceRef, type LeadDigest, type LeadDigestItem,
   type LeadDigestKind, type LeadDigestRef, type LeadPresenceView, type LeadWorkBoard, type LeadWorkCard,
   type LeadAutonomyChange, type LeadAutonomyMode, type LeadDeskSummary, type LeadMemoryEntry } from '@harnessdesk/protocol'
@@ -41,6 +41,10 @@ export interface LeadPresencePorts {
   readonly observe?: (input: { readonly items: readonly LeadDigestItem[]; readonly from: number; readonly to: number }) => Promise<{ readonly text: string; readonly usdMicros: number } | null>
   /** One push, already capped for each transport. */
   readonly push?: (notice: { readonly digest: string; readonly phone: { readonly title: string; readonly body: string }; readonly window: { readonly title: string; readonly body: string } }) => void
+  /** How long a look counts as somebody being there; `LEAD_HERE_MS` when left out. */
+  readonly hereMs?: number
+  /** Somebody is there again after nobody was: what waited for them may go on. */
+  readonly returned?: () => void
   /** Presence changed for every device (the brief arrived, an ask moved, or a digest was dismissed). */
   readonly changed?: () => void
 }
@@ -48,6 +52,8 @@ export interface LeadPresencePorts {
 interface Mark {
   label: string
   seenAt: number
+  /** When somebody last looked at that phone. A window, and a phone that only reads in the background, has none. */
+  hereAt?: number
   revision: number
   spent: number
   /** The digest this device has not dismissed, and the journal revision and spend where it ends. */
@@ -90,6 +96,17 @@ interface Stored {
    * at `to` (`until`), so a decision that began waiting after the return is not told as one that came while away. */
   away?: { from: number; to: number; revision: number; until?: number }
 }
+/**
+ * How long after the person's last look or touch, on any window or phone, the desk still takes them to be there. Longer
+ * than the two minutes a window waits before it stops saying so, so reading a long answer is not leaving; well under the
+ * half hour after which they are told what they missed.
+ */
+export const LEAD_HERE_MS = 10 * 60_000
+/**
+ * Whether this device's look is its word that somebody is there. A window says so itself as it is used (`app/here`) and
+ * still reads as looking for two minutes after, for its digest: counted here, that would make the ten minutes twelve.
+ */
+const saysLook = (device: LeadDeviceRef): boolean => !device.id.startsWith('window:')
 /** How long after the person comes back their turns carry the away window. */
 export const LEAD_AWAY_NOTE_MS = 60 * 60_000
 
@@ -102,7 +119,7 @@ const awaySpan = (value: unknown): Stored['away'] => {
 }
 /** A time in the desk's own zone, the zone the desk clock line names. */
 const deskTime = (at: number) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
-const fresh = (): Stored => ({ version: 1, devices: {}, asks: {}, brief: { enabled: false, at: '07:30' }, observer: { day: '', usdMicros: 0 } })
+const fresh = (): Stored => ({ version: 1, devices: {}, asks: {}, brief: { enabled: true, at: '07:30' }, observer: { day: '', usdMicros: 0 } })
 const dayOf = (at: number) => { const date = new Date(at); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
 /** What a work item opens: what is done opens its evidence (pull request, then Team, then chat); anything else opens where it is happening. */
 const digestRef = (card: LeadWorkCard): LeadDigestRef => {
@@ -114,14 +131,13 @@ const digestRef = (card: LeadWorkCard): LeadDigestRef => {
   const found = order.find(([kind, id]) => id && isLeadDigestRefId(kind, id))
   return found ? { kind: found[0], id: found[1]! } : { kind: 'work', id: card.id }
 }
-const MODE_WORDS: Readonly<Record<LeadAutonomyMode, string>> = { off: 'Off', observe: 'Observe', act: 'Act' }
 /** A digest item id that fits the wire's 96 characters: the ref's own id when it does, so the same thing keeps one id. */
 const itemId = (prefix: string, id: string) => `${prefix}:${id}`.slice(0, 96)
 /** A setting change as the item that opens it, in the receipt's words; a deadline belongs to the goal, not to Settings.
  * The id moves with the setting's latest change, which is safe: a dismissal is kept by span and revision, never by id. */
 const settingItem = (change: LeadAutonomyChange): LeadDigestItem | null => {
   if (change.what === 'deadline') return null
-  const [title, focus] = change.what === 'mode' ? [`${LEAD_AUTONOMY_LABELS[change.kind].title}, ${MODE_WORDS[change.to]}`, `autonomy:${change.kind}`]
+  const [title, focus] = change.what === 'mode' ? [`${LEAD_AUTONOMY_LABELS[change.kind].title}, ${LEAD_AUTONOMY_MODE_LABELS[change.to]}`, `autonomy:${change.kind}`]
     : [`${LEAD_RULE_TITLES[change.section]}, version ${change.version}`, `rules:${change.section}`]
   return { kind: 'done', about: 'setting', id: itemId('setting', `${focus}:${change.at}`), title: clip(title, LEAD_PRESENCE_LIMITS.titleChars), fact: 'Applied in Settings',
     ref: { kind: 'setting', id: focus }, at: change.at }
@@ -461,12 +477,16 @@ export class LeadPresenceStore {
     const waiting: LeadDigestItem[] = [], stopped: LeadDigestItem[] = [], done: LeadDigestItem[] = []
     const seen = new Set<string>(), told: LeadWorkCard[] = []
     for (const card of board?.items ?? []) {
+      const shown = leadWorkShown(card), count = card.proof && leadProofCount(card.proof.lines, card.proof.version)
       const entry = (kind: LeadDigestItem['kind'], at: number): LeadDigestItem => (told.push(card), { kind, id: card.id, title: clip(card.title, LEAD_PRESENCE_LIMITS.titleChars) || 'Untitled work',
-        ...(card.fact || card.blocker ? { fact: clip(card.fact ?? card.blocker ?? '', LEAD_PRESENCE_LIMITS.factChars) } : {}),
+        // Finished work says how much of it is shown, never only that it finished.
+        ...(shown || card.fact || card.blocker ? { fact: clip((kind === 'waiting' && card.stage !== 'in-review' ? undefined : shown) ?? card.fact ?? card.blocker ?? '', LEAD_PRESENCE_LIMITS.factChars) } : {}),
         ref: digestRef(card), at, ...(kind === 'stopped' && card.stoppedBy ? { stoppedBy: card.stoppedBy } : {}) })
       const closed = card.closedAt ?? card.updatedAt
       if (card.stage === 'done' && card.outcome !== 'dropped' && closed >= since) done.push(entry('done', closed))
       else if (card.stage === 'needs-you' && card.updatedAt >= since) { waiting.push(entry('waiting', card.updatedAt)); seen.add(card.id) }
+      // Finished, with something nothing shows yet: the person looks, so it is among what waits for them.
+      else if (card.stage === 'in-review' && shown && card.updatedAt >= since) { if (count && count.shown < count.of) waiting.push(entry('waiting', card.updatedAt)); else done.push(entry('done', card.updatedAt)) }
       else if ((card.stage === 'stopped' || card.stage === 'blocked') && card.updatedAt >= since) stopped.push(entry('stopped', card.updatedAt))
     }
     // Decisions that wait on the person but belong to no work item (a plan, a permission change). They open their card.
@@ -512,7 +532,9 @@ export class LeadPresenceStore {
     const seen = kind === 'away' ? this.#stored.seen ?? [] : []
     const covering = seen.filter(span => span.from <= from && span.at >= from)
     const revision = this.ports.revision(), spentNow = this.ports.spent()
-    const found = await this.#items(from, Math.max(baseline.revision, ...covering.map(span => span.revision)))
+    // The morning's list is work: what was noted in memory or changed in Settings is told when the person asks.
+    const found = (await this.#items(from, Math.max(baseline.revision, ...covering.map(span => span.revision))))
+      .filter(entry => kind !== 'brief' || entry.about !== 'memory' && entry.about !== 'setting')
     // What was dismissed is dropped before the list is capped, so it takes no room and is not counted as more.
     const unseen = found.filter(entry => !seen.some(span => within(entry.at, { from: span.from, to: span.at })))
     const items = unseen.slice(0, LEAD_PRESENCE_LIMITS.items), more = Math.max(0, unseen.length - LEAD_PRESENCE_LIMITS.items)
@@ -557,7 +579,22 @@ export class LeadPresenceStore {
    * A digest the person has not dismissed is rebuilt from where it began, so a second absence adds to it rather than
    * being lost behind it.
    */
+  #touchedAt: number | null = null
+  get #hereMs(): number { return this.ports.hereMs ?? LEAD_HERE_MS }
+  /** The person is at a window or phone now, as their own look, message or button says. */
+  touched(): void {
+    const now = this.ports.now(), before = this.#touchedAt
+    this.#touchedAt = now
+    if (before === null || now < before || now - before >= this.#hereMs) this.ports.returned?.()
+  }
+  /** Whether somebody is there: a window used, or a phone looked at, within `LEAD_HERE_MS`. A record that cannot be read proves nobody. */
+  async here(): Promise<boolean> {
+    const now = this.ports.now(), recent = (at: number) => at <= now && now - at < this.#hereMs
+    if (this.#touchedAt !== null && recent(this.#touchedAt)) return true
+    return this.#write(() => Object.values(this.#stored.devices).some(mark => mark.hereAt !== undefined && recent(mark.hereAt))).catch(() => false)
+  }
   async read(device: LeadDeviceRef, options: { readonly active?: boolean; readonly recap?: boolean } = {}): Promise<LeadPresenceView> {
+    if (options.active && saysLook(device)) this.touched()
     return this.#live(await this.#read(device, options))
   }
   /**
@@ -582,7 +619,7 @@ export class LeadPresenceStore {
       if (options.active) this.#noteAbsence(now)
       let mark = this.#stored.devices[device.id]
       if (!mark) {
-        mark = this.#stored.devices[device.id] = { label: device.label, seenAt: now, revision, spent }
+        mark = this.#stored.devices[device.id] = { label: device.label, seenAt: now, revision, spent, ...(options.active && saysLook(device) ? { hereAt: now } : {}) }
         this.#evict()
         if (!options.recap) return { view: this.#view(mark) }
       }
@@ -603,6 +640,7 @@ export class LeadPresenceStore {
       // The mark moves at most twice a minute: looking is frequent, and half a minute never changes a half-hour rule.
       // A clock that went backwards moves it back too, rather than leaving it ahead of now for good.
       if (options.active && (now < mark.seenAt || now - mark.seenAt >= 30_000)) { mark.seenAt = now; mark.revision = revision; mark.spent = spent }
+      if (options.active && saysLook(device) && (mark.hereAt === undefined || now < mark.hereAt || now - mark.hereAt >= 30_000)) mark.hereAt = now
       if (plan) plan.replaces = pendingBefore
       return { view: this.#view(mark), plan }
     })

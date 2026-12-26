@@ -1,6 +1,7 @@
 import { flowModel, stepName } from './flow-model'
 import { flowOverlay, type FlowStepState } from './flow-overlay'
 import { teamRunStory } from './run-story'
+import { ownStopReason, runStopper } from '@harnessdesk/client/views'
 import { roundWords } from './team-run-facts'
 import { teamListRow, teamNeedsSeat, type TeamListInput, type TeamListRow, type TeamsPrefs } from './teams-list'
 import { strandedWhy } from './stranded'
@@ -42,12 +43,12 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  // Each attention card says what it wants and what opening the Team is for; the
  // card shows its first sentence, so that sentence carries the ask.
  const attention=():string=>{
-  if(fromRun && execution?.state==='stopped' && end?.kind==='stopped' && end.by==='person'){
-   const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned').length
-   const note=execution.reason && !/^(?:You|The person) stopped this (?:Run|flow)\b/i.test(execution.reason)?` Your note: ${execution.reason}`:''
+  if(fromRun && execution?.state==='stopped' && runStopper(end)?.who==='person'){
+   const left=input.team.intents.filter(card=>card.state!=='done' && card.state!=='abandoned' && !input.leftBehind?.has(card.id)).length
+   const note=ownStopReason(execution.reason)?` Your note: ${execution.reason}`:''
    return `Open the Team to run it again, or wrap it when you are done.${left?` ${left} unfinished ${left===1?'task is':'tasks are'} kept.`:''}${note}`
   }
-  if(fromRun && execution?.state==='stopped') return row.state!=='needs-you' ? execution.reason ?? 'Run stopped' : row.detail ?? 'Run stopped'
+  if(fromRun && execution?.state==='stopped') return row.state!=='needs-you' ? ownStopReason(execution.reason) ?? 'Open the Team to run it again, or wrap it when you are done.' : row.detail ?? 'Run stopped'
   if(fromRun && end?.kind==='unrouted' && story?.state==='needs-you') return `Card #${end.card} answered ${end.outcome.replace(/[-_]+/g,' ')} and no step follows that answer, so open the Team to run it again or change the card.`
   if(fromRun && execution?.state==='stalled' && !execution.reason) return 'The Run stopped without recording why, so open the Team to see where it stopped.'
   if(status.startsWith('Nobody is working')){

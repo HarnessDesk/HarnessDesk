@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import type {
   Library,
-  LibraryCopy,
   LibraryEntry,
   LibraryIntent,
   LibraryOpResult,
@@ -31,12 +30,14 @@ import {
   Textarea,
 } from '../design'
 import { Checkbox, DisclosureChevron, EmptyState, Fieldset } from '../design'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { shortPath } from '../lib/paths'
+import { importable, installSource, sourceCopy } from '../lib/library-import'
 import { DiffView } from '../editor'
 import { AlertIcon, CheckIcon, CrossIcon, TodoPendingIcon } from './Icons'
 import { ChoiceList, Row, Rows, RowChoice, Section, Toolbar, PageControls } from '../design'
 import { useDestinationActive } from '../panels/destination-page'
+import { useShell } from '../panels/views'
 
 /**
  * The library's verbs: install, import, resolve, author, remove.
@@ -83,25 +84,6 @@ export const removeSkillCopy = (name: string, path: string): LibraryFlow => ({
   title: `Remove a copy of ${name}`,
   intents: [{ kind: 'removeCopy', name, path }],
 })
-
-/**
- * The copy an install reads from: loadable, and preferably one some agent
- * actually loads — a stranded copy can still be the source when it is the
- * only one, which is exactly the rescue the `.agents` strays need.
- */
-export const installSource = (entry: LibraryEntry): LibraryCopy | null => {
-  const loadable = entry.copies.filter((copy) => !copy.hollow)
-  return loadable.find((copy) => copy.readBy.length> 0) ?? loadable[0] ?? null
-}
-
-/**
- * The copy an import *from this agent* carries: the one that agent reads.
- * "Import from Codex" taking some other agent's copy of the same name would
- * be a quiet substitution, however similar the two look.
- */
-export const sourceCopy = (entry: LibraryEntry, source: RuntimeId): LibraryCopy | null =>
-  entry.copies.find((copy) => !copy.hollow && copy.readBy.includes(source)) ??
-  installSource(entry)
 
 const RUNNABLE = new Set(['create', 'update', 'replace', 'remove'])
 
@@ -422,14 +404,20 @@ const AgentPick = ({
 export const ImportDialog = ({
   library,
   columns,
+  loading = false,
+  failed = null,
   onClose,
   onPlan,
 }: {
-  library: Library
+  library: Library | null
   columns: readonly LibraryColumn[]
+  /** The page is reading again, or could not: too few `columns` are then from an earlier reading and count nothing. */
+  loading?: boolean
+  failed?: string | null
   onClose: () => void
   onPlan: (title: string, intents: readonly LibraryIntent[]) => void
 }) => {
+  const shell = useShell()
   const [source, setSource] = useState<RuntimeId | null>(null)
   const [target, setTarget] = useState<RuntimeId | null>(null)
 
@@ -452,33 +440,7 @@ export const ImportDialog = ({
   const [query, setQuery] = useState('')
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set())
 
-  const candidates = useMemo(() => {
-    if (source === null || target === null || source === target) return []
-    const sourceIndex = library.runtimes.indexOf(source)
-    const targetIndex = library.runtimes.indexOf(target)
-    if (sourceIndex === -1 || targetIndex === -1) return []
-    return library.entries.filter((entry) => {
-      if (entry.reach[sourceIndex]?.state !== 'reaches') return false
-      const at = entry.reach[targetIndex]?.state
-      if (at !== 'absent' && at !== 'unscanned') return false
-      // Anything can only land where the agent has somewhere to keep it —
-      // a skills directory, or a config file for its servers. The plan would
-      // refuse each of these with a reason, but a list that needs its
-      // preview to walk it back was offering too much.
-      if (!library.locations.some((one) => one.runtime === target && one.kind === entry.kind)) {
-        return false
-      }
-      if (entry.kind === 'skill') {
-        const loadable = entry.copies.filter((copy) => !copy.hollow)
-        // Disagreeing copies have no one truth to carry; the row's Resolve
-        // flow settles that first, so the bulk import never picks silently.
-        if (new Set(loadable.map((copy) => copy.digest)).size> 1) return false
-        const copy = sourceCopy(entry, source)
-        return copy !== null && !copy.readOnly
-      }
-      return entry.copies.some((copy) => copy.readBy.includes(source))
-    })
-  }, [library, source, target])
+  const candidates = useMemo(() => library && source !== null && target !== null ? importable(library, source, target) : [], [library, source, target])
 
   const shown = candidates.filter(entry => `${entry.title ?? entry.name} ${entry.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))
   const picked = candidates.filter((entry) => !excluded.has(`${entry.kind}:${entry.name}`))
@@ -511,6 +473,23 @@ export const ImportDialog = ({
     }
     const label = columns.find((one) => one.id === target)?.label ?? 'the runtime'
     onPlan(`Import into ${label}`, intents)
+  }
+
+  // One runtime under From and under To was a question with no answer (#2933).
+  if (library === null || columns.length < 2) {
+    const known = !loading && failed === null
+    return (
+      <Dialog title="Import between runtimes" onClose={onClose} footer={
+        <>
+          <Button variant="default" disabled={!known} onClick={() => { onClose(); (shell.openAddRuntime ?? shell.openRuntimes)() }}>Add a runtime…</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        </>
+      }>
+        <Text as="p">{loading ? 'Reading what each runtime has…'
+          : failed !== null ? `The library could not be read: ${failed}`
+          : columns[0] ? `Importing needs two runtimes, and only ${columns[0].label} is added.` : 'Importing needs two runtimes, and none is added.'}</Text>
+      </Dialog>
+    )
   }
 
   return (
@@ -814,12 +793,17 @@ export const LibraryFlows = ({
   library,
   columns,
   cwd,
+  loading = false,
+  failed = null,
   onApplied,
 }: {
   flow: LibraryFlow | null
   setFlow: (next: LibraryFlow | null) => void
   library: Library | null
   columns: readonly LibraryColumn[]
+  /** The page is reading again, so `library` is the reading before; `failed` is why the last one did not arrive. */
+  loading?: boolean
+  failed?: string | null
   cwd?: string | undefined
   onApplied: () => void
 }) => {
@@ -845,9 +829,8 @@ export const LibraryFlows = ({
     return <LibraryGithub library={library} columns={columns} onClose={() => setFlow(null)} onPlan={toPlan} />
   }
   if (flow.type === 'import') {
-    if (library === null) return null
     return (
-      <ImportDialog library={library} columns={columns} onClose={() => setFlow(null)} onPlan={toPlan} />
+      <ImportDialog library={library} columns={columns} loading={loading} failed={failed} onClose={() => setFlow(null)} onPlan={toPlan} />
     )
   }
   if (flow.type === 'resolve') {

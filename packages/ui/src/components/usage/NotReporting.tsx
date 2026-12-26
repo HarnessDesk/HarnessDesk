@@ -2,7 +2,7 @@ import type { RuntimeId, RuntimeInfo, UsageReport } from '@harnessdesk/protocol'
 
 import type { SilentAgent } from './shared'
 import { Button, Row, Rows, Section } from '../../design'
-import { RuntimeMark } from '../BrandIcons'
+import { RuntimeMark } from '../RuntimeBrandIcons'
 
 /**
  * One row per agent that reports nothing at all: the reason, and the one fix

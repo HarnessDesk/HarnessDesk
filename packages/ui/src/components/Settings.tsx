@@ -41,7 +41,7 @@ import {
 } from './Icons'
 
 import { brandForRuntime } from '../lib/brands'
-import { ModelMark, RuntimeMark } from './BrandIcons'
+import { ModelMark, RuntimeMark } from './RuntimeBrandIcons'
 
 import { accountKey, agentGroups } from '../lib/accounts'
 import { exportedSentence, restoredSentence } from '../lib/backup-words'

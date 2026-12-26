@@ -163,6 +163,8 @@ export interface GoalRig {
   failOrderTimes: number
   /** Seats inside a turn now — their brief's, say — which an order would be refused by. */
   busySeats: Set<string>
+  /** The last turn of a Seat's conversation, by Seat id, as the host reads it; a Seat with none here has none known. */
+  lastTurns: Map<string, string>
   /**
    * Seats whose very next `release` call is refused as busy exactly once,
    * however `busySeats` reads at that moment — the race a Seat's own busy
@@ -182,6 +184,9 @@ export interface GoalRig {
   onOrder: ((seat: SeatRecord) => void) | null
   /** Called as a Seat is put back on its picks — where a test says a person started a turn meanwhile. */
   onReseat: ((seat: SeatRecord) => void) | null
+  /** Whether a Seat’s agent is up, as the desk reads it, and whether its last turn was cut off by its program going away. */
+  agentIs: 'up' | 'down' | 'stopped'
+  turnCutOff: boolean
   /** Called with every board the Team commits, synchronously, before the step that committed it goes on. */
   onBoardChanged: ((state: TeamState) => void) | null
   /** Every accepted order's text, by Seat id, in order. */
@@ -263,7 +268,7 @@ export const goalRig = async (
     facts: new Map<string, EvidenceRecord[]>(),
     staleFacts: new Set<string>(),
     goalSerial: new Serial(), seatAsked: null, strictAsks: [] as boolean[], holdsCeilings: true, reserve: null,
-    refuseReplace: null, closeFails: null, carryOnHolds: null, beforeOpen: null, beforeClaim: null, opensAs: null, failOrder: false, failOrderTimes: 0, turnsEndLater: false, turnEndDelayMs: 120, comesBackAs: null, busySeats: new Set<string>(), raceReleaseOnce: new Set<string>(), onOrder: null, onReseat: null,
+    refuseReplace: null, closeFails: null, carryOnHolds: null, beforeOpen: null, beforeClaim: null, opensAs: null, failOrder: false, failOrderTimes: 0, turnsEndLater: false, turnEndDelayMs: 120, comesBackAs: null, busySeats: new Set<string>(), lastTurns: new Map<string, string>(), raceReleaseOnce: new Set<string>(), onOrder: null, onReseat: null, agentIs: 'up', turnCutOff: false,
     orderTexts: new Map<string, string[]>(),
     sentences: new Map<string, string>(),
     origins: new Map<string, GoalOrigin>(),
@@ -430,6 +435,9 @@ export const goalRig = async (
       rig.onOrder?.(seat)
     },
     busy: (seat) => rig.busySeats.has(String(seat.id)),
+    lastTurn: (seat) => rig.lastTurns.get(String(seat.id)) ?? null,
+    agentState: () => rig.agentIs,
+    turnCutOff: () => rig.turnCutOff,
     ...(options.settleApprovals ? { settleApprovals: options.settleApprovals } : {}),
     interrupt: async (seat) => {
       rig.events.push(`interrupt:${seat.id}`)

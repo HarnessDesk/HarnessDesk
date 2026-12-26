@@ -303,8 +303,8 @@ test('the host answers the phone’s snapshot of the work in the phone’s own u
   const { host, root, runtime } = await desk(t)
   const snapshot = await host.call('workspace/read', {})
   assert.deepEqual(snapshot.items.map(one => [one.id, one.kind, one.phase, one.line, one.cost, one.agent]), [
-    [`${runtime.info.id}:priced`, 'session', 'done', 'Done', { micros: 750_000 }, { name: runtime.info.presentation.name }],
-    [`${runtime.info.id}:free`, 'session', 'done', 'Done', undefined, { name: runtime.info.presentation.name }],
+    [`${runtime.info.id}:priced`, 'session', 'done', 'Done', { micros: 750_000 }, { name: runtime.info.presentation.name, agent: runtime.info.presentation.name }],
+    [`${runtime.info.id}:free`, 'session', 'done', 'Done', undefined, { name: runtime.info.presentation.name, agent: runtime.info.presentation.name }],
   ])
   assert.ok(snapshot.items.every(item => item.canDelete === (runtime.info.capabilities.deleteHistory === 'trash')))
   assert.equal(snapshot.items[0]!.title, 'Fix the sign-in for … in …')
@@ -668,7 +668,7 @@ test('a phone snapshot lists an idle agent without starting it, and a start on t
   await state.setPreferences({ activeRuntime: runtime.info.id, chatsFolder: join(root, 'chats') })
   await host.call('workspace/read', {})
   const snapshot = await host.call('workspace/read', {})
-  assert.deepEqual(snapshot.agents?.find(agent => agent.id === 'idle-agent'), { id: 'idle-agent', name: idle.info.presentation.name, models: [] })
+  assert.deepEqual(snapshot.agents?.find(agent => agent.id === 'idle-agent'), { id: 'idle-agent', name: `${idle.info.presentation.name} (account 2)`, agent: `${idle.info.presentation.name} 2`, models: [] })
   assert.equal(snapshot.capabilities.chooseAgent, true)
   assert.deepEqual(calls, [], 'no start and no model read for an agent that is not running')
   const started = await host.call('workspace/session/start', { text: 'Hello', agent: 'idle-agent', model: 'fake-1' })

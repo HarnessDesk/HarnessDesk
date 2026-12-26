@@ -5,6 +5,8 @@ import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
 import { runReasonWords } from '../lib/run-reason'
+import { shownRow } from '../lib/flow-overlay'
+import { ownStopReason, runStopper, stoppedLine, stoppedTitle, stoppedWords } from '@harnessdesk/client/views'
 import { sanitizeHtml, sanitizeText } from '../lib/sanitize'
 import { doingLine, type DoingLine } from '../lib/team-overview'
 import { roundWords } from '../lib/team-run-facts'
@@ -12,7 +14,7 @@ import { PluginIcon, ShieldIcon, AgentIcon, BlindIcon, CheckIcon, ReviewIcon } f
 import { RetryCheck } from './RetryCheck'
 import { RunRoundCards, type SeatName } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 import { RunSteps } from './RunSteps'
 import styles from './RunView.module.css'
 
@@ -87,13 +89,14 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     if (!unified || !selectedRow || !execution) { revealedSelection.current = null; return }
     const identity = JSON.stringify([model.header.run, selectedRow])
     if (revealedSelection.current?.identity === identity && revealedSelection.current.handled) return
-    const selectedRound = model.rows.find(row => row.id === selectedRow)?.round
     const recentRounds = execution.rounds.slice(-3)
     const selectedStep = selectedRow.startsWith('step:') ? selectedRow.slice(5) : null
+    // The round Details shows decides, not every round the step ever had; a step with no card yet goes by its newest.
+    const selectedRound = shownRow(execution, model.rows, selectedRow)?.round
+      ?? execution.rounds.filter(round => round.role === selectedStep).at(-1)?.n
     // A pending row may still arrive; a handled selection never overrides a later manual collapse.
     revealedSelection.current = { identity, handled: selectedRound != null || selectedStep != null }
-    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)
-      || selectedStep && execution.rounds.some(round => round.role === selectedStep && !recentRounds.includes(round))) setFullRecord(true)
+    if (selectedRound != null && !recentRounds.some(round => round.n === selectedRound)) setFullRecord(true)
   }, [unified, selectedRow, execution, model.header.run, model.rows])
   useEffect(() => { if (recordRequest) setFullRecord(true) }, [recordRequest])
   const showing: RunViewTab = flow ? view ?? 'timeline' : 'timeline'
@@ -142,6 +145,20 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     return line
   }
   const seatOfCard = (card: number): string | null => model.rows.find(one => one.card === card && one.seat !== null)?.seat ?? null
+  // Who stopped it is said once, beside when, so the ending's own title does not say it again.
+  const stopper = runStopper(header.end)
+  const stoppedBy = stopper ? words(stoppedLine(stopper)) : null
+  // A stop's reason that only names who stopped it is left to that line.
+  const endingReason = (detail: string | null): string | null => {
+    const said = stopper ? ownStopReason(detail) : detail
+    return said ? runReasonWords(said, execution?.document.flow.rules) : null
+  }
+  // Made safe to show once, as the last step: a second time would read what the first left as markup and drop it.
+  const endingDetail = (detail: string | null): string | null => {
+    const reason = endingReason(detail)
+    return reason && words(reason)
+  }
+  const quietEnding = (title: string): boolean => ['Settled', 'Stopped', 'Needs you'].includes(title) || (stopper !== null && title === stoppedTitle(stopper))
   const time = (row: typeof model.rows[number]) => {
     const duration = row.durationMs ?? (row.working && row.since !== null ? Math.max(0, now - row.since) : null)
     const facts = [row.since === null ? null : commitDate(row.since, now), duration === null ? null : `${formatDuration(duration)}${row.working ? ' so far' : ''}`].filter(Boolean)
@@ -151,10 +168,10 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             const isEnd = row.kind === 'end'
             const cards = records.filter(one => ['card', 'check', 'person'].includes(one.kind))
             const asCards = cards.length > 1 || cards.some(one => one.kind === 'person' || one.pick || mayBeDocument(one.change))
-            const reason = needsYou || ['Settled', 'Stopped', 'Needs you', 'Stopped by you', 'Stopped by the desk'].includes(row.title) ? null : words(row.title)
-            const detail = isEnd ? !needsYou && (reason || row.detail) ? [reason, row.detail ? words(runReasonWords(row.detail, execution?.document.flow.rules)) : null].filter(Boolean).join('\n') : undefined : row.detail ? words(row.detail) : undefined
+            const reason = needsYou || quietEnding(row.title) ? null : words(row.title)
+            const detail = isEnd ? !needsYou ? [reason, endingDetail(row.detail)].filter(Boolean).join('\n') || undefined : undefined : row.detail ? words(row.detail) : undefined
             const actions = isEnd && !needsYou ? endActions() : undefined
-            const meta = [time(row), isEnd && header.end?.kind === 'stopped' ? header.end.by === 'person' ? 'By you' : 'By the desk' : null].filter(Boolean).join(' · ') || undefined
+            const meta = [time(row), isEnd && stoppedBy].filter(Boolean).join(' · ') || undefined
             return <TimelineItem key={row.id} state={stepState(row, records)} data-row={row.id} data-kind={row.kind}
               {...(isEnd ? { 'data-slot': 'run-ending' } : {})}
               meta={meta} title={<span className="flex flex-wrap items-center gap-2">{isEnd ? 'End' : words(row.title)}
@@ -204,7 +221,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             </TimelineItem>
 
   }
-  const endingTitle = !ending || ['Settled', 'Stopped', 'Needs you', 'Stopped by you', 'Stopped by the desk'].includes(ending.title) ? undefined : words(ending.title)
+  const endingTitle = !ending || quietEnding(ending.title) ? undefined : words(ending.title)
   // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
   const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain
     && !(header.interruptedCheck !== null && onReviewCheck)
@@ -230,7 +247,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
         {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {[ending?.detail ? words(runReasonWords(ending.detail, execution?.document.flow.rules)) : null, header.end.kind === 'stopped' ? header.end.by === 'person' ? 'By you' : 'By the desk' : null].filter(Boolean).join(' · ')}
+          {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>

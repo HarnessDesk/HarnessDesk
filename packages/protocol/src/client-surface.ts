@@ -21,6 +21,8 @@ export const PRIVATE_CLIENT_METHODS = {
   'lead/work/list': 'read',
   'lead/work/read': 'read',
   'lead/work/note': 'read',
+  // Asks the desk to look at what is done. The command, the result and the mark are the desk's, never the caller's.
+  'lead/work/check': 'read',
   // The Lead's memory: a proposal only reaches the person's inbox, and a search reads its own notes and conversation.
   'lead/memory/propose': 'read',
   'lead/memory/search': 'read',
@@ -56,6 +58,8 @@ export const NOT_FOR_LEAD_METHODS = {
   // changes what is set up comes up only for one allowed to change settings.
   'client/agent/signIn': 'settings',
   'client/projects': 'read',
+  // Brings the window to a project that is open, or asks the person whether to add the folder. It changes nothing itself.
+  'client/project/show': 'read',
   'client/plugins': 'read',
   'client/plugin': 'read',
   // Work the desk does at the assistant's word: it reaches what the person let the plugin reach.

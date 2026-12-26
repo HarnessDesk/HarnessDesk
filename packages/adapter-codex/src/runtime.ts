@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { copyToolArguments } from '@harnessdesk/protocol'
+import { copyToolArguments, ManagerError, type ManagerSession, type ManagerSessionOptions } from '@harnessdesk/protocol'
 import type { RuntimeLoadout, RuntimeLoadoutPart } from '@harnessdesk/protocol'
 import { realpathSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -56,6 +56,7 @@ import {
   type Session,
   type SessionId,
   type SessionStatus,
+  refusedToOpen,
   type SessionOptions,
   type SessionSummary,
   type SkillInfo,
@@ -105,6 +106,7 @@ import {
 } from './mapping/options.js'
 import { CODEX_RUNTIME_ID, mapSession, mapSummary } from './mapping/session.js'
 import { isClosingRefusal, ThreadReleases } from './releases.js'
+import { SandboxCheck } from './sandbox-check.js'
 import { ReviewTurns } from './review-turns.js'
 import { findRollout, salvageSession } from './salvage.js'
 import { CodexSession } from './session.js'
@@ -112,6 +114,7 @@ import { ApprovalRouter } from './approvals.js'
 import { holderOf, isBusyRefusal, sessionStoreOf } from './writer-lock.js'
 import { codexEnvironmentConfig } from './lane-environment.js'
 import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
+import { CodexManager, MANAGER_CONTROL } from './manager.js'
 import { codexProvider, launchOverridesProvider } from './provider.js'
 
 /**
@@ -266,18 +269,21 @@ const PRESENTATION = {
 /**
  * The install command that matches how *this* Codex got here, so the update
  * advisory names the package manager that can actually replace it: an npm
- * global install lives under `node_modules/@openai/codex`, anything else is
- * assumed to be Homebrew's. Unknown stays the documented default.
+ * global install lives under `node_modules/@openai/codex` and Homebrew's under
+ * `Cellar`. Anything else, and none at all, gets the usual one of the system:
+ * Homebrew on a Mac, npm where a machine seldom has Homebrew.
  */
-export const installCommandFor = (path: string | null | undefined): string => {
-  if (!path) return 'brew install codex'
+export const installCommandFor = (path: string | null | undefined, platform: NodeJS.Platform = process.platform): string => {
+  const usual = platform === 'darwin' ? 'brew install codex' : 'npm i -g @openai/codex'
+  if (!path) return usual
   let real = path
   try {
     real = realpathSync(path) // `/opt/homebrew/bin/codex` is npm's symlink as often as brew's binary
   } catch {
     // A path that no longer resolves is judged by its spelling.
   }
-  return /node_modules\/@openai\/codex\//.test(real) ? 'npm i -g @openai/codex' : 'brew install codex'
+  if (/node_modules\/@openai\/codex\//.test(real)) return 'npm i -g @openai/codex'
+  return /\/Cellar\//.test(real) ? 'brew install codex' : usual
 }
 
 type ResumeTrack = { abandoned: boolean; published: boolean; effect: boolean; refused?: boolean; handle?: AgentSession }
@@ -290,6 +296,7 @@ export class CodexRuntime implements AgentRuntime {
   readonly #logger: CodexLogger | undefined
   readonly #approvals: ApprovalRouter
   readonly #catalog: CodexCatalog
+  readonly #sandbox: SandboxCheck
   /** Codex's filesystem view; see `RuntimeFiles` for what it is and is not. */
   readonly files: CodexFiles
   /** Sandboxed processes over `command/exec`; see `RuntimeProcesses`. */
@@ -422,6 +429,9 @@ export class CodexRuntime implements AgentRuntime {
   #sessionStore: string
   readonly #gitEnvironment: CodexRuntimeOptions['gitEnvironment']
   readonly #onGitSession: CodexRuntimeOptions['onGitSession']
+  /** What a manager session's own app-server is started with: this account, as the shared one is. */
+  readonly #managerServer: CodexAppServerOptions
+  readonly #managers = new Set<CodexManager>()
   /** What Codex is started with, for reading which provider its sessions reach. */
   readonly #launch: { readonly env: Readonly<Record<string, string | undefined>>; readonly overrides: readonly string[] }
   /** Resolved on construction and refreshed on start, unknown until then; see `RuntimeInfo.provider`. */
@@ -462,8 +472,10 @@ export class CodexRuntime implements AgentRuntime {
       ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}),
       ...(options.logger ? { logger: options.logger } : {}),
     }
+    this.#managerServer = serverOptions
     this.#server = new CodexAppServer(serverOptions)
     this.#catalog = new CodexCatalog(this.#server)
+    this.#sandbox = new SandboxCheck(this.#server)
     this.files = new CodexFiles(this.#server)
     this.processes = new CodexProcesses(this.#server, (session) =>
       this.#sessions.get(session)?.permissionProfile(),
@@ -472,7 +484,7 @@ export class CodexRuntime implements AgentRuntime {
     this.tasks = new CodexTasks(this.#server, (sessionId, tasks) =>
       this.#emit({ type: 'session/tasks', sessionId, tasks }),
     )
-    this.#approvals = new ApprovalRouter((event) => this.#emit(event))
+    this.#approvals = new ApprovalRouter((event) => this.#emit(event), this.#sandbox)
 
     this.#disposeServer.push(
       this.#server.onNotification((notification) => {
@@ -487,6 +499,7 @@ export class CodexRuntime implements AgentRuntime {
             if (call.thread === id || call.root === id) call.controller.abort()
           }
         }
+        if (notification.method === 'turn/started') this.#sandbox.ask()
         if (this.#releases.ends(notification)) return
         // A review's turn is told as any other turn is before anything reads
         // it; see `ReviewTurns`.
@@ -525,6 +538,8 @@ export class CodexRuntime implements AgentRuntime {
         : this.#sharesHistory
           ? { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection(), listHistory: false, searchHistory: false }
           : { ...CAPABILITIES, nativeServerSelection: this.#nativeServerSelection() },
+      // `environments` and per-thread tool servers are what hold it, so it is claimed where the latter is.
+      ...(this.#everStarted && this.#nativeServerSelection() ? { manager: MANAGER_CONTROL } : {}),
       ...(this.#everStarted ? { ceilings: CODEX_CEILINGS, grantControls: CODEX_GRANT_CONTROLS, briefModes: BRIEF_MODES } : {}),
       // Observations, not defaults, the same rule `capabilities` above
       // follows: nothing is claimed before the app-server has answered.
@@ -671,7 +686,7 @@ export class CodexRuntime implements AgentRuntime {
     this.#approvals.abandonAll('The Codex runtime is shutting down.')
     this.#sessions.clear()
     this.tasks.dispose()
-    await this.#server.stop()
+    await Promise.all([this.#server.stop(), ...[...this.#managers].map(manager => manager.close())])
     this.#forgetResumeOwners()
   }
 
@@ -1392,6 +1407,17 @@ export class CodexRuntime implements AgentRuntime {
 
   // ------------------------------------------------------------ live sessions
 
+  /** On an app-server of its own, so it neither keeps the shared one awake nor waits for it. */
+  async openManager(options: ManagerSessionOptions): Promise<ManagerSession> {
+    if (this.#disposed) throw new ManagerError('failed', 'The agent has stopped.')
+    if (!this.info.manager) throw new ManagerError('not-held', 'This version of the agent cannot be held to managing only.')
+    const manager = await CodexManager.open(this.#managerServer, options)
+    this.#managers.add(manager)
+    manager.onEnd(() => this.#managers.delete(manager))
+    if (this.#disposed) { await manager.close(); throw new ManagerError('failed', 'The agent has stopped.') }
+    return manager
+  }
+
   createSession(options: SessionOptions): Promise<AgentSession> {
     return this.#opened(() => this.#createSession(options))
   }
@@ -1417,7 +1443,7 @@ export class CodexRuntime implements AgentRuntime {
       ...(options.ephemeral ? { ephemeral: true } : {}),
       ...this.#developerInstructions(),
       ...start,
-    })
+    }).catch((error: unknown) => { throw refusedToOpen(error) })
     const session = await this.#register(response.thread, stateFromStartResponse(response), projection, {
       created: true,
       route: options.route ?? null,
@@ -2635,6 +2661,8 @@ export class CodexRuntime implements AgentRuntime {
       this.#discoveredFailure = null
     }
     if (state.type === 'ready') this.#version = state.installation.version
+    if (state.type === 'ready') this.#sandbox.ask()
+    else this.#sandbox.forget()
     if (state.type !== 'ready') {
       // A restarted app-server has no memory of live threads or watches. Drop
       // the handles so the host resumes rather than sending turns into a dead

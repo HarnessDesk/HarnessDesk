@@ -1,6 +1,6 @@
 import { Suspense, useState } from 'react'
 
-import { RuntimeMark } from '../../components/BrandIcons'
+import { RuntimeMark } from '../../components/RuntimeBrandIcons'
 import { CodeView } from '../../editor'
 import { FolderIcon, SendIcon } from '../../components/Icons'
 import { terminalAppearance } from '../adapters/terminal'

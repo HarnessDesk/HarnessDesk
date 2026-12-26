@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
-import { LEAD_CHECKPOINT_SECTIONS, parseLeadContextFacts, type LeadCheckpointPerson, type LeadContextCheckpoint, type LeadContextFacts, type LeadMessage } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, Dialog, Marker, MarkerContent, Row, Rows, Section, Text } from '../design'
-import { useDestinationActive } from '../panels/destination-page'
+import { useState } from 'react'
+import { LEAD_CHECKPOINT_SECTIONS, parseLeadContextFacts, type LeadCheckpointPerson, type LeadContextCheckpoint, type LeadMessage } from '@harnessdesk/protocol'
+import { Button, Chip, Dialog, Marker, MarkerContent, Row, Rows, Section, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
-import { formatAge } from '../lib/usage'
 import { useStore } from '../state/context'
 import { leadRefusalText } from './lead-refusals'
 
@@ -67,41 +65,3 @@ const CheckpointBody = ({ checkpoint }: { readonly checkpoint: LeadContextCheckp
     ? <Section key={index} title={part.title} data-checkpoint-model=""><PlainLines lines={part.lines} /></Section>
     : <PlainLines key={index} lines={part.lines} />)}
 </>
-
-const thousands = (tokens: number) => tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens)
-const percent = (share: number) => `${Math.round(share * 100)}%`
-/** The words Settings shows for the conversation's facts. */
-export const leadContextWords = (facts: LeadContextFacts, now = Date.now()) => ({
-  used: facts.usedTokens === null ? 'Nothing sent yet' : `${percent(facts.usedTokens / facts.windowTokens)} of ${thousands(facts.windowTokens)} tokens`,
-  cache: facts.cacheHitRate === null ? 'No requests yet' : `${percent(facts.cacheHitRate)} of the prompt read from the cache`,
-  // When the last summary was made is the fact that varies, as the phone shows it beside the count.
-  // Every summary the thread marks; the list keeps only the latest eight. A count with no kept summary (the list was
-  // lost or could not be read) still says how many, without an age it has nothing to date.
-  summaries: facts.compacting ? 'Summarising now' : summaryWords(Math.max(facts.count ?? 0, facts.checkpoints.length), facts.checkpoints.at(-1)?.at, now),
-})
-const summaryWords = (count: number, last: number | undefined, now: number) =>
-  count === 0 ? 'None yet' : last === undefined ? String(count) : `${count} · last ${formatAge(last, now)}`
-
-/** Settings › Lead: how full the conversation is and how much the provider served from its cache. Facts, read when shown. */
-export const LeadContextSection = () => {
-  const store = useStore(), active = useDestinationActive()
-  const [facts, setFacts] = useState<LeadContextFacts | null>(null), [error, setError] = useState<string | null>(null), [pending, setPending] = useState(false)
-  // Facts only: a desk that cannot answer, or answers something else, leaves the section out rather than a warning.
-  useEffect(() => { if (active) void store.lead.readContext().then(parseLeadContextFacts).then(setFacts, () => setFacts(null)) }, [active, store])
-  const compact = async () => {
-    setPending(true); setError(null)
-    try { setFacts(parseLeadContextFacts(await store.lead.compactContext())) } catch (failure) { setError(leadRefusalText(failure)) } finally { setPending(false) }
-  }
-  if (!facts && !error) return null
-  const words = facts ? leadContextWords(facts) : null
-  return <Section title="Conversation">
-    {error && <Banner role="alert" tone="warning">{error}</Banner>}
-    {facts?.full && <Banner tone="warning">The latest messages alone fill most of the Lead's room. Summaries pause until the conversation grows.</Banner>}
-    {words && <Rows>
-      <Row title="Context in use" desc={words.used} />
-      <Row title="Cache hit rate" desc={words.cache} />
-      <Row title="Summaries" desc={words.summaries} control={<Button variant="outline" disabled={pending || facts!.compacting} aria-busy={pending}
-        title="Replaces the earlier conversation with a summary, so the Lead has room again." onClick={() => void compact()}>Summarise now</Button>} />
-    </Rows>}
-  </Section>
-}

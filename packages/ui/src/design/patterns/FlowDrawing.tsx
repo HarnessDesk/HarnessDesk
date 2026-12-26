@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useMemo, useState, type KeyboardEvent, type Rea
 
 import { FLOW_DRAWING_EDGE, FLOW_STACK_INSET, FLOW_STACK_RISE, flowDrawing, flowWordSize, type FlowDrawnEdge } from '../../lib/flow-drawing'
 import type { FlowPoint } from '../../lib/flow-layout'
-import type { FlowModel } from '../../lib/flow-model'
+import type { FlowModel } from '../../lib/flow-view'
 import { FlowBaton } from '../ui/flow-step'
 import styles from './FlowDrawing.module.css'
 

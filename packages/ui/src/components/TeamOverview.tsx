@@ -19,7 +19,7 @@ import { runReasonWords } from '../lib/run-reason'
 import { RUN_WORDS } from '../lib/run-state'
 import { AgentIcon, ChevronIcon } from './Icons'
 import { NeedsYouRow } from './NeedsYouRow'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 /** Agent words stay plain text, with the transcript's sanitation boundary. */
 const words = (value: string): string => {

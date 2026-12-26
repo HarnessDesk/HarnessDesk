@@ -61,6 +61,9 @@ export interface ThreadContext {
   readonly home: string | null
   /** The agent's presentation name. */
   readonly seat: string
+  /** The agent itself: `seat` can be a name the person gave an account. */
+  readonly agent?: string
+  readonly brand?: string
   /** Whether a piece of text could hold a secret, which then is not shown. */
   readonly hasSecret?: (text: string) => boolean
 }
@@ -1395,12 +1398,13 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
   const result: PhoneWorkThread = {
     ...(cards.length ? { questions: cards } : {}),
     ...(session.usage?.total.totalTokens ? { usedTokens: session.usage.total.totalTokens } : {}),
+    ...(session.usage?.contextWindow && typeof session.usage.contextUsed === 'number' ? { context: { used: session.usage.contextUsed, size: session.usage.contextWindow } } : {}),
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
     title: scrub(sessionLabel(input.title ?? session.title, session.preview, '') || firstAsk(session) || sessionLabel(null, input.opening, '') || '') || 'Untitled',
     ...(project ? { project } : {}),
-    agent: { name: context.seat, ...(input.model ? { model: input.model } : {}) },
+    agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },
     status: input.pending.length > 0 ? 'asksYou' : input.running ? 'running' : 'done',
     turns: [
       ...turns,

@@ -9,6 +9,8 @@ export interface LeadSlotsPorts {
   readonly mark: (id: string) => Promise<void>
   /** The share of its window the account a start would run on has left, 0 to 100; null when nobody can say. */
   readonly headroom?: (runtime?: string) => Promise<number | null>
+  /** Why an agent may not work now with nobody there, in words for the Lead; null when it may. */
+  readonly away?: (runtime: string) => Promise<string | null>
   /** Whether what the count is made of (the remembered ids and the chats on watch) has been read since the host started. */
   readonly ready?: () => boolean
   readonly limit?: number
@@ -23,6 +25,7 @@ export type LeadSlotsVerdict =
 export interface LeadSlotHold { release(): void }
 
 export const LEAD_SLOTS_LOADING = 'The Lead is still reading which runs it started on its own, so automatic work waits a moment. Your own messages are never held back.'
+export const LEAD_AWAY_UNKNOWN = 'Whether this agent may work while nobody is there could not be read, so nothing starts by itself now. Offer it when the person is back.'
 export const LEAD_SLOTS_NO_REPORT = 'no usage report'
 
 /**
@@ -51,6 +54,9 @@ export class LeadSlots {
   }
   /** May be rechecked while holding a slot without counting the caller's own hold against it. */
   async checkHeadroom(runtime?: string): Promise<LeadSlotsVerdict> {
+    // An answer that cannot be read is no: the person's switch is the only thing that lets an agent work alone.
+    const away = runtime === undefined ? null : await this.ports.away?.(runtime).catch(() => LEAD_AWAY_UNKNOWN) ?? null
+    if (away) return { ok: false, reason: away }
     const left = await this.ports.headroom?.(runtime).catch(() => null) ?? null
     if (left !== null && left < this.limits.reserve)
       return { ok: false, reason: 'The account a new run would use is close to its limit, so automatic work waits and your next message keeps its room.' }

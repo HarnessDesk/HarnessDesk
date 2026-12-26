@@ -251,6 +251,7 @@ test('without an agent judge the referee offers both attempts and records the pe
   assert.equal(receipt.revision, chosen.at)
   assert.equal(receipt.branch, destination)
   assert.equal(receipt.commit, await git(d.root, 'rev-parse', 'HEAD'))
+  assert.equal(receipt.already, undefined, 'a change that came from a branch of its own was merged')
   await git(d.root, 'merge-base', '--is-ancestor', chosen.at, `refs/heads/${destination}`)
   assert.equal((await board(d, run.goal)).find(one => one.id === referee.id)?.outcome, 'merged')
   assert.equal((await settled(d, run.id)).state, 'settled')

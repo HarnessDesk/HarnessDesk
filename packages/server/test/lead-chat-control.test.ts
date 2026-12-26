@@ -71,6 +71,31 @@ test('eviction drops Lead entries first and never removes a person hold', async 
   assert.equal((await store.list(project)).chats.length, 64)
 })
 
+test('a chat still working keeps its place, and an earlier desk’s record for one project stops nobody else’s', async t => {
+  const { root, project, file } = await fixture(t)
+  const store = new LeadChatControlStore(file, id => id === 'fixture:busy')
+  await store.noteSent(project, 'fixture:busy', 'a'.repeat(64))
+  for (let i = 0; i < 70; i++) await store.noteSent(project, `fixture:s${i}`, 'b'.repeat(64))
+  assert.ok((await store.list(project)).chats.some(chat => chat.id === 'fixture:busy'))
+  await writeFile(file, JSON.stringify({ version: 1, project: root, chats: [{ id: 'fixture:s1', holder: 'person', sent: ['a'.repeat(64)] }] }))
+  const later = new LeadChatControlStore(file)
+  await later.noteSent(project, 'fixture:s2', 'b'.repeat(64))
+  assert.equal(await new LeadChatControlStore(file).holder(root, 'fixture:s1'), 'person')
+})
+
+test('with every place taken by a person or by work, the Lead starts nothing and no record is lost; the person can still take one over', async t => {
+  const { project, file } = await fixture(t), working = new Set(Array.from({ length: 64 }, (_, i) => `fixture:s${i}`))
+  const store = new LeadChatControlStore(file, id => working.has(id))
+  for (const id of working) await store.noteSent(project, id, 'b'.repeat(64))
+  await assert.rejects(store.assertCanStart(project), /still working/)
+  await assert.rejects(store.noteSent(project, 'fixture:new', 'c'.repeat(64)), /still working/)
+  assert.deepEqual((await store.list(project)).chats.map(chat => chat.id), [...working])
+  working.delete('fixture:s9')
+  await store.assertCanStart(project); await store.noteSent(project, 'fixture:new', 'c'.repeat(64))
+  const ids = (await store.list(project)).chats.map(chat => chat.id)
+  assert.ok(ids.includes('fixture:new') && !ids.includes('fixture:s9'), 'the one at rest makes room, never the one just started')
+})
+
 test('64 person holds refuse another Lead chat without losing any hold', async t => {
   const { project, file } = await fixture(t)
   const chats = Array.from({ length: 64 }, (_, i) => ({ id: `fixture:s${i}`, holder: 'person', sent: ['a'.repeat(64)] }))
@@ -83,7 +108,7 @@ test('64 person holds refuse another Lead chat without losing any hold', async t
   assert.equal((await store.list(project)).chats.filter(c => c.holder === 'person').length, 64)
 })
 
-for (const shape of ['truncated', 'oversize', 'symlink', 'bad key', 'duplicate ids', 'too many chats', 'project mismatch', 'extra field', 'duplicate keys', 'bad holder', 'bad projects', 'noncanonical project'] as const) {
+for (const shape of ['truncated', 'oversize', 'symlink', 'bad key', 'duplicate ids', 'too many chats', 'extra field', 'duplicate keys', 'bad holder', 'bad projects', 'noncanonical project'] as const) {
   test(`an existing ${shape} control record refuses reads and writes without replacing it`, async t => {
     const { root, project, file } = await fixture(t)
     await mkdir(join(file, '..'), { recursive: true })
@@ -92,7 +117,6 @@ for (const shape of ['truncated', 'oversize', 'symlink', 'bad key', 'duplicate i
     if (shape === 'bad key') value = { version: 1, project, chats: [{ ...chat, sent: ['nothex'] }] }
     if (shape === 'duplicate ids') value = { version: 1, project, chats: [chat, chat] }
     if (shape === 'too many chats') value = { version: 1, project, chats: Array.from({ length: 65 }, (_, i) => ({ ...chat, id: `fixture:s${i}` })) }
-    if (shape === 'project mismatch') value = { version: 1, project: root, chats: [chat] }
     if (shape === 'extra field') value = { version: 1, project, chats: [chat], repaired: true }
     if (shape === 'duplicate keys') value = { version: 1, project, chats: [{ ...chat, sent: ['a'.repeat(64), 'a'.repeat(64)] }] }
     if (shape === 'bad holder') value = { version: 1, project, chats: [{ ...chat, holder: 'unknown' }] }

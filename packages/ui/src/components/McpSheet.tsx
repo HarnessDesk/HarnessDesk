@@ -3,12 +3,13 @@ import { isReachProblem, type LibraryDefinition, type LibraryEntry, type Runtime
 import { useStore } from '../state/context'
 import { Badge, Button, CodeText, DialogBody, DialogContent, DialogHead, DialogRoot, EmptyState, FormStack, IconTile, SectionFooter, Separator, Text, ToggleGroup, ToggleGroupItem } from '../design'
 import { AlertIcon, CopyIcon, FileIcon, TrashIcon } from './Icons'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { Markdown } from './Markdown'
 import { shortPath } from '../lib/paths'
 import { REACH_NAME, REACH_SENTENCE } from '../lib/reach-states'
 import { McpConnectionTest } from './McpConnectionTest'
-import { installSource, type LibraryColumn, type LibraryFlow } from './LibraryActions'
+import type { LibraryColumn, LibraryFlow } from './LibraryActions'
+import { installSource } from '../lib/library-import'
 
 /** What a project file the last commit does not have means for a conversation cut from that commit (#2414). */
 export const UNCOMMITTED_SENTENCE = {

@@ -45,8 +45,11 @@ export const createComputerControl = ({ BrowserWindow, globalShortcut, screen, s
   }
   const clear = () => {
     generation++
-    active = null
-    for (const event of displayEvents) screen.removeListener?.(event, refreshDisplays)
+    // A second instance can quit before Electron makes screen available.
+    if (active) {
+      active = null
+      for (const event of displayEvents) screen.removeListener?.(event, refreshDisplays)
+    }
     if (registered) globalShortcut.unregister('Escape')
     registered = false
     for (const previous of [...windows]) close(previous)

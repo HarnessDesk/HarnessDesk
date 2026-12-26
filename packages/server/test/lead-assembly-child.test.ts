@@ -89,7 +89,7 @@ const provider = scripted()
 let made = await start(stateDir, { leadEnabled: true, leadMessagesTransport: provider.transport })
 await made.host.call('workspace/open', { path: project })
 const settings = await made.host.call('lead/settings/read', {})
-out.settingsKeyBefore = settings.settings.key.configured
+out.runsOnBefore = settings.settings.runsOn
 out.settingsCaps = settings.settings.caps
 out.settingsLimit = settings.settings.spendLimitUsdMicros
 const thread = await made.host.call('lead/thread/read', {})
@@ -163,12 +163,13 @@ test('the desktop path assembles the Lead only when enabled, keeps its journal u
   assert.equal(result.noFolder, 'lead-project-missing')
   assert.equal(result.noFolderFiles, 0)
   // On: the page answers, the journal is inside the given home, and caps are the defaults.
-  assert.equal(result.settingsKeyBefore, false)
+  // No key, and an agent on this desk that cannot be started: that is what is missing, never a key.
+  assert.equal(result.runsOnBefore.name, null)
   assert.deepEqual(result.settingsCaps, { usdMicros: LEAD_LIMITS.maxUsdMicros, rounds: 16 }, 'a new desk has no spending limit')
   assert.equal(result.settingsLimit, null, 'and its setting reads Off')
   assert.ok(result.journalFiles.length > 0 && result.journalFiles.every((file: string) => file.startsWith('/lead/')), `journal under the home: ${result.journalFiles}`)
-  // No key: the thread says what is missing, and the provider is never called.
-  assert.equal(result.noKey, 'lead-key-missing')
+  // Nobody to answer: the thread says what is missing, and the provider is never called.
+  assert.equal(result.noKey, 'lead-agent-missing')
   assert.equal(result.requestsWithoutKey, 0)
   assert.equal(result.missingReply, 'lead-reply-not-settled')
   assert.equal(result.inFlightReply, 'lead-reply-not-settled')

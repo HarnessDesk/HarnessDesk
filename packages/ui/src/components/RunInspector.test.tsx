@@ -305,6 +305,51 @@ it('reads a person’s sentence and declared outcomes as inert text', () => {
   const view = render({ input: fixture, selectedRow: 'person-4-4' })
   try { expect(view.container.textContent).toContain('Answer the review'); expect(view.container.textContent).toContain('Approved'); expect(view.container.querySelector('button:not([data-slot="tool-section-fold"])')).toBeNull() } finally { view.close() }
 })
+it('says approved where the person’s answer merged nothing, and merged where it did', () => {
+  const drawn = runFixture('person')
+  const flow = drawn.execution.document.flow
+  const fixture = { ...drawn, execution: { ...drawn.execution, document: { ...drawn.execution.document, flow: { ...flow,
+    roles: flow.roles.map(role => role.kind === 'person' ? { ...role, outcomes: ['merged', 'dropped'] } : role) } } } } as unknown as typeof drawn
+  for (const [already, said] of [[true, 'Approved'], [false, 'Merged']] as const) {
+    const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'done' as const, outcome: 'merged',
+      handoff: JSON.stringify({ comparisonMerge: { version: 1, run: fixture.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'a'.repeat(40), branch: 'main', at: 1, ...(already ? { already } : {}) } }) } : card)
+    const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4' })
+    try {
+      expect(sectionText(view.container, 'Answer')).toContain(said)
+      // The step's possible answers read the same as the one given.
+      expect(sectionText(view.container, 'Outcomes')).toContain(`${said} · Dropped`)
+    } finally { view.close() }
+  }
+})
+it('offers no answers for a person’s step that was given up', () => {
+  const fixture = runFixture('person')
+  const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'abandoned' as const, outcome: null } : card)
+  const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {} })
+  try {
+    expect(view.container.textContent).toContain('Answer the review')
+    expect(view.container.textContent).not.toContain('Outcomes')
+  } finally { view.close() }
+})
+it('says who stopped the Run beside the reason, as the board does', () => {
+  const fixture = runFixture('running')
+  const stopped = (end: object, reason: string | null) => ({ ...fixture, execution: { ...fixture.execution, state: 'stopped', end: { kind: 'stopped', ...end }, reason } as typeof fixture.execution })
+  for (const [end, reason, said] of [
+    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'Wrong branch', 'Wrong branch · By an assistant · Acme Helper'],
+    // A reason that only says it was stopped adds nothing to who stopped it, so that is said once, and as a whole sentence: nothing stands beside it.
+    [{ by: 'person' }, 'You stopped this Run. No further step starts.', 'Stopped by you'],
+    [{ by: 'person', via: { via: 'phone', client: 'device-1' } }, 'the person stopped this flow', 'Stopped by you · From a phone'],
+    [{ by: 'person', via: { via: 'mcp', client: 'Acme Helper@1.0' } }, 'An assistant stopped this Run.', 'Stopped by an assistant · Acme Helper'],
+    [{ by: 'person', via: { via: 'lead' } }, 'The Lead stopped this Run.', 'Stopped by the Lead'],
+    [{ by: 'desk' }, 'The desk stopped this Run.', 'Stopped by the desk'],
+    [{ by: 'desk' }, null, 'Stopped by the desk'],
+  ] as const) {
+    const view = render({ input: stopped(end, reason) })
+    try {
+      expect(view.container.textContent).toContain(said)
+      expect(view.container.textContent).not.toMatch(/stopped this (?:Run|flow)/i)
+    } finally { view.close() }
+  }
+})
 it('reads findings rows and falls back to the Run when the selected card is gone', () => {
   const fixture = runFixture()
   const view = render({ input: fixture, selectedRow: 'findings-3' })
@@ -541,6 +586,52 @@ it('answers a person’s step from its inspector with the words its role declare
     await act(async () => view.container.querySelector<HTMLButtonElement>('button:not([data-slot="tool-section-fold"])')!.click())
     expect(onAnswer).toHaveBeenCalledWith(4, 'approved', '')
   } finally { view.close() }
+})
+const leftOf = (rows: readonly object[], over: object = {}) => ({ read: 'done' as const, again: vi.fn(),
+  page: { goal: 'g', stamp: 's', rows, next: null, totals: { all: 9, open: rows.length, blocking: 0 }, problem: null } as never, ...over })
+it('says which findings a person’s answer leaves open, not only how many', () => {
+  const fixture = runFixture('person')
+  const open = runFixture('findings').findings![0]!
+  const rows = [open, { ...open, id: 'claimed', title: 'The backoff needs a cap' }]
+  const answering = { onAnswer: vi.fn(), onPickAttempt: () => {} }
+  // The rows are the host's own list for this Run, never this Goal's findings counted again here.
+  const input = { ...fixture, findings: [{ ...open, id: 'losing', title: 'A losing attempt’s finding' }] }
+  const view = render({ input, findingsLeft: leftOf(rows), selectedRow: 'person-4-4', ...answering })
+  const section = () => view.container.querySelector('[aria-label="Findings still open"]')
+  const again = (props: Partial<RunInspectorProps>) => act(() => view.root.render(<RunInspector input={input} selectedRow="person-4-4" seats={[]} {...answering} {...props} />))
+  const answer = () => [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Approved')!
+  try {
+    expect(section()?.textContent).toContain('The retry loop needs a ceiling')
+    expect(section()?.textContent).toContain('The backoff needs a cap')
+    expect(section()?.textContent).not.toContain('losing attempt')
+    // Each is an entry of its own, so two never read as one.
+    expect(section()?.querySelector('[data-slot="tool-entries"]')?.childElementCount).toBe(2)
+    expect(answer().disabled).toBe(false)
+    // More than one page: how many it leaves out, and where they are.
+    again({ findingsLeft: leftOf(rows, { page: { ...leftOf(rows).page as object, next: 'more', totals: { all: 9, open: 5, blocking: 0 } } }) })
+    expect(section()?.textContent).toContain('3 more are in this Team’s Findings.')
+    // Not read yet: nobody answers before they can be named.
+    again({ findingsLeft: leftOf([], { page: null, read: 'reading' }) })
+    expect(section()?.textContent).toContain('Reading findings…')
+    expect(answer().disabled).toBe(true)
+    // Could not be read: it says so, offers it again, and leaves the answer to the person.
+    const failed = leftOf([], { page: null, read: 'failed' })
+    again({ findingsLeft: failed })
+    expect(section()?.textContent).toContain('They could not be read.')
+    expect(answer().disabled).toBe(false)
+    act(() => [...section()!.querySelectorAll('button')].find(one => one.textContent === 'Try again')!.click())
+    expect(failed.again).toHaveBeenCalledOnce()
+    // A newer read that failed keeps the list, and says that it may be old.
+    again({ findingsLeft: leftOf(rows, { read: 'failed' }) })
+    expect(section()?.textContent).toContain('this list may be out of date')
+    expect(section()?.textContent).toContain('The backoff needs a cap')
+    // None left is nothing to say.
+    again({ findingsLeft: leftOf([]) })
+    expect(section()).toBeNull()
+  } finally { view.close() }
+  // Read without an answer to give, it is history: today's list is not what the person saw.
+  const read = render({ input, findingsLeft: leftOf(rows), selectedRow: 'person-4-4' })
+  try { expect(read.container.querySelector('[aria-label="Findings still open"]')).toBeNull() } finally { read.close() }
 })
 it('pins a person’s answer, note and Abandon below what they are answering, so a long proposal scrolls above them', () => {
   const fixture = runFixture('person')
@@ -811,6 +902,18 @@ it('marks the primary recorded card selected when a retained step opens several 
     expect(onSelect).not.toHaveBeenCalled()
     act(() => cards[1]!.click())
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('card-1-2')
+  } finally { view.close() }
+})
+
+it('keeps a step’s earlier card in view when its next round stopped before it had one', () => {
+  const fixture = runFixture('running')
+  const writer = fixture.execution.rounds.find(one => one.role === 'writer')!
+  const next = { ...writer, n: 99, cards: [], state: 'running' as const }
+  const input = { ...fixture, execution: { ...fixture.execution, state: 'stalled' as const, rounds: [...fixture.execution.rounds, next] } }
+  const view = render({ input, inspectionOnly: true, selectedRow: 'step:writer' })
+  try {
+    expect(view.container.textContent).toMatch(/#\d+ · /)
+    expect(view.container.textContent).not.toContain('No card recorded')
   } finally { view.close() }
 })
 

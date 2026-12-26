@@ -54,21 +54,22 @@ it('asks by default, lets other agents carry on, and offers the four answers a c
   const { store } = mount(DEFAULT_CARRY_ON)
   await act(async () => {})
   expect(store.loadCarryOnPolicy).toHaveBeenCalled()
-  expect(radios().map(title)).toEqual(['Ask me', 'Switch to another account', 'Wait until it resets', 'Stop'])
+  expect(radios().map(title)).toEqual(['Ask me', 'Continue with another agent', 'Wait until it resets', 'Stop'])
   expect(chosen()).toEqual(['Ask me'])
   expect(others().getAttribute('aria-checked')).toBe('true')
   // Where its provider sees the text is a consequence, so it is said on the row.
   expect(container.textContent).toContain('its recent text goes to that agent’s provider')
 })
 
-it('writes the whole policy on a choice, and turning other agents off keeps the choice', async () => {
-  const { setCarryOnPolicy } = mount(DEFAULT_CARRY_ON)
+it('writes the whole policy on a choice; continuing with another agent and allowing other agents go together', async () => {
+  const { setCarryOnPolicy } = mount({ onLimit: 'ask', otherAgents: false })
   await act(async () => {})
   await act(async () => radios()[1]!.click())
-  expect(setCarryOnPolicy).toHaveBeenLastCalledWith({ onLimit: 'switch', otherAgents: true })
-  expect(chosen()).toEqual(['Switch to another account'])
+  expect(setCarryOnPolicy).toHaveBeenLastCalledWith({ onLimit: 'handoff', otherAgents: true })
+  expect(chosen()).toEqual(['Continue with another agent'])
   await act(async () => others().click())
-  expect(setCarryOnPolicy).toHaveBeenLastCalledWith({ onLimit: 'switch', otherAgents: false })
+  expect(setCarryOnPolicy).toHaveBeenLastCalledWith({ onLimit: 'ask', otherAgents: false })
+  expect(chosen()).toEqual(['Ask me'])
 })
 
 it('has nothing to switch under Wait or Stop, so other agents is held', async () => {

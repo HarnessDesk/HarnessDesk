@@ -85,7 +85,7 @@ import {
   UnpinIcon,
 } from './Icons'
 import { SessionHoverCard } from './AgentCards'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { useTeamActions } from './TeamActions'
@@ -705,11 +705,14 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
   const seats = teamSeats(goal, room, execution)
   const records = new Map([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].map(record => [record.id, record]))
   const seatRows = new Map(overview.seats.map(row => [row.seat, row]))
-  const ended = execution?.state === 'stopped'
+  // Right after a start the Run has not been read here, and the Team's activity still says "working" for any open Team
+  // that is not ready to wrap. The desk has judged both already: its stage says whether anything is going.
+  const ended = execution ? execution.state === 'stopped' : goal?.stageReason === 'stopped'
+  const active = goal?.activity === 'working' && (goal.stage === undefined || goal.stage === 'working' || goal.stage === 'queued')
   const waiting = state === 'needs-you' || seats.some(({ key }) => key &&
     (snapshot.approvals.some(one => one.key === key) || snapshot.queues.get(key)?.status === 'paused'
       || (snapshot.sessions.get(key) && traceOf(snapshot.sessions.get(key)!, false) === 'waiting')))
-  const running = !ended && !waiting && (state === 'working' || goal?.activity === 'working' || seats.some(({ key }) => {
+  const running = !ended && !waiting && (state === 'working' || active || seats.some(({ key }) => {
     const live = key ? snapshot.sessions.get(key) : undefined
     return live !== undefined && isBusy(live) || Boolean(key && snapshot.tasks.get(key)?.some(task => task.state === 'running'))
   }))

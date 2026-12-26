@@ -63,6 +63,7 @@ const desk = async () => {
     running: true, steers: true, leadHolds: false,
     /** What the desk's steer answers next: the turn was over, the words were refused, or (an error) nobody can say whether they went. */
     steered: [] as string[], steerAnswers: null as 'ended' | { refused: string } | Error | null, steerCalls: 0,
+    sends: [] as string[], sendFails: null as 'before' | 'after' | null, created: 0,
     queued: [] as unknown[], nowRefused: null as 'cannotSteer' | 'leadHolds' | null,
     unread: [] as string[],
     tasks: [task()] as BackgroundTask[], stopped: [] as string[], canStop: true,
@@ -72,6 +73,8 @@ const desk = async () => {
     worker: true, leadSteers: [] as string[],
     /** The worker took the words and the Lead could not say so: what its steer throws after they went. */
     leadUnsure: null as Error | null,
+    /** For a browser: whether it may still start work, asked right before an effect. */
+    held: undefined as (() => void) | undefined,
   }
   let attached: PhoneLinkControl | null = null
   const acts = new PhoneActs(join(dir, 'phone-acts.json'), () => state.now)
@@ -79,7 +82,7 @@ const desk = async () => {
   const work = new PhoneWork({
     workspace: { workItems: async () => [], workUsage: async () => undefined, workSessions: () => ({ items: [], nextCursor: null }) },
     teamRun: async team => team === TEAM ? state.team : null,
-    acts, steers: () => state.steers, leadHolds: () => state.leadHolds,
+    acts, heldDevice: () => state.held, steers: () => state.steers, leadHolds: () => state.leadHolds,
     steerTurn: async ({ text }) => {
       state.steerCalls++
       const answers = state.steerAnswers
@@ -98,7 +101,14 @@ const desk = async () => {
     live: () => ({ running: state.running, pending: [], cwd: '/home/dev/acme-app' }),
     respond: unused, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => ['/home/dev/acme-app'], canInterrupt: () => true,
     models: async () => [], knownModels: async () => null, newSessionValues: async () => ({}),
-    create: unused, send: unused, queue: unused, interrupt: unused,
+    create: async () => { state.created++; return { id: OTHER } as never }, send: async ({ input }, _admit, began) => { began?.(); state.sends.push((input[0] as { text: string }).text) }, interrupt: unused,
+    queue: async ({ input }, _admit, began) => {
+      if (state.sendFails === 'before') throw new Error('the agent is not signed in')
+      began?.()
+      if (state.sendFails === 'after') throw new Error('the link to the agent dropped')
+      state.sends.push((input[0] as { text: string }).text)
+      return { sent: true } as never
+    },
     hasSecret: text => text.includes('hunter2'), now: () => state.now,
   })
   const tokens = new Map<string, { run: string; card: number }>()
@@ -132,7 +142,7 @@ const desk = async () => {
       embargoedRounds: () => { if (state.sealFails) throw new Error('the run store could not be read'); return state.sealed ? [{ run: 'an-earlier-run', round: 3 }] : [] },
       storedRun: (run: string) => run === RUN ? { source: SOURCE, vars: { work: 'Fix it' } } : null,
       executionOf: (run: string) => run === RUN ? state.team?.facts.execution ?? null : null,
-      retryCheck: async (run: string, card: number) => { if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
+      retryCheck: async (run: string, card: number, _approved?: unknown, stillAllowed?: () => void) => { stillAllowed?.(); if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
     },
     goals: { view: async () => ({ goal: { root: '/home/dev/acme-app' } }) },
     flowPreviews: {
@@ -266,6 +276,39 @@ test('words are added to the running turn once per key, and a refusal sends noth
     // The file keeps keys and answers, and never the words.
     const kept = await readFile(join(d.dir, 'phone-acts.json'), 'utf8')
     assert.ok(kept.includes(key(1)) && !kept.includes('Reconnect.tsx') && !kept.includes('someone-else'), kept)
+  } finally { await d.done() }
+})
+
+test('a start and a message sent with a key happen once, and one that may have gone is looked for, not sent again', async () => {
+  const d = await desk()
+  try {
+    const phone = await d.pair()
+    const send = (n: number, over: Record<string, unknown> = {}) => phone.request('workspace/session/send', { id: SESSION, text: 'Tests first', key: key(n), ...over })
+    assert.deepEqual((await Promise.all([send(1), send(1)])).map(one => one.result), [{}, {}])
+    assert.deepEqual((await send(1)).result, {})
+    assert.deepEqual(d.state.sends, ['Tests first'])
+    // The key is for that conversation's message and nothing else.
+    assert.equal((await phone.request('workspace/session/start', { text: 'Tests first', key: key(1) })).result.code, 'keyUsed')
+    // Refused before it left: said as before, and the key is free.
+    d.state.sendFails = 'before'
+    assert.ok((await send(2)).error)
+    d.state.sendFails = null
+    assert.deepEqual((await send(2)).result, {})
+    // It began and nobody can say it stayed here: the key is taken, now and after the link comes back.
+    d.state.sendFails = 'after'
+    assert.deepEqual((await send(3)).result, { problem: NOT_SETTLED, code: 'keyUsed' })
+    d.state.sendFails = null
+    assert.deepEqual((await send(3)).result, { problem: NOT_SETTLED, code: 'keyUsed' })
+    assert.equal(d.state.sends.length, 2)
+    // A start: one session, however often it is asked for.
+    const start = (n: number) => phone.request('workspace/session/start', { text: 'Fix the importer', key: key(n) })
+    const [one, two] = await Promise.all([start(5), start(5)])
+    assert.deepEqual([one.result, two.result, (await start(5)).result], Array(3).fill({ id: `${RT}:${OTHER}` }))
+    assert.equal(d.state.created, 1)
+    // A phone from before sends no key, and every request of its is its own.
+    await phone.request('workspace/session/start', { text: 'Fix the importer' })
+    await phone.request('workspace/session/start', { text: 'Fix the importer' })
+    assert.equal(d.state.created, 3)
   } finally { await d.done() }
 })
 
@@ -487,6 +530,24 @@ test('a review’s findings are read as named fields, what holds the round first
     assert.deepEqual(phoneFindings(ledger.map(id => finding(id, { title: 'Read again', sequence: 9 }))).map(one => one.id), sent, 'the same finding keeps its id')
     assert.deepEqual(sent.map(id => [scrub(id, 128), scrubText(id)]), sent.map(id => [id, id]))
     assert.ok(!JSON.stringify(sent).includes('finding-'), 'the ledger’s id is not sent')
+  } finally { await d.done() }
+})
+
+test('a check is not run again for a browser that may no longer start work, and its key stays free', async () => {
+  const d = await desk()
+  try {
+    const phone = await d.pair(), ask = (method: string) => phone.request(method, { id: TEAM, check: 'verify', key: key(1) })
+    let may = true
+    d.state.held = () => { if (!may) throw Object.assign(new Error('This browser is no longer allowed to start work on this computer.'), { wireCode: 'tierNotGranted' }) }
+    await ask('workspace/team/check/preview')
+    may = false
+    const no = await ask('workspace/team/check/retry')
+    assert.equal(no.error?.code, 'tierNotGranted', JSON.stringify(no))
+    assert.deepEqual(d.state.retries, [])
+    may = true
+    await ask('workspace/team/check/preview')
+    assert.equal((await ask('workspace/team/check/retry')).result.state, 'started')
+    assert.equal(d.state.retries.length, 1)
   } finally { await d.done() }
 })
 

@@ -1,11 +1,25 @@
 import { availableModels } from '../agent-seating.js'
-import type { AgentRuntime, Flow, FlowExecution, FlowProblem, HostParams, ModelInfo } from '@harnessdesk/protocol'
+import type { AgentRuntime, Flow, FlowExecution, FlowProblem, HostParams, HostResult, ModelInfo } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../evidence/check-attempts.js'
 import { CHANGED_PREVIEW } from '../flow-preview.js'
 import { sourceDigest } from '../flow-execution.js'
 import { dryRun, parseFlow, validateFlow } from '../flow.js'
 import type { HostContext, MethodsUnder } from './context.js'
+
+/** Runs a looked-at check again. `stillAllowed` is asked in the Run's own turn, right before the check is opened, and throws to stop it. */
+export const retryFlowCheck = async (ctx: HostContext, params: HostParams<'flow/check/retry'>, stillAllowed?: () => void): Promise<HostResult<'flow/check/retry'>> => {
+  const approved = ctx.flowPreviews.retryCheck(params.token)
+  const bound = ctx.flowPreviews.retryTarget(params.token)
+  if (!bound || bound.run !== params.run || bound.card !== params.card) throw new Error(CHANGED_PREVIEW)
+  const stored = ctx.flows.storedRun(params.run)
+  const execution = ctx.flows.executionOf(params.run)
+  if (!stored || !execution) throw new Error(CHANGED_PREVIEW)
+  const goal = await ctx.goals.view(execution.goal)
+  const redeemed = await ctx.flowPreviews.redeem(params.token, goal.goal.root, stored.source, stored.vars)
+  if (!redeemed) throw new Error(CHANGED_PREVIEW)
+  return ctx.flows.retryCheck(params.run, params.card, approved, stillAllowed)
+}
 
 /**
  * Flows: reading one, checking one, and running one.
@@ -118,18 +132,7 @@ export const flowMethods = {
    * against the run's saved source and inputs, so nothing here re-chooses the
    * command or checkout.
    */
-  'flow/check/retry': async (ctx, params) => {
-    const approved = ctx.flowPreviews.retryCheck(params.token)
-    const bound = ctx.flowPreviews.retryTarget(params.token)
-    if (!bound || bound.run !== params.run || bound.card !== params.card) throw new Error(CHANGED_PREVIEW)
-    const stored = ctx.flows.storedRun(params.run)
-    const execution = ctx.flows.executionOf(params.run)
-    if (!stored || !execution) throw new Error(CHANGED_PREVIEW)
-    const goal = await ctx.goals.view(execution.goal)
-    const redeemed = await ctx.flowPreviews.redeem(params.token, goal.goal.root, stored.source, stored.vars)
-    if (!redeemed) throw new Error(CHANGED_PREVIEW)
-    return ctx.flows.retryCheck(params.run, params.card, approved)
-  },
+  'flow/check/retry': (ctx, params) => retryFlowCheck(ctx, params),
 
   /**
    * What the desk recorded each time this check card's command ran. Reads only:

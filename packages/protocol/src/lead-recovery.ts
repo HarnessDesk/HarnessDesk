@@ -8,12 +8,19 @@ export const LEAD_SETUP_WAITS = [
   ...['lead-request-unsent', 'lead-request-unsent-again', 'lead-request-withheld', 'lead-request-held', 'lead-request-held-again'] as const,
   // The model key is missing, unreadable here or refused: the same request fails the same way until the key is fixed.
   ...['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'] as const,
+  // No agent can answer until the person signs in to one or chooses another.
+  ...['lead-request-agent-missing', 'lead-request-agent-breach'] as const,
 ] as const
 
 /** Waits only a new model key ends. A surface offers the way to Settings › Lead in place of Resume. */
 export const LEAD_KEY_WAITS = ['lead-request-key-missing', 'lead-request-key-unreadable', 'lead-request-key-refused'] as const
 export const leadWaitNeedsKey = (reason: string | null | undefined): boolean =>
   (LEAD_KEY_WAITS as readonly (string | null | undefined)[]).includes(reason)
+
+/** Waits only a signed-in agent ends: Settings › Lead is where the person signs in to one or chooses another. */
+export const LEAD_AGENT_WAITS = ['lead-request-agent-missing', 'lead-request-agent-breach'] as const
+export const leadWaitNeedsAgent = (reason: string | null | undefined): boolean =>
+  (LEAD_AGENT_WAITS as readonly (string | null | undefined)[]).includes(reason)
 
 /** The desk refused the request before it was sent, so no reply is owed. A surface says the
  * request was not sent, and why, rather than that the Lead is waiting on the person. */
@@ -52,6 +59,12 @@ export const LEAD_REQUEST_FAILURE_TEXT = {
   'lead-request-provider-error': "The model service had an error. Try again.",
   'lead-request-unreachable': "This computer couldn't reach the model service, so nothing was sent. Check the connection, then try again.",
   'lead-request-timed-out': "The model service took too long to answer. Try again.",
+  'lead-request-agent-missing': 'No signed-in agent here can run {label}. Sign in to one in Settings › Lead.',
+  'lead-request-agent-signed-out': 'The agent that runs {label} is signed out. Sign in to it on this computer, then try again.',
+  'lead-request-agent-limit': 'The agent that runs {label} has used up its allowance. Try again later, or choose another agent in Settings › Lead.',
+  'lead-request-agent-breach': 'The agent that runs {label} tried to do something other than manage, so this computer stopped it. Choose another agent in Settings › Lead.',
+  'lead-request-agent-failed': 'The agent that runs {label} stopped before it answered. Try again.',
+  'lead-request-agent-away': 'Nobody was here, so {label} did not go on by itself. Send a message to go on.',
 } as const
 export type LeadRequestFailureReason = keyof typeof LEAD_REQUEST_FAILURE_TEXT
 /**
@@ -74,8 +87,9 @@ export const LEAD_STOP_RECORD = {
   deadline: 'Stopped at the deadline.',
 } as const satisfies Record<import('./lead.js').LeadStopReason, string>
 export const LEAD_REQUEST_FAILURES = Object.keys(LEAD_REQUEST_FAILURE_TEXT) as readonly LeadRequestFailureReason[]
-/** What the person does first, when trying again cannot work: `model-key` is Settings › Lead, where the key is entered. */
-export const LEAD_REQUEST_FIXES = ['model-key'] as const
+/** What the person does first, when trying again cannot work: `model-key` is Settings › Lead, where the key is entered;
+ * `agent` is the same page, where an agent is signed in or chosen. */
+export const LEAD_REQUEST_FIXES = ['model-key', 'agent'] as const
 export type LeadRequestFix = typeof LEAD_REQUEST_FIXES[number]
 /** Why the Lead's last request did not complete: a reason code and the plain sentence a surface shows for it. `fix` is
  * present only when the person must change something before another try can work; a surface then offers that in place
@@ -84,8 +98,8 @@ export interface LeadRequestFailure {
   readonly reason: LeadRequestFailureReason; readonly detail: string; readonly fix?: LeadRequestFix
   /** The kind of cause, when the reason has one (`LEAD_REQUEST_CAUSES`). */
   readonly cause?: LeadRequestCause
-  /** Milliseconds since 1970 when the wait the model service asked for ends; only with `lead-request-rate-limited`, and
-   * only when the service named a wait. `detail` already says how long; a surface may show the clock time. */
+  /** Milliseconds since 1970 when the wait ends; only with `lead-request-rate-limited` and `lead-request-agent-limit`, and
+   * only when the service or the agent named one. `detail` already says how long; a surface may show the clock time. */
   readonly retryAt?: number
   /** When the request failed, epoch ms: when the desk recorded the wait. Absent when that record carried no time. */
   readonly at?: number
@@ -94,13 +108,16 @@ export interface LeadRequestFailure {
  * The kind of cause, for a surface that words or marks a failure by kind without knowing every reason: `auth` is the
  * model key (missing, unreadable here or refused), `network` a connection never made, `provider` an error at the model
  * service, `timeout` no answer in time, `rate-limit` the service limiting requests, `request` a request the service
- * would not take. A failure outside these (not sent by the desk's own checks, interrupted, cancelled) carries none.
+ * would not take. A failure outside these (not sent by the desk's own checks, interrupted, cancelled) carries none, and
+ * so does an agent that is missing or signed out: a phone from before agents ran the Lead reads `auth` as "needs a
+ * model key", and would send the person to look for one.
  */
 export const LEAD_REQUEST_CAUSES = ['auth', 'network', 'provider', 'timeout', 'rate-limit', 'request'] as const
 export type LeadRequestCause = typeof LEAD_REQUEST_CAUSES[number]
 const REQUEST_CAUSES: Readonly<Partial<Record<LeadRequestFailureReason, LeadRequestCause>>> = {
   'lead-request-key-missing': 'auth', 'lead-request-key-unreadable': 'auth', 'lead-request-key-locked': 'auth', 'lead-request-key-refused': 'auth',
   'lead-request-unreachable': 'network', 'lead-request-provider-error': 'provider', 'lead-request-timed-out': 'timeout',
+  'lead-request-agent-limit': 'rate-limit', 'lead-request-agent-failed': 'provider',
   'lead-request-rate-limited': 'rate-limit', 'lead-request-rejected': 'request', 'lead-request-too-long': 'request',
 }
 /** What the host knows about a rate limit it gave up on: when the wait the model service asked for ends, and how long
@@ -116,11 +133,20 @@ export const leadWaitWords = (ms: number): string => {
 }
 /** The rate-limit sentence when the model service said how long to wait. */
 export const LEAD_RATE_LIMIT_WAIT_TEXT = 'The model service is limiting requests and asked for a wait of about {wait}, so {label} stopped. Try again after that.'
+/** The same for an agent whose allowance ran out and that said when it has room again. */
+export const LEAD_AGENT_LIMIT_WAIT_TEXT = 'The agent that runs {label} has used up its allowance. It has room again in about {wait}.'
+/** Why a message was not taken, in words, for a client that knows no code for it. */
+export const LEAD_AGENT_REFUSAL_TEXT: Readonly<Record<string, string>> = {
+  'lead-agent-missing': 'No signed-in agent on your computer can answer. Sign in to one there, in Settings › Lead.',
+  'lead-agent-signed-out': 'The agent that answers is signed out. Sign in to it on your computer, then send this again.',
+  'lead-agent-stopped': 'Your computer stopped the agent that answers, because it tried to do more than manage. Choose another one there, in Settings › Lead.',
+}
 export const leadRequestFailure = (reason: string | null | undefined, label: string, rateLimit?: LeadRateLimitFacts | null): LeadRequestFailure | null => {
   if (!reason || !Object.hasOwn(LEAD_REQUEST_FAILURE_TEXT, reason)) return null
-  const waited = reason === 'lead-request-rate-limited' && rateLimit ? rateLimit : null
-  const text = waited ? LEAD_RATE_LIMIT_WAIT_TEXT.replace('{wait}', leadWaitWords(waited.waitMs)) : LEAD_REQUEST_FAILURE_TEXT[reason as LeadRequestFailureReason]
+  const limited = reason === 'lead-request-agent-limit'
+  const waited = (limited || reason === 'lead-request-rate-limited') && rateLimit ? rateLimit : null
+  const text = waited ? (limited ? LEAD_AGENT_LIMIT_WAIT_TEXT : LEAD_RATE_LIMIT_WAIT_TEXT).replace('{wait}', leadWaitWords(waited.waitMs)) : LEAD_REQUEST_FAILURE_TEXT[reason as LeadRequestFailureReason]
   const cause = REQUEST_CAUSES[reason as LeadRequestFailureReason]
   return { reason: reason as LeadRequestFailureReason, detail: text.replace(/\{label\}/g, label),
-    ...(cause ? { cause } : {}), ...(leadWaitNeedsKey(reason) ? { fix: 'model-key' as const } : {}), ...(waited ? { retryAt: waited.retryAt } : {}) }
+    ...(cause ? { cause } : {}), ...(leadWaitNeedsKey(reason) ? { fix: 'model-key' as const } : leadWaitNeedsAgent(reason) ? { fix: 'agent' as const } : {}), ...(waited ? { retryAt: waited.retryAt } : {}) }
 }

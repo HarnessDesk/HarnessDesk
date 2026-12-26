@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { BellIcon, BrainIcon, BranchIcon, FetchIcon, FolderIcon, GlobeIcon, LeadIcon, MobileIcon, ResourceIcon, SettingsIcon, SparkIcon, SummaryIcon, ThemeSystemIcon } from '../Icons'
+import { ArchiveIcon, BellIcon, BrainIcon, BranchIcon, FetchIcon, FolderIcon, GlobeIcon, LeadIcon, MobileIcon, ResourceIcon, SendIcon, SettingsIcon, SparkIcon, SummaryIcon, ThemeSystemIcon } from '../Icons'
 import { Database, Folder, Globe, Monitor, Smartphone, Sparkle, type LucideIcon } from 'lucide-react'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -300,4 +300,20 @@ it.each([
   expect(gear().getAttribute('width')).toBe('12')
   expect(gear().getAttribute('stroke-width')).toBe('6')
   expect(gear().getAttribute('aria-label')).toBe('Destination')
+})
+
+it('has a shape for every path from its first frame, where the motion is in the path itself', async () => {
+  // The value a path is first drawn with: one without a start is drawn as "undefined", which a browser reports.
+  const drawn: string[] = [], set = Element.prototype.setAttribute
+  vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (this: Element, name: string, value: string) { if (name === 'd') drawn.push(String(value)); return set.call(this, name, value) })
+  for (const Icon of [ArchiveIcon, SendIcon]) {
+    mount(<button type="button"><Icon /></button>)
+    hover()
+    await wait(300)
+    act(() => { document.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })) })
+    await wait(300)
+  }
+  vi.restoreAllMocks()
+  expect(drawn.length).toBeGreaterThan(4)
+  expect(drawn.filter((d) => !/^[Mm]/.test(d))).toEqual([])
 })

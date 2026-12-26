@@ -4,7 +4,7 @@ import type { RuntimeInfo } from '@harnessdesk/protocol'
 import { IconTile } from '../design'
 import { accountIdentity, accountKey, accountName, runtimeAccountBadge, runtimeTint } from '../lib/accounts'
 import { useSnapshot } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 
 /** The runtime face, qualified by its signed-in account from the 24px step up. */
 export const RuntimeFace = ({ runtime, size = 'default', ...props }: {

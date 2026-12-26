@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { LEAD_PULL_REQUEST_REF, leadTeamKey, leadWorkNamedIn, runtimeId, sessionId, sessionKey, type LeadDigestRef, type LeadMessageRef, type LeadNamedWork, type LeadWorkBoard, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
+import { LEAD_PULL_REQUEST_REF, leadTeamKey, leadWorkNamedIn, runtimeId, sessionId, sessionKey, type LeadDigestRef, type LeadMessageRef, type LeadNamedWork, type LeadWorkBoard, type LeadWorkCard, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 import { Button, InlineParts } from '../design'
 import { useSnapshot, useStore } from '../state/context'
 import type { AppSnapshot } from '../state/snapshot'
@@ -160,7 +160,11 @@ export const openLeadRefTarget = (store: Pick<AppStore, 'openSession' | 'openTea
 }
 
 /** The chats, Teams and work a reply names, as links under it that open them. */
-export const LeadRefs = ({ refs, text }: { readonly refs: readonly LeadMessageRef[]; readonly text?: string }) => {
+export const LeadRefs = ({ refs, text, shown }: {
+  readonly refs: readonly LeadMessageRef[]; readonly text?: string
+  /** Work the reply already shows as a card of its own: a link to it as well would say the same thing twice. */
+  readonly shown?: readonly LeadWorkCard[]
+}) => {
   const store = useStore(), snapshot = useSnapshot()
   const state = useSyncExternalStore(store.lead.subscribe, () => store.lead.state)
   const wantsWork = refs.some(ref => ref.kind === 'work')
@@ -170,8 +174,10 @@ export const LeadRefs = ({ refs, text }: { readonly refs: readonly LeadMessageRe
   // every render of a long thread.
   const links = useMemo(() => {
     const chats = new Set([...(held ?? []).map(chat => chat.id), ...(work?.items ?? []).flatMap(item => item.links.chats)])
+    const drawn = new Set(shown?.flatMap(card => card.links.chats))
     return leadRefLinks(refs, { runtimes, sessions, teams, goals, chats, work }, text)
-  }, [refs, text, runtimes, sessions, teams, goals, held, work])
+      .filter(link => link.target.kind !== 'chat' || !drawn.has(`${link.target.runtime}:${link.target.session}`))
+  }, [refs, text, shown, runtimes, sessions, teams, goals, held, work])
   if (!links.length) return null
   const open = (target: LeadRefTarget) => openLeadRefTarget(store, target)
   return <div data-slot="lead-refs"><InlineParts>

@@ -22,6 +22,9 @@ export default defineConfig({
     minify: false,
     rollupOptions: {
       input: Object.fromEntries(E2E_PAGES.map(page => [page.replace('.html', ''), fileURLToPath(new URL(page, import.meta.url))])),
+      // The app's stylesheet stays a file of its own, which every page links after the components' as the app does. Where
+      // two rules are as strong as each other the later one wins, so in one file with them it would read differently.
+      output: { codeSplitting: { groups: [{ name: 'app-styles', test: /[\\/]styles[\\/]app\.css$/ }] } },
     },
   },
 })

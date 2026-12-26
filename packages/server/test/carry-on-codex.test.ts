@@ -68,7 +68,7 @@ const rig = async (t: TestContext): Promise<Rig> => {
 }
 
 /** The desk rule, as Settings › Carry-on writes it. */
-const prefer = (r: Rig, onLimit: 'ask' | 'switch') =>
+const prefer = (r: Rig, onLimit: 'ask') =>
   r.client.call('app/state/set', { patch: { carryOn: { onLimit, otherAgents: true } } })
 
 /** A Codex conversation whose first turn runs into the account's usage limit. */
@@ -130,7 +130,7 @@ test('a Codex turn that hits its limit is asked about, the card’s Switch moves
   assert.deepEqual((await list(r)).filter(of(session)), [], 'and nothing is left to answer')
 })
 
-test('“Always do this” saves the rule, and the next limit switches without asking', async t => {
+test('“Always do this” saves the rule, and the next limit goes to the other agent without asking while the person is there', async t => {
   const r = await rig(t)
   await prefer(r, 'ask')
   const first = await limited(r, 'Fix the failing build on main.')
@@ -143,7 +143,8 @@ test('“Always do this” saves the rule, and the next limit switches without a
   await r.client.until(() => r.sent.length === 1, 10_000, 'the first handoff')
   r.other.sessions.get(r.sent[0]!.session)!.finish()
   const state = (await r.client.call('app/state/get', {})) as { carryOn?: { onLimit?: string } }
-  assert.equal(state.carryOn?.onLimit, 'switch', 'the answer became the desk rule')
+  assert.equal(state.carryOn?.onLimit, 'handoff', 'the answer became the desk rule')
+  await r.client.call('app/here', {})
 
   const second = await limited(r, 'Now update the release notes.')
   await r.client.until(() => r.sent.length === 2, 10_000, 'the second handoff')

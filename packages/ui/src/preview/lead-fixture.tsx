@@ -1,3 +1,4 @@
+import { isLeadAgentScene, LEAD_AGENT_SCENES, leadAgentProjection } from './lead-agent-fixture'
 import { LEAD_LIMITS, leadRequestFailure, leadStage, leadWorkGroup, type LeadPresenceView, NO_CAPABILITIES, type LeadWorkBoard, type LeadWorkCard, type LeadWorkStage, runtimeId, type LeadAcceptanceContract, type LeadStageFacts, type LeadCard, type LeadContextFacts, type LeadMemory, type LeadMemoryView, type LeadSettingsProposal, LEAD_RULE_DEFAULTS, type LeadSchedule, type LeadWindowProjection, type RuntimeInfo, readPluginActions, type ConsentPolicyRow, type PluginAction } from '@harnessdesk/protocol'
 
 /** Synthetic data only. No desktop, key store, transport connection or provider. */
@@ -62,7 +63,7 @@ export const leadMemoryView: LeadMemoryView = { version: 1, revision: 7, auto: f
     { version: 7, at: Date.parse('2026-11-09T03:00:00Z'), by: 'tidy', added: 1, removed: 2, changed: 1, tidy: { merged: 2, replaced: 0, archived: 1 }, undoable: true },
     { version: 6, at: Date.parse('2026-11-08T17:20:00Z'), by: 'person', added: 1, removed: 0, changed: 0, undoable: true },
     { version: 5, at: Date.parse('2026-11-08T16:05:00Z'), by: 'lead', added: 1, removed: 0, changed: 0, undoable: false, erased: true }] }
-export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'wake-ledger', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited', 'settings-plugin-steps'] as const
+export const LEAD_SCENES = ['turn-paragraph', 'turn-bold', 'turn-heading', 'turn-list', 'turn-card', 'working-desk', 'ask-options', 'repeating-plan', 'settings-runs', 'settings-autonomy', 'second-look', 'allowance-warning', 'chat-effect-uncertain', 'ordinary-chat', 'ordinary-reply', 'setup-blocked', 'runtime-unavailable', 'wake-ledger', 'first-name', 'settings-seeds', 'opening-jobs', 'proactive', 'away-digest', 'following', 'handback-running', 'push-card', 'branch-released', 'branch-rewritten', 'handback-limit', 'settings-triggers', 'loading', 'empty', 'goal-composer', 'pending-plan', 'missing-plan', 'predecessor-unavailable', 'predecessor-unverifiable', 'planning', 'running', 'running-message', 'stopped', 'waiting', 'result-person-gate', 'worker-approval', 'required-check', 'resume', 'consent-expired', 'renewal-blocked', 'settings-configured', 'settings-unconfigured', 'stale-card-replacement', 'narrow', 'app-shell', 'app-shell-limited', 'no-folder', 'evidence-failed', 'work-ledger', 'presence', 'context-checkpoint', 'memory-proposal', 'settings-memory', 'working-step', 'memory-proposal-again', 'autonomy-proposal', 'autonomy-proposal-words', 'request-plan', 'key-unreadable', 'rate-limited', 'settings-plugin-steps', ...LEAD_AGENT_SCENES] as const
 export type LeadScene = typeof LEAD_SCENES[number]
 export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   const base = leadProjection(), thread = { ...base.thread }
@@ -85,6 +86,8 @@ export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   if (scene === 'allowance-warning') { thread.cards = [leadAllowanceWarning]; thread.contract = leadContract; thread.state = 'running'; thread.budget = { ...leadBudget, leadUsdMicros: 1000000, workerUsdMicros: 3000000 } }
   if (scene === 'stale-card-replacement') thread.cards = [{ ...leadPlan, revision: 2, contractDigest: 'b'.repeat(64), contract: { ...leadContract, revision: 2, digest: 'b'.repeat(64), goal: 'Keep focus after the empty state action completes' } }]
   if (thread.cards.some(card => card.type === 'plan')) projection = { ...projection, wayOut: 'decide-plan' }
+  // A goal in hand, so Limits has its deadline to set.
+  if (scene === 'settings-autonomy') { thread.state = 'running'; thread.contract = leadContract; thread.budget = leadBudget }
   if (scene === 'waiting') { thread.cards = [leadWaiting]; thread.state = 'waiting-for-user'; thread.contract = leadContract; thread.budget = leadBudget; thread.cardPositions = { waiting: 3 } }
   if (scene === 'result-person-gate') { thread.cards = [leadResult]; thread.state = 'waiting-for-user'; thread.contract = leadContract; thread.cardPositions = { result: 3 } }
   // A check that ran and said no, and a review that approved without confirming it: the card says each in fixed words.
@@ -218,7 +221,8 @@ export const leadSceneProjection = (scene: LeadScene): LeadWindowProjection => {
   if (scene === 'autonomy-proposal-words') thread.messages = [
     { version: 1, id: 'words-ask', revision: 1, role: 'user', text: 'Rewrite what counts as done: a green check run and my own review, nothing less.' },
     { version: 1, id: 'words-reply', revision: 2, role: 'assistant', text: 'I proposed new words for that section below. Nothing changes until you press Apply.' }]
-  return leadProjection({ ...projection, thread, stage: undefined, stageReason: undefined })
+  const made = leadProjection({ ...projection, thread, stage: undefined, stageReason: undefined })
+  return isLeadAgentScene(scene) ? leadAgentProjection(scene, made) : made
 }
 
 /** The `autonomy-proposal-words` scene: a whole section's new words, which the card shows as what changes. */
@@ -286,7 +290,7 @@ export const leadPresenceFixture = (now = Date.now()): LeadPresenceView => ({ ve
     // group's heading says what happened, so these rows carry no second line. A ninth item (a chat that finished) is counted.
     { kind: 'waiting', about: 'reminder', id: 'remind-1', title: 'Check the review on the retry list', fact: 'A reminder fired', ref: { kind: 'chat', id: 'fixture:chat-2' }, at: now - 1_200_000 },
     { kind: 'done', about: 'memory', id: 'm2', title: 'Release notes go in CHANGELOG.md under Unreleased.', fact: 'Kept in memory', ref: { kind: 'memory', id: 'm2' }, at: now - 2_400_000 },
-    { kind: 'done', about: 'setting', id: `setting:autonomy:brief:${now - 1_800_000}`, title: 'Morning brief, Act', fact: 'Applied in Settings', ref: { kind: 'setting', id: 'autonomy:brief' }, at: now - 1_800_000 }] },
+    { kind: 'done', about: 'setting', id: `setting:autonomy:brief:${now - 1_800_000}`, title: 'Morning summary, Do it', fact: 'Applied in Settings', ref: { kind: 'setting', id: 'autonomy:brief' }, at: now - 1_800_000 }] },
   asks: [{ id: 'ask-answered', status: 'answered', answer: { option: 'Fix focus only', by: 'iPhone', at: now - 3_600_000 } }, { id: 'ask-expired', status: 'expired', expiresAt: now - 600_000 },
     { id: 'ask-replaced', status: 'expired', replacedBy: 'ask-live' }, { id: 'ask-live', status: 'open' }] })
 

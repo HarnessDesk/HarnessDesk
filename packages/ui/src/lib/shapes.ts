@@ -1,3 +1,5 @@
+import type { GraphPoint } from './flow-view'
+export { ROLE_KIND_WORDS, defaultGraphPosition, type GraphPoint } from './flow-view'
 import {
   flowReference, type FlowJson, type FlowConsentDetails,
   SHAPE_BINDING_VALUES,
@@ -16,10 +18,6 @@ import {
  * needs before it asks the host anything.
  */
 
-/** Every step kind, named in the plain word the editor shows for it. */
-export const ROLE_KIND_WORDS: Readonly<Record<FlowPolicyRole['kind'], string>> = {
-  job: 'Job', consent: 'Consent', agent: 'Agent', check: 'Check', person: 'Person',
-}
 export const ROLE_KINDS: readonly FlowPolicyRole['kind'][] = ['agent', 'check', 'person']
 
 /** A role or rule id from a label a person typed, made unique against what already exists. */
@@ -149,7 +147,6 @@ export const parseExitLines = (text: string): Record<string, string> => {
 
 // ------------------------------------------------------------------- graph
 
-export type GraphPoint = { readonly x: number; readonly y: number }
 const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const asRecord = (value: unknown): Record<string, unknown> | null => (
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -207,9 +204,6 @@ export const withGraphPositions = (policy: FlowPolicy, positions: Readonly<Recor
   const layout = asRecord(policy.layout) ?? {}
   return { ...policy, layout: { ...layout, positions } }
 }
-
-/** Stable, deterministic rows — the view default used until a person actually moves a node; never written on its own. */
-export const defaultGraphPosition = (index: number): GraphPoint => ({ x: 40, y: 40 + index * 96 })
 
 // -------------------------------------------------------------- front door
 

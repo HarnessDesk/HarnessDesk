@@ -1,4 +1,4 @@
-import { sessionKey, type GoalId, type InsightReport, type RuntimeId, type TeamSignal, type FlowExecution, type FindingRunView, type SeatRecord } from '@harnessdesk/protocol'
+import { cardsLeftBehind, sessionKey, type GoalId, type InsightReport, type RuntimeId, type TeamSignal, type FlowExecution, type FindingRunView, type SeatRecord } from '@harnessdesk/protocol'
 import type { ClientSnapshot } from './snapshot.js'
 import { teamOverview, type TeamOverviewInput, type TeamOverviewSeat } from './team-overview.js'
 
@@ -35,6 +35,7 @@ export function teamOverviewInputOf(snapshot: ClientSnapshot, team: GoalId, extr
       approvals: snapshot.approvals.filter(one => one.runtime === record.session.runtime && one.sessionId === record.session.sessionId).map(one => one.approval),
     }))).map(seat => ({ ...seat, activity: snapshot.seats.find(one => one.goal === team && one.seat === `${seat.record.session.runtime}:${seat.record.session.sessionId}`) ?? seat.activity ?? null })),
     cards: board?.intents ?? [],
+    leftBehind: cardsLeftBehind(snapshot.runs.filter(one => one.goal === team)),
     run: extras.run !== undefined ? extras.run : execution ? { execution, startedAt: execution.startedAt ?? null } : null,
     findingRun: extras.findingRun,
     publicationOn: extras.publicationOn ?? view?.goal.findingPublication !== false,

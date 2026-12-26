@@ -1,4 +1,4 @@
-import { pendingFlowCards } from '@harnessdesk/client/views'
+import { pendingFlowCards, seatsBlockedByHand } from '@harnessdesk/client/views'
 import { QuietRuns, type QuietRunClock } from './quiet-runs.js'
 import { cutTurn } from './cut-turn.js'
 import { ConsultAuthorityStore } from './consult-authority-store.js'
@@ -9,12 +9,12 @@ import { assertScreenCommand, CommandConsent, commandTargetIn, pluginCallNow, to
 import { askedByLine } from '@harnessdesk/protocol'
 import { DeskFeatures } from './features.js'
 import { startPhoneLink, type RunningPhoneLink, type PhoneLinkOptions } from './phone-link.js'
-import type { DispatchAdmission } from './dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
-import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard } from '@harnessdesk/protocol'
+import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
 import { leadOwnedTeams } from './lead/owned-teams.js'
@@ -36,8 +36,12 @@ import { leadPublicationPorts } from './lead/pr-publication.js'
 import { LeadPersonActions } from './lead/person-actions.js'
 import { LeadChatWatches } from './lead/chat-watches.js'
 import { leadChatCandidates, readLeadChatLimits } from './lead/chat-candidates.js'
-import type { RateLimits, WrapChoices } from '@harnessdesk/protocol'
+import type { FlowStoppedVia, RateLimits, WrapChoices } from '@harnessdesk/protocol'
 import { LeadChats, LeadChatBusyError } from './lead/chats.js'
+import { LeadDeskChats, adoptLeadIncidents, leadChatAddress, leadIncidentFile } from './lead/chats-desk.js'
+import { LeadProofDesk, LeadProofGate, type LeadProofAnswer } from './lead/proof.js'
+import { leadWorkDiff, leadWorkFiles, leadWorkInside, leadWorkStart, leadWorkVersion, type LeadWorkStart } from './lead/work-version.js'
+import { chooseLeadChatAgent } from './lead/chat-choice.js'
 import { leadChatHandlesPort } from './lead/chat-handles.js'
 import { LeadReminderTimer, LeadWorkLedger, settleLeadReminders, wakeForLeadWork } from './lead/work.js'
 import { LeadAutonomyStore } from './lead/autonomy.js'
@@ -50,7 +54,7 @@ import { PhoneSignIns } from './phone-signin.js'
 import { ConsentPolicy, consentProject } from './consent/policy.js'
 import { ConsentPolicyStore, ConsentRecordLog } from './consent/store.js'
 import { LeadSlots } from './lead/slots.js'
-import { LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
+import { LEAD_HERE_MS, LeadPresenceStore, leadTurnContext, leadWaitingDecisions } from './lead/presence.js'
 import { createLeadDigestObserver } from './lead/digest-observer.js'
 import { teamLeadStage } from './work-stage.js'
 import { loadLeadProjectPolicy } from './lead/project-policy.js'
@@ -61,7 +65,8 @@ import { LeadConversationCorpus, leadMemoryRank, type LeadMemoryDoc } from './le
 import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js'
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
-import { PhoneWork, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
+import { keepAsSettled, sendAsSettled } from './careful-start.js'
+import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
@@ -75,8 +80,9 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
+import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
 import { retainRuntimeNotice } from './runtime-notices.js'
 import { AccountReads } from './account-reads.js'
@@ -140,6 +146,8 @@ import {
   type NoticeItem,
   type SeatCeiling,
   currentTurn,
+  cardsInPlay,
+  cardsLeftBehind,
   flowStepOf,
   isBusy,
   subagentsOutlastTurn,
@@ -148,6 +156,8 @@ import {
   isNoticeTurn,
   isSessionBusy,
   isSessionGone,
+  isSignInRefusal,
+  asSignInRefusal,
   OptionRefusedError,
   refuseOptionValue,
   reopenRefusedByAgent,
@@ -215,6 +225,7 @@ import {
   type SecretReload,
   type SeatId,
   type SeatRecord,
+  type TeamSignal,
   type SeatArchived,
   type SeatLeft,
   type PublicationItem,
@@ -243,8 +254,9 @@ import { LeadAdmission, leadPredecessorReadiness } from './lead/admission.js'
 import { LeadBudgets } from './lead/budgets.js'
 import { leadStopReachesRun, personStopOwnedRuns } from './lead/stop.js'
 import { LeadService, type LeadServiceOptions } from './lead/service.js'
+import { LeadManager, type LeadManagerOptions } from './lead/manager.js'
 import { leadContractDigest, readLeadEvidence, LeadAssembly, readRememberedLeadProject, leadProjectOf, leadPreviewUnfit, leadSeatable } from './lead/assembly.js'
-import { isManagedChatFolder, pruneChatFolders } from './chats.js'
+import { isManagedChatFolder, openChatsFolder, pruneChatFolders } from './chats.js'
 import { cleanupLeadClientDoors, createLeadClientAuthority, openLeadClientDoor } from './lead/client-authority.js'
 import { LEAD_MESSAGES_DEFAULTS, LEAD_REVIEWED_RESULT, evaluateLeadAcceptance, leadPlanRuns, leadWorkerCompletions, leadResultSummary, leadBudgetProjection, leadBudgetWorkHeld, canBeginLeadGoal, leadRequestFenced, leadWorkCards, leadClockLine, leadReviewedResultSource, leadReviewedResultSourceFor, leadRepairDetail, leadHandbackTerminal, leadRepairResultReady, type LeadJournal, type MessagesTransport, type LeadContextRecordInput } from '@harnessdesk/lead'
 import { initialLeadMemoryCore, leadMemoryStatus, leadRulesHeld, leadSettingsStatus } from '@harnessdesk/lead'
@@ -272,16 +284,17 @@ import { MAX_GRANT_DEPTH, openedGrant, resolveGrant, type At, type GrantPort, ty
 import { grantedSession, grantedSettings, NO_WORK_FOLDER } from './grants/settings.js'
 import type { InstallService } from './installs/service.js'
 import { AuditLog, type ClientAuditEntry } from './audit.js'
-import { holdFlow, holdTask, projectHolding, type AssistantGround } from './assistant-door.js'
+import { holdFlow, holdTask, projectHolding, type AssistantGround, type AssistantRequest } from './assistant-door.js'
 import { Assistants } from './assistants.js'
 import { McpStarts } from './mcp-starts.js'
 import { PHONE_STARTS_OFF, PhoneStarts } from './phone-starts.js'
+import { browserRefusalWords } from './browser-desk.js'
 import { PhoneActs, steerRejection } from './phone-acts.js'
 import { deviceKindsOf, savedDeviceKinds, withDeviceKinds, type DeviceKinds } from './linked-devices.js'
 import type { HarnessDeskAccountStatus } from '@harnessdesk/protocol'
 import type { AssistantProjects } from './assistant-device.js'
 import { AssistantStarts } from './assistant-starts.js'
-import { PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
+import { browserStarts, LINK_CLOSED, PhoneFlowDoor, type FlowDoorStarts } from './phone-flow-door.js'
 import { BrowserAccessGate, BrowserRefusal, browserQuestionWords, type BrowserCaller, type BrowserQuestion } from './browser-access.js'
 
 /** An agent's browser call that no conversation owns: nobody can answer for it. */
@@ -298,6 +311,7 @@ import {
   type RemoteEventsSource,
 } from './ledger/index.js'
 import type { UsageMeter } from './usage/meter.js'
+import { allowanceOfReport, limitReadingOf } from './usage/limit-reading.js'
 import { planReadAtOf, planStandingOf } from './usage/plan-standing.js'
 import { UsageService } from './usage/service.js'
 import { PlanStore } from './usage/plan-store.js'
@@ -309,7 +323,7 @@ import * as gitService from './git.js'
 import * as gitOps from './git-ops.js'
 import * as gitHistory from './git-history.js'
 import { FolderAbsentError, folderAbsenceIn } from './folder-absence.js'
-import { hasGitHubRemote, mergeVerified, verifyMerge } from './git-actions.js'
+import { hasGitHubRemote, isAncestor, landedRevision, mergeVerified, verifyMerge } from './git-actions.js'
 import { canonicalDestination } from './git-worktree.js'
 import { canonicalPath, pathWithin, withCanonicalPaths, worktreePathKey } from './path-identity.js'
 import { extraRoots, openProjectLinks, projectRootsFor, projectRootsWith, readLinkedRepository, rememberedSpellings, requestedRoots, withoutGifts, type ProjectRoot } from './project-repositories.js'
@@ -357,32 +371,25 @@ import { SessionArchive } from './archive.js'
 import { ForgePlane, type ForgePlaneOptions } from './forge.js'
 import { publicationsIn, withPublications } from './publications.js'
 import { CarryOnService, carryOnMayTake } from './carry-on/service.js'
-import { carryOnKey } from './carry-on/incidents.js'
-import { isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
+import { carryOnKey, type CarryOnAccount } from './carry-on/incidents.js'
+import { asksThePerson, isSwitchPermission, switchPermissions, verifySwitchPermissions } from './switch-permissions.js'
 import { seatApprovalsRefusal } from './ceilings/approvals.js'
 import { buildCarryOnPacket, carryOnPacket } from './carry-on/handoff.js'
 import { CONTINUE_SOURCE } from './carry-on/decide.js'
 import {
-  bindingLane as usageBindingLane,
   carryOnFor,
   carryOnPolicyOf,
   CARRY_ON_PREFERENCE,
   HOST_APPROVALS_LIMITS_REFUSAL,
   HOST_APPROVALS_OPTION_ID,
-  hasReading as hasUsageReading,
-  isBlocked as usageBlocked,
-  usageIsFresh,
-  overageCovering as usageOverageCovering,
   paceRankOf,
-  reachedLaneOf,
-  whenOutForChoice,
   type CarryOnItem,
 } from '@harnessdesk/protocol'
 import { SessionNames } from './names.js'
 import { SessionPicks, withApprovalsPick } from './session-picks.js'
 import { redactorFor, redactLog } from './diagnostics.js'
 import { toolCallCeilingSec, waitFor } from './flow.js'
-import { Flows, runCheck } from './flows.js'
+import { Flows, runCheck, type DeviceDoor } from './flows.js'
 import { CONSULT_CLEANUP_MS, CONSULT_CLOSED_REFUSAL, ConsultPlane, type OpenedConsult } from './consult.js'
 import { dispatchAfter, Serial } from './goals/assignments.js'
 import { goalMembers, memberProjection } from './goals/members.js'
@@ -516,10 +523,12 @@ export interface ExtensionHost extends CapabilityRegistry {
     update?: import('@harnessdesk/protocol').PluginUpdateReview
     replaces?: import('@harnessdesk/protocol').PluginReplaces
     proposedApi?: readonly string[]
+    actions?: readonly import('@harnessdesk/protocol').PluginAction[]
+    stepsUnread?: true
     secrets?: readonly { name: string; label: string; kind: string }[]
   }>
-  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. */
-  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string }): Promise<string>
+  /** Installs what `inspectPlugin` showed in `review`, held to the digests it reported and, for a project install, to the project's entry. `stillShown` throws when something the host added to that review has changed since. */
+  installPlugin(specifier: string, manifestDigest: string, options?: { readonly index?: string | null; readonly projectPlugin?: string; readonly packageDigest?: string; readonly gitCommit?: string; readonly review?: string; readonly stillShown?: () => Promise<void> }): Promise<string>
   /** Asks the sources of installed plugins for newer versions; absent where plugins are not installed from a source. */
   checkPluginUpdates?(options: { readonly pluginId?: string; readonly index: string | null }): Promise<import('@harnessdesk/protocol').PluginUpdatesResult>
   /** Puts back the copy a plugin's last update replaced. */
@@ -632,6 +641,12 @@ export class PreviewFileTooLargeError extends Error {
 }
 
 const START_TIMEOUT_MS = 15_000
+
+/** Why a card a newer Run went on without is given to nobody. */
+const LEFT_BEHIND = 'An earlier Run left this card, and a newer one goes on without it.'
+
+/** Why an agent is not up, where opening one of its conversations is reason enough to ask it again. `unknown` may be a stop. */
+const ASKED_AT_OPEN: ReadonlySet<UnavailableReason> = new Set(['crashed', 'spawnFailed', 'unreadable', 'notInstalled'])
 /** How long an assistant's plugin tool may take: most assistants give up on a call that never ends. */
 const ASSISTANT_TOOL_MS = 5 * 60_000
 /**
@@ -729,6 +744,8 @@ export const reportedProvider = async (runtime: AgentRuntime, cwd: string, throu
  * here: `capability/list` appends it and `context/resolve` answers it from
  * `Terminals.lastOutput()`. See docs/extending.md.
  */
+/** The longest a message of the person's counts as being answered, for work that may go on only while they are there. */
+const LEAD_ANSWERING_MS = 60 * 60_000
 /** The timers an unattended Seat's question deadline is set and cleared on. */
 export type QuestionTimers = Pick<QuestionPort, 'setTimer' | 'clearTimer'>
 
@@ -759,6 +776,10 @@ export interface HostOptions {
   readonly phoneLink?: Omit<PhoneLinkOptions, 'home' | 'account'>
   /** Replaces the fixed provider destination for the Lead's model requests; tests script it, the app never sets it. */
   readonly leadMessagesTransport?: MessagesTransport
+  /** Test seam: how long an agent that runs the Lead may go quiet, and how long one reply may take. */
+  readonly leadManagerTiming?: LeadManagerOptions['timing']
+  /** Test seam: how long after a look or a touch the desk takes somebody to be there. */
+  readonly leadHereMs?: number
   /** The runtimes the Lead's child may run on, in order; the first to pass the capability probe is used.
    * Absent is this host's own runtime. The desktop app adds the Node it bundles for the Lead alone. */
   readonly leadRuntimes?: readonly LeadRuntime[]
@@ -966,6 +987,8 @@ export interface AccountFactory {
     /** Present when this account pays through an endpoint of the user's own. */
     gateway?: { name: string; endpoint: string; credentialRef: string }
   } | null
+  /** Whether this row was made as an account of another agent, also where `slotOf` can no longer read it. */
+  isAccountRow?(info: RuntimeInfo): boolean
   /**
    * One more account of an agent.
    *
@@ -1057,6 +1080,9 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
   return null
 }
 
+/** A conversation an agent's program held as it went away, and whether it was in a turn. */
+interface OpenConversation { readonly id: string; readonly cutOff: boolean }
+
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
   browserProfileAllowed(profile: string): boolean {
@@ -1132,6 +1158,8 @@ export class Host {
   /** Managed removals already stopping when host shutdown begins. */
   readonly #removalDisposals = new Set<Promise<void>>()
   readonly #coldRuntimes = new Set<string>()
+  /** Starts `#startForOpen` asked for, each until it ends: an open that comes meanwhile waits for the same one, as long as any, never for good. */
+  readonly #startingForOpen = new Map<string, Promise<unknown>>()
   readonly #runtimeSources = new Map<string, AgentRuntime>()
   readonly #runtimeCache: RuntimeCache
   readonly #observingRuntimes = new Map<string, Promise<void>>()
@@ -1218,10 +1246,11 @@ export class Host {
   #leadJournal: LeadServiceOptions['journal'] | null = null
   #leadChatCancellation: ((id: string, count: number) => Promise<void>) | null = null
   #leadChatLimits = new Map<string, RateLimits>()
-  #leadChats: LeadChats | null = null
+  #leadChats: LeadDeskChats | null = null
   #leadChatsRestored = false
   #leadTick: (() => Promise<unknown>) | null = null
   #leadWork: LeadWorkLedger | null = null
+  #leadProof: LeadProofDesk | null = null
   #leadPresence: LeadPresenceStore | null = null
   #leadPacing: ReturnType<typeof pacingPort> | null = null
   #leadAutonomy: LeadAutonomyStore | null = null
@@ -1257,6 +1286,7 @@ export class Host {
   #phoneWorkspace: PhoneWorkspace | null = null
   #phoneWork: PhoneWork | null = null
   #leadAssembly: LeadAssembly | null = null
+  #leadManagerOpen: LeadManager | null = null
   #leadOwnsWorker: ((runtime: string, sessionId: string, includeClosed: boolean) => boolean) | null = null
   #leadListenersAvailable = true
   #leadReady = false
@@ -1407,6 +1437,7 @@ export class Host {
     available: () => !this.#features.read().problem && this.#features.read().lead && this.#leadReady && !this.#disposed,
     now: () => Date.now(),
     deadlinePassed: async id => await this.#leadAutonomy?.deadlineElapsed(id) ?? false,
+    mayWork: async team => await this.#leadAway(this.#evidence.seats.all().filter(seat => seat.board === team).map(seat => String(seat.session.runtime))) === null,
     usage: (project, from, to, sessions) => this.#usageOf(project, from, to, sessions),
     seats: () => this.#evidence.seats.all(),
     delegation: seat => this.#delegationUncertainRuntimes.has(seat.session.runtime) ? 'unknown' : 'none',
@@ -1731,7 +1762,7 @@ export class Host {
     })
     this.assistants.onChange(state => this.#push({ method: 'assistants/changed', params: state }))
     this.#phoneStarts = new PhoneStarts(join(this.#state.directory, 'phone-starts.json'), undefined, undefined, sameDay => this.#flows.phoneStartsWhere(sameDay))
-    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'))
+    this.#phoneActs = new PhoneActs(join(this.#state.directory, 'phone-acts.json'), undefined, line => this.#logger.warn(line))
     this.#assistantStarts = new AssistantStarts(join(this.#state.directory, 'assistant-starts.json'), this.#mcpStarts, device => this.#deviceMayRun(device))
     this.#browserSites = new BrowserAccessGate({
       credentials: this.#credentials,
@@ -1856,6 +1887,7 @@ export class Host {
         cwdOf: (runtime, sessionId) => this.#sessionCwd(runtime, sessionId),
         push: (notification) => this.#push(notification),
         log: (message, details) => this.#logger.warn(message, details ?? {}),
+        leftBehind: (goal, card) => this.#leftBehind(goal, card),
         canMutateBoard: (goal) => {
           try {
             const document = this.#goalStore.read(goal)
@@ -2362,6 +2394,19 @@ export class Host {
         const refs = await gitHistory.refs(await this.#confineGitRoot(state.cwd ?? state.root))
         return refs ? mergeBranchFor(refs.branch, refs.branches.map((one) => one.name), attempt) : null
       },
+      startOf: async (goal) => {
+        const state = this.#goalState(goal)
+        const now = await revisionOf(state.cwd ?? state.root)
+        return now?.branch ? { branch: now.branch, at: now.head } : null
+      },
+      landedOn: async (goal, on, made) => {
+        const state = this.#goalState(goal)
+        return landedRevision(state.cwd ?? state.root, on.branch, on.at, made)
+      },
+      holds: async (goal, revision, commit) => {
+        const state = this.#goalState(goal)
+        return isAncestor(state.cwd ?? state.root, commit, revision)
+      },
       hasReviewCommit: async (cwd, sha) => {
         try { await this.#frontDoorContext.git(cwd, ['cat-file', '-e', `${sha}^{commit}`]); return true } catch { return false }
       },
@@ -2402,7 +2447,15 @@ export class Host {
       seatsOn: (goal) => this.#evidence.seats.all().filter((seat) => seat.board === goal && seat.closed === null && !seat.restored),
       digestOf: async (goal, agent) => (await this.#agents.read(agent, this.#goalStore.read(goal).goal.root).catch(() => null))?.digest ?? null,
       goalSentence: (goal) => { try { return this.#goalStore.read(goal).goal.sentence } catch { return null } },
-      order: (seat, text) => this.#orderSeat(seat.session.runtime, seat.session.sessionId, text),
+      order: async (seat, text) => {
+        try {
+          await this.#orderSeat(seat.session.runtime, seat.session.sessionId, text)
+        } catch (error) {
+          // An agent names its own exit in its own way; whether its program is up is the same question for all of them.
+          const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health().state
+          throw isRuntimeDown(error) || (health !== 'unavailable' && health !== 'starting') ? error : new AgentDownError(describeError(error))
+        }
+      },
       busy: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
         return record ? this.#queueBusy(record) : false
@@ -2411,6 +2464,14 @@ export class Host {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
         return last ? String(last.id) : null
       },
+      agentState: (seat) => {
+        const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health()
+        // An agent that was removed, or stopped on purpose: `unknown` may be a stop.
+        if (!health || (health.state === 'unavailable' && health.reason === 'unknown')) return 'stopped'
+        return health.state === 'unavailable' || health.state === 'starting' ? 'down' : 'up'
+      },
+      turnCutOff: (seat) =>
+        this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)?.error?.code === 'runtimeUnavailable',
       settleApprovals: async (seat, reason) => {
         const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
         const record = this.registry.get(runtime, id)
@@ -2504,6 +2565,7 @@ export class Host {
       },
       lead: this.#leadBudgets,
       phoneDoneEnabled: () => this.#phoneDoneEnabled(),
+      records: (goal) => this.#evidence.recordsForGoal(goal),
       facts: async (goal) => {
         const state = this.#goalState(goal)
         return this.#evidence.factsForGoal(goal, await projectOf(state.cwd ?? state.root, state.root))
@@ -2899,7 +2961,7 @@ export class Host {
       },
       sessionCwd: (session) => this.#sessionCwd(session.runtime, session.sessionId),
       claimable: (goal: string, card: number, session) => this.#goalClaimable(goal, card, session.runtime, session.sessionId),
-      overlap: (goal: string, card: number, session) => this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
+      overlap: (goal: string, card: number, session) => this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, this.#goalIntents(goal), card, session.runtime, session.sessionId),
       // A truly plain conversation (never kept as any Agent's Seat) has
       // nothing to adopt falsely — `opening` below hands it `agent: null`
       // either way, so it is not "loose" in the sense this check exists for.
@@ -4470,12 +4532,8 @@ export class Host {
    * Giving up waiting is not giving up: the attempt runs on, so the only
    * thing the deadline changes is whether one agent can keep the app shut.
    */
-  async #startOne(runtime: AgentRuntime, prepared = false): Promise<void> {
+  async #startOne(runtime: AgentRuntime, prepared = false, attempt = this.#startUnlessReady(runtime, prepared)): Promise<void> {
     const limit = this.options.startTimeoutMs ?? START_TIMEOUT_MS
-    const attempt = this.#waitForRuntimeStop(runtime).then(() => {
-      if (runtime.health().state === 'ready') return
-      return this.#beginRuntimeStart(runtime, prepared)
-    }).then(() => true, () => false)
     let timer: ReturnType<typeof setTimeout> | undefined
     const deadline = new Promise<'timeout'>((resolve) => {
       // Not unref'd: a runtime that never settles is the case this deadline is
@@ -4493,6 +4551,13 @@ export class Host {
       })
       return
     }
+  }
+
+  #startUnlessReady(runtime: AgentRuntime, prepared: boolean): Promise<unknown> {
+    return this.#waitForRuntimeStop(runtime).then(() => {
+      if (runtime.health().state === 'ready') return
+      return this.#beginRuntimeStart(runtime, prepared)
+    }).then(() => true, () => false)
   }
 
   #beginRuntimeStart(runtime: AgentRuntime, prepared: boolean): Promise<void> {
@@ -4588,6 +4653,29 @@ export class Host {
     if (runtime.health().state === 'ready') return
     await this.#beginRuntimeStart(runtime, false)
     check()
+  }
+
+  /**
+   * Opening a conversation asks an agent whose program ended, or would not come up when last asked, to start: once for
+   * each open, and waited for no longer than any start (`#startOne`). An agent connected over ACP never starts itself
+   * again. One that was stopped, or that this desk will not run, is left as it is. A conversation closed or removed
+   * during the wait is not opened after it.
+   */
+  async #startForOpen(runtime: AgentRuntime, session: SessionId): Promise<void> {
+    if (!this.#asksAtOpen(runtime)) return
+    const id = String(runtime.info.id)
+    let start = this.#startingForOpen.get(id)
+    if (!start) {
+      start = this.#startUnlessReady(runtime, false).finally(() => this.#startingForOpen.delete(id))
+      this.#startingForOpen.set(id, start)
+    }
+    const wanted = await this.registry.stillWantedAfter(runtime.info.id, session, this.#startOne(runtime, false, start))
+    if (!wanted || this.#disposed) throw new OpenUnavailableError()
+  }
+
+  #asksAtOpen(runtime: AgentRuntime): boolean {
+    const health = runtime.health()
+    return health.state === 'unavailable' ? ASKED_AT_OPEN.has(health.reason) : this.#startingForOpen.has(String(runtime.info.id))
   }
 
   async #waitForRuntimeStop(runtime: AgentRuntime): Promise<void> {
@@ -5374,7 +5462,7 @@ export class Host {
 
   /** One host-owned supervisor, enabled explicitly by the authenticated Lead
    * service owner in the next slice step. Construction itself never spawns. */
-  createLeadService(options: Pick<LeadServiceOptions, 'journal' | 'project' | 'model' | 'seats' | 'prices' | 'resolveTool' | 'freezePlan' | 'readEvidence' | 'createSupervisor' | 'messagesTransport' | 'probeRuntime'> & { readonly recovery?: { readonly now: () => number; readonly schedule: (run: () => void, delay: number) => () => void }
+  createLeadService(options: Pick<LeadServiceOptions, 'journal' | 'project' | 'model' | 'seats' | 'prices' | 'resolveTool' | 'freezePlan' | 'readEvidence' | 'createSupervisor' | 'messagesTransport' | 'probeRuntime' | 'agents'> & { readonly recovery?: { readonly now: () => number; readonly schedule: (run: () => void, delay: number) => () => void }
     /** The stored conversation (the context engine); absent, each request is rebuilt from the thread's words. */
     readonly context?: LeadContextStore }): LeadService {
     if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable')
@@ -5397,18 +5485,18 @@ export class Host {
       const failure = chatControl.failure
       try {
         const result = await work()
-        if (failure && !chatControl.failure) this.#push({ method: 'lead/chats/controlChanged', params: chatControl.current(root) })
+        if (failure && !chatControl.failure) this.#push({ method: 'lead/chats/controlChanged', params: chatControl.desk(root) })
         return result
       }
       catch (error) {
-        if (chatControl.failure) this.#push({ method: 'lead/chats/controlChanged', params: { ...chatControl.current(root), problem: chatControl.failure } })
+        if (chatControl.failure) this.#push({ method: 'lead/chats/controlChanged', params: { ...chatControl.desk(root), problem: chatControl.failure } })
         throw error
       }
     }
     // One timer for the soonest reminder, armed once the minute tick exists below; every ledger change re-arms it.
     let reminderTimer: LeadReminderTimer | null = null
     // The short names the Lead knows chats by, kept in its journal (`lead/chat-handles.ts`).
-    const handles = leadChatHandlesPort({ journal, project: () => project.path, model: id => {
+    const handles = leadChatHandlesPort({ journal, project: id => this.#leadChatFolder(id) ?? project.path, model: id => {
       const at = id.indexOf(':'), held = at > 0 ? this.registry.get(runtimeId(id.slice(0, at)), makeSessionId(id.slice(at + 1))) : undefined
       return held ? sessionModel(held.session) : null
     } })
@@ -5417,6 +5505,9 @@ export class Host {
       project: () => folderName(project.path),
       chat: id => this.#leadChats?.workState(id) ?? null,
       handle: id => handles.of(id),
+      version: async id => { const cwd = this.#leadTestFolder(id) ?? this.#leadChatFolder(id); return cwd ? leadWorkVersion(cwd) : null },
+      place: id => this.#leadChatFolder(id),
+      running: id => this.#leadProof?.running(id) ?? new Set(),
       teams: async () => new Map((await this.#goals.list()).map(view => {
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const { stage, reason } = view.stage === undefined ? teamLeadStage(view, latest ? { state: latest.state } : null) : { stage: view.stage, reason: view.stageReason ?? 'idle' }
@@ -5435,6 +5526,17 @@ export class Host {
     })
     this.#leadWork = work
     this.#leadStores.push(work)
+    // What finished work shows, line by line: found out by the desk, never by the Lead (`lead/proof.ts`).
+    const proof = new LeadProofDesk({ now: () => Date.now(), chat: id => work.lastChat(id), closed: id => work.closed(id), read: id => work.evidence(id), write: input => work.prove(input), changed: () => work.touch(),
+      folder: async id => await this.#leadChats?.folderOf(id) ?? null, version: leadWorkVersion, files: leadWorkFiles,
+      checks: async cwd => (await this.#evidence.chatChecks(cwd)).checks,
+      run: (check, cwd, item, signal) => this.#evidence.runChatCheck(check, cwd, item, signal),
+      ask: (input, signal) => this.#leadOpinion(input, signal) })
+    this.#leadProof = proof
+    this.#onLeadDispose(async () => { if (this.#leadProof === proof) this.#leadProof = null; await proof.close() })
+    const chatEnds = new LeadProofGate<Extract<WireNotification, { method: 'lead/chat/changed' }>['params']>({
+      settle: chat => { const item = work.proving(chat); return item ? proof.settle(item) : null },
+      push: params => { this.#push({ method: 'lead/chat/changed', params }) } })
     this.#onLeadDispose(journal.validateRetryAsks((ask, id) => work.validateRetryAsk(ask, id)))
     this.#onLeadDispose(() => { if (this.#leadWork === work) this.#leadWork = null })
     // #2144: each reply the Lead writes says the reminders its turn's cards called owed, so they are marked said once,
@@ -5473,6 +5575,8 @@ export class Host {
       settings: async () => (await this.#leadAutonomy?.view())?.changes ?? [],
       observe: input => observe(input).catch(() => null), briefGate: async () => await this.#leadAutonomy?.gate('brief') ?? 'act',
       push: notice => this.#push({ method: 'lead/presence/changed', params: { notice } }),
+      ...(this.options.leadHereMs === undefined ? {} : { hereMs: this.options.leadHereMs }),
+      returned: () => { void this.#leadManager().returned().catch(() => {}).finally(() => this.#leadService?.evidenceChanged()) },
       changed: () => this.#push({ method: 'lead/presence/changed', params: {} }) })
     this.#leadPresence = presence
     this.#leadStores.push(presence)
@@ -5526,6 +5630,7 @@ export class Host {
     const pacing = pacingPort({
         startableAgents: () => this.#phoneWorkView().startableAgents().map(String),
         infoOf: id => { const known = this.#runtimes.get(runtimeId(id)); return known ? this.#infoOf(known) : undefined },
+        accountNumber: id => this.#accountNumber(id),
         defaultRuntime: () => {
           const preferred = this.#state.state.preferences['activeRuntime']
           return ((typeof preferred === 'string' ? this.#runtimes.get(runtimeId(preferred)) : undefined) ?? this.#runtimes.values().next().value)?.info.id ?? null
@@ -5534,7 +5639,25 @@ export class Host {
         usage: id => this.#usageService.cached(runtimeId(id)),
         now: Date.now })
     this.#leadPacing = pacing
-    this.#leadChats = new LeadChats({ project, state: () => journal.state, slots: this.#leadSlots(journal), now: options.recovery?.now ?? Date.now, pacing,
+    const leadFiles = join(this.#state.directory, 'lead'), watches = new LeadChatWatches(join(leadFiles, 'chats.json'), text => this.#logger.warn(text))
+    adoptLeadIncidents(leadFiles)
+    this.#leadChats = new LeadDeskChats({
+      selected: () => project,
+      projects: async () => this.#phoneWorkView().openProjects(),
+      folder: id => this.#leadChatFolder(id),
+      checkout: id => this.#leadTestFolder(id),
+      realPath: path => this.#realPath(path),
+      followed: () => watches.projects(),
+      open: (project, lane) => new LeadChats({ project, lane, state: () => journal.state, slots: this.#leadSlots(journal), now: options.recovery?.now ?? Date.now, pacing,
+      away: runtime => this.#leadAway([runtime]),
+      // Out of allowance, a chat goes on by itself only on an agent switched on for it; a dropped connection is tried
+      // again while somebody is there.
+      mayContinue: (id, kind) => { const agent = id.slice(0, Math.max(0, id.indexOf(':'))); return kind === 'transient' ? this.#leadManager().mayWork(agent) : this.#leadManager().mayWorkAlone(agent) },
+      // An agent or model the person named: matched against what can start now, in the order the desk would pick.
+      choose: want => chooseLeadChatAgent(want, this.#phoneWorkView().startableAgents().flatMap(id => {
+        const runtime = this.#runtimes.get(id)
+        return runtime ? [{ agent: String(id), name: runtime.info.presentation.name, models: () => this.#phoneWorkView().modelsOf(id) }] : []
+      })),
       deadlinePassed: async () => { const goal = journal.state.budget?.logicalGoalId; return goal !== undefined && await this.#leadAutonomy?.deadlineElapsed(goal) === true },
       askHoldingChatStart: () => this.#leadPresence?.askHoldingChatStart() ?? null,
       managementAvailable: () => this.#leadService?.managementAvailable === true,
@@ -5574,22 +5697,25 @@ export class Host {
         holder: (project, id) => checkedControl(project, () => chatControl.holder(project, id)),
         noteSent: async (project, id, key) => {
           await checkedControl(project, () => chatControl.noteSent(project, id, key))
-          this.#push({ method: 'lead/chats/controlChanged', params: await chatControl.list(project) })
+          this.#push({ method: 'lead/chats/controlChanged', params: chatControl.desk(this.#leadChatProject?.path ?? project) })
         },
       },
       recovery: {
-        file: join(this.#state.directory, 'lead', 'incidents.json'),
+        file: leadIncidentFile(leadFiles, project),
         ...(options.recovery ? { schedule: options.recovery.schedule } : {}),
         problem: reason => this.#logger.warn(reason),
         busy: id => this.#leadChatBusy(id),
         candidates: exclude => leadChatCandidates(this.#phoneWorkView().startableAgents().flatMap(id => {
           const runtime = this.#runtimes.get(id); return runtime ? [runtime] : []
-        }), exclude, this.#leadChatLimits),
+        }), exclude, this.#leadChatLimits, id => { const runtime = this.#runtimes.get(runtimeId(id)); return runtime ? this.#agentOf(runtime) : id }),
         limits: async id => {
           const runtime = runtimeId(id.slice(0, id.indexOf(':')))
           const cached = this.#leadChatLimits.get(runtime), agent = this.#runtimes.get(runtime)
           return cached ?? (agent ? await readLeadChatLimits(agent) : null)
         },
+        signedInAs: id => this.#signedInAs(id.slice(0, id.indexOf(':')), 'now'),
+        // Before a message leaves, its chat is open and its turns are here, a restart in between or not.
+        turns: id => { const at = id.indexOf(':'); return this.registry.get(runtimeId(id.slice(0, at)), makeSessionId(id.slice(at + 1)))?.session.turns ?? [] },
         firstMessage: async id => {
           const at = id.indexOf(':'), runtime = runtimeId(id.slice(0, at)), sessionId = makeSessionId(id.slice(at + 1))
           const transcript = await this.#readTranscript(this.#runtime({ runtime }), sessionId, false)
@@ -5620,11 +5746,12 @@ export class Host {
           if (result.outcome !== 'succeeded') throw new Error('Lead chat retry could not be confirmed.')
         },
       },
-      watches: new LeadChatWatches(join(this.#state.directory, 'lead', 'chats.json')),
-      publish: params => { this.#push({ method: 'lead/chat/changed', params }); pokeWork() },
+      watches,
+      publish: params => { chatEnds.publish(params); pokeWork() },
+      proof: { checks: async commit => (await this.#evidence.chatChecks(project.path, commit)).checks.map(one => one.name), start: () => leadWorkStart(project.path) },
       handles,
       ledger: work,
-    })
+    }) })
     this.#leadChatsRestored = false
     const leadChats = this.#leadChats
     const chatsRestored = leadChats.restore().catch(() => { this.#logger.warn('Lead incidents could not be restored') }).finally(() => { if (this.#leadChats === leadChats) this.#leadChatsRestored = true })
@@ -5635,6 +5762,7 @@ export class Host {
       if (['stopped', 'accepted', 'declined'].includes(journal.state.phase)) this.#leadChats?.incidents?.cancel()
       const id = journal.state.budget!.logicalGoalId
       if (id !== budgetGoal) { this.#leadChats?.incidents?.cancel(); budgetOwner.close(); budgetOwner = this.registerLead(journal, project); budgetGoal = id }
+      this.#leadChats?.personWrote()
     }))
     const stopOwned = async (reason: string) => {
       this.#clearLeadChatEffects()
@@ -5732,11 +5860,15 @@ export class Host {
               lastEditAt, requiredChecks: checks.checks.map(check => ({ name: check.run, runs: items.flatMap(item => item.type === 'command' && item.command === check.run && item.status !== 'inProgress' && item.completedAt !== undefined ? [{ at: item.completedAt }] : []) })) } } : {}) }
           const decision = decideLeadSecondLook(input)
           if (!decision) continue
+          // Read again when they are back: nothing has been claimed yet, so this look is still owed.
+          const looked = decision.action === 'restart' ? this.#evidence.seats.all().filter(one => one.board === run.goal) : [seat!]
+          if (await this.#leadAway(looked.map(one => String(one.session.runtime))) !== null) return
           if (!authorized()) return
           if (decision.action === 'restart') await this.#flows.restartLeadStopped(runId, decision.key)
           else {
             await this.#leadBudgets.claimSecondLook(journal, runId, decision.key)
-            if (!authorized() || leadBudgetWorkHeld(journal.state.budget, Date.now())) return
+            // Asked again after the claim, which waits its turn to be written: they may have left meanwhile. The stop stays for them to see.
+            if (await this.#leadAway([String(seat!.session.runtime)]) !== null || !authorized() || leadBudgetWorkHeld(journal.state.budget, Date.now())) return
             await this.call('turn/steer', { runtime: runtimeId(seat!.session.runtime), sessionId: makeSessionId(seat!.session.sessionId),
               input: [{ type: 'text', text: `From the desk: ${decision.message}` }], relayed: true })
           }
@@ -5779,11 +5911,13 @@ export class Host {
         compactContext: async (trigger: 'due' | 'overflow') => await this.#leadControls?.compactForWake(trigger) ?? false,
       } : {}),
       readMemoryStatus: () => this.#leadMemoryStatusForWake(),
+      mayWake: () => this.#leadManager().mayWake(),
       onManagementStopped: reason => {
         if (reason === 'lead-host-shutdown') void this.#leadChats?.close()
         else if (reason === 'lead-disabled' || reason === 'lead-request-cancelled') this.#leadChats?.incidents?.cancel()
       },
       ...(this.options.leadRuntimes ? { runtimes: this.options.leadRuntimes } : {}),
+      target: async call => this.#leadChats ? this.#leadChats.target(call) : { project, call },
       onRuntimeUnavailable: reason => this.#logger.warn('Lead runtime unavailable', { reason }),
       // A reply that carried protocol output the Lead could not read is logged by its code alone, never its words.
       createSupervisor: settings => {
@@ -5871,6 +6005,7 @@ export class Host {
         return !leadAvailable() || !run || run.goal !== op.teamId || run.lead?.logicalGoalId !== journal.state.budget?.logicalGoalId ||
           !await this.#leadBudgets.port.member(project) ? 'lead-project-withdrawn' : null
       },
+      hold: async op => await this.#leadAway(this.#evidence.seats.all().filter(seat => seat.board === op.teamId).map(seat => String(seat.session.runtime))) !== null,
       round: id => (this.#flows.leadRuns().find(run => run.id === id)?.rounds.length ?? 0) + 1,
       open: async op => {
         let detail = op.detail ?? 'Repair the observed pull request failure.'
@@ -5997,14 +6132,14 @@ export class Host {
         }
         return null
       },
+      mayWake: () => this.#leadManager().mayWake(),
       automaticProject: async path => {
         const root = await this.#confineGitRoot(path)
         if (!samePath(root, resolve(path)) || !this.#leadAssembly) throw leadRefusal('lead-project-missing')
         await this.#leadAssembly.rememberProject(root)
-        this.#leadChats?.incidents?.cancel()
-        await this.#leadChats?.incidents?.idle()
         Object.assign(project, leadProjectOf(root))
-        await this.#leadChats?.projectChanged()
+        // The project it was on stays watched: a chat started there still reports, and still waits for its reset.
+        this.#leadChats?.select()
       },
       readRequestInFlight: () => this.#leadService?.requestInFlight ?? false,
       onFailure: (stage, failure) => this.#logger.warn('Lead request failed', { stage, code: leadFailureCode(failure) }),
@@ -6055,11 +6190,12 @@ export class Host {
     const automatic = new LeadAutomaticGoals({ journal, send: async (input, origin, root, trigger) => { const result = await lifetime.run(() => controls.send(input, origin, root, trigger)); if (!result) throw leadRefusal('lead-unavailable'); return result },
       enabled: leadAvailable,
       quiet: async () => leadQuietAt(await this.#leadPlanner().readSchedule(), new Date()),
+      mayWake: () => this.#leadManager().mayWake(),
       gateMention: () => autonomy.gate('mention'),
     })
     this.#leadAutomatic = { project, owner: automatic }
     const repeats = new LeadRepeats({ planner: this.#leadPlanner(), journal, now: () => Date.now(),
-      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat') })
+      available: leadAvailable, start: (task, slot) => { if (!leadAvailable()) return Promise.reject(leadRefusal('lead-unavailable')); return controls.runScheduled(task, slot) }, gate: () => autonomy.gate('repeat'), mayWake: () => this.#leadManager().mayWake() })
     this.#leadRepeats = repeats
     let lastSettled: string | null = null
     const settleRepeat = () => lifetime.run(async () => {
@@ -6140,6 +6276,99 @@ export class Host {
     return [...this.#runtimes.values()].filter(runtime => leadSeatable(runtime.health())).map(runtime => runtime.info.id)
   }
 
+  /**
+   * Whether somebody is there for the Lead: at a window or phone of this desk, or with a message of theirs still being
+   * answered, which is finished whether or not they stayed to watch. One they stopped is not being answered.
+   */
+  async #leadHere(): Promise<boolean> {
+    const last = this.#leadJournal?.state.messages.findLast(message => message.role === 'user' || message.role === 'assistant')
+    if (last?.role === 'user' && (last.source ?? 'person') === 'person' && last.at !== undefined && Date.now() - last.at < LEAD_ANSWERING_MS && this.#leadControls?.answering) return true
+    return this.#personHere()
+  }
+  /** When the person last used a window of this desk, or sent something from a phone. */
+  #personAt: number | null = null
+  #personIsHere(): void { this.#personAt = Date.now(); this.#leadPresence?.touched() }
+  /** Whether somebody used a window or looked at a phone lately, also when that was before the Lead's own record was opened. */
+  async #personHere(): Promise<boolean> {
+    const at = this.#personAt, now = Date.now()
+    if (at !== null && at <= now && now - at < (this.options.leadHereMs ?? LEAD_HERE_MS)) return true
+    return await this.#leadPresence?.here() ?? false
+  }
+  /**
+   * Whether the desk may send on, by itself, a conversation whose account has its allowance back. The person is there,
+   * or let its agent work while they are away; the same switch the Lead goes by, and it stands with the Lead off.
+   */
+  async #mayGoOn(agent: string): Promise<boolean> {
+    return await this.#personHere() || await this.#leadManager().mayWorkAlone(agent)
+  }
+  /** Counts what each agent said about its sign-in changing, so a reading that ran across one is not taken for either side of it. */
+  readonly #signIns = new Map<string, number>()
+  /**
+   * Who is signed in to an agent, to tell its accounts apart after a limit (`carry-on/same-account.ts`); never kept as it
+   * is. Null for an agent with no account to tell, empty for one that could not say.
+   *
+   * `turnEnds` is asked in the moment a turn ends: a sign-in that changes before the answer is in leaves it empty, since
+   * the turn may have been either one's. `now` starts an agent at rest, which would answer with the account it last had.
+   */
+  async #signedInAs(id: string, when: 'turnEnds' | 'now'): Promise<CarryOnAccount | null> {
+    const at = this.#signIns.get(id), runtime = this.#runtimes.get(runtimeId(id))
+    if (!runtime) return {}
+    const none = () => !runtime.info.capabilities.account || !!this.#infoOf(runtime).slot?.gateway
+    if (none()) return null
+    const within = <T,>(work: Promise<T>): Promise<T | null> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      return Promise.race([work.catch(() => null), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })]).finally(() => clearTimeout(timer))
+    }
+    const look = async (): Promise<CarryOnAccount> => {
+      if (runtime.health().state !== 'ready') return {}
+      const read = await runtime.getAccount().catch(() => null)
+      // Nobody signed in, or somebody it never names, is an answer too, and a different one from a name.
+      const shown = read && !saysNeither(read) && !read.lastKnown ? read.accounts.map(one => `${one.kind} ${one.email ?? one.label}`).sort().join('\n') || 'nobody' : undefined
+      // The identity last, since it is what tells two accounts apart: nothing is waited for between it and the answer.
+      const snapshot = await runtime.accountIdentitySnapshot?.().catch(() => null)
+      return { ...(snapshot ? { id: snapshot.key } : {}), ...(shown ? { shown } : {}) }
+    }
+    if (when === 'turnEnds') {
+      const who = await within(look())
+      return who && this.#signIns.get(id) === at ? who : {}
+    }
+    await within(this.#ensureStarted(runtime))
+    return await within((async () => {
+      // An agent tells of its sign-in as it comes up, often while it is being asked: then it is asked once more.
+      for (let tries = 0; tries < 3; tries++) {
+        const before = this.#signIns.get(id), who = await look()
+        if (this.#signIns.get(id) === before) return who
+      }
+      return {}
+    })()) ?? {}
+  }
+  /** Why an agent may not work for the Lead now, in words for the Lead; null when it may. */
+  async #leadAway(agents: readonly string[]): Promise<string | null> {
+    const manager = this.#leadManager(), held: string[] = []
+    for (const id of new Set(agents)) if (!await manager.mayWork(id)) held.push(this.#runtimes.get(runtimeId(id))?.info.presentation.name ?? id)
+    if (!held.length) return null
+    const alone = await manager.alone()
+    return `Nobody is at the desk, and the person has not let ${held.join(' or ')} work while they are away.${alone.length ? ` They let these: ${alone.join(', ')}.` : ''} Nothing was started. Offer it when they are back.`
+  }
+  /** Who answers for the Lead: a signed-in agent or the key. One for the desk, whichever goal is open. */
+  #leadManager(): LeadManager {
+    return this.#leadManagerOpen ??= new LeadManager({ home: this.#state.directory,
+      runtimes: () => [...this.#runtimes.values()], start: runtime => this.#ensureStarted(runtime),
+      accountOf: runtime => { const agent = this.options.accounts?.slotOf(runtime.info)?.agent; return agent === undefined ? null : String(agent) },
+      usage: runtime => this.#usageService.cached(runtime.info.id) ?? null,
+      keyStored: async () => (await this.#credentials.leadStatus('anthropic')).configured,
+      ...(this.options.leadManagerTiming ? { timing: this.options.leadManagerTiming } : {}),
+      here: () => this.#leadHere(),
+      // A switch turned on may let something that waited go at once.
+      changed: () => { this.#push({ method: 'lead/agent/changed', params: {} }); void this.#leadJournal?.settingsChanged().catch(() => {}); this.#leadService?.evidenceChanged() },
+      report: event => {
+        // Codes, the agent's id and token counts only: nothing the agent or the person said.
+        if (event.type === 'opened') this.#logger.info('an agent runs the Lead', { runtime: event.agent, model: event.model, after: event.after })
+        else if (event.type === 'failed') this.#logger.warn('the agent that runs the Lead did not answer', { runtime: event.agent, failure: event.failure, what: event.what })
+        else this.#logger.info('the Lead put its agent down', { runtime: event.agent, ...event.usage })
+      } })
+  }
+
   /** The production assembly behind `HARNESSDESK_LEAD=1`: it builds the Lead from this host's own state on first use. */
   #assembleLead(): LeadAssembly {
     return new LeadAssembly({ home: this.#state.directory, now: () => Date.now(),
@@ -6163,7 +6392,7 @@ export class Host {
         return writer === null || reviewer === null || writer === reviewer ? 'lead-plan-not-independent' : null
       },
       create: async inputs => {
-        const service = this.createLeadService({ ...inputs, ...(this.options.leadMessagesTransport ? { messagesTransport: this.options.leadMessagesTransport } : {}) })
+        const service = this.createLeadService({ ...inputs, agents: this.#leadManager(), ...(this.options.leadMessagesTransport ? { messagesTransport: this.options.leadMessagesTransport } : {}) })
         await service.setEnabled(true)
         await service.recoverInterrupted()
       } })
@@ -6340,7 +6569,7 @@ export class Host {
     const close = this.#leadBudgets.register(journal)
     return { admission: new LeadAdmission({ journal, project, budgets: this.#leadBudgets, previews: this.#flowPreviews,
       readIntents: goal => this.#team.stateFor(goal).intents,
-      now: () => Date.now(), nextId: () => `lead-start-${randomUUID()}`, slots: this.#leadSlots(journal) }), close }
+      now: () => Date.now(), nextId: () => `lead-start-${randomUUID()}`, slots: this.#leadSlots(journal), away: async runtimes => await this.#leadAway(runtimes) !== null }), close }
   }
 
   /** Live identity and membership for client scope checks. Evidence belongs to
@@ -6409,7 +6638,7 @@ export class Host {
       const source = this.#sessionIndex.testCheckout(one.runtime, one.sessionId)?.source
       return source === undefined ? [one.cwd] : [one.cwd, source]
     }),
-    show: page => { this.assistants.show(page) },
+    show: (page, by) => { this.assistants.show(page, by) },
     answersIn: () => this.assistants.answersIn,
   }
 
@@ -6453,6 +6682,11 @@ export class Host {
    */
   clientFlowStart(params: HostParams<'flow/start-goal'>, client: string, via: 'cli' | 'mcp', stillAllowed?: () => void): Promise<FlowExecution> {
     return startGoal(this.#context, params, { via, client }, stillAllowed)
+  }
+
+  /** A flow stop that came through the client door, recorded with who asked for it. The host's word, as a start's origin is. */
+  clientFlowStop(params: HostParams<'flow/execution/stop'>, via: FlowStoppedVia): Promise<FlowExecution> {
+    return this.#flows.stopRun(params.run, params.reason, 'person', via)
   }
 
   /**
@@ -6646,9 +6880,9 @@ export class Host {
 
   // ------------------------------------------------------------------ methods
 
-  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, stillAllowed?: () => void): Promise<HostResult<M>> {
-    if (stillAllowed) return this.#call(method, params, {
-      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { stillAllowed, projects: this.assistantGround.projects },
+  async call<M extends HostMethodName>(method: M, params: HostParams<M>, clientSignal?: AbortSignal, assistant?: Pick<AssistantRequest, 'name' | 'stillAllowed'>): Promise<HostResult<M>> {
+    if (assistant) return this.#call(method, params, {
+      ...this.#context, ...(clientSignal ? { clientSignal } : {}), assistant: { ...assistant, projects: this.assistantGround.projects },
     })
     if (method === 'brief/read' && clientSignal) return this.#call(method, params, { ...this.#context, clientSignal })
     if (method === 'turn/interrupt' || method === 'session/close' || method === 'session/delete') {
@@ -6662,7 +6896,8 @@ export class Host {
         return this.#leadLifetime!.track(() => this.#call(method, params))
       // These are desk views, independent of the optional Lead's owners. Their
       // passive handlers must remain usable by the bell and allowance surfaces.
-      const passive = method === 'lead/usage/summary' || method === 'lead/desk/summary' || method === 'lead/inbox/read'
+      // Which agents may work while nobody is there is asked with the Lead off as well: carry-on goes by it.
+      const passive = method === 'lead/usage/summary' || method === 'lead/desk/summary' || method === 'lead/inbox/read' || method === 'lead/agent/read' || method === 'lead/agent/away'
       // The existing disabled controls contract is an empty list, including
       // mutations that have nothing to control. Never reach a live store here.
       const emptyControl = (!this.#leadEnabled || this.#disposed) &&
@@ -6724,6 +6959,7 @@ export class Host {
     // A phone's reply, and the words it adds to a running turn, are the person's own as much as the window's are.
     if (method === 'workspace/session/send' || method === 'workspace/session/steer') {
       const chat = (params as { readonly id?: unknown }).id, at = typeof chat === 'string' ? chat.indexOf(':') : -1
+      this.#personIsHere()
       if (typeof chat === 'string' && at > 0) void this.#carryOn.personSent(chat.slice(0, at), chat.slice(at + 1)).catch(() => {})
       if (typeof chat === 'string' && at > 0) this.#jobNotices.personSent(chat.slice(0, at), chat.slice(at + 1))
     }
@@ -7397,11 +7633,17 @@ export class Host {
     return this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents : this.#goalStore.read(goal).board.intents
   }
 
+  /** Whether an earlier Run left this card, and a newer one goes on without it. */
+  #leftBehind(goal: string, card: number): boolean {
+    return cardsLeftBehind(this.#flows.executionsFor(goal)).has(card)
+  }
+
   #goalClaimable(goal: string, card: number, runtime: string, sessionId: string): boolean {
     return this.#claimableIn(this.#goalIntents(goal), goal, card, runtime, sessionId)
   }
 
   #claimableIn(intents: readonly Intent[], goal: string, card: number, runtime: string, sessionId: string, cwd?: string): boolean {
+    if (this.#leftBehind(goal, card)) return false
     /* A card a flow bound to one Seat is that Seat's alone; while the Seat is
        still opening, only that opening's own claim — the one GoalPlane.seat
        makes inside the same transaction — may take it. */
@@ -7563,7 +7805,7 @@ export class Host {
       if (!this.#claimableIn(intents, goal, card, runtime, sessionId, physical)) {
         /* A file conflict says which paths, and which card holds them: the
            person reading the stalled run has to know what to untangle. */
-        const overlap = this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
+        const overlap = this.#leftBehind(goal, card) ? LEFT_BEHIND : this.#team.refuseOverlap(goal, intents, card, runtime, sessionId, physical)
         if (overlap) throw new Error(`Refused: ${overlap}`)
         throw new Error('This card cannot be assigned now. Resolve its dependency, role or file conflict first.')
       }
@@ -7904,12 +8146,9 @@ export class Host {
     const now = Date.now()
     let unknown = false
     for (const runtime of this.#spendingRuntimes(goal)) {
-      const report = this.#usageService.cached(runtime)
-      if (!report) { unknown = true; continue }
-      // A spent allowance that on-demand overage with room covers still takes a turn (#2319).
-      if (report.reached !== null || report.lanes.some((lane) => lane.usedPercent >= 100 && usageOverageCovering(lane, report.lanes) === null)) return 'spent'
-      if (now - report.fetchedAt > report.staleAfterMs) unknown = true
-      else if (report.error && report.lanes.length === 0 && !report.credits) unknown = true
+      const allowance = allowanceOfReport(this.#usageService.cached(runtime), now)
+      if (allowance === 'spent') return 'spent'
+      if (allowance === 'unknown') unknown = true
     }
     return unknown ? 'unknown' : 'available'
   }
@@ -8038,6 +8277,26 @@ export class Host {
   }
 
   /**
+   * Conversations open in an agent's program that is going away, and whether
+   * each was in a turn: read before the registry lets go of them, since no
+   * turn end follows and a Run's Seat would wait for one for ever (#2935).
+   */
+  #openIn(runtime: RuntimeId, records: Iterable<SessionRecord | undefined>): readonly OpenConversation[] {
+    return [...records].flatMap((record) => record?.runtime === runtime && record.live
+      ? [{ id: String(record.session.id), cutOff: record.running.size > 0 || this.#queueBusy(record) }] : [])
+  }
+
+  #recoverStopped(runtime: RuntimeId, open: readonly OpenConversation[]): void {
+    if (this.#disposed) return
+    for (const { id, cutOff } of open) {
+      void this.#flows.agentStopped(runtime, id, cutOff).catch((error: unknown) => {
+        if (!this.#disposed) this.#logger.warn('a Seat could not be handed its card after its agent stopped', { runtime, session: id, error: String(error) })
+      })
+      if (cutOff) this.#flows.retryRelease(runtime, id)
+    }
+  }
+
+  /**
    * The carry-on service, wired to the host. Every name it reads is the
    * runtime's presentation and an account ordinal or the gateway's own name —
    * never an email; it acts through the same close, resume, create and send a
@@ -8062,6 +8321,26 @@ export class Host {
     return `${this.#carryOnHandle(live)}@${this.registry.opens(runtime, id).opened}`
   }
 
+  /** The agent an account belongs to: several of one agent are runtimes of their own. */
+  #agentOf(runtime: AgentRuntime): string { return String(this.#infoOf(runtime).slot?.agent ?? runtime.info.id) }
+
+  /** The same list, with the accounts of one agent in the person's own order; the agents keep their places. */
+  #inAccountOrder(all: readonly AgentRuntime[]): AgentRuntime[] {
+    const saved = this.#state.state.preferences['accountPools']
+    const pools = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved as Record<string, { readonly order?: unknown } | undefined> : {}
+    const own = new Map<string, AgentRuntime[]>()
+    for (const runtime of all) { const agent = this.#agentOf(runtime), list = own.get(agent); if (list) list.push(runtime); else own.set(agent, [runtime]) }
+    for (const [agent, list] of own) {
+      const order = pools[agent]?.order
+      const rank = (runtime: AgentRuntime) => {
+        const at = Array.isArray(order) ? order.indexOf(String(runtime.info.id)) : -1
+        return at === -1 ? Number.MAX_SAFE_INTEGER : at
+      }
+      list.sort((a, b) => rank(a) - rank(b))
+    }
+    return all.map(runtime => own.get(this.#agentOf(runtime))!.shift()!)
+  }
+
   #buildCarryOn(): CarryOnService {
     const preferences = () => this.#state.state.preferences
     const pools = () => {
@@ -8069,7 +8348,7 @@ export class Host {
       return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, { readonly order?: unknown; readonly whenOut?: string } | undefined> : {}
     }
     const runtimeOf = (id: string) => this.#runtimes.get(runtimeId(id))
-    const agentOf = (runtime: AgentRuntime) => String(this.#infoOf(runtime).slot?.agent ?? runtime.info.id)
+    const agentOf = (runtime: AgentRuntime) => this.#agentOf(runtime)
     const key = (runtime: string, sessionId: string) => ({ runtime: runtimeId(runtime), sessionId: makeSessionId(sessionId) })
     const cannotStart = (runtime: AgentRuntime) => {
       const health = runtime.health()
@@ -8095,41 +8374,27 @@ export class Host {
         const runtime = runtimeOf(id)
         if (!runtime) return null
         const info = this.#infoOf(runtime), agent = agentOf(runtime)
-        const siblings = [...this.#runtimes.values()].filter(one => agentOf(one) === agent)
-        const report = this.#usageService.cached(runtime.info.id)
-        const account = info.slot?.gateway?.name ?? (siblings.length > 1 ? `account ${siblings.indexOf(runtime) + 1}` : undefined)
+        const nth = this.#accountNumber(id), account = info.slot?.gateway?.name ?? (nth === null ? undefined : `account ${nth}`)
         return {
           id, agent, name: info.presentation.name, ...(account ? { account } : {}),
           sessionStore: runtime.sessionStore ?? null, ownSessions: info.slot?.ownSessions === true, gateway: info.slot?.gateway !== undefined,
           // A runtime not started yet is started by the resume or create that uses it; one that cannot start at all is
-          // as good as signed out, and the meter's own refusal is the one sign-out signal the host holds without asking.
-          signedIn: !cannotStart(runtime) && report?.error?.needsSignIn !== true,
+          // as good as signed out. What the desk last read of the account says the rest, without asking.
+          signedIn: !cannotStart(runtime) && !this.#needsSignIn(runtime.info.id),
           resume: info.capabilities.resume === true,
         }
       },
-      runtimes: () => {
-        const all = [...this.#runtimes.values()]
-        // Within one agent, the person's own pool order; across agents, as the desk lists them.
-        const rank = (runtime: AgentRuntime) => {
-          const order = pools()[agentOf(runtime)]?.order
-          const at = Array.isArray(order) ? order.indexOf(String(runtime.info.id)) : -1
-          return at === -1 ? Number.MAX_SAFE_INTEGER : at
-        }
-        return all.map((runtime, at) => ({ runtime, at })).sort((a, b) =>
-          agentOf(a.runtime) === agentOf(b.runtime) ? rank(a.runtime) - rank(b.runtime) || a.at - b.at : a.at - b.at)
-          .map(({ runtime }) => String(runtime.info.id))
-      },
+      // Within one agent, the person's own pool order; across agents, as the desk lists them.
+      runtimes: () => this.#inAccountOrder([...this.#runtimes.values()]).map(runtime => String(runtime.info.id)),
+      mayGoOn: id => this.#mayGoOn(id),
+      signedInAs: (id, when) => this.#signedInAs(id, when),
       rank: id => { const report = this.#usageService.cached(runtimeId(id)); return paceRankOf(report ? [report] : [], Date.now()) },
       meter: async id => {
         let timer: ReturnType<typeof setTimeout> | undefined
         const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); timer.unref() })
         try {
           const reports = await Promise.race([this.#usageService.refresh(runtimeId(id)), late])
-          const report = reports?.[0]
-          if (!report || report.error) return null
-          const lane = reachedLaneOf(report) ?? usageBindingLane(report.lanes)
-          return { reached: report.reached !== null, blocked: usageBlocked(report), resetsAt: lane?.resetsAt ?? null,
-            known: hasUsageReading(report) && usageIsFresh(report, Date.now()) }
+          return limitReadingOf(reports?.[0], Date.now())
         } finally { clearTimeout(timer) }
       },
       models: id => this.call('runtime/models', { runtime: runtimeId(id) }),
@@ -8195,7 +8460,7 @@ export class Host {
         // shows them as something the person typed. The packet is already enveloped; the continue is wrapped here.
         // `stillOurs` rides the dispatch as its admission and is read once more at the effect boundary, after the
         // last await: a person who writes while the host is resolving the handle wins there too.
-        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed) => {
+        send: async (runtime, sessionId, text, kind, stillOurs, admitted, seat, accepted, unconfirmed, removed, lastLook) => {
           const at = key(runtime, sessionId)
           // Into a Flow's Seat, the run's own gate rides the same admission: its budget is read when the send goes
           // (a queued packet's when it drains), and its stop at the boundary itself (§9.4). A Seat's send with no gate
@@ -8217,6 +8482,7 @@ export class Host {
               dispatchedOn = record?.live ? this.#carryOnLease(at.runtime, at.sessionId, record.live) : null
               admitted?.((record?.session.turns ?? []).map((turn) => String(turn.id)))
             },
+            ...(lastLook ? { lastLook } : {}),
             ...(unconfirmed ? { dispatchUnconfirmed: () => { unconfirmed(); return Promise.resolve() } } : {}),
             ...(removed ? { queueRemoved: () => { if (!started) removed() } } : {}),
             ...(accepted ? { dispatchAccepted: (turn: string, live: AgentSession) => {
@@ -8279,7 +8545,7 @@ export class Host {
         const current = preferences()
         const patch = scope === 'desk'
           ? { [CARRY_ON_PREFERENCE]: { ...carryOnPolicyOf(current), onLimit: choice } }
-          : { accountPools: { ...pools(), [agent]: { ...pools()[agent], whenOut: whenOutForChoice(choice) } } }
+          : { accountPools: { ...pools(), [agent]: { ...pools()[agent], whenOut: choice } } }
         await this.call('app/state/set', { patch })
       },
     })
@@ -8342,7 +8608,7 @@ export class Host {
           source.session.settings?.agent || source.session.settings?.ceiling || source.session.goal && source.session.goal.status !== 'complete' ||
           requestedRoots(live.settings().workspaceRoots, live.settings().cwd, projectRoots).length || this.#sessionIndex.conversations.restricted(request))
         throw new Error('Agent switching is available in an ordinary, unarchived chat with its own folder permissions.')
-      if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatProject && this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))
+      if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatControl?.directs(`${runtime}:${sessionId}`))
         throw new Error('The Lead currently manages this conversation.')
       if (this.#carryOnDeciding.has(carryOnKey(runtime, sessionId)) || this.#carryOn.live(runtime, sessionId))
         throw new Error('Resolve this conversation’s pending continuation before switching agents.')
@@ -8402,6 +8668,7 @@ export class Host {
       ...(this.options.computer ? { computer: this.options.computer } : {}),
       ...(this.options.phoneScreen ? { screen: this.options.phoneScreen } : {}),
       ...(this.options.simulator ? { simulator: this.options.simulator } : {}),
+      personHere: () => this.#personIsHere(),
       hostClock: () => ({ hostNowMs: Date.now(), clockEpoch: this.#clockEpoch }),
       gitGateway: this.#gitGateway,
       registry: this.registry,
@@ -8643,6 +8910,8 @@ export class Host {
         deny: id => this.#requirePhoneLink().deny(id),
         revoke: device => this.#requirePhoneLink().revoke(device),
         setTiers: (device, tiers) => this.#requirePhoneLink().setTiers(device, tiers),
+        turnTier: (device, tier, on) => this.#requirePhoneLink().turnTier(device, tier, on),
+        agree: device => this.#requirePhoneLink().agree(device),
         alerts: (device, report) => this.#requirePhoneLink().alerts(device, report),
       },
       phoneWorkspace: this.#phoneWorkspaceView(),
@@ -8660,11 +8929,15 @@ export class Host {
       },
       leadChats: { list: params => this.leadChats.list(params), read: params => this.leadChats.read(params),
         start: params => this.leadChats.start(params), send: params => this.leadChats.send(params), stop: params => this.leadChats.stop(params) },
+      leadAgent: {
+        view: () => this.#leadManager().view(),
+        choose: async choice => { if (this.#leadEnabled !== true) throw leadRefusal('lead-unavailable'); const manager = this.#leadManager(), service = this.#leadService; await manager.choose(choice, apply => service ? service.changeAgent(apply) : apply()); return manager.view() },
+        setAway: async (agent, on) => { const manager = this.#leadManager(); await manager.setAway(agent, on); return manager.view() } },
       leadAutonomy: { view: () => this.leadAutonomy.view(), set: set => this.leadAutonomy.set(set), rules: () => this.leadAutonomy.rules(),
         updateRules: update => this.leadAutonomy.updateRules(update), setDeadline: set => this.leadAutonomy.setDeadline(set),
         proposeMode: params => this.leadAutonomy.proposeMode(params), proposeRules: params => this.leadAutonomy.proposeRules(params), decide: params => this.leadAutonomy.decide(params) },
       pendingConsent: { read: run => this.#pendingFlowConsent(run), answer: choice => this.#pendingConsent.answer(choice) },
-      consent: { view: project => this.#consentPolicy.view(project), set: input => this.#consentPolicy.set(input),
+      consent: { view: project => this.#consentPolicy.view(project), review: (next, review) => this.#consentPolicy.review(next, review), checkReview: review => this.#consentPolicy.checkReview(review), set: input => this.#consentPolicy.set(input),
         propose: input => this.#consentPolicy.propose(input), decline: input => this.#consentPolicy.decline(input) },
       leadPresence: { read: (device, options) => this.leadPresence.read(device, options), dismiss: (device, digest) => this.leadPresence.dismiss(device, digest),
         brief: () => this.leadPresence.brief(), updateBrief: update => this.leadPresence.updateBrief(update) },
@@ -8674,7 +8947,18 @@ export class Host {
       leadWork: { board: async state => { const work = this.leadWork; await work.current().catch(() => {}); return this.#withLeadAsk(await work.board(state)) }, read: params => this.leadWork.read(params),
         note: async params => { const card = await this.leadWork.note(params); void this.leadWork.refresh(); return card },
         close: params => this.leadWork.close(params), setReminder: params => this.leadWork.setReminder(params),
-        cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params) },
+        cancelReminder: params => this.leadWork.cancelReminder(params), clearReminder: params => this.leadWork.clearReminder(params),
+        check: params => this.#leadProve(proof => proof.check(params), params.id),
+        approve: async ({ id, line, ...answer }) => {
+          const { card } = await this.leadWork.evidence(id), found = card.proof?.lines.find(one => one.id === line), chat = card.links.chats.at(-1)
+          const cwd = chat ? await this.#leadChats?.folderOf(chat) ?? null : null
+          if (!found || found.need !== 'check' || !cwd) throw Object.assign(new Error('That line has no check to approve.'), { wireCode: 'notFound' })
+          const checks = (await this.#evidence.chatChecks(cwd)).checks, name = found.check ?? (checks.length === 1 ? checks[0]!.name : undefined)
+          if (name === undefined) throw Object.assign(new Error('That line has no check to approve.'), { wireCode: 'notFound' })
+          await this.#evidence.approveChatCheck(cwd, name, answer)
+          return this.#leadProve(proof => proof.check({ id, line, asked: true }), id)
+        },
+        judge: params => { if (!this.#leadProof) throw leadRefusal('lead-unavailable'); return this.#leadProof.person(params) } },
       personStopping: chat => { try { return this.#leadWork?.stopping(chat, 'person') ?? (() => {}) } catch { return () => {} } },
       browserTurnStopped: (runtime, sessionId) => this.#browserTurnStopped(runtime, sessionId),
       carryOn: { list: () => this.#carryOn.list(), decide: decision => this.#carryOn.decide(decision),
@@ -8689,15 +8973,20 @@ export class Host {
       // One inbox for the bell and the phone: the Lead's window, the desk's needs-you work, and the kept notices.
       leadInbox: () => this.#leadInboxRead(),
       leadThreadSend: async (params) => {
+        const held = params.device?.id.startsWith('phone:') ? this.#heldBrowser(params.device.id.slice('phone:'.length)) : undefined
+        // The Lead's own refusals are a closed list, so why this one stopped is kept here and said in its place.
+        let gone: unknown
+        const still = held && (() => { try { held() } catch (error) { gone = error; throw error } })
         // A text that answers the question just asked is checked against its expiry first, and its receipt names this device.
+        this.leadPresence.touched()
         const answered = await this.leadPresence.beforeSend(params.device, params.text, params.ask)
         try {
-          const receipt = await (await this.#leadWindow()).send(params)
+          const receipt = await (await this.#leadWindow()).send(params, undefined, undefined, undefined, still)
           if (answered) await answered(true, receipt.messageId).catch(() => {})
           return receipt
         } catch (error) {
           if (answered) await answered(false).catch(() => {})
-          throw error
+          throw gone ?? error
         }
       },
       leadApprovalRevoke: async params => (await this.#leadWindow()).revokeApproval(params),
@@ -9067,7 +9356,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected) => this.#openWorkspace(path, expected),
+        open: (path, expected, listed) => this.#openWorkspace(path, expected, listed),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -10406,7 +10695,7 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']) {
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false) {
     if (expected && !expected.identity) {
       const physical = expected.path
       const receipt = await this.#recordedFolder(physical)
@@ -10429,6 +10718,12 @@ export class Host {
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
     const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
+    // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
+    const known = listed ? this.#state.state.workspaces.find(one => samePath(one.path, record.path) && !one.fromBackup) : record
+    const folder = known && savedWorkspaceBinding(known)
+    if (listed && !(folder && sameWorkspaceFolder({ path: realPath, identity: record.folderIdentity }, folder))) {
+      throw Object.assign(new Error('This project was just closed in HarnessDesk, or its folder is another one now.'), { wireCode: 'folderNotOpen' })
+    }
     await this.#state.touchWorkspace(record)
     // Here, not at one call site: `workspace/pick` opens a workspace too, and
     // only `workspace/open` was clearing this. A folder that resolved to no
@@ -12989,8 +13284,7 @@ export class Host {
     if (this.#sessionIndex.isRemoved(at.runtime, at.sessionId) || this.#sessionIndex.readOnly(at.runtime, at.sessionId) || this.#keptByWrappedTeam(at)) {
       return quiet('the conversation no longer takes messages')
     }
-    if (this.#leadOwnsWorker?.(runtime, sessionId, false) || (this.#leadChatProject &&
-        this.#leadChatControl?.current(this.#leadChatProject.path).chats.some((chat) => chat.id === `${runtime}:${sessionId}` && chat.holder === 'lead'))) {
+    if (this.#leadOwnsWorker?.(runtime, sessionId, false) || this.#leadChatControl?.directs(`${runtime}:${sessionId}`)) {
       return quiet('the Lead manages this conversation')
     }
     if (this.#evidence.seats.of(at.runtime, at.sessionId).some((seat) => !seat.closed)) return quiet('a Team run holds this conversation')
@@ -13157,6 +13451,8 @@ export class Host {
     // too: all of them are handed the one handle.
     const release = this.registry.opening(runtime, id)
     try {
+      // Each waits for the agent on its own, so a close in between ends only the opens that were there before it.
+      await this.#startForOpen(agent, id)
       // Two calls arriving together — a send and the option write beside it —
       // must resume once between them, not once each.
       const already = this.#reattaching.get(key)
@@ -13343,6 +13639,9 @@ export class Host {
       : new SessionBusyError(describeError(error), holderOf(error))
   }
 
+  /** The sign-ins `#accountName` has put in a sentence, so that a browser's copy of it can leave them out. */
+  readonly #accountLabels = new Map<RuntimeId, string>()
+
   /**
    * What the user calls one of their accounts.
    *
@@ -13370,8 +13669,12 @@ export class Host {
         timer = setTimeout(() => resolve(null), ACCOUNT_NAME_DEADLINE_MS)
       })
       const status = await Promise.race([asked, deadline])
-      const label = status?.accounts[0]?.label?.trim()
-      if (label) return label
+      const account = status?.accounts[0], label = account?.label?.trim()
+      if (label) {
+        // A key's or a cloud's label is the same words for everybody, and names nobody.
+        if (!account!.anonymous && !SHARED_SIGN_INS.has(label)) this.#accountLabels.set(runtime, label)
+        return label
+      }
     } catch {
       // An account that cannot answer still has a name on it.
     } finally {
@@ -13512,8 +13815,10 @@ export class Host {
   }
 
   #coordinatedReopen<U>(runtime: AgentRuntime, id: SessionId, optionsOf: (check: () => void) => Promise<Partial<import('@harnessdesk/protocol').SessionOptions>>,
-    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>): Promise<U> {
+    complete: (live: AgentSession, authority: OpenAuthority) => Promise<U>, asked = false): Promise<U> {
     if (!runtime.resumeOwner || !runtime.beginResumeAttempt) return Promise.reject(new OpenUnavailableError())
+    // Before the open is admitted: an agent that starts ends every open it was already in the middle of.
+    if (!asked && this.#asksAtOpen(runtime)) return this.#startForOpen(runtime, id).then(() => this.#coordinatedReopen(runtime, id, optionsOf, complete, true))
     const hostKey = String(sessionKey(runtime.info.id, id))
     const observedOwner = runtime.resumeOwner(id)
     let held = this.#hostReopenWork.get(hostKey)
@@ -13552,7 +13857,7 @@ export class Host {
         check()
         const health = runtime.health()
         const runtimeKey = String(runtime.info.id)
-        const mayStart = health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey)
+        const mayStart = !this.#startingForOpen.has(runtimeKey) && (health.state === 'idle' || this.#coldRuntimes.has(runtimeKey) || this.#startingRuntimes.has(runtimeKey) || this.#directRuntimeStarts.has(runtimeKey))
         if (health.state !== 'ready' && mayStart) {
           const starting = this.#beginRuntimeStart(runtime, false)
           const waiting = { promise: starting, admission }
@@ -13627,14 +13932,15 @@ export class Host {
     cleanup?: (live: AgentSession, error: unknown, priorLive: boolean) => Promise<void>): Promise<{ live: AgentSession; reopened: ReopenedSeat | null; priorLive: boolean }> {
     const priorLive = !!this.registry.get(runtime.info.id, id)?.live
     check()
-    if (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id))) await this.#ensureStarted(runtime)
+    if (!this.#startingForOpen.has(String(runtime.info.id)) &&
+      (this.#coldRuntimes.has(String(runtime.info.id)) || this.#startingRuntimes.has(String(runtime.info.id)))) await this.#ensureStarted(runtime)
     check()
     const name = runtime.info.presentation.name
     const health = runtime.health()
     if (health.state !== 'ready' && health.state !== 'idle') {
       // Not a restart this can heal: the agent is not running at all, and
       // saying why beats offering to reopen something into nothing.
-      throw new Error(
+      throw new AgentDownError(
         `${name} is not running${health.state === 'unavailable' && health.message ? `: ${health.message}` : '.'}`,
       )
     }
@@ -13714,11 +14020,12 @@ export class Host {
       // caller can tell without reading English. Anything else is a reopen
       // that merely failed.
       const sentence = this.#cannotReopen(runtime, error)
-      throw isFolderGone(error)
+      const failed = isFolderGone(error)
         ? new SessionFolderGoneError(sentence, folderGoneOf(error))
         : isSessionGone(error) || reopenRefusedByAgent(error)
           ? new SessionGoneError(sentence)
           : new Error(sentence)
+      throw isSignInRefusal(error) ? asSignInRefusal(failed) : failed
     }
     return { live, reopened, priorLive }
   }
@@ -14273,7 +14580,7 @@ export class Host {
    * fence before and after reopening it and is counted as dispatching; sending through it is that same dispatch, not
    * a second one asking the same question again.
    */
-  async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
+  async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
     const key = recordKey(record)
     // The mark is owned: only the send that set it may take it off. A send
@@ -14307,7 +14614,9 @@ export class Host {
         // Before the agent can commit: the review of this conversation's work diffs from here.
         // The folder `session/reviewBase` reads from later: `record.session.cwd`, not the live handle's.
         await this.#reviewBase.remember(record.runtime, record.session.id, record.session.cwd, record).catch(() => {})
+        await admitLive?.lastLook?.()
         admitLive?.assertDispatch?.()
+        effectStarted?.stillAllowed?.()
         const handoff = this.#beginSegmentSend(record, live, scope)
         effectStarted?.()
         admitLive?.dispatchStarted?.()
@@ -14370,6 +14679,7 @@ export class Host {
     const at = { runtime: record.runtime, sessionId: record.session.id }
     const test = this.#sessionIndex.testCheckout(at.runtime, at.sessionId)
     const message = packet ? [deskContextContent(packet), ...input] : input
+    this.registry.turnBegins(record, live)
     const turn = await live.send(test ? [deskContextContent(wrapContext('Test this commit',
       `Test commit ${test.hash} in this read-only checkout. Run the app and checks here. Do not edit source or change revisions. Include the full commit hash in every report and handoff.`)), ...message] : message)
     if (packet) this.#sessionIndex.conversations.acceptSend(at)
@@ -14485,7 +14795,10 @@ export class Host {
       try {
         // The person's own waiting message: steered as theirs, never as relayed. Only into this turn: when it ended
         // first, the queue decides what the message does next, so a Stop pressed meanwhile still holds it.
-        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => live.steer(sending.input, { joinOnly: true }))
+        await this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, (live) => {
+          this.registry.queuedHold(record, id)?.(true)
+          return live.steer(sending.input, { joinOnly: true })
+        })
       } catch (error) {
         record.queue = {
           ...record.queue,
@@ -14576,8 +14889,13 @@ export class Host {
           if (test || this.#sessionIndex.readOnlyBrief(record.runtime, record.session.id))
             await this.#sessionWorktrees.holdReadOnly(test, current, this.#infoOf(this.#runtime(record)).ceilings?.read)
           if (admit) await admit(current)
-          if (!record.queue.messages.some(message => message.id === sending.id)) { cancelled = true; return }
+          const gone = () => !record.queue.messages.some(message => message.id === sending.id)
+          if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
+          await admit?.lastLook?.()
+          if (gone()) { cancelled = true; return }
+          admit?.assertDispatch?.()
+          this.registry.queuedHold(record, sending.id)?.()
           const handoff = this.#beginSegmentSend(record, current, scope)
           sendStarted = true
           admit?.dispatchStarted?.()
@@ -16154,6 +16472,7 @@ export class Host {
     }
     if (event.type === 'account/changed') {
       this.#signInRequired.delete(runtime)
+      if (!event.background) this.#signIns.set(runtime, (this.#signIns.get(runtime) ?? 0) + 1)
       if (!event.pendingReadsCurrent) this.#accountReads.get(runtime)?.invalidate()
       // The first observation can be a runtime's startup state, not a change of account.
       if (this.#usage?.asked(runtime)) void this.#usage.forgetHistory(runtime)
@@ -16593,6 +16912,7 @@ export class Host {
     const foldKey = eventSession ? String(sessionKey(runtime, eventSession)) : null
     if (foldKey) this.#runtimeFolds.set(foldKey, (this.#runtimeFolds.get(foldKey) ?? 0) + 1)
     let record: SessionRecord | undefined
+    const stoppedIn = event.type === 'session/detached' ? this.#openIn(runtime, [priorRecord]) : []
     const restKey = event.type === 'session/closed' ? String(sessionKey(runtime, event.sessionId)) : null
     const waitingRest = restKey ? this.#admissionRests.get(restKey) : undefined
     const expectedClose = !!(waitingRest && waitingRest.authority.current() && this.#restingSessions.get(restKey!) === waitingRest.promise && localSessionCloseOrigin(event) === waitingRest.handle)
@@ -16637,6 +16957,7 @@ export class Host {
       this.#walkthroughs.detached({ runtime, sessionId: event.sessionId })
     }
     if (record && event.type === 'session/detached') this.#pushQueue(record)
+    this.#recoverStopped(runtime, stoppedIn)
     if (record && (event.type === 'turn/started' || event.type === 'turn/completed' || event.type === 'approval/requested' ||
       (event.type === 'session/tasks' && event.tasks.some((task) => task.state === 'running')))) {
       this.#seatQuietSince.delete(recordKey(record))
@@ -17979,7 +18300,7 @@ export class Host {
       this.#directRuntimeStarts.delete(id)
       if (direct) this.#coldRuntimes.delete(id)
       if (health.state === 'ready') direct?.resolve()
-      else direct?.reject(new Error(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
+      else direct?.reject(new AgentDownError(health.state === 'unavailable' ? health.message ?? 'The agent did not start.' : 'The agent stopped while starting.'))
       const owner = this.#runtimeSources.get(id)
       if (health.state === 'ready' && direct && owner) {
         const readyAt = performance.now()
@@ -17997,6 +18318,7 @@ export class Host {
         const current = this.#startingRuntimes.get(id)
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
       }
+      const stoppedIn = this.#openIn(runtime, this.registry.all())
       for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
@@ -18004,6 +18326,7 @@ export class Host {
       // `session/closed` each, and a message marked queued against a
       // conversation that no longer exists is a message dropped in silence.
       this.#team.onRuntimeDetached(runtime, 'The agent stopped before the message was read.')
+      this.#recoverStopped(runtime, stoppedIn)
     }
     this.#push({ method: 'runtime/healthChanged', params: { runtime, health } })
   }
@@ -18036,7 +18359,10 @@ export class Host {
   }
 
   async #leadDeskSummary(params: HostParams<'lead/desk/summary'>, includeLead = true): Promise<LeadDeskSummary> {
-    const summary = await this.#phoneWorkspaceView().deskSummary(params)
+    const read = await this.#phoneWorkspaceView().deskSummary(params)
+    // Quiet projects too: the Lead starts work in any of them, by these names.
+    const open = includeLead ? this.#phoneWorkView().openProjects().map(one => one.name).slice(0, 50) : []
+    const summary = open.length ? { ...read, open } : read
     const inbox = await this.#leadInboxRead(summary, includeLead).catch(() => null)
     return inbox ? { ...summary, waiting: leadInboxWaiting(inbox) } : summary
   }
@@ -18208,6 +18534,9 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? this.#infoOf(known).presentation.name : null
       },
+      agentName: runtime => this.#agentNamed(runtime),
+      agentChoice: runtime => this.#agentChoice(runtime),
+      accountNumber: (runtime, shown) => this.#accountNumber(runtime, shown),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
@@ -18222,7 +18551,7 @@ export class Host {
       leadChats: () => {
         const journal = this.#leadJournal, project = this.#leadChatProject, store = this.#leadChatControl
         if (!journal || !project || !store) return null
-        const ids = new Set(store.current(project.path).chats.filter(chat => chat.holder === 'lead').map(chat => chat.id))
+        const ids = new Set(store.directed())
         // A Team whose seat holds an approval the Lead puts to the person as its own card: the same seats and phases the
         // Lead's person actions read, so the phone lists that wait once, in the Lead's thread. Walked only when a Team
         // row asks; a session row reads the rest.
@@ -18244,7 +18573,9 @@ export class Host {
           get relayed() { return relayed ??= relays() }, wrapsOnDesk: (team: string) => this.#publications.unsettled(team) }
       },
       flowConsentTeams: () => new Set(this.#pendingFlowConsent().flatMap(row => row.team ? [row.team] : [])),
-      teams: async () => (await this.#goals.list()).map((view) => {
+      teams: async () => (await this.#goals.list()).map((goal) => {
+        // The phone counts, and waits on, what there is to do: never a card an earlier Run left behind.
+        const view = { ...goal, board: { ...goal.board, intents: cardsInPlay(goal.board.intents, this.#flows.executionsFor(goal.goal.id)) } }
         const latest = this.#flows.executionSummaries({ team: view.goal.id, active: false })[0]
         const costs = [...view.members, ...(view.pastMembers ?? [])].map((seat) => {
           const runtime = runtimeId(seat.session.runtime), id = makeSessionId(seat.session.sessionId)
@@ -18316,6 +18647,57 @@ export class Host {
     })
   }
 
+  /** The folder of the project a chat is in: its own, or the project a test checkout of it was made from. */
+  #leadChatFolder(id: string): string | null {
+    const at = leadChatAddress(id)
+    return at ? this.#sessionIndex.testCheckout(at.runtime, at.session)?.source ?? this.#sessionIndex.get(at.runtime, at.session)?.cwd ?? null : null
+  }
+
+  /** The checkout a test of a commit was given: what it shows is true of those files, never of the project's own. */
+  #leadTestFolder(id: string): string | null {
+    const at = leadChatAddress(id)
+    return at ? this.#sessionIndex.testCheckout(at.runtime, at.session)?.path ?? null : null
+  }
+
+  /** Waits a little for what a try finds; a longer one ends on the board, which every window and phone is sent. */
+  async #leadProve(find: (proof: LeadProofDesk) => Promise<LeadWorkProved>, id: string): Promise<LeadWorkProved> {
+    const proof = this.#leadProof, work = this.leadWork
+    if (!proof) throw leadRefusal('lead-unavailable')
+    const found = find(proof)
+    found.catch(() => {})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const later = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 15_000); timer.unref?.() })
+    try { return await Promise.race([found, later]) ?? { card: (await work.evidence(id)).card } } finally { clearTimeout(timer) }
+  }
+  /** Asks another vendor's agent to read finished work, held read-only, in a conversation the desk opens and discards. */
+  async #leadOpinion(input: { readonly chat: string; readonly cwd: string; readonly start: LeadWorkStart | null; readonly question: string }, signal: AbortSignal): Promise<LeadProofAnswer> {
+    const at = leadChatAddress(input.chat)
+    if (!at) return { problem: 'The desk does not know which agent did this work.' }
+    const others = await this.#leadManager().others(String(at.runtime))
+    if (!others.length) return { problem: await this.#leadHere() ? 'No other agent is signed in that could read it.' : 'Nobody is at the desk, and no other agent may work alone.' }
+    // Only the project's own files leave for another agent: the repository may hold other projects beside it.
+    const files = input.start ? leadWorkInside(await leadWorkFiles(input.cwd, input.start) ?? []) : null
+    // Cut by bytes: the question engine refuses a longer context.
+    const context = files?.length ? Buffer.from(`Files changed: ${files.slice(0, 60).join(', ')}${files.length > 60 ? ` and ${files.length - 60} more` : ''}\n\n${await leadWorkDiff(input.cwd, input.start!, files, 14_000)}`).subarray(0, 15_000).toString('utf8') : null
+    let problem = 'The agent asked did not answer.'
+    for (const other of others.slice(0, 2)) {
+      try {
+        // The one before may have taken minutes, and whoever was at the desk may have left: asked before this one
+        // starts, again before a conversation is opened on it, and right before it is sent anything.
+        const mayAsk = () => this.#leadManager().mayWork(String(other.info.id))
+        if (!await mayAsk()) { problem = 'Nobody is at the desk, and no other agent may work alone.'; continue }
+        await this.#ensureStarted(other)
+        const answer = await this.consultPlane.forDesk({ mayAsk, agent: String(other.info.id), cwd: input.cwd, project: input.cwd, question: input.question, context, timeoutMs: 5 * 60_000, about: { runtime: String(at.runtime), sessionId: String(at.session) } }, signal)
+        return { agent: answer.agentName, text: answer.text }
+      } catch (error) {
+        if (signal.aborted) break
+        this.#logger.warn('an agent asked to read finished work did not answer', { runtime: String(other.info.id), error: String(error) })
+        problem = error instanceof Error && typeof (error as { wireCode?: unknown }).wireCode === 'string' ? error.message : problem
+      }
+    }
+    return { problem }
+  }
+
   #leadChatBusy(id: string): boolean {
     const at = id.indexOf(':'), held = this.registry.get(runtimeId(id.slice(0, at)), makeSessionId(id.slice(at + 1)))
     return !!held && (held.running.size > 0 || this.#queueBusy(held) || held.queue.messages.length > 0)
@@ -18347,6 +18729,7 @@ export class Host {
       ready: () => (this.#leadAutonomy?.loaded ?? false) && this.#leadChatsRestored,
       mark: async id => { await this.#leadAutonomy?.markAutomatic(id) },
       headroom: async runtime => await this.#leadPacing?.headroom(runtime) ?? null,
+      away: runtime => this.#leadAway([runtime]),
     })
   }
 
@@ -18390,13 +18773,13 @@ export class Host {
       // inherit the admission of the handle that was actually inspected.
       if (this.registry.get(params.runtime, params.sessionId)?.live !== live || !samePath(live.settings().cwd, cwd) ||
         !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('The chat project scope changed before dispatch.')
-    }, { assertDispatch: admitCwd.assertDispatch, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
+    }, { assertDispatch: admitCwd.assertDispatch, lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
     this.#leadChatAdmissions.add(admission)
     return admission
   }
 
   #chatControlStore(): LeadChatControlStore {
-    return this.#leadChatControl ??= new LeadChatControlStore(join(this.#state.directory, 'lead', 'chat-control.json'))
+    return this.#leadChatControl ??= new LeadChatControlStore(join(this.#state.directory, 'lead', 'chat-control.json'), id => this.#leadChatBusy(id))
   }
 
   /** A passive read never builds the Lead or pins a new project. */
@@ -18406,11 +18789,12 @@ export class Host {
     if (!project) return { project: null, chats: [] }
     const store = this.#chatControlStore(), failure = store.failure
     try {
-      const list = await store.list(project.path)
+      await store.list(project.path)
+      const list = store.desk(project.path)
       if (failure && !store.failure) this.#push({ method: 'lead/chats/controlChanged', params: list })
       return list
     }
-    catch (error) { return { ...store.current(project.path), problem: store.failure ?? { kind: 'unavailable', message: `Lead chat control cannot be read. Check the selected project folder and its access permissions, then try again. ${error instanceof Error ? error.message : String(error)}` } } }
+    catch (error) { return { ...store.desk(project.path), problem: store.failure ?? { kind: 'unavailable', message: `Lead chat control cannot be read. Check the selected project folder and its access permissions, then try again. ${error instanceof Error ? error.message : String(error)}` } } }
   }
 
   async #resetChatControl(): Promise<LeadChatControlList> {
@@ -18452,31 +18836,34 @@ export class Host {
     const store = this.#chatControlStore()
     const at = id.indexOf(':'), runtime = runtimeId(id.slice(0, at)), session = makeSessionId(id.slice(at + 1))
     const chat = this.#sessionIndex.get(runtime, session)
+    // The chat's own project: the one whose record has it, else the open project its folder is, else the selected one.
+    const home = store.rootOf(id) ?? this.#phoneWorkView().openProjects().find(one => chat && samePath(one.root, chat.cwd))?.root ?? project.path
     const listed = () => {
       const current = this.#sessionIndex.get(runtime, session)
       return !!chat && !!current && this.#sessionIndex.isOwn(runtime, session, true) && samePath(current.cwd, chat.cwd)
     }
     let cancelled = 0, fenced = false
     const fence = () => {
-      store.hold(project.path, id)
+      store.hold(home, id)
       void this.#leadChats?.incidents?.stop(id).catch(() => {})
-      cancelled = this.#cancelLeadQueued(id, store.current(project.path).chats.find(chat => chat.id === id)?.sent ?? [])
+      cancelled = this.#cancelLeadQueued(id, store.current(home).chats.find(chat => chat.id === id)?.sent ?? [])
       fenced = true
     }
     // Preserve the synchronous fence for recorded chats and an already canonical cwd.
-    if (holder === 'person' && (store.current(project.path).chats.some(chat => chat.id === id) || listed() && samePath(chat!.cwd, project.path))) fence()
-    const [cwd, root] = listed() ? await Promise.all([realpath(chat!.cwd).catch(() => null), realpath(project.path).catch(() => null)]) : [null, null]
-    const knownChat = listed() && cwd !== null && root !== null && samePath(cwd, root) && samePath(root, project.path)
+    if (holder === 'person' && (store.current(home).chats.some(chat => chat.id === id) || listed() && samePath(chat!.cwd, home))) fence()
+    const [cwd, root] = listed() ? await Promise.all([realpath(chat!.cwd).catch(() => null), realpath(home).catch(() => null)]) : [null, null]
+    const knownChat = listed() && cwd !== null && root !== null && samePath(cwd, root) && samePath(root, home)
     if (holder === 'person' && knownChat && !fenced) fence()
     try {
-      if (!await store.setHolder(project.path, id, holder, knownChat)) throw new Error('That chat is not in this project’s chat list or Lead control record.')
-      this.#push({ method: 'lead/chats/controlChanged', params: store.current(project.path) })
+      if (!await store.setHolder(home, id, holder, knownChat)) throw new Error('That chat is not in this project’s chat list or Lead control record.')
+      this.#push({ method: 'lead/chats/controlChanged', params: store.desk(project.path) })
       if (cancelled) await this.#noteLeadChatCancellation(id, cancelled)
-      const list = await store.list(project.path)
+      await store.list(home)
+      const list = store.desk(project.path)
       this.#push({ method: 'lead/chats/controlChanged', params: list })
       return list
     } catch (error) {
-      this.#push({ method: 'lead/chats/controlChanged', params: { ...store.current(project.path), ...(store.failure ? { problem: store.failure } : {}) } })
+      this.#push({ method: 'lead/chats/controlChanged', params: { ...store.desk(project.path), ...(store.failure ? { problem: store.failure } : {}) } })
       throw error
     }
   }
@@ -18548,23 +18935,46 @@ export class Host {
     }
     const records = await this.#phoneBrief(`facts:${team}`, brief, () => this.#evidence.recordsForGoal(team).catch(() => []))
     const labelOf = (seat: SeatRecord): import('@harnessdesk/protocol').PhoneAgentLabel => {
-      const known = this.#runtimes.get(seat.session.runtime)
-      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs.
-      const model = seat.seatLabel.split(' · ').slice(1).join(' · ')
-      return { name: known ? this.#infoOf(known).presentation.name : 'Agent', ...(model ? { model } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
+      const known = this.#runtimes.get(seat.session.runtime), name = known ? this.#infoOf(known).presentation.name : 'Agent'
+      // "Agent · Model · Effort", read back when the Seat was kept: what follows the agent's name is what it runs. A
+      // name someone typed for an account may hold the same mark, and may have been another one then, so `runs` is
+      // said only of an agent whose name nobody types.
+      const model = seat.seatLabel === name ? '' : seat.seatLabel.startsWith(`${name} · `) ? seat.seatLabel.slice(name.length + 3) : seat.seatLabel.split(' · ').slice(1).join(' · ')
+      const runs = known && !this.options.accounts?.slotOf(known.info)?.asksName && seat.seatLabel.startsWith(`${name} · `) ? model : ''
+      return { name, agent: this.#agentNamed(seat.session.runtime), ...(model ? { model } : {}), ...(runs ? { runs } : {}), ...brandKeyField(known ? brandForRuntime(this.#infoOf(known)) : null) }
     }
     const members = this.#evidence.seats.all().filter(seat => seat.board === team && seat.closed === null && !seat.restored)
+    // The seats that wait for the person with no request open, as the window's own roster reads them: a card blocked by
+    // hand, waiting replies that were held, a stop that asks where the work goes next, an agent that is not added. A
+    // conversation seated twice is one seat, the open one or else the last.
+    const roster = new Map<string, SeatRecord>()
+    for (const record of this.#evidence.seats.all()) {
+      if (record.board !== team || record.restored) continue
+      const at = `${record.session.runtime}\0${record.session.sessionId}`
+      if (record.closed === null || roster.get(at)?.closed !== null) roster.set(at, record)
+    }
+    const asked = new Set(this.#carryOn.list().filter(one => one.state === 'asked').map(one => `${one.runtime}\0${one.sessionId}`))
+    const waiting = new Set([
+      ...seatsBlockedByHand(board.intents, { seats: [...roster.values()].map(record => ({ record })), operations: execution.operations,
+        signals: board.channel?.filter((one): one is TeamSignal => one.kind === 'signal') }),
+      ...[...roster].filter(([at, { session, closed }]) => asked.has(at) || (closed === null && !this.#runtimes.has(runtimeId(session.runtime))) ||
+        this.registry.get(runtimeId(session.runtime), makeSessionId(session.sessionId))?.queue.status === 'paused').map(([, seat]) => String(seat.id)),
+    ])
+    // A seat whose card a replacement took at a usage limit waits for nobody, whatever its old conversation still holds.
+    for (const { id, closed } of roster.values()) if (closed?.why === 'limit') waiting.delete(String(id))
     return {
       facts: {
         execution, cards: board.intents, records, subject,
+        landed: await this.#phoneBrief(`landed:${execution.id}`, brief, () => this.#flows.landedAt(execution.id).catch(() => null)),
         // The Lead's part in a Run is not in what a window is sent of it, so the phone is told here: a Run the Lead
         // started is somebody else's, never "started at this computer".
         lead: this.#flows.isLeadManaged(execution.id),
+        waiting, consents: pendingFlowCards(execution, this.#pendingConsent.read(execution.id)),
         seat: id => { const seat = this.#evidence.seats.byId(id as SeatId); return seat ? { role: seat.role, agent: labelOf(seat) } : null },
       },
       seats: members.map(seat => ({
-        runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
-        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? seat.seatLabel,
+        id: seat.id, runtime: runtimeId(seat.session.runtime), session: makeSessionId(seat.session.sessionId),
+        name: board.nicknames?.[sessionKey(runtimeId(seat.session.runtime), makeSessionId(seat.session.sessionId))] ?? seat.role ?? seat.agent?.name ?? this.#agentNamed(seat.session.runtime),
       })),
       writer: writer ? { runtime: runtimeId(writer.session.runtime), session: makeSessionId(writer.session.sessionId) } : null,
     }
@@ -18599,6 +19009,9 @@ export class Host {
       (one.kind !== 'assistant' || one.tiers.includes('read')))
   }
 
+  /** Whether the desk's connections to paired devices are up. A quit closes them before it stops anything else. */
+  #linkUp(): boolean { return this.#phoneLink?.state().enabled === true }
+
   /** When this device paired, which tells one pairing of a key from the next; null while it is not paired. */
   #pairingOf(device: string): number | null {
     return this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt ?? null
@@ -18607,19 +19020,20 @@ export class Host {
   /**
    * Asked until the moment a paired device's Flow becomes a Team, one check for every kind that may start one. The
    * device is still of the kind this door is for, still paired under the pairing it asked with, and still may run
-   * things. For a phone the person's one switch is still on; an assistant's own permission is on its row, and the
+   * things. For a phone the person's one switch is still on; a browser's or an assistant's own permission is on its row, and the
    * project it named is still open, as for one on this computer (`clientStart`). Preparing a start can take a while,
    * and the person may change any of these meanwhile.
    */
-  #heldStart(via: 'phone' | 'assistant', device: string, pairing: number | null, root: string): () => void {
+  #heldStart(via: DeviceDoor, device: string, pairing: number | null, root: string): () => void {
     const still = () => {
+      if (!this.#linkUp()) throw new Error(LINK_CLOSED)
       const row = this.#phoneLink?.state().devices.find(one => one.id === device)
       if ((row?.kind ?? 'phone') !== via || !this.#deviceMayRun(device) || this.#pairingOf(device) !== pairing) {
         throw Object.assign(new Error(`This ${via} is no longer allowed to start work on this computer.`), via === 'assistant' ? { wireCode: 'assistantNotAllowed' } : {})
       }
       if (via === 'phone' && !this.#phoneStarts.onNow()) throw new Error(PHONE_STARTS_OFF)
     }
-    if (via === 'phone') return still
+    if (via !== 'assistant') return still
     return () => {
       // The door names a project by the path it was opened with; what an assistant may work in goes by its real one.
       const open = this.#state.state.workspaces.find(one => samePath(one.path, root))
@@ -18628,10 +19042,55 @@ export class Host {
   }
 
   /**
+   * For a browser, whether it may still do what it asked for: a browser, under the pairing it asked with, that may
+   * start work. One that is gone may not. Undefined for any other device. The words are the ones a Flow start uses.
+   */
+  #heldBrowser(device: string): (() => void) | undefined {
+    const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+    return (row ? row.kind === 'browser' : this.#browsersHeld.has(device)) ? this.#heldPairing(device, 'browser') : undefined
+  }
+
+  /** The same for a new conversation, which a phone may ask for too. Undefined with no phone link to ask. */
+  #heldSessionStart(device: string): (() => void) | undefined {
+    const browser = this.#heldBrowser(device)
+    if (browser || !this.#phoneLink) return browser
+    const row = this.#phoneLink.state().devices.find(one => one.id === device)
+    return row?.kind === 'assistant' ? undefined : this.#heldPairing(device, 'phone')
+  }
+
+  #heldPairing(device: string, kind: 'browser' | 'phone'): () => void {
+    const pairing = this.#pairingOf(device)
+    return () => {
+      if (!this.#linkUp()) throw Object.assign(new Error(LINK_CLOSED), { wireCode: 'tierNotGranted' })
+      const now = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if (!now || (now.kind ?? 'phone') !== kind || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
+        throw Object.assign(new Error(`This ${kind} is no longer allowed to start work on this computer.`), { wireCode: 'tierNotGranted' })
+      }
+    }
+  }
+
+  /**
+   * Whether words from this browser may reach a conversation, asked again each time and without waiting, so the answer
+   * is of that moment: the browser may answer too, or the conversation leaves the approving to someone who may. Words
+   * that would join the running turn (`joins`) ask that of the turn as well, from its beginning.
+   * Undefined for any other device.
+   */
+  #browserWrites(device: string, runtime: RuntimeId, session: SessionId): ((joins?: boolean) => boolean) | undefined {
+    if (!this.#heldBrowser(device)) return undefined
+    const pairing = this.#phoneLink?.state().devices.find(one => one.id === device)?.createdAt
+    return joins => {
+      const now = this.#phoneLink?.state().devices.find(one => one.id === device)
+      if (now?.kind === 'browser' && now.createdAt === pairing && now.tiers.includes('answer')) return true
+      const record = this.registry.get(runtime, session)
+      return !!record?.live && asksThePerson(record.live) && (!joins || this.registry.turnAsks(record))
+    }
+  }
+
+  /**
    * A paired device's own door to a saved Flow: the catalogue's text, the window's own preview and start, and a stamp
    * that says which kind of device it was. What differs is `starts`: who may, and whose count it is.
    */
-  #flowDoorFor(via: 'phone' | 'assistant', starts: FlowDoorStarts): PhoneFlowDoor {
+  #flowDoorFor(via: DeviceDoor, starts: FlowDoorStarts): PhoneFlowDoor {
     return new PhoneFlowDoor({
       via, starts,
       now: () => Date.now(),
@@ -18643,7 +19102,9 @@ export class Host {
       runOfRequest: (device, key, since) => this.#flows.startedFromDevice(via, device, key, since),
       // Asked again right before a start begins: a device removed, or no longer allowed to run things, starts nothing.
       paired: device => this.#deviceMayRun(device),
+      connected: () => this.#linkUp(),
       pairing: device => this.#pairingOf(device),
+      agentName: runtime => this.#agentNamed(runtime),
       brand: runtime => {
         const known = this.#runtimes.get(runtime)
         return known ? brandForRuntime(this.#infoOf(known)) : null
@@ -18653,6 +19114,9 @@ export class Host {
 
   /** Whether this agent wants a sign-in, from its latest account read or a usage read its service refused. */
   #needsSignIn(id: RuntimeId): boolean {
+    // One that pays through a gateway has no account to sign in to, whatever its agent says of itself.
+    const runtime = this.#runtimes.get(id)
+    if (runtime && this.options.accounts?.slotOf(runtime.info)?.gateway) return false
     const account = this.#runtimeCache.get(String(id)).account
     const required = this.#signInRequired.get(id)
     if (required ?? (account && !account.unchecked && !account.accounts.length &&
@@ -18661,17 +19125,59 @@ export class Host {
   }
 
   /**
-   * An agent's name for a phone that signs agents in. A second account may carry a name a person typed for it, which
-   * says whose it is, and nothing tells that name from one the desk gave; that phone is told the agent and which of its
-   * accounts this is.
+   * The agent a runtime is, whichever of its accounts it runs on. An account may carry a name a person typed for it,
+   * which can say whose it is, so what must not name an account is given this and never the runtime's own name.
+   */
+  #agentNamed(runtime: string): string {
+    const known = this.#runtimes.get(runtimeId(runtime)), slot = known && this.options.accounts?.slotOf(known.info)
+    // An account whose own record cannot be read still carries the name typed for it: it is an agent and no more.
+    if (known && !slot && this.options.accounts?.isAccountRow?.(known.info)) return 'Agent'
+    const agent = known && this.#runtimes.get(slot?.agent ?? known.info.id)
+    return agent ? agent.info.presentation.name : 'Agent'
+  }
+
+  /**
+   * The number that tells an agent's account from its others, and the one place that decides it: its place among them
+   * in the desk's own order. Signing out or in, a reading that fails and a switch in Usage leave it alone; only
+   * removing an account moves it, for the ones after. Null where `shown`, the name a place gives each account, is one
+   * no other on this desk has there, so it needs no number.
+   */
+  #accountNumber(runtime: string, shown: (runtime: RuntimeId) => string = id => this.#agentNamed(id)): number | null {
+    const id = runtimeId(runtime), all = [...this.#runtimes.values()].map(one => one.info.id)
+    if (!all.includes(id) || !all.some(one => one !== id && shown(one) === shown(id))) return null
+    return all.filter(one => this.#agentNamed(one) === this.#agentNamed(id)).indexOf(id) + 1
+  }
+
+  /** `#agentNamed`, with a number from the second of the agent's accounts on: "Codex", "Codex 2". */
+  #agentChoice(runtime: string): string {
+    const name = this.#agentNamed(runtime), nth = this.#accountNumber(runtime)
+    return nth !== null && nth > 1 ? `${name} ${nth}` : name
+  }
+
+  /**
+   * The accounts whose shown name is not their agent's own, and what each is called where the typed name must not go.
+   * A name that is also some agent's own says nothing about a person, and is left out.
+   */
+  accountNames(): readonly { readonly typed: string; readonly agent: string }[] {
+    const all = [...this.#runtimes.values()].map(one => ({ id: String(one.info.id), typed: one.info.presentation.name }))
+    const agents = new Set(all.map(one => this.#agentNamed(one.id)))
+    // And the sign-ins the desk has said in a sentence of its own (`#accountName`): whose account it is, as much as a typed name.
+    const said = [...this.#accountLabels].map(([id, typed]) => ({ id: String(id), typed }))
+    return [...all, ...said].flatMap(({ id, typed }) => { const agent = this.#agentChoice(id); return typed === agent || agents.has(typed) ? [] : [{ typed, agent }] })
+  }
+
+  /**
+   * An agent's name for a phone that signs agents in, with a number where the agent has several accounts: never whose
+   * account it is. An account may carry a name a person typed for it, and nothing tells that name from one the desk
+   * gave, so an account that could have been named says its agent and its number, whatever it is called.
    */
   #nameWithoutAccount(info: RuntimeInfo): string {
-    const slot = this.options.accounts?.slotOf(info)
-    if (!slot?.removable || !slot.asksName) return info.presentation.name
-    const original = this.#runtimes.get(slot.agent)
-    const agent = original ? this.#infoOf(original).presentation.name : 'Agent'
-    const accounts = [...this.#runtimes.values()].map(one => one.info).filter(one => this.options.accounts?.slotOf(one)?.agent === slot.agent)
-    return `${agent} (account ${accounts.findIndex(one => one.id === info.id) + 1})`
+    const accounts = this.options.accounts, slot = accounts?.slotOf(info)
+    // Its own record cannot be read, and the name it carries is still the one typed for it.
+    if (!slot && accounts?.isAccountRow?.(info)) return 'Agent'
+    if (!slot || (slot.asksName && !slot.removable)) return info.presentation.name
+    const name = slot.asksName ? this.#agentNamed(info.id) : info.presentation.name, nth = this.#accountNumber(info.id)
+    return nth === null ? name : `${name} (account ${nth})`
   }
 
   /** Reaches the agents only through the calls the window makes, so a phone's sign-in is the same sign-in. */
@@ -18725,7 +19231,17 @@ export class Host {
     }
     const modelsUnavailable = (id: RuntimeId): string | undefined => this.#runtimes.get(id)?.info.modelsUnavailable || undefined
     if (this.#phoneWork) return this.#phoneWork
-    const assistantDoor = this.#flowDoorFor('assistant', this.#assistantStarts)
+    const doors = {
+      phone: this.#flowDoorFor('phone', this.#phoneStarts),
+      browser: this.#flowDoorFor('browser', browserStarts(this.#phoneStarts, device => this.#deviceMayRun(device), text => browserRefusalWords(text, this.accountNames()))),
+      assistant: this.#flowDoorFor('assistant', this.#assistantStarts),
+    }
+    // A device that is not on the list is a phone's, whose door refuses what is not paired.
+    // One that is on it goes by its row: the same key can have been a browser's before.
+    const kindOf = (device: string) => {
+      const row = this.#phoneLink?.state().devices.find(one => one.id === device)
+      return row ? row.kind ?? 'phone' : this.#browsersHeld.has(device) ? 'browser' : 'phone'
+    }
     const projectRoots = () => {
       const roots = deskPhoneProjectRoots(this.#state)
       const opened = new Set(roots.map(root => worktreePathKey(root)))
@@ -18745,15 +19261,19 @@ export class Host {
       imageInput: id => this.#runtimes.get(id)?.info.capabilities.imageInput === true,
       markPhone: (runtime, id) => this.#sessionIndex.markPhone(runtime, id),
       startTeam: async (root, goal) => (await this.call('goal/start', { root, sentence: `Phone · ${goal}`, checkout: 'isolated' })).goal.id,
-      flowDoor: this.#flowDoorFor('phone', this.#phoneStarts),
-      flowDoorOf: device => this.#phoneLink?.state().devices.some(one => one.id === device && one.kind === 'assistant') ? assistantDoor : null,
+      flowDoor: doors.phone,
+      flowDoorOf: device => kindOf(device) === 'phone' ? null : doors[kindOf(device)],
+      deviceKind: kindOf,
+      heldDevice: device => this.#heldBrowser(device),
+      heldSessionStart: device => this.#heldSessionStart(device),
+      asksFirst: (device, runtime, session) => this.#browserWrites(device, runtime, session),
       teamRun: (team, brief) => this.#phoneTeamRun(team, brief),
       // The person's own stop, as the window's is: the Run records who stopped it and why.
-      stopTeamRun: async (run, reason) => { await this.#flows.stopRun(run, reason, 'person') },
+      stopTeamRun: async (run, reason, via) => { await this.#flows.stopRun(run, reason, 'person', via) },
       // A phone's once-only actions (docs/phone-actions.md): their keys, and the words for a turn in flight.
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
-      steerTurn: async ({ runtime, sessionId, text }) => {
+      steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
         // Refused here, the words never left the desk.
         try {
           if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
@@ -18761,7 +19281,7 @@ export class Host {
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach({ runtime, sessionId })
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })) } catch (error) {
+        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
@@ -18785,8 +19305,7 @@ export class Host {
       }),
       wrapTeam: team => this.#wrapLeadTeam(team),
       cancelRecovery: async id => {
-        const project = this.#leadChatProject
-        if (project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === id && chat.holder === 'lead'))
+        if (this.#leadChatControl?.directs(id))
           return await this.#leadChats?.incidents?.stop(id) ?? false
         return false
       },
@@ -18807,6 +19326,9 @@ export class Host {
         const known = this.#runtimes.get(runtime)
         return known ? this.#infoOf(known).presentation.name : null
       },
+      agentName: runtime => this.#agentNamed(runtime),
+      agentChoice: runtime => this.#agentChoice(runtime),
+      accountNumber: (runtime, shown) => this.#accountNumber(runtime, shown),
       // The mark the desktop draws for this agent, decided by the same function (#2150).
       seatBrand: (runtime) => {
         const known = this.#runtimes.get(runtime)
@@ -18837,8 +19359,8 @@ export class Host {
       },
       live: (runtime, id) => {
         const record = this.registry.get(runtime, id)
-        const key = `${runtime}:${id}`, project = this.#leadChatProject
-        const retrying = project && this.#leadChatControl?.current(project.path).chats.some(chat => chat.id === key && chat.holder === 'lead') && this.#leadChats?.incidents?.waiting(key)
+        const key = `${runtime}:${id}`
+        const retrying = this.#leadChatControl?.directs(key) && this.#leadChats?.incidents?.waiting(key)
         return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
       },
       respond: (params) => this.call('approval/respond', params),
@@ -18848,8 +19370,7 @@ export class Host {
       },
       liveOptions: async (runtime, id) => (await this.#live({ runtime, sessionId: id })).options(),
       // The same hold agent switching refuses on; `session/options/set` itself has no Lead rule.
-      leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatProject &&
-        !!this.#leadChatControl?.current(this.#leadChatProject.path).chats.some(chat => chat.id === `${runtime}:${id}` && chat.holder === 'lead'),
+      leadHolds: (runtime, id) => !!this.#leadOwnsWorker?.(runtime, id, false) || !!this.#leadChatControl?.directs(`${runtime}:${id}`),
       setOption: async params => { await this.call('session/options/set', params) },
       defaultRuntime: () => {
         const preferred = this.#state.state.preferences['activeRuntime']
@@ -18889,9 +19410,9 @@ export class Host {
         if (!known) return null
         return this.#runtimeCache.get(String(runtime)).models ?? (known.health().state === 'ready' ? this.call('runtime/models', { runtime }) : null)
       },
-      newSessionValues: async (runtime, cwd, choices, cautious) => {
+      newSessionValues: async (runtime, cwd, choices, cautious, settled, careful) => {
         await this.#ensureStarted(this.#runtime({ runtime }))
-        return phoneSessionValues(runtime, cwd, this.#state.state.preferences, params => this.call('runtime/sessionDefaults', params), choices, cautious)
+        return phoneSessionValues(runtime, cwd ?? await openChatsFolder(this.#state), this.#state.state.preferences, params => this.call('runtime/sessionDefaults', { ...params, fresh: true }), choices, cautious, settled, careful)
       },
       startDefaults: async runtime => {
         await this.#ensureStarted(this.#runtime({ runtime }))
@@ -18902,10 +19423,16 @@ export class Host {
         const saved = drafts && typeof drafts === 'object' && !Array.isArray(drafts) ? (drafts as Record<string, unknown>)[runtime] : undefined
         return JSON.stringify(saved ?? null) ?? ''
       },
-      create: (params, effectStarted) => createConversation(this.#context, params, effectStarted),
-      send: async (params, admitCwd, effectStarted) => {
+      // One opened on a commit is held read only instead, as it opens and again before each message (`holdReadOnly`).
+      create: (params, effectStarted, settled) => createConversation(this.#context, params, effectStarted, undefined,
+        settled && params.mode !== 'test' ? live => keepAsSettled(live, settled) : undefined),
+      send: async (params, admitCwd, effectStarted, settled) => {
         this.#noteReach(params)
-        await sendTurn(this.#context, params, this.#scopedLiveAdmission(params, admitCwd), false, effectStarted)
+        const admission = this.#scopedLiveAdmission(params, admitCwd)
+        const judged = settled && !this.#sessionIndex.testCheckout(params.runtime, params.sessionId)
+        await sendTurn(this.#context, params, judged ? sendAsSettled(settled, admission) : admission, false, effectStarted).catch(async (error: unknown) => {
+          throw error instanceof StartRefused && !await removeUnsent(this.#context, params) ? new StartRefused(error.why, true) : error
+        })
       },
       queue: async (params, admit, effectStarted, admitCwd, releases) => {
         if (!this.registry.get(params.runtime, params.sessionId)) {
@@ -18931,6 +19458,9 @@ export class Host {
         const record = this.registry.get(params.runtime, params.sessionId)
         if (releases && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
+          // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
+          // asked about as it goes, and the person's own are the person's, whoever lets them go on.
+          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
@@ -18946,6 +19476,7 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
+          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.
@@ -18959,6 +19490,7 @@ export class Host {
           const reply = record.queue.messages.find(message => message.id === params.reply)
           // Gone or already going: nothing to send, and no error.
           if (!reply || reply.state === 'sending') return
+          if (reply.fixed) throw new Error('This message waits until the agent is done.')
           const steer = this.#runtimes.get(params.runtime)?.info.capabilities.steer === true
           const refused = (): never => { throw Object.assign(new Error('This agent cannot take a reply while it works.'), { wireCode: 'cannotSteer' }) }
           // Every refusal comes before the queue is touched: a reply that is refused keeps its place and its time.
@@ -18972,9 +19504,27 @@ export class Host {
             if (!steer) refused()
           }
           this.#assertDispatchable(params)
+          if (record.running.size > 0) effectStarted?.whenDelivered?.(true)
           this.#noteReach(params)
           effectStarted?.()
-          await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+          const hold = effectStarted?.whenDelivered, had = this.registry.queuedHold(record, reply.id)
+          if (hold) this.registry.holdQueued(record, hold, reply.id)
+          else this.registry.releaseHolds(record, reply.id)
+          let refusal = false
+          try {
+            await this.#sendQueuedNow(record, reply.id, { steer, stop: async () => { refused() } })
+          } catch (error) {
+            refusal = true
+            throw error
+          } finally {
+            // Refused, or put back into a stopped queue: it is as much this browser's as it was before. One that only
+            // waits behind another delivery is still on its way, and stays held until it goes.
+            const waits = record.queue.messages.some(message => message.id === reply.id && message.state === 'queued')
+            if (hold && waits && (refusal || record.queue.status === 'paused') && this.registry.queuedHold(record, reply.id) === hold) {
+              if (had) this.registry.holdQueued(record, had, reply.id)
+              else this.registry.releaseHolds(record, reply.id)
+            }
+          }
           return
         }
         effectStarted?.()
@@ -19014,6 +19564,9 @@ export class Host {
 
   /** The account, as the phone link uses it: relay credentials, pairing invites and unlinking. */
   phoneRelayAccount(): import('./phone-link.js').PhoneRelayAccount { return this.#harnessDeskAccount }
+
+  /** Every browser this desk has had on its list while it ran: a call of one that was removed meanwhile is still a browser's. */
+  readonly #browsersHeld = new Set<string>()
 
   /** What each paired device is, when it is known without waiting: from the phone link while it runs, else from the saved list once read. */
   #deviceKinds(): DeviceKinds | null {
@@ -19062,7 +19615,9 @@ export class Host {
     this.#phoneUnsubscribe?.()
     this.#phoneLink = control
     this.assistants.follow(control)
-    const unsubscribe = control.onChange(() => { this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
+    const browsers = () => { for (const one of control.state().devices) if (one.kind === 'browser') this.#browsersHeld.add(one.id) }
+    browsers()
+    const unsubscribe = control.onChange(() => { browsers(); this.#push({ method: 'phone/changed', params: control.state() }); this.assistants.follow(control); this.#deviceKindsMoved() })
     this.#phoneUnsubscribe = unsubscribe
     const detachScreen = this.options.phoneScreen?.attach(control.screen)
     const detachSignIns = this.#phoneSignIns.attach(control.signIns)
@@ -19143,7 +19698,10 @@ export class Host {
       const { runtime, event } = notification.params
       if (['turn/started', 'turn/completed', 'approval/requested', 'approval/resolved', 'session/status', 'session/queue', 'session/closed', 'session/detached'].includes(event.type)) {
         const id = event.type === 'approval/requested' ? event.approval.sessionId : 'sessionId' in event ? event.sessionId : null
-        if (id) void this.#leadChats.changed(runtime, id, event.type === 'turn/completed' ? event.turn : undefined).catch(() => {})
+        // Who a turn ran out on is asked here, in the moment it ends, not when its chat's turn to be looked at comes.
+        const turn = event.type === 'turn/completed' ? event.turn : undefined, code = turn?.error?.code
+        const who = code === 'rateLimit' || code === 'credits' ? this.#signedInAs(String(runtime), 'turnEnds').catch((): CarryOnAccount => ({})) : undefined
+        if (id) void this.#leadChats.changed(runtime, id, turn, who && (() => who)).catch(() => {})
         if (event.type === 'session/queue') void this.#leadControls?.workerApprovalsChanged().catch(() => { this.#logger.warn('Lead queue projection is unavailable') })
       }
     }
@@ -19302,6 +19860,9 @@ export class Host {
  */
 const ACCOUNT_NAME_DEADLINE_MS = 2_000
 
+/** What an agent says of a sign-in that is no person's: the same words for everybody, and so nobody's name. */
+const SHARED_SIGN_INS: ReadonlySet<string> = new Set(['API key', 'ChatGPT account', 'Amazon Bedrock', 'Google Cloud'])
+
 /**
  * One conversation, as a key — the protocol's own `sessionKey`, which is what
  * the registry and the renderer use for the same pair, so the host has one
@@ -19362,12 +19923,6 @@ const recordKey = (record: SessionRecord): string => sessionKey(record.runtime, 
 /** Whether something in the conversation's queue may go now; a message timed for later is not work yet. */
 const hasDueQueued = (record: SessionRecord, now = Date.now()): boolean =>
   record.queue.messages.some((message) => isDueQueued(message, now))
-
-const isRuntimeDown = (error: unknown): boolean => {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return false
-  // A program that was found and would not run (`unreadable`, `spawnFailed`) is down, like one that is missing.
-  return error.code === 'notRunning' || error.code === 'notInstalled' || error.code === 'unreadable' || error.code === 'spawnFailed'
-}
 
 const describeError = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)

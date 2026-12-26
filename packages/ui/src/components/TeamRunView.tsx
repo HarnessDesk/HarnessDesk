@@ -5,9 +5,10 @@ import { runtimeTint } from '../lib/accounts'
 import { hasConversation, teamSeats } from '../lib/team-seats'
 import { teamSeatCost } from '../lib/team-overview'
 import { answerStep } from '../state/needs-you'
+import { useFindingsLeft } from '../state/findings-left'
 import type { FindingsListState } from '../lib/findings'
 import { RunFlow, RunFlowFile } from './RunFlow'
-import { rowsForStep, stepForRow } from '../lib/flow-overlay'
+import { rowsForStep, shownRow, stepForRow } from '../lib/flow-overlay'
 import { RunWorkspace } from './RunWorkspace'
 import { RunView } from './RunView'
 import type { RunTimelineInput } from '../lib/run-timeline'
@@ -93,16 +94,17 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     const metered = snapshot.runtimes.find(runtime => runtime.id === runtimeId)?.capabilities.metered
     return [seat.record.id, teamSeatCost({ team: execution.goal, report: usage }, seat.record.id, metered)]
   }))
-  const selected = view.model.rows.find(row => row.id === view.selectedRow)
+  const selected = shownRow(execution, view.model.rows, view.selectedRow)
+  const findingsLeft = useFindingsLeft(execution.goal, execution.findings && selected?.kind === 'person' ? execution.id : null)
   const selectedStep = view.selectedRow?.startsWith('step:') ? view.selectedRow.slice(5) : stepForRow(execution, view.model.rows, view.selectedRow)
   const stepRows = rowsForStep(execution, view.model.rows, selectedStep)
   const faceTints = new Map(seats.filter(hasConversation).map(seat => [seat.record.id, runtimeTint(snapshot.runtimes.find(info => info.id === seat.record.session.runtime))]))
   const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
     cards={cards} pendingConsent={snapshot.pendingConsent} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
       const rows = rowsForStep(execution, view.model.rows, id)
-      const latest = [...rows].reverse().find(id => view.model.rows.find(row => row.id === id)?.kind === 'round')
       const person = [...rows].reverse().find(rowId => view.model.rows.find(row => row.id === rowId)?.kind === 'person')
-      view.onSelect(person ?? latest ?? `step:${id}`)
+      // The step itself, as the timeline chooses it: Details shows its newest card, and nothing at all for a bare round.
+      view.onSelect(person ?? `step:${id}`)
       if (person && owner) store.chooseWorkTool('details', 'run-details')
     }} faces={view.faces} faceTints={faceTints} doing={view.doing} /> : view.flow
   return <RunWorkspace {...view} home={snapshot.home} seatNames={new Map(seats.map(seat => [seat.record.id, { name: seat.name,
@@ -124,6 +126,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
       ...(incompleteAttempts ? { incompleteAttempts } : {}),
     },
     findingsRead: findingsRead(findingsList),
+    findingsLeft,
     ...(attemptsRead ? { attemptsRead } : {}),
     // The same requests the board makes, so a card answered or abandoned here is one thing to the host.
     onAbandon: card => store.teamIntent(execution.goal, card, 'abandon'),

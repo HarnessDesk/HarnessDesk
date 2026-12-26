@@ -28,6 +28,7 @@ rules:
 /** The two that start work away from the desk. Both are promised that it never happens in the project's own folder. */
 const AWAY = [
   { via: 'phone', client: 'device-1', name: 'Jane’s phone', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a01' },
+  { via: 'browser', client: 'device-3', name: 'Chrome on macOS', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a02' },
   { via: 'assistant', client: 'device-2', name: 'Example Assistant', request: '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a03' },
 ] as const
 
@@ -734,6 +735,26 @@ test('otherwise retry and a catch-all rule route non-landing outcomes back throu
     assert.ok(checks(rig.events).length > 1, 'the declared rule reruns the check')
     assert.equal(rig.flows.executionOf(run.id)!.state, 'stalled', 'the existing loop budget still bounds retries')
   }
+})
+
+test('a check asked for again is not opened once whoever asked may no longer ask, after the wait for the Run’s turn', async (t) => {
+  const rig = await goalRig(t)
+  rig.heads.set('/repo', { at: 'before-check', dirty: false })
+  rig.checkEvidenceFails = true
+  const run = await rig.start(CHECK_FLOW, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const gate = rig.board(run.goal).intents.find((one) => one.role === 'gate')!
+  const approved = await rig.flows.previewCheck(run.id, gate.id)
+  const before = JSON.stringify(rig.executions.stored(run.id)), ran = checks(rig.events).length
+  let may = true
+  const asked = rig.flows.retryCheck(run.id, gate.id, approved, () => { if (!may) throw new Error('taken back') })
+  may = false
+  await assert.rejects(asked, /taken back/)
+  await rig.flows.flush()
+  assert.equal(JSON.stringify(rig.executions.stored(run.id)), before, 'the Run is as it was')
+  assert.equal(checks(rig.events).length, ran)
 })
 
 test('fresh consent retries an interrupted check in its own moved checkout, but refuses movement after preview', async (t) => {

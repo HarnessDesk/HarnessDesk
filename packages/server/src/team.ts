@@ -46,6 +46,8 @@ import {
   type PersonNoticeInput,
 } from '@harnessdesk/protocol'
 
+import { shownOutcome } from '@harnessdesk/client/views'
+
 import { blockedByCaller, carryCardWork, changedClaims, checkoutRetirements, checkoutWorkKey, isNewClaim, retainedWorkExpired, RETAINED_WORK_MS, validCheckoutRetirements, type CheckoutRetirements } from './card-claims.js'
 import { compareClaimCheckouts } from './claim-checkouts.js'
 import { errnoOf, NOTHING_YET } from './errno.js'
@@ -1729,7 +1731,9 @@ export class Team {
            finished card done by hand does not erase the package it left. */
         ...(context?.trim() ? { handoff: context.trim() } : {}),
       })
-      this.#signal(board, by, 'completed', intent, origin ? `check answered ${said}` : client !== undefined ? `answered from ${clientSurface === 'mcp' ? 'an MCP client' : 'the command line'} (${client}): ${said}` : said ? `you answered ${said}` : 'marked done by you')
+      // Where the person's `merged` answer merged nothing, the chat says approved, as every other surface does.
+      const told = said === null ? null : shownOutcome({ state: 'done', outcome: said, handoff: context?.trim() || intent.handoff })
+      this.#signal(board, by, 'completed', intent, origin ? `check answered ${said}` : client !== undefined ? `answered from ${clientSurface === 'mcp' ? 'an MCP client' : 'the command line'} (${client}): ${told}` : said ? `you answered ${told}` : 'marked done by you')
       this.#unblock(board, by)
       if (!await save()) return
       // The flow waits for the checkout revision recorded by this card's save.

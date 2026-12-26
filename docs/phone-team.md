@@ -69,7 +69,7 @@ and its own count, and a Run it starts says a phone started it).
    check after it is refused. The engine keeps the same rule where work
    happens, for what no file can show (a writer's card abandoned behind a rule
    with no `when` leaves the next step nothing to be handed). In a Run started
-   away from the desk, by a phone or by an assistant connected through the
+   away from the desk, by a phone, by a browser or by an assistant connected through the
    account, a check that has no writer's checkout to run in and no `base`, and
    a seat that is neither isolated nor cut from work it is handed, are refused
    before they run or open, and the Run stalls with the reason
@@ -175,7 +175,7 @@ and its own count, and a Run it starts says a phone started it).
 | `workspace/team/preview` | Run | What starting one would do: the seats and the agent each would get, each check's command as it will run, the Flow's loop limit, the starts left today. Spends nothing. |
 | `workspace/team/start` | Run | With the previewed key: starts it once and answers the Team's id and the Run ID. With `flow: 'plan'` and no key: the plan path. |
 | `workspace/team/receipt` | Read | What became of a key this phone sent, for a start whose answer never arrived. |
-| `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, its checks and reviews, whether it waits for a merge. |
+| `workspace/team/run/read` | Read | The Team's latest Flow run: what it needs, its steps, the Flow's plan, its checks and reviews, whether it waits for a merge. |
 | `workspace/team/changes` | Read | The writing seat's change, as `workspace/session/changes` answers a session's. |
 | `workspace/team/stop` | Run | Stops the Run it names (`run`), once per key, with a reason that names the phone. `not-running` when that Run has ended. |
 
@@ -207,6 +207,12 @@ the commit it read is not the subject. A verdict approves only when its word is
 `approve` (or `approved`) and, where the Flow hands the reviewed work to a
 person on recorded evidence, it is the word that rule requires. A request for
 changes is never an approval, whatever rules the Flow routes on it.
+
+A person's `merged` answer reads `landed`. Where the Team worked on the branch
+the change belongs on, as in a project with only `main`, the answer approved
+the change there and nothing was merged: `landedInPlace` is then `true` and the
+step's `outcome` is `approved`, so a phone says approved and not merged. The
+outcome the desk keeps, which a Flow routes on, is `merged` in both.
 
 Three facts stay three: `checks`, `reviews` and `landing`. `landing` is
 `waiting-for-you` only when every check passed, a role the Flow declares
@@ -283,6 +289,14 @@ at.
 started in the window, and `other` for every other origin: a trigger, the MCP
 door, and the Lead, which the host reports for the Run itself.
 
+A Run that was stopped also says who stopped it. `stoppedBy` is `person` for a
+stop from the window, a command line or a phone, `assistant` for one an MCP
+client asked for (with `stoppedByName`, the name the client gave), `lead` for
+the Lead's and `desk` for the desk's own. The host stamps it from the
+connection, as it does `startedBy`; no call can say it for itself. The field is
+absent on a Run that is going or ended any other way, and a Run stopped before
+the desk kept this reads `person` or `desk`.
+
 What a seat asks comes first (`needs`), each with the conversation and the
 request id the phone's existing answer calls take. A Team seat takes allow once
 or deny from a phone, never a grant for the session. A Team that comes to need
@@ -290,8 +304,19 @@ its person is listed by the Inbox as that Team, which is what raises the
 phone's notification; opening it opens the Team.
 
 The Team's item in the snapshot carries the same derivation in a light form
-(`team.run`: the Run ID, the state, how many things wait), for the most
-recently changed Teams, so the list never says more than the page.
+(`team.run`: the Run ID, the state, how many things wait, and `path`, where
+each step of the Flow stands), for the most recently changed Teams, so the list
+never says more than the page.
+
+`path` follows the rule the desk's own page for a Team follows: a step is read from
+its latest round, and is `waiting` only while it waits for the person: a
+request that is open, a card its seat blocked by hand with a reason, or waiting
+replies that were held. The page carries `path` too, and each opened step says
+its place in it in `at`. `plan`,
+on the page, is the Flow's steps in order with what leads to what, so the steps
+that have not opened can be drawn; it holds names, kinds, counts and answers
+and nothing else, and a Flow of more than 40 steps or 120 links has none. Both
+are left out by an older desk.
 
 The page is answered from what is true when it is asked: the commit the
 change is on is read from the checkout at that moment. The desk tells a phone

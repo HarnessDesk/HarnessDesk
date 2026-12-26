@@ -54,6 +54,7 @@ import './foundation/focus-input'
 
 export {
   Dot,
+  OutcomeMark,
   Spinner,
   type SpinnerProps,
   Chip,
@@ -160,13 +161,17 @@ export {
 export { ConfirmDialog } from './patterns/ConfirmDialog'
 export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection } from './patterns/ConversationEmptyState'
 export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
+// Only for their stylesheets, which stand here: where two rules are as strong as each other the later one wins.
+import './ui/flow-step'
+import '../components/TurnTail'
 export { FlowExample, type FlowExampleProps } from './patterns/FlowExample'
 export { FlowDrawing, type FlowDrawingLine } from './patterns/FlowDrawing'
-export { FlowGraph, FlowRoleConfiguration, type FlowGraphProps } from './patterns/FlowGraph'
+export { FlowGraph, FlowStepRow } from './patterns/DesktopFlow'
+export { FlowRoleConfiguration, type FlowGraphProps } from './patterns/FlowGraph'
 export { FlowCard, FlowMiniGraph, FlowCardGrid, SelectedFlow, type FlowCardProps } from './patterns/FlowCards'
 export { FlowCanvasToolbar } from './patterns/FlowCanvasToolbar'
 export { FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from './patterns/FlowCanvasWorkspace'
-export { FlowStepRow, RunStateChip } from './patterns/FlowStepRow'
+export { RunStateChip } from './patterns/FlowStepRow'
 export { AgentFlowCard, AgentLanes, AGENT_FLOW_TONE, type AgentFlowChild, type AgentFlowPhase, type AgentLane } from './patterns/AgentFlow'
 export { CopyButton, copyButtonIconMarkup } from './patterns/CopyButton'
 export { ActionError } from './patterns/ActionError'
@@ -175,6 +180,7 @@ export * from './patterns/InspectorPanel'
 export { Page, PageStack, PageColumns, type PageWidth } from './patterns/Page'
 export { FRAME, FRAME_TOKENS } from './frame'
 export { ChangeStats, FileState, PatchHeader, type FileStateValue } from './patterns/Change'
+export { ChangeDiff, type ChangeDiffFile } from './patterns/ChangeDiff'
 export { RefusedAction } from './patterns/RefusedAction'
 export { Lightbox, type LightboxImage } from './patterns/Lightbox'
 export { ComposerNoteChip, ImageAttachmentDropHint, ImageAttachmentPreview, ImageAttachmentTiles } from './patterns/ImageAttachmentStrip'
@@ -264,7 +270,7 @@ export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type F
 
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
 export { ComparisonNotice } from './patterns/ComparisonNotice'
-export { DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
+export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 
@@ -272,7 +278,7 @@ export { MergeDialog, DiffRangeDialog } from './patterns/GitComparisonDialogs'
 
 export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
 
-export { ToolBody, ToolBodySections, ToolBodyControls, ToolBodyControlsName, ToolBodyPinnedFoot, ToolSection, ToolGroup, ToolProse, ToolFold, ToolRow } from './patterns/ToolBody'
+export { ToolBody, ToolBodySections, ToolBodyControls, ToolBodyControlsName, ToolBodyPinnedFoot, ToolSection, ToolGroup, ToolProse, ToolEntries, ToolFold, ToolRow } from './patterns/ToolBody'
 export { ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, ToolFooterSuppressed, type ToolFoot } from './patterns/ToolFooter'
 
 export { SeatList, type SeatListRow } from './patterns/SeatList'
@@ -321,7 +327,7 @@ export { SelectionAction } from './patterns/SelectionAction'
 
 export { CustomizeTabs, type CustomizeSection } from './patterns/CustomizeTabs'
 export { LeadContract } from './patterns/lead-contract'
-export { LeadPlanFlow, leadRoleWord } from './patterns/LeadPlanFlow'
+export { LeadPlanFlow } from './patterns/LeadPlanFlow'
 
 export { ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage, scrollThreadToEnd, threadFollowsEnd } from './patterns/ConversationShell'
 export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadNameChoice, LeadSlot, LeadTurn } from './patterns/LeadAvatar'
@@ -329,6 +335,9 @@ export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadNameChoice, L
 export { LeadAskOptions } from './patterns/LeadAskOptions'
 
 export { LeadWorking } from './patterns/LeadWorking'
+
+export { LeadJobList, LeadProof, LeadWorkMark, type LeadJob, type LeadProofLook, type LeadProofRow, type LeadWorkLook } from './patterns/LeadWorkCards'
+export { LeadAgentPicker, LeadAwayAsk, type LeadAgentOption } from './patterns/LeadAgentPicker'
 
 export { FileChangeChip } from './patterns/FileChangeChip'
 export { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts } from './patterns/FlowHostFacts'

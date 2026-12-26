@@ -15,6 +15,8 @@ import { UsageService } from '../src/usage/service.js'
 import { SessionIndex } from '../src/session-index.js'
 
 const agent = runtimeId('fake-agent')
+/** The agent's second and third accounts, on a desk that has them (`Fixture.accounts`). */
+const second = runtimeId('fake-agent-2b'), third = runtimeId('fake-agent-3c')
 const stranger = runtimeId('unregistered-agent')
 const NOW = new Date(2026, 9, 23, 18, 0, 0).getTime()
 const midnight = (daysAgo: number): number => { const date = new Date(NOW); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - daysAgo); return date.getTime() }
@@ -44,6 +46,8 @@ interface Fixture {
   waitingTeams?: Set<string>
   teams: PhoneTeamInput[]
   reports: UsageReport[]
+  /** The agent's accounts, in the desk's order. */
+  accounts: readonly import('@harnessdesk/protocol').RuntimeId[]
   ledger: (query: LedgerQuery) => LedgerReport
   lead: { name: string; ids: Set<string>; teams?: Map<string, { step: string | null; accepted: boolean }>; wrapsOnDesk?: (team: string) => boolean } | null
   knowsStart: boolean
@@ -58,7 +62,7 @@ const fixture = async (): Promise<Fixture> => {
   const index = new SessionIndex(file)
   const db = new DatabaseSync(file)
   const state: Fixture = {
-    index, db, live: [], teams: [], reports: [], lead: null, knowsStart: true, brand: null, waiting: {}, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
+    index, db, live: [], teams: [], reports: [], accounts: [agent], lead: null, knowsStart: true, brand: null, waiting: {}, ledger: () => ({ totalCost: null, scannedAt: null, rows: [], daily: [] } as unknown as LedgerReport),
     workspace: undefined as never, done: async () => { db.close(); index.close(); await rm(root, { recursive: true, force: true }) },
   }
   const workspace = new PhoneWorkspace({
@@ -74,7 +78,8 @@ const fixture = async (): Promise<Fixture> => {
       costliestSince: (since, limit) => index.costliestSince(since, limit),
     },
     live: () => state.live,
-    seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? 'Fake Agent' : null,
+    seatName: (runtime: import('@harnessdesk/protocol').RuntimeId) => state.accounts.includes(runtime) ? 'Fake Agent' : null,
+    accountNumber: runtime => state.accounts.length < 2 ? null : state.accounts.indexOf(runtime) + 1,
     seatBrand: (runtime: import('@harnessdesk/protocol').RuntimeId) => runtime === agent ? state.brand : null,
     knowsStart: () => state.knowsStart,
     flowConsentTeams: () => state.waitingTeams ?? new Set(),
@@ -408,7 +413,8 @@ test('phone and Lead omit desktop-only earlier readings and keep current standin
 test('the dashboard shows today’s spend, seats, counts, the week and the range, with no account in sight', async () => {
   const f = await populated()
   try {
-    f.reports = [report(HOSTILE.email), report('john@example.com', { billing: { kinds: ['windows'], budget: { amount: 100, currency: 'USD', period: 'month' } } as never })]
+    f.accounts = [agent, second]
+    f.reports = [report(HOSTILE.email), report('john@example.com', { runtime: second, billing: { kinds: ['windows'], budget: { amount: 100, currency: 'USD', period: 'month' } } as never })]
     f.teams = [team('t-work'), team('t-wait', { activity: 'needs-you' }), team('t-done', { state: 'wrapped', activity: null, updatedAt: NOW - HOUR })]
     const queries: LedgerQuery[] = []
     f.ledger = query => {
@@ -524,14 +530,15 @@ test('a phone allowance says the desk’s own standing, counts down to times and
   const f = await fixture()
   try {
     f.ledger = () => ledgerOf([], 0)
+    f.accounts = [agent, second, third]
     f.reports = [
       // Never read: a failed refresh with no earlier figures to keep. A kept reading is the #2094 test below.
       report(HOSTILE.email, { lanes: [], fetchedAt: NOW - 5000, error: { message: `token refused for ${HOSTILE.email}` } } as never),
-      report('john@example.com', { lanes: [{ id: 'session', label: '5-hour', usedPercent: 100, windowMinutes: 300, resetsAt: NOW + HOUR }] }),
-      report('kim@example.com', { lanes: [], credits: { remaining: -2.15, unit: 'USD' } }),
+      report('john@example.com', { runtime: second, lanes: [{ id: 'session', label: '5-hour', usedPercent: 100, windowMinutes: 300, resetsAt: NOW + HOUR }] }),
+      report('kim@example.com', { runtime: third, lanes: [], credits: { remaining: -2.15, unit: 'USD' } }),
     ]
     const rows = (await f.workspace.workUsage())!.runtimes
-    assert.deepEqual(rows.map(row => row.id), ['fake-agent', 'fake-agent:2', 'fake-agent:3'], 'one agent signed in three times sends three ids')
+    assert.deepEqual(rows.map(row => row.id), ['fake-agent', 'fake-agent-2b', 'fake-agent-3c'], 'each account sends its own id, with no number in it')
     assert.deepEqual(rows.map(row => [row.standing, row.status]), [['unknown', 'Unknown'], ['out', 'Out'], ['overdrawn', 'Overdrawn']])
     const [failed, out, overdrawn] = rows as [typeof rows[0], typeof rows[0], typeof rows[0]]
     assert.equal(failed.stale, true)
@@ -974,9 +981,10 @@ test('Lead allowance is private, cached, account-distinct and counts running cha
     const lane = { id: 'session', label: '5-hour', usedPercent: 80, windowMinutes: 300, resetsAt: NOW + 2 * HOUR }
     const reports = [report('dev@example.com', { lanes: [lane], credits: { remaining: 12, unit: 'USD' },
       spend: { currency: 'USD', todayCost: 2, windowCost: 30, windowDays: 30, provenance: 'listPrice' } as UsageReport['spend'] }),
-      report('Jane Doe', { planLabel: 'Team', fetchedAt: NOW - HOUR, reached: 'session',
+      report('Jane Doe', { runtime: second, planLabel: 'Team', fetchedAt: NOW - HOUR, reached: 'session',
         error: { message: `Jane Doe dev@example.com: API_KEY=${HOSTILE.token} failed` } })]
     Object.assign(reports[0]!, { apiKey: HOSTILE.token, userName: 'Jane Doe' })
+    f.accounts = [agent, second]
     // Ignore the normal reports port: Lead passes already cached reports explicitly.
     f.reports = [report('not a cached account')]
     const result = await f.workspace.usageSummary(reports)
@@ -1267,10 +1275,11 @@ test('the phone and the Lead are told which account to use first, with its reset
   try {
     f.ledger = () => ledgerOf([], 0)
     const weekly = (usedPercent: number, resetsIn: number) => [{ id: 'weekly', label: 'Weekly', usedPercent, windowMinutes: 10080, resetsAt: NOW + resetsIn }]
+    f.accounts = [agent, second]
     // The first account has more left, but the second's week refills in 20 hours with 70% unspent.
     f.reports = [
       report('dev@example.com', { lanes: weekly(10, 6 * 24 * HOUR), fetchedAt: NOW - 2 * 60_000, staleAfterMs: HOUR }),
-      report('team@acme.dev', { lanes: weekly(30, 20 * HOUR), fetchedAt: NOW - 3 * 60_000, staleAfterMs: HOUR }),
+      report('team@acme.dev', { runtime: second, lanes: weekly(30, 20 * HOUR), fetchedAt: NOW - 3 * 60_000, staleAfterMs: HOUR }),
     ]
     const usage = (await f.workspace.workUsage())!
     assert.deepEqual(usage.pacing, { id: usage.runtimes[1]!.id, name: usage.runtimes[1]!.name, label: 'Fake Agent · Pro · account 2', window: 'Weekly', left: 0.7, resetsAt: NOW + 20 * HOUR, readAt: NOW - 3 * 60_000 })
@@ -1296,7 +1305,8 @@ test('the phone and the Lead are told which account to use first, with its reset
     const calm = await fixture()
     try {
       calm.ledger = () => ledgerOf([], 0)
-      calm.reports = [report('dev@example.com', { lanes: weekly(40, 5 * 24 * HOUR), staleAfterMs: HOUR }), report('team@acme.dev', { lanes: weekly(40, 3 * 24 * HOUR), staleAfterMs: HOUR })]
+      calm.accounts = [agent, second]
+      calm.reports = [report('dev@example.com', { lanes: weekly(40, 5 * 24 * HOUR), staleAfterMs: HOUR }), report('team@acme.dev', { runtime: second, lanes: weekly(40, 3 * 24 * HOUR), staleAfterMs: HOUR })]
       assert.equal((await calm.workspace.workUsage())!.pacing, undefined)
       const quiet = await calm.workspace.usageSummary(calm.reports)
       assert.equal(quiet.pacing?.reason, 'resets-soonest')

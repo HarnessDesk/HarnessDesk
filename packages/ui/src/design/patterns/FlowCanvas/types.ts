@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react'
-import type { FlowStepState } from '../../../lib/flow-overlay'
+import type { FlowStepState } from '../../../lib/flow-view'
 
 /** Presentation only. The caller owns the document, layout and persistence. */
 export interface FlowCanvasStep {

@@ -5,7 +5,7 @@ import type { CommitProvenance as Attribution, ProvenanceSeat } from '@harnessde
 import { Button, Chip, Note, Row, Rows, SectionHead } from '../design'
 import { provenanceRootFor, provenanceWords } from '../lib/provenance'
 import { useSnapshot, useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { EvidenceChips } from './EvidenceChips'
 import { ProvenanceDialog } from './ProvenanceDialog'
 

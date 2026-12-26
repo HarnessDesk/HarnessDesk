@@ -18,7 +18,7 @@ it.each(LEAD_SCENES.filter(scene => scene !== 'app-shell').flatMap(scene => (['l
   try {
     await act(async () => root.render(<StoreProvider store={previewStore({ theme: 'light' })}><LeadFrame scene={scene} /></StoreProvider>))
     expect(box.querySelector(`[data-frame-id="lead-${scene}"]`)).not.toBeNull()
-    if (scene.startsWith('settings-')) expect(box.textContent).toContain('Provider key')
+    if (scene.startsWith('settings-')) expect(box.textContent).toContain('Enable Lead')
     else expect(box.querySelector('[data-slot="conversation-shell"]')).not.toBeNull()
     expect(document.body.hasAttribute('data-hd-dark-theme')).toBe(theme === 'dark')
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
@@ -50,15 +50,19 @@ it.each(['light', 'dark'])('shows the selected Lead in the enabled app shell in 
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
 }, 30000)
 
+const limits = () => [...document.querySelectorAll('button')].find(node => node.textContent === 'Limits and permissions')!
+
 it('retains an added permission rule when the synthetic settings specimen reopens', async () => {
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
   const store = createLeadFixtureStore('settings-configured')
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === name)!
   try {
     await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => limits().click())
     await act(async () => button('Add rule').click()); await act(async () => button('Save permissions').click())
     expect(button('Save permissions').disabled).toBe(true)
     await act(async () => root.render(null)); await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => limits().click())
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Rule 1 effect"]')?.value).toBe('ask')
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Rule 1 method"]')?.value).toBe('flow/start-goal')
   } finally { act(() => root.unmount()); box.remove() }
@@ -69,6 +73,7 @@ it('offers only methods the Lead can use when adding a permission rule', async (
   const store = createLeadFixtureStore('settings-configured')
   try {
     await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => limits().click())
     await act(async () => [...box.querySelectorAll('button')].find(node => node.textContent === 'Add rule')!.click())
     const select = box.querySelector<HTMLSelectElement>('[aria-label="Rule 1 method"]')!
     const options = [...select.options].map(option => option.value)
@@ -96,6 +101,7 @@ it('keeps an unavailable saved permission rule visible, editable and removable',
   const effect = () => box.querySelector<HTMLSelectElement>('[aria-label="Rule 1 effect"]')!
   try {
     await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => limits().click())
     const select = method(1)
     expect(select.value).toBe('plugin/describe')
     expect(select.selectedOptions[0]?.textContent).toBe('Read what a plugin may do')
@@ -109,6 +115,7 @@ it('keeps an unavailable saved permission rule visible, editable and removable',
     await act(async () => button('Save permissions').click())
     await act(async () => root.render(null))
     await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
+    await act(async () => limits().click())
     expect(effect().value).toBe('deny')
     expect(method(1).value).toBe('plugin/describe')
     await act(async () => button('Add rule').click())
@@ -207,7 +214,7 @@ it.each(['light', 'dark'])('previews the one quiet line while the Lead plans, wh
   } finally { act(() => root.unmount()); box.remove(); window.history.replaceState(null, '', url); document.body.removeAttribute('data-hd-dark-theme') }
 })
 
-it('greets as Dex with one folder step, a quiet row and a rail line when no folder is open', async () => {
+it('greets as Dex with one folder step, a quiet row and no rail when no folder is open', async () => {
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
   try {
     await act(async () => root.render(<LeadFrame scene="no-folder" />))
@@ -223,54 +230,16 @@ it('greets as Dex with one folder step, a quiet row and a rail line when no fold
     expect(box.querySelector('[data-slot="lead-presence"]')).toBeNull()
     expect(box.querySelector('button[title="Lead"] [data-left-mark]')).toBeNull()
     expect(box.querySelector('button[title="Lead"] [data-slot="lead-avatar"]')?.getAttribute('data-lead')).toBe('dex')
-    expect(box.textContent).toContain('Open a folder, then send a goal.')
+    expect(box.querySelector('[data-work-rail-toggle]')).toBeNull()
   } finally { act(() => root.unmount()); box.remove() }
 })
 
-it('shows the independent mention assessment budget in Lead settings', async () => {
+it('Lead settings show no token budget, context meter or spend: only what the person decides', async () => {
   const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
   const store = createLeadFixtureStore('settings-configured')
   try {
     await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
-    expect(box.textContent).toContain('Mention assessments')
-    expect(box.textContent).toContain('Off')
-    const input = box.querySelector<HTMLInputElement>('[aria-label="Mention assessment daily amount"]')!
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '1.25'); input.dispatchEvent(new Event('input', { bubbles: true })) })
-    const save = [...box.querySelectorAll('button')].find(node => node.textContent === 'Save daily budget')!
-    await act(async () => save.click())
-    expect(box.textContent).toContain('$1.250000 per day')
-    await act(async () => [...box.querySelectorAll('button')].find(node => node.textContent === 'Turn off')!.click())
-    expect(box.textContent).toContain('Off')
+    expect(box.textContent).toContain('On its own')
+    expect(box.textContent).not.toMatch(/Mention assessments|Context in use|Cache hit rate|Summaries|\$/)
   } finally { act(() => root.unmount()); box.remove() }
-})
-
-it('explains an unavailable mention budget on an older desk', async () => {
-  const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
-  const store = createLeadFixtureStore('settings-configured')
-  const original = store.transport.request
-  store.transport.request = (async (method: string, params: unknown) => {
-    if (method === 'lead/mentionBudget/read') throw new Error('unknown method')
-    return (original as (method: string, params: unknown) => Promise<unknown>)(method, params)
-  }) as typeof store.transport.request
-  try {
-    await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
-    expect(box.textContent).toContain('Older desk versions do not provide them')
-    expect(box.querySelector('[aria-label="Mention assessment daily amount"]')).toBeNull()
-  } finally { act(() => root.unmount()); box.remove() }
-})
-
-
-it('refreshes an active mention budget without overwriting an edited amount', async () => {
-  vi.useFakeTimers()
-  const box = document.createElement('div'); document.body.append(box); const root = createRoot(box)
-  const store = createLeadFixtureStore('settings-configured')
-  try {
-    await act(async () => root.render(<StoreProvider store={store}><LeadSettingsSection /></StoreProvider>))
-    const input = box.querySelector<HTMLInputElement>('[aria-label="Mention assessment daily amount"]')!
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '3.25'); input.dispatchEvent(new Event('input', { bubbles: true })) })
-    await store.lead.configureMentionBudget(2000000)
-    await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
-    expect(box.textContent).toContain('$2.000000 per day')
-    expect(input.value).toBe('3.25')
-  } finally { act(() => root.unmount()); box.remove(); vi.useRealTimers() }
 })

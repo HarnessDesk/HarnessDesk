@@ -1391,3 +1391,11 @@ export const ACP_SESSION_SOURCE_CAPABILITY = 'sourceTranscript'
 /** Summary-only loadout extension; copied in the bridge's loadout-wire.ts. */
 export const ACP_SESSION_LOADOUT = '_harnessdesk/session/loadout'
 export const ACP_SESSION_LOADOUT_CAPABILITY = 'sessionLoadout'
+/** A conversation that can only manage, one for each process; copied in the bridge's manager-wire.ts, which says what each carries. */
+export const ACP_MANAGER_CAPABILITY = 'manager'
+export const ACP_MANAGER_OPEN = '_harnessdesk/manager/open'
+export const ACP_MANAGER_TURN = '_harnessdesk/manager/turn'
+export const ACP_MANAGER_CALL = '_harnessdesk/manager/call'
+export const ACP_MANAGER_BEGIN = '_harnessdesk/manager/begin'
+export const ACP_MANAGER_ACTIVITY = '_harnessdesk/manager/activity'
+export const ACP_MANAGER_FAILED = -32050

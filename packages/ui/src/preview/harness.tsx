@@ -77,7 +77,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import { SignInMode } from '../components/SignInMode'
-import { EMPTY_FINDINGS_STATE, findingDetail, findingsListState } from './findings-fixture'
+import { EMPTY_FINDINGS_STATE, findingDetail, findingsListState, isOpen } from './findings-fixture'
 import { focus as focusPaneIn } from '../state/layout'
 import type { FindingFilter } from '../lib/findings'
 import { Boundary } from './boundary'
@@ -1035,8 +1035,16 @@ class PreviewStore {
     if (method === 'screen/settings/update') { this.screenState = this.#screen((params as { enabled: boolean }).enabled); return this.screenState }
     if (method === 'screen/stop') { this.screenState = { ...this.screenState, session: null }; return { restored: true } }
     if (method === 'phone/device/update') {
-      const { device, tiers } = params as { device: string; tiers: import('@harnessdesk/protocol').PhoneTier[] }
-      return { ...this.phone.state, devices: this.phone.state.devices.map(phone => phone.id === device ? { ...phone, tiers } : phone) }
+      const change = params as import('@harnessdesk/protocol').HostParams<'phone/device/update'>
+      return { ...this.phone.state, devices: this.phone.state.devices.map(held => {
+        if (held.id !== change.device) return held
+        const { olderWords, ...known } = held
+        if ('agree' in change) return { ...known, tiers: ['read'] as const }
+        if (!('turn' in change)) return { ...held, tiers: change.tiers }
+        const { tier, on } = change.turn
+        const { unusedOff, ...rest } = held, off = (unusedOff ?? []).filter(one => one !== tier)
+        return { ...rest, tiers: [...held.tiers.filter(one => one !== tier), ...(on ? [tier] : [])], ...(off.length ? { unusedOff: off } : {}) }
+      }) }
     }
     return undefined
   }
@@ -1361,6 +1369,7 @@ class PreviewStore {
   async readComputer() { return this.computerState }
   async configureComputer(settings: import('@harnessdesk/protocol').ComputerSettings) { this.computerState = { ...this.computerState, settings }; return this.computerState }
   async requestComputerPermissions() { return this.computerState }
+  async personHere(): Promise<void> {}
   async openComputerPermissionSettings(_permission: import('@harnessdesk/protocol').ComputerPermission): Promise<void> {}
 
   private simulatorState: import('@harnessdesk/protocol').SimulatorState = {
@@ -2495,6 +2504,12 @@ class PreviewStore {
         return this.#snapshot.features
       }
       if (method === 'app/features/repair') { await this.repairFeatures(); return this.#snapshot.features }
+      if (method === 'finding/list') {
+        const { goal, filter } = params as { goal: string; filter?: FindingFilter }
+        const { rows: all, totals, problem } = this.#snapshot.findings.get(goal) ?? (goal === PREVIEW_GOAL.goal.id ? findingsListState('all') : EMPTY_FINDINGS_STATE)
+        const rows = filter === 'open' ? all.filter(one => isOpen(one) && !one.inactiveReason) : all
+        return { goal, stamp: 'preview', rows, next: null, totals: totals && { ...totals, open: all.filter(isOpen).length }, problem }
+      }
       const phone = this.answerPhone(method, params)
       if (phone !== undefined) return phone
       if (method.startsWith('account/')) {

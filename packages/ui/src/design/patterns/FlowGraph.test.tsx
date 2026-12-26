@@ -8,7 +8,8 @@ import type { CeilingLevel, FlowAgentRole, FlowPolicy, FlowPolicyRole, FlowPolic
 import { flowDrawing } from '../../lib/flow-drawing'
 import { FLOW_CARD_H, FLOW_MARGIN, FLOW_ROW_GAP, flowLayout } from '../../lib/flow-layout'
 import { flowModel } from '../../lib/flow-model'
-import { FlowGraph, FlowRoleConfiguration } from './FlowGraph'
+import { FlowRoleConfiguration } from './FlowGraph'
+import { FlowGraph } from './DesktopFlow'
 import { canvasDOM } from '../../test/flow-canvas-dom'
 
 // The real drawing, with its calls counted, so a test can see how often a page asks for one.

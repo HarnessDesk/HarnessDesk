@@ -900,6 +900,18 @@ test('a stopped budget refuses send with its own code', async () => {
   await s.journal.updateBudget({ version: 1, type: 'stop', now: 100, reason: 'budget' })
   await assert.rejects(s.controls.send({ idempotencyKey: 'budget', text: 'Inspect' }), code('lead-budget-stopped'))
 })
+test('words from a browser that may no longer start work are not written down, and open no goal', async () => {
+  const s = await rig({ configured: true }); let may = false
+  const held = () => { if (!may) throw Object.assign(new Error('no longer allowed'), { wireCode: 'tierNotGranted' }) }
+  const send = (key: string) => s.controls.send({ idempotencyKey: key, text: 'Inspect' }, undefined, undefined, undefined, held)
+  const before = JSON.stringify(s.journal.state)
+  await assert.rejects(send('from-browser'), code('lead-operation-refused'), 'the desk says why in its place')
+  assert.equal(JSON.stringify(s.journal.state), before)
+  assert.equal(s.sends.length, 0)
+  may = true
+  assert.ok((await send('from-browser')).messageId); await s.controls.idle()
+  assert.equal(s.journal.state.messages.filter((one: { role: string }) => one.role === 'user').length, 1)
+})
 test('restart between admission and reply projects resume for the unanswered user message', async () => {
   const s = await rig({ configured: true }); await s.journal.appendMessage('crash', 'Inspect', 'person')
   const reopened = await createLeadJournal(s.storage)

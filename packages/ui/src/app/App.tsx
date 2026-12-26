@@ -11,6 +11,7 @@ import { sessionKey, splitSessionKey, type RuntimeId, type SessionKey } from '@h
 
 import { useLeadName } from '../components/use-lead-name'
 import { useLeadPresence } from '../components/LeadAway'
+import { usePersonHere } from '../lib/person-here'
 import { afterPaint } from '../lib/after-paint'
 import { guestPainter } from '../lib/guest-paint'
 import { desktop, isDesktop, onOpenGoal, onOpenSession, onPromptLink, onShortcut, setWindowTitle } from '../lib/desktop'
@@ -119,6 +120,7 @@ export const App = () => {
   const leadName = useLeadName()
   // The window's presence follows the person on every page, not only while the Lead is showing.
   useLeadPresence(leadAvailable)
+  usePersonHere()
   const editorAvailable = effectiveWindowMode('editor', workbench) === 'editor'
   const editorSubject = editorAvailable ? fixedSubject(workbench.main) : null
   useEffect(() => {
@@ -142,8 +144,9 @@ export const App = () => {
   const [installAsked, setInstallAsked] = useState<{ readonly id: string; readonly source: string } | null>(null)
   useAssistantPage(useCallback(page => {
     if (page.page === 'signIn') setSignInOpen(page.runtime)
+    else if (page.page === 'project') void store.showProject(page.path)
     else setInstallAsked(page)
-  }, []))
+  }, [store]))
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openPage = useCallback((target: PageDestination) => store.openDestination(target), [store])
   const openSettingsAt = useCallback((section: Section, focus: string | null) => {

@@ -1,6 +1,7 @@
 import { OpenCoordinator, OpenUnavailableError, type OpenAttempt, type OpenAuthority } from './open-coordinator.js'
 import { randomUUID } from 'node:crypto'
-import type { DispatchAdmission } from './dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
+import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
   isDueQueued,
@@ -377,6 +378,19 @@ export class SessionRegistry {
       held.observer = undefined
     }, held.owner), complete, this)
   }
+  /** Opens that wait for their agent to start before they can be admitted: nothing else holds them yet. */
+  readonly #waitingToOpen = new Set<{ readonly key: string; wanted: boolean }>()
+  /** Waits for `ready` ahead of an open's admission. False when the conversation was closed or removed meanwhile. */
+  async stillWantedAfter(runtime: RuntimeId, id: SessionId, ready: Promise<void>): Promise<boolean> {
+    const waiting = { key: sessionKey(runtime, id), wanted: true }
+    this.#waitingToOpen.add(waiting)
+    try {
+      await ready
+      return waiting.wanted
+    } finally {
+      this.#waitingToOpen.delete(waiting)
+    }
+  }
   /** The owner must have confirmed the exact generation is dead before calling this. */
   coordinatedOwnerDied(runtime: RuntimeId, owner: object, released?: SessionId): void {
     const held = [...this.#coordinatedOwners].filter(([, binding]) => binding.runtime === runtime && (binding.exactOwner === owner || binding.owner === owner || binding.unboundAdmission && binding.observer === owner))
@@ -691,7 +705,40 @@ export class SessionRegistry {
     return this.#queuedAdmissions.get(record)?.get(id)
   }
 
-  enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: () => void,
+  /**
+   * Conversations whose running turn has stood on a setting that does not leave the approving to the person. An agent
+   * may keep to what a turn began on, so a more careful setting picked since says nothing of that turn.
+   */
+  readonly #turnsNotAsking = new WeakSet<SessionRecord>()
+
+  /** Whether the turn running here, if any, asked all along. */
+  turnAsks(record: SessionRecord): boolean { return record.running.size === 0 || !this.#turnsNotAsking.has(record) }
+
+  /** Right before words go to the agent as a turn of their own. */
+  turnBegins(record: SessionRecord, live: AgentSession): void {
+    if (record.running.size === 0) this.#turnsNotAsking.delete(record)
+    if (!asksThePerson(live)) this.#turnsNotAsking.add(record)
+  }
+
+  /** What a waiting message is held to until it goes (`EffectStarted.whenDelivered`). Host-only, like the admissions. */
+  readonly #queuedHolds = new WeakMap<SessionRecord, Map<string, (joins?: boolean) => void>>()
+
+  queuedHold(record: SessionRecord, id: string): ((joins?: boolean) => void) | undefined { return this.#queuedHolds.get(record)?.get(id) }
+
+  /** Holds one waiting message to `hold`. */
+  holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id: string): void {
+    let holds = this.#queuedHolds.get(record)
+    if (!holds) this.#queuedHolds.set(record, holds = new Map())
+    holds.set(id, hold)
+  }
+
+  /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */
+  releaseHolds(record: SessionRecord, id?: string): void {
+    if (id === undefined) this.#queuedHolds.delete(record)
+    else this.#queuedHolds.get(record)?.delete(id)
+  }
+
+  enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number): QueuedMessage {
     if (!hasQueuedContent(input)) throw new Error('A queued message must contain at least one non-empty content item.')
     const queue = record.queue
@@ -718,6 +765,7 @@ export class SessionRegistry {
       seats.set(id, personSeat)
     }
     record.queue = { ...queue, messages: [...queue.messages, message] }
+    if (effectStarted?.whenDelivered) this.holdQueued(record, effectStarted.whenDelivered, id)
     return message
   }
 
@@ -726,6 +774,7 @@ export class SessionRegistry {
     const admission = this.#queuedAdmissions.get(record)?.get(id)
     this.#queuedAdmissions.get(record)?.delete(id)
     this.#queuedPersonSeats.get(record)?.delete(id)
+    this.releaseHolds(record, id)
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
     // So does leaving only messages timed for later: the pause was about what
@@ -771,6 +820,7 @@ export class SessionRegistry {
     const admissions = [...this.#queuedAdmissions.get(record)?.values() ?? []]
     this.#queuedAdmissions.delete(record)
     this.#queuedPersonSeats.delete(record)
+    this.releaseHolds(record)
     record.queue = emptyQueue()
     for (const admission of admissions) admission.queueRemoved?.()
   }
@@ -875,6 +925,8 @@ export class SessionRegistry {
       else this.#pendingNotices.keep(runtime, event)
       return undefined
     }
+    if (event.type === 'turn/completed' && record.running.size === 0) this.#turnsNotAsking.delete(record)
+    if ((event.type === 'turn/started' || event.type === 'session/options') && record.running.size > 0 && !(record.live && asksThePerson(record.live))) this.#turnsNotAsking.add(record)
     record.session = this.#laid(record, reduceSession(record.session, event))
     return record
   }
@@ -952,6 +1004,7 @@ export class SessionRegistry {
 
   /** Revoke a pending reopen before an explicit close can take effect. */
   cancelPendingOpen(runtime: RuntimeId, id: SessionId): void {
+    for (const waiting of this.#waitingToOpen) if (waiting.key === sessionKey(runtime, id)) waiting.wanted = false
     const key = sessionKey(runtime, id), binding = this.#coordinatedOwners.get(key)
     if (binding) this.#coordinated.detach(binding.owner, key)
   }

@@ -14,10 +14,11 @@ export const PHONE_TIERS: readonly PhoneTier[] = ['read', 'run', 'answer', 'scre
 export type DeviceKind = 'phone' | 'browser' | 'assistant'
 export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'browser', 'assistant']
 /**
- * The most a kind can ever hold. No caller and no restored file widens a device past it. An assistant looks, and
- * starts work when the person ticked that; it never answers for the person and never sees this computer's apps.
+ * The most a kind can ever hold. No caller and no restored file widens a device past it. A browser is let in to read;
+ * starting work and answering are each turned on for it at the desk. An assistant looks, and starts work when the
+ * person ticked that; it never answers for the person. Neither ever sees this computer's apps or signs an agent in.
  */
-export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read'], assistant: ['read', 'run'] }
+export const KIND_CEILING: Readonly<Record<DeviceKind, readonly PhoneTier[]>> = { phone: PHONE_TIERS, browser: ['read', 'run', 'answer'], assistant: ['read', 'run'] }
 export const kindOf = (device: { readonly kind?: DeviceKind }): DeviceKind => device.kind ?? 'phone'
 /**
  * The tiers a device of this kind may hold out of the ones asked for, each once, in the desk's own order. A phone's
@@ -29,10 +30,45 @@ export const cappedTiers = (kind: DeviceKind, tiers: readonly PhoneTier[]): Phon
 }
 /**
  * What a device holds as the person lets it in. A phone has exactly the tiers that were ticked. Letting any other kind
- * in is letting it read, which is all a browser has; whatever else the kind may hold it has only when it was ticked.
+ * in is letting it read: an assistant also has what was ticked for it then, and a browser never has more, whatever is
+ * passed here. The rest of what a browser may hold is turned on for it afterwards, on its own row.
  */
 export const tiersOnAllow = (kind: DeviceKind, ticked: readonly PhoneTier[]): PhoneTier[] =>
-  cappedTiers(kind, kind === 'phone' ? ticked : ['read', ...ticked])
+  cappedTiers(kind, kind === 'phone' ? ticked : kind === 'browser' ? ['read'] : ['read', ...ticked])
+
+/** What a browser may be let do beside reading: a switch each, and each goes off again when the browser stays away. */
+export type BrowserSwitch = 'run' | 'answer'
+const isBrowserSwitch = (tier: unknown): tier is BrowserSwitch => tier === 'run' || tier === 'answer'
+/** How long a browser may stay away before its switches go off. */
+export const BROWSER_UNUSED_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * A browser that has not connected for thirty days, with its switches off: the same record otherwise. It goes on
+ * reading when it comes back. The days count from when it was last here or from when the person last turned one on,
+ * whichever is later, so a switch turned on for a browser that is away has its thirty days too.
+ *
+ * The computer's clock may have been wrong. A time that has not come yet says nothing of how long ago it was, so the
+ * days start over now, once. A clock put forward cannot be told from a computer that slept: the switches go off then,
+ * and the row says so.
+ */
+const restedWhenUnused = (device: Device, now: number): Device => {
+  const on = kindOf(device) === 'browser' ? device.tiers.filter(isBrowserSwitch) : []
+  if (on.length === 0) return device
+  // The time of pairing tells one pairing from the next, so it is never put right, and counts only where there is no other.
+  const last = Math.max(device.lastSeenAt ?? 0, device.turnedOnAt ?? 0) || device.createdAt
+  if (last > now) return { ...device, lastSeenAt: device.lastSeenAt === null ? null : Math.min(device.lastSeenAt, now), turnedOnAt: now }
+  if (now - last < BROWSER_UNUSED_MS) return device
+  return { ...device, tiers: device.tiers.filter(tier => !isBrowserSwitch(tier)), unusedOff: [...new Set([...(device.unusedOff ?? []), ...on])] }
+}
+/**
+ * A browser as it stands now: `heardAt` is when it last said anything on a connection. One that is connected is written
+ * down as seen a few times a day, so thirty days between two such times is a computer that slept: what is heard as it
+ * wakes does not make up for them.
+ */
+const settled = (device: Device, now: number, heardAt: number | null): Device => {
+  if (kindOf(device) !== 'browser' || heardAt === null || heardAt > now || heardAt <= (device.lastSeenAt ?? 0)) return restedWhenUnused(device, now)
+  return restedWhenUnused({ ...restedWhenUnused(device, heardAt), lastSeenAt: heardAt }, now)
+}
 
 export interface Device {
   readonly id: string
@@ -42,6 +78,15 @@ export interface Device {
   readonly pub: string
   readonly name: string
   readonly tiers: readonly PhoneTier[]
+  /**
+   * Which words the person agreed to when they let it in (`DeviceSurface.agreement`), for a kind whose words have
+   * grown. Absent: the first ones. The desk writes it; the device never says it, and is held to it by its table.
+   */
+  readonly agreed?: number
+  /** When the person last turned one of a browser's switches on. */
+  readonly turnedOnAt?: number
+  /** The switches that went off because the browser stayed away, until the person moves each again: the row says so. */
+  readonly unusedOff?: readonly BrowserSwitch[]
   /** Key the desk seals this phone's push messages with; the service never has it. */
   readonly pushKey: string
   readonly kid: number
@@ -72,7 +117,10 @@ const knownOther = (entry: unknown): Device | null => {
       typeof raw['kid'] !== 'number' || typeof raw['createdAt'] !== 'number' || (raw['lastSeenAt'] !== null && typeof raw['lastSeenAt'] !== 'number')) return null
   const device = raw as unknown as Device
   // A file from a backup, or one edited by hand, is cut to the kind's ceiling as it is read: a restore never widens.
-  return { ...device, kind, tiers: cappedTiers(kind, device.tiers) }
+  const { agreed, turnedOnAt, unusedOff, ...rest } = device
+  const off = Array.isArray(unusedOff) ? unusedOff.filter(isBrowserSwitch) : []
+  return { ...rest, kind, tiers: cappedTiers(kind, device.tiers), ...(Number.isSafeInteger(agreed) && agreed! > 0 ? { agreed } : {}),
+    ...(Number.isSafeInteger(turnedOnAt) ? { turnedOnAt } : {}), ...(off.length ? { unusedOff: off } : {}) }
 }
 /**
  * How many used pairing codes, and how many replaced ones, the desk remembers (each list apart), so a window still
@@ -187,12 +235,78 @@ export class DeviceRegistry {
     })
   }
 
+  /** A connection of this device ended, on which it last said something at `at`. A newer one may have been here since. */
+  left(id: string, at: number, now: number): Promise<void> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (device) devices.set(id, settled(device, now, at))
+    })
+  }
+
+  /** A device signs in: a browser that stayed away too long comes back to its switches off, decided before it may ask for anything. */
+  signedIn(id: string, now: number): Promise<void> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (device) devices.set(id, { ...restedWhenUnused(device, now), lastSeenAt: now })
+    })
+  }
+
+  /**
+   * Turns the switches of every browser that stayed away too long off, so its row says so while it is still away. One
+   * with a connection was last here when it last said something on it (`heardAt`), not now: a connection can look open
+   * long after the browser went, on a computer that slept. True when a switch went off.
+   */
+  async restUnused(now: number, heardAt: (id: string) => number | null): Promise<boolean> {
+    // Nothing to write is nothing written: this is asked a few times a day.
+    if (!this.list().some(device => settled(device, now, heardAt(device.id)) !== device)) return false
+    return this.#mutate(devices => {
+      let off = false
+      for (const [id, device] of devices) {
+        const next = settled(device, now, heardAt(id))
+        if (next !== device) devices.set(id, next)
+        if (next.tiers.length < device.tiers.length) off = true
+      }
+      return off
+    })
+  }
+
   setTiers(id: string, tiers: readonly PhoneTier[]): Promise<Device | null> {
     return this.#mutate(devices => {
       const device = devices.get(id)
       if (!device) return null
       // Held to the kind's ceiling here too, so no caller can widen a device past what its kind may ever hold.
       const next = { ...device, tiers: cappedTiers(kindOf(device), tiers) }
+      devices.set(id, next)
+      return next
+    })
+  }
+
+  /** One tier on or off, the others as they are kept here: whoever asks may have read the list before it last moved. */
+  turnTier(id: string, tier: PhoneTier, on: boolean, now: number = Date.now(), heardAt: number | null = null): Promise<Device | null> {
+    return this.#mutate(devices => {
+      const kept = devices.get(id)
+      if (!kept) return null
+      // What was already over is settled first: turning one switch on gives the other no new thirty days.
+      const device = settled(kept, now, heardAt)
+      // The person has moved this switch, so why it was off is over; the other one's reason stands.
+      const { unusedOff, ...rest } = device, off = (unusedOff ?? []).filter(one => one !== tier)
+      const next: Device = { ...rest, tiers: cappedTiers(kindOf(device), [...device.tiers.filter(one => one !== tier), ...(on ? [tier] : [])]),
+        ...(off.length ? { unusedOff: off } : {}), ...(on && kindOf(device) === 'browser' ? { turnedOnAt: now } : {}) }
+      devices.set(id, next)
+      return next
+    })
+  }
+
+  /**
+   * The person agreed to today's words for a device they had let in under older ones. Those words are about reading, so
+   * it may read and no more: anything else it carried was turned on when it meant less. Agreed already, nothing moves.
+   */
+  agree(id: string, agreed: number): Promise<Device | null> {
+    return this.#mutate(devices => {
+      const device = devices.get(id)
+      if (!device || (device.agreed ?? 0) >= agreed) return device ?? null
+      const { unusedOff: _over, ...rest } = device
+      const next = { ...rest, agreed, tiers: cappedTiers(kindOf(device), ['read']) }
       devices.set(id, next)
       return next
     })

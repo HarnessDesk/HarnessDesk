@@ -26,7 +26,7 @@ import { formatTokens } from '../lib/context-usage'
 import { agentCoverage } from '../lib/overview-strip'
 import { useDestinationActive } from '../panels/destination-page'
 import { useStore } from '../state/context'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import {
   ChartCard,
   ChartFoot,

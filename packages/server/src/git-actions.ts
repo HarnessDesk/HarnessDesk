@@ -55,6 +55,12 @@ const fail = (doing: string, error: unknown): never => {
   throw new Error(`${doing}: ${gitReason(error)}`)
 }
 
+const checkRevisionName = (ref: string): void => {
+  if (!isRevisionName(ref)) {
+    throw new Error(`"${ref}" is not a usable revision name.`)
+  }
+}
+
 /**
  * A name this module will hand to git as a revision: a branch, a remote
  * branch, a tag, or a commit id — conservative characters, never starting
@@ -63,9 +69,7 @@ const fail = (doing: string, error: unknown): never => {
  * words rather than git's "unknown revision".
  */
 const resolveCommitish = async (root: string, ref: string): Promise<string> => {
-  if (!isRevisionName(ref)) {
-    throw new Error(`"${ref}" is not a usable revision name.`)
-  }
+  checkRevisionName(ref)
   try {
     return (await git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).trim()
   } catch {
@@ -111,7 +115,8 @@ export const conflictedFiles = async (root: string): Promise<string[]> => {
 
 const currentBranch = async (root: string): Promise<string | null> => {
   try {
-    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim()
+    // Only its line end is taken off: Git allows a branch whose name ends in a space of another kind.
+    const name = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD'])).replace(/\n$/, '')
     return name.length > 0 ? name : null
   } catch {
     return null
@@ -632,11 +637,18 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   const before = await head(root)
   const revision = await resolveCommitish(root, ref)
   const branch = await currentBranch(root)
-  if (expectedBranch !== undefined && branch !== expectedBranch) {
-    throw new Error('The destination branch changed. Close this question and check Changes before merging.')
+  const moved = 'The destination branch changed. Close this question and check Changes before merging.'
+  if (expectedBranch !== undefined && branch !== expectedBranch) throw new Error(moved)
+  const destination = branch ? `refs/heads/${branch}` : null
+  if (destination) {
+    // Prove we can read back the destination before Git moves it. An unborn branch has only a name yet.
+    if (before === null) checkRevisionName(destination)
+    else await resolveCommitish(root, destination)
   }
   const message = await mergeMessage(root, ref, revision, branch)
   const check = await prepare?.()
+  // Preparing reads the attempt again, which takes a while, and Git merges into whatever is checked out by then.
+  if (expectedBranch !== undefined && prepare && await currentBranch(root) !== expectedBranch) throw new Error(moved)
   check?.()
   try {
     await personGit(root, ['merge', '--no-edit', ...(message ? ['-m', message] : []), revision])
@@ -654,7 +666,7 @@ const mergeWithin = async (root: string, ref: string, expectedBranch?: string, p
   }
   // Capture the destination while competing host checkout and ref mutations
   // still wait on this operation, then return that observation with the result.
-  const after = branch ? await resolveCommitish(root, `refs/heads/${branch}`) : await head(root)
+  const after = destination ? await resolveCommitish(root, destination) : await head(root)
   return {
     summary: before === after ? `Already up to date with ${ref}.` : `Merged ${ref}.`,
     conflicts: [],
@@ -769,8 +781,11 @@ export const mergeVerified = async (root: string, revision: string, expectedBran
  * and only a checkout can show them.
  */
 const fastForwardWithin = async (root: string, revision: string, branch: string, prepare: () => Promise<() => void>): Promise<void> => {
-  const elsewhere = await checkedOutIn(root, branch)
-  if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  const noCheckout = async (): Promise<void> => {
+    const elsewhere = await checkedOutIn(root, branch)
+    if (elsewhere) throw new Error(`${branch} is checked out in ${basename(elsewhere)}. Merge it there, then choose I merged it.`)
+  }
+  await noCheckout()
   const picked = await resolveCommitish(root, revision)
   const tip = await resolveCommitish(root, `refs/heads/${branch}`)
   if (picked === tip) return
@@ -780,6 +795,8 @@ const fastForwardWithin = async (root: string, revision: string, branch: string,
     throw new Error(`${branch} has commits the picked attempt does not have, so it cannot simply move forward to it. Check out ${branch} in Changes, merge the attempt there, then choose I merged it.`)
   }
   const check = await prepare()
+  // As in `mergeWithin`: a checkout that took the branch meanwhile would have it moved under its files.
+  await noCheckout()
   check()
   try {
     // The old tip is named, so a branch that moved since the read is refused by git itself.
@@ -1029,6 +1046,26 @@ export const isAncestor = async (root: string, ancestor: string, descendant: str
     if ((error as { code?: number }).code === 1) return false
     return fail('Could not compare the commits', error)
   }
+}
+
+/**
+ * The newest of a Team's recorded changes that a branch holds and did not hold
+ * at `since` (#2932). Each change is read along its own line of commits, by
+ * first parents: work it took in with a merge is not its own. A change Git no
+ * longer has is passed over. Null when the branch holds none of them.
+ */
+export const landedRevision = async (root: string, branch: string, since: string, made: readonly { readonly from: string; readonly to: string }[]): Promise<string | null> => {
+  const list = async (...args: string[]): Promise<readonly string[]> =>
+    (await git(root, ['--no-replace-objects', 'rev-list', ...args, '--'])).split('\n').filter(Boolean)
+  const spans = [...new Set(made.filter((one) => isSha(one.from) && isSha(one.to)).map((one) => `${one.from}..${one.to}`))]
+  if (spans.length === 0 || !isSha(since)) return null
+  // The whole name of one branch, read as nothing else: any name Git allows, and no revision syntax.
+  const tip = (await git(root, ['show-ref', '--verify', '--hash', `refs/heads/${branch}`]).catch(() => '')).trim()
+  if (!isSha(tip)) return null
+  const there = await list('--topo-order', `${since}..${tip}`)
+  if (there.length === 0) return null
+  const own = new Set((await Promise.all(spans.map((span) => list('--first-parent', span).catch(() => [])))).flat())
+  return there.find((sha) => own.has(sha)) ?? null
 }
 
 export const diffRange = async (root: string, from: string, to: string, fullIndex = false): Promise<string> => {

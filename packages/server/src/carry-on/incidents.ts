@@ -153,6 +153,9 @@ export class CarryOnCapacityError extends Error {}
 /** The live states: an incident in one of these is still the conversation's. */
 export const LIVE_STATES: ReadonlySet<CarryOnState> = new Set(['deciding', 'asked', 'waiting-reset', 'sending'])
 
+/** The account an agent says is signed in: the identity it tells accounts apart by, when it has one, and what it shows. Empty when it has one and could not say just then. */
+export interface CarryOnAccount { readonly id?: string; readonly shown?: string }
+
 export interface CarryOnRecord {
   readonly incidentId: string
   readonly runtime: string
@@ -168,7 +171,7 @@ export interface CarryOnRecord {
   /** The model the conversation was on, by id. */
   readonly model?: string
   readonly resetsAt: number | null
-  /** When a timer is due: a retry while `waiting-reset`, the reset fallback while `asked`. */
+  /** When the reset is acted on, while `waiting-reset` or `asked`. */
   readonly nextAt: number | null
   readonly openedAt: number
   readonly lastAt: number
@@ -201,6 +204,17 @@ export interface CarryOnRecord {
   readonly handled?: readonly string[]
   /** A send a restart could not confirm: it waits for the person's answer, never for a timer, across later restarts too. */
   readonly uncertain?: true
+  /** The person chose "Wait until reset" on this card: their yes to going on at that one reset, whoever is there then. */
+  readonly agreed?: true
+  /**
+   * The account it goes on with, as digests: who was signed in as it ran out, or as the person said to wait or to go on.
+   * Empty while that is not known. Absent for an agent that has none to tell, and in a record an older version left.
+   */
+  readonly account?: CarryOnAccount
+  /** Counts the questions this incident has asked, each about a limit of its own; absent for the first. */
+  readonly question?: number
+  /** The agents it ran out on before this one, kept by name: an account removed since still says whose it was. */
+  readonly agents?: readonly string[]
   /** Markers still to be written, oldest first. */
   readonly unwritten?: readonly CarryOnUnwritten[]
   readonly reservation?: { readonly id: string; readonly slots: number; readonly ceilingBytes: number; readonly action: 'move' | 'retry' | 'wait' | 'stop'; readonly stage: 'reserved' | 'effect' | 'awaitingReceipt'; readonly markerIds: readonly string[]; readonly incarnation?: string; readonly baseFileIdentity: string | null; readonly baseVersion: 1 }
@@ -212,6 +226,8 @@ export const protectedCarryOnRecord = (record: CarryOnRecord): boolean =>
 
 /** One failed turn of one conversation, as `CarryOnRecord.handled` fences it. */
 export const carryOnTurnKey = (runtime: string, sessionId: string, turnId: string): string => `${runtime}\u0000${sessionId}\u0000${turnId}`
+/** The most moves a record counts. */
+export const CARRY_ON_HOPS_KEPT = 16
 /** How many answered turns a record remembers: more than the hops it may take. */
 export const HANDLED_LIMIT = 8
 
@@ -258,6 +274,8 @@ const receiptOk = (value: unknown): boolean => {
     Number.isInteger(v['ceilingBytes']) && (v['ceilingBytes'] as number) > 0 && (v['ceilingBytes'] as number) <= CARRY_ON_LEDGER_BYTES &&
     (v['uncertain'] === undefined || v['uncertain'] === true)
 }
+export const accountOk = (value: unknown): boolean => !!value && typeof value === 'object' && !Array.isArray(value) &&
+  optionalShort((value as Record<string, unknown>)['id'], 100) && optionalShort((value as Record<string, unknown>)['shown'], 100)
 const reservationOk = (value: unknown): boolean => {
   if (value === undefined) return true
   const v = value as Record<string, unknown> | null
@@ -279,7 +297,7 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
     (v['resetsAt'] === null || isTimestamp(v['resetsAt'])) && (v['nextAt'] === null || isTimestamp(v['nextAt'])) &&
     isTimestamp(v['openedAt']) && isTimestamp(v['lastAt']) &&
     Array.isArray(v['tried']) && (v['tried'] as unknown[]).length <= 16 && (v['tried'] as unknown[]).every(entry => short(entry)) &&
-    Number.isInteger(v['hops']) && (v['hops'] as number) >= 0 && (v['hops'] as number) <= 16 &&
+    Number.isInteger(v['hops']) && (v['hops'] as number) >= 0 && (v['hops'] as number) <= CARRY_ON_HOPS_KEPT &&
     (v['backoff'] === undefined || Number.isInteger(v['backoff']) && (v['backoff'] as number) >= 0 && (v['backoff'] as number) <= RETRY_ATTEMPTS) &&
     (v['throttle'] === undefined || v['throttle'] === true) &&
     (v['alwaysScope'] === 'desk' || v['alwaysScope'] === 'agent') &&
@@ -289,7 +307,9 @@ export const validCarryOnRecord = (value: unknown): value is CarryOnRecord => {
     (v['turnStartedAt'] === undefined || isTimestamp(v['turnStartedAt'])) && optionalShort(v['note'], 300) &&
     (v['handled'] === undefined || Array.isArray(v['handled']) && (v['handled'] as unknown[]).length <= HANDLED_LIMIT &&
       (v['handled'] as unknown[]).every(entry => short(entry, 1000))) &&
-    (v['uncertain'] === undefined || v['uncertain'] === true) && reservationOk(v['reservation']) &&
+    (v['uncertain'] === undefined || v['uncertain'] === true) && (v['agreed'] === undefined || v['agreed'] === true) && (v['account'] === undefined || accountOk(v['account'])) &&
+    (v['agents'] === undefined || Array.isArray(v['agents']) && (v['agents'] as unknown[]).length <= 16 && (v['agents'] as unknown[]).every(entry => short(entry))) &&
+    (v['question'] === undefined || Number.isSafeInteger(v['question']) && (v['question'] as number) > 0) && reservationOk(v['reservation']) &&
     (v['unwritten'] === undefined || Array.isArray(v['unwritten']) && (v['unwritten'] as unknown[]).length <= UNWRITTEN_LIMIT &&
       (v['unwritten'] as unknown[]).every(unwritten))
 }
@@ -299,6 +319,7 @@ const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringif
 const worstString = (length: number): string => '\0'.repeat(length)
 const worstSide = { name: worstString(120), account: worstString(120), model: worstString(200) }
 const worstPointer = { runtime: worstString(300), sessionId: worstString(300) }
+const worstAccount = { id: worstString(100), shown: worstString(100) }
 const worstMarker = {
   id: worstString(100), ...worstPointer, phase: 'exhausted', to: worstSide, mode: 'sameThread', note: worstString(300),
   link: worstPointer, anchor: { kind: 'turn', turnId: worstString(300), operationId: worstString(100) }, prospective: true,
@@ -313,18 +334,23 @@ export const markerReceiptCeiling = (marker: CarryOnUnwritten): number => {
     receipt: { ...marker.receipt, ceilingBytes: CARRY_ON_LEDGER_BYTES, uncertain: true } })
 }
 
-/** Maximum complete record the active action may settle, preserving all already-accepted unknown fields. */
-const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation): number => {
+/**
+ * Maximum complete record the active action may settle, preserving all already-accepted unknown fields. An agent may name
+ * its account only once the conversation is open, after the slots were taken, so room for it is counted before. `held` is
+ * what a reservation read back must cover: one an earlier version took never counted the account.
+ */
+const projectedCeiling = (record: CarryOnRecord, reservation: CarryReservation, held = false): number => {
   const extra = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   const projection = {
     ...record,
     incidentId: worstString(100), ...worstPointer, owner: 'seat', state: 'waiting-reset', cause: 'rateLimit', turnId: worstString(300),
     agent: worstString(300), from: { ...extra(record.from), ...worstSide }, model: worstString(200),
     resetsAt: Number.MAX_SAFE_INTEGER, nextAt: Number.MAX_SAFE_INTEGER, openedAt: Number.MAX_SAFE_INTEGER, lastAt: Number.MAX_SAFE_INTEGER,
-    tried: Array(16).fill(worstString(300)), hops: 16, backoff: 2, throttle: true, alwaysScope: 'agent',
+    tried: Array(16).fill(worstString(300)), hops: CARRY_ON_HOPS_KEPT, backoff: 2, throttle: true, alwaysScope: 'agent',
     to: { ...extra(record.to), ...worstSide }, toRuntime: worstString(300), mode: 'sameThread',
     link: { ...extra(record.link), ...worstPointer },
     watch: { ...extra(record.watch), ...worstPointer, pending: true, skip: Array(32).fill(worstString(300)), turnId: worstString(300) },
+    account: held ? undefined : { ...extra(record.account), ...worstAccount },
     turnStartedAt: Number.MAX_SAFE_INTEGER, note: worstString(300), handled: Array(8).fill(worstString(1000)), uncertain: true,
     reservation: { ...extra(reservation), id: worstString(100), action: 'retry', slots: 2, ceilingBytes: CARRY_ON_LEDGER_BYTES,
       stage: 'awaitingReceipt', markerIds: [worstString(100), worstString(100)], incarnation: worstString(300),
@@ -413,7 +439,7 @@ class CarryOnLedger {
       }
       if ((record.unwritten?.length ?? 0) + (record.reservation?.slots ?? 0) > UNWRITTEN_LIMIT ||
           (record.unwritten ?? []).some(marker => marker.receipt && marker.receipt.ceilingBytes < markerReceiptCeiling(marker)) ||
-          record.reservation && record.reservation.ceilingBytes < projectedCeiling(record, record.reservation)) {
+          record.reservation && record.reservation.ceilingBytes < projectedCeiling(record, record.reservation, true)) {
         this.#frozen = true
         this.options.problem?.('Carry-on reservations were inconsistent; existing history was preserved.')
         return
@@ -436,7 +462,7 @@ class CarryOnLedger {
       const value = next && typeof next === 'object' && !Array.isArray(next) ? next as Record<string, unknown> : {}
       return Object.entries(old as Record<string, unknown>).every(([field, data]) => known.includes(field) || isDeepStrictEqual(data, value[field]))
     }
-    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','unwritten','reservation']) ||
+    if (previous && (!preservesUnknown(previous, record, ['incidentId','runtime','sessionId','owner','state','cause','turnId','agent','from','model','resetsAt','nextAt','openedAt','lastAt','tried','hops','backoff','throttle','alwaysScope','to','toRuntime','mode','link','watch','turnStartedAt','note','handled','uncertain','agreed','account','question','agents','unwritten','reservation']) ||
       !preservesUnknown(previous.from, record.from, ['name','account','model']) || !preservesUnknown(previous.to, record.to, ['name','account','model']) ||
       !preservesUnknown(previous.link, record.link, ['runtime','sessionId']) || !preservesUnknown(previous.watch, record.watch, ['runtime','sessionId','pending','skip','turnId']))) {
       throw new CarryOnCapacityError('Unknown carry-on history must be preserved.')

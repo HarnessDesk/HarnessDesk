@@ -6686,13 +6686,13 @@ A sitting saw every question the Lead asked "expire" within a minute: the phone 
 
 ## Carry on past a usage limit — 2026-11-11
 
-A conversation that reached its usage limit used to stop where it was. The usage notice offered the next account to new sessions only, and an open conversation stayed on its account because its thread lives in that account's history. Now a running conversation carries on: on another account of the same agent, in a new conversation with another agent, or by waiting for its reset, after asking or by a rule the person set. The desk's rule is the `carryOn` preference (Settings › Permissions › When a usage limit is reached); an agent's own **When an account runs out** overrides it, and **Always do this** on the card writes whichever of the two the card names. The order candidates are tried in is the pacing order ("Account pacing is an order and a note, not a scheduler", above), so this adds no ranking of its own and no new request to any vendor.
+A conversation that reached its usage limit used to stop where it was. The usage notice offered the next account to new sessions only, and an open conversation stayed on its account because its thread lives in that account's history. Now a running conversation carries on: on another account of the same agent, in a new conversation with another agent, or by waiting for its reset, after asking or by a rule the person set. The desk's rule is the `carryOn` preference (Settings › Permissions › When a usage limit is reached); an agent's own **When an account runs out** overrides it, and **Always do this** on the card writes whichever of the two the card names. The order candidates are tried in is the pacing order ("Account pacing is an order and a note, not a scheduler", above), so this adds no ranking of its own and no new request to any vendor. (Changed 2026-12-25: no rule moves a conversation to another account of the same agent, see [A second account is picked by hand](#a-second-account-is-picked-by-hand--2026-12-25).)
 
 - **The switch is an item in the transcript, not a notice.** Notice kinds can be muted, and a muted switch would leave a conversation that changed account or agent with nothing to say so; a notice also has no field for the two sides or the link between two conversations. Only the inbox's kept copy (*Usage limits in a conversation*) can be muted. Rejected: a `NoticeItem` kind (mutable, and shapeless).
 - **Choose before waiting.** The candidates are ranked before any timer is set, so a conversation never waits for a reset while an account with room sits idle. Rejected: "retry at reset" alone (it waits even when the next account is free).
-- **"Soon" is five hours.** A reset retry comes before another agent only when the reset is within one five-hour window: a handoff to another agent loses its working context (it gets a packet, not its memory), and beyond a window a stopped conversation costs more than that loss. A weekly limit resetting in days always prefers a switch. It is a number to revisit with use.
+- **"Soon" is five hours.** A reset retry comes before another agent only when the reset is within one five-hour window: a handoff to another agent loses its working context (it gets a packet, not its memory), and beyond a window a stopped conversation costs more than that loss. A weekly limit resetting in days always prefers a switch. It is a number to revisit with use. (Gone 2026-12-25: the rule now names another agent, and does what it says.)
 - **No automatic switch to an API-key slot.** A gateway slot bills a key by the token, which no rule the person set for their plans agreed to. The card may still list it, marked API key, for the person to pick.
-- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
+- **An unanswered ask spends nothing new.** Only a yes or an always rule may spend another account or agent. At a known reset an unanswered card resolves as Wait until reset, one retry on the same account the person already chose; with no reset known it stays asked and the conversation stays stopped. (Changed 2026-12-25: at the reset it goes on only with a yes, see [After a reset the desk goes on only with a yes](#after-a-reset-the-desk-goes-on-only-with-a-yes--2026-12-25).) Rejected: a timeout that takes the recommended switch (it would spend an account, or send the text to another vendor, without anyone saying yes).
 - **A seat's switch is a replacement seat.** A seat record is bound to its session and label, and the flow engine stalls a run whose seat changes label under it, so a Team seat that runs out is replaced by a new seat of the same run on the same card, after the same independence check a reviewer's provider takes. Rejected: mutating the seat in place (the evidence would describe a seat that never existed).
 - **Other agents are on by default.** The owner's rule asks every limit to carry on, and the same agent is not always there; the row's own line and `docs/data-boundaries.md` say the recent text goes to that agent's provider, and the switch turns it off.
 
@@ -6708,7 +6708,7 @@ A conversation that reached its usage limit used to stop where it was. The usage
 - **A failed start is refunded.** A start the desk refuses after admitting it gives its slot back, so a typo does not use up the day.
 - **Only saved flows, attended.** The start's source must be exactly a flow saved in the project, the person's flows or the app, and the run is attended, so a seat whose ceiling it cannot hold asks the person. An MCP client never raises a ceiling: `--unattended` is not offered, and the desk refuses it anyway. Rejected: flows written by the agent (it would choose its own permissions).
 - **The framing is not shared with `packages/mcp-tools`.** That binary reads stdin as soon as it is imported, and the command line may import only the protocol and the client, so the forty lines of JSON-RPC framing are mirrored and a test holds the two to the same rules.
-- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run.
+- **Who started a run is stamped by the desk.** `startedBy` comes from the connection, never from the call's parameters, and the app shows an MCP chip on such a run. Who stopped one is stamped the same way (`end.via`): a stop an assistant or the Lead asked for used to read "Stopped by you", because every stop through a door was recorded as the person's. `end.by` stays `person` for them, since the engine only asks whether somebody chose the stop.
 
 ## The menu bar figure follows the current agent — 2026-11-11
 
@@ -10169,6 +10169,15 @@ computer stays in view: Codex states that Workspace write asks before each
 edit where its Windows sandbox is not ready as one option note under the
 list, rather than as that row's second line.
 
+On Linux the system may not let that sandbox start at all: a new Ubuntu 24.04
+does not. Codex has no call that says so, and its cards ask to "retry without
+sandbox" as if the command were at fault. So the adapter has Codex run a
+program that does nothing inside the sandbox, in the background, when it is up
+and as each turn starts, and such a card then says what stands in the way. The
+card and not a note under the list: it is where the person decides, a phone
+shows it, and an open list would go on saying it after the fix, which needs no
+restart.
+
 The same audit found menus whose rows grew a line only while something
 ran: a boolean `disabled` shows `title` as the reason, so rows greyed for a
 moment printed every hover at once. Changing what `disabled` does would have
@@ -10585,6 +10594,11 @@ go through the same dialog. The digest is defined over files and links by
 path, without times or modes, so an index author can compute it from any
 unpacked copy.
 
+HarnessDesk keeps an index of its own at `https://harnessdesk.app/plugins.json`
+(owner, 2026-12-24). It stays off by default like any other: while no index is
+set, the page has one button that sets it, and nothing is saved or read until
+that is pressed.
+
 Uninstall deleted a plugin's stored secrets on one click from its page. A
 secret is not shown again, so deleting one costs a trip to the service that
 issued it. Uninstall now asks first from every place that offers it, names
@@ -10869,6 +10883,30 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
+- **A host starts again after the power was cut.** A host that ends without closing
+  leaves `desk-writer.lock` with its process number, and the next boot gives the
+  same low numbers out again, so a host could be refused by its own old lock at
+  every boot. On Linux the lock now also says which boot and which start of a
+  process took it, and it is left over once its number means another process.
+  A number that is alive here and cannot be told apart counts as running. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  taken over, as before.
+- **Another boot is proof only when both hosts had the lock on a disk of their own.**
+  Two machines made from one image can have the same id, and their boots differ
+  while both run. So each host asks its own kernel by which file system the lock
+  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
+  one machine mounts at a time. The old host's answer is in its lock. One side is
+  not enough, because a disk that is local here can be shared from here, and the
+  type a folder reports is not asked, because a file server can pass on its own.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, a host that was
+  frozen and restored in place, which keeps its number and has a new start, and a
+  shared folder mounted over the data folder in the instant between the last look
+  at an old lock and its removal, which goes by path as it always did.
+- **Still for a hand:** a cut while the lock is being written, or while an old one
+  is being taken over. Both are short, two seconds longer while another disk of the
+  machine hangs, and neither is guessed at.
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
@@ -11272,6 +11310,42 @@ by passing through that one.
   tier before the host sees the call, so the host has nothing to answer.
 - **Not yet:** merging from a phone. The merge stays at the desk.
 
+## A person finishes a Team at the computer's own terminal — 2026-12-25
+
+A Team on a rented server was written and approved in 40 seconds, then waited for
+good: its last step was a merge, and only the window asked that question (#2938).
+"The merge stays at the desk" still holds. On a computer with no window, its
+person's terminal is the desk.
+
+- **The window's question, not a second one.** `harnessdesk-host steps answer`
+  offers what `PersonStepDialog` offers and answers through the same calls
+  (`flow/review/decide`, `flow/review/again`, `team/intent`). Where an attempt
+  lands, what the Team already put there (#2932), whether anything is left to
+  merge, what each answer is called and what the Run does after it are read by
+  both from `packages/protocol/src/person-answer.ts`. Both name the findings the
+  answer leaves open.
+- **It answers for the commit that was shown.** The attempts are read again after
+  the yes, and one that moved meanwhile is refused with nothing written. *Review
+  again* is the exception and says so: the reviewer reads the branch as it is by
+  then.
+- **The branch is read once more right before the merge**, for the window too. A
+  checkout that another program switched while the merge was prepared is not
+  merged into, and one that took the branch meanwhile does not have it moved under
+  its files. Git has no merge that names its destination, so the moment between
+  that reading and Git's own is left.
+- **A terminal, and not one the host opened.** An agent told to get a change
+  merged can find this command, and can open a terminal to run it in. So the
+  command walks up from itself and refuses when it finds the host. This stops an
+  accident. A program that means to get past it can: it runs as the same user.
+- **What agents wrote is marked line by line** (`|`), so none of it can pass for a
+  line the command wrote, and the facts stand under it, next to the question. The
+  command folds long lines itself, to the terminal's width as it prints: a line the
+  terminal folds goes on in the first column, without the mark. Below 40 columns it
+  does not ask.
+- **Rejected:** letting `harnessdesk card answer` take a review step. That command
+  is for scripts, and its switch lets every one of them answer.
+- **Rejected:** a flag that skips the questions. The questions are the point.
+
 ## A removed phone is told in the desk's own words — 2026-12-23
 
 Removing a phone at the desk closed its open session with code 4423 and said
@@ -11597,6 +11671,44 @@ Run's graph shrank to fit its pane, so a long Flow was read at 60%.
 - **The Receipt opens on its own words.** What finished is the page's first
   paragraph, not a card with a heading over it.
 
+## One design system for the desktop and the web — 2026-12-24
+
+A separate web app can copy the component source through `design/web.ts`.
+It carries the shared design tokens and patterns and leaves the desktop's
+store, transcript parser and editor outside its import graph. The page can
+keep its restrictions on HTML strings and injected styles. The Flow drawing
+takes display data, and the read-only patch takes lines of code as text.
+
+The source is kept once, in this repository. The web app takes it at a commit
+with one command, and a check there refuses an edit to the copy.
+
+Rejected: copying a build, which ties the page to the desktop's bundle;
+loosening the page headers; making a second set of components; and a third
+repository for the components, which would turn one change of a button and its
+screen into three, away from the screens that test it.
+
+## A browser may start work and answer — 2026-12-24
+
+A paired browser read the list of work and nothing more. It now reads
+conversations, and the person can let one browser start work, and separately
+answer, on its row at the computer. It asks through the phone's calls: a second
+set would be a second place for each rule. What it is sent is its own, named
+field by field, because the page comes from a site and not from an app on the
+device. Its yes is always for once, and a choice that outlasts the page (a
+standing permission, a repeating plan, the Lead's limits, publishing a result)
+stays at the computer. A browser let in under the older words keeps what they
+said until it is allowed again. The switches go off after thirty days without
+that browser, since a sign-in left open on a forgotten machine is the one nobody
+looks at. Starting work without answering means somebody else approves, so such
+a browser cannot write to a session that asks nobody. That is asked at the moment
+the words go, because a reply can wait an hour behind a turn and the person can
+change the setting meanwhile; the reply is kept and the person sends it on.
+
+Rejected: granting a browser the phone's defaults as it pairs; one switch for
+both, since starting and approving together is the whole of it; leaving the
+limits to the page; and changing a browser's grants as a whole list, since a
+window that read the list earlier would put back what another took away.
+
 ## Eight things a walk through the whole app found — 2026-12-24
 
 A walk through every page of a packed build, in both themes, with scripted
@@ -11626,3 +11738,191 @@ two pieces met.
   (`PanelFilterBar`), where the states and the menu move together.
 - **A person never reads a wire word.** *landed*, *writer* and their kin are
   spelled as names wherever a step, a role or an answer is shown.
+
+## The Lead runs on a signed-in agent — 2026-12-24
+
+The Lead needed a model key, so a person who had signed in to an agent still met a key
+form on its first page. It now runs on an agent signed in on the computer, and a key is one way
+among others.
+
+- **The loop, the gate and the journal stay the desk's.** An agent only answers the
+  requests the provider used to answer. When it calls a tool the call waits, and the
+  desk checks, records and runs it as before. Rejected: giving the agent the desk's
+  tools directly as a tool server. That is a second path for permissions and recovery,
+  and the desk could no longer say what the Lead did.
+- **Only an agent that can be held to managing may run it.** No shell, files, web or
+  tool server, read back from the agent's own answer before a word is sent, and one
+  step outside ends the session. An agent that can't be held is listed greyed out with
+  the reason, and can still work for the Lead.
+- **An agent's own program answers, each held in its own adapter.** Codex and Claude are the
+  two that can be held so far. Rejected: reading an agent's sign-in and calling its
+  service from the desk, which would hand the desk a sign-in that isn't its own.
+- **An agent runs the Lead on its sign-in, never on a key.** Its program gets only the
+  machine's own variables and where its sign-in is, so choosing an agent can't quietly be
+  billed to a key. Rejected: letting the agent decide as it does in a terminal, and taking
+  out the names we know, because that list is never complete.
+- **One agent, not one account.** When it runs out, another vendor's agent takes over.
+  Rejected: switching to a second account of the same agent. An agent of the same brand
+  that was added by itself has a switch of its own: a brand is a name anybody can write.
+- **Nobody there, nobody works, until the person says so for that agent.** The question is
+  asked once, when it first matters, and is off until answered. A rule that always allows
+  something does not count as an answer. Rejected: one switch for everything, which
+  would allow an agent the person never thought about.
+- **One Lead for every project.** Rejected: one for each project. The person would have
+  to remember which one to ask, and nothing would see across them.
+
+## Finished work says what is shown, line by line — 2026-12-24
+
+"Done" was the worker's own word. The Lead now writes down what the person asked for as
+short lines before the work starts, and the desk finds out which of them hold.
+
+- **Only the desk writes a mark.** The Lead writes the lines and may ask for a try. It
+  can't choose the command, tick a line or take one away. The rule holds in the wire,
+  not in its instructions.
+- **A tick means the desk's own record or the person's word.** Another agent's opinion is
+  a speech bubble under its name and is counted apart. Rejected: counting two agents
+  that agree as proof.
+- **A mark belongs to one version of the files.** An agent's chat usually leaves its work
+  uncommitted, so the version is the commit plus the changes on top of it. Any later change
+  makes the mark old.
+- **Nothing shown is said, with a way to find out.** *Not shown* and *Not checked* carry
+  their buttons. Rejected: leaving such lines out, which reads as done.
+- **Pictures are not in it yet.** A line about how something looks is the person's to
+  judge.
+
+## The Lead's page is a conversation and one list — 2026-12-24
+
+- **The first page asks what to do**, with the agent that will answer beside Send. The key
+  form, the context gauge, cache figures and the money block are gone from the screens.
+- **The rail is one list of work** in four groups, and is there only while there is work.
+  Goal, Plan, Workers and Limits were four cards about one thing.
+- **Unasked work is said in plain words**: Off, Just note it, Do it.
+- **The morning summary is on by default.** The desk makes it from its own records, so it
+  costs nothing. It says nothing on a day with nothing to say.
+
+## After a reset the desk goes on only with a yes — 2026-12-25
+
+A conversation that ran out went on by itself when its allowance came back: at three in the
+morning, on a card nobody had answered, in a project the person had put down. When an
+agent works without them is the person's to decide, and the desk already had a switch for
+it, for the Lead alone.
+
+- **Three things are a yes.** "Wait until reset" on the card, for that one reset; the
+  person being there; and **Work when I'm away** for that agent. Without one the desk
+  sends nothing and asks, with Continue first. Rejected: asking every time. A person who
+  is there, or who said to wait, has already answered.
+- **A rule is not a yes for when nobody is there.** "Wait until it resets" says what to do
+  about a limit, for every conversation from then on; it was not an answer about this
+  night. It still means wait: what it no longer means is starting unasked. The same holds
+  for the Lead, where no saved permission stands in for the switch.
+- **One switch, with the Lead off as well.** It is on the agent's own page beside what
+  happens when an account runs out, and on the Lead's. Rejected: a second switch for
+  ordinary chats, which would be two answers to one question.
+- **Being there is using a window.** A window says so at most once a minute, while it is
+  used, and nothing of it is kept. An open window nobody touches is not somebody there,
+  nor is one where a card opened and took the focus.
+- **Only the account that ran out goes on by itself.** With somebody else signed in when
+  the reset comes, the desk asks: whoever is there, whatever the switch says, and also
+  under the rule. One function decides (`carry-on/same-account.ts`), and every path that
+  sends asks it last: the reset, Continue, the Lead's own chats, and a message of the
+  Lead's that waited behind a running turn. It says yes for the same account, and for an
+  agent that has none to tell, then and now. Not known, then or now, is a no: an agent
+  that could not say, a sign-in that changed while it was being read, and an agent that
+  shows the last account it knew because it can't read who is signed in. An agent that
+  never names its account goes on while it says the same. The desk keeps digests to tell
+  accounts apart, never a name.
+- **Who ran out is read as the turn ends,** before the meter or anything else is waited
+  for. Whoever signs in a moment later is somebody else.
+- **Continue is for the account signed in when it is pressed,** and the record keeps that
+  one. So is "Wait until reset". An agent at rest may name its account only once a
+  conversation is open; for Continue it is that one.
+- **To the Lead, the person's word on a chat names that chat.** The account is read as
+  the message comes in, not when the Lead gets to it. It counts when the message names
+  the chat by its handle, or picks an answer that starts it to a question of the Lead's
+  that names it; "Stop" is no word on the account. After any other message the chat
+  still belongs to the account that ran out: the Lead may send it on with that one, and
+  with another it is refused and has to ask, by name. Rejected: letting the Lead say
+  which message was about which chat. That is the mistake this is here for.
+- **It holds until the chat has worked again.** The chat itself is asked, at the last look,
+  whether a turn has gone well since: the Lead does not hear of one while the person holds
+  the chat, after the request is over, or while it is off. Nothing else ends it. The end of
+  a request, a Stop, a message the desk refused, one it could not confirm, and another
+  failure on top all say nothing about the account. Sending a queue on that stopped over
+  the account is no word on it either: the person tells the Lead, or writes in the chat
+  themselves.
+- **What is left is the moment between the look and the send.** A sign-in that changes in
+  those few milliseconds goes unseen. Rejected: holding the account still for the send. An
+  agent's sign-in is its own, and the desk can't lock it.
+- **A name is all the desk reads.** "Leave web-opus-2 alone" names the chat too, and counts.
+  The desk does not guess at what a message means; the Lead reads that.
+- **An answer is to one question.** A conversation that went on and ran out again asks anew,
+  and an answer still on its way to the question before is refused. A box ticked before
+  the reset is not a rule after it.
+- **A wait an older version left behind is asked about.** It does not say who chose it, nor
+  which account ran out. Only an agent with no account to tell goes on.
+- **A throttle's pause is not a reset.** A minute or five after "too many requests", the
+  same turn is tried again; no allowance came back and no new work starts.
+
+## A second account is picked by hand — 2026-12-25
+
+A limit's rule could be "Switch to another account", and the card offered that account
+first, with a box that made it the rule. The desk then spent one of a person's accounts
+after another by itself. Which account does the work is the person's to say, each time.
+
+- **The list, not the first answer.** The card offers another agent first, or the reset
+  when there is none. The agent's other accounts are behind the link, last. Rejected:
+  leaving them off the card. The person may well want that one, and it is the only
+  choice that keeps the thread.
+- **No "always" for it, anywhere.** Not on the card, not for the desk, not for one agent.
+  While the box is ticked, its row says why it can't be picked. The host holds the same
+  line: a pick of another account never writes a rule, whatever a window asks for.
+- **An agent stands for one account.** The first signed in, in the person's order: when it
+  is out, the agent is. Two moves in a row would otherwise come back to the first agent's
+  second account, and of two accounts elsewhere the one that resets sooner would be taken.
+  A signed-out account does give way to the next: it isn't one the person uses.
+- **It holds for every agent alike.** The desk compares the two accounts' agent and
+  nothing else, so no agent is named and none is an exception.
+- **"Continue with another agent" is a rule of its own.** It used to be the second half
+  of switching accounts, and came after waiting when the reset was within five hours. It
+  now does what it says. While nobody is there it hands work only to an agent that may
+  work then.
+- **A saved rule falls back to asking.** The desk reads an old "switch" as Ask me, for the
+  desk and for each agent, and says so once in the bell. Rejected: reading it as
+  "Continue with another agent". Work would go to a company the person never chose for it.
+- **New chats stay where the person put them.** An account that ran out used to move
+  the default to the next one. The banner over a stopped chat offers another agent, not
+  another account.
+
+## An assistant opens HarnessDesk on the project it works in — 2026-12-25
+
+A person working in a folder asked their assistant to open HarnessDesk, and it
+came up on whatever it had last shown. `connect` now takes that folder.
+
+- **A call of its own, not a field in the greeting.** `client/project/show` is
+  asked after the desk has let the assistant in, and only when the desk lists it.
+  Rejected: the folder in `client/hello`, which a desk from before this refuses
+  whole, so a newer assistant would not have connected at all; and which would
+  have put the folder on the page that asks about the assistant itself.
+- **Read is enough.** It adds nothing and starts nothing: the window goes to a
+  project that is open, or the person is asked about one that is not. Asking for
+  Start work to be shown a page would have ticked more than the sentence meant.
+- **The person's no holds.** `connect` begins every conversation, so it asks about
+  a folder once while HarnessDesk is open, whatever the answer. `open` passes on
+  the person's own request and asks each time. A question nobody answered is not
+  an answer.
+- **Everything else is one sentence.** A folder that is missing, is the home
+  folder or was turned down gets the same words, so an assistant learns nothing of
+  the computer by naming folders. Only a folder the person is being asked about is
+  answered differently, as `open` always did.
+- **Add project goes there.** The question from `open` still leaves the page the
+  person is on alone; from `connect` going there is what was asked for.
+- **Going to a project never adds it.** Opening a folder is what adds it, so a
+  project closed while the window was on its way would have come back. The desk
+  refuses that in the step that writes the list (`listed`). A person who goes
+  somewhere else meanwhile stays there.
+- **What an assistant asked for goes with it.** Taking Read from an assistant, or
+  removing it, takes down its question, and a page no window has opened yet,
+  unless another one that still may has asked for the same. What a window has
+  already opened is the person's to close.
+- **A hand-off waiting to be sent keeps its own folder.** It is the person's draft,
+  and its folder is shown on it, as when they change project themselves.

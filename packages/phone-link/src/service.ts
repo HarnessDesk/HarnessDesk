@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { CloseCode, encodePairingOffer, type PairingOffer } from '@harnessdesk/contract'
 import { b64u } from '@harnessdesk/crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { deskPlatform, PhoneEndpoint, type DeviceSurface, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
+import { deskPlatform, PhoneEndpoint, surfaceOf, type DeviceSurfaces, type EndpointTransport, type Enrollment, type PhonePolicy } from './endpoint.js'
 import { PHONE_REFUSALS_COUNTED, PHONE_REFUSAL_TTL_MS, type PhoneRefusalReason } from '@harnessdesk/protocol'
 import { PHONE_SEND_BYTES } from './send-budget.js'
 import { loadOrCreateDeskIdentity, type DeskIdentity } from './identity.js'
@@ -19,7 +19,7 @@ export interface PhoneLinkOptions {
   readonly policy: PhonePolicy
   readonly call: (method: string, params: unknown, device: Device) => Promise<unknown>
   /** The table of each kind of device that is not a phone (`DeviceSurface`). A kind with none can ask for nothing. */
-  readonly surfaces?: Partial<Readonly<Record<DeviceKind, DeviceSurface>>>
+  readonly surfaces?: DeviceSurfaces
   /** The interface to listen on. The default reaches the local network; `127.0.0.1` keeps it on this machine. */
   readonly host?: string
   /** 0 picks a free port. */
@@ -94,6 +94,8 @@ const cleanName = (name: string | null): string | null => {
 
 const PATH = '/phone'
 const FAILURES_PER_MINUTE = 10
+/** How often the desk looks for browsers that stayed away too long. */
+const UNUSED_EVERY_MS = 6 * 60 * 60 * 1000
 /** Remotes whose refusals are counted at once; the oldest goes first past it. */
 const MAX_FAILURE_REMOTES = 1024
 
@@ -120,6 +122,7 @@ export class PhoneLinkService {
   /** When each refusal the cap pushed off the list was made. */
   #dropped: number[] = []
   #refusalTimer: ReturnType<typeof setTimeout> | null = null
+  #unusedTimer: ReturnType<typeof setInterval> | null = null
 
   private constructor(
     readonly identity: DeskIdentity,
@@ -159,6 +162,9 @@ export class PhoneLinkService {
     }
     const service = new PhoneLinkService(identity, registry, ring, wss, address.port, options)
     wss.on('connection', (socket, request) => service.#accept(socket, request.socket.remoteAddress ?? 'unknown'))
+    // A browser that signs in is held to this as it does; this is for the row of one that is still away.
+    await service.restUnused()
+    if (!service.#closed) service.#unusedTimer = setInterval(() => void service.restUnused(), UNUSED_EVERY_MS).unref()
     return service
   }
 
@@ -344,6 +350,41 @@ export class PhoneLinkService {
     return device !== null
   }
 
+  /** When a device last said anything on a connection it has now; null without one. */
+  #heardAt(deviceId: string): number | null {
+    let at: number | null = null
+    for (const endpoint of this.#endpoints) {
+      if (!endpoint.open || endpoint.device?.id !== deviceId) continue
+      const heard = endpoint.heardAt(this.#now())
+      if (heard !== null) at = Math.max(at ?? 0, heard)
+    }
+    return at
+  }
+
+  /** Turns off the switches of a browser that has not connected for thirty days (`BROWSER_UNUSED_MS`). */
+  async restUnused(): Promise<void> {
+    try {
+      if (await this.registry.restUnused(this.#now(), id => this.#heardAt(id))) this.#changed('devices')
+    } catch (error) { this.options.log?.('unused browsers not checked', { error: error instanceof Error ? error.name : 'error' }) }
+  }
+
+  /** One tier on or off, against what is kept at that moment. */
+  async turnTier(deviceId: string, tier: PhoneTier, on: boolean): Promise<boolean> {
+    const device = await this.registry.turnTier(deviceId, tier, on, this.#now(), this.#heardAt(deviceId))
+    if (device) this.#changed('devices')
+    return device !== null
+  }
+
+  /** The person agreed, at the desk, to today's words for a device they let in under older ones: it may read, and no more. */
+  async agree(deviceId: string): Promise<boolean> {
+    const held = this.registry.get(deviceId)
+    const agreement = held ? surfaceOf(this.options.surfaces, held)?.agreement : undefined
+    if (!held || agreement === undefined) return false
+    const device = await this.registry.agree(deviceId, agreement)
+    if (device) this.#changed('devices')
+    return device !== null
+  }
+
   /**
    * Forget a phone and end its sessions now. Each is told that it was removed before its socket closes, and this
    * returns once they were: what the caller does next (the account's own unlink, which ends the phone's way through
@@ -373,7 +414,7 @@ export class PhoneLinkService {
       const device = endpoint.device !== null && endpoint.open ? this.registry.get(endpoint.device.id) : null
       if (!device) return false
       // Each kind hears its own table's topics.
-      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : this.options.surfaces?.[kindOf(device)]?.topics
+      const topics = kindOf(device) === 'phone' ? this.options.policy.topics : surfaceOf(this.options.surfaces, device)?.topics
       const tier = topics && Object.hasOwn(topics, topic) ? topics[topic] : undefined
       return tier !== undefined && device.tiers.includes(tier)
     })
@@ -390,6 +431,7 @@ export class PhoneLinkService {
     this.#closeReason ??= reason
     this.#closed = true
     if (this.#refusalTimer) { clearTimeout(this.#refusalTimer); this.#refusalTimer = null }
+    if (this.#unusedTimer) { clearInterval(this.#unusedTimer); this.#unusedTimer = null }
     for (const id of [...this.#pending.keys()]) this.#settle(id, null)
     for (const socket of this.wss.clients) socket.close(1001, this.#closeReason)
     for (const endpoint of [...this.#endpoints]) this.#gone(endpoint)
@@ -476,9 +518,12 @@ export class PhoneLinkService {
     this.#changed('devices')
     // "Last seen" is when the phone left, not when it signed in: a phone connected for an hour was seen an hour later.
     // Another connection of the same phone that is still open says it is connected, whatever this one writes.
-    const id = endpoint.device!.id
-    if (this.#closed || !this.registry.get(id)) return
-    void this.registry.touch(id, this.#now()).then(() => this.#changed('devices'), error => {
+    // A browser left when it last said something: what its switches count from is never the moment the desk noticed.
+    const id = endpoint.device!.id, held = this.registry.get(id)
+    // As the desk closes too, or the hours since it was last written down would be missing from a browser's thirty days.
+    if (!held || (this.#closed && kindOf(held) !== 'browser')) return
+    const saved = kindOf(held) === 'browser' ? this.registry.left(id, endpoint.heardAt(this.#now()) ?? 0, this.#now()) : this.registry.touch(id, this.#now())
+    void saved.then(() => this.#changed('devices'), error => {
       this.options.log?.('phone last seen not saved', { error: error instanceof Error ? error.name : 'error' })
     })
   }

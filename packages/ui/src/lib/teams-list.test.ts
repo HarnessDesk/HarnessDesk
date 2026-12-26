@@ -118,6 +118,23 @@ it('a settled Run cannot hide unfinished follow-up work or an unwrapped Goal dep
  one.team={...one.team,intents:[{...one.team.intents[0]!,state:'open'}]}
  expect(teamListRow(one).ready).toBe(false)
 })
+it('a card left by a Run that a newer Run continues does not keep a finished Team going (#2953)',()=>{
+ const one=input('again','done')
+ one.goal={...PREVIEW_GOAL,goal:{...PREVIEW_GOAL.goal,id:'again'},activity:'ready-to-wrap',waitingOn:[]}
+ const left={...one.team.intents[0]!,id:90,state:'claimed' as const,claim:{runtime:one.overview.seats[0]!.seat as never,sessionId:'gone',at:1}}
+ one.team={...one.team,intents:[...one.team.intents,left]}
+ expect(teamListRow(one).ready).toBe(false)
+ one.leftBehind=new Set([90])
+ expect(teamListRow(one)).toMatchObject({ready:true,state:'settled'})
+})
+it('a Seat whose only card a newer Run left behind is not working on it (#2953)',()=>{
+ const facts=overviewInput('running')
+ const held=facts.cards.filter(card=>card.state==='claimed')
+ expect(held.length).toBeGreaterThan(0)
+ const idle={...facts,seats:facts.seats.map(seat=>({...seat,session:null,activity:null,approvals:[],unreadSince:null}))}
+ expect(teamOverview(idle).seats.some(seat=>seat.state==='working')).toBe(true)
+ expect(teamOverview({...idle,leftBehind:new Set(held.map(card=>card.id))}).seats.some(seat=>seat.state==='working')).toBe(false)
+})
 it('idle age remains unknown when only a Run start is known, and manual Teams keep recorded totals',()=>{
  const one=input('manual');one.overview.seats=[]
  expect(teamListRow(one).since).toBeNull()

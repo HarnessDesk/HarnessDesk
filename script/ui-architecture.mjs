@@ -409,6 +409,13 @@ export const scanUiArchitecture = (files) => {
       findings.push({ path: file.path, rule: 'raw-style-export', detail: 'export { styles as ... }' })
     }
     for (const specifier of moduleSpecifiers(file.path, file.source)) {
+      const entry = specifier.split('?')[0]
+      const resolved = entry.startsWith('@/') ? path.posix.normalize(UI_SOURCE + entry.slice(2))
+        : path.posix.normalize(path.posix.join(path.posix.dirname(file.path), entry))
+      if (file.path.startsWith(UI_SOURCE) && file.path !== `${UI_SOURCE}design/web.test.tsx` &&
+          resolved.replace(/\.[cm]?[jt]sx?$/, '') === `${UI_SOURCE}design/web`) {
+        findings.push({ path: file.path, rule: 'web-design-entry-import', detail: `${specifier}: renderer code uses design/index` })
+      }
       if (/^@xyflow\/react(?:\/|$)/.test(specifier) && file.path !== CANVAS_ENGINE) {
         findings.push({ path: file.path, rule: 'canvas-engine-import', detail: 'React Flow belongs only in the lazy FlowCanvas engine' })
       }

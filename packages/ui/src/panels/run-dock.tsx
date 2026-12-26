@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { usePane } from '../state/context'
 import { RunInspector, type RunInspectorProps } from '../components/RunInspector'
+import { EmptyState } from '../design'
 
 export interface RunDockContent { readonly inspector: RunInspectorProps }
 const registry = () => {
@@ -30,11 +31,18 @@ export const RunDockProvider = ({ children }: { children: ReactNode }) => {
 }
 export const useRunDock = () => useContext(RunDockContext)
 const EmptyRegistry = registry()
+/** Whether the Team's rail, which sums the Run up, is drawn beside Details now: not only set to be open. */
+export const RailBesideContext = createContext(false)
 export const RunDetailsView = ({ inspectionOnly = true }: { inspectionOnly?: boolean }) => {
   const source = useRunDock() ?? EmptyRegistry
+  const railBeside = useContext(RailBesideContext)
   const contents = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
   const owner = usePane()?.paneId ?? ''
   const content = contents.get(owner)
-  if (!content || !content.inspector.selectedRow) return null
-  return <RunInspector {...content.inspector} inspectionOnly={content.inspector.selectedRow === 'run' ? false : inspectionOnly} />
+  if (!content) return null
+  // One summary of a Run at a time: beside the rail, which has it, Details waits for a step.
+  if (railBeside && !content.inspector.selectedRow) return <EmptyState variant="inline" title="Choose a step to see its details" />
+  // That the panel was open is remembered across a restart and which row was chosen is not: with none, it is the Run's.
+  const selectedRow = content.inspector.selectedRow ?? 'run'
+  return <RunInspector {...content.inspector} selectedRow={selectedRow} inspectionOnly={selectedRow === 'run' ? false : inspectionOnly} />
 }

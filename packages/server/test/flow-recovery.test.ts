@@ -42,6 +42,41 @@ test('recovered PR target keeps a canonical repository and refuses a malformed p
   assert.equal(executionOf(stored).target?.pr, 7, 'legacy targets remain readable without inventing a tuple')
 })
 
+/**
+ * How v0.8.0-beta.4 reads who started a saved Run, as its packages/server/src/flow-recovery.ts has it (lines 335 to 341
+ * at that tag): whether that build takes this stamp. One it does not take holds back the Run's Team.
+ */
+const beta4Reads = (startedBy: unknown): boolean => {
+  const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+  const text = (value: unknown): value is string => typeof value === 'string'
+  return !(startedBy !== undefined && startedBy !== null && (!object(startedBy) || (startedBy['via'] !== 'cli' && startedBy['via'] !== 'mcp' && startedBy['via'] !== 'phone' && startedBy['via'] !== 'assistant') ||
+    !text(startedBy['client']) || !startedBy['client'] ||
+    (startedBy['via'] === 'phone' || startedBy['via'] === 'assistant'
+      ? (startedBy['name'] !== undefined && !text(startedBy['name'])) || (startedBy['request'] !== undefined && (!text(startedBy['request']) || !startedBy['request']))
+      : startedBy['name'] !== undefined || startedBy['request'] !== undefined)))
+}
+
+test('a Run a browser started is kept in words v0.8.0-beta.4 reads, and is a browser’s again when it is read here', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-run-origin-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const source = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer, grant: edit }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const by = { client: 'browser-1', name: 'Jane’s browser', request: '0b9d4c1e-3a7f-4e2b-8c55-91d2a6f7e004' }
+  assert.equal(beta4Reads({ via: 'browser', ...by }), false, 'the word itself is one that build does not know')
+  for (const via of ['browser', 'phone', 'assistant'] as const) {
+    const rig = await goalRig(t)
+    rig.heads.set('/repo', { at: 'a'.repeat(40), dirty: false })
+    const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source, sourcePath: null, compiled: rig.compile(source, [agent('writer', ['done'])]),
+      authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 }, startedBy: { via, ...by } })
+    const files = new ExecutionFiles(join(dir, via))
+    await files.save(rig.executions.stored(run.id)!)
+    const [kept] = await files.list()
+    const raw = kept!.raw as { startedBy: Record<string, unknown> }
+    assert.ok(beta4Reads(raw.startedBy), JSON.stringify(raw.startedBy))
+    assert.deepEqual([raw.startedBy['client'], raw.startedBy['name'], raw.startedBy['request']], [by.client, by.name, by.request])
+    assert.deepEqual(executionOf(kept!.raw).startedBy, { via, ...by }, 'and read back as it was')
+  }
+})
+
 test('a recovered run reads back the review a person sent back, and refuses one it cannot describe', async t => {
   const head = 'a'.repeat(40)
   const rig = await goalRig(t)
@@ -64,6 +99,41 @@ test('a recovered run reads back the review a person sent back, and refuses one 
   ]) {
     stored.reviewAgain = bad
     assert.throws(() => executionOf(stored), /review sent back/)
+  }
+})
+
+test('a recovered run reads back where it began and what was approved in place, and refuses either it cannot describe', async t => {
+  const rig = await goalRig(t)
+  const source = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer, grant: edit }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source, sourcePath: null, compiled: rig.compile(source, [agent('writer', ['done'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id)))
+  const on = { branch: 'main', at: 'a'.repeat(40) }
+  stored.startedOn = on
+  stored.rounds[0].inPlace = on
+  assert.deepEqual([executionOf(stored).startedOn, executionOf(stored).rounds[0]?.inPlace], [on, on])
+  for (const bad of [true, { branch: '', at: on.at }, { branch: 'main' }, { branch: 'main', at: 'main' }]) {
+    assert.throws(() => executionOf({ ...stored, startedOn: bad }), /where it began/)
+    assert.throws(() => executionOf({ ...stored, rounds: [{ ...stored.rounds[0], inPlace: bad }] }), /a round it cannot describe/)
+  }
+})
+
+test('a recovered run says who stopped it, and refuses a stop it cannot describe', async t => {
+  const rig = await goalRig(t)
+  const source = 'version: 2\nname: Write\nroles:\n  writer: { kind: agent, uses: writer, grant: edit }\nseed: { role: writer, title: Write }\nrules: []\n'
+  const run = await rig.flows.startGoal({ root: '/repo', sentence: 'Write', source, sourcePath: null, compiled: rig.compile(source, [agent('writer', ['done'])]),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 } })
+  await rig.flows.stopRun(run.id, 'Not needed now', 'person', { via: 'mcp', client: 'example-client@1.0.0' })
+  const stored = JSON.parse(JSON.stringify(rig.executions.stored(run.id)))
+  assert.deepEqual(executionOf(stored).end, { kind: 'stopped', by: 'person', via: { via: 'mcp', client: 'example-client@1.0.0' } })
+  const stop = { kind: 'stopped', by: 'person' }
+  for (const via of [undefined, { via: 'cli', client: 'a@1' }, { via: 'phone', client: 'device-1', name: 'Jane’s phone' }, { via: 'lead' }]) {
+    stored.end = via ? { ...stop, via } : stop
+    assert.deepEqual(executionOf(stored).end, stored.end)
+  }
+  for (const end of [{ ...stop, via: null }, { ...stop, via: { via: 'mcp' } }, { ...stop, via: { via: 'elsewhere', client: 'a' } }, { ...stop, via: { via: 'phone', client: 'd', name: 7 } }, { ...stop, by: 'desk', via: { via: 'lead' } }]) {
+    stored.end = end
+    assert.throws(() => executionOf(stored), /who stopped it/)
   }
 })
 

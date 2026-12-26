@@ -7,7 +7,7 @@ import { wordOf } from '../lib/agents'
 import { RUN_WORDS } from '../lib/run-state'
 import { currentRunEnd } from '../lib/run-timeline'
 import { sanitizeText } from '../lib/sanitize'
-import { formatDuration } from './TurnTail'
+import { formatDuration } from '../lib/duration'
 
 type Saved = Awaited<ReturnType<AppStore['flowExecutionSource']>>
 type SourceRead = Saved | 'reading' | 'unavailable'

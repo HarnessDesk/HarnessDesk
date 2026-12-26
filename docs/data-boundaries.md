@@ -428,8 +428,14 @@ values, and whether the current one is risky; no path or account. New sessions m
 runtime's own catalogue; the phone receives its model names, descriptions,
 effort choices and fast-tier capability, never a hard-coded model list. It
 also receives up to eight agents a session can start on, default first. Each
-has an opaque runtime id, the adapter's own scrubbed name and that agent's
-model list; none carries a path or account. A snapshot never starts an agent
+has an opaque runtime id, the name the desk shows for it, scrubbed, and that agent's
+model list; none carries a path or a sign-in. Where an agent has a second account,
+the shown name is the one the person typed for that account ("Work"), so a phone is
+sent it wherever it is told an agent: on a conversation, a usage row, a choice for
+a new session or a Team seat, and in a refusal's sentence. A conversation held by another of
+the agent's accounts is refused with the name that account is signed in under. Only
+the phone's sign-in list says "account 2" instead, and a paired browser is sent
+neither name. A snapshot never starts an agent
 for this. An agent other than the default shows the models the desk already
 holds, or none if the read is slow or fails. A start may name one of those
 agents; its model and effort are checked against that agent's own catalogue. A phone can also do six more things with what it is shown
@@ -447,17 +453,22 @@ key is not sent and not run from a phone. The Lead's timetable reaches a phone
 with each project's name in place of its folder's path.
 A paired browser (`docs/device-kinds.md`) is a device of its own kind, made
 with **Show link** and reaching this computer through the account's relay only.
-It is granted reading and nothing else, and is sent less than a phone: the
-desk's name and, for each row of the work, its id, whether it is a session or
-a Team, its title, project name, archived mark, phase, one status line, when
-it last changed, and a Team's run id, state and count of things waiting. It
-can also read one Team's run, cut by name too (without the name of whoever
-started it and without the ids a phone's answers take), and that Team's change
-as a phone reads it, and remove itself. It is sent no usage, no Lead board, memory or autonomy, no
-models or agents, no seat, cost or plugin job, and no notification. The desk
+It is granted reading, and Start work and Answer only by the two switches on
+its row in Settings › Mobile. The page it shows comes from the account's site,
+and it is sent less than a phone: the work's rows, the text and changes of the
+conversations and Teams the person opens, the names of the desk's open projects,
+its agents and their models, how full each usage window is, the Lead's
+conversation and timetable, and plugin cards. It is sent no account name, no
+cost or balance, none of the Lead's memory, rules or settings, and no
+notification. It sends what the person types and chooses there: a message, a
+photo, a Team's goal, an answer, each with a key where doing it twice would
+matter. A browser let in before it could read conversations is sent only the
+desk's name, the work's rows, one Team's run and that Team's change, until the
+person allows more at the computer. Everything it is sent passes through the
+account's relay encrypted end to end between the desk and the page. The desk
 tells a device its kind and grants as it pairs or signs in. A pairing code
 says which kind it pairs. With Settings › Mobile › **Let paired phones start a saved Flow** on (it starts
-off), a phone with Run can start a Flow saved in an open project as a Team run
+off; `harnessdesk-host phone flows on` on a host with no window), a phone with Run can start a Flow saved in an open project as a Team run
 (`docs/phone-team.md`). It sends the project's name, the Flow's catalogue id, a
 revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,
@@ -478,15 +489,20 @@ Flow run: the Run id, the Flow's name, the name of the phone that started it,
 each round's role and answer word, each check's command scrubbed as a thread's text is, its exit status and commit
 (nothing a check printed: that stays in the desk's evidence),
 each reviewing seat's agent, verdict word and commit, the writing checkout's
-current commit and branch name, and what the Run waits on (a seat's request,
+current commit and branch name, the name and state of each step of the Flow,
+the Flow's steps with what leads to what (names, kinds, counts and answer
+words), and what the Run waits on (a seat's request,
 by the id the phone's answer takes). It can read the writing seat's change as
-it reads a session's, and with Run stop the Run it names by its id. No path, account or token is
+it reads a session's, and with Run stop the Run it names by its id. No path, sign-in or token is
 in any of it. The notification for a Team that needs its person is the
 Inbox's existing one and carries nothing new. It can also send to the Lead, stop or resume
 it, answer its cards and permitted worker questions, and request required
-checks. Approval decisions require Answer, as does setting or turning off the
-Lead's spending limit; the phone never changes the Lead's other settings,
-permissions or key. Read, Run and Answer grants bound its
+checks. Approval decisions require Answer. So do setting, raising or turning off the
+Lead's spending limit, switching what the Lead may do on its own, taking back a
+saved approval, applying or declining a change the Lead proposed to its settings, and
+keeping, declining or forgetting an entry of its memory. The phone never writes the
+Lead's rules, deadline or memory, and never changes its key, its agent or its other
+settings. Read, Run and Answer grants bound its
 surface. Lead worker cards can carry complete bounded request details, including
 extra permissions. Saved approvals expose target descriptions and counts; each
 automatically allowed file change adds its exact bounded diff to that rule’s
@@ -496,7 +512,8 @@ encrypted session, and again on every later sign-in, so a phone that did not kee
 that phone's pushes with it (see the account section) and no service ever holds it. The same two welcome messages (`enroll.ok` when a phone pairs, `auth.ok` on every sign-in) also say what the desk runs on, as one word, `mac`, `windows` or `linux`, so the phone can call it a Mac or a PC; a desk on any other platform leaves the word out. The desk identity, paired-device keys and push keys, grants, revocations and port
 live under `phone-link/` in the local state folder, with each phone's name, when
 it paired and when it was last seen (the time its last connection ended, or
-signed in while it is connected). Removing a phone closes its
+signed in while it is connected), and for a browser when a switch of its was last
+turned on and which ones went off because it stayed away. Removing a phone closes its
 connection and requires pairing again. A phone can remove itself: Disconnect on
 the phone calls `phone/unpair` (read tier), which the phone link names with the
 calling phone, so it never reaches another phone; the desk removes it exactly as
@@ -590,11 +607,11 @@ elsewhere is written just after); a window the host cannot record is streamed
 where it is. The list empties as windows are restored. See
 [this computer's apps on a phone](phone-screen.md).
 
-### Optional Lead provider requests
+### Optional Lead requests
 
 Lead requires Settings › Lead › Enable Lead (or the launch default
-`HARNESSDESK_LEAD=1` when no explicit choice exists), a configured provider key
-and a runtime whose permission model blocks the network for its restricted
+`HARNESSDESK_LEAD=1` when no explicit choice exists), a signed-in agent that can be
+held to managing or a configured provider key, and a runtime whose permission model blocks the network for its restricted
 child. The desktop app's bundled Node is downloaded from nodejs.org when the app
 is built or started from source, never by the installed app. Source startup
 uses the same pinned SHA-256 verification and continues if the fetch fails.
@@ -602,7 +619,21 @@ Packing the macOS app for the architecture the build machine is not downloads
 that architecture's agent SDK package from the npm registry and checks it
 against `pnpm-lock.yaml`; the installed app downloads neither. Its host sends model requests containing
 the project root, system instructions, conversation, approved contract and tool
-results to the configured provider transport. When asked to manage project chats,
+results to whoever runs the Lead: a session of the signed-in agent the person chose, over that
+agent's own sign-in and connection, or the configured provider transport when it runs on a
+key. An agent's session sends what that agent's own program sends in any conversation, and
+the desk adds nothing to it: no sign-in, account address or key is read or passed on, and
+its program is started with the machine's own variables (path, home, locale, proxy and
+certificates) and the ones that say where its sign-in is, and nothing else of the person's
+environment. Codex also reads the `AGENTS.md` (or the `AGENTS.override.md` in its place) in
+the person's own Codex folder, as it does in every conversation. It
+runs in an empty folder the desk owns and is given no file, shell, web or tool server.
+When one agent runs out, another vendor's agent the person signed in may receive the
+same conversation; Settings › Lead › When it runs out names it or turns that off. While
+nobody is there nothing is sent unless the person switched that agent on. A line of
+finished work that asks for another agent's opinion opens one read-only session of an
+agent the person signed in, in that work's folder, with the work's title and the lines
+asked about. When asked to manage project chats,
 these results can include their titles, state and redacted transcript projections.
 Chat reads are bounded to 12,000 serialized bytes, with separate counts for
 omitted raw source turns (`omittedSourceTurns`) and projected phone entries
@@ -1040,8 +1071,9 @@ last good copy, or nothing, in its place.
   resolved first with `git ls-remote --tags`, which sends nothing but the
   request for the repository's refs. Only when you ask; a plugin never fetches
   its own code. (`packages/cordis-host/src/git-source.ts`)
-- **Plugin update checks.** When Customize › Plugins opens, and when you
-  choose **Check for updates**, the host asks each installed plugin's source
+- **Plugin update checks.** When Customize › Plugins opens, when you choose
+  **Check for updates** or **Read again**, and when you set, change or clear
+  the plugin index there, the host asks each installed plugin's source
   whether it has something newer — never on a timer. For a plugin from npm,
   `npm view <package>@latest version` asks the registry npm is set up with for
   that one package's version; for a plugin from git, `git ls-remote --tags`
@@ -1049,7 +1081,8 @@ last good copy, or nothing, in its place.
   repository and nothing else; it sends no list of what is installed and
   installs nothing. (`packages/cordis-host/src/plugin-updates.ts`)
 - **The plugin index.** None is set by default. When you set an address in
-  Customize › Plugins, the host reads it at once, then when that page opens
+  Customize › Plugins, or press **Use HarnessDesk’s index** there, which sets
+  `https://harnessdesk.app/plugins.json`, the host reads it at once, then when that page opens
   and when you choose **Check for updates** or **Read again** — never on a
   timer. An `https://` index is
   one GET with no cookies, no credentials, no redirects and nothing about you

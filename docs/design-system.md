@@ -55,6 +55,15 @@ ask) wear a Risky chip; a model update is one row with its command in the
 title.
 The popup-wall contract enforces the full rule in docs/design.md.
 
+## Importing the system
+
+The desktop uses `packages/ui/src/design/index.ts`. A separate web app may copy the
+shared component source through `packages/ui/src/design/web.ts` with the shared
+foundation and styles. The renderer cannot import the web entry. Its graph must
+stay free of the renderer store and desktop entry, the protocol and client,
+the editor, Markdown, toasts, and APIs that turn strings into HTML or inject
+style sheets. The Flow canvas loads only when a drawing asks for it.
+
 ## Foundation
 
 ### Cjk faces
@@ -1408,6 +1417,12 @@ Supply aria-describedby for the detail and any facts inside the footer slot.
 
 Opening cards share a responsive grid that becomes one column within a narrow pane.
 
+### `ChangeDiff`
+
+`packages/ui/src/design/patterns/ChangeDiff.tsx`
+
+A read-only view of one file's patch, using the first file when none is selected.
+
 ### `ChannelSignal`
 
 `packages/ui/src/design/patterns/ChannelMessage.tsx`
@@ -2151,12 +2166,6 @@ The recorded action and its target, with decisions offered only on a live questi
 
 The recorded outcome with result data and artifact availability.
 
-### `words`
-
-`packages/ui/src/design/patterns/FlowStepRow.tsx`
-
-Read an agent-authored line as safe words, the same way the Flow drawing does.
-
 ### `RunStateChip`
 
 `packages/ui/src/design/patterns/FlowStepRow.tsx`
@@ -2212,6 +2221,18 @@ The shared drop cue, thumbnails and viewer for images attached to a message.
 `packages/ui/src/design/patterns/ImageAttachmentStrip.tsx`
 
 A compact attachment label with a keyboard-accessible reader for its text.
+
+### `LeadAgentPicker`
+
+`packages/ui/src/design/patterns/LeadAgentPicker.tsx`
+
+What runs the Lead, beside Send, as the session composer names its agent.
+
+### `LeadAwayAsk`
+
+`packages/ui/src/design/patterns/LeadAgentPicker.tsx`
+
+Asked once, when the Lead first has work under way: may its agent go on while nobody is there?
 
 ### `LeadAskOptions`
 
@@ -2270,12 +2291,6 @@ A note that belongs to the person's line above it, at that line's trailing edge.
 
 Names a block for tests and tools without adding a box of its own to the layout it sits in.
 
-### `leadRoleWord`
-
-`packages/ui/src/design/patterns/LeadPlanFlow.tsx`
-
-A plan role in the words the Lead uses everywhere: what the worker does, never which runtime does it.
-
 ### `LeadPlanFlow`
 
 `packages/ui/src/design/patterns/LeadPlanFlow.tsx`
@@ -2283,6 +2298,25 @@ A plan role in the words the Lead uses everywhere: what the worker does, never w
 An approved plan's linear flow in reading order. The Timeline owns the
 decorative connectors; role labels describe responsibility without naming
 a runtime. Labels are text, wrap whole, and cannot introduce markup.
+
+### `LeadProof`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+Finished work, read back against what the person asked for: one row for each thing, and what shows it is done.
+Without rows it is work nobody checked, and says so.
+
+### `LeadWorkMark`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+Where work stands, at the end of its row: the same marks the rest of the app draws.
+
+### `LeadJobList`
+
+`packages/ui/src/design/patterns/LeadWorkCards.tsx`
+
+The jobs a reply handed out, under it: who has each one, in which project, and where it stands now.
 
 ### `LeadWorking`
 
@@ -2874,6 +2908,13 @@ tile — place the dot inside the tile's own positioned wrapper — ringed in
 the `ground` the tile stands on, so it reads as cut out of the tile rather
 than stuck on it.
 
+### `OutcomeMark`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+An icon that says how something came out: the glyph names it, the tone judges it. It stands where a dot or a spinner
+would, at the start or the end of a row. Name it with `aria-label` when no words beside it say the same.
+
 ### `Spinner`
 
 `packages/ui/src/design/patterns/Settings.tsx`
@@ -3363,6 +3404,9 @@ every card's state without opening one. The label is the card's name and
 keeps its words: in a narrow card the value gives way first (it shrinks far
 faster, and is whole on hover), and the label truncates only once the value
 has. "Background ta…" beside a whole "1 finished" read the wrong way round.
+A card named by a sentence somebody wrote, as a Flow's step is, passes
+`wrapLabel`: the name takes the lines it needs and a state beside it stays
+whole, where one line left "Ne…" of "Needs you".
 A card's rows keep their own 12px
 edge, which is the card's side padding; the card adds the top and bottom.
 
@@ -3414,6 +3458,13 @@ keeps its own rhythm.
 `packages/ui/src/design/patterns/ToolBody.tsx`
 
 Prose and a missing-fact note stand on the card's row edge; a note takes second-line type.
+
+### `ToolEntries`
+
+`packages/ui/src/design/patterns/ToolBody.tsx`
+
+Several things said one after another in a card, such as a review's findings: the lines of one stand 4px apart and
+the next one 12px below it, so two never read as one. The section around them holds the row edge.
 
 ### `ToolBodyControlsName`
 
@@ -3513,7 +3564,7 @@ list only goes down, except when the audit learns to see something it was blind 
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
 | `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1875 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `screenLayout` | 1871 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

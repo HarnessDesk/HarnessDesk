@@ -83,8 +83,7 @@ import snowflakeColour from '@lobehub/icons-static-svg/icons/snowflake-color.svg
 import openrouterColour from '@lobehub/icons-static-svg/icons/openrouter-color.svg?raw'
 import huggingfaceColour from '@lobehub/icons-static-svg/icons/huggingface-color.svg?raw'
 
-import { type Brand, brandForModel, brandForRuntime } from '../lib/brands'
-import { ServerIcon, ModelIcon } from './Icons'
+import { drawSvg, parseDrawing } from '../lib/bundled-svg'
 
 /**
  * The marks of the companies whose agents and models appear in the interface,
@@ -116,7 +115,7 @@ import { ServerIcon, ModelIcon } from './Icons'
  * in its own roster.
  */
 
-const FILES: Record<Brand, string> = {
+const FILES = {
   codex,
   claudecode,
   cursor,
@@ -165,6 +164,8 @@ const FILES: Record<Brand, string> = {
   groq,
   huggingface,
 }
+
+export type Brand = keyof typeof FILES
 
 const COLOUR_FILES: Partial<Record<Brand, string>> = {
   codex: codexColour,
@@ -286,8 +287,12 @@ export type BrandMarkProps = Omit<SVGProps<SVGSVGElement>, 'ref' | 'children' | 
   readonly label?: string
 }
 
-/** Marks whose drawing defines something by id, and so needs ids of its own in every copy. */
-const CARRIES_IDS = new Set((Object.keys(PATHS) as Brand[]).filter((brand) => PATHS[brand].includes('id="')))
+/** The bundled child markup, also used by the browser-parity tests. */
+export const BUNDLED_MARKS = { ...PATHS, github: pathsOf(github), harnessdesk: pathsOf(harnessdesk) }
+const DRAWINGS = Object.fromEntries(Object.entries(BUNDLED_MARKS).map(([brand, markup]) => {
+  const drawing = parseDrawing(markup)
+  return [brand, markup.includes('id="') ? { drawing } : { elements: drawSvg(drawing) }]
+})) as Record<keyof typeof BUNDLED_MARKS, { drawing?: ReturnType<typeof parseDrawing>; elements?: React.ReactNode }>
 
 /**
  * One count for the whole document rather than React's `useId`, which is unique only within one root: the preview
@@ -298,14 +303,10 @@ let copies = 0
 
 export const BrandMark = ({ brand, size = 16, label, className, ...rest }: BrandMarkProps) => {
   const [copy] = useState(() => (copies += 1).toString(36))
-  const markup = useMemo(
-    () => CARRIES_IDS.has(brand)
-      ? PATHS[brand]
-        .replace(/id="(brand-[^"]*)"/g, (_, id: string) => `id="${id}-${copy}"`)
-        .replace(/url\(#(brand-[^)]*)\)/g, (_, id: string) => `url(#${id}-${copy})`)
-      : PATHS[brand],
-    [brand, copy],
-  )
+  const children = useMemo(() => {
+    const { drawing, elements } = DRAWINGS[brand]
+    return drawing ? drawSvg(drawing, copy) : elements
+  }, [brand, copy])
   return <svg
     xmlns="http://www.w3.org/2000/svg"
     viewBox={BOXES[brand]}
@@ -316,8 +317,7 @@ export const BrandMark = ({ brand, size = 16, label, className, ...rest }: Brand
     focusable="false"
     {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     {...rest}
-    dangerouslySetInnerHTML={{ __html: markup }}
-  />
+  >{children}</svg>
 }
 BrandMark.displayName = 'BrandMark'
 
@@ -329,7 +329,6 @@ BrandMark.displayName = 'BrandMark'
  * drawn by the same wrapper so it sits in a chip beside Lucide's strokes at
  * the same size and in the same colour.
  */
-const GITHUB_PATHS = pathsOf(github)
 const GITHUB_BOX = /viewBox="([^"]+)"/.exec(github)?.[1] ?? '0 0 24 24'
 
 export const GitHubMark = ({
@@ -349,56 +348,10 @@ export const GitHubMark = ({
     focusable="false"
     {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     {...rest}
-    dangerouslySetInnerHTML={{ __html: GITHUB_PATHS }}
-  />
+  >{DRAWINGS.github.elements}</svg>
 )
 GitHubMark.displayName = 'GitHubMark'
 
-/**
- * A runtime's mark, or the generic runtime glyph when it has none — the choice
- * every picker that lists runtimes would otherwise make for itself.
- */
-export const RuntimeMark = ({
-  runtime,
-  size = 14,
-  className,
-}: {
-  readonly runtime: { readonly id: string; readonly presentation: { readonly name: string; readonly brand?: string } }
-  readonly size?: number
-  readonly className?: string
-}) => {
-  const brand = brandForRuntime(runtime)
-  return brand ? (
-    <BrandMark brand={brand} size={size} {...(className ? { className } : {})} />
-  ) : (
-    <ServerIcon size={size} {...(className ? { className } : {})} />
-  )
-}
-
-/** A model's mark by its maker, or the generic model glyph when unplaced. */
-export const ModelMark = ({
-  model,
-  agent,
-  size = 14,
-  className,
-}: {
-  /** The model's id and label, or either; what `brandForModel` reads. */
-  readonly model: string
-  /** The agent offering it, for its own "Auto" choice. */
-  readonly agent: Brand | null
-  readonly size?: number
-  readonly className?: string
-}) => {
-  const brand = brandForModel(model, agent)
-  return brand ? (
-    <BrandMark brand={brand} size={size} {...(className ? { className } : {})} />
-  ) : (
-    <ModelIcon size={size} {...(className ? { className } : {})} />
-  )
-}
-
-
-/** The svg's own viewBox, so the mark is not squashed into a 24-grid. */
 const MARK_BOX = /viewBox="([^"]+)"/.exec(harnessdesk)?.[1] ?? '0 0 24 24'
 
 /**
@@ -429,8 +382,7 @@ export const HarnessMark = ({
       focusable="false"
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
       {...rest}
-      dangerouslySetInnerHTML={{ __html: pathsOf(harnessdesk) }}
-    />
+    >{DRAWINGS.harnessdesk.elements}</svg>
   )
 }
 HarnessMark.displayName = 'HarnessMark'

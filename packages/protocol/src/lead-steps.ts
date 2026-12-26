@@ -44,6 +44,7 @@ const LEAD_STEP_WORDS: Readonly<Record<string, string>> = {
   'lead/work/list': 'Reading your work',
   'lead/work/read': 'Reading a work item',
   'lead/work/note': 'Noting progress',
+  'lead/work/check': 'Checking what is done',
   'lead/memory/propose': 'Offering a note to keep',
   'lead/memory/search': 'Looking back',
   'lead/reminder/set': 'Setting a reminder',

@@ -17,15 +17,19 @@ import { LeadCards } from '../components/LeadCards'
 import { ChangesReview } from '../components/ChangesReview'
 import { LeadPage } from '../components/LeadPage'
 import { LeadDetails } from '../components/LeadDetails'
-import { LeadAskOptions, LeadAvatar, LeadNameChoice, LeadPlanFlow, LeadTurn, LeadWorking, Text } from '../design'
+import { Button, LeadAgentPicker, LeadAskOptions, LeadAvatar, LeadAwayAsk, LeadJobList, LeadNameChoice, LeadPlanFlow, LeadProof, LeadTurn, LeadWorking, Text, type LeadProofLook } from '../design'
+import { AgentIcon, TeamIcon } from '../components/Icons'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
+import { isLeadAgentScene, leadAgentRuntimes, leadAgentView, leadAgentWork } from './lead-agent-fixture'
 import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWakeFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
-import { LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
+import { type LeadAgentChoose, type LeadProofLine, LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
 
 /** Isolated fake window facade. No connect(), Keychain or vendor requests. */
+/** The settings scenes that stand on one of the inner pages, or on one row. */
+const SETTINGS_FOCUS: Readonly<Partial<Record<LeadScene, string>>> = { 'settings-runs': 'repeat:repeat-repeat-plan', 'settings-plugin-steps': 'steps:shipper.upload-testing', 'settings-memory': 'memory', 'settings-triggers': 'repeat' }
 export const createLeadFixtureStore = (scene: LeadScene) => {
-  const store = frameDestinationStore(previewStore({ leadAvailable: true, runtimes: [leadRuntime], theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' }))
+  const store = frameDestinationStore(previewStore({ leadAvailable: true, runtimes: isLeadAgentScene(scene) ? leadAgentRuntimes : [leadRuntime], theme: new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light' }))
   if (scene === 'settings-seeds') Object.assign(store.getSnapshot(), { workspaces: ['Widgets', 'Docs', 'Website'].map(name => ({ name, path: `/workspace/${name.toLowerCase()}`, git: { branch: 'main', sha: 'a'.repeat(40) } })) })
   if (scene === 'no-folder') Object.assign(store.getSnapshot(), { workspaces: [], workspace: null, goals: new Map(), teams: new Map(), boardEvidence: new Map(), flowExecutions: new Map(), flowRuns: new Map(), sessions: new Map() })
   if (scene === 'opening-jobs') Object.assign(store.getSnapshot(), {
@@ -44,7 +48,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const shellRequest = store.transport.request.bind(store.transport)
   let current = leadSceneProjection(scene), schedule = leadSchedule, memory = leadMemory
   let memoryView = scene === 'memory-proposal-again' ? leadMemoryAgainView : scene === 'memory-proposal' || scene === 'settings-memory' ? leadMemoryView : { ...leadMemoryView, revision: 0, core: [], archive: [], inbox: [], history: [], coreBytes: 0 }
-  let work: LeadWorkBoard = scene === 'work-ledger' ? leadWorkFixture : { version: 1, items: [], more: 0 }
+  let work: LeadWorkBoard = isLeadAgentScene(scene) ? leadAgentWork(scene) : scene === 'work-ledger' ? leadWorkFixture : { version: 1, items: [], more: 0 }
   let presence = scene === 'presence' || scene === 'away-digest' ? leadPresenceFixture() : { version: 1 as const, digest: null, brief: { enabled: false, at: '07:30' },
     // The desk's record: the first question answered, the newest still open after the person wrote about something else.
     asks: scene === 'ask-options' ? [{ id: 'ordinary-ask', status: 'answered' as const, answer: { option: 'Fix focus only', by: 'Desktop', at: Date.now() - 600_000 } }, { id: 'live-ask', status: 'open' as const }] : [] }
@@ -74,7 +78,6 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   const autonomyView = (): LeadAutonomyView => ({ version: 1 as const, modes, observed, deadline: null, changes, ...(proposals.length ? { proposals: [...proposals].reverse() } : {}),
     rules: LEAD_RULE_SECTIONS.map(id => { const one = sectionView(id); return { id, title: one.title, text: one.text, custom: one.custom, version: one.version, ...(one.history[0] ? { changedAt: one.history[0].at } : {}) } }) })
   const emit = (next: LeadWindowProjection) => { current = next; store.lead.changed({ method: 'lead/changed', params: current }) }
-  let mentionCap = 0
   // Settings › Lead › Plugin steps: the steps two installed plugins declare, one table per project. Every other scene
   // installs none, so the section is not drawn there.
   if (scene === 'settings-plugin-steps') {
@@ -83,8 +86,23 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   }
   let steps: ConsentPolicyRow[] = scene === 'settings-plugin-steps' ? pluginStepRows : []
   const stepsView = (project: string): ConsentPolicyView => ({ project, rows: steps })
+  let agents = isLeadAgentScene(scene) ? leadAgentView(scene) : null
   store.transport.request = (async (method: HostMethodName, input: unknown) => {
     const params = input as Record<string, any>
+    // What runs the Lead, as the desk answers it. A scene that is not about that has a desk that never says.
+    if (method === 'lead/agent/read') { if (!agents) throw { code: 'lead-method-unavailable' }; return agents }
+    if (agents && method === 'lead/agent/choose') {
+      const { use, next } = params as LeadAgentChoose
+      return agents = { ...agents, ...(use ? { use, ...(use.kind === 'agent' ? { current: use.agent } : {}) } : {}), ...(next ? { next } : {}) }
+    }
+    if (agents && method === 'lead/agent/away') return agents = { ...agents, agents: agents.agents.map(one => one.id === params.agent ? { ...one, away: params.on ? 'on' as const : 'off' as const, asked: true as const } : one) }
+    if (method === 'lead/work/check' || method === 'lead/work/approve' || method === 'lead/work/judge') {
+      const mark = (line: LeadProofLine): LeadProofLine => line.id !== params.line ? line : { ...line, mark: method !== 'lead/work/judge' ? { kind: 'check', passed: true, name: line.check ?? 'test', version: 'a1b2c3d4e5f6', at: Date.now() }
+        : params.say === 'not-needed' ? { kind: 'waived', at: Date.now() } : { kind: 'person', version: 'a1b2c3d4e5f6', at: Date.now() } }
+      work = { ...work, items: work.items.map(item => item.id === params.id && item.proof ? { ...item, proof: { ...item.proof, lines: item.proof.lines.map(mark) } } : item) }
+      const card = work.items.find(item => item.id === params.id)!
+      return method === 'lead/work/judge' ? card : { card }
+    }
     if (method === 'consent/policy/read') return stepsView(params.project)
     if (method === 'consent/policy/set' || method === 'consent/policy/decline') {
       steps = steps.map(row => row.plugin !== params.plugin || row.action.id !== params.action ? row
@@ -92,8 +110,6 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
         : { ...row, mode: params.mode ?? row.action.defaultMode, chosen: params.mode !== null, proposed: undefined })
       return stepsView(params.project)
     }
-    if (method === 'lead/mentionBudget/configure') mentionCap = params.dailyCapUsdMicros
-    if (method === 'lead/mentionBudget/read' || method === 'lead/mentionBudget/configure') return { dailyCapUsdMicros: mentionCap, enabled: mentionCap > 0, day: '2026-11-18', spentUsdMicros: 0, reservedUsdMicros: 0, uncertainUsdMicros: 0, remainingUsdMicros: mentionCap }
     if (scene === 'result-person-gate' && params?.root === leadContract.project.path) {
       const file = 'src/EmptyState.tsx'
       if (method === 'git/status') return { root: params.root, branch: 'keyboard-focus', ahead: 0, behind: 0, files: [{ path: file, status: 'modified', staged: false }] }
@@ -264,7 +280,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
   Object.assign(store, { lead: createLeadState(store.transport, () => true) })
   if (scene !== 'loading' && scene !== 'no-folder') emit(current)
   {
-    const workbench = { ...emptyWorkbench(), navigation: { current: scene.startsWith('settings-') ? { kind: 'settings' as const, route: { kind: 'section' as const, section: 'lead' as const, focus: scene === 'settings-runs' ? 'repeat:repeat-repeat-plan' : scene === 'settings-plugin-steps' ? 'steps:shipper.upload-testing' : null } } : { kind: 'lead' as const }, back: [], forward: [] } }
+    const workbench = { ...emptyWorkbench(), navigation: { current: scene.startsWith('settings-') ? { kind: 'settings' as const, route: { kind: 'section' as const, section: 'lead' as const, focus: SETTINGS_FOCUS[scene] ?? null } } : { kind: 'lead' as const }, back: [], forward: [] } }
     Object.assign(store.getSnapshot(), { workbench, layout: workbench.main, activeSessionKey: null, sessions: new Map(), sidebarCollapsed: false, sidebarFloating: false })
   }
   return store
@@ -272,7 +288,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
 const LeadSurface = ({ scene }: { readonly scene: LeadScene }) => {
   useTheme()
   const store = useStore(), snapshot = useSnapshot(), current = snapshot.workbench.navigation.current
-  if (scene.startsWith('app-shell') || scene === 'no-folder') return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
+  if (scene.startsWith('app-shell') || scene === 'no-folder' || isLeadAgentScene(scene) && scene !== 'settings-agents') return <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: () => {} }}><TopBarProvider><ShellHostsProvider>
     <Workbench pageActive pages={<MainPages onSignIn={() => {}} onNewTeam={() => {}} libraryImportIntent={0} />} sidebar={<Sidebar activeDestination="lead" onOpenSettings={() => {}} onOpenLibrary={() => {}} onOpenAgents={() => {}} onOpenTeams={() => {}} onOpenUsage={() => {}} onBrowseFolders={() => {}} onSignIn={() => {}} onSearch={() => {}} />} />
     <ShellOutlets activeOwner="destination:lead" hostOwner="work" />
   </ShellHostsProvider></TopBarProvider></ShellProvider>
@@ -326,4 +342,52 @@ export const LeadTurnSpecimen = () => <div data-variant={LEAD_WORKING_CATALOG_VA
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><Text as="p" role="prose"><strong>运行中（1 个）</strong></Text></LeadTurn>
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><Text as="h3" role="section">Running work</Text></LeadTurn>
   <LeadTurn face={<LeadAvatar name="dex" size="turn" />}><LeadWorking label="Reading the desk" since={Date.now() - 6000} onStop={() => {}} /></LeadTurn>
+</div>
+
+const LEAD_WORK_CARDS_CATALOG_VARIANTS = ['default'] as const
+const LEAD_WORK_CARDS_CATALOG_SIZES = ['default'] as const
+const LEAD_WORK_CARDS_CATALOG_STATES = ['default', 'loading', 'error', 'empty'] as const
+const proofRow = (look: LeadProofLook, text: string, label: string, more: { readonly detail?: string; readonly open?: boolean; readonly byLook?: boolean } = {}) => ({ id: look, look, text, label, ...more })
+const PROOF_ROWS = [
+  proofRow('shown', 'A coupon takes its amount off the total', 'Tests passed'),
+  proofRow('person', 'The receipt names the coupon', 'You checked it'),
+  proofRow('missing', 'An expired coupon says why', 'Not shown', { open: true, detail: 'No test names it.' }),
+  proofRow('failed', 'Two coupons are refused', 'Coupons failed', { open: true }),
+  proofRow('opinion', 'The words fit the rest of the shop', 'Beta: yes', { open: true, detail: 'Same tone as the cart.' }),
+  proofRow('against', 'The field is easy to find', 'Beta: no', { open: true, byLook: true }),
+  proofRow('waived', 'It works without scripts', 'Not needed'),
+  proofRow('running', 'Checkout still passes', 'Checking…'),
+] as const
+const JOBS = [
+  { id: 'coupons', title: 'Add coupons to checkout', mark: <AgentIcon size={16} />, facts: ['storefront', '2 of 5 shown'], look: 'finished' },
+  { id: 'emails', title: 'Send the receipt by email', mark: <AgentIcon size={16} />, facts: ['mailer'], look: 'working' },
+  { id: 'search', title: 'Search that forgives a typo', mark: <TeamIcon />, facts: ['catalogue', 'Waits for your answer'], look: 'needs-you' },
+  { id: 'prices', title: 'Prices in two currencies', mark: <AgentIcon size={16} />, facts: ['storefront', '1 of 2 shown'], look: 'to-check' },
+  { id: 'icons', title: 'New category icons', mark: <AgentIcon size={16} />, facts: ['storefront', '3 of 3 shown'], look: 'done' },
+] as const
+/** Each card with its presses, and once without: what a window that may only look is given. */
+export const LeadWorkCardsSpecimen = () => <div className="flex flex-col gap-6">
+  {LEAD_WORK_CARDS_CATALOG_STATES.map(state => <div key={state} data-variant={LEAD_WORK_CARDS_CATALOG_VARIANTS[0]} data-size={LEAD_WORK_CARDS_CATALOG_SIZES[0]} data-state={state}>
+    {state === 'empty' ? <LeadProof id="unchecked" title="Tidy the settings page" actions={<Button>Ask Dex to check it</Button>} />
+      : <LeadProof id={state} title="Add coupons to checkout" count="2 of 8 shown" rows={PROOF_ROWS} busy={state === 'loading' ? 'missing' : null} error={state === 'error' ? 'The check could not be started. Try again.' : null}
+        onCheck={() => {}} onChecked={() => {}} onNotNeeded={() => {}} actions={<Button variant="outline">Open changes</Button>} />}
+  </div>)}
+  <LeadProof id="only-shows" title="Add coupons to checkout" count="2 of 8 shown" rows={PROOF_ROWS} />
+  <LeadJobList jobs={JOBS.map(job => ({ ...job, onOpen: () => {} }))} />
+  <LeadJobList jobs={JOBS.slice(0, 2)} />
+</div>
+
+const LEAD_AGENT_PICKER_CATALOG_VARIANTS = ['default'] as const
+const LEAD_AGENT_PICKER_CATALOG_SIZES = ['default'] as const
+const LEAD_AGENT_PICKER_CATALOG_STATES = ['default'] as const
+const RUNS_ON = [
+  { id: 'alpha', name: 'Alpha', mark: <AgentIcon size={16} />, selected: true },
+  { id: 'beta', name: 'Beta', mark: <AgentIcon size={16} />, badge: 'Signed out' },
+  { id: 'gamma', name: 'Gamma', mark: <AgentIcon size={16} />, refused: "Can't be kept from reading your files" },
+] as const
+export const LeadAgentPickerSpecimen = () => <div data-variant={LEAD_AGENT_PICKER_CATALOG_VARIANTS[0]} data-size={LEAD_AGENT_PICKER_CATALOG_SIZES[0]} data-state={LEAD_AGENT_PICKER_CATALOG_STATES[0]} className="flex flex-col items-start gap-4">
+  <LeadAgentPicker label="Dex" name="Alpha" model="Large" mark={<AgentIcon size={13} />} agents={RUNS_ON} apiKey={{ label: 'Use an API key…', onSelect: () => {} }} onChoose={() => {}} />
+  <LeadAgentPicker label="Dex" name="Alpha" model="Large" mark={<AgentIcon size={13} />} />
+  <LeadAwayAsk id="alpha" agent="Alpha" label="Dex" onAnswer={() => {}} />
+  <LeadAwayAsk id="shown" agent="Alpha" label="Dex" />
 </div>

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { sessionModel } from '@harnessdesk/protocol'
+import { openedNone, sessionModel } from '@harnessdesk/protocol'
 import { AcpRuntime } from '../src/index.js'
 
 /**
@@ -43,4 +43,20 @@ test('an agent that reports no model leaves the model unknown, also after a rest
   const reopened = await restarted.resumeSession(session.id)
   assert.notEqual(reopened.settings().model, 'Fake')
   assert.equal(sessionModel({ options: reopened.options(), settings: reopened.settings() }), null)
+})
+
+test('an agent that will not open a conversation is told from one that refused a pick after it had', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-acp-opened-none-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const failure = async (env: Record<string, string>, options: Record<string, string>) => {
+    const runtime = new AcpRuntime({ id: 'fake-acp', name: 'Fake', command: process.execPath, args: [FAKE], env })
+    try {
+      await runtime.start()
+      return await runtime.createSession({ cwd: dir, options }).then(() => assert.fail('it opened'), (error: unknown) => error)
+    } finally { await runtime.dispose() }
+  }
+  assert.equal(openedNone(await failure({ FAKE_ACP_SERVER_ERROR: '1' }, {})), true)
+  const later = await failure({ FAKE_ACP_CONFIG_MODE: '1' }, { mode: 'nowhere' })
+  assert.match(String(later), /nowhere/)
+  assert.equal(openedNone(later), false)
 })

@@ -6,10 +6,10 @@ import { choosePacedAccount, pacingPort, type PacingRuntime } from '../src/lead/
 const NOW = Date.UTC(2026, 10, 9, 12, 0, 0)
 const H = 3_600_000
 const runtimes: PacingRuntime[] = [
-  { id: 'codex', agent: 'codex', name: 'Codex' },
-  { id: 'codex-2', agent: 'codex', name: 'Codex' },
-  { id: 'codex-3', agent: 'codex', name: 'Codex' },
-  { id: 'claude', agent: 'claude', name: 'Claude Code' },
+  { id: 'codex', agent: 'codex', name: 'Codex', account: 1 },
+  { id: 'codex-2', agent: 'codex', name: 'Codex', account: 2 },
+  { id: 'codex-3', agent: 'codex', name: 'Codex', account: 3 },
+  { id: 'claude', agent: 'claude', name: 'Claude Code', account: null },
 ]
 const report = (runtime: string, used: number, resetsIn: number, patch: Partial<UsageReport> = {}): UsageReport => ({
   runtime, account: null, plan: 'Pro', lanes: [{ id: 'session', label: '5 hour', usedPercent: used, windowMinutes: 300, resetsAt: NOW + resetsIn }],
@@ -22,6 +22,11 @@ const choose = (pools: unknown, reports: UsageReport[], startable = runtimes, de
 test('with soonest-reset on, the account that refills first and has room is chosen and named', () => {
   const reports = [report('codex', 20, 4 * H), report('codex-2', 50, 2 * H), report('codex-3', 10, 3 * H)]
   assert.deepEqual(choose({ codex: { pace: 'soonest' } }, reports), { agent: 'codex-2', label: 'Codex · Pro · account 2' })
+})
+
+test('an account that cannot start leaves the others their numbers', () => {
+  const reports = [report('codex', 20, 4 * H), report('codex-3', 50, 2 * H)]
+  assert.deepEqual(choose({ codex: { pace: 'soonest' } }, reports, runtimes.filter(one => one.id !== 'codex-2')), { agent: 'codex-3', label: 'Codex · Pro · account 3' })
 })
 
 test('an account that is out is skipped, however soon it resets', () => {
@@ -47,7 +52,7 @@ test('the person order decides ties, and a reading that is stale ranks behind a 
 
 test('the reserve ignores expired quota evidence and keeps live account limits and overage coverage', async () => {
   let observation = report('codex', 100, H, { fetchedAt: NOW - 2 * H })
-  const port = pacingPort({ startableAgents: () => ['codex'], infoOf: () => ({ presentation: { name: 'Agent' } }),
+  const port = pacingPort({ startableAgents: () => ['codex'], infoOf: () => ({ presentation: { name: 'Agent' } }), accountNumber: () => null,
     defaultRuntime: () => 'codex', preferences: () => ({}), usage: () => observation, now: () => NOW })
   assert.equal(await port.headroom(), null, 'the observation is stale')
   observation = report('codex', 100, -H)
@@ -89,6 +94,7 @@ test('the host composition reads preferences, keys the pool by the agent of the 
   const port = (patch: { start?: string[]; def?: string | null; prefs?: Record<string, unknown> } = {}) => pacingPort({
     startableAgents: () => patch.start ?? ['claude', 'codex', 'codex-2'],
     infoOf: id => info[id],
+    accountNumber: id => id === 'claude' ? null : id === 'codex' ? 1 : 2,
     defaultRuntime: () => patch.def === undefined ? 'codex' : patch.def,
     preferences: () => patch.prefs ?? { accountPools: { codex: { pace: 'soonest' } } },
     usage: id => reports.find(one => one.runtime === id) ?? null,

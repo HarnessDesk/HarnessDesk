@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.11.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.12.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.11.0'
+export type PluginApiVersion = '1.12.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -309,6 +309,15 @@ export interface FindingView {
   readonly restored: boolean
   readonly sequence: number
   readonly title: string
+}
+
+export interface FlowLanded {
+  readonly apart?: true
+  readonly at: string
+  readonly branch: string
+  readonly inPlace?: true
+  readonly since: string
+  readonly whole?: true
 }
 
 export type ForgeAssociatedPullRequest = { readonly number: number; readonly repository: string; readonly status: "found" } | { readonly status: "ambiguous" } | { readonly status: "none" } | { readonly status: "unavailable" }
@@ -1063,6 +1072,7 @@ export interface ReviewCandidate {
   readonly evidence: readonly string[]
   readonly holder?: string
   readonly id: string
+  readonly landed?: FlowLanded
   readonly outcomes?: readonly string[]
   readonly recommended?: true
   readonly reviewTarget?: ReviewTargetBinding

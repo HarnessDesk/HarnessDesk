@@ -5,7 +5,7 @@ import { createLeadJournal, type LeadPermissionContext, type LeadPermissionCall 
 import { runtimeId, sessionId } from '@harnessdesk/protocol'
 import { LeadControls } from '../src/lead/controls.js'
 import { QUEUE_LIMIT } from '../src/registry.js'
-import { evidenceDesk } from './fixtures/evidence-desk.js'
+import { evidenceDesk, personLooks } from './fixtures/evidence-desk.js'
 
 /** Real HostContext and ordinary fake-runtime lifecycle; no child or vendor traffic. */
 test('Lead ordinary chats use selected runtime/defaults, queue and interrupt without Flow ownership', async t => {
@@ -22,6 +22,7 @@ test('Lead ordinary chats use selected runtime/defaults, queue and interrupt wit
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(host)
   let attempt = 0
   const execute = async (call: LeadPermissionCall) => {
     const result = await journal.execute({ id: `chat-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
@@ -73,6 +74,7 @@ const refusalRig = async (t: import('node:test').TestContext) => {
     createSupervisor: () => ({ live: false, ensure: async () => {}, send: async () => ({ status: 'completed', text: '' }), stop: async () => {}, ownershipWithdrawn() {} }),
   })
   await service.setEnabled(true)
+  await personLooks(desk.host)
   let attempt = 0
   const execute = (call: LeadPermissionCall) => journal.execute({ id: `refusal-${++attempt}`, request: { ...call, project, runId: null, start: null }, context: context() },
     async parsed => ({ value: await desk.host.call(parsed.method, parsed.params as never), identity: null }))

@@ -97,6 +97,15 @@ export interface PhoneWorkspacePorts {
   readonly stopped?: (runtime: RuntimeId, id: SessionId) => boolean
   /** The agent's presentation name, from the runtime's own `presentation`; null for an agent this host does not know. */
   readonly seatName: (runtime: RuntimeId) => string | null
+  /** The agent itself, whichever of its accounts this is; sent beside the name so a browser can be told that and no more. */
+  readonly agentName?: (runtime: RuntimeId) => string
+  /** The same, numbered from the second of an agent's accounts on, where two of them stand in one list. */
+  readonly agentChoice?: (runtime: RuntimeId) => string
+  /**
+   * The number the desk gives an account among its agent's, the same wherever it is said and whatever is signed in or
+   * listed; null where `shown`, the name it is given here, is one no other account on the desk has here.
+   */
+  readonly accountNumber: (runtime: RuntimeId, shown: (runtime: RuntimeId) => string) => number | null
   /** The agent's mark, a lobe-icons key from `brandForRuntime`; null or absent when it has none. Checked here before it is sent. */
   readonly seatBrand?: (runtime: RuntimeId) => string | null
   /** Whether this agent moves deleted conversations to the Trash. */
@@ -398,8 +407,9 @@ export class PhoneWorkspace {
     }, text), 400)
     const names = new Map<RuntimeId, string>()
     const running = new Map<string, number>()
+    const shown = (runtime: RuntimeId) => names.get(runtime) ?? safe(this.#ports.seatName(runtime) ?? 'Agent')
     const nameOf = (runtime: RuntimeId) => {
-      const name = names.get(runtime) ?? safe(this.#ports.seatName(runtime) ?? 'Agent')
+      const name = shown(runtime)
       names.set(runtime, name)
       if (!running.has(name)) running.set(name, 0)
       return name
@@ -410,11 +420,8 @@ export class PhoneWorkspace {
       if (this.#sessionStage(live.get(keyOf(summary.runtime, summary.id))).stage === 'working')
         running.set(name, running.get(name)! + 1)
     }
-    const totals = new Map<string, number>(), ordinals = new Map<string, number>()
-    for (const report of reports) { const name = nameOf(report.runtime); totals.set(name, (totals.get(name) ?? 0) + 1) }
     const accounts = reports.map(report => {
-      const runtime = nameOf(report.runtime), ordinal = (ordinals.get(runtime) ?? 0) + 1
-      ordinals.set(runtime, ordinal)
+      const runtime = nameOf(report.runtime), nth = this.#ports.accountNumber(report.runtime, shown)
       const plan = report.planLabel ?? report.plan
       const windowsOf = (lanes: readonly UsageLane[], failed: boolean, hit: string | null): LeadUsageWindow[] => lanes.map(lane => {
         const view = failed ? null : burn(lane, now)
@@ -453,7 +460,7 @@ export class PhoneWorkspace {
       // The Plans table's "plan usage unavailable · Not reporting": an answer with nothing to show is said the same way.
       const nothing = silent || answeredWithNothing(report, now)
       return {
-        runtime, label: `${runtime}${plan ? ` · ${safe(plan)}` : ''}${totals.get(runtime)! > 1 ? ` · account ${ordinal}` : ''}`,
+        runtime, label: `${runtime}${plan ? ` · ${safe(plan)}` : ''}${nth === null ? '' : ` · account ${nth}`}`,
         plan: plan === null ? null : safe(plan), runningSessions: running.get(runtime) ?? 0, windows,
         reached: report.reached !== null, fetchedAt: report.fetchedAt,
         stale: !silent && !usageIsFresh(report, now),
@@ -548,7 +555,7 @@ export class PhoneWorkspace {
       allowance: allowanceOf(reports, monthly, now),
       counts,
       daily,
-      seats: seatsOf(reports, this.#ports.seatName, this.#ports.seatBrand),
+      seats: seatsOf(reports, this.#ports),
       period: {
         range,
         finished: this.#finishedSince(rangeStart, live, teams),
@@ -607,7 +614,7 @@ export class PhoneWorkspace {
       canDelete: row.canDelete, ...(row.canArchive === false && { canArchive: false as const }), pinned: row.pinned, archived: row.archived === true, unread: row.unread,
       phase: row.state === 'needs-you' ? 'needsYou' : row.state === 'running' ? 'running' : 'done',
       line: row.state === 'archived' ? 'Archived' : stageReason === 'failed' ? 'Failed' : row.state === 'needs-you' ? 'Waiting on you' : row.state === 'running' ? 'Working' : stageReason === 'stopped' ? 'Stopped' : stageReason === 'no-reply' ? 'No reply' : 'Done',
-      agent: { name: row.seat, ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
+      agent: { name: row.seat, ...(split > 0 && this.#ports.agentName ? { agent: this.#ports.agentName(row.id.slice(0, split) as RuntimeId) } : {}), ...(row.brand ? { brand: row.brand } : {}) }, ...(lead ? { by: lead } : {}),
       ...(row.fromPhone ? { fromPhone: true as const } : {}),
       updatedAt: row.lastActivityAt, ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
       ...(row.cost === null ? {} : { cost: micros(row.cost) }),
@@ -665,7 +672,7 @@ export class PhoneWorkspace {
         ...(member.readable !== false ? { session: `${member.session.runtime}:${member.session.id}` } : {}),
         ...(member.intervals ? { intervals: member.intervals } : {}),
         id: member.seat, title: scrub(member.title, 80) || 'Seat',
-        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
+        seat: { name: this.#ports.seatName(member.session.runtime) ?? 'Agent', ...(this.#ports.agentName ? { agent: this.#ports.agentName(member.session.runtime) } : {}), ...(member.model ? { model: scrub(member.model, 40) } : {}), ...this.#brand(member.session.runtime) },
         status, ...(idle ? { idle: true as const } : {}),
         cost: micros(member.cost ?? 0),
       }
@@ -759,9 +766,9 @@ export class PhoneWorkspace {
         }),
       }
     }
-    const seats = seatRows(reports, this.#ports.seatName, this.#ports.seatBrand)
+    const seats = seatRows(reports, this.#ports)
     const runtimes = seats.map(seat => {
-      const row = allowanceRowOf(seat, now)
+      const row = { ...allowanceRowOf(seat, now), ...(this.#ports.agentChoice ? { agent: this.#ports.agentChoice(seat.runtime) } : {}) }
       const account = this.#ports.accountState?.(seat.runtime)
       if (account?.signedIn === undefined) return row
       return { ...row, ...(account.signedIn && row.notReporting && !seat.report.error ? { status: 'Signed in' } : {}), signedIn: account.signedIn, ...(!row.plan && account.plan ? { plan: account.plan } : {}) }
@@ -946,43 +953,40 @@ const statusOf = (view: GoalView, execution: PhoneTeamInput['execution']): Phone
 /** One row per signed-in agent, with the runtime and its report kept for the caller and never sent whole. */
 interface SeatRow extends PhoneSeatUsage {
   readonly runtime: RuntimeId
-  /** The runtime, with the row's number when the agent is signed in more than once: never an account. */
+  /** The runtime's own id. Never with the row's number in it: a phone keeps this. */
   readonly id: string
   readonly report: UsageReport
   /**
    * The words that tell this account from the agent's others, as the Lead says them: the agent's name, the plan when
-   * the source names one, and the account's number when the agent is signed in more than once
+   * the source names one, and the desk's number for the account when another has the same name
    * ("Codex · Pro · account 2"). Never the account's address or handle.
    */
   readonly accountLabel: string
 }
 
+type SeatPorts = Pick<PhoneWorkspacePorts, 'seatName' | 'accountNumber' | 'seatBrand'>
+
 /**
- * One row per signed-in agent. A name shared by several accounts gets a number so the rows can be told apart;
- * the account itself is never part of a row.
+ * One row per signed-in agent. A name shared by several accounts gets the desk's number for each so the rows can be
+ * told apart; the account itself is never part of a row.
  */
-const seatRows = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts['seatName'], seatBrand?: PhoneWorkspacePorts['seatBrand']): SeatRow[] => {
-  const named = reports.flatMap(report => { const name = seatName(report.runtime); return name === null ? [] : [{ report, name }] })
-  const total = new Map<string, number>()
-  for (const { name } of named) total.set(name, (total.get(name) ?? 0) + 1)
-  const seen = new Map<string, number>()
+const seatRows = (reports: readonly UsageReport[], ports: SeatPorts): SeatRow[] => {
+  const named = reports.flatMap(report => { const name = ports.seatName(report.runtime); return name === null ? [] : [{ report, name }] })
   return named.map(({ report, name }) => {
-    const nth = (seen.get(name) ?? 0) + 1
-    seen.set(name, nth)
+    const nth = ports.accountNumber(report.runtime, one => ports.seatName(one) ?? 'Agent')
     const planWide = report.lanes.filter(lane => !lane.scope)
     const short = pick(planWide.filter(lane => lane.windowMinutes !== null && lane.windowMinutes < WEEK_MINUTES), (a, b) => a.windowMinutes! - b.windowMinutes!)
     const week = planWide.find(lane => lane.id === 'weekly') ?? planWide.find(lane => lane.windowMinutes === WEEK_MINUTES)
-    const several = (total.get(name) ?? 0) > 1
     const plan = report.planLabel ?? report.plan
     // A plan name that repeats the account's identity would carry it to the phone; such a plan is left out.
     const planWords = plan && !(report.account && report.account.length >= 3 && plan.includes(report.account)) ? scrub(plan, 40) : null
     return {
       runtime: report.runtime,
-      accountLabel: `${name}${planWords ? ` · ${planWords}` : ''}${several ? ` · account ${nth}` : ''}`,
-      id: several && nth > 1 ? `${report.runtime}:${nth}` : String(report.runtime),
+      accountLabel: `${name}${planWords ? ` · ${planWords}` : ''}${nth === null ? '' : ` · account ${nth}`}`,
+      id: String(report.runtime),
       report,
-      label: several ? `${name} ${nth}` : name,
-      ...brandKeyField(seatBrand?.(report.runtime)),
+      label: nth === null ? name : `${name} ${nth}`,
+      ...brandKeyField(ports.seatBrand?.(report.runtime)),
       // A window with no figure (one refilled since the reading, say) sends none: an older phone reads these.
       windowPercent: short && isLaneKnown(short) ? Math.round(short.usedPercent) : null,
       resetsAt: short?.resetsAt ?? null,
@@ -991,8 +995,8 @@ const seatRows = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts
   })
 }
 
-const seatsOf = (reports: readonly UsageReport[], seatName: PhoneWorkspacePorts['seatName'], seatBrand?: PhoneWorkspacePorts['seatBrand']): PhoneSeatUsage[] =>
-  seatRows(reports, seatName, seatBrand).map(({ label, brand, windowPercent, resetsAt, weekPercent }) => ({ label, ...(brand ? { brand } : {}), windowPercent, resetsAt, weekPercent }))
+const seatsOf = (reports: readonly UsageReport[], ports: SeatPorts): PhoneSeatUsage[] =>
+  seatRows(reports, ports).map(({ label, brand, windowPercent, resetsAt, weekPercent }) => ({ label, ...(brand ? { brand } : {}), windowPercent, resetsAt, weekPercent }))
 
 const pick = (lanes: readonly UsageLane[], compare: (a: UsageLane, b: UsageLane) => number): UsageLane | undefined => [...lanes].sort(compare)[0]
 

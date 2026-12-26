@@ -7,7 +7,7 @@ import { leadOriginText } from '../../lib/lead-time'
 
 const roles = new Map([['implement', 'write'], ['review', 'review']])
 /** A plan role in the words the Lead uses everywhere: what the worker does, never which runtime does it. */
-export const leadRoleWord = (role: string) => roles.get(role) ?? role.replace(/[-_]+/g, ' ')
+const leadRoleWord = (role: string) => roles.get(role) ?? role.replace(/[-_]+/g, ' ')
 const work = (step: LeadAcceptanceContract['steps'][number]) => step.assignments
   .map(assignment => leadRoleWord(assignment.role))
   .filter((word, index, words) => word !== words[index - 1]).join(', then ')

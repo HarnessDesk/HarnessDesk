@@ -63,6 +63,19 @@ describe('runTimeline · a round of several cards', () => {
     assert.deepEqual([...comparisonResults(execution, merged, evidence).notKept], [1])
   })
 
+  /* The Team worked on the project's one branch, so the person approved a change that was there already; the timeline
+     said "Merged" for a merge nobody made. */
+  it('says approved, not merged, for a change approved on the branch it was made on', () => {
+    const { execution, cards, evidence } = comparison()
+    const answered = (already: boolean) => cards.map(card => card.id === 6 ? { ...card, state: 'done' as const, outcome: 'merged',
+      handoff: encodeComparisonMerge({ version: 1, run: execution.id, card: 1, revision: REV.a, commit: REV.a, branch: 'main', at: 1, ...(already ? { already: true as const } : {}) }) } : card)
+    assert.equal(find(rowsOf({ execution, cards: answered(true), evidence }), 'person-4-6').status, 'Approved')
+    assert.equal(find(rowsOf({ execution, cards: answered(false), evidence }), 'person-4-6').status, 'Merged')
+    // The word shown decides nothing: the approved attempt is the one kept, as a merged one is.
+    assert.deepEqual([...comparisonResults(execution, answered(true), evidence).merged], [1])
+    assert.deepEqual([...comparisonResults(execution, answered(true), evidence).notKept], [2])
+  })
+
   it('says how many cards a round asked and how many are answered', () => {
     const rows = rowsOf(comparison())
     assert.partialDeepStrictEqual(find(rows, 'round-1'), { asked: 2, answered: 2 })

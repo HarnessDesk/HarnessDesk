@@ -88,6 +88,11 @@ export const writeAgent = async (stateDir: string, id = 'scout', name = 'Scout')
 }
 
 /** Waits for something the host does after it answers, and says what was awaited when it does not come. */
+/** The person looks at the window. A Lead with nobody there starts nothing on an agent they did not switch on for that. */
+export const personLooks = async (host: Host): Promise<void> => {
+  await host.call('app/here', {})
+}
+
 export const until = async <T>(read: () => Promise<T | null> | T | null, what: string, ms = 5_000): Promise<T> => {
   const deadline = Date.now() + ms
   for (;;) {

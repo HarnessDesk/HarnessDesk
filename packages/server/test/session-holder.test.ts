@@ -48,7 +48,7 @@ interface TwoAccounts {
 
 /** One agent, two accounts — sharing a store unless a suite says otherwise. */
 const twoAccounts = async (
-  options: { readonly shareStore?: boolean } = {},
+  options: { readonly shareStore?: boolean; readonly label?: string } = {},
 ): Promise<TwoAccounts> => {
   const stateDir = await mkdtemp(join(tmpdir(), 'harnessdesk-holder-'))
   const share = options.shareStore ?? true
@@ -60,7 +60,7 @@ const twoAccounts = async (
   const slot = new FakeRuntime({
     id: SLOT,
     name: 'Fake Runtime',
-    accountLabel: 'Jane-Work',
+    accountLabel: options.label ?? 'Jane-Work',
     // The point of the fixture: a second account is a second runtime, and its
     // conversations are the same files unless the test says they are not.
     ...(share ? { sessionStore: STORE } : { sessionStore: '/somewhere/else' }),
@@ -187,6 +187,19 @@ test('a conversation held elsewhere is refused by name, with a code to act on', 
   // both accounts are called "Fake Runtime", and only one of them has it.
   assert.match(failure.message, /Jane-Work/)
   assert.doesNotMatch(failure.message, /active writer/)
+  // Whose sign-in it is stays with the window: a browser's copy of a sentence says the agent.
+  assert.ok(rig.host.accountNames().some(one => one.typed === 'Jane-Work' && !/Jane/.test(one.agent)), JSON.stringify(rig.host.accountNames()))
+})
+
+test('a sign-in that is a key is nobody’s name, and stays out of what is cut from a browser’s sentences', async (t) => {
+  const rig = await twoAccounts({ label: 'API key' })
+  t.after(() => close(rig))
+  const client = await Client.connect(rig.server)
+  t.after(() => client.close())
+  const session = await heldBySlot(rig, client)
+  rig.primary.resumeFailure = new SessionBusyError('This conversation is open in another Fake Runtime.')
+  await assert.rejects(client.call('session/resume', { runtime: PRIMARY, sessionId: session.id }), /API key/)
+  assert.ok(!rig.host.accountNames().some(one => one.typed === 'API key'))
 })
 
 test('an account too busy to say its own name still gets the refusal out', async (t) => {

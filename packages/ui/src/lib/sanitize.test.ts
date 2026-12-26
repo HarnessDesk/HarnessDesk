@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { sanitizeHtml } from './sanitize'
+import { sanitizeHtml, sanitizeText } from './sanitize'
 
 /**
  * Agent output is untrusted. A model can be told to emit HTML, and tool results
@@ -143,5 +143,21 @@ describe('sanitizeHtml', () => {
     expect(out).not.toContain('onerror')
     expect(out).not.toContain('javascript:')
     expect(out).toContain('linktext')
+  })
+})
+
+describe('plain agent text', () => {
+  test.each([
+    ['ANSI colour and title', 'a\x1b[31mb\x1b[0m\x1b]0;title\x07c\x1b]8;;hidden\x1b\\d', 'abcd'],
+    ['control characters', 'a\x01\x08\x0b\x0c\x1f\x7fb\tc', 'ab\tc'],
+    ['literal tag', '<b>bold</b>', '<b>bold</b>'],
+    ['literal ampersand entity', '&amp;', '&amp;'],
+    ['literal encoded tag', '&lt;script&gt;', '&lt;script&gt;'],
+    ['newlines', 'a\r\nb\rc\nd', 'a\nb\nc\nd'],
+    ['NUL', 'a\0b', 'ab'],
+    ['lone surrogates', 'a\ud800b\udfffc', 'a\ud800b\udfffc'],
+    ['long text', '<&>x'.repeat(50_000), '<&>x'.repeat(50_000)],
+  ])('preserves the plain-text result for %s', (_case, input, expected) => {
+    expect(sanitizeText(input)).toBe(expected)
   })
 })

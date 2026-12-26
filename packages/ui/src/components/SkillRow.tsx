@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo, type ReactNode } from 'react'
 
 import type { LibraryEntry } from '@harnessdesk/protocol'
 
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 import { AvatarStack, Button, Chip, CodeText, Dot, InlineParts, ListRow, ListRows, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, Text } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
 import { libraryUpdateFor } from '../lib/library-updates'

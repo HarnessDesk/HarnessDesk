@@ -110,7 +110,7 @@ export const NOT_WIRED = 'Not wired in this web demo — the desktop app does th
 
 /** The follow-up turns: honest about the demo, pointing at the real thing. */
 const FOLLOW_UPS: string[] = [
-  'Fair warning: that first turn was staged. This window is the real HarnessDesk renderer — the same code the desktop app ships — but the agent behind it is a recording with no keys to anything.\n\nThe real desk runs your own Codex, Claude, and Cursor, on your machine, against your repositories. Download it and bring your agents:\n\n' + DOWNLOADS + '\n\nNotarized · no account, ever.',
+  'Fair warning: that first turn was staged. This window is the real HarnessDesk renderer — the same code the desktop app ships — but the agent behind it is a recording with no keys to anything.\n\nThe real desk runs your own Codex, Claude, and Grok Build, on your machine, against your repositories. Download it and bring your agents:\n\n' + DOWNLOADS + '\n\nNotarized · no account, ever.',
   'Still me, still a recording. What you are poking at is the production interface — transcript, approvals, composer — wired to a replayed session instead of a live agent.\n\nTwo things the real desk does that this page cannot: run a second agent beside this one in its own worktree, and hand this conversation to it — goal, files, branch — when a plan runs dry. That second one is the reason it exists. The room further down this page is the board several of them share — staged, since none of them runs here.\n\n' + DOWNLOADS,
   'The demo has exactly one trick and you have now seen it twice. The download for your Mac is notarized, and it never asks you to sign in:\n\n' + DOWNLOADS,
 ]

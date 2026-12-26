@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises'
 import test, { type TestContext } from 'node:test'
 import { createLeadJournal, type LeadJournalRecord, type LeadPermissionContext } from '@harnessdesk/lead'
 import { clientTierFor, parseLeadPresenceRead, sessionId } from '@harnessdesk/protocol'
-import { PHONE_POLICY } from '../src/phone-link.js'
+import { PHONE_POLICY, phoneLinkOff, type PhoneLinkControl } from '../src/phone-link.js'
 import { evidenceDesk } from './fixtures/evidence-desk.js'
 
 /** The real host and its context with a journaled Lead; no child, model or vendor traffic. */
@@ -29,9 +29,9 @@ const rig = async (t: TestContext, previous?: { stateDir: string; repo: Awaited<
 }
 const window = { id: 'window:main', label: 'Desktop' }
 
-test('presence methods answer through the host: a device is marked, the brief is off, an ask is tracked from the journal', async t => {
+test('presence methods answer through the host: a device is marked, the brief is on at half past seven, an ask is tracked from the journal', async t => {
   const r = await rig(t)
-  assert.deepEqual(await r.host.call('lead/brief/read', {}), { enabled: false, at: '07:30' })
+  assert.deepEqual(await r.host.call('lead/brief/read', {}), { enabled: true, at: '07:30' })
   assert.deepEqual(await r.host.call('lead/brief/update', { enabled: true, at: '06:45' }), { enabled: true, at: '06:45' })
   await r.journal.appendReply('Start it?', undefined, { question: 'Start it?', options: [{ id: 'start', label: 'Start it' }, { id: 'later', label: 'Not now' }], recommended: 'start', expiresInMinutes: 30 })
   const view = await r.host.call('lead/presence/read', { device: window, active: true })
@@ -133,4 +133,21 @@ test('Lead recap after a cold restart tells a stopped chat apart from a finished
     [[`${cold.runtime.info.id}:${stopped.id}`, 'stopped'], [`${cold.runtime.info.id}:${finished.id}`, 'done']].sort())
   assert.equal(reads, 0)
   assert.equal(cold.host.registry.all().length, 0)
+})
+
+test('words for the Lead from a browser whose Start work went off while the desk was getting ready are not sent, and it is told why', async t => {
+  const r = await rig(t)
+  let tiers = ['read', 'run']
+  r.host.attachPhoneLink({
+    state: () => ({ ...phoneLinkOff, enabled: true, deskName: 'Studio', deskId: 'desk-1', devices: [{ id: 'browser-1', name: 'Jane’s browser', tiers, kind: 'browser', createdAt: 1, lastSeenAt: null, route: null }] }),
+    onChange: () => () => {}, refresh: () => {}, signIns: { device: () => null, onDevicesChanged: () => () => {}, publish: () => {} },
+  } as unknown as PhoneLinkControl)
+  t.mock.method(r.host.credentials, 'leadStatus', async () => { tiers = ['read']; return { configured: true, protection: 'synthetic cipher' } })
+  t.mock.method(r.host.credentials, 'resolveLead', async () => 'fixture-key')
+  const send = (key: string) => r.host.call('lead/thread/send', { idempotencyKey: key, text: 'Start on the status list', device: { id: 'phone:browser-1', label: 'Jane’s browser' } })
+  await assert.rejects(send('browser-1'), { wireCode: 'tierNotGranted' })
+  assert.equal(r.journal.state.messages.length, 0)
+  t.mock.method(r.host.credentials, 'leadStatus', async () => ({ configured: true, protection: 'synthetic cipher' }))
+  tiers = ['read', 'run']
+  assert.ok((await send('browser-1')).messageId)
 })

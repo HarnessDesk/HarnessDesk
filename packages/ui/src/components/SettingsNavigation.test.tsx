@@ -151,7 +151,7 @@ test('search finds the Lead page by the rows it holds', async () => {
   await renderNavigation(<StoreProvider store={previewStore({ leadAvailable: true })}>
     <SettingsNavigation section="general" onSection={vi.fn()} onBack={vi.fn()} />
   </StoreProvider>)
-  for (const word of ['mention', 'autonomy', 'memory', 'reminder', 'morning brief', 'quiet hours', 'scheduled', 'triggers', 'rules', 'stuck', 'deadline', 'spending limit', 'summarise']) {
+  for (const word of ['mention', 'autonomy', 'memory', 'reminder', 'morning brief', 'quiet hours', 'scheduled', 'triggers', 'rules', 'stuck', 'deadline', 'spending limit', 'runs on', 'away', 'always allowed', 'morning summary']) {
     filter(word)
     expect(row('Lead'), word).not.toBeNull()
   }

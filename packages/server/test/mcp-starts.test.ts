@@ -45,7 +45,7 @@ test('the daily number caps admissions, and is kept on disk for the next desk', 
   assert.equal((await starts.admit()).ok, true)
   const third = await starts.admit()
   assert.equal(third.ok ? null : third.code, 'mcpDailyCap')
-  assert.match(third.ok ? '' : third.detail, /Today's 2 starts from assistants are used\. They reset at midnight\./)
+  assert.match(third.ok ? '' : third.detail, /Today's 2 starts from assistants are used\. They reset at midnight, and the person can change the number in HarnessDesk\./)
   const again = new McpStarts(path, time.clock)
   const view = await again.view()
   assert.deepEqual({ dailyStarts: view.dailyStarts, started: view.started, remaining: view.remaining, revision: view.revision },

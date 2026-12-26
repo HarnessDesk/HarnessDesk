@@ -32,6 +32,15 @@ export type PhoneRelayState = 'off' | 'connecting' | 'connected' | 'unreachable'
  */
 export type PhoneDeviceKind = 'phone' | 'browser' | 'assistant'
 
+/**
+ * One change to a paired browser: one of its two switches, or the person's yes to the words of today for one let in
+ * under older ones. The desk changes that against what it holds, so a window that read the list earlier undoes nothing.
+ * The yes lets it read and turns the rest off.
+ */
+export type BrowserDeviceChange =
+  | { readonly turn: { readonly tier: 'run' | 'answer'; readonly on: boolean } }
+  | { readonly agree: true }
+
 export interface PhoneDeviceView {
   readonly id: string
   /** Absent for a phone. */
@@ -42,6 +51,10 @@ export interface PhoneDeviceView {
   readonly lastSeenAt: number | null
   /** Null while the phone is not connected. */
   readonly route: PhoneRoute | null
+  /** A browser let in under words that did not mention conversations: it reads what they said until the person allows it again. */
+  readonly olderWords?: true
+  /** The switches of a browser that the desk turned off because it had not connected for thirty days, until the person moves each again. */
+  readonly unusedOff?: readonly ('run' | 'answer')[]
   /**
    * Whether a notification can reach this phone while its app is closed: the same answer the phone gets from
    * `phone/alerts/read`, from the account as last heard and the phone's own latest report.
@@ -397,7 +410,14 @@ export interface PhoneMoney {
 /** Who ran it, as the desk presents the agent; `model` only where the desk knows it. */
 export interface PhoneAgentLabel {
   readonly name: string
+  /**
+   * The agent itself, on a session, a conversation, and a Team's seats, steps and reviews, where `name` is the name of the account it runs on and may
+   * be one the person typed. A browser is sent this as the name. Left out elsewhere and by an older desk.
+   */
+  readonly agent?: string
   readonly model?: string
+  /** `model` again, on a Team's seats, where nothing of an account's name can be in it. A browser is sent this as the model. */
+  readonly runs?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -535,9 +555,11 @@ export interface PhoneWorkLane {
 export interface PhoneWorkAllowance {
   /** Confirmed sign-in is independent of whether the service exposes a meter. Omitted when unverified. */
   readonly signedIn?: boolean
-  /** Unique per row: an agent signed in twice sends two ids. */
+  /** The account's own runtime id, the same as on `PhoneAgentChoice`: a phone may keep it. Desks before this one put the shown number after it (`codex-1a2b:2`). */
   readonly id: string
   readonly name: string
+  /** The agent itself, numbered when it is signed in more than once: `name` may be one the person typed. A browser is sent this as the name. */
+  readonly agent?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -779,6 +801,11 @@ export interface PhonePermissionControl {
   readonly hint?: string
   readonly value: string
   readonly choices: readonly PhonePermissionChoice[]
+  /**
+   * Which of `choices` a paired browser may pick: `value`, and what is more careful than it by the rule a running
+   * session's control is changed by. A browser is sent those choices and not this list; a phone picks as before.
+   */
+  readonly careful?: readonly string[]
 }
 
 /**
@@ -805,6 +832,8 @@ export interface PhoneAgentChoice {
   readonly loading?: true
   readonly id: string
   readonly name: string
+  /** As on `PhoneWorkAllowance`. */
+  readonly agent?: string
   /**
    * Which mark to draw beside the agent: a lobe-icons key from `brandForRuntime` ("codex", "claudecode"), the same one
    * the desktop draws, matching `RUNTIME_BRAND_KEY` (lower-case letters and digits, at most 32). A key, never a label.
@@ -1023,6 +1052,8 @@ export interface PhoneQuestionCard {
 export interface PhoneWorkThread {
   readonly questions?: readonly PhoneQuestionCard[]
   readonly usedTokens?: number
+  /** The tokens in the model's context now, and how many it holds. Left out when the agent does not say both. */
+  readonly context?: { readonly used: number; readonly size: number }
   /** Recent activity is retained by the host but is not yet safely saved. */
   readonly historyPending?: boolean
   /** Present only for chats the host records as Lead-managed. */
@@ -1226,8 +1257,18 @@ export interface BrowserWorkItem {
   readonly phase: PhoneWorkPhase
   readonly line: string
   readonly updatedAt: number
-  /** A Team's latest Flow run in its light form, without who started it. */
-  readonly team?: { readonly run?: { readonly id: string; readonly state: PhoneRunState; readonly needs: number } }
+  /** A Team's display labels and latest Run. Older desks may omit this or either part. */
+  readonly team?: {
+    /** Up to eight distinct agent labels, in seat order, even before a Run. Absent on older desks. */
+    readonly agents?: readonly { readonly name: string; readonly brand?: string }[]
+    readonly run?: {
+      readonly id: string
+      readonly state: PhoneRunState
+      readonly needs: number
+      /** Recorded progress in Flow order, as on a phone. Absent on older desks. */
+      readonly path?: readonly PhoneRunPathStep[]
+    }
+  }
 }
 
 /**
@@ -1244,14 +1285,16 @@ export interface BrowserWorkSnapshot {
 export interface BrowserRunNeed {
   readonly kind: PhoneRunNeed['kind']
   readonly title: string
+  /** What is asked, on an approval or a question. Never on what waits at the desk, whose words are the desk's own. */
   readonly detail?: string
   readonly risk?: 'low' | 'high'
 }
 
 /**
  * A Team's latest Flow run as a paired browser reads it (its `workspace/team/run/read`). Built by naming what goes
- * in, as the rows are: the phone's page without the name of whoever started the Run and without each need's `session`
- * and `request`, which only the answer calls take and a browser can never make. A field added to the phone's page
+ * in, as the rows are: the phone's page without the name of whoever started or stopped the Run, without the desk's own
+ * sentence for why it stopped or stalled (it can name accounts), and without each need's `session` and `request`, which
+ * only the answer calls take and a browser can never make. A field added to the phone's page
  * later reaches no browser unless it is added here.
  */
 export interface BrowserTeamRun {
@@ -1262,13 +1305,16 @@ export interface BrowserTeamRun {
   readonly startedAt?: number
   readonly endedAt?: number
   readonly state: PhoneRunState
-  readonly reason?: string
+  readonly stoppedBy?: PhoneRunStopper
   readonly needs: readonly BrowserRunNeed[]
+  /** Bounded display data for the whole Flow, shared with phones. Absent on older desks. */
+  readonly plan?: PhoneRunPlan
   readonly steps: readonly PhoneRunStep[]
   readonly subject: PhoneTeamRun['subject']
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: PhoneTeamRun['landing']
+  readonly landedInPlace?: PhoneTeamRun['landedInPlace']
 }
 
 // ---------------------------------------------------------------- the phone's door: a saved Flow as a Team run
@@ -1486,12 +1532,40 @@ export interface PhoneStartReceipt {
 
 export type PhoneRunState = 'running' | 'needs-you' | 'checks-failed' | 'changes-requested' | 'ready' | 'stopped' | 'done'
 
+/**
+ * One step's recorded progress in the order the Flow declares its steps, as the desk's Teams board reads it. `waiting`
+ * is a step that waits for the person: a question, a card its seat blocked by hand with a reason, or waiting replies that
+ * were held. `blocked` is one that waits for evidence or stands in a stalled Run.
+ */
+export interface PhoneRunPathStep {
+  readonly name: string
+  readonly state: 'done' | 'working' | 'waiting' | 'blocked' | 'stopped' | 'future'
+}
+
+/** The Flow's labels and named routes, with indexes into `steps`. */
+export interface PhoneRunPlan {
+  readonly steps: readonly {
+    readonly name: string
+    readonly kind: PhoneRunStep['kind']
+    /** Seat count, sent only above one. */
+    readonly count?: number
+  }[]
+  readonly links: readonly {
+    readonly from: number
+    readonly to: number
+    readonly word?: string
+  }[]
+  readonly start: number
+}
+
 export interface PhoneTeamRunLight {
   /** The Run ID. */
   readonly id: string
   readonly state: PhoneRunState
   /** How many things wait on the person. */
   readonly needs: number
+  /** Up to 40 step labels and states, shared with browsers. Absent on older desks. */
+  readonly path?: readonly PhoneRunPathStep[]
   readonly fromPhone?: true
 }
 
@@ -1508,8 +1582,10 @@ export interface PhoneRunNeed {
   readonly risk?: 'low' | 'high'
 }
 
-/** One round the Run opened. A Run's later steps depend on answers, so none is listed ahead. */
+/** One round the Run opened. Future steps are described in the optional plan. */
 export interface PhoneRunStep {
+  /** Index in the plan, sent to phones and browsers when the plan is available. Absent on older desks. */
+  readonly at?: number
   readonly n: number
   readonly role: string
   readonly kind: 'agent' | 'check' | 'person' | 'host'
@@ -1550,6 +1626,8 @@ export interface PhoneRunReview {
   readonly stale: boolean
 }
 
+export type PhoneRunStopper = 'person' | 'assistant' | 'lead' | 'desk'
+
 /**
  * A Team's latest Flow run as a phone reads it. Every state here is derived by the host from what it recorded: a
  * check's exit status and commit, a review's verdict and commit, the head of the writing seat's checkout. Never from
@@ -1566,13 +1644,26 @@ export interface PhoneTeamRun {
   readonly endedAt?: number
   readonly state: PhoneRunState
   readonly reason?: string
+  /**
+   * Who stopped it, for a Run that was stopped: the person, at the window, a command line or a phone; an assistant
+   * working at the desk; the Lead; or the desk itself. Absent for a Run that is going or ended any other way.
+   */
+  readonly stoppedBy?: PhoneRunStopper
+  /** What that assistant calls itself. */
+  readonly stoppedByName?: string
   readonly needs: readonly PhoneRunNeed[]
+  /** The same recorded progress as the row. Absent on older desks. */
+  readonly path?: readonly PhoneRunPathStep[]
+  /** The declared steps and links, also sent to browsers. Absent on older desks or over 40 steps or 120 links. */
+  readonly plan?: PhoneRunPlan
   readonly steps: readonly PhoneRunStep[]
   /** The commit the Run's change is on now. Null before a writer commits, while uncommitted work remains, or with several candidates. */
   readonly subject: { readonly commit: string | null; readonly branch?: string; readonly candidates: number }
   readonly checks: readonly PhoneRunCheck[]
   readonly reviews: readonly PhoneRunReview[]
   readonly landing: 'not-ready' | 'waiting-for-you' | 'landed'
+  /** With `landed`: the change was made on the branch it belongs on, so the person approved it there and nothing was merged. */
+  readonly landedInPlace?: true
 }
 
 /**

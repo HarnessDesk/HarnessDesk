@@ -45,7 +45,6 @@ import {
   HOST_APPROVALS_FOLDERS_SNAPSHOT_PREFERENCE,
   HOST_APPROVALS_OPTION_ID,
   carryOnPolicyOf,
-  whenOutForChoice,
   type CarryOnDecision,
   type CarryOnIncidentView,
   type CarryOnKey,
@@ -226,10 +225,10 @@ import {
 
 import { staleDefaults, type StaleDefault } from '../lib/composer-slots'
 import { accountKey, accountName, agentKeyOf, type AccountPrefs, type AccountPrefsMap } from '../lib/accounts'
-import { canTakeTurn, inPoolOrder, nextInPool, readAccountPools, runtimeOut, whenOutOf, type AccountPool } from '../lib/account-pool'
+import { readAccountPools, type AccountPool } from '../lib/account-pool'
 import { invalidateInstalledAgents } from '../lib/first-run'
 import { canBeFixedInATerminal, readyInsteadOf } from '../lib/readiness'
-import { carryOnInboxTitle, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
+import { carryOnInboxTitle, carryOnKept, CARRY_ON_STOPPED_BEFORE, keptCarryOnWords, turnRefusedForBilling } from '../lib/carry-on'
 import type { ApprovalResponseResult } from '../lib/needs-you'
 import { isAvatarId } from '../lib/avatars'
 import { applyProfile, readAppIcon, readProfile, sameProfile, storedProfile, type ProfilePatch } from '../lib/profile'
@@ -483,6 +482,16 @@ interface TerminalOpenOptions {
   readonly size?: TerminalSize
   /** Adds the terminal's tab without selecting it: what the person was looking at stays in front. */
   readonly background?: boolean
+}
+
+/**
+ * What opening a folder is held to: only the folder a person was shown, and, with `listed`, only one that is still a
+ * project. With `atWork` its work comes up, and not a page left open over it.
+ */
+interface ProjectOpening {
+  readonly expectedFolder?: WorkspaceFolderBinding | undefined
+  readonly listed?: true
+  readonly atWork?: true
 }
 
 interface WorkspaceDraft {
@@ -792,7 +801,6 @@ export class AppStore {
     }
     if (revision !== this.#carryOnRulesRevision) return 'overtaken'
     this.#patch({ carryOnPolicy: carryOnPolicyOf(preferences), accountPools: readAccountPools(preferences['accountPools']) })
-    this.#followPool(this.#snapshot.usage)
     return 'applied'
   }
 
@@ -823,7 +831,6 @@ export class AppStore {
     this.#patch({ carryOnPolicy })
     const kept = await this.#writingCarryOnRules(() => this.#writePreference({ [CARRY_ON_PREFERENCE]: carryOnPolicy }, 'What happens when a usage limit is reached'))
     if (!kept && this.#snapshot.carryOnPolicy === carryOnPolicy) this.#patch({ carryOnPolicy: before })
-    if (kept) this.#followPool(this.#snapshot.usage)
     return kept
   }
 
@@ -897,11 +904,10 @@ export class AppStore {
 
   /** Marks read every kept carry-on question this window no longer sees asked. */
   #settleAnsweredCarryOn(): void {
-    const asked = new Set([...this.#snapshot.carryOnIncidents.values()].filter(entry => entry.state === 'asked').map(entry => entry.incidentId))
+    const asked = new Set([...this.#snapshot.carryOnIncidents.values()].filter(entry => entry.state === 'asked').map(carryOnKept))
     const answered = this.#snapshot.inbox.filter(entry => {
       if (entry.read || entry.kind !== 'usage:carry-on') return false
-      const match = /^carry-on:(.+):asked$/.exec(entry.id)
-      return match !== null && !asked.has(match[1]!)
+      return /^carry-on:.+:(?:asked|back)$/.test(entry.id) && !asked.has(entry.id)
     })
     if (answered.length > 0) this.#setInbox(answered.reduce((inbox, entry) => markedRead(inbox, entry.id), this.#snapshot.inbox))
   }
@@ -942,12 +948,16 @@ export class AppStore {
       throw error
     }
     if (fresh(sessionKey(incident.runtime, incident.sessionId))) this.#carryOnChanged(incident, { runtime: incident.runtime, sessionId: incident.sessionId }, stamp)
-    if (decision.always) {
+    // The host saved the answer as the rule, and pushes no preference back: shown here as it was saved. Going on now,
+    // and another account of the same agent, are for this once.
+    const picked = decision.target === undefined ? undefined : before?.others.find(one => one.runtime === decision.target)
+    const rule = decision.choice === 'continue' || (decision.choice === 'switch' && picked?.sameAgent) ? null : decision.choice === 'switch' ? 'handoff' : decision.choice
+    if (decision.always && rule) {
       const scope = before?.alwaysScope ?? incident.alwaysScope
-      if (scope === 'desk') this.#patch({ carryOnPolicy: { ...this.#snapshot.carryOnPolicy, onLimit: decision.choice } })
+      if (scope === 'desk') this.#patch({ carryOnPolicy: { ...this.#snapshot.carryOnPolicy, onLimit: rule } })
       else {
         const agent = agentKeyOf(incident.runtime, this.#snapshot.runtimes)
-        this.#patch({ accountPools: { ...this.#snapshot.accountPools, [agent]: { ...this.#snapshot.accountPools[agent], whenOut: whenOutForChoice(decision.choice) } } })
+        this.#patch({ accountPools: { ...this.#snapshot.accountPools, [agent]: { ...this.#snapshot.accountPools[agent], whenOut: rule } } })
       }
     }
     return incident
@@ -978,13 +988,13 @@ export class AppStore {
 
   #keepCarryOn(previous: CarryOnIncidentView | undefined, incident: CarryOnIncidentView | null): void {
     // An answered question is no longer waiting on anybody.
-    if (previous?.state === 'asked' && (incident?.state !== 'asked' || incident.incidentId !== previous.incidentId)) {
-      const asked = `carry-on:${previous.incidentId}:asked`
+    if (previous?.state === 'asked' && (incident?.state !== 'asked' || carryOnKept(incident) !== carryOnKept(previous))) {
+      const asked = carryOnKept(previous)
       if (this.#snapshot.inbox.some(entry => entry.id === asked && !entry.read)) this.markInboxRead(asked)
     }
-    if (!incident || incident.owner !== 'chat' || (previous?.incidentId === incident.incidentId && previous.state === incident.state)) return
+    if (!incident || incident.owner !== 'chat' || (previous && carryOnKept(previous) === carryOnKept(incident))) return
     const title = carryOnInboxTitle(incident)
-    const id = `carry-on:${incident.incidentId}:${incident.state}`
+    const id = carryOnKept(incident)
     if (!title || surfaceFor(this.#snapshot.noticePolicy, 'usage:carry-on') === null) return
     // Kept once: keeping again would mark a read copy unread.
     if (this.#snapshot.inbox.some(entry => entry.id === id)) return
@@ -997,6 +1007,11 @@ export class AppStore {
       at: Date.now(),
       from: { runtime: incident.runtime, sessionId: incident.sessionId, name: incident.from.name },
     })
+  }
+
+  /** Tells the desk the person is using this window. A desk that does not know the word goes on without it. */
+  async personHere(): Promise<void> {
+    try { await this.transport.request('app/here', {}) } catch { /* Said again within the minute, while the window is used. */ }
   }
 
   /** Whether this desk lets local clients answer on the person's behalf. */
@@ -2059,7 +2074,7 @@ export class AppStore {
           this.#patch({ harnessDeskAccount: notification.params.status })
         }
         if (notification.method === 'app/features/changed') { ++this.#featureRevision; this.#applyFeatures(notification.params) }
-        if (this.#snapshot.leadAvailable) this.lead.changed(notification)
+        this.lead.changed(notification)
         if (this.#snapshot.features?.mobile && !this.#snapshot.features.problem) this.phone.changed(notification)
         this.assistants.changed(notification)
         if (notification.method === 'runtime/defaultsChanged') {
@@ -2178,7 +2193,7 @@ export class AppStore {
             ...(unverified ? { accountsByRuntime: { ...this.#snapshot.accountsByRuntime, [id]: { accounts: [], signInMethods: previous?.signInMethods ?? [], unchecked: true } } } : {}),
           })
           // A sibling that came back may be where a spent account's sessions go.
-          this.#followPool(this.#snapshot.usage)
+          this.#startOnReadyRuntime()
           // `health` stays the *active* runtime's; taking any runtime's would
           // let a second account still starting up report the one you are
           // using as unavailable.
@@ -2384,7 +2399,7 @@ export class AppStore {
           this.#patch({ usage })
           this.#syncUsageLimits()
           this.#announceUsage(before, usage)
-          this.#followPool(usage)
+          this.#startOnReadyRuntime()
         }
         if (notification.method === 'usage/removed') {
           const { runtime, account } = notification.params
@@ -2395,7 +2410,7 @@ export class AppStore {
             ),
           })
           // A sibling whose spent report went away is not out any more.
-          this.#followPool(this.#snapshot.usage)
+          this.#startOnReadyRuntime()
         }
         if (notification.method === 'usage/scanProgress') {
           this.#patch({ scan: notification.params.progress })
@@ -2732,6 +2747,9 @@ export class AppStore {
     } catch { /* Unsupported or disconnected: keep the estimate unverified. */ }
   }
 
+  /** The window's own last project is back, or there was none. */
+  #started: Promise<unknown> = Promise.resolve()
+
   async connect(): Promise<void> {
     // The host can replay full sessions before the saved workspace is known.
     // Wait until its panes own their transcripts before requesting eviction
@@ -2742,6 +2760,7 @@ export class AppStore {
       this.#pendingStartupLayouts--
       this.#scheduleTranscriptPressure()
     })
+    this.#started = workspace.catch(() => {})
     await Promise.all([
       workspace,
       preferences.then(({ history }) => Promise.all([
@@ -3519,6 +3538,30 @@ export class AppStore {
   }
 
   /**
+   * Goes to a project an assistant opened HarnessDesk on. A window that has only just started first has its own last
+   * project back, so that does not land on top of this one. Nothing moves when the window is in the project already or
+   * in one of its worktrees, or when the person goes somewhere else meanwhile. One they have closed since is not opened
+   * again: opening it is what adds it. Nor is one whose folder only they can open again. What comes up is the project's
+   * work: its saved panes can hold another page over them, such as Teams.
+   */
+  async showProject(path: string): Promise<void> {
+    await this.#started
+    const navigation = this.#navigationEpoch
+    const listed = await this.transport.request('workspace/recent', {}).catch(() => [])
+    const project = listed.find(one => one.path === path && !one.requiresOpen)
+    const here = this.#snapshot.workspace
+    if (!project || navigation !== this.#navigationEpoch || here?.path === path
+      || (here?.repo?.worktree && [path, project.realPath].includes(here.repo.root))) return
+    const expectedFolder = workspaceFolderAt(project)
+    await this.openWorkspace(path, { listed: true, atWork: true, ...(expectedFolder ? { expectedFolder } : {}) })
+  }
+
+  /** Adds the folder a person was asked about, and goes there: an assistant opened HarnessDesk on it. */
+  goToAddedProject(folder: WorkspaceFolderBinding): Promise<boolean> {
+    return this.openWorkspace(folder.path, { atWork: true, expectedFolder: folder })
+  }
+
+  /**
    * "New session" from the shell (the left column, ⌘N, the palette): a fresh
    * draft in the project. When the window is in a linked worktree, which is
    * where opening the last conversation left it, the draft starts from the
@@ -3556,7 +3599,7 @@ export class AppStore {
     } else {
       const picker = options?.contextPicker
       const selected = await this.#selectWorkspace(path, picker !== undefined,
-        projectActionFolder(this.#snapshot, path) ?? { path }, picker)
+        { expectedFolder: projectActionFolder(this.#snapshot, path) ?? { path } }, picker)
       if (picker !== undefined) return
       if (selected !== this.#navigationEpoch || this.#snapshot.workspace?.path !== path) return
     }
@@ -3894,7 +3937,7 @@ export class AppStore {
     this.#patch({ accountsByRuntime })
     this.#scheduleAccountRetry()
     // A sibling just signed in may be where a spent account's sessions go.
-    this.#followPool(this.#snapshot.usage)
+    this.#startOnReadyRuntime()
   }
 
   /**
@@ -4362,7 +4405,7 @@ export class AppStore {
       this.#retireSupersededUsage(this.#snapshot.usage)
       // A host with a fresh reading cached answers here and sends no update,
       // so a spent account found at connect is the pool's to move too.
-      this.#followPool(this.#snapshot.usage)
+      this.#startOnReadyRuntime()
     } catch {
       // A host that cannot answer leaves the last reading in place; the cards
       // show their own age, which is the honest thing to show.
@@ -4500,7 +4543,7 @@ export class AppStore {
       this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
-      this.#followPool(usage)
+      this.#startOnReadyRuntime()
     } catch {
       // Same as above: keep what we have rather than blank the screen.
     }
@@ -7899,7 +7942,7 @@ export class AppStore {
   /** Brings back the panels saved for this workspace, or starts with one empty pane. */
   #restoreLayout(workspace: string | null, selected?: { workspace: WorkspaceEntry } & (
     { conversation: SessionKey } | { contextPicker: string }
-  ), held?: WorkspaceDraft, keepPage?: PageDestination): void {
+  ), held?: WorkspaceDraft, keepPage?: PageDestination | 'work'): void {
     this.#navigationEpoch += 1
     const raw = workspace ? this.#layouts?.[workspace] : null
     const saved = readWorkbench(raw, this.#snapshot.windowHeight, this.#snapshot.leadAvailable)
@@ -7944,7 +7987,9 @@ export class AppStore {
       : draft ? { ...restored, main: { root: draft, focused: draft.id, expanded: null },
         navigation: visitDestination(restored.navigation, destinationOf(draftView)) }
         : restored
-    const destination = keepPage ? { ...target, navigation: visitDestination(target.navigation, keepPage) } : target
+    const main = focusedPane(target.main).view
+    const page = keepPage !== 'work' ? keepPage : main.kind === 'conversation' || main.kind === 'room' ? destinationOf(main) : undefined
+    const destination = page ? { ...target, navigation: visitDestination(target.navigation, page) } : target
     const workbench = settleConversationTool(destination, effectiveWindowMode(this.#snapshot.windowMode, destination) === 'editor', true)
     const draftIds = this.#draftIdsFor(workbench.main, (pane) => !picker && pane === draft?.id)
     const draftId = draftIdOf({ layout: workbench.main, draftIds })
@@ -7959,7 +8004,8 @@ export class AppStore {
       // The composer must see the picker and its draft at the same time.
       ...(picker && selected ? this.#newDraftFields(draftId, picker, selected.workspace) : {}),
     })
-    if (selected || draft || keepPage) this.#keepWorkbench(this.#snapshot.workbench)
+    // Its work asked for and already in front changes nothing, and the panes another window saved since are newer.
+    if (selected || draft || (keepPage === 'work' ? destination.navigation !== target.navigation : keepPage)) this.#keepWorkbench(this.#snapshot.workbench)
     for (const view of migration?.legacyRoutes ?? []) {
       if (view.kind === 'board') this.openTeamBoard(view.room)
     }
@@ -8464,7 +8510,7 @@ export class AppStore {
     if (!this.#canUseProjectFolder(root)) return false
     const here = workspaceFolderAt(this.#snapshot.workspace, root)
     if (!here && this.#snapshot.workspace?.path !== root) {
-      if (await this.#selectWorkspace(root, false, expected ?? { path: root }) === null) return false
+      if (await this.#selectWorkspace(root, false, { expectedFolder: expected ?? { path: root } }) === null) return false
     } else if (expected) {
       const navigation = this.#navigationEpoch
       const verified = await this.transport.request('workspace/verifyFolder', { folder: expected }).catch(() => null)
@@ -8980,13 +9026,15 @@ export class AppStore {
     let trigger = this.#findingsRefreshers.get(goal)
     if (!trigger) {
       trigger = coalesce(() => {
+        const revisions = this.#snapshot.findingRevisions
+        this.#patch({ findingRevisions: new Map(revisions).set(goal, (revisions.get(goal) ?? 0) + 1) })
         const current = this.#snapshot.findings.get(goal)
         if (current) void this.loadFindings(goal, current.filter)
         for (const run of this.#findingRunReads(goal)) void this.#refreshFindingRun(goal, run).catch(() => {})
       })
       this.#findingsRefreshers.set(goal, trigger)
     }
-    if (this.#snapshot.findings.has(goal) || this.#findingRunReads(goal).length) trigger()
+    trigger()
   }
 
   #findingRunsRefreshers = new Map<string, () => void>()
@@ -11669,7 +11717,7 @@ export class AppStore {
       })
       cacheTextSize(this.#snapshot.textSize)
       // Usage may have arrived first; the saved rule applies to it now.
-      this.#followPool(this.#snapshot.usage)
+      this.#startOnReadyRuntime()
       setDockIcon(isAvatarId(appIcon) ? appIcon : null)
     } catch {
       // Preferences are a convenience; their absence must not block startup —
@@ -11857,9 +11905,9 @@ export class AppStore {
    * Switches workspace. The panes belong to a workspace, so the previous
    * layout is put away and this one's comes back.
    */
-  async openWorkspace(path: string, { preserveDraft = false, keepPage }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination } = {}): Promise<boolean> {
+  async openWorkspace(path: string, { preserveDraft = false, keepPage, ...bound }: { readonly preserveDraft?: boolean; readonly keepPage?: PageDestination } & ProjectOpening = {}): Promise<boolean> {
     if (keepPage && this.#snapshot.workbench.navigation.current !== keepPage) return false
-    return await this.#selectWorkspace(path, preserveDraft, undefined, undefined, keepPage) !== null
+    return await this.#selectWorkspace(path, preserveDraft, bound, undefined, keepPage) !== null
   }
 
   /**
@@ -11869,7 +11917,7 @@ export class AppStore {
    * `expectedFolder`, only the folder a person was shown is opened, and not another put in its place since.
    */
   async reopenWorkspaceInPlace(path: string, expectedFolder?: WorkspaceFolderBinding): Promise<boolean> {
-    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, expectedFolder) !== null
+    if (path === this.#snapshot.workspace?.path) return await this.#selectWorkspace(path, false, { expectedFolder }) !== null
     this.#workspaceOpensPending += 1
     this.#workspaceReconcileNeeded = true
     try {
@@ -11884,12 +11932,12 @@ export class AppStore {
   }
 
   /** The navigation that installed the workspace, for actions continuing in its panes. */
-  #selectWorkspace(path: string, preserveDraft = false, expectedFolder?: WorkspaceFolderBinding, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
+  #selectWorkspace(path: string, preserveDraft = false, bound: ProjectOpening = {}, contextPicker?: string, keepPage?: PageDestination): Promise<number | null> {
     const draft = preserveDraft ? this.#draftForWorkspaceChoice() : undefined
     const previous = this.#conversationWorkspaceSource?.navigation === this.#navigationEpoch
       ? this.#conversationWorkspaceSource : undefined
     const navigation = ++this.#navigationEpoch
-    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, expectedFolder, contextPicker, keepPage })
+    return this.#openWorkspace(path, () => navigation === this.#navigationEpoch, undefined, previous, undefined, { draft, ...bound, contextPicker, keepPage })
   }
 
   #draftForWorkspaceChoice(): WorkspaceDraft | undefined {
@@ -11930,13 +11978,13 @@ export class AppStore {
   }
 
   /** Apply the folder and requested conversation together, before restoring anything else. */
-  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, contextPicker, keepPage }: { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly expectedFolder?: WorkspaceFolderBinding; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
+  async #openWorkspace(path: string, current: () => boolean, conversation?: SessionKey, previous?: { path: string | null; workbench: Workbench }, onError?: (error: unknown) => void, { preserveLayout = false, draft, expectedFolder, listed, atWork, contextPicker, keepPage }: ProjectOpening & { readonly preserveLayout?: boolean; readonly draft?: WorkspaceDraft; readonly contextPicker?: string; readonly keepPage?: PageDestination } = {}): Promise<number | null> {
     // Overlapping host mutations can finish in either order, even when their
     // renderer replies are discarded. Reassert the final choice once quiet.
     if (this.#workspaceOpensPending > 0) this.#workspaceReconcileNeeded = true
     this.#workspaceOpensPending += 1
     try {
-      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}) })
+      const workspace = await this.transport.request('workspace/open', { path, ...(expectedFolder ? { expectedFolder } : {}), ...(listed ? { listed } : {}) })
       if (!current()) {
         this.#workspaceReconcileNeeded = true
         return null
@@ -11994,7 +12042,7 @@ export class AppStore {
         }
         this.#patch({ workspace })
         // A destination with saved panes gets them back, with the draft in main.
-        if ((!preserveLayout || saved) && (this.#layouts || draft || keepPage)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft, keepPage)
+        if ((!preserveLayout || saved) && (this.#layouts || draft || keepPage || atWork)) this.#restoreLayout(workspace.path, undefined, saved ? draft ?? this.#draftForWorkspaceChoice() : draft, atWork ? 'work' : keepPage)
       }
       const selected = this.#navigationEpoch
       await this.loadWorkspaces()
@@ -12530,7 +12578,6 @@ export class AppStore {
     else accountPools[agent] = merged
     this.#patch({ accountPools })
     void this.#writingCarryOnRules(() => this.#writePreference({ accountPools }, 'The account order'))
-    this.#followPool(this.#snapshot.usage)
   }
 
   /** Account names only, everywhere an account is drawn. */
@@ -12547,8 +12594,7 @@ export class AppStore {
    * reached". So until the person picks one (or a saved pick is restored),
    * each fresh reading of accounts or usage asks again, and a runtime that
    * cannot run gives way to the first that reads ready — never saved, and
-   * never under a conversation on screen. Runs where the pool does, because
-   * those are the moments a reading changes.
+   * never under a conversation on screen.
    */
   #startOnReadyRuntime(): void {
     if (this.#runtimePicked || !this.#snapshot.preferencesLoaded || this.#snapshot.activeSessionKey !== null) return
@@ -12557,46 +12603,6 @@ export class AppStore {
     if (this.#snapshot.defaultRuntime != null && this.#snapshot.activeRuntime !== this.#snapshot.defaultRuntime) return
     const next = readyInsteadOf(this.#snapshot.activeRuntime, this.#snapshot.runtimes, this.#snapshot)
     if (next) void this.selectRuntime(next, { remember: false })
-  }
-
-  /**
-   * When the account new sessions run as is out and its agent's rule says to
-   * use the next one, new sessions move there — once, and said once. Only
-   * the pick for new sessions moves: an open conversation stays where its
-   * thread lives, and the banner over it still offers to continue elsewhere.
-   * Nothing moves to an account that could not take a turn either, so an
-   * agent whose every account is out stays put and says so the usual way.
-   */
-  #followPool(reports: readonly UsageReport[]): void {
-    this.#startOnReadyRuntime()
-    // The default for new sessions, not a draft's own pick (#2421): a draft
-    // switched for itself neither moves the default nor hides that it is out.
-    const active = defaultRuntimeOf(this.#snapshot)
-    if (!active || !runtimeOut(active, reports)) return
-    const runtimes = this.#snapshot.runtimes
-    const agent = agentKeyOf(active, runtimes)
-    const pool = this.#snapshot.accountPools[agent]
-    if (whenOutOf(pool, this.#snapshot.carryOnPolicy) !== 'next') return
-    const siblings = inPoolOrder(runtimes.filter((entry) => agentKeyOf(entry.id, runtimes) === agent), pool, { reports, now: Date.now() })
-    const usable = (runtime: RuntimeId): boolean => {
-      const entry = siblings.find((sibling) => sibling.id === runtime)
-      return entry !== undefined && !runtimeOut(runtime, reports) && canTakeTurn(entry, this.#snapshot)
-    }
-    // The soonest-reset order is a ranking, not a queue to walk: take its best usable account.
-    const next = pool?.pace === 'soonest' ? siblings.find((sibling) => sibling.id !== active && usable(sibling.id)) ?? null : nextInPool(siblings, active, usable)
-    if (!next) return
-    const name = (runtime: RuntimeId): string => {
-      const agentName = runtimes.find((entry) => entry.id === runtime)?.presentation.name ?? String(runtime)
-      const account = this.#snapshot.accountsByRuntime[runtime]?.accounts[0]
-      return account ? accountName(account, this.#snapshot.accountPrefs[accountKey(runtime, account)], agentName, this.#snapshot.hideAccountAddresses) : agentName
-    }
-    if (this.#snapshot.activeRuntime === active) void this.selectRuntime(next.id)
-    else {
-      // The draft on screen keeps its own agent; only the saved default moves.
-      this.#patch({ defaultRuntime: next.id })
-      void this.#writePreference({ activeRuntime: next.id }, 'The runtime you picked')
-    }
-    this.infoNotice('info', `${name(active)} reached its limit. New sessions use ${name(next.id)}.`, 'usage:switched')
   }
 
   /** Shared diff choices, applied immediately and saved with the person's other preferences. */

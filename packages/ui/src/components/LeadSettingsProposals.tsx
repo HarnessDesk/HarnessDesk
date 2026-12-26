@@ -1,12 +1,12 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { LEAD_AUTONOMY_LABELS, LEAD_RULE_TITLES, leadDisplayName, type LeadAutonomyMode, type LeadName, type LeadRuleSectionId, type LeadSettingsProposal } from '@harnessdesk/protocol'
+import { LEAD_AUTONOMY_LABELS, LEAD_AUTONOMY_MODE_LABELS, LEAD_RULE_TITLES, leadDisplayName, type LeadName, type LeadRuleSectionId, type LeadSettingsProposal } from '@harnessdesk/protocol'
 import { Button, Chip, CodeText, InlineParts, Row, Rows, Text } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { useStore } from '../state/context'
 import { leadRefusalText } from './lead-refusals'
 import { leadRuleDiff } from './lead-rules-diff'
 
-const MODE: Record<LeadAutonomyMode, string> = { off: 'Off', observe: 'Observe', act: 'Act' }
+const MODE = LEAD_AUTONOMY_MODE_LABELS
 
 /**
  * When an applied change holds, said on the card because a mode and a rule section take effect differently. The card

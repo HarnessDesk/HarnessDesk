@@ -4,8 +4,8 @@ import { Button } from '../ui/button'
 import { CopyButton } from './CopyButton'
 import { Children, Fragment, createContext, createElement, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type FocusEventHandler, type HTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 
-import { READINESS_LABEL, type Readiness } from '../../lib/readiness'
-import { type Tint as AccountTint } from '../../lib/accounts'
+import { READINESS_LABEL, type Readiness } from '../../lib/readiness-label'
+import { type Tint as AccountTint } from '../../lib/account-tint'
 import { ArrowLeftIcon, CheckIcon, ChevronIcon, CrossIcon, FilterIcon, SearchIcon, StaleIcon } from '../../components/Icons'
 import { HarnessMark } from '../../components/BrandIcons'
 import { appIconSrc, avatarSrc, hasAppIconPlate, hasAvatarPlate } from '../../lib/avatars'
@@ -125,6 +125,14 @@ export const Dot = ({
     </span>
   )
 }
+
+/**
+ * An icon that says how something came out: the glyph names it, the tone judges it. It stands where a dot or a spinner
+ * would, at the start or the end of a row. Name it with `aria-label` when no words beside it say the same.
+ */
+export const OutcomeMark = ({ tone = 'neutral', className, ...props }: ComponentProps<'span'> & { tone?: Tone }) => (
+  <span {...(props['aria-label'] ? { role: 'img' } : { 'aria-hidden': true })} {...props} data-slot="outcome-mark" data-tone={tone} className={cx('inline-flex shrink-0', inkTone({ tone }), className)} />
+)
 
 const SPINNER_TONE: Record<Tone, string> = {
   neutral: 'border-t-(--hd-muted-foreground)',

@@ -5,7 +5,7 @@ import { brandForRuntime } from '../lib/brands'
 import { markFor, seatTaken } from '../lib/agents'
 import { useSnapshot } from '../state/context'
 import { IconTile, Monogram } from '../design'
-import { RuntimeMark } from './BrandIcons'
+import { RuntimeMark } from './RuntimeBrandIcons'
 
 const initials = (name: string): string =>
   (name.match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 2).map((part) => Array.from(part)[0] ?? '').join('').toLocaleUpperCase()

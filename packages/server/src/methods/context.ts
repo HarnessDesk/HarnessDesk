@@ -1,5 +1,5 @@
 import type { OpenAuthority } from '../open-coordinator.js'
-import type { DispatchAdmission } from '../dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted } from '../dispatch-admission.js'
 import type { HarnessDeskAccount } from '../harnessdesk-account.js'
 import type { GitGateway } from '../git-gateway/index.js'
 import type { Assistants } from '../assistants.js'
@@ -142,6 +142,8 @@ export interface HostContext {
     tapFrame(udid: string, x: number, y: number, frameId: string): Promise<{ readonly outcome: 'tapped' | 'stale'; readonly frame: import('@harnessdesk/protocol').IosFrame }>
   }
 
+  /** The person is at a window or phone of this desk now. */
+  readonly personHere: () => void
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
   /** The commit a conversation started on, for the review that diffs from it. */
@@ -161,7 +163,7 @@ export interface HostContext {
   readonly credentials: CredentialBroker
   readonly audit: AuditLog
   /** The assistants the person lets use this desk. The window answers and changes them; the client door admits against them. */
-  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown'>
+  readonly assistants: Pick<Assistants, 'state' | 'answer' | 'update' | 'remove' | 'show' | 'shown' | 'noWindow' | 'folderStands' | 'askingToAdd' | 'busyAsking'>
   /** The starts assistants have had today, and the most a day may have. */
   readonly mcpStarts: McpStarts
   /** Whether a paired phone may start a saved Flow, and today's count. The window sets it; the phone's door admits against it. */
@@ -241,7 +243,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionSendOnce' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
@@ -257,7 +259,11 @@ export interface HostContext {
   }
   readonly leadChats: Pick<import('../lead/chats.js').LeadChats, 'list' | 'read' | 'start' | 'send' | 'stop'>
   /** The Lead's work ledger; refuses with `lead-unavailable` while no Lead runs here. */
-  readonly leadWork: Pick<import('../lead/work.js').LeadWorkLedger, 'board' | 'read' | 'note' | 'close' | 'setReminder' | 'cancelReminder' | 'clearReminder'>
+  readonly leadWork: Pick<import('../lead/work.js').LeadWorkLedger, 'board' | 'read' | 'note' | 'close' | 'setReminder' | 'cancelReminder' | 'clearReminder'> & {
+    readonly check: (params: HostParams<'lead/work/check'>) => Promise<HostResult<'lead/work/check'>>
+    readonly approve: (params: HostParams<'lead/work/approve'>) => Promise<HostResult<'lead/work/approve'>>
+    readonly judge: (params: HostParams<'lead/work/judge'>) => Promise<HostResult<'lead/work/judge'>>
+  }
   /**
    * The person is stopping chat `runtime:session` (from the window or a phone), so the work ledger says the stop was
    * theirs. Called right before the interrupt is sent; it returns at once and never throws, so a stop is never held up
@@ -284,8 +290,11 @@ export interface HostContext {
   readonly leadPresence: Pick<import('../lead/presence.js').LeadPresenceStore, 'read' | 'dismiss' | 'brief' | 'updateBrief'>
   /** Each project's table of modes for the steps installed plugins declare; a proposal changes no mode. */
   readonly pendingConsent: Pick<import('../consent/pending.js').PendingConsent, 'read' | 'answer'>
-  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'set' | 'propose' | 'decline'>
+  readonly consent: Pick<import('../consent/policy.js').ConsentPolicy, 'view' | 'review' | 'checkReview' | 'set' | 'propose' | 'decline'>
   /** Autonomy modes, the three rule sections with their versions, and goal deadlines; refuses while no Lead runs here. */
+  /** What runs the Lead. The desk's own window alone may change it. */
+  readonly leadAgent: { view(): Promise<import('@harnessdesk/protocol').LeadAgentView>; choose(choice: import('@harnessdesk/protocol').LeadAgentChoose): Promise<import('@harnessdesk/protocol').LeadAgentView>
+    setAway(agent: string, on: boolean): Promise<import('@harnessdesk/protocol').LeadAgentView> }
   readonly leadAutonomy: Pick<import('../lead/autonomy.js').LeadAutonomyStore, 'view' | 'set' | 'rules' | 'updateRules' | 'setDeadline' | 'proposeMode' | 'proposeRules' | 'decide'>
   leadWakesRead(): Promise<HostResult<'lead/wakes/read'>>
   leadUsageSummary(): Promise<HostResult<'lead/usage/summary'>>
@@ -730,7 +739,7 @@ export interface HostContext {
      * inside `sessions.dispatch` passes the conversation it was handed as `held`: the send is that dispatch, and the
      * Wrap fence is not asked a second time.
      */
-    sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: () => void,
+    sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
       admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null): Promise<TurnId>
     /**
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
@@ -826,7 +835,8 @@ export interface HostContext {
      */
     admitTeamProject(folder: string, expected?: WorkspaceFolderBinding, already?: true): Promise<void>
     /** Opens a folder, which becomes one of the open roots. A relative path is refused. */
-    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder']): Promise<HostResult<'workspace/open'>>
+    /** With `listed`, only a folder that is a project now is opened, so one the person has just closed is not added back. */
+    open(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed?: boolean): Promise<HostResult<'workspace/open'>>
     /**
      * A folder's git status, shelling out to `git` itself. `signal`, when
      * given, kills that process the moment it fires, rather than leaving it

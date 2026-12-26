@@ -1,4 +1,4 @@
-import { isLaneKnown, type UsageReport } from '@harnessdesk/protocol'
+import { isLaneKnown, laneDecides, onlyUnusedModels, type UsageReport } from '@harnessdesk/protocol'
 
 /**
  * Whether an account's own plan pays for its next turn, for a gate that has
@@ -8,7 +8,7 @@ import { isLaneKnown, type UsageReport } from '@harnessdesk/protocol'
  *   windows was read and is still current, and none is used up.
  * - `unread`: billed by a plan, but nothing current says what is left of it,
  *   or the latest try to read it failed.
- * - `past`: a plan window is used up or a limit was hit. What runs now, if
+ * - `past`: a plan window is used up or a limit was hit; one model's limit that is not in force is neither. What runs now, if
  *   anything does, is paid on top of the plan — a cap on extra spend and
  *   on-demand room are that money, never the plan's.
  * - `none`: not known to be billed by a plan. A balance, a metered key and an
@@ -26,7 +26,7 @@ const paidByPlan = (report: UsageReport): boolean =>
   report.billing?.kinds.some((kind) => kind === 'windows' || kind === 'allowance') === true
 
 const planWindows = (report: UsageReport): UsageReport['lanes'] =>
-  report.lanes.filter((lane) => lane.placeholder !== true && lane.beyondPlan !== true && lane.layer !== 'overage' && lane.id !== EXTRA_USAGE)
+  report.lanes.filter((lane) => laneDecides(lane) && lane.beyondPlan !== true && lane.layer !== 'overage' && lane.id !== EXTRA_USAGE)
 
 /**
  * When a reading that says who pays was made. Null for one that says nothing of it: none at all, a failed one, or one
@@ -39,6 +39,8 @@ export const planReadAtOf = (report: UsageReport | null): number | null =>
 export const planStandingOf = (report: UsageReport | null, now: number): PlanStanding => {
   if (!report || !paidByPlan(report)) return 'none'
   const windows = planWindows(report)
+  // Billed by a plan, and only models nobody uses were read: nothing says what is left of it, unless a limit was hit.
+  if (windows.length === 0 && onlyUnusedModels(report.lanes)) return report.reached !== null ? 'past' : 'unread'
   if (windows.length === 0) return 'none'
   if (report.reached !== null || windows.some((lane) => isLaneKnown(lane) && lane.usedPercent >= 100)) return 'past'
   if (report.error !== null) return 'unread'
