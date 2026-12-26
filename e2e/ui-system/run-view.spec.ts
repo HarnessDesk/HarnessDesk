@@ -45,7 +45,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.locator('#run-view-settled')).toContainText('Verify answered no-pr')
     await expect(stopRun(page.locator('#run-view-stopped'))).toBeDisabled()
     await expect(stopRun(page.locator('#run-view-stopped'))).toHaveAttribute('title', 'This Run is not running')
-    await expect(page.locator('#run-view-stopped [data-slot="run-ending"]')).toContainText('By you')
+    await expect(page.locator('#run-view-stopped [data-slot="run-ending"]')).toContainText('Stopped by you')
     await expect(page.locator('#run-view-stalled')).toContainText('The desk stopped while the check ran')
     await expect(page.locator('#run-view-person [data-slot="run-need"]')).toContainText('Answer the review')
     await expect(page.locator('#run-view-pending')).toContainText('Reading checks and findings')

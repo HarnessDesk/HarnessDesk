@@ -90,6 +90,12 @@ test('Lead retry wire cases run on Node 26 while ordinary attempt cases stay on 
   assert.equal(groupOf(ordinary).node, 22)
 })
 
+test('a desk whose Lead runs on an agent starts a real child, so its cases run on Node 26', () => {
+  const uses = files.filter(file => /leadAgentDesk\(/.test(readFileSync(join(root, file.replace('/dist/', '/').replace(/\.js$/, '.ts')), 'utf8')))
+  assert.ok(uses.length >= 3, 'the cases are found by the fixture they start')
+  for (const file of uses) { assert.equal(groupOf(file).name, 'lead', file); assert.equal(groupOf(file).node, 26, file) }
+})
+
 test('mention observer Host integration uses Node 26 while storage and pricing stay on Node 22', () => {
   const host = 'packages/server/dist/test/issue-2066-host-integration.test.js'
   const ordinary = ['packages/server/dist/test/mention-observer-budget.test.js', 'packages/server/dist/test/mention-observer-pricing.test.js']

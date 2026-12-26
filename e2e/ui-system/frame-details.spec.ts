@@ -107,8 +107,8 @@ for (const theme of WALL_THEMES) {
   test(`ToolBody catalogue in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })
     await page.goto(`/design.html?view=tool-body&theme=${theme}`)
-    // Icon-row facts, then the two keyed bodies.
-    await expect(page.locator('[data-slot="tool-body"]')).toHaveCount(3)
+    // Icon-row facts, a card named by a sentence, a list of findings, then the two keyed bodies.
+    await expect(page.locator('[data-slot="tool-body"]')).toHaveCount(5)
     await page.evaluate(async () => { await document.fonts.ready })
     await page.screenshot({ path: `output/frame-wall/B3-toolbody-catalogue-${theme}.png`, fullPage: true })
   })

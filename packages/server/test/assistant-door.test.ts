@@ -275,6 +275,9 @@ test('Read taken away while the folder is looked at brings up nothing', async t 
   const { host, assistant, page, project, outside } = await rig(t)
   await host.call('workspace/open', { path: project })
   const one = await assistant({ start: true })
+  // When it was last used is written down a moment after it was let in, and that is told to its connection: heard while Read reads as gone below, it would end it.
+  while ((await host.call('assistants/state', {})).assistants[0]?.lastUsedAt == null) await new Promise(r => setTimeout(r, 5))
+  await new Promise(r => setImmediate(r))
   const { may } = host.assistants
   // It holds as the request comes in, and is gone by the time there is something to show: `open` looks at the folder before the door asks again.
   for (const [method, params, held] of [['client/project/show', { folder: outside }, 2], ['workspace/open', { path: outside }, 1]] as const) {
