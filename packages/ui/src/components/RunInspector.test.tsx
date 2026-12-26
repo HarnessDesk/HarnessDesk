@@ -321,6 +321,15 @@ it('says approved where the person’s answer merged nothing, and merged where i
     } finally { view.close() }
   }
 })
+it('offers no answers for a person’s step that was given up', () => {
+  const fixture = runFixture('person')
+  const cards = fixture.cards.map(card => card.id === 4 ? { ...card, state: 'abandoned' as const, outcome: null } : card)
+  const view = render({ input: { ...fixture, cards }, selectedRow: 'person-4-4', onAnswer: vi.fn(), onPickAttempt: () => {} })
+  try {
+    expect(view.container.textContent).toContain('Answer the review')
+    expect(view.container.textContent).not.toContain('Outcomes')
+  } finally { view.close() }
+})
 it('says who stopped the Run beside the reason, as the board does', () => {
   const fixture = runFixture('running')
   const stopped = (end: object, reason: string | null) => ({ ...fixture, execution: { ...fixture.execution, state: 'stopped', end: { kind: 'stopped', ...end }, reason } as typeof fixture.execution })

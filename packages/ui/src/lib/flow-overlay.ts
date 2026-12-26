@@ -49,6 +49,8 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const held = current?.cards.map(id => byCard.get(id)) ?? []
     const answered = held.length > 0 && held.every(card => card?.state === 'done' || card?.state === 'abandoned')
     const ended = execution.state === 'settled' || execution.state === 'stopped'
+    // A stop gives up the cards nobody answered: that step was cut short, not done.
+    const givenUp = execution.state === 'stopped' && held.length > 0 && held.every(card => card?.state === 'abandoned')
     const timingOf = (card: Intent) => runCardTiming(execution, card, step.kind === 'check'
       ? checkOperations.some(one => one.card === card.id && one.state === 'started') && hasActiveCard(card.id)
       : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions)
@@ -63,7 +65,7 @@ export const flowOverlay = ({ execution, model, cards, attempts, sessions, pendi
     const approvalWaiting = step.kind === 'agent' && current?.state === 'running'
       && (execution.state === 'running' || execution.state === 'stalled')
       && current.seats.some(seat => waitingSeats?.has(seat) === true)
-    const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished ? 'stopped' : 'done'
+    const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished || givenUp ? 'stopped' : 'done'
       : current?.state === 'waiting-evidence' ? 'blocked' : !unfinished ? 'done'
       : approvalWaiting ? 'waiting' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
       : execution.state === 'stalled' ? 'blocked' : 'working'

@@ -89,6 +89,13 @@ it('links every row of repeated step rounds in both directions without selecting
   expect(stepForRow(execution, rows, 'start')).toBeNull()
 })
 
+it('says a step stopped when a stop gave up its card before anyone answered', () => {
+  const given = { ...card(1, null), state: 'abandoned' as const, claim: null }, ended = { state: 'stopped' as const, endedAt: 5000, currentEndedAt: 5000 }
+  expect(draw(run([round(1, 'you', 'seed')], ended), [given]).steps.get('you')).toMatchObject({ state: 'stopped', line: null })
+  // One answered beside it, or a card given up in a Run that finished, is a step that ended.
+  expect(draw(run([{ ...round(1, 'review', 'seed'), cards: [1, 2] }], ended), [given, card(2, 'approve')]).steps.get('review')?.state).toBe('done')
+  expect(draw(run([round(1, 'you', 'seed')], { ...ended, state: 'settled' }), [given]).steps.get('you')?.state).toBe('done')
+})
 it('keeps a host-closed unfinished round stopped and freezes its time at the Run end', () => {
   const execution = run([round(1, 'write', 'seed'), round(2, 'fix', 'cause:manual')], {
     state: 'stopped', endedAt: 5000, currentEndedAt: 5000, end: { kind: 'stopped', by: 'person' },
