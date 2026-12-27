@@ -1282,6 +1282,10 @@ export interface HostMethods {
   'workspace/session/task/stop': { params: { readonly id: string; readonly task: string; readonly token: string }; result: import('./phone.js').PhoneTaskStopResult }
   /** A review's findings, to read. A check of the Team's Run again: a look at the exact command first, then the act under the same key. */
   'workspace/team/findings': { params: { readonly id: string }; result: import('./phone.js').PhoneFindingsResult }
+  'workspace/team/findings/decide': {
+    params: { readonly id: string; readonly stamp: string; readonly key: string; readonly back: readonly string[]; readonly dismiss: readonly string[] } & PhoneCaller
+    result: import('./phone.js').PhoneFindingsDecision
+  }
   'workspace/team/check/preview': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckPreview }
   'workspace/team/check/retry': { params: { readonly id: string; readonly check: string; readonly key: string } & PhoneCaller; result: import('./phone.js').PhoneCheckRetryResult }
   /** One session's conversation for the phone: its words scrubbed, no command output, no lines of a change. */

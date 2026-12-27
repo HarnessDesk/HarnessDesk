@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 import type { EvidenceRecord } from '@harnessdesk/protocol'
 
-import { findingsRig, type FindingsRig } from './fixtures/findings-rig.js'
+import { findingsRig, SHA2, type FindingsRig } from './fixtures/findings-rig.js'
 
 /*
  * `when: { findings: open }` on the real flow engine and findings plane: a
@@ -40,7 +40,7 @@ const rig = (t: { after(fn: () => Promise<void>): void }, budget?: number): Prom
 /** The open reviewer card's own Seat reviews the committed work: raises what it was given, then approves. */
 const review = async (
   f: FindingsRig,
-  raises: readonly { readonly request: string; readonly category: 'ordinary' | 'security'; readonly blocking: boolean }[],
+  raises: readonly { readonly request: string; readonly category: 'ordinary' | 'security' | 'regression'; readonly blocking: boolean }[],
   verdict: 'approve' | 'request-changes' = 'approve',
 ): Promise<string[]> => {
   const card = f.cards('reviewer').find((one) => one.state === 'claimed')!
@@ -53,13 +53,6 @@ const review = async (
   }
   await f.finishReviews(verdict)
   return ids
-}
-
-/** The stop a person answers by deciding the exception is still there; Another round lets the run go on past it. */
-const goOn = async (f: FindingsRig): Promise<void> => {
-  const view = await f.plane.runView(f.run)
-  await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'another-round' }, reason: 'decided' })
-  await f.rig.flows.flush()
 }
 
 const titles =(f: FindingsRig, role: string): string[] => f.cards(role).map((card) => card.title)
@@ -114,7 +107,8 @@ test('a security finding the person declined does not send the writer back', asy
   const view = await f.plane.runView(f.run)
   assert.deepEqual(view.pendingExceptions, [security])
   await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'decline-exceptions', findings: [security!] }, reason: 'not exploitable here' })
-  await goOn(f)
+  await f.rig.flows.flush()
+  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null)
   assert.equal(f.cards('fixer').length, 1, 'a declined finding is not the writer’s to answer')
   assert.deepEqual(titles(f, 'referee'), ['Hand over, open 0'])
   // The list beside that sentence names what it counts, and the Goal's own list still holds the declined one.
@@ -129,7 +123,8 @@ test('a security finding the person admitted goes to the writer', async (t) => {
   const [security] = await review(f, [{ request: 'xss', category: 'security', blocking: false }])
   const view = await f.plane.runView(f.run)
   await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'admit-exceptions', findings: [security!] }, reason: 'real' })
-  await goOn(f)
+  await f.rig.flows.flush()
+  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null)
   assert.deepEqual(titles(f, 'fixer'), ['Fix it', 'Answer the open findings'])
 })
 
@@ -214,4 +209,75 @@ test('the handoff counts both carried and current-run advisories after the one r
   await f.finishFixer()
   await review(f, [])
   assert.deepEqual(titles(f, 'referee'), ['Hand over, open 2'])
+})
+
+
+test('a blocking regression from the repair review opens the last agreed writer round', async (t) => {
+  const f = await rig(t, 5)
+  await f.finishFixer()
+  await review(f, [{ request: 'first bug', category: 'ordinary', blocking: true }], 'request-changes')
+  f.rig.heads.set('/repo', { at: SHA2, dirty: false })
+  await f.finishFixer()
+  const [regression] = await review(f, [{ request: 'repair regression', category: 'regression', blocking: true }], 'request-changes')
+  const view = await f.plane.runView(f.run)
+  assert.deepEqual(view.pendingExceptions, [])
+  assert.equal(view.blocking, 2)
+  assert.equal(f.cards('fixer').at(-1)?.state, 'claimed')
+  assert.equal(f.cards('fixer').length, 3)
+  assert.ok(f.rig.executions.stored(f.run)!.findings!.series.some(series => series.exceptions.includes(regression!)))
+  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null)
+})
+
+test('a blocking security finding on the first review goes straight to the writer', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  const [security] = await review(f, [{ request: 'access check', category: 'security', blocking: true }], 'request-changes')
+  const view = await f.plane.runView(f.run)
+  assert.deepEqual(view.pendingExceptions, [])
+  assert.equal(f.cards('fixer').at(-1)?.state, 'claimed')
+  assert.ok(f.rig.executions.stored(f.run)!.findings!.series.some(series => series.initial.includes(security!)))
+})
+
+test('an approval with a new blocking regression still opens the last agreed writer round', async (t) => {
+  const f = await rig(t, 5)
+  await f.finishFixer()
+  await review(f, [{ request: 'first advisory', category: 'ordinary', blocking: false }])
+  assert.equal(f.cards('fixer').length, 2, 'the advisory repair cycle was already used')
+  f.rig.heads.set('/repo', { at: SHA2, dirty: false })
+  await f.finishFixer()
+  await review(f, [{ request: 'repair regression', category: 'regression', blocking: true }])
+  assert.equal(f.cards('fixer').length, 3)
+  assert.equal(f.cards('referee').length, 0)
+})
+
+test('a partial decision stays paused and the final decision uses the existing budget', async (t) => {
+  const f = await rig(t)
+  await f.finishFixer()
+  const [security, regression] = await review(f, [
+    { request: 'security', category: 'security', blocking: false },
+    { request: 'regression', category: 'regression', blocking: false },
+  ], 'request-changes')
+  const decide = async (kind: 'admit-exceptions' | 'decline-exceptions', finding: string) => {
+    const view = await f.plane.runView(f.run)
+    await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind, findings: [finding] }, reason: '' })
+    await f.rig.flows.flush()
+  }
+  await decide('admit-exceptions', security!)
+  assert.deepEqual((await f.plane.runView(f.run)).pendingExceptions, [regression])
+  assert.equal(f.cards('fixer').length, 1)
+  await decide('decline-exceptions', regression!)
+  assert.equal(f.cards('fixer').length, 2)
+  assert.equal(f.rig.executions.stored(f.run)!.findings!.extraRound, null)
+})
+
+test('a decision at the round limit reveals the ceiling without spending another round', async (t) => {
+  const f = await rig(t, 2)
+  await f.finishFixer()
+  const [security] = await review(f, [{ request: 'security', category: 'security', blocking: false }], 'request-changes')
+  const view = await f.plane.runView(f.run)
+  assert.deepEqual(view.pendingExceptions, [security])
+  await f.plane.decideRun({ goal: f.goal, run: f.run, round: view.round, stamp: view.stamp, action: { kind: 'admit-exceptions', findings: [security!] }, reason: '' })
+  await f.rig.flows.flush()
+  assert.equal((await f.plane.runView(f.run)).ceilingStop, true)
+  assert.equal(f.cards('fixer').length, 1)
 })

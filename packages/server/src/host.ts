@@ -9102,7 +9102,7 @@ export class Host {
         carry: (input) => this.#findings.carry(input),
         setPublication: async (goal, revision, enabled) => goalViewForWire(await this.#goals.update(goal, revision, { findingPublication: enabled })),
         run: (input) => this.#findings.runView(input.run),
-        decide: (input) => this.#findings.decideRun(input),
+        decide: (input, options) => this.#findings.decideRun(input, options),
         publications: (input) => this.#findings.publications(input),
         publish: (input) => this.#findings.publish(input),
       },

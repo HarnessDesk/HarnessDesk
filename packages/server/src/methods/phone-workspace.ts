@@ -53,6 +53,16 @@ export const phoneWorkspaceMethods = {
     list: (goal, filter, cursor) => ctx.findings.list({ goal: goal as never, filter, ...(cursor === undefined ? {} : { cursor }) }),
     // Any round of the Goal that is still out, whichever of its runs opened it: the list is the whole Goal's.
     sealed: goal => ctx.flows.embargoedRounds(goal).length > 0,
+    run: (goal, run) => ctx.findings.run({ goal, run }),
+  }),
+  'workspace/team/findings/decide': (ctx, params) => ctx.phoneWork.teamFindingsDecide(params, {
+    latest: goal => {
+      const run = ctx.flows.executionsFor(goal).at(-1)
+      return run?.document.format === 'agents' ? run.id : undefined
+    },
+    sealed: goal => ctx.flows.embargoedRounds(goal).length > 0,
+    run: (goal, run) => ctx.findings.run({ goal, run }),
+    decide: (input, options) => ctx.findings.decide(input, options),
   }),
   // The look is the desk's own preview of a check retry, bound to the run's saved source and inputs; the act redeems
   // that look's token through the desk's own retry. The phone names the Team and the check, and holds no token.
@@ -74,4 +84,4 @@ export const phoneWorkspaceMethods = {
   'workspace/question/answer': (ctx, params) => ctx.phoneWork.questionAnswer(params),
   'workspace/approval/decide': (ctx, params) => ctx.phoneWork.approvalDecide(params),
   'workspace/team/wrap': (ctx, params) => ctx.phoneWork.teamWrap(params),
-} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/steer' | 'workspace/session/unread' | 'workspace/session/tasks' | 'workspace/session/task/stop' | 'workspace/team/findings' | 'workspace/team/check/preview' | 'workspace/team/check/retry' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>
+} satisfies Pick<HostMethodTable, 'workspace/read' | 'workspace/sessions/list' | 'workspace/session/start' | 'workspace/session/opened' | 'workspace/session/steer' | 'workspace/session/unread' | 'workspace/session/tasks' | 'workspace/session/task/stop' | 'workspace/team/findings' | 'workspace/team/findings/decide' | 'workspace/team/check/preview' | 'workspace/team/check/retry' | 'workspace/session/send' | 'workspace/session/option' | 'workspace/session/rename' | 'workspace/session/archive' | 'workspace/session/pin' | 'workspace/session/delete' | 'workspace/stop' | 'workspace/session/queue' | 'workspace/session/changes' | 'workspace/thread/photos' | 'workspace/thread/read' | 'workspace/question/answer' | 'workspace/approval/decide' | 'workspace/team/start' | 'workspace/team/flows' | 'workspace/team/preview' | 'workspace/team/receipt' | 'workspace/team/run/read' | 'workspace/team/changes' | 'workspace/team/stop' | 'workspace/team/wrap'>

@@ -446,8 +446,11 @@ that sent it, what it was for and its short answer, and never the words. With
 Read it is sent a session's background tasks (each one's id, label, kind,
 state, command line, times and a one-line summary, never its output) and a
 review's findings (each one's title, text of at most 1,200 characters,
-category, state, round, and a repository-relative file and line). With Run it
-is sent, before a check is run again, that check's exact command and the commit
+category, state, round, and a repository-relative file and line). Waiting
+findings carry a flag and the list carries a decision stamp. With Run, phones
+and browsers send the Team id, stamp, once-only key and the short ids of
+findings to send back or dismiss. The host refuses remote security dismissals.
+With Run it is sent, before a check is run again, that check's exact command and the commit
 it would run at; a command that names a home folder or holds what reads as a
 key is not sent and not run from a phone. The Lead's timetable reaches a phone
 with each project's name in place of its folder's path.

@@ -310,8 +310,9 @@ export interface FindingRunState {
    * Why the run stopped for a person, and after which round; null while it
    * may go on. `ceiling` is true only for the round-budget stop — the one a
    * count past one may buy several rounds against; every other stop (a
-   * design problem, a pending exception, an unreadable ledger, rounds
-   * without progress) may only ever be answered one round at a time.
+   * design problem, an unreadable ledger, rounds without progress) may
+   * only ever be answered one round at a time. A pending findings stop
+   * is answered by deciding the findings.
    */
   readonly stopped: {
     readonly round: number; readonly reason: string; readonly ceiling: boolean
@@ -379,6 +380,7 @@ export type FindingDecisionAction =
   | { readonly kind: 'drop' }
   | { readonly kind: 'admit-exceptions'; readonly findings: readonly FindingId[] }
   | { readonly kind: 'decline-exceptions'; readonly findings: readonly FindingId[] }
+  | { readonly kind: 'decide-findings'; readonly back: readonly FindingId[]; readonly dismiss: readonly FindingId[] }
   | {
       readonly kind: 'adjudicate'
       readonly finding: FindingId
@@ -447,6 +449,9 @@ export interface SavedPicture {
   readonly path: string
 }
 
+/** The finding as it is shown to the person deciding it. */
+export type FindingDecisionRow = Pick<FindingView, 'id' | 'title' | 'body' | 'category' | 'anchor' | 'origin' | 'lifecycle' | 'blocking' | 'activeBlocking' | 'problem'>
+
 /** A run's findings as a person reads them. */
 export interface FindingRunView {
   readonly play?: PlayRun
@@ -472,8 +477,9 @@ export interface FindingRunView {
    */
   readonly reviewersFinished: number | null
   readonly reviewersTotal: number | null
-  /** Later regression or security findings currently waiting on a person to admit or decline them. */
+  /** Findings this run is waiting for a person to send back or dismiss. */
   readonly pendingExceptions: readonly FindingId[]
+  readonly waitingFindings?: readonly FindingDecisionRow[]
   /** This round's repair delta, one entry per reviewed series; null for a first review or a round with no packet. */
   readonly repair: readonly RepairLead[] | null
   /**

@@ -7,7 +7,7 @@ import {
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
 import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
-import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
+import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
@@ -770,21 +770,21 @@ export const phoneTasks = (tasks: readonly BackgroundTask[]): PhoneTask[] =>
 
 /**
  * A finding's id as a phone gets it. The ledger's own is long enough to read as a key, and cleaning it leaves `…`
- * for every finding; so the desk makes a short one from it, the same at every read. It names a row for the phone to
- * keep in step between reads, and no call takes it: deciding a finding stays at the desk.
+ * for every finding; so the desk makes a short one from it, the same at every read.
  */
 export const phoneFindingId = (id: string): string => `f-${createHash('sha256').update(id).digest('hex').slice(0, 16)}`
 
 /** A review's findings as a phone reads them: what holds the round first, then what is open, each cut to named fields. */
-export const phoneFindings = (rows: readonly FindingView[]): PhoneFinding[] =>
+export const phoneFindings = (rows: readonly FindingDecisionRow[], waiting: ReadonlySet<string> = new Set()): PhoneFinding[] =>
   rows.map((row): PhoneFinding => {
     const blocking = row.activeBlocking ?? row.blocking, file = row.anchor ? scrub(row.anchor.path, 200) : '', problem = row.problem ? scrub(row.problem, 200) : ''
     return {
       id: phoneFindingId(String(row.id)), title: scrub(row.title, 160) || 'Finding', body: scrubText(row.body, 1200), category: row.category, blocking,
       state: row.lifecycle.state, confirmed: row.lifecycle.confirmed, round: row.origin.round,
+      ...(waiting.has(row.id) ? { waits: true } : {}),
       ...(file ? { file, line: row.anchor!.line } : {}), ...(problem ? { problem } : {}),
     }
-  }).sort((a, b) => Number(b.blocking && b.state === 'open') - Number(a.blocking && a.state === 'open') || Number(b.state === 'open') - Number(a.state === 'open'))
+  }).sort((a, b) => Number(Boolean(b.waits)) - Number(Boolean(a.waits)) || Number(b.blocking && b.state === 'open') - Number(a.blocking && a.state === 'open') || Number(b.state === 'open') - Number(a.state === 'open'))
 
 export class PhoneWork {
   /** The looks a phone took at running a check again, by phone and key: the desk's token stays here. */
@@ -1413,7 +1413,7 @@ export class PhoneWork {
   }
 
   /**
-   * A review's findings for a Team, to read. Deciding one stays at the desk. While a review round is still out its
+   * A review's findings for a Team. While a review round is still out its
    * findings stay unseen, here as for the reviewers, so the list is empty and says so.
    */
   async teamFindings(params: HostParams<'workspace/team/findings'>, read: {
@@ -1421,6 +1421,7 @@ export class PhoneWork {
     readonly list: (goal: string, filter: 'blocking' | 'open' | 'all', cursor?: string) => Promise<FindingPage>
     /** Whether any round of the Goal is still out, of any of its runs: the list is the whole Goal's. */
     readonly sealed: (goal: string) => Promise<boolean> | boolean
+    readonly run: (goal: string, run: string) => Promise<FindingRunView>
   }): Promise<HostResult<'workspace/team/findings'>> {
     const none = { run: null, open: 0, blocking: 0, sealed: false, findings: [], more: 0 }
     const team = await this.#teamRun(params.id).catch(() => null)
@@ -1454,9 +1455,53 @@ export class PhoneWork {
       }
       const base = { run, open: totals?.open ?? null, blocking: totals?.blocking ?? null, ...(problem ? { problem: scrub(problem, 200) } : {}) }
       if (sealed) return { ...base, sealed: true, findings: [], more: 0 }
-      const findings = phoneFindings([...rows.values()])
+      // Waiting findings are read directly from this Run, so paging the ledger cannot hide a decision.
+      const view = problem ? null : await read.run(goal, run).catch(() => null)
+      const waiting = view && !view.undecidable && !view.embargoed ? view.waitingFindings ?? [] : []
+      const pending = new Set(waiting.map(row => row.id))
+      const findings = phoneFindings([...waiting, ...[...rows.values()].filter(row => !pending.has(row.id))], pending)
       const shown = findings.slice(0, FINDINGS_LISTED)
-      return { ...base, sealed: false, findings: shown, more: Math.max(0, (totals?.all ?? findings.length) - shown.length) }
+      return { ...base, sealed: false, ...(view && waiting.length ? { stamp: view.stamp } : {}), findings: shown, more: Math.max(0, (totals?.all ?? findings.length) - shown.length) }
+    })
+  }
+
+  /** A decision on the latest Run's waiting findings, once per device key. */
+  async teamFindingsDecide(params: HostParams<'workspace/team/findings/decide'>, desk: {
+    readonly latest: (team: string) => string | undefined
+    readonly sealed: (goal: string) => boolean
+    readonly run: (goal: string, run: string) => Promise<FindingRunView>
+    readonly decide: (input: HostParams<'finding/decide'>, options: { beforeWrite: () => void }) => Promise<FindingRunView>
+  }): Promise<HostResult<'workspace/team/findings/decide'>> {
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
+    if (!acts) return said('failed', 'Decide these findings on the computer.')
+    const back = [...params.back].sort(), dismiss = [...params.dismiss].sort()
+    const target = JSON.stringify([params.id, params.stamp, back, dismiss])
+    const changed = said('previewGone', 'The findings changed since you read them. Read them again.')
+    const held = this.#ports.heldDevice?.(device.id)
+    return acts.once<{ readonly state: 'decided' }>(device.id, params.key, 'findings-decide', target, async () => {
+      let began = false
+      try {
+        const run = identifier(params.id) ? desk.latest(params.id) : undefined
+        if (!run || desk.sealed(params.id)) return changed
+        const view = await desk.run(params.id, run)
+        if (view.goal !== params.id || view.stamp !== params.stamp || view.undecidable || view.embargoed) return changed
+        const waiting = new Map((view.waitingFindings ?? []).map(finding => [phoneFindingId(finding.id), finding]))
+        const selected = [...back, ...dismiss]
+        if (!selected.length || new Set(selected).size !== selected.length || selected.some(id => !waiting.has(id))) return changed
+        if (dismiss.some(id => waiting.get(id)?.category === 'security')) return said('failed', 'Dismiss a security finding on the computer.')
+        await desk.decide({ goal: view.goal, run, round: view.round, stamp: view.stamp, reason: '',
+          action: { kind: 'decide-findings', back: back.map(id => waiting.get(id)!.id), dismiss: dismiss.map(id => waiting.get(id)!.id) },
+        }, { beforeWrite: () => {
+          asked(held)
+          if (desk.latest(params.id) !== run || desk.sealed(params.id)) throw new Error(changed.problem)
+          began = true
+        } })
+        return { state: 'decided' }
+      } catch (error) {
+        if (began) throw new PhoneActUnsettled()
+        if (error instanceof NoLongerHeld) return said('failed', 'This device can no longer start work.')
+        return changed
+      }
     })
   }
 

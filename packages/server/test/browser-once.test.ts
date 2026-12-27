@@ -169,7 +169,7 @@ test('only a string that passes the key’s own rule is a key', () => {
   const keyed = (method: string, params: unknown) => (browserRefusal as (method: string, params: unknown, tiers: readonly string[]) => string | null)(method, params, ['read', 'run'])
   const calls = [
     ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: SESSION, text: 'Hello' }], ['workspace/session/steer', { id: SESSION, text: 'Hello' }],
-    ['workspace/team/start', { project: 'p', goal: 'g', flow: 'f' }], ['workspace/team/stop', { id: 't', run: 'r' }], ['workspace/team/check/retry', { id: 't', check: 'verify' }],
+    ['workspace/team/start', { project: 'p', goal: 'g', flow: 'f' }], ['workspace/team/stop', { id: 't', run: 'r' }], ['workspace/team/check/retry', { id: 't', check: 'verify' }], ['workspace/team/findings/decide', { id: 't', stamp: 'a'.repeat(64), back: [], dismiss: [] }],
   ] as const
   for (const [method, params] of calls) {
     for (const bad of [undefined, null, '', 'short', 'x'.repeat(65), 'has a space in', 7, {}, [key(1)]]) assert.equal(typeof keyed(method, { ...params, key: bad }), 'string', `${method} ${JSON.stringify(bad)}`)
@@ -353,6 +353,7 @@ test('an answer kept under a key reaches a browser cut to its named fields, as a
     ['workspace/session/start', { id: NEW }], ['workspace/session/start', { id: '', problem: 'Sign in on the computer.', code: 'failed' }],
     ['workspace/session/send', {}], ['workspace/session/send', { queued: true }], ['workspace/session/send', { problem: NOT_SETTLED, code: 'keyUsed' }],
     ['workspace/session/steer', { state: 'added' }], ['workspace/session/steer', { problem: 'The turn has ended.', code: 'notRunning' }],
+    ['workspace/team/findings/decide', { state: 'decided' }], ['workspace/team/findings/decide', { problem: 'Look again.', code: 'previewGone' }],
     ['workspace/team/check/retry', { key: key(1), state: 'started', run: 'run-1' }], ['workspace/team/check/retry', { key: key(1), problem: 'Look again.', code: 'previewGone' }],
     ['workspace/team/start', { id: 'goal-1', run: 'run-1' }], ['workspace/team/start', { id: '', problem: 'Look again.', code: 'previewGone' }], ['workspace/team/stop', { state: 'stopped' }],
     ['workspace/team/receipt', { state: 'started', id: 'goal-1', run: 'run-1' }], ['workspace/team/receipt', { state: 'failed', problem: 'Look again.', code: 'failed' }], ['workspace/team/receipt', { state: 'unknown' }], ['lead/thread/send', { messageId: 'message-1', revision: 4 }],

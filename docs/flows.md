@@ -388,10 +388,10 @@ A v2 Flow's rule has one more condition, about the findings ledger rather than
 the answers: `when: { every: [approve], findings: open }` is met when the
 round that just finished raised findings that are still open and that no
 person declined. It is how an approve that still lists findings goes back to
-the writer. Three limits keep it from becoming a loop: a rule that names it
-fires at most once in a run; it is passed over when the run's round budget
-cannot hold the repair, its re-review and the handoff after it; and a
-declined exception does not count. When it is passed over, the next rule
+the writer. For advisory findings, the rule fires once per run and needs room
+for the repair, its re-review and the handoff. A blocking regression, a
+first-review blocking security finding or a finding sent back by the person
+can use the rule whenever another writer round remains. Dismissed findings are excluded. When the rule is passed over, the next rule
 fires as it would have, and a card may say how many findings are open with
 `{{findings.open}}`, so nothing is dropped without being counted. The
 writer reads what it was sent back for with `list_findings`. `finding/list`
@@ -1430,7 +1430,14 @@ progress; a run already saved keeps whatever it started with, even across a
 restart. Two rejected repairs of one finding stop the run early, at any round,
 because that is a design problem rather than a patch loop.
 
-Stopping is never silent, and never final. A run that hits its ceiling, its
+First-review blocking findings go to the writer, including security findings.
+Security findings outside that baseline and non-blocking regressions wait
+for a decision. **Decide findings** on Work shows the title and file and asks whether to send each one
+back to the writer or dismiss it. After the final decision, the Run resumes
+within the existing round allowance and evaluates its usual routing and stops.
+A blocking regression goes into the repair set without a decision.
+
+A run that hits its ceiling, its
 idle limit or a rejected repair loop stalls with the reason on the Goal's
 findings status, and a person chooses from there: **another round** (one
 transition past the stop, consumed once — a repair *and* a review may need two

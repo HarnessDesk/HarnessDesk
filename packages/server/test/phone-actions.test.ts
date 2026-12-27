@@ -25,6 +25,7 @@ const SESSION = `${RT}:${S1}`
 const TEAM = 'goal-1'
 const RUN = 'flow-run-1'
 const A = 'a'.repeat(40)
+const DECISION_STAMP = 'b'.repeat(64)
 
 const SOURCE = [
   'version: 2', 'name: Write and check', 'inputs:', '  work: { label: Task }', 'roles:',
@@ -69,6 +70,7 @@ const desk = async () => {
     tasks: [task()] as BackgroundTask[], stopped: [] as string[], canStop: true,
     team: teamSource() as PhoneTeamRunSource | null,
     findings: [finding('f-1')] as FindingView[], sealed: false, sealFails: false, ledgerProblem: null as string | null, listed: [] as string[],
+    pending: [] as FindingView[], decisions: [] as unknown[],
     command: 'pnpm test', looks: [] as [string, number][], lookFails: null as Error | null, retries: [] as [string, number, string][], retryFails: null as Error | null,
     worker: true, leadSteers: [] as string[],
     /** The worker took the words and the Lead could not say so: what its steer throws after they went. */
@@ -129,6 +131,12 @@ const desk = async () => {
     logger: { info: () => {} },
     // The ledger as the desk answers it: oldest first, a hundred rows a page, by its own filters.
     findings: {
+      run: async () => ({ run: RUN, goal: TEAM, round: 3, stamp: DECISION_STAMP, pendingExceptions: state.pending.map(one => one.id), waitingFindings: state.pending }),
+      decide: async (choice: unknown, options?: { beforeWrite?: () => void }) => {
+        options?.beforeWrite?.()
+        state.decisions.push(choice)
+        state.pending = []
+      },
       list: async ({ filter = 'all', cursor }: { filter?: 'all' | 'open' | 'blocking'; cursor?: string }) => {
         state.listed.push(`${filter}:${cursor ?? ''}`)
         const of = state.findings.filter(one => filter === 'all' || (filter === 'open' ? one.lifecycle.state === 'open' : one.blocking && one.lifecycle.state === 'open'))
@@ -141,6 +149,7 @@ const desk = async () => {
       // The rounds of the Goal that are still out, whichever of its runs opened them.
       embargoedRounds: () => { if (state.sealFails) throw new Error('the run store could not be read'); return state.sealed ? [{ run: 'an-earlier-run', round: 3 }] : [] },
       storedRun: (run: string) => run === RUN ? { source: SOURCE, vars: { work: 'Fix it' } } : null,
+      executionsFor: () => state.team ? [state.team.facts.execution] : [],
       executionOf: (run: string) => run === RUN ? state.team?.facts.execution ?? null : null,
       retryCheck: async (run: string, card: number, _approved?: unknown, stillAllowed?: () => void) => { stillAllowed?.(); if (state.retryFails) throw state.retryFails; state.retries.push([run, card, 'ran']); return state.team!.facts.execution },
     },
@@ -692,4 +701,32 @@ test('a rejected steer frees its key only when the rejection says the words did 
     Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }),
     new Error('something else'), 'a string', null,
   ]) assert.equal(steerRejection(unclear), null, String(unclear instanceof Error ? unclear.message : unclear))
+})
+
+
+test('a phone reads waiting findings and can send them back or dismiss a non-security finding once per key', async () => {
+  const d = await desk()
+  try {
+    const reader = await d.pair(READ)
+    const phone = await d.pair(['read', 'run'])
+    d.state.pending = [
+      finding('sec', { category: 'security', title: 'Check who can read the report' }),
+      finding('reg', { category: 'regression', title: 'Retry loses its place' }),
+    ]
+    d.state.findings.push(...d.state.pending)
+    const read = (await reader.request('workspace/team/findings', { id: TEAM })).result
+    assert.equal(read.stamp, DECISION_STAMP)
+    assert.deepEqual(read.findings.filter((one: { waits?: boolean }) => one.waits).map((one: { id: string }) => one.id).sort(), ['sec', 'reg'].map(phoneFindingId).sort())
+    const ask = (caller: typeof phone, n: number, back: string[], dismiss: string[], stamp = DECISION_STAMP) =>
+      caller.request('workspace/team/findings/decide', { id: TEAM, stamp, key: key(n), back: back.map(phoneFindingId), dismiss: dismiss.map(phoneFindingId) })
+    assert.ok((await ask(reader, 1, ['sec'], [])).error)
+    assert.ok((await ask(phone, 1, ['reg'], ['sec'])).result.problem)
+    assert.ok((await ask(phone, 1, ['sec'], ['reg'], 'c'.repeat(64))).result.problem)
+    assert.deepEqual(d.state.decisions, [])
+    assert.equal((await ask(phone, 1, ['sec'], ['reg'])).result.state, 'decided')
+    assert.equal((await ask(phone, 1, ['sec'], ['reg'])).result.state, 'decided')
+    assert.ok((await ask(phone, 1, ['sec'], [])).result.problem)
+    assert.equal(d.state.decisions.length, 1)
+    assert.equal((await reader.request('workspace/team/findings', { id: TEAM })).result.stamp, undefined)
+  } finally { await d.done() }
 })

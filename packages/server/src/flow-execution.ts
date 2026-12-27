@@ -71,7 +71,7 @@ import {
   AMBIGUOUS_REVIEWS, evidenceValues, namesEvidence, readyGuard, renderCardTemplate, reviewGap, type FindingsGate, type FlowEvidenceContext, type FlowSubject,
   PERSON_REVIEWER_ID, unchangedRefusal, WAITING_LEDGER,
 } from './flow-evidence.js'
-import { decideLoop, QUESTION_STOP, roundLimit } from './findings/rounds.js'
+import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { handedCheckout, writes } from './flow-handed.js'
 import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
@@ -566,9 +566,16 @@ export interface SeatCarry {
 }
 
 /** A person decision's actions on one run, each run inside the run's queue a `withDecision` step already holds. */
+interface FindingChoices {
+  readonly back: readonly FindingId[]
+  readonly dismiss: readonly FindingId[]
+  readonly resume?: { readonly stopped: FindingRunState['stopped'] }
+  readonly receipt?: NonNullable<FindingRunState['lastDecision']>
+}
+
 export interface RunDecisionOps {
   authorizeExtraRound(round: number, reason: string, count?: number): Promise<void>
-  recordExceptionDecision(findings: readonly FindingId[], admit: boolean): Promise<void>
+  recordFindingChoices(choices: FindingChoices): Promise<void>
   recordOverride(override: FindingOverride): Promise<void>
   recordDecisionStamp(stamp: string, key: string): Promise<void>
   /** The person's Drop: the run stops. Its listeners (unsent postings skipped) are told once the step is done. */
@@ -1429,25 +1436,36 @@ export class FlowExecutions {
    */
   async recordExceptionDecision(id: string, findings: readonly FindingId[], admit: boolean): Promise<FlowExecution> {
     return this.#queue.within(id, async () => {
-      await this.#recordExceptionDecision(id, findings, admit)
+      await this.#recordFindingChoices(id, { back: admit ? findings : [], dismiss: admit ? [] : findings })
       return this.#projectExecution(this.#get(id))
     })
   }
 
-  async #recordExceptionDecision(id: string, findings: readonly FindingId[], admit: boolean): Promise<void> {
+  async #recordFindingChoices(id: string, choices: FindingChoices): Promise<void> {
     const run = this.#get(id)
     if (!run.findings) throw new Error('This run keeps no findings bookkeeping to decide.')
-    const names = new Set(findings)
-    const series: readonly FindingSeries[] = run.findings.series.map((one) => {
-      const applicable = one.pending.filter((pending) => names.has(pending))
-      if (applicable.length === 0) return one
-      return {
-        ...one,
-        pending: one.pending.filter((pending) => !names.has(pending)),
-        exceptions: admit ? [...one.exceptions, ...applicable] : one.exceptions,
+    if (this.#continued(run)) throw new Error('A newer Run continues this one.')
+    const names = new Set([...choices.back, ...choices.dismiss])
+    const back = new Set(choices.back)
+    const series = run.findings.series.map(one => ({
+      ...one,
+      pending: one.pending.filter(pending => !names.has(pending)),
+      exceptions: [...one.exceptions, ...one.pending.filter(id => back.has(id))],
+    }))
+    const result = { ...run, findings: { ...run.findings, series, ...(choices.receipt ? { lastDecision: choices.receipt } : {}) } }
+    if (choices.resume && run.findings.stopped?.reason === FINDINGS_PAUSE && !series.some(one => one.pending.length)) {
+      const stopped = choices.resume.stopped
+      const findings = { ...result.findings, stopped }
+      if (run.state === 'stalled' && run.reason === FINDINGS_PAUSE) {
+        const { end: _end, ...resumed } = result
+        await this.#put(stopped ? { ...resumed, findings, reason: stopped.reason, end: stopped.budget ? { kind: 'budget', ...stopped.budget } : { kind: 'stalled' } }
+          : { ...resumed, findings, state: 'running', reason: null })
+      } else {
+        await this.#put({ ...result, findings })
       }
-    })
-    await this.#put({ ...run, findings: { ...run.findings, series } })
+    } else {
+      await this.#put(result)
+    }
     await this.#advance(id)
   }
 
@@ -1507,7 +1525,7 @@ export class FlowExecutions {
     if (!this.#runs.has(id)) return Promise.reject(new Error(`There is no flow run ${id}.`))
     return this.#queue.within(id, () => step({
       authorizeExtraRound: (round, reason, count) => this.#authorizeExtraRound(id, round, reason, count),
-      recordExceptionDecision: (findings, admit) => this.#recordExceptionDecision(id, findings, admit),
+      recordFindingChoices: choices => this.#recordFindingChoices(id, choices),
       recordOverride: (override) => this.#recordOverride(id, override),
       recordDecisionStamp: (stamp, key) => this.#recordDecisionStamp(id, stamp, key),
       stop: (why) => this.#stopForDecision(id, why),
@@ -2410,13 +2428,14 @@ export class FlowExecutions {
 
   /**
    * `when: { findings: open }`: the finished round raised findings that are still open, so the writer answers
-   * them once. It never fires twice in a run, and not when the budget could not hold the repair, its
-   * re-review and the handoff; the run then goes on to the next rule, whose card says how many are open.
+   * them. A blocker admitted for repair can use the next writer round. Advisories use one repair cycle
+   * when the budget can hold the repair, its re-review and the handoff.
    */
   async #openFindingsGuard(run: StoredFlowExecution, round: FlowRoundState, rule: FlowPolicyRule): Promise<RuleEvidence> {
     if (!run.findings || !this.#findingsGate) return { state: 'no-match' }
     const gate = await this.#findingsGate(run.id)
     if (gate === null || gate.unreadable) return { state: 'waiting', reason: WAITING_LEDGER }
+    if ((gate.repairsByRound?.[round.n] ?? 0) > 0) return { state: 'matched', evidence: [] }
     if ((gate.openByRound?.[round.n] ?? 0) === 0) return { state: 'no-match' }
     // The round this decision opens is `after:<this round>:<rule>`. Recovery re-reads the decision while that
     // round is still opening, so it is the repair being opened, never one already used.
@@ -5658,26 +5677,18 @@ export class FlowExecutions {
     }
     const found = await this.#decision(run, last)
     if (!found) return
-    if (found.decision.kind === 'wait') {
-      if (found.decision.reason === AMBIGUOUS_REVIEWS) {
-        await this.#stall(id, 'The reviews selected different revisions. Review the stopped run to see the attempts and start again with one revision to review.')
-        return
-      }
-      // Waiting is said, never silent: the run's status names what its rule waits for.
-      const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
-      const { pullRequestWait } = found.decision
-      if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
-        const { pullRequestWait: _prior, ...round } = last
-        await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
-          ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
-      } else this.#syncPullRequestPoll(run.id)
+    if (found.decision.kind === 'wait' && found.decision.reason === AMBIGUOUS_REVIEWS) {
+      await this.#stall(id, 'The reviews selected different revisions. Review the stopped run to see the attempts and start again with one revision to review.')
       return
     }
-    if (last.state !== 'closed') {
+    // A completed review releases its findings even when the next rule is still waiting on evidence.
+    const reviewing = run.findings && bindingsFor(run, last.role).some(reviewsIn)
+    const routeReady = found.decision.kind !== 'wait'
+    if ((routeReady || (reviewing && !run.findings?.closedRounds.includes(last.n))) && last.state !== 'closed') {
       const { pullRequestWait: _prior, ...round } = last
       run = await this.#put({ ...this.#round(run, { ...round, state: 'closed' }), reason: null })
     }
-    if (run.findings) {
+    if (run.findings && (routeReady || reviewing)) {
       /* The close is journaled, then processed outside this queue, and no
          round opens until its processing is recorded: a restart that finds
          it started processes it again, keyed by the round, never twice. */
@@ -5696,11 +5707,23 @@ export class FlowExecutions {
       const stopped = run.findings?.stopped
       // A person's "Another round" authorizes exactly this one transition past the stop; consumed here, not re-granted.
       const authorized = run.findings?.extraRound?.after === last.n
-      if (stopped && stopped.round === last.n && found.decision.kind === 'fire' && !authorized) {
+      if (stopped && stopped.round === last.n && !authorized &&
+          (found.decision.kind === 'fire' || stopped.reason === FINDINGS_PAUSE)) {
         const budget = stopped.budget ?? (stopped.ceiling ? { which: 'rounds' as const, used: run.findings!.closedRounds.length } : null)
         await this.#stall(id, stopped.reason, budget ? { kind: 'budget', ...budget } : { kind: 'stalled' })
         return
       }
+    }
+    if (found.decision.kind === 'wait') {
+      // Waiting is said, never silent: the run's status names what its rule waits for.
+      const reason = `Rule ${found.decision.rule.id}: ${found.decision.reason ?? 'Waiting for its evidence.'}`
+      const { pullRequestWait } = found.decision
+      if (last.state !== 'waiting-evidence' || run.reason !== reason || last.pullRequestWait !== pullRequestWait) {
+        const { pullRequestWait: _prior, ...round } = run.rounds.at(-1)!
+        await this.#put({ ...this.#round(run, { ...round, state: 'waiting-evidence',
+          ...(pullRequestWait === undefined ? {} : { pullRequestWait }) }), reason })
+      } else this.#syncPullRequestPoll(run.id)
+      return
     }
     const failed = run.steps?.find(step => step.phase === 'terminal' && step.output.outcome === 'failed')
     if (failed) {

@@ -3696,8 +3696,11 @@ Historical Runs show their own recorded state, without the current Team's
 attention summary. Human decisions remain marked in the graph and keep their
 actual task and inspector actions. Run history and a wrapped Team's Receipt remain in More.
 
-A findings wait, including a ledger that could not be read, raises **Needs you**
-and gives the person and reviewer a row leading to Findings.
+A findings wait raises **Needs you**. When the Run needs a decision, **Decide findings**
+opens it from Work. The dialog shows each finding’s title and file, with **Send back
+to the writer** and **Not a problem**. The reason is optional. The Run continues after
+the last choice while agreed rounds remain. Other findings waits, including an
+unreadable ledger, lead to Findings.
 A checkout that needs attention raises **Needs you** and shows how to continue.
 Other evidence waits read **Waiting** with their recorded reason in the Run strip. A review waiting
 to be posted keeps its own reason and Findings action, alongside any evidence

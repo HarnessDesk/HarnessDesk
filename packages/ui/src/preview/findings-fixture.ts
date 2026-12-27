@@ -35,6 +35,17 @@ const finding = (id: string, over: Partial<FindingView> = {}): FindingView => ({
   ...over,
 })
 
+export const PREVIEW_WAITING_FINDINGS = [
+  finding('finding-review-retry', {
+    category: 'regression', blocking: false, title: 'Retry can skip the first item',
+    anchor: { path: 'src/checkout/retry.ts', line: 24, side: 'RIGHT' },
+  }),
+  finding('finding-review-access', {
+    category: 'security', title: 'The report needs a project access check',
+    anchor: { path: 'src/reports/checkout-status.ts', line: 81, side: 'RIGHT' },
+  }),
+] as const
+
 export const PREVIEW_FINDINGS: readonly FindingView[] = [
   finding('finding-open-1', {
     title: 'Missing null check on the checkout path',

@@ -144,23 +144,23 @@ test('ordinary later findings cannot grow baseline', () => {
   assert.equal(later.reviewedAt, B)
 })
 
-test('exception waits for person', () => {
+test('a blocking regression enters the blocker set and a blocking security claim waits', () => {
   const first = closeSeries(fresh(), { round: 2, at: A, raised: [], carried: [] })
   const later = closeSeries(first, { round: 4, at: B, raised: [raised('finding-sec', 'security'), raised('finding-reg', 'regression')], carried: [] })
-  assert.deepEqual(later.pending, ['finding-sec', 'finding-reg'], 'a model’s security label is a claim waiting for a person')
-  assert.deepEqual(later.exceptions, [], 'never admitted by itself')
+  assert.deepEqual(later.pending, ['finding-sec'], 'a model’s security label is a claim waiting for a person')
+  assert.deepEqual(later.exceptions, ['finding-reg'], 'a blocking regression goes back to the writer')
   assert.deepEqual(later.initial, [])
   const decision = decideLoop(sample({ closed: 2, limit: 10, pendingException: true }))
   assert.equal(decision.next, 'person')
   assert.equal(decision.reason, 'Review the new regression or security finding before continuing.')
 })
 
-test('a non-blocking security or regression claim waits for a person on any review', () => {
+test('the baseline includes first-review blocking security and the remaining security or regression claims wait', () => {
   const first = closeSeries(fresh(), {
     round: 2, at: A, carried: [],
     raised: [raised('finding-sec', 'security', false), raised('finding-reg', 'regression', false), raised('finding-nit', 'ordinary', false), raised('finding-blk', 'security', true)],
   })
-  assert.deepEqual(first.initial, ['finding-blk'], 'the blocking claim is the baseline, and is not also pending')
+  assert.deepEqual(first.initial, ['finding-blk'], 'a first-review blocking security finding is part of the baseline')
   assert.deepEqual(first.pending, ['finding-sec', 'finding-reg'], 'a reviewer’s blocking: false is not what drops it')
   assert.deepEqual(first.exceptions, [])
   const later = closeSeries(first, { round: 4, at: B, raised: [raised('finding-sec2', 'security', false), raised('finding-nit2', 'ordinary', false)], carried: [] })

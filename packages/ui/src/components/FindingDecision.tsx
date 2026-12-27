@@ -2,7 +2,8 @@ import { useState } from 'react'
 
 import type { FindingDecisionAction, FindingRunView } from '@harnessdesk/protocol'
 
-import { Banner, Button, Dialog, Input, Note, Switch, Text, Textarea } from '../design'
+import { Banner, Button, Dialog, Input, Note, Text, Textarea } from '../design'
+import { sanitizeText } from '../lib/sanitize'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshotSelector, useStore } from '../state/context'
 
@@ -31,12 +32,67 @@ const MAX_ROUNDS = 20
 // "from here" says a fresh authorization replaces any rounds left over from an earlier one, past this same stop.
 const anotherRoundLabel = (rounds: number): string => (rounds > 1 ? `Authorise ${rounds} more rounds from here` : 'Authorise another round')
 
-export const FindingDecision = ({ goal, view, onClose }: FindingDecisionProps) => {
+export const FindingDecision = (props: FindingDecisionProps) => props.view.pendingExceptions.length
+  ? <WaitingFindings {...props} /> : <RunDecision {...props} />
+
+const WaitingFindings = ({ goal, view, onClose }: FindingDecisionProps) => {
+  const store = useStore()
+  const record = useSnapshotSelector(snapshot => isRecord(snapshot.goals.get(goal)))
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const closed = view.undecidable ?? (record ? RECORD_REASON : null)
+  const decide = async (id: string, back: boolean) => {
+    setSaving(true)
+    setError(null)
+    try {
+      const now = await store.decideFindingRun({
+        goal, run: view.run, round: view.round, stamp: view.stamp, reason: reason.trim(),
+        action: { kind: 'decide-findings', back: back ? [id] : [], dismiss: back ? [] : [id] },
+      })
+      if (!now.pendingExceptions.length) onClose()
+      setReason('')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+      void store.loadFindingRun(goal, view.run).catch(() => {})
+    } finally {
+      setSaving(false)
+    }
+  }
+  const findings = view.waitingFindings ?? []
+  return <Dialog title="Decide findings" onClose={onClose} size="md">
+    <div className="flex flex-col gap-4">
+      {closed && <Banner tone="neutral" title="Nothing more is decided here">{closed}</Banner>}
+      {error && <Banner tone="danger" title="This decision could not be recorded">{error}</Banner>}
+      {!findings.length && <Note>{view.embargoed ? 'Wait for the review to finish.' : 'Waiting findings could not be read.'}</Note>}
+      {findings.length > 0 && <>
+        <label className="flex flex-col gap-1.5">
+          <Text role="meta">Reason (optional)</Text>
+          <Textarea value={reason} maxLength={4096} disabled={saving || Boolean(closed)} onChange={event => setReason(event.target.value)} />
+        </label>
+        {findings.map(finding => {
+          const title = sanitizeText(finding.title) || 'Untitled finding'
+          return <section key={finding.id} aria-label={title} className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+            <div>
+              <Text as="p" role="subject">{title}</Text>
+              {finding.anchor && <Text as="p" role="meta">{sanitizeText(finding.anchor.path)}:{finding.anchor.line}</Text>}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, true)}>Send back to the writer</Button>
+              <Button size="sm" variant="outline" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, false)}>Not a problem</Button>
+            </div>
+          </section>
+        })}
+      </>}
+    </div>
+  </Dialog>
+}
+
+const RunDecision = ({ goal, view, onClose }: FindingDecisionProps) => {
   const store = useStore()
   const [reason, setReason] = useState('')
   const [pending, setPending] = useState<FindingDecisionAction['kind'] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [rounds, setRounds] = useState(MIN_ROUNDS)
 
   // Merge anyway needs a pull request the desk bound, whatever posting is set to; the reason is the desk's own.
@@ -72,21 +128,6 @@ export const FindingDecision = ({ goal, view, onClose }: FindingDecisionProps) =
   const authoriseRounds = (): Promise<void> =>
     decide('another-round', view.ceilingStop && rounds > 1 ? { kind: 'another-round', rounds } : { kind: 'another-round' })
 
-  const actOnExceptions = (admit: boolean): Promise<void> => {
-    const findings = [...selected]
-    if (findings.length === 0) { setError('Choose at least one finding.'); return Promise.resolve() }
-    return decide(admit ? 'admit-exceptions' : 'decline-exceptions', { kind: admit ? 'admit-exceptions' : 'decline-exceptions', findings })
-  }
-
-  const toggle = (id: string): void => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
   return (
     <Dialog title="Decide this run" onClose={onClose} size="md">
       <div className="flex flex-col gap-3">
@@ -104,44 +145,6 @@ export const FindingDecision = ({ goal, view, onClose }: FindingDecisionProps) =
         {error && <Banner tone="danger" title="This decision could not be recorded">{error}</Banner>}
         {closed && <Banner tone="neutral" title="Nothing more is decided here">{closed}</Banner>}
         {!closed && mergeRefusal && <Note>{`${mergeRefusal} You can still continue or Drop.`}</Note>}
-        <div className="flex flex-col gap-1.5">
-          <Text role="meta">Pending exceptions</Text>
-          {view.pendingExceptions.length > 0 ? (
-            view.pendingExceptions.map((id) => (
-              <label key={id} className="flex items-center gap-2">
-                <Switch
-                  checked={selected.has(id)}
-                  disabled={pending !== null || closed !== null}
-                  aria-label={`Select ${id}`}
-                  onCheckedChange={() => toggle(id)}
-                />
-                <Text as="span" role="value">{id}</Text>
-              </label>
-            ))
-          ) : (
-            <Text as="p" role="meta">No exceptions are pending.</Text>
-          )}
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="default"
-              disabled={pending !== null || closed !== null || view.pendingExceptions.length === 0 || selected.size === 0}
-              title={closed ?? (view.pendingExceptions.length === 0 ? 'No exceptions are pending.' : undefined)}
-              onClick={() => void actOnExceptions(true)}
-            >
-              {pending === 'admit-exceptions' ? 'Working…' : 'Admit selected'}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={pending !== null || closed !== null || view.pendingExceptions.length === 0 || selected.size === 0}
-              title={closed ?? (view.pendingExceptions.length === 0 ? 'No exceptions are pending.' : undefined)}
-              onClick={() => void actOnExceptions(false)}
-            >
-              {pending === 'decline-exceptions' ? 'Working…' : 'Decline selected'}
-            </Button>
-          </div>
-        </div>
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
             <Button

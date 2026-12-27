@@ -21,7 +21,6 @@ import type {
   BackupFile,
   BackupReport,
   CarryFindingsInput,
-  FindingDecisionAction,
   FindingDetailPage,
   FindingId,
   FindingPage,
@@ -243,7 +242,7 @@ export interface HostContext {
   /** Redacted, phone-sized projections of sessions, Teams and spend; what a paired phone may read of the desk's work. */
   readonly phoneWorkspace: Pick<import('../phone-workspace.js').PhoneWorkspace, 'sessionsList' | 'teamsList' | 'dashboardRead'>
   /** The phone's projected work, ordinary session controls and approval answers. */
-  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionSendOnce' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
+  readonly phoneWork: Pick<import('../phone-work.js').PhoneWork, 'snapshot' | 'sessionsList' | 'sessionsSearch' | 'sessionOpened' | 'sessionSteer' | 'sessionUnread' | 'sessionTasks' | 'sessionTaskStop' | 'teamFindings' | 'teamFindingsDecide' | 'teamCheckPreview' | 'teamCheckRetry' | 'leadSteer' | 'sessionRename' | 'sessionArchive' | 'sessionPin' | 'sessionDelete' | 'teamStart' | 'teamFlows' | 'teamPreview' | 'teamReceipt' | 'teamRunRead' | 'teamChanges' | 'teamStop' | 'sessionStart' | 'sessionSend' | 'sessionSendOnce' | 'sessionOption' | 'sessionQueue' | 'stop' | 'threadReadForPhone' | 'sessionChanges' | 'threadPhotos' | 'approvalDecide' | 'questionAnswer' | 'teamWrap'>
   /** Plugins' cards for the phone: the list, a card, a piece of its media, a press and an answer (`phone-cards.ts`). */
   readonly commands: Pick<import('@harnessdesk/cordis-host').CommandConsent, 'run' | 'answer'>
   readonly phoneCards: Pick<import('../phone-cards.js').PhoneCards, 'list' | 'read' | 'media' | 'press' | 'answer'>
@@ -430,14 +429,7 @@ export interface HostContext {
     carry(input: CarryFindingsInput): Promise<readonly FindingView[]>
     setPublication(goal: GoalId, revision: number, enabled: boolean): Promise<GoalView>
     run(input: { readonly goal: GoalId; readonly run: string }): Promise<FindingRunView>
-    decide(input: {
-      readonly goal: GoalId
-      readonly run: string
-      readonly round: number
-      readonly stamp: string
-      readonly action: FindingDecisionAction
-      readonly reason: string
-    }): Promise<FindingRunView>
+    decide(input: HostParams<'finding/decide'>, options?: { readonly beforeWrite: () => void }): Promise<FindingRunView>
     /** A run's postings a person has to look at, and what a backfill would post now. */
     publications(input: { readonly goal: GoalId; readonly run: string }): Promise<FindingPublicationsView>
     /** Post again, skip or backfill, on a run of this Goal. */

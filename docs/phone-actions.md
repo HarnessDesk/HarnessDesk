@@ -48,6 +48,7 @@ may do, each to something it is already shown. The code is
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
 | Mark a session unread | `workspace/session/unread` | Read |
 | A review's findings | `workspace/team/findings` | Read |
+| Decide waiting findings | `workspace/team/findings/decide` | Run |
 | Run a check again | `workspace/team/check/preview`, `workspace/team/check/retry` | Run |
 | Words for the Lead's worker | `lead/steer` | Run |
 
@@ -66,15 +67,15 @@ may do, each to something it is already shown. The code is
   use an id again, so each listed task carries a token made from what
   identifies it, and a stop with a token that no longer fits is refused. A
   task's output is never sent: it is read in the conversation.
-- **Findings are read, not decided.** While any review round of the Goal is
-  still out its findings stay unseen, as they do for its reviewers, and the
-  list is empty. A seal that cannot be read is not an open round: nothing is
-  sent, and the page says so. What holds the round is read first, then what
-  is open, then the rest, each by the ledger's own filter and through its
-  pages, newest first, since the ledger answers oldest first. Each finding
-  carries a short id the desk makes from the ledger's own, the same at every
-  read: the ledger's id is long enough to be taken for a key when text is
-  cleaned, and would reach the phone as nothing.
+- **Waiting findings can be decided from a phone or browser.** The ledger read
+  puts them first and marks each one with `waits: true`. It includes a `stamp`
+  when there are decisions to make. While a round is sealed the list is empty.
+  Other findings appear by blocking status, then open state, newest first.
+  Each row carries a short, stable id. Send the Team `id`, the read's `stamp`,
+  a once-only `key` and the row ids in `back` and `dismiss`. The answer is
+  `{ state: 'decided' }` or a `PhoneActProblem`. A stale read or an invalid
+  selection leaves the Run untouched. Dismissing a security finding stays at
+  the computer. The last decision lets the Run continue within its agreed rounds.
 - **A check is run again only after a look.** The look is the desk's own
   preview of a check retry, bound to the Run's saved source and inputs: the
   exact command, and the commit its checkout is on. The desk keeps that look's

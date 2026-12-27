@@ -1410,9 +1410,9 @@ export interface PhoneTask {
 export interface PhoneTasksResult { readonly tasks: readonly PhoneTask[]; readonly more: number }
 export type PhoneTaskStopResult = { readonly state: 'stopped' | 'gone' } | PhoneActProblem
 
-/** One finding of a review, for reading: cut to these fields, and deciding it stays at the desk. */
+/** One finding of a review, cut to the fields a remote client may read. */
 export interface PhoneFinding {
-  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read, taken by no call. */
+  /** A short id the desk makes from the ledger's own (`f-` and 16 hex characters): the same at every read. */
   readonly id: string
   readonly title: string
   readonly body: string
@@ -1421,6 +1421,7 @@ export interface PhoneFinding {
   readonly state: 'open' | 'repaired' | 'withdrawn'
   readonly confirmed: boolean
   readonly round: number
+  readonly waits?: true
   readonly file?: string
   readonly line?: number
   readonly problem?: string
@@ -1431,10 +1432,14 @@ export interface PhoneFindingsResult {
   readonly blocking: number | null
   /** A review round is still out: its findings stay unseen until it closes, and the list is empty. */
   readonly sealed: boolean
+  /** The read to which a decision on these waiting findings must be bound. */
+  readonly stamp?: string
   readonly findings: readonly PhoneFinding[]
   readonly more: number
   readonly problem?: string
 }
+
+export type PhoneFindingsDecision = { readonly state: 'decided' } | PhoneActProblem
 
 /** What running a check again would do, shown before it is done. */
 export type PhoneCheckPreview =
