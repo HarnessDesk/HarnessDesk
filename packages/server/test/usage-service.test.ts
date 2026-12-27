@@ -261,15 +261,77 @@ test('a stop without figures outlasts older readings and failed refreshes', asyn
   assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'a newer empty balance cannot lift the stop')
   file = { ...old, account: 'other@example.com' }
   assert.equal((await refresh()).account, old.account, 'a different account in an old file does not establish a sign-in change')
+  file = { ...old, account: null, fetchedAt: now }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'an unidentified reading is not evidence for this account')
   file = { ...old, fetchedAt: now }
   assert.equal(allowanceOfReport(await refresh(), now), 'available')
 
-  live = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
-  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now += 1
+  live = { account: old.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: now }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'a newly dated stop can still hold the account')
   live = { account: 'other@example.com', lanes: old.lanes, fetchedAt: now }
   const replacement = await refresh()
   assert.equal(replacement.account, 'other@example.com')
   assert.equal(allowanceOfReport(replacement, now), 'available', 'a different signed-in account has its own allowance')
+})
+
+for (const path of ['stop', 'figures', 'file-only update']) test(`a newer meter can recover from repeated undated usage via ${path}`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 100_000
+  const original = (await meter.read())!
+  const stop = { account: original.account, lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  let live: RateLimits = stop
+  let file: MeterReading | null = original
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => live,
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, { ...meter, read: async () => file }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const refresh = async () => (await usage.refresh(METERED, { byPerson: true }))[0]!
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now += 10_000
+  file = { ...original, fetchedAt: now }
+  if (path === 'figures') live = { ...stop, reached: null, lanes: original.lanes }
+  if (path === 'file-only update') {
+    usage.invalidate(METERED, 'file')
+    t.mock.timers.tick(150)
+    await new Promise(resolve => setImmediate(resolve))
+  } else await refresh()
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'available', 'the newer verified file must get a chance to answer')
+  live = stop
+  file = null
+  const repeated = await refresh()
+  assert.equal(repeated.reached, null, 'the undated stop cannot reopen after recovery')
+  assert.equal(allowanceOfReport(repeated, now), 'available', 'the current verified reading still stands')
+})
+
+test('changing organizations under the same email drops the old stop and requires current allowance', async t => {
+  let now = 100_000
+  const original = (await meter.read())!
+  let live: RateLimits = { account: original.account, accountIdentity: 'fixture-org-one',
+    lanes: [], reached: 'spend_limit_reached', fetchedAt: 0 }
+  let file: MeterReading | null = { ...original, historyIdentity: 'fixture-org-one', fetchedAt: now - 1_000 }
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => live,
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, { ...meter, read: async () => file }]]),
+    now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const refresh = async () => (await usage.refresh(METERED, { byPerson: true }))[0]!
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now += 10_000
+  live = { ...live, accountIdentity: 'fixture-org-two', lanes: original.lanes, reached: null }
+  const unknown = await refresh()
+  assert.equal(usageStandingOf(unknown, now).status, 'unknown')
+  assert.equal(allowanceOfReport(unknown, now), 'unknown')
+  assert.equal(unknown.error, null, 'an undated reply is not a failed refresh')
+  assert.doesNotMatch(JSON.stringify(await usage.limitsFor(agent)), /fixture-org-two|accountIdentity/)
+  now += 1_000
+  file = { ...original, historyIdentity: 'fixture-org-two', fetchedAt: now }
+  assert.equal(allowanceOfReport(await refresh(), now), 'available')
 })
 
 test('an unreadable file-only update preserves the stop beside recorded spend', async t => {
@@ -308,6 +370,24 @@ test('a stop without figures expires at its named limit reset', async t => {
   now = resetsAt
   assert.equal(allowanceOfReport(usage.cached(METERED), now), 'unknown')
   assert.equal(allowanceOfReport((await usage.refresh())[0]!, now), 'unknown', 'an undated repeat after the reset does not restore the stop')
+})
+
+test('an undated stop with no reset becomes unknown when its observation expires', async t => {
+  let now = 100_000
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => ({ lanes: [], reached: 'spend_limit_reached', fetchedAt: 0, staleAfterMs: 120_000 }),
+  }
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map(), now: () => now, onReport: () => {} })
+  t.after(() => usage.dispose())
+  const refresh = async () => (await usage.refresh(METERED, { byPerson: true }))[0]!
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now += 110_000
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now += 10_000
+  assert.equal(allowanceOfReport(usage.cached(METERED), now), 'unknown')
+  assert.equal(usageStandingOf(await refresh(), now).status, 'unknown')
+  assert.equal((await usage.limitsFor(agent))?.reached, null, 'compact limits must not resurrect the old stop')
 })
 
 test('a ledger update overtaken by a reported stop cannot publish the old allowance', async t => {

@@ -281,8 +281,12 @@ export class UsageReader {
       const parsed = parse(value, 0)
       const after = await this.#file()
       if (cacheIdentity(before) !== cacheIdentity(after)) throw new Error('Usage identity changed while reading.')
-      const result: RateLimits = parsed ? { ...corroboratedReading(before, after, parsed, value, email, this.now()),
-        account: email } : { lanes: [], account: email, planLimitsUnavailable: true }
+      const accountIdentity = text(object(after['oauthAccount'])['accountUuid']) ? cacheIdentity(after) : undefined
+      const result: RateLimits = {
+        ...(parsed ? corroboratedReading(before, after, parsed, value, email, this.now()) : { lanes: [], planLimitsUnavailable: true }),
+        account: email,
+        ...(accountIdentity ? { accountIdentity } : {}),
+      }
       this.#cached = result
       this.#error = null
       this.#failures = 0

@@ -3,6 +3,7 @@ import { basename, dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import {
+  accountBackAt,
   bindingLane,
   hasReading,
   hasStopWithoutFigures,
@@ -136,11 +137,17 @@ const laneFromWindow = (
 export const lanesFrom = (limits: RateLimits): readonly UsageLane[] =>
   limits.lanes ?? (limits.windows ?? []).map(laneFromWindow)
 
+const unknownAllowance = (report: UsageReport): UsageReport => ({
+  ...report, lanes: [], credits: null, reached: null, fetchedAt: 0,
+})
+
 export class UsageService {
   readonly #options: UsageServiceOptions
   readonly #cache = new Map<RuntimeId, UsageReport>()
   /** One reported stop for the seat's account, dated by the host even when the source cannot date its figures. */
-  readonly #reportedStops = new Map<RuntimeId, { readonly report: UsageReport; readonly observedAt: number }>()
+  readonly #reportedStops = new Map<RuntimeId, {
+    readonly report: UsageReport; readonly observedAt: number; readonly accountIdentity?: string; readonly recoveredAt?: number
+  }>()
   readonly #registrations = new Map<RuntimeId, number>()
   readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean; byPerson: boolean }>()
   readonly #history: UsageHistory | null
@@ -215,7 +222,7 @@ export class UsageService {
   #display(report: UsageReport): UsageReport {
     const historical = this.#historical.get(report.runtime)
     const shown = historical && this.#options.historyAllowed?.(report.runtime) !== false && !report.lanes.length && !report.credits && !report.unverified ? { ...report, historical } : report
-    return markResetSinceRead(shown, this.#now())
+    return this.#currentReport(shown)
   }
 
   /** A cleanup failure cannot prevent logout; the store suppresses history and warns. */
@@ -267,18 +274,21 @@ export class UsageService {
     const current = this.#registrationGuard(id)
     if (this.#options.meters.get(id)?.localBillingOnly) return null
     const coolingDown = (this.#failures.get(id) ?? 0) > 0 && this.#now() < this.#permittedRead(id)
-    const own = coolingDown ? null : await runtime.getRateLimits().catch(() => null)
+    const limits = coolingDown ? null : await runtime.getRateLimits().catch(() => null)
+    const { accountIdentity, ...publicLimits } = limits ?? {}
+    const own = limits && publicLimits
     if (!current()) return null
     if (own?.planLimitsUnavailable) return own
     const cached = this.cached(runtime.info.id)
-    const newer = own?.fetchedAt !== undefined && cached && own.account !== undefined &&
+    const knownIdentity = this.#reportedStops.get(id)?.accountIdentity
+    const newer = (!accountIdentity || !knownIdentity || accountIdentity === knownIdentity) && own?.fetchedAt !== undefined && cached && own.account !== undefined &&
       (own.account ?? '') === (cached.account ?? '') && !cached.error && usageIsFresh(cached, this.#now()) &&
       (!Number.isFinite(own.fetchedAt) || own.fetchedAt < cached.fetchedAt) ? cached : null
     if (!newer && own && (own.lanes?.length || own.windows?.length)) return own
     const read = newer ?? await this.#reportFor(runtime)
     if (!current()) return null
-    const report = read && markResetSinceRead(read, this.#now())
-    if (!report || report.lanes.length === 0) return own
+    const report = read && this.#currentReport(read)
+    if (!report || (report.lanes.length === 0 && !this.#reportedStops.has(id))) return own
     return {
       planType: report.plan,
       ...(report.planLabel ? { planLabel: report.planLabel } : {}),
@@ -325,7 +335,17 @@ export class UsageService {
   /** The last reading for one agent, without asking anyone. */
   cached(runtime: RuntimeId): UsageReport | null {
     const report = this.#canReport(runtime) ? this.#cache.get(runtime) ?? null : null
-    return report && markResetSinceRead(report, this.#now())
+    return report && this.#currentReport(report)
+  }
+
+  #currentReport(report: UsageReport): UsageReport {
+    const now = this.#now()
+    const current = markResetSinceRead(report, now)
+    const stop = this.#reportedStops.get(report.runtime)
+    if (!stop || !hasStopWithoutFigures(current)) return current
+    const reset = accountBackAt(stop.report)
+    const expired = reset === null ? now - stop.observedAt >= stop.report.staleAfterMs : reset <= now
+    return stop.recoveredAt !== undefined || expired ? unknownAllowance(current) : current
   }
 
   /**
@@ -614,7 +634,8 @@ export class UsageService {
    */
   #failed(id: RuntimeId, cause: unknown): UsageReport | null {
     if (!this.#canReport(id)) return null
-    const stop = this.#reportedStops.get(id)?.report
+    const observation = this.#reportedStops.get(id)
+    const stop = observation?.recoveredAt === undefined ? observation?.report : undefined
     const previous = this.#cache.get(id) ?? stop ?? null
     // A throw says nothing about sign-in, so the last thing the meter said about it stands: a carried-on turn reads needsSignIn to pass over an account.
     const error = {
@@ -636,29 +657,50 @@ export class UsageService {
     return report
   }
 
-  #reconcileReportedStop(report: UsageReport, observedAt: number, runtimeAccount: string | null, liveError: UsageReport['error']): UsageReport {
+  #reconcileReportedStop(report: UsageReport, observedAt: number, accountIdentity: string | undefined,
+    runtimeAccount: string | null, liveError: UsageReport['error']): UsageReport {
     const id = report.runtime
     const stop = this.#reportedStops.get(id)
     const now = this.#now()
+    const current = !report.error && usageIsFresh(report, now)
+    const isStop = hasStopWithoutFigures(report)
     if (stop) {
-      const later = report.fetchedAt > stop.observedAt && report.fetchedAt <= now
-      const sameAccount = report.account === stop.report.account
-      const changedAccount = !sameAccount && report.account !== null &&
-        (runtimeAccount === report.account || later)
-      const fresh = later && sameAccount && !report.error && usageIsFresh(report, now)
-      const measured = fresh && hasReading(report)
-      const standing = measured && allowanceOfReport(report, now) === 'available' ? usageStandingOf(report, now).status : null
-      const hasRoom = standing === 'ready' || standing === 'low' || standing === 'short'
-      const reset = markResetSinceRead(stop.report, now).reached === null
-      // An undated repeat does not move the observation clock. A later, dated stop can supply a new reset.
-      if (!changedAccount && !hasRoom && !(reset && measured) && !(fresh && hasStopWithoutFigures(report))) {
-        const previous = this.#cache.get(id)
-        return { ...stop.report, spend: report.spend, error: report.error ?? liveError ?? previous?.error ?? null }
+      const later = current && report.fetchedAt > (stop.recoveredAt ?? stop.observedAt)
+      const changedIdentity = accountIdentity && stop.accountIdentity && accountIdentity !== stop.accountIdentity
+      const changedAccount = report.account !== stop.report.account && report.account !== null && (runtimeAccount === report.account || later)
+      if (changedIdentity || changedAccount) {
+        if (!current || (!isStop && !hasReading(report))) {
+          this.#reportedStops.set(id, { report, observedAt, accountIdentity, recoveredAt: observedAt })
+          return unknownAllowance(report)
+        }
+      } else {
+        const sameAccount = report.account === stop.report.account || Boolean(accountIdentity && accountIdentity === stop.accountIdentity)
+        const fresh = later && sameAccount
+        accountIdentity ??= stop.accountIdentity
+        if (stop.recoveredAt !== undefined) {
+          if (!fresh || (!isStop && !hasReading(report))) {
+            const previous = this.#cache.get(id)
+            return previous && !previous.error && hasReading(previous) && usageIsFresh(previous, now)
+              ? { ...previous, spend: report.spend } : unknownAllowance(report)
+          }
+        } else {
+          const measured = fresh && hasReading(report)
+          const standing = measured && allowanceOfReport(report, now) === 'available' ? usageStandingOf(report, now).status : null
+          const hasRoom = standing === 'ready' || standing === 'low' || standing === 'short'
+          const reset = this.#currentReport(stop.report).reached === null
+          // An undated repeat does not move the observation clock. A later, dated stop can supply a new reset.
+          if (!hasRoom && !(reset && measured) && !(fresh && isStop)) {
+            const previous = this.#cache.get(id)
+            return { ...stop.report, spend: report.spend, error: report.error ?? liveError ?? previous?.error ?? null }
+          }
+        }
       }
     }
-    if (hasStopWithoutFigures(report) && markResetSinceRead(report, now).reached !== null) {
-      this.#reportedStops.set(id, { report, observedAt })
-    } else this.#reportedStops.delete(id)
+    if (isStop && markResetSinceRead(report, now).reached !== null) {
+      this.#reportedStops.set(id, { report, observedAt, accountIdentity })
+    } else if (stop) {
+      this.#reportedStops.set(id, { report, observedAt, accountIdentity, recoveredAt: report.fetchedAt })
+    }
     return report
   }
 
@@ -669,7 +711,7 @@ export class UsageService {
     const previous = this.#cache.get(id) ?? null
     // Figures worth keeping through a failed refresh: a window, or a prepaid balance (`hasReading`), not an error alone.
     const kept = previous !== null && (previous.lanes.length > 0 || hasReading(previous))
-    const reportedStop = this.#reportedStops.has(id)
+    const reportedStop = this.#reportedStops.get(id)
     // A failure that is not about sign-in says nothing about sign-in (#2141): the last report's needsSignIn stands on
     // every failure below, until a reading or a fresh answer from the source replaces it. A carried-on turn reads it.
     const signInStands = previous?.error?.needsSignIn === true
@@ -679,6 +721,7 @@ export class UsageService {
     let planLabel: string | null = null
     let account: string | null = null
     let runtimeAccount: string | null = null
+    let accountIdentity: string | undefined
     let credits: UsageReport['credits'] = null
     let reached: string | null = null
     let source = RUNTIME_SOURCE as UsageReport['source']
@@ -724,6 +767,7 @@ export class UsageService {
           if (meterAllowed) this.#meterDenied.delete(id)
           else this.#meterDenied.add(id)
           if (limits.account !== undefined) account = runtimeAccount = limits.account
+          accountIdentity = limits.accountIdentity
           lanes = lanesFrom(limits)
           plan = limits.planType ?? null
           planLabel = limits.planLabel ?? null
@@ -747,11 +791,11 @@ export class UsageService {
       }
     }
 
-    // A meter fills in for a runtime that cannot answer; it never overwrites
-    // live figures with a cache.
-    let answered = hasStopWithoutFigures({ lanes, credits, reached }) || (reportedStop && hasReading({ lanes, credits }))
+    // A runtime reply without a current source time cannot outrank verified meter evidence taken after the stop.
+    let answered = hasStopWithoutFigures({ lanes, credits, reached }) || Boolean(reportedStop && hasReading({ lanes, credits }))
+    const competing = reportedStop && (answered || lanes.length > 0) && !usageIsFresh({ fetchedAt, staleAfterMs, lanes }, this.#now())
     const take = async (candidate: UsageMeter | null): Promise<void> => {
-      if (!candidate || !meterAllowed || lanes.length > 0 || answered) return
+      if (!candidate || !meterAllowed || (!competing && (lanes.length > 0 || answered))) return
       const read = await this.#readMeter(id, candidate)
       if (!current()) return
       // A meter that fails keeps the reading it had, below — but only one it
@@ -776,6 +820,10 @@ export class UsageService {
       const reading = read.reading
       if (!reading) return
       if (reportedStop && runtimeAccount !== null && reading.account !== null && reading.account !== runtimeAccount) return
+      const meterIdentity = reading.unverified === undefined ? reading.historyIdentity : null
+      if (accountIdentity && meterIdentity && accountIdentity !== meterIdentity) return
+      if (competing && (reading.unverified !== undefined || reading.account !== (runtimeAccount ?? reportedStop.report.account) ||
+          reading.fetchedAt <= (reportedStop.recoveredAt ?? reportedStop.observedAt) || !usageIsFresh(reading, this.#now()))) return
       observedAt = this.#now()
       if (!this.#disposed && this.#history && candidate.source.kind === 'file' && 'historyIdentity' in reading) {
         const identity = reading.historyIdentity ?? null
@@ -787,7 +835,8 @@ export class UsageService {
       answered = true
       // Reading an older file is not recovery from a failed live refresh. Keep the newer observation for this
       // account, including its source clock and the failure; a different account must still replace it.
-      if (previous && kept && reading.unverified === undefined && reading.account === previous.account &&
+      const changedIdentity = meterIdentity && reportedStop?.accountIdentity && meterIdentity !== reportedStop.accountIdentity
+      if (previous && kept && !changedIdentity && reading.unverified === undefined && reading.account === previous.account &&
           (reading.fetchedAt < previous.fetchedAt || reading.fetchedAt === previous.fetchedAt && (error !== null || previous.error !== null))) {
         lanes = previous.lanes
         plan = previous.plan
@@ -824,6 +873,7 @@ export class UsageService {
       plan = reading.plan
       planLabel = null
       account = reading.account
+      accountIdentity = meterIdentity ?? accountIdentity
       credits = reading.credits
       reached = reading.reached
       billing = reading.billing
@@ -897,7 +947,7 @@ export class UsageService {
       ...(accountActivity ? { accountActivity } : {}),
     }
     if (!current() || !this.#canReport(id)) return null
-    return this.#finish(id, this.#reconcileReportedStop(report, observedAt, runtimeAccount, liveError), current, fileOnly)
+    return this.#finish(id, this.#reconcileReportedStop(report, observedAt, accountIdentity, runtimeAccount, liveError), current, fileOnly)
   }
 
   /**

@@ -62,6 +62,7 @@ interface RawFile {
   } | null
   readonly oauthAccount?: {
     readonly accountUuid?: string
+    readonly organizationUuid?: string | null
     readonly emailAddress?: string | null
     readonly organizationRateLimitTier?: string | null
     readonly organizationType?: string | null
@@ -253,7 +254,9 @@ export class ClaudeFileMeter implements UsageMeter {
           }
         : null
     return {
-      historyIdentity: typeof file.oauthAccount?.accountUuid === 'string' && file.oauthAccount.accountUuid.trim() ? file.oauthAccount.accountUuid : null,
+      // Match the usage bridge's identity, including the organization when an email belongs to more than one.
+      historyIdentity: typeof file.oauthAccount?.accountUuid === 'string' && file.oauthAccount.accountUuid.trim()
+        ? JSON.stringify([file.oauthAccount.accountUuid, file.oauthAccount.emailAddress, file.oauthAccount.organizationUuid]) : null,
       account,
       plan: planFor(
         file.oauthAccount?.organizationRateLimitTier,

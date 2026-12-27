@@ -46,6 +46,24 @@ test('a missing or mismatched source clock never becomes the time of the control
   assert.equal(result?.fetchedAt, 0, 'different figures cannot lend their timestamp')
 })
 
+test('an undated usage reply identifies the current organization even when its email stays the same', async () => {
+  const path = join(scratch('usage-organization-'), '.claude.json')
+  const reader = new UsageReader(() => 110_000, () => 0, 100, path)
+  const email = 'dev@example.com'
+  const source = query(email, async () => payload())
+  const read = async (organizationUuid: string) => {
+    writeFileSync(path, JSON.stringify({ oauthAccount: { emailAddress: email, accountUuid: 'fixture-user', organizationUuid } }))
+    return reader.read([source])
+  }
+  const first = await read('fixture-org-one')
+  const second = await read('fixture-org-two')
+  assert.equal(first?.fetchedAt, 0)
+  assert.equal(second?.fetchedAt, 0)
+  assert.ok(first?.accountIdentity)
+  assert.ok(second?.accountIdentity)
+  assert.notEqual(second.accountIdentity, first.accountIdentity)
+})
+
 test('subscriber eligibility accepts the CLI display plan name rather than assuming an enum', async () => {
   const path = join(scratch('usage-plan-name-'), '.claude.json')
   cache(path, 'dev@example.com', 99)

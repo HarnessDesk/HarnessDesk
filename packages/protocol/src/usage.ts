@@ -1008,8 +1008,8 @@ export const usageStandingOf = (report: UsageReport, now: number): UsageStanding
     report.lanes.find((each) => each.scope && each.placeholder !== true && remainingOf(each) === 0)
   const base = { lane, left: left === null ? null : Math.round(left), scopedOut: scopedOut ?? null }
 
-  // After a failed read, a reported stop still stands and any kept figures are judged as of when they were read.
-  if (report.error && report.reached === null && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
+  // A failed or undated read with neither figures nor a stop says nothing about allowance.
+  if ((report.error || report.fetchedAt <= 0) && report.reached === null && !hasReading(report)) return { ...base, scopedOut: null, status: 'unknown', runsOutAt: null, backAt: null }
 
   // A balance beside unused models' figures is no answer either: it is what may be spent on top of a plan nobody read.
   if (report.reached === null && onlyUnusedModels(report.lanes)) return { ...base, status: 'unknown', runsOutAt: null, backAt: null }
