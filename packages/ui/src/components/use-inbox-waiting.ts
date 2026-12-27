@@ -34,11 +34,11 @@ export const inboxWaiting = (inbox: LeadInbox | null, open: Opens): readonly Inb
 
 export const backgroundFailures = (snapshot: Pick<AppSnapshot, 'tasks' | 'sessions' | 'history' | 'historyIdentity'>, open: Opens['chat']): readonly InboxWaiting[] => {
   return [...snapshot.tasks].flatMap(([key, tasks]) => {
-    const detail = backgroundFailureLabel(tasks)
+    const live = snapshot.sessions.get(key)
+    const detail = backgroundFailureLabel(tasks, live?.turns)
     if (!detail) return []
     const { runtime, id } = splitSessionKey(key)
     const matches = (row: { runtime: string; id: string }) => row.runtime === runtime && row.id === id
-    const live = snapshot.sessions.get(key)
     const row = snapshot.history.find(matches) ?? snapshot.historyIdentity.find(matches) ?? live
     if (!row || row.archived) return []
     return [{ id: key, title: sanitizeText(indexedSessionLabel(row, live, 'Untitled conversation')), detail, onOpen: () => open(runtime, id) }]

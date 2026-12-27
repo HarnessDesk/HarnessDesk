@@ -195,7 +195,7 @@ const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: Se
   const trace = live ? traceOf(live, waiting) : null
   const tasks = snapshot.tasks.get(key) ?? []
   const backgrounded = tasks.filter(task => task.state === 'running').length
-  const backgroundFailure = backgroundFailureLabel(tasks)
+  const backgroundFailure = backgroundFailureLabel(tasks, live?.turns)
   const busy = live ? isBusy(live) : summary?.status.type === 'active'
   const needsYou = waiting || (backgroundFailure === null && trace === 'waiting')
   const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
