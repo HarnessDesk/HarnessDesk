@@ -396,17 +396,21 @@ export function createProfileBrowserEngine({
     return {
       tabSignal: life.tab.signal,
       documentSignal: () => life.document.signal,
-      release: async (method, params) => {
+      release: async (method, params, options) => {
         const stillOwned = () => assertGuest(profile, wc)
         stillOwned()
-        return sendToPage(wc, method, params ?? {}, stillOwned)
+        return sendToPage(wc, method, params ?? {}, stillOwned, { expectedFrame: options?.expectedFrame })
       },
-      send: (method, params, expectedFrame) =>
-        schedule(async () => {
+      send: (method, params, options) => {
+        const document = life.document.signal
+        const signal = options?.signal
+        if (options?.input) options.input.dispatched = false
+        return schedule(async () => {
+          signal?.throwIfAborted()
           assertGuest(profile, wc)
           if (!inPlace) await front(profile)
+          signal?.throwIfAborted()
           check()
-          const document = life.document.signal
           if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})
           if (method === 'Page.printToPDF') {
             return printResult(
@@ -414,10 +418,12 @@ export function createProfileBrowserEngine({
             )
           }
           return sendToPage(wc, method, params ?? {}, () => {
+            signal?.throwIfAborted()
             check()
             document.throwIfAborted()
-          }, expectedFrame)
-        }),
+          }, options)
+        })
+      },
       drain: async () => {
         assertGuest(profile, wc)
         return (banked.get(wc) ?? []).splice(0)

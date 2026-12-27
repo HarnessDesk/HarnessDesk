@@ -1142,6 +1142,34 @@ test('a failed second down still releases both keys, even when one release fails
   assert.deepEqual(calls, ['keyDown w', 'keyDown d', 'keyUp d', 'keyUp w'])
 })
 
+test('the sender sees a held action stop and releases only the key that went down', async t => {
+  const doc = new AbortController()
+  const calls: string[] = []
+  const engine: BrowserEngine = {
+    async ensure() {
+      return {
+        documentSignal: () => doc.signal,
+        async send(_method, params, options) {
+          assert.ok(options?.input && options.signal)
+          if (params?.key === 'd') {
+            options.input.dispatched = false
+            doc.abort(new Error('Page navigated'))
+            assert.equal(options.signal.aborted, true)
+            return
+          }
+          calls.push(`down ${params?.key}`)
+        },
+        async release(_method, params) {
+          calls.push(`up ${params.key}`)
+        },
+      }
+    }, async close() {},
+  }
+  const { said } = await runProbe(t, engine, browser => browser.key(['w', 'd'], 1, [], { holdMs: 500 }))
+  assert.match(said, /navigated/)
+  assert.deepEqual(calls, ['down w', 'up w'])
+})
+
 test('press, drag and pinch use screenshot pixels once and refs as CSS at each density', async t => {
   let density = 1
   const input: Record<string, any>[] = []

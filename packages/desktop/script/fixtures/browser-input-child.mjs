@@ -71,8 +71,15 @@ async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDes
     let nextKey
     let frameSession
     let detachOnRead = false
+    let cancelOnRead
     guest.debugger.sendCommand = async (method, params, sessionId) => {
       const send = () => originalSend.call(guest.debugger, method, params, sessionId)
+      if (cancelOnRead && sessionId && method === 'Runtime.evaluate') {
+        const result = await send()
+        cancelOnRead.abort(new Error('The iframe input stopped.'))
+        cancelOnRead = undefined
+        return result
+      }
       if (detachOnRead && sessionId && method === 'Runtime.evaluate') {
         const result = await send()
         detachOnRead = false
@@ -124,12 +131,26 @@ async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDes
 
     const { frameTree: { frame: { id, loaderId } } } = await guest.debugger.sendCommand('Page.getFrameTree', {}, frameSession)
     await child.executeJavaScript('account.focus()')
-    await assert.rejects(ordinary.send('Input.insertText', { text: 'stale sign-in' }, { id, loaderId: 'old document' }),
+    await assert.rejects(ordinary.send('Input.insertText', { text: 'stale sign-in' },
+      { expectedFrame: { id, loaderId: 'old document' } }),
       /The text could not be typed in that frame/)
     assert.equal(await child.executeJavaScript('account.value'), expectedText)
-    await ordinary.send('Input.insertText', { text: 'saved form' }, { id, loaderId })
+    await ordinary.send('Input.insertText', { text: 'saved form' }, { expectedFrame: { id, loaderId } })
     expectedText += 'saved form'
     await eventually(() => child.executeJavaScript('account.value'), expectedText, 'the prepared form takes the text')
+
+    const beforeCancel = await child.executeJavaScript('[account.value, document.activeElement.id, keys]')
+    for (const [method, params] of [
+      ['Input.insertText', { text: 'late text' }],
+      ['Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }],
+    ]) {
+      const stop = new AbortController()
+      cancelOnRead = stop
+      const input = { dispatched: true }
+      await assert.rejects(inPlace.send(method, params, { signal: stop.signal, input }), /The iframe input stopped/)
+      assert.equal(input.dispatched, false)
+    }
+    assert.deepEqual(await child.executeJavaScript('[account.value, document.activeElement.id, keys]'), beforeCancel)
 
     await guest.executeJavaScript('note.focus()')
     await key(inPlace, 'a', { text: 'a' })
@@ -248,6 +269,26 @@ async function run() {
   assert.ok(chord[3][3] - chord[2][3] >= 60, 'the chord stays held until release')
 
   const text = 'a pagea sign-in 字bb'
+  if (process.platform === 'darwin') {
+    const stop = new AbortController()
+    const originalEvaluate = guest.executeJavaScriptInIsolatedWorld
+    const beforeCancel = await readPage()
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      const result = await originalEvaluate.call(guest, world, scripts)
+      if (scripts[0].code.includes('globalThis.browserEditKey =')) stop.abort(new Error('The shortcut stopped.'))
+      return result
+    }
+    try {
+      const input = { dispatched: true }
+      await assert.rejects(inPlace.send('Input.dispatchKeyEvent', {
+        type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: primary,
+      }, { signal: stop.signal, input }), /The shortcut stopped/)
+      assert.equal(input.dispatched, false)
+      assert.deepEqual(await readPage(), beforeCancel)
+    } finally {
+      guest.executeJavaScriptInIsolatedWorld = originalEvaluate
+    }
+  }
   await key(inPlace, 'a', { modifiers: primary })
   await eventually(async () => {
     const { start, end } = await readPage()

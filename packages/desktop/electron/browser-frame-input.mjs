@@ -49,8 +49,11 @@ function watchFrames(wc) {
   }
 }
 
-async function focusedChild(wc, frameId, sessionId) {
-  const send = (method, params) => command(wc, method, params, sessionId)
+async function focusedChild(wc, frameId, sessionId, check) {
+  const send = (method, params) => {
+    check()
+    return command(wc, method, params, sessionId)
+  }
   const { executionContextId } = await send('Page.createIsolatedWorld', { frameId, worldName: 'harnessdesk-browser-focus' })
   const { result, exceptionDetails } = await send('Runtime.evaluate', {
     contextId: executionContextId,
@@ -75,13 +78,14 @@ async function focusedChild(wc, frameId, sessionId) {
     if (!node.frameId || !Number.isInteger(index) || index < 0) throw detached()
     return { id: node.frameId, index }
   } finally {
-    await send('Runtime.releaseObject', { objectId }).catch(() => {})
+    await command(wc, 'Runtime.releaseObject', { objectId }, sessionId).catch(() => {})
   }
 }
 
 export function createFrameInput() {
   const states = new WeakMap()
-  return async (wc, expectedFrame) => {
+  return async (wc, expectedFrame, check) => {
+    check()
     const top = wc.mainFrame
     if (!top?.framesInSubtree.some(frame => frame.processId !== top.processId)) return null
 
@@ -93,7 +97,8 @@ export function createFrameInput() {
     let state
     while (true) {
       frameToken = frame.frameToken
-      const child = await focusedChild(wc, frameId, target?.sessionId)
+      const child = await focusedChild(wc, frameId, target?.sessionId, check)
+      check()
       if (frame.isDestroyed() || frame.frameToken !== frameToken) throw detached()
       if (!child) break
       // The DOM names the frame's debugger target. Electron's children in
@@ -108,6 +113,7 @@ export function createFrameInput() {
           wc.debugger.once('detach', () => states.delete(wc))
         }
         target = await state.child(child.id, frameId, target?.sessionId)
+        check()
       }
       frame = next
       frameId = child.id
@@ -119,13 +125,15 @@ export function createFrameInput() {
       // A saved sign-in names the frame and document it prepared.
       if (frameId !== expectedFrame.id) throw detached()
       const { frameTree: scopedTree } = await command(wc, 'Page.getFrameTree', {}, target.sessionId)
+      check()
       if (!includesDocument(scopedTree, expectedFrame)) throw detached()
     }
-    return (method, params) => {
+    return (method, params, beforeInput) => {
       if (frame.isDestroyed() || frame.frameToken !== frameToken || states.get(wc) !== state ||
           state.sessions.get(target.targetId) !== target) throw detached()
       // A child session addresses its own widget. The top-level Input
       // commands follow window focus; do not send one if the child went away.
+      beforeInput()
       return command(wc, method, params, target.sessionId)
     }
   }

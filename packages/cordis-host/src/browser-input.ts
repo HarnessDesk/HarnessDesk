@@ -103,8 +103,11 @@ export class HeldInput {
   async send(method: string, params: Event, up?: () => Event): Promise<void> {
     this.signal.throwIfAborted()
     // A lost acknowledgement does not mean the page missed the down.
-    if (up) this.releases.push(() => this.cdp.release?.(method, up()) ?? this.cdp.send(method, up()))
-    await interruptible(this.cdp.send(method, params), this.signal)
+    const input = up ? { dispatched: true } : undefined
+    if (up && input) this.releases.push(async () => {
+      if (input.dispatched) await (this.cdp.release?.(method, up()) ?? this.cdp.send(method, up()))
+    })
+    await interruptible(this.cdp.send(method, params, { signal: this.signal, input }), this.signal)
   }
 
   async run(body: () => Promise<void>): Promise<Motion> {
