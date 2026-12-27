@@ -78,7 +78,7 @@ export const TerminalSurface = () => {
     <ToolPane
       variant="integrated"
       data-terminal-id={view.terminalId}
-      aria-label={runtime
+      aria-label={view.purpose === 'browser-run' ? 'Project server terminal running outside the sandbox' : runtime
         ? `Terminal running inside ${runtime.presentation.name}'s sandbox${view.session ? ', with this conversation’s permissions' : ''}`
         : 'Terminal'}
     >

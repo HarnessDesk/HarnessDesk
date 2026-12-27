@@ -30,6 +30,15 @@ export const lastPrintedLine = (output: string): string => {
   return last.length > LAST_LINE_CHARS ? `${last.slice(0, LAST_LINE_CHARS - 1)}…` : last
 }
 
+const listenRefusal = /\blisten\b.*\b(?:EPERM|EACCES|permission denied|operation not permitted)\b|\b(?:EPERM|EACCES)\b.*\blisten\b/i
+
+export const refusedServerListen = (output: string): string =>
+  lastPrintedLine(sanitizeText(output).split('\n').filter(line => listenRefusal.test(line)).join('\n'))
+
+/** An address on a refused port is part of the error, not a ready message. */
+export const browserRunUrl = (output: string): string | null =>
+  readLocalUrl(sanitizeText(output).split('\n').filter(line => !listenRefusal.test(line)).join('\n'))
+
 /**
  * The address a serve command names on its own line, for a server whose
  * printed address is not in hand — a runtime that carries no output while a

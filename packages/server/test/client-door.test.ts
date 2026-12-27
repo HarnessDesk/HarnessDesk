@@ -88,7 +88,7 @@ test('refusal order and hello version are independent of off-surface params', as
   const peer = await Peer.open(door.socketPath)
   t.after(() => peer.socket.close())
   assert.equal(peer.messages.length, 0)
-  for (const params of [{ runtime: 'test', sessionId: 's', cwd: '/tmp' }, null]) {
+  for (const params of [{ runtime: 'test', sessionId: 's', cwd: '/tmp', purpose: 'browser-run' }, null]) {
     assert.equal((await peer.call('terminal/open', params)).error.code, 'notOnClientSurface')
   }
   assert.equal((await peer.call('missing/method', null)).error.code, 'notOnClientSurface')

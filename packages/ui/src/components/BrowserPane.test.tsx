@@ -402,19 +402,22 @@ describe('BrowserPane blank page', () => {
     expect(container.textContent).not.toContain('npm ci')
   })
 
-  test('says when the project stopped before opening a page, with its last line and a way to the terminal', async () => {
+  test.each([
+    [{ exitCode: 127, line: 'sh: vite: command not found' }, 'It stopped before opening a page (exit code 127): sh: vite: command not found'],
+    [{ exitCode: 1, line: 'Error: listen EPERM 0.0.0.0:4173', sandbox: true }, 'The sandbox or system permissions blocked the server from starting: Error: listen EPERM 0.0.0.0:4173'],
+  ] as const)('shows the project launch failure and opens its terminal (%j)', async (failure, message) => {
     const harness = storeOf()
     const request = vi.fn(async (method: string) => method === 'workspace/commands/read'
       ? { run: null, setup: null, suggestedRun: 'npm run dev' } : undefined)
     const showTerminal = vi.fn()
     const view = browserView(BLANK)
     const snapshot = { ...harness.store.getSnapshot(), workspace: { path: '/work/lantern', name: 'lantern' },
-      browserRunFailures: new Map([[view.active, { terminalId: 'pty-1', exitCode: 127, line: 'sh: vite: command not found' }]]) }
+      browserRunFailures: new Map([[view.active, { terminalId: 'pty-1', ...failure }]]) }
     const store = { ...harness.store, getSnapshot: () => snapshot, transport: { request }, runProjectInBrowser: vi.fn(async () => undefined), showTerminal } as unknown as AppStore
     mount(view, { ...harness, store })
     await act(async () => { await Promise.resolve() })
     const alert = container.querySelector('[role="alert"]')
-    expect(alert?.textContent).toContain('It stopped before opening a page (exit code 127): sh: vite: command not found')
+    expect(alert?.textContent).toContain(message)
     click([...container.querySelectorAll('button')].find((one) => one.textContent?.trim() === 'Open terminal'))
     expect(showTerminal).toHaveBeenCalledWith('pty-1')
     // The run button stays beside it, to try again.

@@ -41,7 +41,7 @@ const ProjectCommandEditor = ({ root }: { root: string }) => {
     catch (thrown) { setError(thrown instanceof Error ? thrown.message : String(thrown)) }
     finally { setBusy(false) }
   }
-  return <Section title="Commands" description="Saved on this computer for every worktree of this project. Runs in the terminal’s sandbox, under the same permission rules.">
+  return <Section title="Commands" description="Saved on this computer for every worktree of this project.">
     {/* The rows share their buttons' column, so a label that grew while saving would move both inputs. */}
     <Rows layout="field-actions"><Row title={<Field label="Run command">{control => <Input {...control} aria-label="Run command" value={value} disabled={!current || busy} placeholder="pnpm dev" onInput={event => setDraft(event.currentTarget.value)} />}</Field>}
       control={<Toolbar><Button variant="secondary" size="sm" disabled={!current || busy || value === (current.run ?? '')} onClick={() => void save('run')}>Save</Button>
@@ -90,7 +90,7 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
   const install = commands?.installFirst
   const shown = sanitizeText(command)
   const button = <Button type="button" variant="default" disabled={busy}
-    title="Runs in a terminal beside this page, which runs this project’s own scripts, and opens the address it prints here."
+    title="Runs this project’s own scripts outside the sandbox in a terminal beside this page, and opens the address here."
     onClick={() => {
       setBusy(true)
       // Read again at the press: packages installed since the card was read
@@ -109,15 +109,19 @@ export const BrowserRunCommand = ({ cwd, session, paneId, tabId }: { readonly cw
   /* A label that does not carry the command names it underneath, so what the
      press runs is on screen before it is pressed, not only on hover. Once
      pressed, the line says what actually ran. */
-  const named = ran !== null
+  const named = ran !== null && !failure
     ? <Text role="meta">{busy ? 'Running' : 'Ran'} <CodeText>{sanitizeText(ran)}</CodeText></Text>
     : install || shown.length > RUN_LABEL_CHARS
       ? <Text role="meta">Runs {install ? <><CodeText>{sanitizeText(install)}</CodeText>, then </> : null}<CodeText>{shown}</CodeText></Text>
       : null
   if (!failure) return <>{button}{named}</>
+  const terminalId = failure.terminalId
+  const reason = failure.sandbox ? 'The sandbox or system permissions blocked the server from starting'
+    : failure.exitCode !== undefined ? `It stopped before opening a page (exit code ${failure.exitCode})` : 'The server could not start'
   return <>
-    <ActionError action={{ label: 'Open terminal', onSelect: () => store.showTerminal(failure.terminalId) }}>
-      It stopped before opening a page (exit code {failure.exitCode}){failure.line ? <>: <CodeText>{failure.line}</CodeText></> : '.'}
+    <ActionError {...(terminalId ? { action: { label: 'Open terminal', onSelect: () => store.showTerminal(terminalId) } } : {})}>
+      {reason}{failure.line ? <>: <CodeText>{failure.line}</CodeText></> : '.'}
+      {failure.sandbox && !terminalId ? <>{failure.line ? '.' : ''} Try the run command in your system terminal.</> : null}
     </ActionError>
     {button}
     {named}

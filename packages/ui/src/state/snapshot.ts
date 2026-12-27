@@ -295,9 +295,10 @@ export interface TeamFrameRequest {
 }
 
 export interface BrowserRunFailure {
-  readonly terminalId: string
-  readonly exitCode: number
-  /** The last line of output, colour codes removed; empty when it printed nothing. */
+  readonly terminalId?: string
+  readonly exitCode?: number
+  readonly sandbox?: true
+  /** The relevant error or last line of output, with control characters removed. */
   readonly line: string
 }
 
