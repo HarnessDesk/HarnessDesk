@@ -1,7 +1,7 @@
 import type { ScanProgress } from '@harnessdesk/protocol'
 import type { BrowserPageSize } from '@harnessdesk/protocol'
 import type { DeskFeature, DeskFeatureState } from '@harnessdesk/protocol'
-import { activeSegmentKey, canSwitchConversation, conversationHistory, segmentKey } from './conversation'
+import { activeSegmentKey, canSwitchConversation, conversationHistory, conversationPanels, segmentKey } from './conversation'
 import type { ConversationLineage } from '@harnessdesk/protocol'
 import type { Intent } from '@harnessdesk/protocol'
 import { sessionVisible } from './session-visible'
@@ -7162,7 +7162,16 @@ export class AppStore {
     url?: string,
     options: { readonly split?: Split['direction'] | null; readonly profile?: string | null; readonly driven?: boolean } = {},
   ): void {
-    const profile = options.profile !== undefined ? options.profile : this.#activeBrowserProfile()
+    const workbench = this.#snapshot.workbench
+    const subject = fixedSubject(workbench.main)
+    const selected = activeView(workbench.right)
+    // The Browser button brings back this chat's existing page, even when
+    // that page was opened before the chat switched agents.
+    const kept = options.profile === undefined && !options.driven && !url && subject
+      ? [selected, ...dockViews(workbench.right)].find(one => one?.view.kind === 'browser' && workbench.toolOwners[one.id] === subject)
+      : undefined
+    const profile = options.profile !== undefined ? options.profile
+      : kept?.view.kind === 'browser' ? kept.view.profile ?? null : this.#activeBrowserProfile()
     if (profile !== null && !isBrowserProfile(profile)) {
       throw new Error('Invalid browser profile.')
     }
@@ -7193,14 +7202,14 @@ export class AppStore {
     // belongs to that conversation, even while the person keeps reading another.
     const owner = profile && browserProfileSession(profile)
     const ownerKey = owner ? sessionKey(owner.runtime, owner.sessionId) : null
-    const subject = ownerKey ? `session:${ownerKey}` : null
+    const browserSubject = ownerKey ? `session:${ownerKey}` : null
     const before = this.#snapshot.workbench
     const current = fixedSubject(before.main)
-    const background = subject !== null && subject !== current
+    const background = browserSubject !== null && browserSubject !== current
     const preserve = background || before.navigation.current.kind !== 'work' || rightPanelDrawn(before) ||
       before.zoom !== null || before.main.expanded !== null || (current !== null && before.frameTools[current]?.tool === 'browser')
     if (options.driven && preserve) {
-      const scope = background ? before.frameSubjects[subject] ?? {
+      const scope = background ? before.frameSubjects[browserSubject] ?? {
         paneId: before.main.focused, view: { kind: 'conversation' as const, session: ownerKey },
       } : undefined
       const main = scope
@@ -7912,6 +7921,7 @@ export class AppStore {
       }
       const navigation = conversationHistory(next.navigation, lineages)
       if (main !== next.main || navigation !== next.navigation) next = { ...next, main, navigation }
+      next = conversationPanels(next, lineages)
     }
     let workbench = settleWorkbench(next)
     if (workbench.navigation === this.#snapshot.workbench.navigation && workbench.navigation.current.kind === 'work') {
