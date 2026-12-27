@@ -92,6 +92,21 @@ test('checks passed, an independent approval and the person’s step are three f
   assert.deepEqual(phoneTeamRunLight(run), { id: 'flow-run-1', state: 'ready', needs: 1, fromPhone: true, path: run.path })
 })
 
+test('the phone describes a Flow’s real ending before and after its last step opens', () => {
+  const source = SOURCE.replaceAll('referee', 'land').replace('outcomes: [merged, dropped], review: true', 'outcomes: [accepted, dropped]')
+    .replace('land: [merged, dropped]', 'land: [accepted, dropped]').replace('Merge the reviewed change', 'Accept the checked plan')
+  const facts = atReferee([])
+  const before = phoneTeamRun({ ...facts, execution: execution(facts.execution.rounds.slice(0, 3), {}, source) })!
+  assert.equal(before.plan!.steps.at(-1)!.name, 'Accept the checked plan')
+  assert.equal(before.path!.at(-1)!.name, 'Accept the checked plan')
+
+  const opened = phoneTeamRun({ ...facts, execution: execution([...facts.execution.rounds.slice(0, 3), round(4, 'land', 'running')], {}, source),
+    cards: [...facts.cards.slice(0, 3), { ...card(4, 'land', 'open'), title: 'Accept the plan with its revised checks' }] })!
+  assert.equal(opened.path!.at(-1)!.name, 'Accept the plan with its revised checks')
+  assert.equal(opened.steps.at(-1)!.title, 'Accept the plan with its revised checks')
+  assert.equal(opened.needs[0]!.title, 'Accept the plan with its revised checks')
+})
+
 test('a phone is told what of the Run is already on the branch its open step would merge into', () => {
   const facts = atReferee([check(A, 0), review(A, 'approve')])
   const landed = { branch: 'main', at: B, since: 'c'.repeat(40) }
@@ -370,7 +385,7 @@ test('a change the person dropped is not ready: the person’s own answer ends i
   const dropped = phoneTeamRun({ ...facts, execution: execution(closed, { state: 'settled', end: { kind: 'complete' } }),
     cards: [...facts.cards.slice(0, 3), card(4, 'referee', 'done', 'dropped')] })!
   assert.deepEqual([dropped.landing, dropped.state], ['not-ready', 'done'])
-  assert.deepEqual(dropped.steps.at(-1), { n: 4, at: 3, role: 'referee', kind: 'person', state: 'done', outcome: 'dropped' })
+  assert.deepEqual(dropped.steps.at(-1), { n: 4, at: 3, role: 'referee', title: 'referee card', kind: 'person', state: 'done', outcome: 'dropped' })
   assert.deepEqual(phoneTeamRunLight(dropped).state, 'done')
   // The green evidence is still shown as what it is; it no longer says the change waits for a merge.
   assert.deepEqual([dropped.checks[0]!.state, dropped.reviews[0]!.approves], ['passed', true])
@@ -735,10 +750,10 @@ test('the Teams card path and the plan share the declared step order', () => {
   })!
   assert.deepEqual(under.path, [
     { name: 'Writer', state: 'done' }, { name: 'Verify', state: 'working' },
-    { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' },
+    { name: 'Reviewer', state: 'future' }, { name: 'Merge the reviewed change', state: 'future' },
   ], 'desktop done → done, current → working, future → future')
   assert.deepEqual(under.plan, {
-    steps: [{ name: 'Writer', kind: 'agent' }, { name: 'Verify', kind: 'check' }, { name: 'Reviewer', kind: 'agent' }, { name: 'Referee', kind: 'person' }],
+    steps: [{ name: 'Writer', kind: 'agent' }, { name: 'Verify', kind: 'check' }, { name: 'Reviewer', kind: 'agent' }, { name: 'Merge the reviewed change', kind: 'person' }],
     links: [{ from: 0, to: 1, word: 'committed' }, { from: 1, to: 2, word: 'pass' },
       { from: 2, to: 0, word: 'request-changes' }, { from: 2, to: 3, word: 'approve' }],
     start: 0,

@@ -237,6 +237,24 @@ it('opening the Room replaces the conversation, and opening a session replaces t
   expect(store.getSnapshot().layout.expanded).toBeNull()
 })
 
+it('opens a Team at the requested member in one visit and remembers that chat', async () => {
+  await inAWorktree()
+  const original = store.getSnapshot().workbench.navigation.current
+  const member = sessionKey(RUNTIME, sessionId('waiting'))
+
+  store.openTeamRoom(ROOM, member)
+  const opened = store.getSnapshot().workbench.navigation
+  expect(opened.current).toMatchObject({ kind: 'work', view: { room: ROOM, framePage: 'room', chatLayout: 'thread', chatMember: member } })
+  expect(opened.back.at(-1)).toEqual(original)
+
+  await store.navigateBack()
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(original)
+  await store.navigateForward()
+  await store.openSession(ID, { runtime: RUNTIME })
+  store.openTeamRoom(ROOM)
+  expect(store.getSnapshot().workbench.navigation.current).toEqual(opened.current)
+})
+
 /**
  * Back reaches a room, not only a conversation.
  *

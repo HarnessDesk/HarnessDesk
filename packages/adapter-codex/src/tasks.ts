@@ -287,6 +287,8 @@ interface Remembered {
    * as failed when its item said so.
    */
   ending?: { after: number; inTurn: boolean; failed: boolean }
+  /** The agent sent Ctrl-C to this shell session. */
+  interrupted?: boolean
   /** How it exited, when Codex said. */
   exitCode?: number | null
   osPid?: number | null
@@ -320,6 +322,11 @@ export class CodexTasks implements RuntimeTasks {
   async list(session: SessionId): Promise<readonly BackgroundTask[]> {
     await this.#poll(session)
     return this.#view(session)
+  }
+
+  noteTerminalInput({ threadId, processId, stdin }: CodexProtocol.v2.TerminalInteractionNotification): void {
+    const task = this.#threads.get(threadId)?.get(processId)
+    if (task?.alive) task.interrupted = stdin === '\x03'
   }
 
   async stop(session: SessionId, taskId: string): Promise<boolean> {
@@ -542,7 +549,8 @@ export class CodexTasks implements RuntimeTasks {
       // Finished. Inside its own turn it was a command of that turn, and the
       // transcript keeps it; outside, it is listed as it ended.
       if (ending.inTurn) { sessions.delete(id); continue }
-      if (ending.failed) entry.outcome = 'failed'
+      if (entry.interrupted && (entry.exitCode === 130 || entry.exitCode === 0)) entry.outcome = 'stopped'
+      else if (ending.failed) entry.outcome = 'failed'
     }
   }
 

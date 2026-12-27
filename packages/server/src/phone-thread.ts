@@ -1,5 +1,5 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, toolWords } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -866,7 +866,14 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, 
 /** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
 const CUT_OFF_EDIT = 'Stopped before editing '
 
-const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string> = new Set(), turn?: Turn, shown: CommandShown = NOTHING_SHOWN): PhoneWorkStep | null => {
+/** An adapter can put a whole command or path in this field. Only names reach a phone. */
+const toolTitle = (tool: string, hasSecret: (text: string) => boolean): string => {
+  if (!/^[a-z][a-z0-9_-]{0,79}$/i.test(tool) || scrub(tool, 80) !== tool || hasSecret(tool)) return 'Used a tool'
+  const words = toolWords(tool)
+  return words ? `Used ${words}` : 'Used a tool'
+}
+
+const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string>, turn: Turn, shown: CommandShown, hasSecret: (text: string) => boolean): PhoneWorkStep | null => {
   const id = String(item.id)
   switch (item.type) {
     // A command still waiting on its approval has not run: the approval's own line ("Wants to run") and card say it, so
@@ -890,8 +897,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
-    case 'toolCall': return waiting.has(id) ? null : step(id, 'run', item.source.kind === 'mcp' ? `Used ${scrub(item.source.server, 40) || 'a tool'}` : 'Used a tool', {
-      ...(item.error ? { detail: scrub(item.error, 300) } : {}),
+    case 'toolCall': return waiting.has(id) ? null : step(phoneRowId(['tool', id]), 'run', toolTitle(item.tool, hasSecret), {
       failed: effectiveItemStatus(item) !== 'declined' && (effectiveItemStatus(item) === 'failed' || !!item.error), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
     })
     case 'subagent': {
@@ -1053,7 +1059,7 @@ function phoneError(message: string): string {
   return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
 }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown = NOTHING_SHOWN): PhoneWorkTurn[] => {
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, decisions: readonly PhoneWorkTurn[], onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown, hasSecret: (text: string) => boolean): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
@@ -1126,7 +1132,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (item.type === 'error') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: `Something went wrong: ${phoneError(item.message)}` }); continue }
     // A change of account, agent or model is never folded into the work: it stands as its own plain line, as the desk's marker does.
     if (item.type === 'carryOn') { close(); turns.push({ type: 'agent', id: rowId('agent', position), markdown: scrub(carryOnMarkerLine(item, resetTime), 300) }); continue }
-    const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown)
+    const one = stepOf(item, cwd, noteTruncated, waiting, turn, shown, hasSecret)
     // The same rule that names the step Thinking.
     const silent = item.type === 'reasoning' && scrub(item.summary[0] ?? '', TEXT_STEP_TITLE) === ''
     // A command the cut stopped is not counted as one the turn ran, as a step still running is not.
@@ -1374,7 +1380,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, input.projectAnswer, shown))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, answered.at.get(index) ?? [], input.onMessage, input.projectAnswer, shown, context.hasSecret ?? NO_SECRET))
     // What the person answered in this turn follows it, in the order it was asked; a waiting ask stays at the end.
     turns.push(...answered.at.get(index) ?? [])
   }

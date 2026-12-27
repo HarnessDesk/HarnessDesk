@@ -2045,6 +2045,9 @@ export class CodexRuntime implements AgentRuntime {
       case 'serverRequest/resolved':
         this.#approvals.settledByServer(notification.params.requestId)
         return
+      case 'item/commandExecution/terminalInteraction':
+        this.tasks.noteTerminalInput(notification.params)
+        return
       case 'item/started':
       case 'item/completed': {
         const item = notification.params.item

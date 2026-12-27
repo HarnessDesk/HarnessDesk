@@ -76,7 +76,7 @@ export const TeamBoardList = ({ intents, focusCard, placed, renderRow, defaultCo
   }, [])
   const columns = new Set(JOB_COLUMNS.filter(one => choices.get(one.id) ?? defaultColumns.has(one.id)).map(one => one.id))
   if (grouped) columns.delete('state')
-  const filters = ['needs', 'working', 'review', 'todo', 'ready', 'aside'] as const
+  const filters = ['needs', 'working', 'review', 'todo', 'ready', 'done', 'aside'] as const
   const words = query.trim().toLocaleLowerCase()
   const jobs = intents.filter(intent =>
     (state === 'all' || placed.get(intent.id)?.column === state) &&

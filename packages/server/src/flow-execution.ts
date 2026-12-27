@@ -11,7 +11,7 @@ import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, splitCardTitle } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -4433,7 +4433,11 @@ export class FlowExecutions {
         return this.#get(id).rounds.find((one) => one.n === round.n)!
       }
       const priorCard = board.intents.find((one) => one.dispatch === `${id}:${round.n}:${index}`)
+      const rawTitle = title as string
+      // A round interrupted before its journal write reuses the card as originally recorded.
+      const heading = priorCard?.title === rawTitle.trim() ? { title: rawTitle, body: '' } : splitCardTitle(rawTitle)
       const detail = priorCard?.detail ?? [
+        heading.body,
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
@@ -4445,7 +4449,7 @@ export class FlowExecutions {
         additionsFor(run, role.id).filter(entry => entry.round < round.n).map(entry => entry.text).join('\n\n')
       const files = parts ? parts[index]! : then.files ?? []
       const card = this.#team.addIntentForFlow(run.goal, {
-        title: title as string,
+        title: heading.title,
         ...(detail ? { detail } : {}),
         ...(personAdditions ? { personAdditions } : {}),
         ...(files.length ? { files } : {}),

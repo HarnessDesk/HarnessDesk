@@ -705,6 +705,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
   const seats = teamSeats(goal, room, execution)
   const records = new Map([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].map(record => [record.id, record]))
   const seatRows = new Map(overview.seats.map(row => [row.seat, row]))
+  const approvalMember = snapshot.approvals.find(({ key }) => seats.some(seat => seat.key === key && !seat.record.closed))?.key
   // Right after a start the Run has not been read here, and the Team's activity still says "working" for any open Team
   // that is not ready to wrap. The desk has judged both already: its stage says whether anything is going.
   const ended = execution ? execution.state === 'stopped' : goal?.stageReason === 'stopped'
@@ -745,7 +746,10 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
           }
         }
       } }} trailing={trailing}
-      onClick={() => store.openTeamRoom(room.id)} />
+      onClick={() => {
+        if (approvalMember) store.openTeamRoom(room.id, approvalMember)
+        else store.openTeamRoom(room.id)
+      }} />
     <ContextMenu at={menu.at} label={`Actions for ${name}`} onClose={menu.close} icons="all">{actions.items(menu.close)}</ContextMenu>
     {actions.dialogs}
     {open && <LeftColumnSeats>{seats.map(seat => {
