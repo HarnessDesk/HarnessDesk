@@ -48,8 +48,13 @@ and its own count, and a Run it starts says a phone started it).
 3. **Saved Flows only.** The phone names a Flow by its catalogue id and sends
    one piece of text, the goal. The host reads the saved text itself. Flow
    source, seats, ceilings, commands and evidence are not wire params: the
-   validators refuse the fields. A check's command is run exactly as the file
-   has it; the goal fills a card's title, never a command.
+   validators refuse the fields. A saved check runs as declared. When **Write
+   and review** has no check, a phone or browser preview uses the project's
+   declared test command when available and shows it before **Start**. The
+   check runs after each committed write, and a failure sends its output back
+   to the writer. Without a project command the write goes straight to review.
+   Start uses the command that was previewed. The goal fills a card's title
+   and cannot supply a command.
 4. **Attended work, a new Team, a checkout of its own.** A phone start is
    always attended, never continues an earlier Run and never reuses a Team.
    Work started away from the desk never touches the project's own checkout,
@@ -60,8 +65,10 @@ and its own count, and a Run it starts says a phone started it).
    its own, whose checks each follow a step that writes on every route that
    reaches them (a check with no writer before it has no checkout of its own),
    and whose checks name no folder of the project (`cwd`); or a Flow with a
-   `base`, which always isolates. A Flow that begins by reading is offered
-   while its checks come after a writer. At the preview the door also refuses
+   `base`, which always isolates. The host gives the built-in **Write and
+   review** writer its own checkout for phone and browser starts too. A Flow
+   that begins by reading is offered while its checks come after a writer.
+   At the preview the door also refuses
    a Flow one of whose seats the engine would open in the project's folder,
    and it reads the writers again from the seating, with the engine's own test
    (`writes` in `packages/server/src/flow-handed.ts`): a step that may write by

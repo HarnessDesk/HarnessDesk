@@ -3580,6 +3580,8 @@ command and can be edited before Start. It runs after each committed write.
 A pass opens the review, and a failure sends the change and the check output
 back to the writer. The reviewer can also run the check on the revision it was
 given. Leave the field empty to go directly from writing to review.
+On a paired phone or browser, the preview shows the project's command before
+**Start** when Write and review has no saved check.
 
 If the project is outside every open workspace, the refusal offers **Open**
 followed by the project name. Opening it keeps the form and refreshes the dry run so

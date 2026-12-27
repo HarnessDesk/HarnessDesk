@@ -1110,6 +1110,12 @@ handoff once the reviewed revision has a passing automatic check. The
 configured budget makes room for a check in each agreed review cycle.
 Clearing the command restores the direct review route and its budget.
 
+Phone and browser starts of Write and review use the same project suggestion
+when the saved Flow has no check. The host freezes the generated command
+and routes under the preview key. The saved Flow's revision is checked
+separately at Start. The built-in writer is isolated for these starts so the
+writer and check can work away from the project's open checkout.
+
 ---
 
 ## Storage cleanup is reviewed on demand and keeps every branch

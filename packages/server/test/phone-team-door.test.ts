@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, type FlowEntry, type FlowExecution, type FlowPreview, type FlowStartedBy, type FlowStoppedVia, type PhoneTier, type PhoneWorkItem, type WireNotification } from '@harnessdesk/protocol'
 import { parseFlowPolicy } from '../src/flow-policy.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
-import { browserStarts, PhoneFlowDoor, phoneFlowRevision } from '../src/phone-flow-door.js'
+import { browserStarts, PhoneFlowDoor, phoneFlowRevision, type PhoneFlowDoorPorts } from '../src/phone-flow-door.js'
 import { phoneLinkOff, PHONE_POLICY, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { wireCodeOf } from '@harnessdesk/protocol'
 import { PHONE_STARTS_HELD, PHONE_STOPS_HELD, PhoneStarts } from '../src/phone-starts.js'
@@ -66,10 +67,12 @@ const policyOf = (source: string) => {
 const candidate = (runtime: string, label: string) => ({ seat: { runtime }, label, runtimeName: label.split(' · ')[0]!, state: 'taken' as const, reason: null, fix: null })
 
 /** A desk whose catalogue, preview and start are scripted, behind the real door, wire and link. */
-const door = async (home?: string) => {
+const door = async (home?: string, withProject = false) => {
   const dir = home ?? await mkdtemp(join(tmpdir(), 'hd-phone-door-'))
+  const root = withProject ? join(dir, PROJECT) : CWD
+  if (withProject) await mkdir(root)
   const state = {
-    now: Date.parse('2026-12-23T10:00:00'), source: SOURCE, saved: true, problem: null as string | null,
+    now: Date.parse('2026-12-23T10:00:00'), source: SOURCE, flow: FLOW, saved: true, problem: null as string | null,
     previews: [] as { root: string; source: string; vars: Readonly<Record<string, string>> }[],
     starts: [] as { request: { root: string; source: string; token: string; sentence: string; vars: Readonly<Record<string, string>> }; by: FlowStartedBy }[],
     runs: [] as { id: string; goal: string; device: string; key: string; running: boolean; at?: number }[],
@@ -111,10 +114,10 @@ const door = async (home?: string) => {
   const starts = new PhoneStarts(join(dir, 'phone-starts.json'), { now: () => state.now, localDay: ms => new Date(ms).toISOString().slice(0, 10) }, () => false,
     sameDay => state.runs.filter(run => sameDay(run.at ?? state.now)).length)
   const entry = (): FlowEntry => ({
-    id: FLOW, origin: 'project', path: `.harnessdesk/flows/${FLOW}.yml`, name: 'Write, check and review', description: null,
+    id: state.flow, origin: 'project', path: `.harnessdesk/flows/${state.flow}.yml`, name: 'Write, check and review', description: null,
     summary: 'One writes, the checks run, a fresh reviewer reads.', format: 'agents', problem: state.problem, policy: policyOf(state.source), shadows: [],
   })
-  const flowDoor = new PhoneFlowDoor({
+  const ports: PhoneFlowDoorPorts = {
     starts, now: () => state.now, deskName: () => 'Studio',
     // One read: each entry with its own text. A hook runs in the read a start makes, before it answers.
     catalog: async () => {
@@ -134,12 +137,12 @@ const door = async (home?: string) => {
         compiled: { document: { format: 'agents', flow: policy }, problems: [], bindings: policy.roles.flatMap((role, index) => role.kind !== 'agent' ? [] : [{
           role: role.id, index, grant: role.grant, agent: { ceiling: 'edit', produces: role.grant === 'read' || (state.writerReviews && role.id === 'writer') ? ['review'] : ['diff'] } }]) },
         seats: [
-          { role: 'writer', index: 0, agent: 'implementer', isolate: true, reviews: state.writerReviews,
+          { role: 'writer', index: 0, agent: 'implementer', isolate: policy.roles.some(role => role.kind === 'agent' && role.id === 'writer' && role.isolate), reviews: state.writerReviews,
             plan: { id: 'implementer', from: 'prefer', candidates: [candidate('agent-a', 'Agent A · Model One')], winner: state.unseated ? null : 0, blocked: null, ceiling: null } },
           { role: 'reviewer', index: 0, agent: 'code-reviewer', isolate: false, reviews: true, ...(state.reviewerLane ? { atPredecessor: state.reviewerLane } : {}),
             plan: { id: 'code-reviewer', from: 'prefer', candidates: [candidate('agent-b', 'Agent B · Model Two')], winner: 0, blocked: null, ceiling: null } },
         ],
-        commands: [{ role: 'verify', run: 'pnpm test', cwd: '.', timeout: 900 }],
+        commands: policy.roles.flatMap(role => role.kind === 'check' ? [{ role: role.id, run: role.check.run, cwd: '.', timeout: role.check.timeout }] : []),
         guards: [], messaging: 'board-only', problems: [],
       } as unknown as FlowPreview
     },
@@ -162,7 +165,9 @@ const door = async (home?: string) => {
     paired: device => attached?.state().enabled === true && attached.state().devices.some(one => one.id === device && one.tiers.includes('run')),
     connected: () => attached?.state().enabled === true,
     brand: runtime => runtime === 'agent-a' ? 'codex' : null,
-  })
+  }
+  const flowDoor = new PhoneFlowDoor(ports)
+  const browserDoor = new PhoneFlowDoor({ ...ports, via: 'browser', starts: browserStarts(starts, () => true, text => text), paired: () => true })
   const unused = async (): Promise<never> => { throw new Error('not part of this test') }
   const work = new PhoneWork({
     workspace: { workItems: async () => state.team ? [TEAM_ITEM] : [], workUsage: async () => undefined, workSessions: () => ({ items: [], nextCursor: null }) },
@@ -199,7 +204,7 @@ const door = async (home?: string) => {
     seatName: runtime => runtime === RT ? 'Agent A' : null,
     isOwn: () => false, isSeat: (runtime, id) => runtime === RT && id === SEAT, summary: () => null, read: unused,
     live: (runtime, id) => ({ running: false, pending: runtime === RT && id === SEAT ? state.pending : [], cwd: CWD }),
-    respond: async params => { state.responded.push(params); state.pending = state.pending.filter(one => one.id !== params.approvalId) }, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => [CWD], canInterrupt: () => true,
+    respond: async params => { state.responded.push(params); state.pending = state.pending.filter(one => one.id !== params.approvalId) }, defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => [root], canInterrupt: () => true,
     models: async () => [], knownModels: async () => null, newSessionValues: async () => ({}),
     create: unused, send: unused, queue: unused, interrupt: unused,
     hasSecret: () => false, now: () => state.now,
@@ -234,7 +239,7 @@ const door = async (home?: string) => {
   }
   const started = async () => (await host.call('phone/starts/get', {}) as { started: number }).started
   return {
-    dir, state, starts, pair, allowStarts, started, running, host,
+    dir, root, state, starts, pair, allowStarts, started, running, host, browserDoor,
     close: async () => { await running.close() },
     done: async () => { await running.close(); await rm(dir, { recursive: true, force: true }) },
   }
@@ -304,6 +309,58 @@ test('a phone lists the saved Flow, looks at it, and starts one Run stamped with
       by: { via: 'phone', client: phone.id, name: 'Jane’s phone', request: key(1) },
     }])
     assert.equal(await d.started(), 1)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('phone and browser show the project check and start the previewed Write and review policy', async () => {
+  const d = await door(undefined, true)
+  try {
+    const manifest = join(d.root, 'package.json')
+    const packageManager = (manager: string) => writeFile(manifest, JSON.stringify({ packageManager: manager, scripts: { test: 'node check.mjs' } }))
+    const browser = { id: 'browser-1', name: 'Browser' }
+    const source = await readFile(new URL('../../flows/fix-and-review.yml', import.meta.url), 'utf8')
+    const choice = { flow: 'fix-and-review', revision: phoneFlowRevision(source) }
+    d.state.flow = choice.flow
+    d.state.origin = 'builtin'
+    d.state.source = source
+    await packageManager('pnpm@10.0.0')
+    await d.allowStarts()
+    const phone = await d.pair()
+    const listed = (await phone.request('workspace/team/flows', { project: PROJECT })).result
+    assert.deepEqual(listed.flows.map((flow: { id: string; checks: string[] }) => [flow.id, flow.checks]), [['fix-and-review', ['verify']]])
+    const phonePreview = (await phone.request('workspace/team/preview', look(1, choice))).result
+    assert.deepEqual(phonePreview.checks, [{ name: 'verify', command: 'pnpm test' }])
+    const browserPreview = browserDeskResult('workspace/team/preview', await d.browserDoor.preview(browser, d.root, PROJECT, look(2, choice)), ['read', 'run'])
+    assert.deepEqual(browserPreview && (browserPreview as { checks: unknown }).checks, phonePreview.checks)
+
+    // A later suggestion is a new preview. Starting either already shown draft must use its original command.
+    await packageManager('npm@11.0.0')
+    assert.deepEqual((await phone.request('workspace/team/start', go(1, { flow: choice.flow }))).result, { id: 'goal-1', run: 'run-1' })
+    assert.deepEqual(await d.browserDoor.start(browser, d.root, PROJECT, go(2, { flow: choice.flow })), { id: 'goal-2', run: 'run-2' })
+    assert.deepEqual(d.state.starts.map(({ by }) => by.via), ['phone', 'browser'])
+    for (const [index, { request }] of d.state.starts.entries()) {
+      assert.equal(request.source, d.state.previews[index]?.source)
+      const policy = policyOf(request.source)
+      assert.ok(policy.roles.some(role => role.id === 'writer' && role.kind === 'agent' && role.isolate))
+      assert.ok(policy.roles.some(role => role.id === 'verify' && role.kind === 'check' && role.check.run === 'pnpm test' && role.check.onRequest))
+      assert.ok(policy.rules.some(rule => rule.on === 'verify' && rule.when?.every?.includes('fail') && rule.then.role === 'writer'))
+    }
+    assert.deepEqual((await phone.request('workspace/team/preview', look(3, choice))).result.checks, [{ name: 'verify', command: 'npm test' }])
+
+    await writeFile(manifest, JSON.stringify({ scripts: {} }))
+    assert.deepEqual((await phone.request('workspace/team/preview', look(4, choice))).result.checks, [])
+    assert.ok(policyOf(d.state.previews.at(-1)!.source).rules.some(rule => rule.on === 'writer' && rule.then.role === 'reviewer'))
+
+    d.state.flow = FLOW
+    d.state.origin = 'project'
+    await packageManager('npm@11.0.0')
+    d.state.source = source.replace('    grant: edit', '    isolate: true\n    grant: edit')
+    const copy = (await phone.request('workspace/team/preview', look(5, { revision: phoneFlowRevision(d.state.source) }))).result
+    assert.deepEqual(copy.checks, [{ name: 'verify', command: 'npm test' }], 'a saved isolated copy also gets the project default')
+    d.state.source = SOURCE
+    assert.deepEqual((await phone.request('workspace/team/preview', look(6))).result.checks, [{ name: 'verify', command: 'pnpm test' }], 'the saved check wins')
+    assert.equal(d.state.previews.at(-1)?.source, SOURCE)
     phone.close()
   } finally { await d.done() }
 })

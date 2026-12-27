@@ -477,7 +477,8 @@ revision, a goal of at most 2,000 characters and a key it made; never Flow
 text, seats or commands. It is sent, for the Flows it can start, each one's id,
 name, summary, role names with their ceilings, check names and person steps;
 and for a preview the desk's name, the agent and model each seat would get,
-each check's command as the Flow file has it (a Flow whose command names a
+each saved check's command or the project's suggested test command for Write
+and review (a Flow whose command names a
 home folder or holds what reads as a key, a cookie header or another
 credential is not offered to a phone, and neither is one whose file name is an
 address or key-shaped), the Flow's
