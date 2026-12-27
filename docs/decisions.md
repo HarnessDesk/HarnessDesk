@@ -7282,11 +7282,21 @@ A conversation the person never gave a model still runs on one, and the agent ha
 - **Said once, and never over a configured model.** After the warning the entry is rewritten to the model the conversation is on, so a reopen does not repeat it. A model the reopen itself names (its options, its route, a seat's or role's configured model) is skipped when the stored picks go back, so a configuration is not undone by a remembered pick. The entry is forgotten on every delete path and pruned at startup when the desk knows the conversation is gone; archiving keeps it.
 - **Recorded at a turn, not at a click.** A model chosen and never used is not what the conversation ran on, and a reopen between two events would otherwise overwrite the record with the agent's default. Rejected: writing on every options event.
 
-## A security or regression finding waits for a person, blocking or not — 2026-11-21
+## Blocking regressions go straight back to the writer — 2026-12-26
 
 *Issue #2313.* A reviewer approved a change while listing a security finding it had marked `blocking: false`. The first review freezes only the blocking set, and only a later *blocking* regression or security claim waited for a person, so the finding was advisory and the run reached the person card as if it had never been raised.
 
-A regression or security finding the review series does not already hold as a blocker now waits for a person on any review, first or later, whatever its `blocking` flag says. The run stops with "Review the new regression or security finding before continuing", and the person admits it as a blocker or declines it in Findings. An ordinary finding stays advisory, and a blocking one on the first review stays in the baseline rather than also waiting.
+A blocking regression joins the repair set automatically. A first review
+still sends all its blocking findings to the writer, including security.
+Security findings outside that baseline and non-blocking regressions wait
+for the person. Later ordinary findings stay advisory.
+
+Work offers **Decide findings** where it reports the wait. Each finding shows
+its title and file, with **Send back to the writer** and **Not a problem** and an
+optional reason. After the last choice, the Run resumes within its existing
+allowance. A separate budget or evidence stop still applies. Paired phones and
+browsers with Run can make the same choices against the stamp they read.
+Dismissing security findings stays at the computer.
 
 Rejected: forcing such a finding to `blocking: true` when it is raised (it would change what the reviewer's flag means and leave a blocker no rule routes to the writer), and leaving the category to the reviewer's judgement (the reviewer's own flag is what dropped it).
 
@@ -7296,7 +7306,9 @@ Rejected: forcing such a finding to `blocking: true` when it is raised (it would
 
 The rule language gained `findings: open`, and the Flow has a rule before the handoff: an approve whose review raised findings that are still open and not declined opens one more writer round (its brief tells the writer to read them with `list_findings`), then the re-review, then the handoff. That repair counts against the run's round budget, which must hold the repair, its re-review and the handoff, or the run goes to the handoff directly. The rule fires once per run. The handoff card says how many findings are still open (`{{findings.open}}`), so a spent budget or a second approve hands over a counted list, never a silent one.
 
-A security or regression finding is first a pending exception (see the entry above), so a person admits or declines it before this rule reads it: admitted, it goes to the writer; declined, it does not count.
+A blocking regression, a first-review blocking security finding or a finding
+sent back by the person can use this rule whenever a writer round remains. A dismissed
+finding stays in the ledger and drops out of the Run’s open count.
 
 Rejected: a findings predicate that takes a count or a category (each is another dial on a rule engine the guards deliberately keep small), looping until the ledger is empty (the budget and the design-problem stop already bound a repair loop, and a reviewer that keeps raising would never reach the person), and a card that only lists the findings for the person to relay (the person is then the loop).
 
@@ -11160,8 +11172,10 @@ the Lead's worker something. The owner opened the six (`docs/phone-actions.md`).
 - **Rejected:** a switch of its own for these, as the door to a saved Flow
   has. That door starts new work; these act on work the person already has in
   front of them, at the tier its nearest neighbour already needs.
-- **Rejected:** findings a phone can decide. Reading is what is wanted before
-  a merge; deciding changes what a round may close on, and stays at the desk.
+- A waiting finding can be sent back from a phone or browser with Run. That
+  same grant allows dismissing a non-blocking regression. The decision uses
+  the Run’s read stamp and the device’s once-only key. Dismissing a security
+  finding stays at the computer.
 
 ## A phone starts a saved Flow through a door of its own — 2026-12-23
 

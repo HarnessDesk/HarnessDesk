@@ -28,7 +28,7 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -66,6 +66,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   /** The parent permission boundary supplies its truthful refusal. */
   stopRefusal?: string | null
   onRunAgain?: () => void
+  onDecideFindings?: (() => void) | undefined
   onWrap?: () => void
   onBoard?: () => void
   onReviewCheck?: () => void
@@ -111,14 +112,15 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const waiting = !header.end ? model.rows.find(row => row.kind === 'person' && row.attention) : undefined
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
-  const endActions = (primary = false) => header.end ? <>
+  const decideFindings = onDecideFindings && <Button size="sm" onClick={onDecideFindings}>Decide findings</Button>
+  const endActions = (primary = false) => decideFindings || (header.end ? <>
     {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
     {header.end.kind === 'unrouted' && onBoard && <Button size="sm" variant="outline" onClick={onBoard}>Board</Button>}
-  </> : null
-  const needActions = header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>
-    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null
+  </> : null)
+  const needActions = decideFindings || (header.end ? endActions(true) : waiting ? <Button onClick={() => onSelect(waiting.id)}>Answer…</Button>
+    : onDetails ? <Button onClick={onDetails}>Review details</Button> : null)
   const round = Math.max(0, ...model.rows.flatMap(row => row.kind === 'round' && row.round !== null ? [row.round] : []))
   const steps: { row: typeof model.rows[number]; records: typeof model.rows }[] = []
   for (const row of model.rows) {

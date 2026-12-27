@@ -210,6 +210,7 @@ const laterActions = [
   ['workspace/session/tasks', { id: 'agent-a:s1' }], ['workspace/session/task/stop', { id: 'agent-a:s1', task: 'bash_1', token: 't-0123456789abcdef' }],
   ['workspace/session/unread', { id: 'agent-a:s1' }], ['workspace/team/findings', { id: 'goal-1' }],
   ['workspace/team/check/preview', { id: 'goal-1', check: 'verify', key: KEY }], ['workspace/team/check/retry', { id: 'goal-1', check: 'verify', key: KEY }],
+  ['workspace/team/findings/decide', { id: 'goal-1', stamp: 'a'.repeat(64), key: KEY, back: ['f-1234567890abcdef'], dismiss: [] }],
   ['lead/steer', { text: 'Tests first', key: KEY }],
 ] as const
 

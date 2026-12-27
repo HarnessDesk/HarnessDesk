@@ -44,8 +44,8 @@ rules:
       role: writer
       title: Answer the reviews
       detail: Answer every finding and commit the repair on the same branch for another review.
-  # An approve that still lists open findings goes back to the writer once; after that, or when the
-  # round budget cannot hold it, the next rule hands over and says how many are open.
+  # Advisory findings get one repair cycle when there is room for it. Findings admitted for repair
+  # can take the next writer round whenever the budget has one left.
   - id: fix-open-findings
     on: reviewer
     when: { every: [approve], findings: open }

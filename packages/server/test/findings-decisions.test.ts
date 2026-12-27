@@ -66,7 +66,11 @@ const execution = (snapshot: FindingRunSnapshot): FlowExecution => ({
 /** A fake run's decision actions, as `FlowExecutions.withDecision` hands them: its own queued methods, called in order. */
 const opsOf = (flows: FindingsPort['flows'], run: string): RunDecisionOps => ({
   authorizeExtraRound: async (round, reason, count) => { await flows.authorizeExtraRound!(run, round, reason, count) },
-  recordExceptionDecision: async (findings, admit) => { await flows.recordExceptionDecision!(run, findings, admit) },
+  recordFindingChoices: async ({ back, dismiss, receipt }) => {
+    if (back.length) await flows.recordExceptionDecision!(run, back, true)
+    if (dismiss.length) await flows.recordExceptionDecision!(run, dismiss, false)
+    if (receipt) await flows.recordDecisionStamp!(run, receipt.stamp, receipt.key)
+  },
   recordOverride: async (override) => { await flows.recordOverride!(run, override) },
   recordDecisionStamp: async (stamp, key) => { await flows.recordDecisionStamp!(run, stamp, key) },
   stop: async (why) => { await flows.stopRun!(run, why) },

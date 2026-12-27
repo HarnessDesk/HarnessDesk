@@ -435,6 +435,8 @@ export interface FindingsGate {
   readonly open?: number
   /** The same, by the round whose review raised them. */
   readonly openByRound?: Readonly<Record<number, number>>
+  /** Active security findings and regressions admitted for repair, by the round that raised them. */
+  readonly repairsByRound?: Readonly<Record<number, number>>
 }
 
 export { WAITING_FINDINGS, WAITING_EXCEPTION, WAITING_LEDGER } from '@harnessdesk/protocol'

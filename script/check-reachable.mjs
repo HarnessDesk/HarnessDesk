@@ -135,6 +135,8 @@ const UNREACHED = {
     'For a paired phone: stops the one task that was listed. The window has `tasks/stop`.',
   'workspace/team/findings':
     'For a paired phone: a review’s findings, to read. The window has `finding/list`.',
+  'workspace/team/findings/decide':
+    'For a paired phone or browser: decides waiting findings once per key. The window has `finding/decide`.',
   'workspace/team/check/preview':
     'For a paired phone: what running a check of the Team’s Run again would do, held under the phone’s key. The window has `flow/preview`.',
   'workspace/team/check/retry':
