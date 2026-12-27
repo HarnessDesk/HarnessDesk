@@ -317,6 +317,7 @@ const noticed = async (check: (desk: { store: AppStore; box: HTMLElement; list: 
   let saved: Record<string, unknown> = {}
   vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { patch?: Record<string, unknown> }) => {
     if (method === 'plugin/list') return plugins
+    if (method === 'app/state/get') return saved
     if (method === 'app/state/set') return saved = { ...saved, ...params.patch }
   }) as never)
   vi.useFakeTimers()
@@ -362,6 +363,28 @@ it('keeps the warning about another plugin, does not bring a withdrawn one back,
   })
 })
 
+it('keeps separate warnings for plugins that fail with identical words', async () => {
+  const failed = { type: 'failed', message: 'Missing a setting.' } as const
+  const warning = `Sample plugin installed, but not started. ${failed.message}`
+  await noticed(async ({ store, box, list, settle }) => {
+    const inboxIds = () => store.getSnapshot().inbox.map(entry => entry.id)
+    const toasts = () => [...box.querySelectorAll('[data-sonner-toast] [data-title]')].filter(node => node.textContent === warning)
+    await list({ one: failed, two: failed })
+    await act(async () => {
+      store.pluginStartWarning('one', warning)
+      store.pluginStartWarning('one', warning)
+      store.pluginStartWarning('two', warning)
+    })
+    await settle()
+    expect(inboxIds()).toEqual(['plugin-start:two', 'plugin-start:one'])
+    expect(toasts()).toHaveLength(2)
+
+    await list({ one: { type: 'active' }, two: failed })
+    expect(inboxIds()).toEqual(['plugin-start:two'])
+    expect(toasts()).toHaveLength(1)
+  })
+})
+
 it('takes the inbox copy from before this launch away too, but not while the plugins are still unread', async () => {
   await noticed(async ({ store, list, titles }) => {
     const copy = (id: string) => store.keep({ id: `plugin-start:${id}`, kind: 'toast:warning', tone: 'warning', title: `${id} did not start.`, at: 1 })
@@ -371,6 +394,28 @@ it('takes the inbox copy from before this launch away too, but not while the plu
     expect(titles()).toEqual(['Other', 'gone did not start.', 'waiting did not start.'])
     await list({ started: { type: 'active' }, waiting: { type: 'failed', message: 'No.' } })
     expect(titles()).toEqual(['Other', 'waiting did not start.'])
+  })
+})
+
+it('withdraws saved warnings written before plugin warnings had a subject', async () => {
+  await noticed(async ({ store, list, titles }) => {
+    const started = 'Started plugin installed, but not started. A setting was missing.'
+    const gone = 'Removed plugin installed for this project, but not started. A setting was missing.'
+    const waiting = 'Waiting plugin updated to 2.0.0, but not started. A setting was missing.'
+    const other = 'Another warning, but not started. Check the settings.'
+    const saved = [started, gone, waiting, other].map(message => ({
+      id: `toast:warning:${message}`, kind: 'toast:warning', tone: 'warning', title: message, at: 1, read: false,
+    }))
+    await act(async () => {
+      await store.transport.request('app/state/set', { patch: { inbox: saved } })
+      await store.loadPreferences()
+    })
+    expect(titles()).toEqual([started, gone, waiting, other])
+
+    await list({ 'Started plugin': { type: 'active' }, 'Waiting plugin': { type: 'failed', message: 'Still waiting.' } })
+    expect(titles()).toEqual([waiting, other])
+    await act(async () => store.loadPreferences())
+    expect(titles()).toEqual([waiting, other])
   })
 })
 

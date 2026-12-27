@@ -158,6 +158,47 @@ it('archives, unarchives, renames and deletes with only their action request', a
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/setTitle', 'session/archive', 'session/archive', 'session/delete'])
 })
 
+it('keeps the newest accepted rename when an older reply comes last', async () => {
+  const id = sessionId('one')
+  const key = sessionKey(runtime, id)
+  const firstReply = deferred<null>()
+  const secondReply = deferred<null>()
+  change([row(id)])
+  handlers().onEvent(runtime, { type: 'session/started', session: session(id) })
+  request.mockImplementation(((method: HostMethodName, params: { title?: string }) =>
+    method === 'session/setTitle' ? (params.title === 'First' ? firstReply.promise : secondReply.promise) : Promise.resolve(null)) as never)
+
+  const first = store.renameSession('First', key)
+  const second = store.renameSession('Second', key)
+  change([row(id, { title: 'Second' })])
+  secondReply.resolve(null)
+  await second
+  firstReply.resolve(null)
+  await first
+
+  expect(store.getSnapshot().sessions.get(key)?.title).toBe('Second')
+  expect(store.getSnapshot().historyIdentity[0]?.title).toBe('Second')
+  expect(store.getSnapshot().history[0]?.title).toBe('Second')
+})
+
+it('keeps an accepted rename if the newer rename was refused', async () => {
+  const key = sessionKey(runtime, sessionId('one'))
+  const firstReply = deferred<null>()
+  change([row('one')])
+  request.mockImplementation(((method: HostMethodName, params: { title?: string }) => {
+    if (method !== 'session/setTitle') return Promise.resolve(null)
+    return params.title === 'First' ? firstReply.promise : Promise.reject(new Error('The rename was refused.'))
+  }) as never)
+
+  const first = store.renameSession('First', key)
+  await store.renameSession('Second', key)
+  firstReply.resolve(null)
+  await first
+
+  expect(store.getSnapshot().history[0]?.title).toBe('First')
+  expect(store.getSnapshot().notices.at(-1)?.message).toBe('The rename was refused.')
+})
+
 it('says where an archived conversation went, with Undo and a link there (round 19, G14)', async () => {
   change([row('one')])
   await store.archiveSession(sessionId('one'), runtime, 'Greeting test')

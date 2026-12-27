@@ -6698,14 +6698,23 @@ export class AppStore {
     })
   }
 
+  readonly #sessionRenames = new Map<SessionKey, { requested: number; pending: number; applied: number }>()
+
   async renameSession(title: string, key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
     const lineage = this.#snapshot.conversationLineages.get(key)
     const members = new Set(lineage?.segments.map(segmentKey) ?? [key])
     const first = lineage?.segments[0]
     const owner = first ? segmentKey(first) : key
+    const renames = this.#sessionRenames.get(owner) ?? { requested: 0, pending: 0, applied: 0 }
+    this.#sessionRenames.set(owner, renames)
+    const order = ++renames.requested
+    renames.pending++
     try {
       await this.#withTranscriptOwner(owner, () => this.transport.request('session/setTitle', { ...address(owner), title }))
+      // The host has already kept the newer accepted name when an older reply arrives last.
+      if (order < renames.applied) return
+      renames.applied = order
       const name = title.trim() || null
       let sessions: Map<SessionKey, Session> | undefined
       for (const member of members) {
@@ -6719,6 +6728,8 @@ export class AppStore {
       if (rows.length) this.#changeHistory(rows.map(row => ({ ...row, title: name })))
     } catch (error) {
       this.resultNotice('error', describe(error))
+    } finally {
+      if (--renames.pending === 0) this.#sessionRenames.delete(owner)
     }
   }
 
@@ -13048,7 +13059,7 @@ export class AppStore {
     // leave two ways back, not one that undoes only the second.
     const last = this.#lastToast
     const now = Date.now()
-    if (!action && last && last.level === level && last.message === message && now - last.at < 5000) {
+    if (!action && last && last.subject === subject && last.level === level && last.message === message && now - last.at < 5000) {
       return
     }
     // Only a plain toast sets the record the check above reads: an action
@@ -13167,6 +13178,14 @@ export class AppStore {
       this.#pluginStartWarnings.delete(subject)
       this.#withdrawNotice(subject)
     }
+    if (!this.#pluginsListed) return
+    // Older copies kept the full toast text in the id. Match that text, since the displayed title may be shortened.
+    const { inbox } = this.#snapshot
+    const remaining = inbox.filter(entry => {
+      const name = LEGACY_PLUGIN_START_WARNING.exec(entry.id)?.[1]
+      return !name || plugins.some(plugin => plugin.identity.name === name && plugin.state.type !== 'active')
+    })
+    if (remaining.length !== inbox.length) this.#setInbox(remaining)
   }
 
   async loadPlugins(): Promise<void> {
@@ -14083,6 +14102,7 @@ export interface TurnUndo {
 
 /** The subject of a warning that a plugin was installed but did not start, before the plugin's id. */
 const PLUGIN_START_SUBJECT = 'plugin-start:'
+const LEGACY_PLUGIN_START_WARNING = /^toast:warning:(.+?) (?:installed(?: for this project)?|updated(?: (?:to|from) .+?)?), but not started\. /s
 
 /** The subject of a toast about one agent's new-session options (`#tellDraftOptionsFailure`). */
 const DRAFT_OPTIONS_SUBJECT = 'draft-options:'
