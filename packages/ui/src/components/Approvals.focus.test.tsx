@@ -71,13 +71,13 @@ const approval = {
 const PANE = 'pane-1' as never
 
 /** Render the card in `pane-1`, with the layout focused wherever the test says. */
-const mount = (focusedPane: string, asking: Approval = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }, gatewayOnly = false) => {
+const mount = (focusedPane: string, asking: Approval | null = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }, gatewayOnly = false) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
     activeRuntime: RUNTIME,
     runtimes: [info],
-    approvals: [{ key: KEY, approval: asking }],
+    approvals: asking ? [{ key: KEY, approval: asking }] : [],
     /* The approval card lives in a pane here, so the main area's focus is the
        one that decides — but it is read through `focusedMount`, which prefers
        a docked panel when one holds the focus. Both halves are set so the
@@ -128,6 +128,33 @@ it('takes focus when the approval is in the pane you are looking at', () => {
   expect(card()).not.toBeNull()
   expect(document.activeElement).toBe(card())
   elsewhere.remove()
+})
+
+it('takes no digit of a sentence being typed when it opens as its answer', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    vi.advanceTimersByTime(100)
+    const store = mount('pane-1')
+    expect(document.activeElement).toBe(card())
+    // The rest of "step 1 and 2", typed at the pace of the words before it, well past the first half second.
+    for (const key of [' ', '1', ' ', 'a', 'n', 'd', ' ', '2']) { press(key, card()!); vi.advanceTimersByTime(120) }
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    // After a pause the key is an answer.
+    vi.advanceTimersByTime(600)
+    press('1', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
 })
 
 it('leaves the keys alone while something covers the card', () => {

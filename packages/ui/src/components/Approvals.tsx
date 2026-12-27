@@ -1,5 +1,5 @@
 import { escapeControls, terminalInputShown } from '../lib/escape-controls'
-import { useApprovalKeys } from './use-approval-keys'
+import { TYPED_THROUGH_MS, TYPING, useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { declinedWithReason, networkDestination, splitSessionKey, TYPED_ANSWER_MAX, type ActionSentencePart, type Approval, type ApprovalOption } from '@harnessdesk/protocol'
@@ -59,13 +59,6 @@ const INTENT_ICON = {
  */
 
 /** Where a key belongs to the field, not to an approval. */
-
-/**
- * How long a key reaching a docked card that took the focus from the composer
- * is still the sentence the person was typing: longer than the gap between
- * two keystrokes of fluent typing, shorter than reading a one-line question.
- */
-const TYPED_THROUGH_MS = 500
 
 const titles = (agent: string): Record<Approval['type'], string> => ({
   command: 'Run this command?',
@@ -424,12 +417,24 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
      so this is the one window it cannot close; a press on the card itself
      is deliberate and closes it at once. */
   const typedThrough = useRef(0)
+  /* When the person last typed into a field: a dialog can open in the middle of
+     any sentence, not only the composer's. */
+  const lastTyped = useRef(0)
+  useEffect(() => {
+    const typing = (event: KeyboardEvent): void => {
+      if (event.key.length === 1 && event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = Date.now()
+    }
+    window.addEventListener('keydown', typing, true)
+    return () => window.removeEventListener('keydown', typing, true)
+  }, [])
   useLayoutEffect(() => {
-    typedThrough.current = docked && takeFocus && approval ? Date.now() + TYPED_THROUGH_MS : 0
+    // A page in the Browser pane has its own keys, and says nothing of them here.
+    const midSentence = Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
+    typedThrough.current = approval && (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
   }, [docked, takeFocus, approval?.id])
   useEffect(() => {
     const node = scope.current
-    if (!docked || !node) return
+    if (!node) return
     const deliberate = (): void => { typedThrough.current = 0 }
     node.addEventListener('pointerdown', deliberate)
     return () => node.removeEventListener('pointerdown', deliberate)

@@ -138,8 +138,8 @@ export const guardrailsPlugin: HarnessPlugin = {
             return {
               decision: 'ask',
               reason: state.streak === repeatThreshold
-                ? `\`${invocation.toolName}\` has been called ${state.streak} times in a row with identical arguments. It may be stuck.`
-                : `\`${invocation.toolName}\` has been called ${seen} times in this turn with identical arguments. It may be stuck.`,
+                ? `The agent has asked for this same step ${state.streak} times in a row. It may be stuck.`
+                : `The agent has asked for this same step ${seen} times in this turn. It may be stuck.`,
             }
           }
           return
