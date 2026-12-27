@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { macStart, onMacDisk } from '../src/goals/writer-lease-mac.js'
-import { acquireDeskWriter, onLocalDisk, processStart } from '../src/goals/writer-lease.js'
+import { acquireDeskWriter, listMounts, onLocalDisk, processStart } from '../src/goals/writer-lease.js'
 import { tempDir } from './scratch.js'
 
 /** The number of a process that runs until the test is over, and no longer than this one. */
@@ -232,6 +232,19 @@ test('only a file system that this kernel has on a disk of its own is a local on
     'a file that cannot be looked up': { '/proc/self/fdinfo/7': undefined },
     'mounts that cannot be read': { '/proc/self/mountinfo': undefined },
   })) assert.equal(await on(changed), false, why)
+})
+
+test('the mount reader times out after one second by default', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const mounts = listMounts(undefined, process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'])
+  try {
+    t.mock.timers.tick(999)
+    assert.equal(await Promise.race([mounts, 'pending']), 'pending')
+    t.mock.timers.tick(1)
+    await assert.rejects(Promise.race([mounts, 'pending']), /The list of mounts took too long/)
+  } finally {
+    t.mock.timers.runAll()
+  }
 })
 
 test('a list of mounts that never comes is given up, and does not keep the host from ending', async () => {

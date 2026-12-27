@@ -76,12 +76,15 @@ export const processStart = async (
 /** Not overlay, which hides what lies below it. */
 const LOCAL_DISKS: ReadonlySet<string | undefined> = new Set(['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs'])
 
+/** Longer than a disk that answers needs. Listing the mounts can wait for one that does not, which need not be this one. */
+const DISK_ANSWER_MS = 1000
+
 /**
  * Every mount as this kernel sees it, asked for by a program of its own. The list covers every disk of the machine, so
  * one that hangs can hold the read up for good. Here it would keep one of the few file threads, and keep the host from
  * ending. The other program is left to wait alone.
  */
-export const listMounts = (limit = 2_000, program = 'cat', args: readonly string[] = ['/proc/self/mountinfo']): Promise<string> =>
+export const listMounts = (limit = DISK_ANSWER_MS, program = 'cat', args: readonly string[] = ['/proc/self/mountinfo']): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = execFile(program, args, { maxBuffer: 16 * 1024 * 1024 }, (error, text) => {
       clearTimeout(timer)
@@ -119,9 +122,6 @@ export const onLocalDisk = async (
     return false
   }
 }
-
-/** Longer than a disk that answers needs. Listing the mounts can wait for one that does not, which need not be this one. */
-const DISK_ANSWER_MS = 1000
 
 /** What a disk says in time. Any other one is not a local one, and no start waits for it. */
 const inTime = async (answer: Promise<boolean>): Promise<boolean> => {
@@ -224,8 +224,8 @@ export async function acquireDeskWriter(
     } catch {
       throw new Error('Desk writer recovery is already held. Repair desk-writer-recovery before retrying.')
     }
-    // Named by this attempt's own token, so no other folder has it.
     const guard = await lstat(recovery, { bigint: true })
+    // Named by this attempt's own token, so no other folder has it.
     const next = join(recovery, mine.token)
     let pending: BigIntStats | undefined
     try {
