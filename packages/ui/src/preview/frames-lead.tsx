@@ -22,7 +22,7 @@ import { AgentIcon, TeamIcon } from '../components/Icons'
 import { useTheme } from '../state/theme'
 import { previewStore } from './harness'
 import { isLeadAgentScene, leadAgentRuntimes, leadAgentView, leadAgentWork } from './lead-agent-fixture'
-import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWakeFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
+import { LEAD_SCENES, pluginStepRows, leadContextFacts, leadPresenceFixture, leadWorkFixture, leadContract, leadMemory, leadMemoryAgainView, leadMemoryView, leadProjection, leadRuntime, leadSettingsProposals, leadSettingsWordsProposal, leadSceneProjection, leadSchedule, type LeadScene } from './lead-fixture'
 import { type LeadAgentChoose, type LeadProofLine, LEAD_AUTONOMY_DEFAULTS, LEAD_LIMITS, LEAD_RULE_DEFAULTS, LEAD_RULE_SECTIONS, LEAD_RULE_TITLES, type LeadAutonomyChange, type LeadAutonomyKind, type LeadAutonomyModes, type LeadAutonomyView, type LeadRuleSectionView, type LeadSettingsProposal, type LeadRuleVersion, type HostMethodName, type LeadWorkBoard, type LeadWindowProjection, type ConsentPolicyRow, type ConsentPolicyView } from '@harnessdesk/protocol'
 
 /** Isolated fake window facade. No connect(), Keychain or vendor requests. */
@@ -236,7 +236,7 @@ export const createLeadFixtureStore = (scene: LeadScene) => {
       if (entry.state === 'set') throw { code: 'invalidParams' }
       return work = { ...work, reminders: work.reminders!.filter(found => found.id !== params.id) }
     }
-    if (method === 'lead/wakes/read') return { revision: current.revision, wakes: scene === 'wake-ledger' ? leadWakeFixture : [] }
+    if (method === 'lead/wakes/read') return { revision: current.revision, wakes: [] }
     if (method === 'lead/budget/raise') {
       if (params.expectedRevision !== current.revision) throw { code: 'lead-revision-stale' }
       emit({ ...current, revision: current.revision + 1, settings: { ...current.settings, caps: params.caps }, thread: { ...current.thread,

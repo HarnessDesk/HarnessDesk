@@ -4072,11 +4072,11 @@ Usage show the spending figures.
 A Lead reply links the Teams and chats it acted on, from the references the host
 attached to it. A reply that carries none links, at most three, the Teams and
 chats its words name, by the whole-word rule the phone uses
-(`leadWorkNamedIn`), so the two surfaces link the same work. The wake ledger,
-what woke the Lead and whether it spoke, sits at the end of the thread after the
-latest reply, so the conversation reads in time order. Collapsed, it shows the
-wake behind the latest reply, not a later check that found nothing; expanded, it
-lists every wake. A wake is recorded only when the check found something: a
+(`leadWorkNamedIn`), so the two surfaces link the same work. Finished
+work shows its proof under the last reply that speaks of it, or at the end while
+no reply has. Once it closes, proof no reply named stays under the last reply
+written by then. What woke the Lead is not drawn in the thread: its menu lists
+the last two under Recent activity. A wake is recorded only when the check found something: a
 tool continuation, a desk change the look woke for, a chat change, or evidence
 that arrived on its own. The minute tick, a prose notice and a Team change
 that wakes nothing leave no row. The thread follows its
@@ -4164,7 +4164,7 @@ three key causes offer **Open Lead settings** and no Resume, because Resume woul
 fail the same way; a message or a Resume sent while the desk has no key it can
 read is refused at once, saying so. Every other cause keeps Resume. While a rate-limited
 request waits to be sent again, the live line reads **Waiting 20 seconds for the
-model service, then trying again**. The wake ledger shows what woke the Lead and how it responded. Nothing retries a
+model service, then trying again**. Recent activity in the Lead's menu shows what woke it and how it responded. Nothing retries a
 failed request on its own: each further try is the person's Resume or message.
 
 The plan notice for a reviewer the desk can't confirm as independent says so in
