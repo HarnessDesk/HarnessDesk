@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, realpath, rename, stat, writeFile, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { macStart, onMacDisk } from '../src/goals/writer-lease-mac.js'
 import { acquireDeskWriter, onLocalDisk, processStart } from '../src/goals/writer-lease.js'
 import { tempDir } from './scratch.js'
 
@@ -36,6 +37,17 @@ test('release never removes a lock whose token changed', async () => {
   await writeFile(file, JSON.stringify({ ...owner, token: 'replacement' }))
   await first.release()
   assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'replacement')
+})
+
+test('release leaves a copy of the lock at the same path alone', async () => {
+  const home = tempDir('hd-goal-writer-copy-')
+  const lease = await acquireDeskWriter(home)
+  const file = join(home, 'desk-writer.lock')
+  const text = await readFile(file, 'utf8')
+  await rename(file, join(home, 'aside'))
+  await writeFile(file, text)
+  await lease.release()
+  assert.equal(await readFile(file, 'utf8'), text)
 })
 
 test('a demonstrably dead owner is recovered under the recovery directory', async () => {
@@ -73,6 +85,10 @@ test('a lock is left over when its number means another process now, and only wh
     ['a boot that only looks like one', { ...was, boot: '-'.repeat(36) }, now],
     ['a tick that is no number', { ...same, tick: 'unknown' }, now],
     ['a tick that is written another way', { ...same, tick: '080' }, now],
+    ['a partial boot read here', same, now, { mine: { ...me, boot: 'partial' } }],
+    ['an unreadable tick for the running process', same, { ...now, tick: 'unknown' }],
+    ['a tick from a different boot', same, { ...now, boot: EARLIER }],
+    ['a tick from another container', same, { ...now, space: 'container-2' }],
     ['an empty start', null, now],
     ['no boot', { ...was, boot: undefined }, now],
     ['an empty boot', { ...was, boot: '' }, now],
@@ -143,7 +159,7 @@ test('a process start is read past the program\'s name, and is nothing where it 
   for (const path of ['/etc/machine-id', '/proc/sys/kernel/random/boot_id']) assert.equal(await startOf(71, 'linux', { ...files, [path]: '\n' }), null, `empty ${path}`)
   assert.equal(await startOf(72), null)
   assert.equal(await startOf(73), null)
-  assert.equal(await startOf(71, 'darwin'), null)
+  assert.equal(await startOf(71, 'win32'), null)
   assert.equal(await startOf(71, 'linux', { ...files, '/proc/self': String(process.pid + 1) }), null)
 })
 
@@ -190,11 +206,11 @@ test('only a file system that this kernel has on a disk of its own is a local on
       if (text === undefined) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
       return text
     }
-    return onLocalDisk({ fd: 7 }, platform, read, () => read('/proc/self/mountinfo'))
+    return onLocalDisk({ fd: 7 } as FileHandle, platform, read, () => read('/proc/self/mountinfo'))
   }
   for (const name of ['ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'zfs', 'f2fs']) {
     assert.equal(await on({ '/proc/self/mountinfo': table(name) }), true, name)
-    assert.equal(await on({ '/proc/self/mountinfo': table(name) }, 'darwin'), false, name)
+    assert.equal(await on({ '/proc/self/mountinfo': table(name) }, 'win32'), false, name)
   }
   // A 9p server says `ext4` of its own disk where it is asked for the type. This kernel still calls the mount 9p.
   for (const name of ['9p', 'nfs', 'nfs4', 'cifs', 'smb3', 'virtiofs', 'fuse', 'fuse.sshfs', 'fuse.ext4', 'fuseblk', 'ceph', 'gfs2', 'ocfs2', 'overlay', 'tmpfs', 'EXT4', '']) {
@@ -228,9 +244,192 @@ test('a list of mounts that never comes is given up, and does not keep the host 
   assert.deepEqual([status, stdout], [0, 'The list of mounts took too long.\nmounts\n\nENOENT\n'])
 })
 
+test('a copy of the lock in a folder swapped in during the disk check is not the lock that was checked', { skip: process.platform === 'win32' }, async () => {
+  const root = tempDir('hd-goal-writer-swap-')
+  const home = join(root, 'home'), other = join(root, 'other')
+  const text = JSON.stringify({ version: 1, pid: process.pid, token: 'left', startedAt: 1,
+    start: { space: 'machine', boot: EARLIER, tick: '71', localDisk: true } })
+  for (const dir of [home, other]) {
+    await mkdir(dir)
+    await writeFile(join(dir, 'desk-writer.lock'), text)
+  }
+  await assert.rejects(acquireDeskWriter(home, undefined, async () => ({ space: 'machine', boot: BOOT, tick: '90' }), async lock => {
+    if ((await lock.stat()).size) {
+      await rename(home, join(root, 'aside'))
+      await rename(other, home)
+      return true
+    }
+    return false
+  }), /changed during recovery/)
+  assert.equal(await readFile(join(home, 'desk-writer.lock'), 'utf8'), text)
+  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+})
+
+// Windows moves no folder with an open file in it.
+test('another folder that comes in the place of this one while a lock is taken over keeps the lock that is in it', { skip: process.platform === 'win32' }, async t => {
+  const root = tempDir('hd-goal-writer-mounted-')
+  const home = join(root, 'home')
+  await mkdir(home)
+  const pid = await running(t)
+  const file = join(home, 'desk-writer.lock')
+  const lock = (token: string) => JSON.stringify({ version: 1, pid, token, startedAt: 1, start: { space: 'machine', boot: EARLIER, tick: '71', localDisk: true } })
+  // A folder that is mounted over this one, as far as a path can tell. The same token gets it past the second look.
+  for (const [why, theirs, inside, fail] of [
+    ['its own lock', 'left', [], false],
+    ['another lock', 'theirs', [], false],
+    ['its own lock, and a recovery', 'left', ['desk-writer-recovery'], false],
+    ['a recovery when the write fails', 'left', ['desk-writer-recovery'], true],
+  ] as const) {
+    const other = tempDir('hd-goal-writer-other-')
+    await writeFile(file, lock('left'))
+    await writeFile(join(other, 'desk-writer.lock'), lock(theirs))
+    for (const name of inside) await mkdir(join(other, name))
+    const aside = join(root, 'aside')
+    await assert.rejects(acquireDeskWriter(home, async (handle, text) => {
+      await handle.writeFile(text)
+      await rename(home, aside)
+      await rename(other, home)
+      if (fail) throw new Error('disk full')
+    }, async () => ({ space: 'machine', boot: BOOT, tick: '90' }), async () => true), fail ? /disk full/ : /changed during recovery/, why)
+    assert.equal(await readFile(file, 'utf8'), lock(theirs), why)
+    assert.deepEqual((await readdir(home)).sort(), ['desk-writer.lock', ...inside].sort(), why)
+    await rename(home, other)
+    await rename(aside, home)
+    assert.equal(await readFile(file, 'utf8'), lock('left'), why)
+    assert.equal((await readdir(join(home, 'desk-writer-recovery'))).length, 1, why)
+    await rename(join(home, 'desk-writer-recovery'), join(other, 'kept'))
+  }
+})
+
+test('a lock is replaced in one step, and stays when the new one cannot be written', async () => {
+  const home = tempDir('hd-goal-writer-step-')
+  const file = join(home, 'desk-writer.lock')
+  const left = JSON.stringify({ version: 1, pid: 2147483647, token: 'dead', startedAt: 1 })
+  await writeFile(file, left)
+  await assert.rejects(acquireDeskWriter(home, async () => { throw new Error('disk full') }), /disk full/)
+  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+  assert.equal(await readFile(file, 'utf8'), left)
+  const lease = await acquireDeskWriter(home, async (handle, text) => {
+    assert.equal(await readFile(file, 'utf8'), left)
+    await handle.writeFile(text)
+  })
+  assert.deepEqual(await readdir(home), ['desk-writer.lock'])
+  await lease.release()
+  assert.deepEqual(await readdir(home), [])
+})
+
+test('a disk that does not answer holds no start up, and is not a local one', { timeout: 20_000 }, async t => {
+  const home = tempDir('hd-goal-writer-hung-')
+  const file = join(home, 'desk-writer.lock')
+  const start = async () => ({ space: 'machine', boot: BOOT, tick: '90' })
+  const hung = () => new Promise<boolean>(() => {})
+  const lease = await acquireDeskWriter(home, undefined, start, hung)
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).start, { space: 'machine', boot: BOOT, tick: '90' })
+  await lease.release()
+  const left = JSON.stringify({ version: 1, pid: await running(t), token: 'left', startedAt: 1, start: { space: 'machine', boot: EARLIER, tick: '71', localDisk: true } })
+  await writeFile(file, left)
+  await assert.rejects(acquireDeskWriter(home, undefined, start, hung), /Another desk holds this state directory/)
+  assert.equal(await readFile(file, 'utf8'), left)
+})
+
+test('a refusal says which file to move when no desk is open', async () => {
+  const home = tempDir('hd-goal-writer-says-')
+  const lease = await acquireDeskWriter(home)
+  await assert.rejects(acquireDeskWriter(home), (error: Error) =>
+    error.message.startsWith('Another desk holds this state directory. Close it before opening this desk. ') && error.message.includes(join(home, 'desk-writer.lock')))
+  await lease.release()
+})
+
+const MAC = '01234567-89AB-CDEF-0123-456789ABCDEF'
+const MAC_BOOT = 'FEDCBA98-7654-3210-FEDC-BA9876543210'
+
+test('a Mac says which one it is and which boot, or nothing', async () => {
+  const says = (text: string) => macStart(async (program, ...args) => {
+    assert.deepEqual([program, ...args], ['/usr/sbin/sysctl', '-n', 'kern.uuid', 'kern.bootsessionuuid'])
+    return text
+  })
+  const first = await says(`${MAC}\n${MAC_BOOT}\n`)
+  assert.equal(first?.boot, MAC_BOOT)
+  // Its own id is not in the file.
+  assert.ok(first && !first.space.includes(MAC) && /^mac [0-9a-f]{64}$/.test(first.space))
+  assert.equal((await says(`${MAC}\n${MAC}\n`))?.space, first.space)
+  assert.notEqual((await says(`${MAC_BOOT}\n${MAC_BOOT}\n`))?.space, first.space)
+  // The same for every process of one boot, so a number that is alive in it counts as running.
+  assert.equal((await says(`${MAC}\n${MAC_BOOT}\n`))?.tick, first.tick)
+  for (const text of ['', '\n', `${MAC}\n`, `${MAC}\n\n`, `\n${MAC_BOOT}\n`, `${MAC}\n1\n`, `x${MAC}\n${MAC_BOOT}\n`]) assert.equal(await says(text), null, JSON.stringify(text))
+})
+
+test('a Mac needs a different valid boot on the same local disk, never a different tick', async () => {
+  const home = tempDir('hd-goal-writer-mac-boot-')
+  const file = join(home, 'desk-writer.lock')
+  const here = await macStart(async () => `${MAC}\n${MAC_BOOT}\n`)
+  assert.ok(here)
+  const earlier = { ...here, boot: EARLIER.toUpperCase(), localDisk: true }
+  const lock = (start: object) => JSON.stringify({ version: 1, pid: process.pid, token: 'left', startedAt: 1, start })
+  const acquire = (local = true) => acquireDeskWriter(home, undefined, async () => here, async () => local)
+  for (const [why, start] of Object.entries({
+    'same boot in lowercase': { ...earlier, boot: MAC_BOOT.toLowerCase() },
+    'numeric tick in this boot': { ...earlier, boot: MAC_BOOT.toLowerCase(), tick: '71' },
+    'bad boot': { ...earlier, boot: 'an earlier one' },
+    'bad tick': { ...earlier, tick: '71' },
+    'unknown disk': { ...earlier, localDisk: undefined },
+  })) {
+    await writeFile(file, lock(start))
+    await assert.rejects(acquire(), /Another desk holds/, why)
+    assert.equal(await readFile(file, 'utf8'), lock(start), why)
+  }
+  await writeFile(file, lock(earlier))
+  await assert.rejects(acquire(false), /Another desk holds/)
+  await (await acquire()).release()
+  assert.deepEqual(await readdir(home), [])
+})
+
+test('on a Mac only a volume of a disk that it has itself is a local one', async () => {
+  const mounts = `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)
+/dev/disk4s1 on /Volumes/Old (hfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk5s1 on /Volumes/a (apfs, local) b (msdos, local, nodev, nosuid, noowners)
+/dev/disk6s1 on /Volumes/c (apfs, nodev, nosuid)
+//dev@example.com/desk on /Volumes/desk (smbfs, nodev, nosuid, mounted by dev)
+share on /Volumes/My Shared Files (virtiofs, automounted)
+`
+  const nodes: Record<string, number> = { '/dev/disk3s1s1': 31, '/dev/disk3s5': 35, '/dev/disk4s1': 41, '/dev/disk5s1': 51, '/dev/disk6s1': 61 }
+  const on = (dev: number, text = mounts) => onMacDisk({ stat: async () => ({ dev }) }, async (program, ...args) => {
+    assert.deepEqual([program, ...args], ['/sbin/mount'])
+    return text
+  }, async node => { if (nodes[node] === undefined) throw new Error('ENOENT'); return nodes[node] })
+  for (const [name, dev] of Object.entries({ apfs: 35, 'the sealed system volume': 31, hfs: 41 })) assert.equal(await on(dev), true, name)
+  for (const [name, dev] of Object.entries({ 'a folder of another machine': 99, 'msdos, with a name that reads like apfs': 51, 'not said to be local': 61 })) assert.equal(await on(dev), false, name)
+  assert.equal(await on(35, ''), false)
+  assert.equal(await on(77, '/dev/disk7s1 on /Volumes/gone (apfs, local)\n'), false)
+})
+
+test('on a Mac a lock from another boot is left over, and one from this boot is not', async t => {
+  const start = process.platform === 'darwin' ? await processStart(process.pid) : null
+  if (!start) return t.skip('Not a Mac, or one that does not say its boot.')
+  const home = tempDir('hd-goal-writer-mac-')
+  const file = join(home, 'desk-writer.lock')
+  const pid = await running(t)
+  const first = await acquireDeskWriter(home)
+  const { localDisk, ...said } = JSON.parse(await readFile(file, 'utf8')).start
+  assert.deepEqual(said, start)
+  assert.deepEqual(await processStart(pid), start)
+  if (localDisk !== true) { await first.release(); return t.skip('This folder is not on a disk of this Mac.') }
+  await first.release()
+  const lock = (changes: object) => JSON.stringify({ version: 1, pid, token: 'left', startedAt: 1, start: { ...start, localDisk: true, ...changes } })
+  for (const [why, changes] of Object.entries({ 'this boot': {}, 'another Mac': { space: 'mac 0', boot: EARLIER.toUpperCase() }, 'a disk it did not call its own': { boot: EARLIER.toUpperCase(), localDisk: undefined } })) {
+    await writeFile(file, lock(changes))
+    await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/, why)
+    assert.equal(await readFile(file, 'utf8'), lock(changes), why)
+  }
+  await writeFile(file, lock({ boot: EARLIER.toUpperCase() }))
+  await (await acquireDeskWriter(home)).release()
+})
+
 test('on Linux a lock says which process really took it, and one with its number from another start is left over', async t => {
-  const start = await processStart(process.pid)
-  if (!start) return t.skip('This machine does not say which start of a process has a number.')
+  const start = process.platform === 'linux' ? await processStart(process.pid) : null
+  if (!start) return t.skip('Not Linux, or one that does not say which start of a process has a number.')
   const home = tempDir('hd-goal-writer-start-')
   const file = join(home, 'desk-writer.lock')
   const first = await acquireDeskWriter(home)
@@ -242,8 +441,10 @@ test('on Linux a lock says which process really took it, and one with its number
   // By the folder: the last of the mounts that lie closest above it.
   const folder = `${await realpath(home)}/`
   const name = (await readFile('/proc/self/mounts', 'utf8')).split('\n').map(line => line.split(' '))
-    .map(([disk, at = '', ...rest]) => [disk, at.replace(/\\(\d{3})/g, (_, code: string) => String.fromCharCode(parseInt(code, 8))), ...rest])
-    .filter(([, at]) => at && folder.startsWith(at === '/' ? at : `${at}/`)).sort((a, b) => a[1]!.length - b[1]!.length).at(-1)![2]!
+    // The kernel writes a space, a tab, a line end and a backslash in a path as \\ and three octal digits.
+    .map(([, at = '', type]) => ({ at: at.replace(/\\([0-7]{3})/g, (_, digits: string) => String.fromCharCode(parseInt(digits, 8))), type }))
+    .filter(({ at }) => at && folder.startsWith(at === '/' ? at : `${at}/`)).sort((a, b) => a.at.length - b.at.length).at(-1)?.type ?? ''
+  assert.ok(name, 'the kernel lists the mount containing the lock')
   t.diagnostic(`the lock is on ${name}`)
   assert.equal(localDisk, /^(ext[234]|xfs|btrfs|zfs|f2fs)$/.test(name) ? true : undefined, name)
   await assert.rejects(acquireDeskWriter(home), /Another desk holds this state directory/)
@@ -276,4 +477,19 @@ test('a failed initial write removes only the lock this acquisition created', as
   assert.deepEqual(await readdir(home), [])
   const retry = await acquireDeskWriter(home)
   await retry.release()
+})
+
+test('a lock replaced during the initial write is neither claimed nor removed', { skip: process.platform === 'win32' }, async () => {
+  for (const fail of [false, true]) {
+    const home = tempDir('hd-goal-writer-initial-')
+    const file = join(home, 'desk-writer.lock')
+    const theirs = JSON.stringify({ version: 1, pid: process.pid, token: 'theirs', startedAt: 1 })
+    await assert.rejects(acquireDeskWriter(home, async (handle, text) => {
+      await rename(file, join(home, 'aside'))
+      await writeFile(file, theirs)
+      if (fail) throw new Error('disk full')
+      await handle.writeFile(text)
+    }), fail ? /disk full/ : /changed/)
+    assert.equal(await readFile(file, 'utf8'), theirs)
+  }
 })
