@@ -72,6 +72,7 @@ test('the mechanical contest flow reaches its end', E2E, async (t) => {
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map(one => one.role), ['competitor', 'referee'])
   assert.equal(done.operations.some(one => one.kind === 'check'), false)
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null, 'neither attempt holds the other')
 })
 
 test('the staged relay flow reaches its end', E2E, async (t) => {
@@ -120,6 +121,40 @@ rules:
   assert.equal(await git(d.root, 'branch', '--show-current'), 'work')
   assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
   await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), /destination changed/)
+})
+
+test('a repair on a branch of its own is offered with the work it goes on from', E2E, async (t) => {
+  const d = await desk(t)
+  const run = await start(d, `
+version: 2
+name: Finish a change
+inputs:
+  work: { label: Work }
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit }
+  repair: { kind: agent, uses: implementer, grant: edit }
+  referee: { kind: person, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: writer, title: "{{work}}" }
+rules:
+  - id: again
+    on: writer
+    then: { role: repair, title: Answer the review }
+  - id: ask
+    on: repair
+    then: { role: referee, title: Finish the change }
+`, { work: TASK.task })
+  const first = await write(d, (await claimed(d, run.goal, 'writer', 1))[0]!, 'written', 'committed')
+  const repair = (await claimed(d, run.goal, 'repair', 1))[0]!
+  await git(cwdOf(d, repair), 'checkout', '-q', '-b', 'repair')
+  const revision = await write(d, repair, 'repaired', 'committed')
+  await person(d, run.goal, 'referee', 'merged')
+  await settled(d, run.id)
+  const work = await d.host.call('flow/branch-work', { run: run.id })
+  // The project was on `work` when the Run started, so that is where the repair goes back to.
+  assert.deepEqual(work, { branch: 'repair', revision, destination: 'work', base: first })
+  assert.deepEqual(await d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), { branch: 'work', commit: revision })
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 for (const merge of [false, true]) test(`Write and review offers the reviewed attempt on the shared merge destination (${merge ? 'Merge' : 'I merged it'})`, E2E, async (t) => {

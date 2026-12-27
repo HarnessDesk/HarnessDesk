@@ -3059,8 +3059,9 @@ export class FlowExecutions {
         fact.to === revision && fact.from !== revision && fact.files > 0) ? [{ branch, revision }] : []
     })
     const latest = changes.at(-1)
-    // A finished Team can offer one branch. Independent attempts still use their own pick.
-    if (!latest || changes.some(one => one.branch !== latest.branch)) return null
+    // A repair may be on a branch of its own that goes on from the one before. What counts is that the last
+    // revision holds every other: independent attempts do not, and keep their own pick.
+    if (!latest) return null
     for (const change of changes) {
       if (change.revision === latest.revision) continue
       if (await this.#port.holds?.(run.goal, latest.revision, change.revision) !== true) return null
