@@ -1,4 +1,4 @@
-import { escapeControls } from '../lib/escape-controls'
+import { escapeControls, terminalInputShown } from '../lib/escape-controls'
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
@@ -140,7 +140,7 @@ const CommandBody = ({ approval, home, project }: {
     // running; read as a command to run it said "(unknown command)".
     <>
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
-      <ApprovalCode className={styles.command}>{approval.input ?? ''}</ApprovalCode>
+      <ApprovalCode className={styles.command}>{terminalInputShown(approval.input ?? '')}</ApprovalCode>
       <ApprovalMeta label="to">{approval.command}</ApprovalMeta>
       {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
     </>
@@ -183,13 +183,13 @@ const StepSentence = ({ parts }: { parts: readonly ActionSentencePart[] }) => <>
  * A step's value that its card shows cut short or folded onto one line: the short form, and a control that opens every
  * character of it — what runs is what the person can read before they allow it.
  */
-const StepFact = ({ label, value, full }: { label: string; value: string; full: string }) => {
+const ExpandableFact = ({ label, value, full, subject = 'value' }: { label: string; value: string; full: string; subject?: string }) => {
   const [open, setOpen] = useState(false)
   const id = useId()
   return <div>
     <ApprovalMeta label={label} wrap>{value}</ApprovalMeta>
     <Button variant="ghost" size="xs" aria-expanded={open} aria-controls={id} onClick={() => setOpen(shown => !shown)}>
-      <DisclosureChevron open={open} size="xs" />{open ? 'Hide the full value' : 'Show the full value'}
+      <DisclosureChevron open={open} size="xs" />{`${open ? 'Hide' : 'Show'} the full ${subject}`}
     </Button>
     {open && <ApprovalCode id={id} aria-label={`${label}, in full`}>{sanitizeText(full)}</ApprovalCode>}
   </div>
@@ -230,7 +230,8 @@ const PermissionBody = ({ approval, hideSummary = false, sentences, home, projec
       if (fact.label === 'Expression' && approval.browser?.kind === 'browser') {
         return <div key={key}><ApprovalReason>{label}</ApprovalReason><ApprovalCode>{value}</ApprovalCode></div>
       }
-      if (approval.asks === 'action' && fact.full !== undefined) return <StepFact key={key} label={label} value={value} full={fact.full} />
+      if (fact.full !== undefined) return <ExpandableFact key={`${approval.id}:${key}`} label={label} value={value} full={fact.full}
+        subject={approval.browser?.kind === 'browser' && fact.label === 'Page' ? 'address' : 'value'} />
       return <ApprovalMeta key={key} label={label} title={value} wrap>{value}</ApprovalMeta>
     })}
     {approval.reason && <ApprovalReason className={styles.reason}>{sanitizeText(approval.reason)}</ApprovalReason>}

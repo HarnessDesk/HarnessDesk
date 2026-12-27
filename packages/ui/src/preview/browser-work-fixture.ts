@@ -140,7 +140,7 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
           summary: `Allow ${agent} full developer access to this conversation's browser?`,
           reason: 'It can read and change every site open in it, including sign-ins.',
           facts: [
-            { label: 'Page', value: 'http://127.0.0.1:5173/' },
+            { label: 'Page', value: 'http://127.0.0.1:5173/settings', full: 'http://127.0.0.1:5173/settings?key=placeholder#activity' },
             ...(kind === 'resize' ? [{ label: 'Requested action', value: 'Resize the page to 375 × 812 px' }] : [
               { label: 'Requested action', value: 'Run JavaScript in the page' },
               { label: 'Expression', value: 'document.title' },

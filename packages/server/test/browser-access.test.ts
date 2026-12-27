@@ -735,6 +735,12 @@ test('the question reads as the person will see it', () => {
 // Blind tests K13 and S22: the full-access card warned about every site
 // without naming the page, a file request named no file, and "Always allow
 // this site" named no site. Each card now names what it lets in.
+test('full browser access puts the query and fragment behind a page disclosure', () => {
+  const address = 'https://example.com/settings?key=placeholder#activity'
+  const words = browserQuestionWords('Jane Doe', { kind: 'browser', address })
+  assert.deepEqual(words.facts, [{ label: 'Page', value: 'https://example.com/settings', full: address }])
+})
+
 test('a question names the page, the file or the protocol call it is asked for', () => {
   const site = { key: 'example.com', label: 'example.com', local: false }
   const files = { key: 'file:', label: 'Files on this computer', local: false }
