@@ -2466,6 +2466,16 @@ rl.on('line', (line) => {
     }
 
     case 'thread/read': {
+      if (mode === 'dynamic-tools-end-request' && params?.threadId === THREAD) {
+        notify('serverRequest/resolved', { threadId: THREAD, requestId: approvalRequestId })
+      }
+      if (mode === 'dynamic-tools-end-item' && params?.threadId === THREAD) {
+        const tool = declaredTools[0]
+        notify('item/completed', { threadId: THREAD, turnId: TURN, item: {
+          type: 'dynamicToolCall', id: 'call-dyn-1', namespace: tool.namespace ?? null, tool: tool.name,
+          arguments: {}, status: 'failed', contentItems: [], success: false, durationMs: 30000,
+        } })
+      }
       if (mode === 'delegated-tools-completes' && params?.threadId === THREAD) {
         notify('turn/completed', { threadId: `${THREAD}-child`, turn: pastTurn('turn-child', [], nowSeconds()) })
       }
@@ -2994,7 +3004,7 @@ rl.on('line', (line) => {
         notify('thread/started', { thread: thread({ id: THREAD, parentThreadId: parent, preview: 'A sub-agent.' }) })
         playTurn()
       })
-      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured') setImmediate(callDeclaredTool)
+      if (mode === 'dynamic-tools' || mode === 'dynamic-tools-structured' || mode.startsWith('dynamic-tools-end-')) setImmediate(callDeclaredTool)
       if (mode === 'delegated-tools' || mode === 'delegated-tools-completes') setImmediate(callDeclaredToolAsChild)
       if (mode === 'delegated-tools-deep') setImmediate(() => callDeclaredToolAsDeepChild(9))
       if (mode === 'delegated-tools-evicted') setImmediate(() => callDeclaredToolAsDeepChild(2001))

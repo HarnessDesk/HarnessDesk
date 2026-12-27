@@ -910,6 +910,9 @@ export interface CapabilityRegistry {
 
   invokeTool(id: ContributionId, args: unknown, scope: ScopeQuery): Promise<ToolResult>
 
+  /** The runtime can report when this individual request ends, even while the turn continues. */
+  invokeToolWithSignal?(id: ContributionId, args: unknown, scope: ScopeQuery, signal: AbortSignal): Promise<ToolResult>
+
   /** The caller's child turn has its own signal and uses the root's scope for host decisions. */
   invokeDelegatedTool?(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult>
 

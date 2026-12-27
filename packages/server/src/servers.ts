@@ -4,7 +4,7 @@ import { Script } from 'node:vm'
 import { toolCallSignal, type ServerEngine, type ServerRequest } from '@harnessdesk/cordis-host'
 import {
   firstLocalUrl, plainServerOutput, sessionKey,
-  type BackgroundTask, type RuntimeId, type RuntimeProcess, type RuntimeProcesses, type SessionId,
+  type BackgroundTask, type RuntimeId, type RuntimeProcess, type RuntimeProcesses, type SessionId, type TurnId,
 } from '@harnessdesk/protocol'
 import type { HostContext } from './methods/context.js'
 import { terminalDirectory, terminalProvider } from './methods/terminals.js'
@@ -16,6 +16,7 @@ import { serverCommand, stopProcess } from './server-process.js'
 type Owner = { runtime: RuntimeId; sessionId: SessionId }
 type Start = Extract<ServerRequest, { action: 'start' }>
 type ServerPermission = 'always' | 'once' | false
+export type ServerCaller = Owner & { turnId?: TurnId }
 interface ServerQuestion {
   readonly controller: AbortController
   readonly name: string
@@ -129,12 +130,12 @@ export class DevelopmentServers {
     return this.#disposed || this.#closed.has(record) || this.context().registry.get(record.runtime, record.session.id) !== record
   }
 
-  async #permission(record: SessionRecord, name: string, command: string, call?: AbortSignal): Promise<boolean> {
+  async #permission(record: SessionRecord, caller: ServerCaller, name: string, command: string, call?: AbortSignal): Promise<boolean> {
     // One card at a time. An allow for the conversation answers everyone who waits; an allow for one start is for
     // the start on the card, and a different one waiting behind it asks in its turn.
     while (!this.#closedFor(record)) {
       if (call?.aborted) throw new Error(SERVER_CALL_ENDED)
-      const pending = this.#questions.get(record) ?? this.#askPermission(record, name, command)
+      const pending = this.#questions.get(record) ?? this.#askPermission(record, caller, name, command)
       const matches = pending.name === name && pending.command === command
       const said = await this.#waitForPermission(record, pending, matches, call)
       // A different start waiting behind a withdrawn card can ask for its own permission.
@@ -144,9 +145,9 @@ export class DevelopmentServers {
     return false
   }
 
-  #askPermission(record: SessionRecord, name: string, command: string): ServerQuestion {
+  #askPermission(record: SessionRecord, caller: ServerCaller, name: string, command: string): ServerQuestion {
     const controller = new AbortController()
-    const answer = this.context().allowServersOutsideSandbox(record.runtime, record.session.id, command, controller.signal)
+    const answer = this.context().allowServersOutsideSandbox(caller, command, controller.signal)
       .finally(() => { if (this.#questions.get(record) === question) this.#questions.delete(record) })
     const question = { controller, name, command, answer, waiters: 0 }
     this.#questions.set(record, question)
@@ -202,9 +203,10 @@ export class DevelopmentServers {
     const { runtime, sessionId } = scope
     if (!runtime || !sessionId) throw new Error('Choose a conversation first.')
     const ctx = this.context()
-    const owner = { runtime, sessionId }
     const record = ctx.registry.get(runtime, sessionId)
     if (!record) throw new Error('This conversation is no longer open.')
+    const owner = { runtime, sessionId }
+    const caller = { ...owner, turnId: scope.turnId ?? [...record.running].at(-1) }
     const cwd = await terminalDirectory(ctx, { ...owner, cwd: record.live?.settings().cwd || record.session.cwd })
     const here = () => [...this.#servers.values()].filter(server => server.cwd === cwd)
     if (request.action === 'list') {
@@ -247,7 +249,7 @@ export class DevelopmentServers {
       let approved: RuntimeProcesses | undefined
       if (processes?.blocksListening && await processes.blocksListening(sessionId) && !running()) {
         if (this.#closedFor(record)) throw new Error('This conversation has closed.')
-        if (!await this.#permission(record, name, line, call)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
+        if (!await this.#permission(record, caller, name, line, call)) throw new Error('Servers need permission to run outside this conversation’s sandbox.')
         approved = processes
       }
       if (this.#closedFor(record)) throw new Error('This conversation has closed.')

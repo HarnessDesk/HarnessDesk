@@ -231,7 +231,7 @@ export interface HostContext {
   /** Plugin jobs and the artifacts they made: the desk's record, the Jobs list, a panel's starts and reads. */
   readonly jobs: import('../plugin-jobs.js').PluginJobs
   /** Asks to run servers outside the sandbox: `once` is for the start that asked, `always` for the conversation. */
-  allowServersOutsideSandbox(runtime: RuntimeId, id: SessionId, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
+  allowServersOutsideSandbox(caller: import('../servers.js').ServerCaller, command: string, signal: AbortSignal): Promise<'always' | 'once' | false>
   readonly storage: import('../storage.js').Storage
   readonly sessionWorktrees: import('../session-worktrees.js').SessionWorktrees
   readonly worktrees: Worktrees

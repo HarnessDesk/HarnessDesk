@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
 import { deskToolOf } from '../lib/plugin-panels'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
@@ -1689,7 +1689,7 @@ const Notice = ({ item }: { item: NoticeItem }) => {
     </Row>
   )
   const unconfirmed = item.kind === QUEUED_SEND_UNCONFIRMED
-  if (!unconfirmed && item.kind && surfaceFor(snapshot.noticePolicy, item.kind) === null) return null
+  if (!unconfirmed && item.kind && item.kind !== SERVER_PERMISSION_ENDED && surfaceFor(snapshot.noticePolicy, item.kind) === null) return null
   const text = sanitizeText(snapshot.home ? item.text.split(`${snapshot.home}/`).join('~/') : item.text)
   const textLayout = unconfirmed ? 'whitespace-pre-wrap' : undefined
   const count = item.count && item.count > 1 ? ` ×${item.count}` : ''

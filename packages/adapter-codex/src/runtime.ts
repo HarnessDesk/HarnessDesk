@@ -371,8 +371,15 @@ export class CodexRuntime implements AgentRuntime {
   #delegationUncertain = false
   /** Placed sub-agent threads with a turn running, by what Codex has said of them. */
   readonly #workingChildren = new Set<string>()
-  readonly #delegatedToolCalls = new Set<{
-    readonly thread: string; readonly turn: string; readonly root: string; readonly controller: AbortController
+  readonly #toolCalls = new Set<{
+    readonly thread: string
+    readonly turn: string
+    readonly root: string
+    readonly id: string
+    readonly requestId: CodexProtocol.ServerRequest['id']
+    readonly controller: AbortController
+    /** The app-server already ended this request, so sending a tool result is too late. */
+    settled: boolean
   }>()
   /** The last status kind Codex gave each open conversation's own thread. */
   readonly #ownStatus = new Map<string, SessionStatus['type']>()
@@ -495,8 +502,11 @@ export class CodexRuntime implements AgentRuntime {
         const retired = id ? this.#resumeOwners.get(makeSessionId(id))?.track : undefined
         if (retired?.abandoned && !retired.published) return
         if (notification.method === 'thread/closed') {
-          for (const call of this.#delegatedToolCalls) {
-            if (call.thread === id || call.root === id) call.controller.abort()
+          for (const call of this.#toolCalls) {
+            if (call.thread === id || call.root === id) {
+              call.settled = true
+              call.controller.abort()
+            }
           }
         }
         if (notification.method === 'turn/started') this.#sandbox.ask()
@@ -2036,7 +2046,7 @@ export class CodexRuntime implements AgentRuntime {
         this.tasks.noteTurnStarted(notification.params.threadId, notification.params.turn.id)
         return
       case 'turn/completed':
-        for (const call of this.#delegatedToolCalls) {
+        for (const call of this.#toolCalls) {
           if (call.thread === notification.params.threadId && call.turn === notification.params.turn.id) call.controller.abort()
         }
         this.#sessions.get(notification.params.threadId)?.noteTurnEnded(notification.params.turn.id)
@@ -2046,6 +2056,12 @@ export class CodexRuntime implements AgentRuntime {
         return
       case 'serverRequest/resolved':
         this.#approvals.settledByServer(notification.params.requestId)
+        for (const call of this.#toolCalls) {
+          if (call.thread === notification.params.threadId && call.requestId === notification.params.requestId) {
+            call.settled = true
+            call.controller.abort()
+          }
+        }
         return
       case 'item/commandExecution/terminalInteraction':
         this.tasks.noteTerminalInput(notification.params)
@@ -2053,6 +2069,14 @@ export class CodexRuntime implements AgentRuntime {
       case 'item/started':
       case 'item/completed': {
         const item = notification.params.item
+        if (notification.method === 'item/completed' && item.type === 'dynamicToolCall') {
+          for (const call of this.#toolCalls) {
+            if (call.thread === notification.params.threadId && call.turn === notification.params.turnId && call.id === item.id) {
+              call.settled = true
+              call.controller.abort()
+            }
+          }
+        }
         if (item.type === 'userMessage') {
           this.#sessions.get(notification.params.threadId)?.noteUserInput(item.id,
             item.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'))
@@ -2238,8 +2262,8 @@ export class CodexRuntime implements AgentRuntime {
    * as when a closed seat's delegates are given back.
    */
   async #stopDescendants(root: string): Promise<void> {
-    for (const call of this.#delegatedToolCalls) {
-      if (call.root === root) call.controller.abort()
+    for (const call of this.#toolCalls) {
+      if (call.root === root && call.thread !== root) call.controller.abort()
     }
     try {
       const descendants = await this.#loadedDescendants(root, (id) => !this.#releases.closed(id), () => this.#disposed)
@@ -2555,7 +2579,7 @@ export class CodexRuntime implements AgentRuntime {
     const retired = id ? this.#resumeOwners.get(id)?.track : undefined
     if (retired?.abandoned && !retired.published) { responder.fail(-32000, 'The reopen was given up.'); return }
     if (request.method === 'item/tool/call') {
-      void this.#invokePluginTool(request.params, responder)
+      void this.#invokePluginTool(request.id, request.params, responder)
       return
     }
 
@@ -2580,17 +2604,23 @@ export class CodexRuntime implements AgentRuntime {
    * not become a way around approvals.
    */
   async #invokePluginTool(
+    requestId: CodexProtocol.ServerRequest['id'],
     params: CodexProtocol.v2.DynamicToolCallParams,
     responder: ServerRequestResponder,
   ): Promise<void> {
     const registry = this.#capabilities
-    const respond = (result: ToolResult) => responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     const root = this.#rootOf(params.threadId)
     const label = `${params.namespace ?? ''}/${params.tool}`
 
     if (root === null) {
-      respond({ ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.' })
+      responder.respond(toCodexToolResponse({
+        ok: false, error: 'Delegated tool call refused: its root conversation could not be confirmed.',
+      }, params.supportedResultFormat))
       return
+    }
+    const call = { thread: params.threadId, turn: params.turnId, root, id: params.callId, requestId, controller: new AbortController(), settled: false }
+    const respond = (result: ToolResult) => {
+      if (!call.settled) responder.respond(toCodexToolResponse(result, params.supportedResultFormat))
     }
     const session = this.#sessions.get(root)
 
@@ -2622,6 +2652,7 @@ export class CodexRuntime implements AgentRuntime {
       return
     }
 
+    this.#toolCalls.add(call)
     try {
       const args = registry.handlesToolHooks ? params.arguments : copyToolArguments(params.arguments)
       // The desk registry checks hooks on dispatch. A standalone registry may still supply raw tools.
@@ -2633,24 +2664,19 @@ export class CodexRuntime implements AgentRuntime {
           return
         }
       }
-      let result: ToolResult
-      if (delegated) {
-        const child = { thread: params.threadId, turn: params.turnId, root, controller: new AbortController() }
-        this.#delegatedToolCalls.add(child)
-        try {
-          result = await delegated.call(registry, contribution, args, scope, child.controller.signal)
-        } finally {
-          this.#delegatedToolCalls.delete(child)
-        }
-      } else {
-        result = await registry.invokeTool(contribution, args, scope)
-      }
+      const signal = call.controller.signal
+      if (signal.aborted) return respond({ ok: false, error: 'The tool call ended before it could run.' })
+      const result = delegated
+        ? await delegated.call(registry, contribution, args, scope, signal)
+        : await (registry.invokeToolWithSignal?.(contribution, args, scope, signal) ?? registry.invokeTool(contribution, args, scope))
       if (!registry.handlesToolHooks) {
         void registry.runHooks({ event: 'postToolUse', toolName: params.tool, arguments: copyToolArguments(args), result, scope }).catch(() => {})
       }
       respond(result)
     } catch (error) {
       respond({ ok: false, error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      this.#toolCalls.delete(call)
     }
   }
 
@@ -2685,8 +2711,11 @@ export class CodexRuntime implements AgentRuntime {
       this.#parents.clear()
       this.#delegationUncertain = true
       this.#workingChildren.clear()
-      for (const call of this.#delegatedToolCalls) call.controller.abort()
-      this.#delegatedToolCalls.clear()
+      for (const call of this.#toolCalls) {
+        call.settled = true
+        call.controller.abort()
+      }
+      this.#toolCalls.clear()
       this.#ownStatus.clear()
       this.#outlasting.clear()
       this.#unplaced.clear()

@@ -10,6 +10,7 @@ import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
 import { GatedRegistry } from '../src/ceilings/gate.js'
+import { buildThread } from '../src/phone-thread.js'
 import { HoldFake } from './fixtures/hold-runtime.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
@@ -183,12 +184,15 @@ test('server permission refusal and expiry spawn nothing and the next start asks
 test('a cancelled server start withdraws its question and the next command gets its own', async t => {
   const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
   runtime.processes.blocksListening = async () => true
-  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
-  const withdrawn: string[] = []
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  const approvals = record.approvals
+  const withdrawn: { id: string; reason: string }[] = []
+  const notices: string[] = []
   t.after(host.addBroadcaster(message => {
     if (message.method !== 'event') return
     const event = message.params.event
-    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push(event.approvalId)
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push({ id: event.approvalId, reason: event.resolution.reason })
+    if (event.type === 'notice' && event.sessionId === owner.sessionId) notices.push(event.message)
   }))
   const call = new AbortController()
   const cancelled = assert.rejects(withToolCallSignal(call.signal, () => invoke('start', { name: 'web', command: serve })), /no longer waiting/)
@@ -198,7 +202,11 @@ test('a cancelled server start withdraws its question and the next command gets 
   call.abort()
   await until(() => approvals.size === 0, 1000, 'the cancelled server request to disappear')
   await cancelled
-  assert.deepEqual(withdrawn, [old.id])
+  assert.deepEqual(withdrawn, [{ id: old.id, reason: 'Server permission was no longer needed.' }])
+  assert.ok(notices.includes('Server permission was no longer needed.'))
+  const phone = buildThread({ id: 'preview', session: record.session, running: true, project: null, decided: [], pending: [...approvals.values()] },
+    { home: '', seat: 'Agent' })
+  assert.ok(phone.turns.some(turn => turn.type === 'agent' && turn.notice === true && turn.markdown === 'Server permission was no longer needed.'))
   assert.equal(starts.length, 0)
 
   const retry = invoke('start', { name: 'web', command: `${serve} 0`, timeoutMs: 3000 })
@@ -211,6 +219,62 @@ test('a cancelled server start withdraws its question and the next command gets 
   await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
   assert.equal((await retry).state, 'running')
   assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
+})
+
+test('allowing a waiting server start reuses a server that appeared in the meantime', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const waiting = invoke('start', { command: serve })
+  void waiting.catch(() => {})
+  await until(() => approvals.size === 1)
+  runtime.processes.blocksListening = async () => false
+  const existing = await invoke('start', { command: `${serve} pattern`, readyPattern: 'listening now' })
+  assert.equal(existing.state, 'running')
+  await answerServer(host, owner, 'allow')
+  assert.equal((await waiting).url, existing.url)
+  assert.equal(approvals.size, 0)
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} pattern`])
+})
+
+test('a command from the same tool batch leaves the server approval answerable', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const turn = turnId('parallel')
+  runtime.emit({ type: 'turn/started', sessionId: owner.sessionId, turn: { id: turn, items: [], status: 'inProgress' } })
+  const startedAt = Date.now()
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'toolCall', id: itemId('start-server'), tool: 'server_start', status: 'inProgress', source: { kind: 'builtin' }, args: {}, startedAt } })
+  const launch = invoke('start', { command: serve })
+  void launch.catch(() => {})
+  await until(() => approvals.size === 1)
+  const command = { type: 'command', id: itemId('parallel-command'), command: 'pwd', cwd: '', origin: 'agent', actions: [], startedAt } as const
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn, item: { ...command, status: 'inProgress' } })
+  runtime.emit({ type: 'item/completed', sessionId: owner.sessionId, turnId: turn, item: { ...command, status: 'completed', exitCode: 0 } })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await launch).state, 'running')
+  assert.equal(starts.length, 1)
+})
+
+test('a helper reading in the parent’s turn leaves the parent’s server approval answerable', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const turn = turnId('root')
+  runtime.emit({ type: 'turn/started', sessionId: owner.sessionId, turn: { id: turn, items: [], status: 'inProgress' } })
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'subagent', id: itemId('spawn-helper'), action: 'spawn', status: 'inProgress',
+      members: [{ sessionId: 'helper', state: 'running', openable: false }] } })
+  const launch = invoke('start', { command: serve })
+  void launch.catch(() => {})
+  await until(() => approvals.size === 1)
+  // A runtime can project the helper's read into the parent's turn without marking its author.
+  runtime.emit({ type: 'item/started', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'toolCall', id: itemId('helper-read'), tool: 'Read', status: 'inProgress', source: { kind: 'builtin' }, args: {} } })
+  await answerServer(host, owner, 'allow')
+  assert.equal((await launch).state, 'running')
+  assert.equal(starts.length, 1)
 })
 
 test('a server question follows the last caller waiting to start that command', async t => {
