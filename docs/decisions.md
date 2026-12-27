@@ -1089,7 +1089,7 @@ server remains active. Changed or unreadable work is retained for review.
 
 ---
 
-## Side by side freezes the project's chosen check as ordinary Flow source
+## New Team freezes the project's chosen check as ordinary Flow source
 
 The comparison template has no mandatory application-wide check. New Team
 suggests the project's declared test script, using its declared package manager
@@ -1101,6 +1101,14 @@ Clearing the command removes the check round and routes the judge directly
 from the attempts, preserving both predecessor revisions. This uses the same
 policy editing and token contract as the other Team options; the engine needs
 neither a new conditional nor a guessed command for an unrelated project.
+
+Write and review uses the same command suggestion and preview token. Its
+optional check runs on the writer's committed revision before each review,
+and the read-only reviewer can rerun it through `run_check`. A failure routes
+back to the writer with the captured output. Approval can open the final
+handoff once the reviewed revision has a passing automatic check. The
+configured budget makes room for a check in each agreed review cycle.
+Clearing the command restores the direct review route and its budget.
 
 ---
 

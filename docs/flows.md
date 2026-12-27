@@ -1129,7 +1129,13 @@ design problem. A run saved before budgets existed keeps running as it was.
 The budget counts rounds the way the engine runs them; the Team's Run facts
 and the Teams list count the way a person reads a review loop, one write and
 its review as one round, so the built-in Write and review's `rounds: 7` is
-**up to three rounds** there, as its summary says.
+**up to three rounds** there, as its summary says. When **Check the change
+with** is set in New Team, the same three-cycle limit allows ten engine
+rounds. The check runs on the committed change before the reviewer opens.
+Failure hands its captured output to the next writer and uses the same run
+budget. The reviewer can also rerun it with `run_check` because the check is
+marked `onRequest`. The final handoff requires a passing automatic check at
+the approved revision. An empty command leaves the direct review route.
 
 **Findings are a ledger.** A reviewer raises each finding with
 `raise_finding` against a candidate it was offered; the writer claims a
@@ -1139,9 +1145,11 @@ card may also withdraw its own mistaken finding while it is still open;
 the reason is required and stays in the finding’s history. It cannot
 confirm a repair or reject one from that card. A claimed
 repair stays blocking until then. The first review of a subject freezes
-the blocking set; a later ordinary finding is advisory, and a regression
-or security finding that set does not hold, blocking or not and on any
-review, waits for a person. A ready rule also waits
+the blocking set. A later ordinary finding is advisory. A blocking
+regression or a first-review blocking security finding goes back to the
+writer while the agreed rounds allow it. A non-blocking regression, a
+non-blocking security finding or a new security finding on a later review
+waits for the person. A ready rule also waits
 while an admitted blocker is unresolved. A review round with several
 reviewers is blind until it closes: no reviewer reads another's card,
 context, findings or messages through the desk. A later review is handed a
@@ -1357,8 +1365,9 @@ approved, and no reviewer has read the new head since, its candidate carries
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
-person card. The sent-back round is saved on the run as `reviewAgain`, so a
-restart replays it, and it counts against the round budget. Write and review's
+person card. With a command set in Write and review, the check runs on the
+moved head before the fresh review. The sent-back step is saved on the run as
+`reviewAgain`, so a restart replays it, and it counts against the round budget. Write and review's
 person card reads `revision {{evidence.review.short}} on
 {{evidence.review.branch}}`: the approved revision's first seven characters and
 the branch it was read on (`a detached HEAD` when it had none).

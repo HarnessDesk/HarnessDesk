@@ -6,12 +6,13 @@ import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { TAIL_LIMIT } from './evidence/records.js'
 import { HostJobExpired, frozenStepInput, flowInputDigest, flowOperation, jobOutput, stepHandoff, type FlowHostSteps } from './flow-host-steps.js'
 import { isRuntimeDown, reopenAgainAfter, REOPEN_WAITS_MS } from './reopen-again.js'
 import { shownOutcome } from '@harnessdesk/client/views'
 import { observedReviewTarget, reviewTargetDiagnostic } from './review-target-diagnostic.js'
 
-import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep } from '@harnessdesk/protocol'
+import { validFlowJob, DEFAULT_FLOW_BUDGET, MERGE_INTO, MERGE_INTO_WORDS, mergeWordsInPlace, mergeWordsLanded, canRouteFlowStep, completesRound, isPersonReviewStep, writeReviewCheckOf } from '@harnessdesk/protocol'
 import type {
   CeilingLevel,
   CompiledFlow,
@@ -121,7 +122,7 @@ export type StoredFlowExecution = FlowExecution & {
   /** Each check round's plan, by round number, written when the round's cards were: see `CheckPlan`. */
   checkPlans?: Readonly<Record<string, CheckPlan>>
   /** Mapped check results whose card completion is still pending, saved with the finished operation. */
-  checkCompletions?: Readonly<Record<string, { readonly outcome: string; readonly tail: string }>>
+  checkCompletions?: Readonly<Record<string, { readonly outcome: string; readonly tail: string; readonly handoff?: string }>>
   /** Each agent round's seating against the work it is handed, by round number, written before any of its Seats opens: see `SeatPlan`. */
   seatPlans?: Readonly<Record<string, SeatPlan>>
   /** Each finding command a Seat of this run made, by operation key, journaled before its record is appended. */
@@ -2488,8 +2489,9 @@ export class FlowExecutions {
     if (run.rounds.some((one) => one.cause !== own && one.cause.startsWith('after:') && one.cause.endsWith(`:${rule.id}`))) {
       return { state: 'no-match', reason: 'its one repair round was already used' }
     }
-    // The repair, its re-review and the handoff each close a round after this one.
-    if (round.n + 3 > roundLimit(run.findings)) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
+    // Leave room for the repair, its check when configured, the review and the handoff.
+    const needed = writeReviewCheckOf(policyOf(run)) ? 4 : 3
+    if (round.n + needed > roundLimit(run.findings)) return { state: 'no-match', reason: 'the round budget has no room left for a repair and another review' }
     return { state: 'matched', evidence: [] }
   }
 
@@ -2983,10 +2985,9 @@ export class FlowExecutions {
   /**
    * "Review again": a `review: true` person card whose branch moved after the
    * agent review that approved it goes back for another review instead of
-   * being answered. The review round the person round's cause names opens
-   * again, on the same work, so it reads the moved head. It is a round like
-   * any other: it counts against the budget, and its approval opens a new
-   * person card through the Flow's own rule. Refused while nothing moved.
+   * being answered. The approving review opens again on the moved head,
+   * after the configured Write and review check if it had one. Each step
+   * counts against the budget. Refused while nothing moved.
    */
   reviewAgain(id: string, card: number): Promise<FlowExecution> {
     if (!this.#runs.has(id)) return Promise.reject(new Error(`There is no flow run ${id}.`))
@@ -3005,12 +3006,19 @@ export class FlowExecutions {
       const approval = binding.reviewed?.filter((record) => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
         binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
       const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
-      const then = reviewed ? this.#thenOf(run, reviewed) : null
-      if (!reviewed || !then) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
+      if (!reviewed) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
       const board = this.#team.stateFor(run.goal)
-      const dependsOn = [...new Set(reviewed.cards.flatMap((one) => board.intents.find((intent) => intent.id === one)?.dependsOn ?? []))]
+      const dependenciesOf = (round: FlowRoundState) =>
+        [...new Set(round.cards.flatMap(card => board.intents.find(intent => intent.id === card)?.dependsOn ?? []))]
+      const reviewDependencies = dependenciesOf(reviewed)
+      const check = writeReviewCheckOf(policyOf(run))
+      const beforeReview = check && run.rounds.find(round => round.role === check.id && round.cards.some(card => reviewDependencies.includes(card)))
+      const repeat = beforeReview || reviewed
+      const then = this.#thenOf(run, repeat)
+      if (!then) throw new Error('The step this review repeats can no longer be read.')
+      const dependsOn = beforeReview ? dependenciesOf(beforeReview) : reviewDependencies
       const now = this.#get(id)
-      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: reviewed.evidence } } })
+      await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: { card, then, dependsOn, evidence: repeat.evidence } } })
       await this.#team.intentAction(run.goal, card, 'abandon', REVIEW_AGAIN_NOTE)
       const abandoned = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)
       if (abandoned?.state !== 'abandoned' || abandoned.note !== REVIEW_AGAIN_NOTE) {
@@ -5444,8 +5452,11 @@ export class FlowExecutions {
         }
         const said = check.exits[String(outcome.result.exit)] ?? check.otherwise
         const current = this.#get(id)
+        const failed = outcome.result.exit !== 0 || outcome.result.timedOut
+        const output = outcome.result.tail.slice(-TAIL_LIMIT)
         await this.#put(this.#operation({ ...current, checkCompletions: {
-          ...current.checkCompletions, [key]: { outcome: said, tail: outcome.result.tail.slice(0, 400) },
+          ...current.checkCompletions, [key]: { outcome: said, tail: output.slice(0, 400),
+            ...(failed && output ? { handoff: output } : {}) },
         } }, key, { kind: 'check', state: 'finished', card, seat: null }))
         return this.#completeCheckCard(id, key, card)
       }
@@ -5477,7 +5488,8 @@ export class FlowExecutions {
     const run = this.#get(id)
     const result = run.checkCompletions?.[key]
     if (!result) return true
-    await this.#team.intentAction(run.goal, card, 'done', result.tail || undefined, result.outcome, undefined, undefined,
+    const context = result.handoff ? `Check output:\n${result.handoff}` : null
+    await this.#team.intentAction(run.goal, card, 'done', result.tail || undefined, result.outcome, context, undefined,
       run.intake ? { kind: 'trigger', trigger: run.intake.trigger } : { kind: 'flow', name: run.document.flow.name })
     // The board can roll back an unsuccessful save without throwing. Keep the result pending until it is durable.
     const completed = this.#team.stateFor(run.goal).intents.find((one) => one.id === card)

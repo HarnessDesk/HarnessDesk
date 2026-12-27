@@ -1085,10 +1085,11 @@ it('keeps what the person wrote when New Team closes without starting, and lets 
 
 const neverFlow = (): never => { throw new Error('expected current format') }
 
-it.each([['comparison', 'Side by side', 'judge', 'to-judge'], ['mechanical-contest', 'Mechanical contest', 'referee', 'to-person']])('prefills %s’s project check, previews edits, and keeps an empty check after reselection', async (id, name, destination, route) => {
+it.each([['comparison', 'Side by side', 'judge', 'to-judge'], ['mechanical-contest', 'Mechanical contest', 'referee', 'to-person'], ['fix-and-review', 'Write and review', 'reviewer', 'review-it']])('prefills %s’s project check, previews edits, and keeps an empty check after reselection', async (id, name, destination, route) => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
-  const original: import('@harnessdesk/protocol').FlowPolicy = id === 'mechanical-contest' ? CONTEST_START_POLICY : TEAM_START_POLICIES.comparison
-  const policy = { ...original, inputs: [{ id: 'task', label: 'Task', default: 'Fix the cart' }], roles: original.roles.filter(role => role.kind !== 'check'), rules: [
+  const review = id === 'fix-and-review'
+  const original: import('@harnessdesk/protocol').FlowPolicy = id === 'mechanical-contest' ? CONTEST_START_POLICY : review ? TEAM_START_POLICIES['fix-and-review'] : TEAM_START_POLICIES.comparison
+  const policy = review ? original : { ...original, inputs: [{ id: 'task', label: 'Task', default: 'Fix the cart' }], roles: original.roles.filter(role => role.kind !== 'check'), rules: [
     { id: route, on: 'competitor', then: { role: destination, title: 'Choose an attempt' } },
     ...original.rules.filter(rule => rule.on === 'judge'),
   ] }
@@ -1108,7 +1109,7 @@ it.each([['comparison', 'Side by side', 'judge', 'to-judge'], ['mechanical-conte
   act(() => rowFor(name).click())
   await settle()
   const check = (): HTMLInputElement => {
-    const label = [...document.querySelectorAll('label')].find(one => one.textContent?.includes('Check each attempt with'))
+    const label = [...document.querySelectorAll('label')].find(one => one.textContent?.includes(review ? 'Check the change with' : 'Check each attempt with'))
     expect(label).toBeDefined()
     return document.getElementById(label!.htmlFor) as HTMLInputElement
   }
@@ -1126,17 +1127,37 @@ it.each([['comparison', 'Side by side', 'judge', 'to-judge'], ['mechanical-conte
     })
   }
   await type('node check.mjs')
-  const edited = store.getSnapshot().frontDoor!.preview!
-  expect(edited.flow.compiled.document.flow.roles.find(role => role.id === 'verify')).toMatchObject({ check: { run: 'node check.mjs' } })
+  const edited = store.getSnapshot().frontDoor!.preview!.flow.compiled.document
+  const editedPolicy = edited.format === 'agents' ? edited.flow : neverFlow()
+  expect(editedPolicy.roles.find(role => role.id === 'verify')).toMatchObject({ check: { run: 'node check.mjs', onRequest: true } })
+  if (review) {
+    expect(editedPolicy.rules.find(rule => rule.on === 'writer')).toMatchObject({ then: { role: 'verify' } })
+    expect(editedPolicy.rules.find(rule => rule.id === 'review-it')).toMatchObject({ on: 'verify', when: { every: ['pass'] } })
+    expect(editedPolicy.rules.find(rule => rule.on === 'verify' && rule.then.role === 'writer')).toMatchObject({ when: { every: ['fail'] } })
+    expect(editedPolicy.budget?.rounds).toBe(10)
+    expect(editedPolicy.rules.find(rule => rule.id === 'hand-to-the-person')?.when?.evidence).toContainEqual({ check: 'verify' })
+  }
   await type('')
   act(() => rowFor(name).click())
   await settle()
   expect(check().value).toBe('')
+  if (review) {
+    const task = document.querySelector<HTMLTextAreaElement>('[aria-label="What should they do?"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(task, 'Fix the cart')
+      task.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await settle()
+  }
   act(() => button('Start Team').click())
   await settle()
   const started = spy.mock.calls.find(call => call[0] === 'flow/start-goal')?.[1] as { source: string }
   expect(JSON.parse(started.source).roles.some((role: { kind: string }) => role.kind === 'check')).toBe(false)
-  expect(JSON.parse(started.source).rules.find((rule: { then: { role: string } }) => rule.then.role === 'referee').on).toBe('competitor')
+  if (review) {
+    expect(JSON.parse(started.source)).toEqual(original)
+  } else {
+    expect(JSON.parse(started.source).rules.find((rule: { then: { role: string } }) => rule.then.role === 'referee').on).toBe('competitor')
+  }
 })
 
 it.each(['render', 'preview'])('holds Flow choices and Details inputs until a policy %s settles, then keeps the edit', async phase => {

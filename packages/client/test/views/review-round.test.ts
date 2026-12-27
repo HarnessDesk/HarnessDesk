@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import type { FlowExecution } from '@harnessdesk/protocol'
+import { withWriteReviewCheck, type FlowExecution } from '@harnessdesk/protocol'
 import { reviewRound, roundWords } from '../../src/views/review-round.js'
 import { runTimeline } from '../../src/views/run-timeline.js'
 
@@ -27,4 +27,21 @@ it('counts a write and its review as one round on every surface that says Round'
   assert.deepEqual([1, 2, 3, 4, 5].map(n => roundWords(execution, n)), ['Round 1', 'Round 1', 'Round 2', 'Round 2', 'Round 2'])
   const titles = runTimeline({ execution, cards: [] }).rows.filter(row => row.kind === 'round').map(row => row.title)
   assert.deepEqual(titles, ['Round 1 · fixer', 'Round 1 · reviewer', 'Round 2 · fixer', 'Round 2 · reviewer', 'Round 2 · referee'])
+})
+
+it('keeps the agreed review limit when a failed check sends work back early', () => {
+  const original = writeAndReview()
+  assert.equal(original.document.format, 'agents')
+  const flow = withWriteReviewCheck({ ...original.document.flow, budget: { rounds: 7, withoutProgress: 2 } }, 'pnpm test')
+  const execution = {
+    ...original,
+    document: { ...original.document, flow },
+    findings: { ...original.findings!, budget: flow.budget! },
+    rounds: ['fixer', 'verify', 'fixer', 'verify', 'reviewer', 'referee'].map((role, index) => ({
+      ...original.rounds[0]!, n: index + 1, role,
+    })),
+  }
+  assert.deepEqual(reviewRound(execution, null), { now: 2, of: 3 })
+  assert.deepEqual(execution.rounds.map(round => roundWords(execution, round.n)),
+    ['Round 1', 'Round 1', 'Round 2', 'Round 2', 'Round 2', 'Round 2'])
 })

@@ -1,4 +1,4 @@
-import type { FlowExecution } from '@harnessdesk/protocol'
+import { writeReviewCheckOf, type FlowExecution } from '@harnessdesk/protocol'
 
 /**
  * How many engine rounds one write-and-review round takes in this run's Flow:
@@ -10,6 +10,8 @@ import type { FlowExecution } from '@harnessdesk/protocol'
 const loopLength = (execution: FlowExecution): number | null => {
   if (execution.document.format !== 'agents') return null
   const flow = execution.document.flow
+  // A failed check returns early. A whole review cycle still includes the review.
+  if (writeReviewCheckOf(flow)) return 3
   const writer = flow.seed.role
   let reached = new Set([writer])
   for (let steps = 1; steps <= flow.roles.length; steps++) {

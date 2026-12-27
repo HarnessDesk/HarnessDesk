@@ -3566,6 +3566,12 @@ Leaving it empty sends the
 attempts straight to the judge in Side by side, or to your choice in Mechanical
 contest, without a check round.
 
+In Write and review, **Check the change with** starts with the same project
+command and can be edited before Start. It runs after each committed write.
+A pass opens the review, and a failure sends the change and the check output
+back to the writer. The reviewer can also run the check on the revision it was
+given. Leave the field empty to go directly from writing to review.
+
 If the project is outside every open workspace, the refusal offers **Open**
 followed by the project name. Opening it keeps the form and refreshes the dry run so
 **Start Team** can proceed once its requirements are met.
