@@ -403,14 +403,15 @@ test('in-place input stays behind the selected tab and release never queues behi
   const guest = contents.get(1)
   const calls = []
   guest.focus = () => calls.push('focus')
+  guest.sendInputEvent = ({ type }) => calls.push(type)
   const picture = Promise.withResolvers()
   guest.debugger.sendCommand = async (method, params) => {
     calls.push(params?.type ?? method)
     if (method === 'Page.captureScreenshot') return picture.promise
   }
-  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown' })
+  await sender.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a' })
   const pending = sender.send('Page.captureScreenshot').catch(() => {})
-  const up = sender.send('Input.dispatchKeyEvent', { type: 'keyUp' })
+  const up = sender.release('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a' })
   await new Promise(resolve => setImmediate(resolve))
   picture.resolve({ data: 'AAAA' })
   // Both went out while the picture was still unanswered: the release did not wait behind it.
