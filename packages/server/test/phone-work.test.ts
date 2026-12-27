@@ -1187,7 +1187,7 @@ test('an agent with no models available is refused on a phone with its code and 
     return true
   })
   // Any other failure stays without a code of its own, which the link sends as `methodFailed`.
-  const other = rig({ create: async () => { throw Object.assign(new Error('Something else'), { wireCode: 'sessionBusy' }) } })
+  const other = rig({ create: async () => { throw Object.assign(new Error('Something else'), { wireCode: 'switchFailed' }) } })
   await assert.rejects(other.work.sessionStart({ text: 'Fix the importer' }), (error: unknown) => wireCodeOf(error) === null)
 })
 
