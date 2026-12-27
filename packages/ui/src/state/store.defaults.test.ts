@@ -629,17 +629,19 @@ it('tells nothing of a read the agent\'s stop cut short, and takes a toast down 
   expect(store.getSnapshot().notices).toEqual([])
 })
 
-it('reads the Team start model from a fresh probe and takes its note from the selected choice', async () => {
+it('reads the Team start model, note and actual effort from a fresh probe', async () => {
   const store = new AppStore('ws://localhost:0/')
   const model: ConfigOption = { id: 'model', label: 'Model', category: 'model', type: 'select', currentValue: 'current',
     description: 'The model for new chats.',
     choices: [{ value: 'old', label: 'Old model', description: 'Old note.' }, { value: 'current', label: 'Current model', description: ' Current note. ' }] }
-  const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.' })
+  const effort: ConfigOption = { id: 'thinking', label: 'Effort', category: 'thought_level', type: 'select', currentValue: 'max', recommendedValue: 'medium',
+    choices: [{ value: 'medium', label: 'Medium' }, { value: 'max', label: 'Max' }] }
+  const request = vi.spyOn(store.transport, 'request').mockResolvedValue([model, effort] as never)
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: 'Current note.', effortLabel: 'Max' })
   // A fresh read never inherits the composer's or Settings' shared draft picks.
   expect(request).toHaveBeenCalledWith('runtime/sessionDefaults', { runtime, cwd: '/project', fresh: true })
   request.mockResolvedValue([{ ...model, choices: [{ value: 'current', label: 'Current model' }] }] as never)
-  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null })
+  expect(await store.startModelFor(runtime, '/project')).toEqual({ model: 'current', note: null, effortLabel: null })
 })
 
 it('shares one start-model read across Seats on the same agent and folder (#2524)', async () => {
@@ -651,7 +653,9 @@ it('shares one start-model read across Seats on the same agent and folder (#2524
   const first = store.startModelFor(runtime, '/project'), second = store.startModelFor(runtime, '/project')
   expect(request).toHaveBeenCalledTimes(1)
   answer([model] as never)
-  expect(await Promise.all([first, second])).toEqual([{ model: 'current', note: null }, { model: 'current', note: null }])
+  expect(await Promise.all([first, second])).toEqual([
+    { model: 'current', note: null, effortLabel: null }, { model: 'current', note: null, effortLabel: null },
+  ])
   // Once answered, a later read asks again: the agent's configuration may have changed.
   request.mockResolvedValue([model] as never)
   await store.startModelFor(runtime, '/project')

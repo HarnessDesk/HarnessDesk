@@ -10,10 +10,10 @@ const body = (selector: string): string => {
 }
 
 describe('New Team seat controls', () => {
-  it('ellipsizes the runtime, model and effort summary while its configuration control carries the full title', () => {
+  it('wraps default effort in a bounded seat chip and keeps the full title for any selection', () => {
     expect(source).toContain('<Popover fullWidth aria-label={`Configure ${label}`} title={chip}')
-    expect(source).toContain('<Text role="row" truncate>{chip}</Text>')
-    // A bounded control can shrink with its Row; shared Text owns the ellipsis.
+    expect(source).toContain("size: defaultEffort ? 'wrap' : 'sm'")
+    expect(source).toContain('truncate={!defaultEffort}')
     expect(body('.roleControls')).toMatch(/min-width:\s*0/)
     expect(body('.roleControls')).toMatch(/max-width:\s*100%/)
   })
