@@ -72,10 +72,10 @@ beforeEach(async () => {
     'worktree/list': [],
   }
   refused = {}
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: never) => {
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: never, options?: { onSend?: () => void }) => {
     if (refused[method]) throw new Error(refused[method])
     const answer = answers[method]
-    return typeof answer === 'function' ? (answer as (params: never) => unknown)(params) : (answer ?? null)
+    return typeof answer === 'function' ? answer(params, options) : (answer ?? null)
   }) as never)
   await store.selectRuntime(AGENT)
   await store.openWorkspace(REPO.path)
@@ -474,7 +474,7 @@ describe('where a draft starts', () => {
     } finally { localStorage.clear() }
   })
 
-  it('opens the conversation and offers no replay when a saved send loses its reply', async () => {
+  it.each([false, true])('distinguishes a lost link before and after a saved send leaves the socket (sent=%s)', async sent => {
     let refuse!: (error: Error) => void
     answers['session/create'] = () => new Promise((_, reject) => { refuse = reject })
     store.startDraftIn(null)
@@ -486,14 +486,26 @@ describe('where a draft starts', () => {
     answers['session/create'] = conversation('retried', REPO.path)
     const saved = store.getSnapshot().failedStarts[0]!
     const opens = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
-    refused['turn/queue'] = 'The connection to HarnessDesk was lost.'
-    refused['session/startRecovery/send'] = refused['turn/queue']
+    const detail = 'The connection to HarnessDesk was lost.'
+    answers['session/startRecovery/send'] = (_params: unknown, options?: { onSend?: () => void }) => {
+      if (sent) options?.onSend?.()
+      throw new Error(detail)
+    }
 
     await store.retryFailedStart(saved.id)
-    expect(opens).toHaveBeenCalledWith(sessionId('retried'), expect.objectContaining({ runtime: AGENT }))
-    expect(store.getSnapshot().notices.at(-1)?.message).toContain('could not confirm')
+    const key = sessionKey(AGENT, sessionId('retried'))
+    if (sent) {
+      expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: key, delivery: 'unconfirmed' })
+      expect(opens).toHaveBeenCalledWith(sessionId('retried'), expect.objectContaining({ runtime: AGENT }))
+      expect(store.getSnapshot().notices.at(-1)?.message).toContain('could not confirm')
+    } else {
+      expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: key, delivery: 'ready', detail })
+      expect(opens).not.toHaveBeenCalled()
+    }
+    answers['session/startRecovery/send'] = { outcome: 'accepted', session: key }
     await store.retryFailedStart(saved.id)
-    expect(calls('session/startRecovery/send')).toHaveLength(1)
+    expect(calls('session/startRecovery/send')).toEqual(Array(sent ? 1 : 2).fill({ id: saved.id, runtime: AGENT, sessionId: 'retried' }))
+    expect(calls('session/create')).toHaveLength(2)
     expect(calls('turn/queue')).toHaveLength(0)
   })
 

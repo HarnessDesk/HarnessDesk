@@ -6366,8 +6366,11 @@ export class AppStore {
         return
       }
       if (this.#failedStartChanges.has(id)) return
-      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send', { id, ...address(key) }))
-        .catch(() => ({ outcome: 'unconfirmed' as const, session: key }))
+      let sent = false
+      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send',
+        { id, ...address(key) }, { onSend: () => { sent = true } }))
+        .catch(error => sent ? { outcome: 'unconfirmed' as const, session: key }
+          : { outcome: 'refused' as const, detail: describe(error) })
       if (outcome.outcome === 'unconfirmed') {
         const session = outcome.session ?? key
         this.#showFailedStart(id, { ...start, session, delivery: 'unconfirmed' })
