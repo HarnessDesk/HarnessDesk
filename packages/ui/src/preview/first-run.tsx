@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { runtimeId, sessionId, type AgentTemplateInfo } from '@harnessdesk/protocol'
 import { App } from '../app/App'
 import { StoreProvider } from '../state/context'
+import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { previewStore, runtime } from './harness'
 import '../styles/app.css'
 
@@ -66,7 +67,13 @@ const request = store.transport.request.bind(store.transport)
 store.transport.request = (async (method, params) => method === 'workspace/browse'
   ? { path: folder.path, parent: '/work', entries: [] }
   : request(method, params)) as typeof store.transport.request
-store.openWorkspace = async () => { store.patch({ workspace: folder, workspaces: [folder] }); return true }
+store.openWorkspace = async () => {
+  // As the real store does: choosing a folder takes the words already written along.
+  const { chatsFolderRoots } = store.getSnapshot()
+  draftsOf(store).moveLive(newSessionDraftKey(store.getSnapshot()), newSessionDraftKey({ workspace: folder, chatsFolderRoots }))
+  store.patch({ workspace: folder, workspaces: [folder] })
+  return true
+}
 store.queue = async input => {
   document.documentElement.dataset.sentFolder = store.getSnapshot().workspace?.path ?? ''
   document.documentElement.dataset.sentText = input.flatMap(one => one.type === 'text' ? [one.text] : []).join(' ')

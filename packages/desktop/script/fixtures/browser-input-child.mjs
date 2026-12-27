@@ -37,6 +37,26 @@ const eventually = async (read, expected, message) => {
   }
 }
 
+// Tab at either end of the page goes on into the desk. The person's typing must not follow it to a button there.
+async function leavingThePage(desk, sender, focusEnd, modifiers) {
+  await desk.executeJavaScript('composer.focus(); composer.value = ""; window.pressed = null')
+  const person = { send: (method, params) => desk.debugger.sendCommand(method, params) }
+  const typing = (async () => {
+    for (let i = 0; i < 30; i++) { await key(person, ' ', { code: 'Space', vk: 32, text: ' ' }); await pause(5) }
+  })()
+  for (let i = 0; i < 6; i++) {
+    await focusEnd()
+    await key(sender, 'Tab', { code: 'Tab', vk: 9, modifiers, release: true })
+  }
+  await typing
+  await pause(300)
+  assert.deepEqual(await desk.executeJavaScript('[document.activeElement.id, composer.value.length, window.pressed]'),
+    ['composer', 30, null], 'the person’s typing stays in the composer')
+  // Their own Tab still moves on.
+  await key(person, 'Tab', { code: 'Tab', vk: 9 })
+  await eventually(() => desk.executeJavaScript('document.activeElement.id'), 'stop', 'the person’s own Tab moves the focus')
+}
+
 async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk) {
   const page = `<h1>Checkout</h1><input id="note" aria-label="Order note">
     <iframe id="preview" src="http://127.0.0.1:PORT/frame" hidden></iframe>
@@ -159,6 +179,14 @@ async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDes
     }
     assert.deepEqual(await child.executeJavaScript('[account.value, document.activeElement.id, keys]'), beforeCancel)
 
+    const kept = await desk.executeJavaScript('composer.value')
+    const blurs = await desk.executeJavaScript('window.composerBlurs')
+    await leavingThePage(desk, inPlace, () => child.executeJavaScript('document.getElementById("confirm").focus()'), 0)
+    await child.executeJavaScript('window.keys = []')
+    await desk.executeJavaScript(`composer.value = ${JSON.stringify(kept)}; window.composerBlurs = ${blurs}`)
+    await focusDesk()
+    await child.executeJavaScript('account.focus()')
+
     leaveFrameOnRead = true
     await assert.rejects(ordinary.send('Input.insertText', { text: 'prepared elsewhere' },
       { expectedFrame: { id, loaderId } }), /The text could not be typed in that frame/)
@@ -201,10 +229,11 @@ async function run() {
     '<button id="menu" style="display:block" onclick="this.textContent = document.hasFocus() ? \'Open\' : \'Closed\'">Menu</button>' +
     '<script>window.keys = []; addEventListener("keydown", e => keys.push(e.key)); addEventListener("blur", () => menu.textContent = "Closed")</script>'
   const attached = once(desk, 'did-attach-webview')
-  await win.loadURL(url(`<textarea id="composer">draft</textarea>
+  await win.loadURL(url(`<textarea id="composer">draft</textarea><button id="stop" onclick="window.pressed = 'Stop'">Stop</button>
     <script>window.keys = []; addEventListener('keydown', e => keys.push(e.key))</script>
     <webview id="pane" style="display:block;width:480px;height:320px"
-      partition="${engine.partition(null)}" src="${url(page).replaceAll("'", "%27")}"></webview>`))
+      partition="${engine.partition(null)}" src="${url(page).replaceAll("'", "%27")}"></webview>
+    <button id="after" onclick="window.pressed = 'After'">After</button>`))
   const [, guest] = await attached
   if (guest.isLoadingMainFrame()) await once(guest, 'did-finish-load')
   let deskShortcuts = 0
@@ -375,6 +404,9 @@ async function run() {
     guest.debugger.sendCommand = sendCommand
   }
 
+  await leavingThePage(desk, inPlace, () => nested.executeJavaScript('nested.focus()'), 0)
+  await leavingThePage(desk, ordinary, () => guest.executeJavaScript('field.focus()'), 8)
+  await focusDesk()
   await crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk)
   assert.equal(shortcuts, 0, 'the native menu ignores keys in both page processes')
   assert.equal(deskShortcuts, 0, 'the app shortcut handler ignores keys in both page processes')

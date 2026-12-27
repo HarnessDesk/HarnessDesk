@@ -139,6 +139,52 @@ function restoreDeskFocus(token, guestIds) {
   if (document.activeElement === current) current.blur()
 }
 
+// Tab at the end of a page moves on into the desk, where the person may be
+// typing: their next Space would press whatever button it reached. Put the
+// focus back in the same event, before another key can arrive.
+function holdDeskFocus() {
+  const holding = globalThis.browserFocusHold
+  if (holding) {
+    holding.returns++
+    clearTimeout(holding.timer)
+    return
+  }
+  const held = document.activeElement
+  const hold = { returns: 1, release: () => {
+    clearTimeout(hold.timer)
+    removeEventListener('focusin', moved, true)
+    removeEventListener('pointerdown', hold.release, true)
+    removeEventListener('keydown', pressed, true)
+    if (globalThis.browserFocusHold === hold) globalThis.browserFocusHold = undefined
+  } }
+  const moved = event => {
+    if (event.target === held) return
+    // Once for each Tab: a dialog that insists on its own focus keeps it.
+    if (--hold.returns === 0) hold.release()
+    if (held?.isConnected && held !== document.body) held.focus({ preventScroll: true })
+    if (document.activeElement === event.target) event.target.blur()
+  }
+  // The person's own move is theirs. Plain typing is not a move.
+  const pressed = event => {
+    if (['Tab', 'Enter', 'Escape'].includes(event.key) || event.metaKey || event.ctrlKey || event.altKey) hold.release()
+  }
+  globalThis.browserFocusHold = hold
+  addEventListener('focusin', moved, true)
+  addEventListener('pointerdown', hold.release, true)
+  addEventListener('keydown', pressed, true)
+}
+
+// The move into the desk can arrive after the page has answered its key.
+function releaseDeskFocus() {
+  const hold = globalThis.browserFocusHold
+  if (!hold) return
+  clearTimeout(hold.timer)
+  hold.timer = setTimeout(hold.release, 250)
+}
+
+const leavesPage = ({ type, key, modifiers = 0 }) =>
+  key === 'Tab' && (type === 'keyDown' || type === 'rawKeyDown') && !(modifiers & 7)
+
 export function createBrowserInput() {
   const focusedFrameInput = createFrameInput()
   const emulating = new WeakMap()
@@ -190,18 +236,34 @@ export function createBrowserInput() {
     }
   }
 
+  async function holdingDesk(wc, check, type) {
+    const desk = wc.hostWebContents
+    await answered('holding the desk’s focus', desk.executeJavaScript(`(${holdDeskFocus})()`), 2000)
+    try {
+      check()
+      return await type()
+    } finally {
+      if (!desk.isDestroyed()) {
+        await answered('releasing the desk’s focus', desk.executeJavaScript(`(${releaseDeskFocus})()`), 2000)
+      }
+    }
+  }
+
   const keyboard = (wc, params, check, beforeInput, expectedFrame) => {
     const send = async () => {
       check()
       const error = frameError('key', check)
       const frame = await focusedFrameInput(wc, expectedFrame, check).catch(error)
       check()
-      if (frame) return dispatchFrameKey(wc, frame, params, beforeInput).catch(error)
-      await dispatchKey(wc, params, check, () => {
-        beforeInput()
-        typedKey.add(wc)
-      })
-      return {}
+      const type = async () => {
+        if (frame) return dispatchFrameKey(wc, frame, params, beforeInput).catch(error)
+        await dispatchKey(wc, params, check, () => {
+          beforeInput()
+          typedKey.add(wc)
+        })
+        return {}
+      }
+      return leavesPage(params) ? holdingDesk(wc, check, type) : type()
     }
     // In particular, a release that arrives while a shortcut is being
     // prepared follows its down. Pointer work and captures use neither queue.
