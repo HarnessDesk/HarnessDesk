@@ -1303,7 +1303,7 @@ export class CodexRuntime implements AgentRuntime {
       if (!onlyArchived) {
         // Only a list asked for since then knows better: an older one can still be on its way.
         if (asked > (this.#archivedElsewhere.get(id) ?? Infinity)) { this.#archivedElsewhere.delete(id); this.#archived.delete(id) }
-      } else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.set(id, this.#listingsAsked) }
+      } else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.set(id, asked) }
     }
     const live =
       query.cursor
@@ -1426,7 +1426,7 @@ export class CodexRuntime implements AgentRuntime {
 
   /** Threads archived while open here, so the overlay below leaves them out. */
   readonly #archived = new Set<string>()
-  /** Those of them that Codex's archived list told of, not `archiveSession`. */
+  /** Those of them that Codex's archived list told of, not `archiveSession`, and which of the lists asked for it was. */
   readonly #archivedElsewhere = new Map<string, number>()
   #listingsAsked = 0
 
