@@ -230,8 +230,9 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
       '-c', 'credential.helper=', '-c', `credential.helper=!${quote(process.execPath)} ${quote(join(resolve(this.options.directory), 'credential.cjs'))}`,
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
   }
-  async #git(mirror: string | null, args: readonly string[], local = false): Promise<string> {
+  async #git(mirror: string | null, args: readonly string[], local = false, beforeSpawn?: () => void): Promise<string> {
     if (mirror && ['fetch', 'push', 'ls-remote'].includes(args[0] ?? '')) await this.#checkMirrorConfig(mirror)
+    beforeSpawn?.()
     const result = await execute('git', [...(mirror ? ['--git-dir', mirror] : []), ...this.#config(local), ...args],
       { cwd: this.options.directory, env: this.#env, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 })
     return result.stdout.trim()
@@ -323,7 +324,7 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
   async refuse(op: GitRecordEntry['op'], target: GitWrite, reason: string): Promise<void> {
     await this.gitRecord.append({ ...this.#entry(op, target), outcome: 'refused', reason })
   }
-  push(request: GitPush, options: { readonly reconcile?: boolean; readonly beforePush?: () => Promise<void> } = {}): Promise<{ pushed: boolean }> {
+  push(request: GitPush, options: { readonly reconcile?: boolean; readonly beforePush?: () => Promise<void>; readonly beforeSpawn?: () => void } = {}): Promise<{ pushed: boolean }> {
     return this.#queue(request.repository, async () => {
       request = { ...request, repository: canonicalRepository(request.repository) }
       const entry = this.#entry('push', { ...request, lease: request.previousSha })
@@ -364,11 +365,12 @@ catch { try { process.stdout.write(execFileSync('gh',['auth','git-credential','g
         await options.beforePush?.()
         journaled = true
         await this.gitRecord.append({ ...entry, outcome: 'intent' })
-        let pushError: unknown
+        let pushError: unknown, submitted = false
         try {
-          await this.#git(mirror, ['push', '--porcelain', `--force-with-lease=${ref}:${request.previousSha ?? ''}`, '--', this.#url(request.repository), `${request.sha}:${ref}`], !!this.options.localRemote)
+          await this.#git(mirror, ['push', '--porcelain', `--force-with-lease=${ref}:${request.previousSha ?? ''}`, '--', this.#url(request.repository), `${request.sha}:${ref}`], !!this.options.localRemote,
+            () => { options.beforeSpawn?.(); submitted = true })
         } catch (error) { pushError = error }
-        if (pushError && ['rejected', 'refused'].includes(this.#failure(pushError).outcome)) {
+        if (pushError && (!submitted || ['rejected', 'refused'].includes(this.#failure(pushError).outcome))) {
           await this.gitRecord.append({ ...entry, at: Date.now(), ...this.#failure(pushError) }); throw pushError
         }
         let head: string | null

@@ -97,7 +97,7 @@ interface LeadControlsOptions {
   /** Host revalidates the live Flow, card and evidence on the journal's decision queue. */
   readonly decidePerson: (card: Extract<LeadCard, { type: 'waiting' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
   readonly decideResult: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
-  readonly publishResult?: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract) => Promise<void>
+  readonly publishResult?: (card: Extract<LeadCard, { type: 'result' }>, decision: LeadCardDecision, contract: LeadAcceptanceContract, requireRunning: () => void) => Promise<void>
   readonly reclaimBranch?: (card: Extract<LeadCard, { type: 'branch-ownership' }>, decision: LeadCardDecision) => Promise<void>
   readonly approveRepeat?: (cardId: string, contract: LeadAcceptanceContract, reactivate: boolean) => Promise<void>
   readonly validateRepeat?: (contract: LeadAcceptanceContract) => Promise<string | null>
@@ -808,12 +808,18 @@ export class LeadControls {
         if (!this.options.reclaimBranch) throw leadRefusal('lead-operation-refused')
         try { await this.options.reclaimBranch(card, decision) } catch { throw leadRefusal('lead-card-stale') }
       } else if (card.type === 'result' && (decision.choice === 'accept-open-pr' || card.publication === 'push' && decision.choice === 'accept')) {
-        if (interrupted || this.#pendingStop?.goal === state.goalStartedSeq || journal.state.phase === 'stopped') {
-          throw leadRefusal('lead-decision-stopped')
+        const requireRunning = () => {
+          if (this.#pendingStop?.goal === state.goalStartedSeq || journal.state.phase === 'stopped') throw new Error('lead-decision-stopped')
         }
+        if (interrupted) throw leadRefusal('lead-decision-stopped')
         if (!this.options.publishResult || !journal.state.contract) throw leadRefusal('lead-operation-refused')
-        try { await this.options.publishResult(card, decision, journal.state.contract) }
-        catch (error) { throw leadRefusal(error instanceof Error && error.message === 'lead-card-stale' ? 'lead-card-stale' : 'lead-operation-refused') }
+        try {
+          requireRunning()
+          await this.options.publishResult(card, decision, journal.state.contract, requireRunning)
+        } catch (error) {
+          const code = error instanceof Error ? error.message : ''
+          throw leadRefusal(code === 'lead-card-stale' || code === 'lead-decision-stopped' ? code : 'lead-operation-refused')
+        }
       } else await commit()
     }
     return this.#projection()

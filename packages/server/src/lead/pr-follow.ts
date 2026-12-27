@@ -23,10 +23,10 @@ export const verifyPublicationSource = async (value: LeadPublicationSource, gate
 /** New branches are create-only; updates require the exact owned tip and proven ancestry.
  * The empty lease is a create-if-absent assertion, never permission to replace a branch. */
 export const pushToOwnedBranch = async (source: LeadPublicationSource, ownedHead: string | null, reconcile: boolean,
-  beforePush: () => Promise<void>, gateway: GitGateway, requester: GitRequester): Promise<{ pushed: boolean }> => {
+  beforePush: () => Promise<void>, gateway: GitGateway, requester: GitRequester, beforeSpawn?: () => void): Promise<{ pushed: boolean }> => {
   const { objectStore, tree } = await verifyPublicationSource(source, gateway)
   try { return await gateway.push({ repository: source.repository, branch: source.branch, sha: source.head, previousSha: ownedHead, objectStore, tree, requester },
-    { reconcile, beforePush: async () => { await verifyPublicationSource(source, gateway); await beforePush() } }) }
+    { reconcile, beforePush: async () => { await verifyPublicationSource(source, gateway); await beforePush() }, beforeSpawn }) }
   catch (error) {
     // Keep the Lead's existing refusal codes at its own boundary.
     if (error instanceof Error && ['git-gateway-branch-exists-not-owned', 'git-gateway-owned-head-changed', 'git-gateway-not-fast-forward', 'git-gateway-head-changed'].includes(error.message))
@@ -81,7 +81,7 @@ export interface LeadPrFollowOptions {
   readonly source: (card: ResultCard, contract: LeadAcceptanceContract) => Promise<LeadPublicationSource>
   /** Must read the forge afresh. An initial claim additionally requires a worker publication. */
   readonly find: (source: LeadPublicationSource, recovering: boolean) => Promise<readonly LeadPrCandidate[]>
-  readonly create: (source: LeadPublicationSource, card: ResultCard, contract: LeadAcceptanceContract) => Promise<LeadPrCandidate>
+  readonly create: (source: LeadPublicationSource, card: ResultCard, contract: LeadAcceptanceContract, beforeSpawn?: () => void) => Promise<LeadPrCandidate>
   /** Final person-gate answer, inside the decision's journal transaction. Preflight validate stays read-only. */
   readonly answer?: LeadPrFollowOptions['validate']
   readonly push?: (source: LeadPublicationSource, ownedHead: string | null, reconcile: boolean) => Promise<unknown>
@@ -101,14 +101,14 @@ export class LeadPrFollow {
     if (decision.choice !== 'accept-open-pr' && !(card.publication === 'push' && decision.choice === 'accept')) throw new Error('lead-publication-choice')
     return { card, contract: state.contract! }
   }
-  accept(card: ResultCard, decision: LeadCardDecision, contract: LeadAcceptanceContract): Promise<void> { return this.#queue(async () => {
+  accept(card: ResultCard, decision: LeadCardDecision, contract: LeadAcceptanceContract, requireRunning?: () => void): Promise<void> { return this.#queue(async () => {
     const pending = this.options.journal.state.publication
     if (pending?.stage === 'push-prepared' && !isDeepStrictEqual(pending.decision, decision)) {
       const oldCard = this.options.journal.state.cards.find(card => card.id === pending.decision.cardId)
       if (pending.effectStarted === false && (!oldCard || oldCard.revision !== pending.decision.expectedRevision || oldCard.contractDigest !== pending.decision.contractDigest))
         // The old approval cannot be replayed, and no external effect began.
         await this.options.journal.publication({ ...pending, stage: 'superseded' })
-      else await this.#run(pending.effectStarted === true)
+      else await this.#run(pending.effectStarted === true, requireRunning)
     }
     const current = this.#card(decision)
     if (!isDeepStrictEqual(current.card, card) || !isDeepStrictEqual(current.contract, contract)) throw new Error('lead-card-stale')
@@ -118,14 +118,14 @@ export class LeadPrFollow {
     this.#card(decision)
     const previous = this.options.journal.state.publication
     const same = previous && isDeepStrictEqual(previous.decision, decision) && sameSource(previous.source, source)
-    if (same && !['completed', 'needs-you', 'superseded'].includes(previous.stage)) { await this.#run(previous.effectStarted === true); return }
+    if (same && !['completed', 'needs-you', 'superseded'].includes(previous.stage)) { await this.#run(previous.effectStarted === true, requireRunning); return }
     const retry = previous?.stage === 'needs-you' && same
     if (previous?.stage === 'needs-you' && !retry && previous.effectStarted === false)
       await this.options.journal.publication({ ...previous, stage: 'superseded' })
     const id = retry ? previous.id : `publication-${randomUUID()}`
     if (previous && !['completed', 'superseded'].includes(this.options.journal.state.publication!.stage) && !retry) throw new Error('lead-publication-pending')
     await this.options.journal.publication(retry ? { ...previous, stage: 'push-prepared' } : { id, decision, source, at: this.options.now(), stage: 'push-prepared', effectStarted: false })
-    await this.#run(!!retry && previous?.effectStarted === true)
+    await this.#run(!!retry && previous?.effectStarted === true, requireRunning)
 
   }) }
   pushOwned(source: LeadPublicationSource, validate: () => Promise<void>): Promise<void> {
@@ -136,7 +136,7 @@ export class LeadPrFollow {
     if (!op || op.stage === 'needs-you' || op.stage === 'superseded' || this.options.journal.state.decidedCards.includes(`${op.decision.cardId}:${op.decision.expectedRevision}`)) return
     await this.#run(op.effectStarted === true || ['push-started', 'pushed', 'create-prepared', 'completed'].includes(op.stage))
   }) }
-  async #run(recovering: boolean): Promise<void> {
+  async #run(recovering: boolean, requireRunning?: () => void): Promise<void> {
     const { journal, validate, source: readSource, find, create } = this.options
     let op = journal.state.publication!
     const { card, contract } = this.#card(op.decision)
@@ -166,10 +166,13 @@ export class LeadPrFollow {
       if (op.stage === 'push-prepared' || op.stage === 'push-started') {
         if (!candidates.length) {
           await guard()
+          const preparePush = () => { requireRunning?.(); return advance('push-started') }
           if (this.options.push) {
-            await advance('push-started')
+            await preparePush()
+            requireRunning?.()
             await this.options.push(op.source, owned?.head ?? null, recovering)
-          } else await pushToOwnedBranch(op.source, owned?.head ?? null, recovering, () => advance('push-started'), this.options.gateway, { kind: 'lead-goal', id: journal.state.budget!.logicalGoalId })
+          } else await pushToOwnedBranch(op.source, owned?.head ?? null, recovering, preparePush, this.options.gateway,
+            { kind: 'lead-goal', id: journal.state.budget!.logicalGoalId }, requireRunning)
         }
         await advance('pushed')
       }
@@ -179,7 +182,10 @@ export class LeadPrFollow {
           await advance('create-prepared')
           await guard()
           candidates = await find(op.source, true)
-          if (!candidates.length) candidates = [await create(op.source, card, contract)]
+          if (!candidates.length) {
+            requireRunning?.()
+            candidates = [await create(op.source, card, contract, requireRunning)]
+          }
         }
       }
       if (op.stage !== 'completed') {

@@ -6205,7 +6205,7 @@ export class Host {
       readChatEffectQueued: () => this.#leadChats?.effectsQueued ?? false,
       service: this.#leadService, project, model: options.model ?? LEAD_MESSAGES_DEFAULTS.model,
       now: () => Date.now(), nextId: () => `lead-card-${randomUUID()}`, push: notification => this.#push(notification),
-      publishResult: (card, decision, contract) => follow.accept(card, decision, contract),
+      publishResult: (card, decision, contract, requireRunning) => follow.accept(card, decision, contract, requireRunning),
       reclaimBranch: (card, decision) => follow.reclaim(card, decision),
       readPersonActions: () => personActions.read(),
       readPresence: () => leadPresence,
