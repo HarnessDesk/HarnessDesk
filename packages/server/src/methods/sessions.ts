@@ -222,7 +222,9 @@ const madeFolders = new WeakMap<AgentSession, string>()
 
 /** Takes a conversation whose first message never left off the lists, unless the person has begun to use it: then it is theirs. Whether it went. */
 export const removeUnsent = async (ctx: HostContext, at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }): Promise<boolean> => {
-  const live = ctx.registry.get(at.runtime, at.sessionId)?.live, folder = live && madeFolders.get(live)
+  const now = ctx.registry.get(at.runtime, at.sessionId), live = now?.live, folder = live && madeFolders.get(live)
+  // Words the person queued may already be on their way: gone from the queue, with no turn to show yet, by the checks below.
+  if (now?.queue.messages.length) return false
   const removed = await removeConversation(ctx, at, () => {
     const record = ctx.registry.get(at.runtime, at.sessionId)
     return !record || !(record.session.turns.some(turn => turn.items.some(item => item.type === 'userMessage')) || record.running.size || record.approvals.size || record.queue.messages.length || ctx.queue.busy(record))

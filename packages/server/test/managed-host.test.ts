@@ -59,6 +59,8 @@ test('a home is in use from before its host answers until after it has stopped a
   assert.equal(managedHomeInUse(home), true)
   await writeFile(state, record, { mode: 0o600 })
   await cli('stop')
+  // The host says it is going a moment before its program has ended and let go of the home.
+  for (const until = Date.now() + 5_000; managedHomeInUse(home) && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(managedHomeInUse(home), false)
 })
 

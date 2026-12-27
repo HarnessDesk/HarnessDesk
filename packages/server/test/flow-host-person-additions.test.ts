@@ -124,3 +124,23 @@ test('a seat gets its card back when a message sent as its turn ends is refused'
   await whenChanged(d, () => orders.length === 2 ? true : null, 'the card handed back after the refused message')
   assert.match(orders[1]!, new RegExp(`^Card #${writer.id}`))
 })
+
+test('a seat gets its card back when the agent took the waiting reply and never began on it', { timeout: 30_000 }, async (t) => {
+  const d = await desk(t, undefined, { sendAcceptDeadlineMs: 1_500 })
+  const orders: string[] = []
+  for (const runtime of d.runtimes) runtime.onSend = (_session, text) => { if (text.startsWith('Card #')) orders.push(text) }
+  const run = await start(d, FLOW, {})
+  const [writer] = await claimed(d, run.goal, 'writer', 1)
+  assert.ok(writer)
+  const address = scopeOf(writer)
+  const scope = { ...address, sessionId: sessionId(address.sessionId) }
+  const session = d.runtimes.find((runtime) => runtime.info.id === scope.runtime)!.sessions.get(scope.sessionId)!
+  session.finish()
+  await whenChanged(d, () => orders.length === 1 && session.busy ? true : null, 'the card handed to the seat')
+  await d.host.call('turn/queue', { ...scope, input: [{ type: 'text', text: 'Use the short name.' }] })
+  // It answers with a turn, and nothing is ever heard of that turn.
+  t.mock.method(session, 'send', async () => 'never-began', { times: 1 })
+  session.finish()
+  await whenChanged(d, () => orders.length === 2 ? true : null, 'the card handed back once the reply has had its time')
+  assert.match(orders[1]!, new RegExp(`^Card #${writer.id}`))
+})

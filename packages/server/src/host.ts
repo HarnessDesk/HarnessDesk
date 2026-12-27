@@ -14744,7 +14744,9 @@ export class Host {
     // off with its `turn/started` and nothing clears this, so a referenced timer
     // would hold the whole process open until it fired.
     const backstop = () => setTimeout(() => {
-      if (release() && queued && !this.#disposed && record.queue.status === 'waiting') void this.#drain(record)
+      if (!release() || this.#disposed) return
+      if (queued && record.queue.status === 'waiting') void this.#drain(record)
+      this.#recoverSeatAfterSend(record)
     }, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
     let deadline = queued ? undefined : backstop()
     return {

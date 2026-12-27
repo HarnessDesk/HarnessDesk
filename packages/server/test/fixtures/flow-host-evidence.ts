@@ -103,6 +103,7 @@ export interface Second { readonly id: string; readonly provider?: string | null
 
 /** How the desk is set up beyond its runtimes: where work happens, and how its agents take a second message. */
 export interface DeskOptions {
+  readonly sendAcceptDeadlineMs?: number
   /** Let a caller combine host disposal with its other owned fixture resources. */
   readonly registerHostCleanup?: (host: Host) => void
   readonly evidenceNow?: () => number
@@ -152,6 +153,7 @@ export const desk = async (t: TestContext, second: Second = { id: 'fake-b', prov
     evidence: { gh: options.evidenceGh ?? gh.gh, now: options.evidenceNow },
     ...(options.gatewayFactory ? { gitGateway: options.gatewayFactory(stateDir, repo.dir) } : {}),
     ...(options.findingForge ? { findingForge: options.findingForge } : {}),
+    ...(options.sendAcceptDeadlineMs !== undefined ? { sendAcceptDeadlineMs: options.sendAcceptDeadlineMs } : {}),
     ...(options.questionTimers ? { questionTimers: options.questionTimers } : {}),
     ...(options.consultTimers ? { consultTimers: options.consultTimers } : {}),
     ...(options.consultsRetiredKept !== undefined ? { consultsRetiredKept: options.consultsRetiredKept } : {}),

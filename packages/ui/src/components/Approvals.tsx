@@ -311,7 +311,7 @@ const UserInputBody = ({
                   field.blur()
                   // Back to the card, so the next Escape is the card's.
                   field.closest<HTMLElement>('[role="dialog"], [data-slot="approval-card"]')?.focus()
-                } else if (event.key === 'Enter' && approval.questions.length === 1 && field.value.trim() !== '') {
+                } else if (event.key === 'Enter' && !event.repeat && approval.questions.length === 1 && field.value.trim() !== '') {
                   event.preventDefault()
                   onSend()
                 }
@@ -422,16 +422,22 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const lastTyped = useRef(0)
   useEffect(() => {
     const typing = (event: KeyboardEvent): void => {
-      if (event.key.length === 1 && event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = Date.now()
+      if (event.key.length !== 1) return
+      const now = Date.now()
+      if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
+      // The sentence goes on: into the card it ran into, or in the moment between that card and the next.
+      if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
     }
     window.addEventListener('keydown', typing, true)
     return () => window.removeEventListener('keydown', typing, true)
   }, [])
   useLayoutEffect(() => {
+    // With no card up the time stands, for one that opens in the same breath.
+    if (!approval) return
     // A page in the Browser pane has its own keys, and says nothing of them here.
     // A card that takes the place of one the sentence had already run on into is met by the same sentence.
     const midSentence = Date.now() < typedThrough.current || Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
-    typedThrough.current = approval && (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
+    typedThrough.current = (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
   }, [docked, takeFocus, approval?.id])
   useEffect(() => {
     const node = scope.current

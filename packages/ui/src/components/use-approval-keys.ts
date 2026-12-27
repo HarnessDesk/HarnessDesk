@@ -23,7 +23,7 @@ export const TYPED_THROUGH_MS = 500
  * last had focus (#2382).
  *
  * `typedThrough` is until when a key is still the sentence a person was typing
- * when the card took the focus. Every character moves it on by `TYPED_THROUGH_MS`,
+ * when the card took the focus. The card moves it on by `TYPED_THROUGH_MS` with every character,
  * so a digit further along the same sentence answers nothing either; Escape does
  * not, so a person pressing it to get out is held up once at most.
  */
@@ -39,10 +39,7 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
          to the field), as the overlay does. */
       const inside = event.target instanceof Node && Boolean(scope.current?.contains(event.target))
       if ((docked || !fromAnywhere) && !inside) return
-      if (Date.now() < typedThrough.current) {
-        if (event.key.length === 1) typedThrough.current = Date.now() + TYPED_THROUGH_MS
-        return
-      }
+      if (Date.now() < typedThrough.current) return
       // A key held down since before the card came keeps arriving after the pause; only a fresh press is an answer.
       if (event.repeat) return
       if (event.key === 'Escape' && deny) { event.preventDefault(); deny(); return }
