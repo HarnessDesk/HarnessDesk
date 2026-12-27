@@ -98,23 +98,29 @@ export const useLeadInbox = (): LeadInbox | null => {
   return inbox
 }
 
-/** The bell's needs-you rows and the one count the desk gives for them. */
-export const useInboxWaiting = (consent?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
+/** The bell's needs-you rows, including any first messages that wait on this desk. */
+export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
   const store = useStore(), inbox = useLeadInbox()
-  const { tasks, sessions, history, historyIdentity } = useSnapshot()
+  const { tasks, sessions, history, historyIdentity, failedStarts } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
     void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
     })
   }), [tasks, sessions, history, historyIdentity, store])
-  return useMemo(() => ({
-    rows: inboxWaiting(inbox, {
+  return useMemo(() => {
+    const starts = reviewStart ? failedStarts.map(start => ({
+      id: `failed-start:${start.id}`,
+      title: start.text.trim().split('\n')[0] || 'Message with attachments',
+      detail: start.session ? 'Message could not be sent' : 'Session could not start',
+      onOpen: () => reviewStart(start.id),
+    })) : []
+    const waiting = inboxWaiting(inbox, {
       consent,
       lead: () => store.openDestination({ kind: 'lead' }),
       // A Team waiting on a decision opens that decision, not only the Team (sam-45).
       team: id => { void store.openTeamWaiting(id) },
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
-    }),
-    needs: inbox?.needsYou ?? 0, failures,
-  }), [inbox, store, failures, consent])
+    })
+    return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures }
+  }, [inbox, store, failures, consent, failedStarts, reviewStart])
 }

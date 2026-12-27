@@ -2991,6 +2991,11 @@ Runs are read when the desk connects, so waiting steps arrive without opening
 their Team. Read state survives preference and Team hydration; clearing the
 Inbox suppresses the same live occurrence, including after reopening the desk.
 
+If a first message cannot start its session after the person opens other work,
+it waits under **Needs you** in the Inbox. Open the row to review the message
+and attachments, retry the send, or discard the message. Retry uses the
+worktree already made for that message and leaves the current work in view.
+
 Conversation warnings, context compaction and model changes stay as quiet
 transcript lines outside the work fold. Errors keep one inline explanation and
 the sidebar's failure state; an automatic retry keeps the conversation working.

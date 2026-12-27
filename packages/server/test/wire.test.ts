@@ -770,6 +770,56 @@ const logHolding = async (file: string, lines: readonly RegExp[]): Promise<strin
   }
 }
 
+test('the host logs failed starts without copying the agent’s error text or details', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hd-start-refused-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'host.log')
+  const logger = new Logger('test', { console: false, file })
+  const harness = await start({ logger })
+  t.after(() => stop(harness))
+  const server = await serve({ host: harness.host, logger, port: 0 })
+  t.after(() => server.close())
+  const client = await Client.connect(server)
+  t.after(() => client.close())
+  const privateWords = 'private-draft-slug'
+  harness.runtime.createSession = async () => {
+    throw Object.assign(new Error(`Could not open ${privateWords}`), { details: `Details for ${privateWords}`, code: 'rpc' })
+  }
+
+  await assert.rejects(() => client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: {} }), /Could not open/)
+  harness.runtime.createSession = async () => {
+    throw Object.assign(new Error(`Timed out while opening ${privateWords}`), { code: 'timeout' })
+  }
+  await assert.rejects(() => client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: {} }), /Timed out/)
+  const logged = await logHolding(file, [/"method":"session\/create","reason":"refused"/, /"method":"session\/create","reason":"timeout"/])
+  assert.ok(!logged.includes(privateWords), 'the refusal must not copy private content into the log')
+})
+
+test('saved first messages and their attachments survive a host restart and can be discarded', async t => {
+  const first = await start()
+  const entry = {
+    id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Fix the parser',
+    input: [{ type: 'text', text: 'Fix the parser' }, { type: 'image', name: 'Parser output', url: 'data:image/png;base64,iVBORw0KGgo=' }],
+    runtime: FAKE_RUNTIME_ID, routeId: null, place: { cwd: join(first.stateDir, 'parser-fix') }, detail: 'Agent is unavailable',
+  }
+  const writer = await Client.connect(first.server)
+  try {
+    assert.equal(await writer.call('session/startRecovery/save', entry), null)
+  } finally {
+    writer.close()
+    await first.server.close()
+    await first.host.dispose()
+  }
+
+  const second = await start({}, first.stateDir)
+  t.after(() => stop(second))
+  const reader = await Client.connect(second.server)
+  t.after(() => reader.close())
+  assert.deepEqual(await reader.call('session/startRecovery/list', {}), [entry])
+  assert.equal(await reader.call('session/startRecovery/remove', { id: entry.id }), null)
+  assert.deepEqual(await reader.call('session/startRecovery/list', {}), [])
+})
+
 // The whole path, into a real sign-in command, is `login-code.test.ts`; this is the relay and the wire's refusals.
 test('a pasted sign-in code is relayed to the runtime, and never reaches the log', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-login-code-'))

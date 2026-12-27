@@ -442,11 +442,60 @@ describe('where a draft starts', () => {
     refused['session/create'] = 'Runtime unavailable'
     store.newDraft()
     await store.send([{ type: 'text', text: 'Fix a bug' }])
+    expect(store.getSnapshot().failedStarts).toEqual([])
     delete refused['session/create']
     answers['session/create'] = conversation('retry', TREE)
     await store.send([{ type: 'text', text: 'Try again' }])
     expect(calls('worktree/create')).toHaveLength(1)
     expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: TREE } })
+  })
+
+  it.each(['The agent refused to start', 'thread/start timed out'])('keeps a background start failure with its original message and allocated worktree (%s)', async (failure) => {
+    let finishCheckout!: () => void
+    answers['worktree/create'] = () => new Promise(resolve => { finishCheckout = () => resolve(LISTED.tree) })
+    const input = [
+      { type: 'text', text: 'Fix the parser' },
+      { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', name: 'Parser output' },
+    ] as const
+    let refuse!: (error: Error) => void
+    answers['session/create'] = (params: { options: { cwd: string } }) => params.options.cwd === TREE
+      ? new Promise((_, reject) => { refuse = reject })
+      : conversation('second', REPO.path)
+    expect(await store.armWorktree(REPO.path, 'parser fix', 'main')).toBe(true)
+    const savedByStore = vi.fn()
+    const first = store.queue(input, null, undefined, undefined, savedByStore)
+    await vi.waitFor(() => expect(calls('worktree/create')).toHaveLength(1))
+
+    store.newDraft()
+    store.startDraftIn(null)
+    expect(await store.queue([{ type: 'text', text: 'Check the docs' }])).toBe(true)
+    finishCheckout()
+    await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+    refuse(new Error(failure))
+    expect(await first).toBe(false)
+    expect(savedByStore).toHaveBeenCalledOnce()
+
+    const [saved] = store.getSnapshot().failedStarts ?? []
+    expect(saved).toMatchObject({ text: 'Fix the parser', input, place: { cwd: TREE } })
+    const second = sessionKey(AGENT, sessionId('second'))
+    expect(store.getSnapshot().activeSessionKey).toBe(second)
+
+    await store.clearInbox()
+    expect(store.getSnapshot().failedStarts).toHaveLength(1)
+
+    answers['session/create'] = conversation('retried', TREE)
+    refused['turn/queue'] = 'The agent is still unavailable'
+    await store.retryFailedStart(saved!.id)
+    expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: sessionKey(AGENT, sessionId('retried')) })
+    delete refused['turn/queue']
+    await Promise.all([store.retryFailedStart(saved!.id), store.retryFailedStart(saved!.id)])
+    expect(calls('worktree/create')).toHaveLength(1)
+    expect(calls('session/create')).toHaveLength(3)
+    expect(calls('turn/queue')).toHaveLength(3)
+    expect(calls('session/create').at(-1)).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
+    expect(calls('turn/queue').at(-1)).toMatchObject({ sessionId: 'retried', input })
+    expect(store.getSnapshot().failedStarts).toHaveLength(0)
+    expect(store.getSnapshot().activeSessionKey).toBe(second)
   })
 
   it('cuts the worktree when the first message goes, and starts the conversation in it', async () => {

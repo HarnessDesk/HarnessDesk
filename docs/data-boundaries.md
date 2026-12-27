@@ -36,6 +36,14 @@ checkout can read the log. Tool results enter the conversation like other
 command output. Clearing finished tasks, replacing an exited server, archiving
 or deleting its conversation, or quitting the host releases that buffer.
 
+## Failed first messages
+
+When a session fails to start after its draft is left, the desk keeps its
+message, attachments, and retry location in `failed-starts/` in the local host
+state folder. Retry sends the saved input to the chosen agent through the
+ordinary message queue. Sending or discarding the message removes the record.
+The host's start failure log records the operation and failure category.
+
 ## Plugin jobs and artifacts
 
 A Flow stores the frozen source, provider identities, operation and card

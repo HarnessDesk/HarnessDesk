@@ -57,6 +57,7 @@ import type { FlowPermission, FlowSeat, FlowThen } from './flow.js'
 import { flowSeatValidator } from './flow-seat.js'
 import type { FlowAgentRole, FlowEvidenceGuard, FlowPolicy, FlowPolicyRole, FlowPolicyRule } from './flow-policy.js'
 import type { UserContent } from './items.js'
+import type { FailedStart } from './failed-start.js'
 import type { LibraryIntent, LibraryPlannedOp } from './library.js'
 import { runtimeId, type RuntimeId, type SessionId } from './ids.js'
 import type { ReviewRequest } from './runtime.js'
@@ -259,6 +260,28 @@ export const userContentValidator: Validator<UserContent> = taggedUnion('type', 
     path: isString,
   }) as Validator<UserContent>,
 })
+
+export const isFailedStartId = (id: string): boolean => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
+const failedStartId: Validator<string> = (value, path = '') => {
+  const id = isString(value, path)
+  if (!isFailedStartId(id)) throw new ValidationError(path, 'expected a first message ID')
+  return id
+}
+const stringOrNull: Validator<string | null> = (value, path) => value === null ? null : isString(value, path)
+export const failedStartValidator = shape({
+  id: failedStartId,
+  text: isString,
+  input: arrayOf(userContentValidator),
+  place: shape({ cwd: stringOrNull, worktree: optional(isString), base: optional(isString),
+    fromDefault: optional(isBoolean), testCommit: optional(isString) }),
+  runtime: optional(isString),
+  routeId: stringOrNull,
+  approvals: optional(shape({ runtime: isString, value: literalUnion('ask', 'allow') })),
+  carried: optional(shape({ runtime: isString, values: recordOf(isString) })),
+  sendAt: optional(isNumber),
+  session: optional(isString),
+  detail: isString,
+}) as Validator<FailedStart>
 
 const nonEmptyUserContent: Validator<UserContent[]> = (value, path = '') => {
   const input = arrayOf(userContentValidator)(value, path)
@@ -1901,6 +1924,9 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   },
   'session/read': shape({ runtime: isString, sessionId: isString }),
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
+  'session/startRecovery/list': shape({}),
+  'session/startRecovery/save': failedStartValidator,
+  'session/startRecovery/remove': shape({ id: failedStartId }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),
   'session/worktreePreview': shape({ runtime: isString, sessionId: isString }),

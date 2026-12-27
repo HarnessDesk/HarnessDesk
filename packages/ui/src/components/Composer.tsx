@@ -932,10 +932,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // The host sends a queued message at once when idle or holds it while busy.
     let failure: string | undefined
     let continueInCopy: ((onSent?: () => void) => void) | undefined
+    let startSaved = false
     const delivered = key
       ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
-      : sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
-    if (delivered) return
+      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true })
+    if (delivered || startSaved) return
     if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
       drafts.setLive(draftKey, draft)
       setText(draft.text)
