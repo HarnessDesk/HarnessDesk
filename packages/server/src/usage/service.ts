@@ -8,7 +8,9 @@ import {
   hasReading,
   hasStopWithoutFigures,
   isLaneKnown,
+  LIMIT_REACHED,
   markResetSinceRead,
+  reachedLaneOf,
   resetSinceRead,
   usageIsFresh,
   usageStandingOf,
@@ -17,6 +19,7 @@ import {
   type RateLimits,
   type RuntimeId,
   type SpendSummary,
+  type Turn,
   type UnverifiedUsage,
   type UsageBilling,
   type UsageLane,
@@ -141,13 +144,30 @@ const unknownAllowance = (report: UsageReport): UsageReport => ({
   ...report, lanes: [], credits: null, reached: null, fetchedAt: 0,
 })
 
+interface ReportedStop {
+  readonly report: UsageReport
+  readonly observedAt: number
+  readonly accountIdentity?: string
+  readonly recoveredAt?: number
+  readonly key?: string
+}
+
+const stopKey = (report: Pick<UsageReport, 'reached' | 'lanes'>): string => {
+  const lane = reachedLaneOf(report)
+  return JSON.stringify([report.reached, lane?.label, lane?.resetsAt])
+}
+
+const newUndatedStop = (stop: ReportedStop | undefined, report: Pick<UsageReport, 'account' | 'reached' | 'lanes' | 'fetchedAt'>,
+  accountIdentity: string | undefined): boolean => Boolean(stop?.recoveredAt !== undefined && stop.key &&
+    report.reached !== null && report.fetchedAt <= 0 &&
+    (accountIdentity && stop.accountIdentity ? accountIdentity === stop.accountIdentity : report.account === stop.report.account) &&
+    stopKey(report) !== stop.key)
+
 export class UsageService {
   readonly #options: UsageServiceOptions
   readonly #cache = new Map<RuntimeId, UsageReport>()
   /** One reported stop for the seat's account, dated by the host even when the source cannot date its figures. */
-  readonly #reportedStops = new Map<RuntimeId, {
-    readonly report: UsageReport; readonly observedAt: number; readonly accountIdentity?: string; readonly recoveredAt?: number
-  }>()
+  readonly #reportedStops = new Map<RuntimeId, ReportedStop>()
   readonly #registrations = new Map<RuntimeId, number>()
   readonly #inFlight = new Map<RuntimeId, { report: Promise<UsageReport | null>; explicit: boolean; byPerson: boolean }>()
   readonly #history: UsageHistory | null
@@ -342,7 +362,7 @@ export class UsageService {
     const now = this.#now()
     const current = markResetSinceRead(report, now)
     const stop = this.#reportedStops.get(report.runtime)
-    if (!stop || !hasStopWithoutFigures(current)) return current
+    if (!stop || current.reached === null || (stop.recoveredAt !== undefined && !hasStopWithoutFigures(current))) return current
     const reset = accountBackAt(stop.report)
     const expired = reset === null ? now - stop.observedAt >= stop.report.staleAfterMs : reset <= now
     return stop.recoveredAt !== undefined || expired ? unknownAllowance(current) : current
@@ -356,6 +376,7 @@ export class UsageService {
    */
   async #finish(id: RuntimeId, report: UsageReport, current: () => boolean, deduplicate = false): Promise<UsageReport | null> {
     if (!current() || !this.#canReport(id)) return null
+    const stop = this.#reportedStops.get(id)
     let complete = report
     const balances = this.#options.balances
     if (balances) {
@@ -389,6 +410,7 @@ export class UsageService {
     }
     const overlaid = this.#options.overlay ? await this.#options.overlay(complete) : complete
     if (!current() || !this.#canReport(id)) return null
+    if (this.#reportedStops.get(id) !== stop) return this.#cache.get(id) ?? null
     const previous = this.#cache.get(id)
     if (deduplicate && previous && isDeepStrictEqual(previous, overlaid)) return previous
     this.#cache.set(id, overlaid)
@@ -451,8 +473,9 @@ export class UsageService {
   }
 
   /** Activity invalidates one source; bursts share a trailing read within its retry budget. */
-  invalidate(id: RuntimeId, source: 'activity' | 'file' = 'activity'): void {
+  invalidate(id: RuntimeId, source: 'activity' | 'file' = 'activity', turn?: Pick<Turn, 'startedAt' | 'status' | 'error'>): void {
     if (this.#disposed) return
+    if (turn) this.#holdTurnRefusal(id, turn)
     if (source === 'file' && this.#options.meters.get(id)?.source.kind !== 'file' && this.#asked.has(id) && this.#history) void this.forgetHistory(id)
     // Only a local file meter is an observation to ingest. A credential-file change for an HTTP/CLI meter
     // still asks its producer and must respect the network/process floor. New sign-in evidence
@@ -465,6 +488,27 @@ export class UsageService {
     }
     this.#dirty.set(id, (this.#dirty.get(id) ?? true) && fileOnly)
     this.#scheduleInvalidation(id)
+  }
+
+  #holdTurnRefusal(id: RuntimeId, turn: Pick<Turn, 'startedAt' | 'status' | 'error'>): void {
+    const stop = this.#reportedStops.get(id)
+    const observedAt = this.#now()
+    const startedAt = turn.startedAt ?? 0
+    if (stop?.recoveredAt === undefined || !(startedAt > stop.recoveredAt && startedAt <= observedAt) ||
+        turn.status !== 'failed' || turn.error?.retrying) return
+    const reset = turn.error?.billing ? undefined : turn.error?.resetsAt
+    const hasReset = reset !== undefined && Number.isFinite(reset) && reset > 0
+    if (turn.error?.code !== 'credits' && !(turn.error?.code === 'rateLimit' && hasReset)) return
+    if (!this.#canReport(id)) return
+    const lane = hasReset ? { id: 'usage-limit', label: 'Usage limit', usedPercent: 0, usageKnown: false, resetsAt: reset, windowMinutes: null } : null
+    const report: UsageReport = {
+      ...(this.#cache.get(id) ?? stop.report), lanes: lane ? [lane] : [], credits: null,
+      reached: lane?.id ?? LIMIT_REACHED, fetchedAt: 0, source: RUNTIME_SOURCE, error: null,
+    }
+    // Keep the usage reader's last key. The turn proves a new stop without changing what that reader said.
+    this.#reportedStops.set(id, { report, observedAt, accountIdentity: stop.accountIdentity, key: stop.key })
+    this.#cache.set(id, report)
+    this.#options.onReport(this.#display(report))
   }
 
   #permittedRead(id: RuntimeId): number {
@@ -663,12 +707,15 @@ export class UsageService {
     const stop = this.#reportedStops.get(id)
     const now = this.#now()
     const current = !report.error && usageIsFresh(report, now)
-    const isStop = hasStopWithoutFigures(report)
+    const different = newUndatedStop(stop, report, accountIdentity)
+    const isStop = different || hasStopWithoutFigures(report)
+    let key = stop?.key
     if (stop) {
       const later = current && report.fetchedAt > (stop.recoveredAt ?? stop.observedAt)
       const changedIdentity = accountIdentity && stop.accountIdentity && accountIdentity !== stop.accountIdentity
       const changedAccount = report.account !== stop.report.account && report.account !== null && (runtimeAccount === report.account || later)
       if (changedIdentity || changedAccount) {
+        key = undefined
         if (!current || (!isStop && !hasReading(report))) {
           this.#reportedStops.set(id, { report, observedAt, accountIdentity, recoveredAt: observedAt })
           return unknownAllowance(report)
@@ -678,7 +725,7 @@ export class UsageService {
         const fresh = later && sameAccount
         accountIdentity ??= stop.accountIdentity
         if (stop.recoveredAt !== undefined) {
-          if (!fresh || (!isStop && !hasReading(report))) {
+          if (!different && (!fresh || (!isStop && !hasReading(report)))) {
             const previous = this.#cache.get(id)
             return previous && !previous.error && hasReading(previous) && usageIsFresh(previous, now)
               ? { ...previous, spend: report.spend } : unknownAllowance(report)
@@ -697,9 +744,9 @@ export class UsageService {
       }
     }
     if (isStop && markResetSinceRead(report, now).reached !== null) {
-      this.#reportedStops.set(id, { report, observedAt, accountIdentity })
+      this.#reportedStops.set(id, { report, observedAt, accountIdentity, key: stopKey(report) })
     } else if (stop) {
-      this.#reportedStops.set(id, { report, observedAt, accountIdentity, recoveredAt: report.fetchedAt })
+      this.#reportedStops.set(id, { report, observedAt, accountIdentity, recoveredAt: report.fetchedAt, key })
     }
     return report
   }
@@ -793,7 +840,8 @@ export class UsageService {
 
     // A runtime reply without a current source time cannot outrank verified meter evidence taken after the stop.
     let answered = hasStopWithoutFigures({ lanes, credits, reached }) || Boolean(reportedStop && hasReading({ lanes, credits }))
-    const competing = reportedStop && (answered || lanes.length > 0) && !usageIsFresh({ fetchedAt, staleAfterMs, lanes }, this.#now())
+    const competing = reportedStop && (answered || lanes.length > 0) && !usageIsFresh({ fetchedAt, staleAfterMs, lanes }, this.#now()) &&
+      !newUndatedStop(reportedStop, { account, reached, lanes, fetchedAt }, accountIdentity)
     const take = async (candidate: UsageMeter | null): Promise<void> => {
       if (!candidate || !meterAllowed || (!competing && (lanes.length > 0 || answered))) return
       const read = await this.#readMeter(id, candidate)

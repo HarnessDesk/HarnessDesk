@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from './scratch.js'
 
-import { isSilentUsage, runtimeId, trackedUsage, usageStandingOf, type AgentRuntime, type RateLimits, type RuntimeId, type SpendSummary, type UsageReport } from '@harnessdesk/protocol'
+import { isSilentUsage, runtimeId, trackedUsage, usageStandingOf, type AgentRuntime, type RateLimits, type RuntimeId, type SpendSummary, type Turn, type UsageReport } from '@harnessdesk/protocol'
 
 import { localUsageFor } from '../src/bootstrap.js'
 import { UsageService } from '../src/usage/service.js'
@@ -332,6 +332,54 @@ test('changing organizations under the same email drops the old stop and require
   now += 1_000
   file = { ...original, historyIdentity: 'fixture-org-two', fetchedAt: now }
   assert.equal(allowanceOfReport(await refresh(), now), 'available')
+})
+
+for (const change of ['a different lane', 'a different reset', 'different words', 'a later turn']) test(`a new undated stop after recovery is held with ${change}`, async t => {
+  let now = 100_000
+  const reading = (await meter.read())!
+  const lane = { ...reading.lanes[0]!, usageKnown: false, resetsAt: 160_000 }
+  const stop = { account: reading.account, lanes: [lane], reached: lane.id, fetchedAt: 0 }
+  let live: RateLimits = stop
+  const base = runtime(METERED)
+  const agent: AgentRuntime = { ...base, info: { ...base.info, capabilities: { ...base.info.capabilities, metered: true } },
+    getRateLimits: async () => live,
+  }
+  let entered!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => { entered = resolve })
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let delay = false
+  const usage = new UsageService({ runtimes: () => [agent], meters: new Map([[METERED, { ...meter,
+    read: async () => ({ ...reading, fetchedAt: 115_000 }),
+  }]]), now: () => now, onReport: () => {}, overlay: async report => {
+    if (delay) { entered(); await hold }
+    return report
+  } })
+  t.after(() => usage.dispose())
+  const refresh = async () => (await usage.refresh(METERED, { byPerson: true }))[0]!
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent')
+  now = 110_000
+  live = { ...stop, lanes: reading.lanes, reached: null, fetchedAt: now }
+  assert.equal(allowanceOfReport(await refresh(), now), 'available')
+  now = 120_000
+  if (change === 'a later turn') {
+    const refusal = { status: 'failed', error: { code: 'credits', message: 'Weekly usage limit reached.' } } satisfies Partial<Turn>
+    usage.invalidate(METERED, 'activity', { ...refusal, startedAt: 109_000 })
+    assert.equal(allowanceOfReport(usage.cached(METERED), now), 'available', 'a turn already in flight at recovery is not new evidence')
+    delay = true
+    const finishing = refresh()
+    await started
+    usage.invalidate(METERED, 'activity', { ...refusal, startedAt: 119_000 })
+    assert.equal(allowanceOfReport(usage.cached(METERED), now), 'spent', 'a new turn refusal holds before another read')
+    delay = false
+    release()
+    assert.equal(allowanceOfReport(await finishing, now), 'spent', 'the in-flight reading cannot overwrite the refusal')
+    live = stop
+  } else {
+    const changed = { ...lane, ...(change === 'a different lane' ? { id: 'session', usedPercent: 100, usageKnown: true }
+      : change === 'a different reset' ? { resetsAt: 180_000 } : { label: 'Weekly spend cap' }) }
+    live = { ...stop, lanes: [changed], reached: changed.id }
+  }
+  assert.equal(allowanceOfReport(await refresh(), now), 'spent', 'a file from before the new stop cannot clear it')
 })
 
 test('an unreadable file-only update preserves the stop beside recorded spend', async t => {
