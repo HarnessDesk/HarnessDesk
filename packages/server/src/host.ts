@@ -9367,7 +9367,7 @@ export class Host {
         recordedFolder: path => this.#recordedFolder(path),
         confineRoom: (folder) => this.#confineRoom(folder),
         admitTeamProject: (...given) => this.#admitTeamProject(...given),
-        open: (path, expected, listed) => this.#openWorkspace(path, expected, listed),
+        open: (path, expected, listed, restore) => this.#openWorkspace(path, expected, listed, restore),
         gitStatus: (path, signal) => gitService.status(path, signal),
         repoOf: (cwd) => this.#repoOf(cwd),
         boardRootOf: (cwd) => this.#boardRootOf(cwd),
@@ -10706,7 +10706,15 @@ export class Host {
     this.#openForPlugins({ path: latest.path, real: folder.path }, git?.branch ?? null, identity)
   }
 
-  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false) {
+  async #openWorkspace(path: string, expected?: HostParams<'workspace/open'>['expectedFolder'], listed = false, restore = false) {
+    const restoring = restore && !listed
+    const target = expected?.path ?? path
+    if (restoring) {
+      assertAbsolute(path)
+      assertAbsolute(target)
+      const removed = this.#state.forgottenWorkspace(target)
+      if (removed) return removed
+    }
     if (expected && !expected.identity) {
       const physical = expected.path
       const receipt = await this.#recordedFolder(physical)
@@ -10718,17 +10726,30 @@ export class Host {
       })) throw changedWorkspaceFolder()
     }
     // Keep the chosen spelling for display and the physical directory for future actions.
-    const described = await captureWorkspace(path, expected).catch((cause: unknown) => {
+    let described
+    try {
+      described = await captureWorkspace(path, expected)
+    } catch (cause) {
+      const removed = restoring && this.#state.forgottenWorkspace(target)
+      if (removed) return removed
       // A folder that is gone, or not this account's to enter, is said as that, under the name it was saved with:
       // the surface offering the way back reads the code, and the person reads the sentence.
       const absence = folderAbsenceIn(cause)
       if (!absence) throw cause
       const saved = this.#state.state.workspaces.find(entry => samePath(entry.path, path) || samePath(savedWorkspaceFolder(entry) ?? entry.path, path))
       throw new FolderAbsentError(absence, path, saved?.name || basename(path) || path, { cause })
-    })
+    }
     const { realPath } = described
     const shellIdentity = await captureShellProject(realPath)
-    const record = { ...described, lastOpenedAt: Date.now(), shellIdentity }
+    const removed = restoring && this.#state.forgottenWorkspace(realPath)
+    if (removed) return removed
+    // Keep the spelling in the list even when the link no longer leads to the checked folder.
+    const spelling = restoring ? this.#state.knownWorkspaces().find(entry => {
+      const folder = savedWorkspaceBinding(entry)
+      return folder && sameWorkspaceFolder({ path: realPath, identity: described.folderIdentity }, folder)
+    }) : undefined
+    const record = { ...described, path: spelling?.path ?? described.path, name: spelling?.name ?? described.name,
+      lastOpenedAt: Date.now(), shellIdentity }
     // Last, with nothing left to wait for before the list changes: the person can have closed the project while it was read.
     const known = listed ? this.#state.state.workspaces.find(one => samePath(one.path, record.path) && !one.fromBackup) : record
     const folder = known && savedWorkspaceBinding(known)
@@ -10744,6 +10765,9 @@ export class Host {
     // A fresh explicit open can bind the same spelling to a different folder.
     // Its Git facts must share the captured physical destination as well.
     const git = await gitService.status(realPath)
+    // Removed while Git was read: the host stays where it is.
+    const removedMeanwhile = restoring && this.#state.forgottenWorkspace(realPath)
+    if (removedMeanwhile) return removedMeanwhile
     // Plugins scope their filesystem access to the open workspace, so the
     // kernel has to learn about the change at the same moment the host does.
     this.#shellProject = shellIdentity.project
@@ -10751,7 +10775,8 @@ export class Host {
     this.#shellOpened = realPath
     // A conversation here uses the folder's checkout or its project's main checkout as a fallback. Both can
     // run in the folder as opened; #shellWorkspace distinguishes a Seat's own checkout from that fallback.
-    this.#openForPlugins({ path: described.path, real: realPath }, git?.branch ?? null, shellIdentity)
+    const pluginPath = restoring ? realPath : record.path
+    this.#openForPlugins({ path: pluginPath, real: realPath }, git?.branch ?? null, shellIdentity)
     // Fire-and-forget: opening a folder must not wait on re-pointing the
     // roster's watch, which walks every open project's ancestors afresh.
     void this.#watchProjects()

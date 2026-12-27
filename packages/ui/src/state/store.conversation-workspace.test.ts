@@ -386,6 +386,16 @@ it('a newer folder choice also supersedes an in-flight host reconciliation', asy
   expect(store.getSnapshot().workbench).toBe(selected)
 })
 
+it('asks only to go back to its own project after opening another in place, never to open it (#2946)', async () => {
+  const folder = { path: '/physical/old', identity: 'first' }
+  Object.assign(store.getSnapshot(), { workspace: { ...OLD, realPath: folder.path, folderIdentity: folder.identity } })
+  await store.reopenWorkspaceInPlace('/work/third')
+  expect(calls('workspace/open').map(([, params]) => params)).toEqual([
+    { path: '/work/third' },
+    { path: folder.path, expectedFolder: folder, restore: true },
+  ])
+})
+
 it('reconciles host activation when a folder picker overlaps an automatic folder open', async () => {
   const third = { ...OLD, path: '/work/third' }
   const pendingPick = deferred<WorkspaceEntry>()
