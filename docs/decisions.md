@@ -1103,9 +1103,10 @@ policy editing and token contract as the other Team options; the engine needs
 neither a new conditional nor a guessed command for an unrelated project.
 
 Write and review uses the same command suggestion and preview token. Its
-optional check runs on the writer's committed revision before each review,
-and the read-only reviewer can rerun it through `run_check`. A failure routes
-back to the writer with the captured output. Approval can open the final
+optional check runs in the writer's checkout at the committed revision before
+each review. The read-only reviewer can get that result and its output for the
+same revision through `run_check`. A failure routes back to the writer with
+the captured output. Approval can open the final
 handoff once the reviewed revision has a passing automatic check. The
 configured budget makes room for a check in each agreed review cycle.
 Clearing the command restores the direct review route and its budget.
@@ -1781,9 +1782,10 @@ A host that runs commands on an agent's behalf is itself a way out of the
 agent's sandbox, so the tool is held to what a review needs and no more. Only
 a Seat whose grant cannot write may call it: a Seat that can write could put a
 test in its tree that reads secrets or calls the network, have the host run
-it, read what it printed, and repeat. The check never runs in anybody's
-working tree: the host cuts a fresh detached checkout at the handed commit
-(the card's seating's base, one of the commits it was handed, or its
+it, read what it printed, and repeat. When a check card the reviewer's card
+depends on has a recorded result for the selected check and handed commit,
+the tool can return that result. For a fresh run, the host cuts a detached
+checkout at the handed commit (the card's seating's base, one of the commits it was handed, or its
 checkout's committed `HEAD`), with hooks off, and removes it afterwards, on a
 timeout or an abort too. Cutting the tree has its own three-minute limit,
 separate from the thirty seconds for Git reads, and a pause or stop reaches
@@ -1802,7 +1804,7 @@ and `0` for a Flow check card or its retry, so it can refuse an advisory run
 before acting. The host derives the flag from the same card metadata that
 marks the evidence; an inherited value cannot select the mode.
 
-Its result is recorded on the card as advisory (`advisory: true`, `counted:
+A fresh run's result is recorded on the card as advisory (`advisory: true`, `counted:
 false`): the board shows it apart, and no rule's check guard reads it, for or
 against. Otherwise a Seat could re-run a flaky suite until it passed, or
 supersede a failing check card, and open a rule for a commit whose committed

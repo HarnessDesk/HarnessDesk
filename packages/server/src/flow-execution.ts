@@ -562,6 +562,8 @@ export interface FlowExecutionPort {
     /** `advisory`: a Seat's `run_check` — recorded so no rule counts it (#1082). */
     card: { readonly goal: string; readonly card: number; readonly name: string; readonly round: number; readonly advisory?: true },
   ): Promise<{ readonly result: { readonly exit: number | null; readonly timedOut: boolean; readonly tail: string }; readonly evidence: string | null; readonly problem: string | null }>
+  /** The durable results of a Flow check card, in append order. */
+  checkResults?(goal: string, card: number): Promise<{ readonly records: readonly EvidenceRecord[]; readonly complete: boolean }>
   /** Admission checks only the host's verified recorded process identity, never the checkout. */
   assertCheckCleanup?(goal: string, card: number): void
 }
@@ -2657,12 +2659,42 @@ export class FlowExecutions {
     return false
   }
 
+  async #recordedReviewCheck(
+    run: StoredFlowExecution, review: FlowRoundState, dependsOn: readonly number[], name: string, check: FlowCheck, at: string,
+  ): Promise<string | null> {
+    if (!this.#port.checkResults) return null
+    const round = run.rounds.findLast(one => one.n < review.n && one.role === name && one.cards.some(card => dependsOn.includes(card)))
+    if (!round) return null
+    const targets = run.checkPlans?.[String(round.n)]?.targets
+    const cards = round.cards.filter((card, slot) => dependsOn.includes(card) && targets?.[slot]?.at === at)
+    if (cards.length !== 1) return null
+    const card = cards[0]!
+    const { records, complete } = await this.#port.checkResults(run.goal, card)
+    if (!complete) return null
+    const fact = records.findLast(({ fact, restored, round: n }) => !restored && n === round.n &&
+      fact.kind === 'check' && !fact.advisory && fact.name === name && fact.run === check.run && fact.at === at)?.fact
+    if (fact?.kind !== 'check' || fact.counted === false) return null
+    const { exit, timedOut, tail } = fact
+    const verdict = timedOut
+      ? `${name} timed out`
+      : exit === null
+        ? `${name} did not run to an exit`
+        : `${name} ${exit === 0 ? 'passed' : 'failed'} (exit ${exit})`
+    const said = check.exits[String(exit)] ?? check.otherwise
+    return [
+      `${verdict}, which the flow read as “${said}”. Check card #${card} ran \`${check.run}\` on commit ${at}. This is its recorded result.`,
+      ...(tail ? ['Last output', tail] : []),
+    ].join('\n\n')
+  }
+
   /**
    * `run_check` for a card a v2 run bound (#1082): the host runs one of the
    * run's own opted-in checks — a `check` role with `onRequest: true`, picked
    * by its name, never a command the caller writes — on the commit the card
-   * was handed, in a fresh detached checkout the host cuts for this one run and removes
-   * after, through the same runner, timeout and output cap a check card uses.
+   * was handed. When a predecessor check card already checked that commit,
+   * return its recorded result. Otherwise the host cuts a fresh detached
+   * checkout for this one run and removes it after, through the same runner,
+   * timeout and output cap a check card uses.
    * A Seat's own sandbox may refuse a child process a listening socket; the
    * host's does not, so a reviewer never has to be given the network to learn
    * whether the change starts.
@@ -2712,7 +2744,8 @@ export class FlowExecutions {
        commit its checkout was at when the card was claimed — never HEAD now,
        which a writer sharing the checkout could move and then ask for. */
     const seating = run.seatPlans?.[String(round.n)]
-    const claimed = this.#team.stateFor(goal).intents.find((one) => one.id === card)?.claim?.head ?? null
+    const intent = this.#team.stateFor(goal).intents.find((one) => one.id === card)
+    const claimed = intent?.claim?.head ?? null
     const handed = seating?.base
       ? [seating.base]
       : seating && seating.handed.length > 0
@@ -2737,7 +2770,6 @@ export class FlowExecutions {
       return `Refused: card #${card} has used its ${RUN_CHECK_PER_TURN} run_check runs for this turn; rely on what they printed.`
     }
     if (run.lead && !await this.#mayDispatch(run.id)) return 'Refused: Lead dispatch stopped.'
-    if (!this.#port.checkoutAt) return 'Refused: this desk cannot cut a checkout to run a check in.'
     this.#checkAsks.set(ask, { turn, inTurn: inTurn + 1, total: asked.total + 1 })
     this.#checkAsking.add(ask)
     const controller = new AbortController()
@@ -2746,6 +2778,10 @@ export class FlowExecutions {
     const check = chosen.check
     let outcome: Awaited<ReturnType<FlowExecutionPort['runCheck']>>
     try {
+      const recorded = intent?.dependsOn.length ? await this.#recordedReviewCheck(run, round, intent.dependsOn, chosen.name, check, at) : null
+      if (controller.signal.aborted) return 'Refused: the flow run was paused or stopped.'
+      if (recorded) return recorded
+      if (!this.#port.checkoutAt) return 'Refused: this desk cannot cut a checkout to run a check in.'
       const checkout = await this.#port.checkoutAt(seat.checkout.cwd, at, { signal: controller.signal })
       try {
         let where = checkout.cwd
@@ -2770,7 +2806,7 @@ export class FlowExecutions {
         })
       }
     } catch (error) {
-      return `Refused: the desk could not cut a checkout at ${at.slice(0, 12)} to run ${chosen.name} in: ${error instanceof Error ? error.message : String(error)}`
+      return `Refused: the desk could not provide ${chosen.name} for ${at.slice(0, 12)}. ${error instanceof Error ? error.message : String(error)}`
     } finally {
       running.delete(controller)
       if (running.size === 0) this.#checks.delete(run.id)

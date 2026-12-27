@@ -2944,9 +2944,9 @@ export class Team {
   }
 
   /**
-   * `run_check` (#1082): the host runs one of the flow's declared checks, by
-   * name, on the commit the caller's card was handed, in a checkout of its
-   * own, and answers pass or fail with the last of its output. A Seat's own
+   * `run_check` (#1082): the host returns a predecessor check's result for
+   * the handed commit when available. Otherwise it runs the named, declared
+   * check in a checkout of its own and answers with the result and output. A Seat's own
    * sandbox may refuse what a check needs — a child process's listening
    * socket — and the host's does not. Only the card's holder may ask, only a
    * Seat that cannot write, and only for a card a flow run bound
