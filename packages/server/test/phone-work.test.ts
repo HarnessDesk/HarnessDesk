@@ -484,6 +484,35 @@ test('many waiting commands leave the workspace snapshot small and the thread bo
   assert.ok(approvals.every(row => row.command === full && row.allowAtDesk === undefined))
 })
 
+test('command approvals mask co-author addresses and commit IDs and still allow once', async () => {
+  const sha = '12ab'.repeat(10)
+  const sha256 = 'ab34'.repeat(16)
+  const text = `git cherry-pick ${sha} && git commit --amend -m 'Co-authored-by: Jane Doe <dev@example.com>'`
+  const expected = "git cherry-pick … && git commit --amend -m 'Co-authored-by: Jane Doe <…>'"
+  const permission = (line: string): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command',
+    summary: 'Record the change', command: line, cwd: CWD, options: [allow, deny],
+  })
+  for (const [ask, shown] of [[command(text), expected], [permission(text), expected],
+    [command(`git restore --source=${sha256} src/a.ts`), 'git restore --source=… src/a.ts']] as const) {
+    const r = rig()
+    r.setPending([ask])
+    const card = (await r.work.threadRead({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.command, shown)
+    assert.equal(card.allowAtDesk, undefined)
+    await r.work.approvalDecide({ id: card.id, session: key, allow: true, scope: 'once' })
+    assert.equal(r.responded[0]?.decision.optionId, 'allow')
+  }
+  for (const privateText of [`echo PASSWORD=${sha}`, `echo '${'notHex7'.repeat(7)}'`, "echo 'sk-abcdefghijklmnop@example.com'"]) {
+    const r = rig({ hasSecret: () => false })
+    r.setPending([command(privateText)])
+    const card = (await r.work.threadRead({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.allowAtDesk, true)
+    assert.doesNotMatch(card.command, /12ab|notHex7|sk-abc/)
+    await assert.rejects(r.work.approvalDecide({ id: card.id, session: key, allow: true }), /too long or too sensitive/)
+  }
+})
+
 test('a change is high risk when it deletes, leaves the project, touches code that runs later, or widens the sandbox', () => {
   const ctx = { home: HOME, seat: 'Agent A' }
   const change = (path: string, kind: { type: 'add' } | { type: 'delete' } | { type: 'update'; movePath?: string | null }, over: object = {}): Approval => ({

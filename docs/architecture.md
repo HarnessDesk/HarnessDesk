@@ -1514,7 +1514,8 @@ reuse the desk handlers with scrubbed failures. Only unarchive (`archived: false
 and delete accept archived ids; rename and pin require active conversations.
 Team-owned session ids are refused. Delete is offered per row only when that
 agent moves conversations to the Trash. Command approvals show up to 4,000
-characters in the conversation, including line breaks. Longer commands and
+characters in the conversation, including line breaks. Email addresses and
+Git commit IDs appear as ellipses. Longer commands and
 commands that may contain secrets are reviewed on the desk. The workspace
 snapshot carries only summaries, and the thread retains its byte budget.
 Approval decisions use the separate Answer grant.
