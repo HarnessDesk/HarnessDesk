@@ -14711,8 +14711,8 @@ export class Host {
    * too and be refused by the agent. Held beside `#draining`, and for the same
    * reason: it is this host's doing, not a fact about the conversation.
    *
-   * Released when the accepted turn is observed or the send rejects. Direct
-   * sends also have a deadline (#424).
+   * Released when the accepted turn is observed or the send rejects. A direct
+   * send also has a deadline (#424); a queued one has it once it was accepted.
    */
   readonly #sendingNow = new Map<string, { readonly queued: boolean; turn?: TurnId }>()
 
@@ -14730,16 +14730,18 @@ export class Host {
       clearTimeout(deadline)
       if (this.#sendingNow.get(key) === mark) this.#sendingNow.delete(key)
     }
-    const deadline = queued ? undefined : setTimeout(release, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS)
     // A backstop, not work: once the agent has taken the message the mark comes
     // off with its `turn/started` and nothing clears this, so a referenced timer
     // would hold the whole process open until it fired.
-    deadline?.unref()
+    const backstop = () => setTimeout(release, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
+    let deadline = queued ? undefined : backstop()
     return {
       release,
       accepted: (turn: TurnId) => {
         mark.turn = turn
         if (record.running.has(turn) || record.session.turns.some(one => one.id === turn && one.status !== 'inProgress')) release()
+        // An agent that took a waiting message and never reports its turn would hold the queue, and refuse Stop, for ever.
+        else if (!released) deadline ??= backstop()
       },
     }
   }
