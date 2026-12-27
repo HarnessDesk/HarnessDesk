@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import type { FindingDecisionAction, FindingRunView } from '@harnessdesk/protocol'
 
-import { Banner, Button, Dialog, Input, Note, Text, Textarea } from '../design'
+import { Banner, Button, DecisionCardContent, Dialog, Field, Input, MiddleTruncate, Note, Text, Textarea } from '../design'
 import { sanitizeText } from '../lib/sanitize'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useSnapshotSelector, useStore } from '../state/context'
@@ -61,30 +61,25 @@ const WaitingFindings = ({ goal, view, onClose }: FindingDecisionProps) => {
   }
   const findings = view.waitingFindings ?? []
   return <Dialog title="Decide findings" onClose={onClose} size="md">
-    <div className="flex flex-col gap-4">
-      {closed && <Banner tone="neutral" title="Nothing more is decided here">{closed}</Banner>}
-      {error && <Banner tone="danger" title="This decision could not be recorded">{error}</Banner>}
-      {!findings.length && <Note>{view.embargoed ? 'Wait for the review to finish.' : 'Waiting findings could not be read.'}</Note>}
-      {findings.length > 0 && <>
-        <label className="flex flex-col gap-1.5">
-          <Text role="meta">Reason (optional)</Text>
-          <Textarea value={reason} maxLength={4096} disabled={saving || Boolean(closed)} onChange={event => setReason(event.target.value)} />
-        </label>
-        {findings.map(finding => {
-          const title = sanitizeText(finding.title) || 'Untitled finding'
-          return <section key={finding.id} aria-label={title} className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
-            <div>
-              <Text as="p" role="subject">{title}</Text>
-              {finding.anchor && <Text as="p" role="meta">{sanitizeText(finding.anchor.path)}:{finding.anchor.line}</Text>}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, true)}>Send back to the writer</Button>
-              <Button size="sm" variant="outline" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, false)}>Not a problem</Button>
-            </div>
-          </section>
-        })}
-      </>}
-    </div>
+    {closed && <Banner tone="neutral" title="Nothing more is decided here">{closed}</Banner>}
+    {error && <Banner tone="danger" title="This decision could not be recorded">{error}</Banner>}
+    {!findings.length && <Note>{view.embargoed ? 'Wait for the review to finish.' : 'Waiting findings could not be read.'}</Note>}
+    {findings.length > 0 && <Field label="Reason" optional>
+      {control => <Textarea {...control} value={reason} maxLength={4096} disabled={saving || Boolean(closed)}
+        onChange={event => setReason(event.target.value)} />}
+    </Field>}
+    {findings.map(finding => {
+      const title = sanitizeText(finding.title) || 'Untitled finding'
+      const file = finding.anchor ? `${sanitizeText(finding.anchor.path)}:${finding.anchor.line}` : null
+      return <section key={finding.id} aria-label={title}>
+        <DecisionCardContent heading={<Text role="subject">{title}</Text>} actions={<>
+          <Button size="sm" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, true)}>Send back to the writer</Button>
+          <Button size="sm" variant="outline" disabled={saving || Boolean(closed)} onClick={() => void decide(finding.id, false)}>Not a problem</Button>
+        </>}>
+          {file && <Text role="meta"><MiddleTruncate>{file}</MiddleTruncate></Text>}
+        </DecisionCardContent>
+      </section>
+    })}
   </Dialog>
 }
 
