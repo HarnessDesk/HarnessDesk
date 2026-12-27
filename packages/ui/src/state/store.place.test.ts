@@ -12,7 +12,7 @@ import {
 
 import { panes, sessionOf, browserView, type PaneView } from './layout'
 import { draftIdOf } from './snapshot'
-import { NEW_SESSION_DRAFT_KEY } from './drafts'
+import { newSessionDraftKey } from './drafts'
 import { toolOf } from './frame-tools'
 import { mountedViews, dockViews, emptyWorkbench, navigationFor } from './workbench'
 import { AppStore } from './store'
@@ -494,14 +494,15 @@ describe('where a draft starts', () => {
     const sent = store.queue([{ type: 'text', text: 'Say hello' }])
     await vi.waitFor(() => expect(calls('session/create')).toHaveLength(1))
     const followup = { text: 'What about the tests?', attachments: [{ id: 'file', kind: 'file' as const, name: 'tests.txt', path: '/repo/tests.txt' }] }
-    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, followup)
+    const draftKey = newSessionDraftKey(store.getSnapshot())
+    store.drafts.setLive(draftKey, followup)
 
     started()
     expect(await sent).toBe(true)
     const key = sessionKey(AGENT, sessionId('first'))
     expect(store.getSnapshot().activeSessionKey).toBe(key)
     expect(store.drafts.live(key)).toEqual(followup)
-    expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)).toBeNull()
+    expect(store.drafts.live(draftKey)).toBeNull()
     expect(calls('turn/queue')).toEqual([
       expect.objectContaining({ sessionId: 'first', input: [{ type: 'text', text: 'Say hello' }] }),
     ])
@@ -682,14 +683,15 @@ describe('where a draft starts', () => {
     store.newDraft()
     const fresh = draftIdOf(store.getSnapshot())
     const newer = { text: 'Keep the next draft here', attachments: [] }
-    store.drafts.setLive(NEW_SESSION_DRAFT_KEY, newer)
+    const draftKey = newSessionDraftKey(store.getSnapshot())
+    store.drafts.setLive(draftKey, newer)
     moved()
     expect(await first).toBe(true)
 
     const snapshot = store.getSnapshot()
     expect(snapshot.activeSessionKey).toBeNull()
     expect(draftIdOf(snapshot)).toBe(fresh)
-    expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)).toEqual(newer)
+    expect(store.drafts.live(draftKey)).toEqual(newer)
     expect(store.drafts.live(sessionKey(AGENT, sessionId('hello')))).toBeNull()
     expect(snapshot.workspace?.path).toBe(REPO.path)
     expect(snapshot.notices.at(-1)).toMatchObject({ level: 'info', message: '“Say hello” started', action: { label: 'Open' } })
