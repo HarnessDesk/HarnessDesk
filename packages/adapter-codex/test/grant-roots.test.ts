@@ -100,6 +100,28 @@ test('a Codex that has come up names how it holds a write list, with its ceiling
   assert.deepEqual(runtime.info.ceilings, CODEX_CEILINGS, 'and what it claimed of its ceilings is as it was')
 })
 
+test('holding an edit seat or its write folders overrides Never ask and reads back Agent decides', async (t) => {
+  const { runtime, work } = await rig(t)
+  await runtime.start()
+  for (const control of [runtime.info.ceilings!.edit!, runtime.info.grantControls!.write!]) {
+    const session = await runtime.createSession({ cwd: work, options: { approvals: 'never' } })
+    assert.equal(session.options().find((option) => option.id === 'approvals')?.currentValue, 'never')
+    for (const setting of control.settings) await session.setOption(setting.option, setting.value)
+    assert.equal(session.options().find((option) => option.id === 'approvals')?.currentValue, 'on-request')
+  }
+})
+
+test('an explicitly full-access brief keeps Full access and Never ask through its turn', async (t) => {
+  const { runtime, events, work } = await rig(t)
+  await runtime.start()
+  const session = await runtime.createSession({ cwd: work })
+  for (const setting of runtime.info.briefModes!.full!.settings) await session.setOption(setting.option, setting.value)
+  await session.send(typed('Describe the layout'))
+  await until(() => completed(events) === 1, 'the full-access turn')
+  assert.equal(session.options().find((option) => option.id === 'permissions')?.currentValue, ':danger-full-access')
+  assert.equal(session.options().find((option) => option.id === 'approvals')?.currentValue, 'never')
+})
+
 test('the folders a thread is told ride on its next turn alone, and are read back as taken once a turn has carried them', async (t) => {
   const { runtime, events, work, extra } = await rig(t)
   await runtime.start()

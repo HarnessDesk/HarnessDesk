@@ -2958,8 +2958,10 @@ To hold a list, an adapter does four things.
 
 1. **Declare how**, as `RuntimeInfo.grantControls.write` (a `GrantControl`):
    - `settings` — the settings the list means nothing without, set on the
-     session and read back the way a ceiling's are. Codex needs the person to
-     be the reviewer of what goes past its sandbox. Empty when there are none.
+     session and read back the way a ceiling's are. Codex sets the approval
+     policy to `on-request` and the reviewer to the person. A refused setting
+     or a different value in the readback leaves the list asked, with the
+     reason. Empty when there are no required settings.
    - `how` — one line, in the person's words, of what holds the list. It is
      what the panel shows under Held. Say only what a sitting with the real
      agent measured; a guard the agent's documentation promises is not a

@@ -3711,6 +3711,10 @@ Seats show a spinner and their claimed card number; idle Seats leave the end
 rail clear. Needs you and New or Failed take priority. The Team spins only
 while collapsed, keeping one activity mark per working conversation.
 A Team without a Run opens on Work and keeps its Seats in Details.
+Use **Add to this turn** in a Seat's conversation to update it while it works.
+Later cards for that role in the same Run show the accepted text under
+**Added by the person** in Board and List views. Long additions are shortened,
+and the cards keep the most recent additions that fit.
 Each member row uses its custom name or compact role name. Generated duplicate
 roles receive stable ordinals; the selected runtime mark identifies the agent.
 A second line carries the model, with full identity and task available on hover.

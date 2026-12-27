@@ -104,6 +104,18 @@ it('shows the card task without the Seat completion instructions', async () => {
   expect(container.textContent).not.toContain('complete_claim')
 })
 
+it('shows the person’s exact addition in board and list views, including on a finished card', async () => {
+  const words = 'Skip pnpm verify.\n  Run the nearby tests only.'
+  const { store } = rig([intent({ state: 'done', note: 'Finished the change.', personAdditions: words })], {}, observed([], []))
+  await render(store)
+  expect(container.textContent).toContain('Added by the person')
+  expect(container.textContent).toContain(words)
+  expect(container.textContent).toContain('Finished the change.')
+  await chooseBoardView('List')
+  expect(container.textContent).toContain('Added by the person')
+  expect(container.textContent).toContain(words)
+})
+
 const state = (intents: readonly unknown[], extra: Partial<TeamState> = {}): TeamState =>
   ({
     id: ROOM,

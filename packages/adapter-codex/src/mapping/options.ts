@@ -316,6 +316,11 @@ const sandboxKey = (policy: CodexProtocol.v2.SandboxPolicy): string => {
 export const profileBlocksListening = (profile: string | undefined): boolean =>
   profile === ':read-only' || profile === ':workspace'
 
+const ASK_THE_PERSON = [
+  { option: 'approvalsReviewer', value: 'user' },
+  { option: 'approvals', value: 'on-request' },
+] as const
+
 export const CODEX_CEILINGS = {
   read: {
     settings: [
@@ -327,7 +332,7 @@ export const CODEX_CEILINGS = {
   edit: {
     settings: [
       { option: 'permissions', value: ':workspace' },
-      { option: 'approvalsReviewer', value: 'user' },
+      ...ASK_THE_PERSON,
     ],
     how: 'Workspace sandbox: it changes files here, but cannot commit, reach the network or listen on a port; anything past it asks you',
   },
@@ -336,7 +341,7 @@ export const CODEX_CEILINGS = {
 export const BRIEF_MODES = {
   write: {
     how: 'Workspace edits with approvals',
-    settings: [...CODEX_CEILINGS.edit.settings, { option: 'approvals', value: 'on-request' }],
+    settings: CODEX_CEILINGS.edit.settings,
   },
   full: {
     how: 'Full access without approvals',
@@ -344,10 +349,10 @@ export const BRIEF_MODES = {
   },
 } as const satisfies Record<'write' | 'full', CeilingControl>
 
-/** How Codex holds a write list: told as the thread's folders, the person as reviewer, read back from its sandbox. */
+/** How Codex holds a write list: told as the thread's folders, with approval settings and sandbox read back. */
 export const CODEX_GRANT_CONTROLS = {
   write: {
-    settings: [{ option: 'approvalsReviewer', value: 'user' }],
+    settings: ASK_THE_PERSON,
     how: 'Workspace sandbox limited to these folders; anything past it asks you',
     includesCwd: true,
     folderOff: 'Turning this off removes this folder for this agent.',

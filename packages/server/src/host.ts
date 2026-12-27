@@ -19325,7 +19325,13 @@ export class Host {
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach({ runtime, sessionId })
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
+        const input = recordDeskInput([{ type: 'text', text }])
+        try {
+          await this.#dispatch({ runtime, sessionId }, live => this.#flows.withPersonSteer(runtime, sessionId, input, () => {
+            effectStarted?.()
+            return live.steer(input, { joinOnly: true })
+          }))
+        } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known

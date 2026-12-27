@@ -10,6 +10,7 @@ import {
   agentMessageCeilingNotice,
   agentMessageSource,
   cleanModel,
+  PERSON_ADDITIONS_LABEL,
   sessionKey,
   splitSessionKey,
   TEAM_MESSAGE_CHARS,
@@ -915,6 +916,9 @@ export const cardsForWire = (intents: readonly Intent[]): readonly Intent[] =>
     const { dirtyPaths: _dirtyPaths, cwd: _cwd, checkoutMark: _checkoutMark, ...claim } = intent.claim
     return { ...publicIntent, claim }
   })
+
+export const personAdditionWords = (intent: Intent): string | null =>
+  intent.personAdditions ? `${PERSON_ADDITIONS_LABEL}\n${intent.personAdditions}` : null
 
 /**
  * What a member asked, when the person's answer to it was no: the words a
@@ -2203,7 +2207,8 @@ export class Team {
         intent.state === 'claimed'
           ? 'You are already holding this; finish it with complete_claim.'
           : 'Claim it with claim_next.'
-      return `work: #${intent.id} ${intent.title}. ${action} ${next}${this.#heldWords(board, intent, caller)}`
+      const addition = personAdditionWords(intent)
+      return `work: #${intent.id} ${intent.title}. ${action} ${next}${addition ? `\n\n${addition}` : ''}${this.#heldWords(board, intent, caller)}`
     }
     const now = ready()
     if (now) return describe(now)
@@ -2485,6 +2490,7 @@ export class Team {
     args: {
       title: string
       detail?: string
+      personAdditions?: string
       files?: readonly string[]
       dependsOn?: readonly number[]
       role: string
@@ -2503,13 +2509,14 @@ export class Team {
       const found = board.intents.find((intent) => intent.dispatch === args.dispatch)
       if (found) {
         const same = found.hostStep === args.hostStep && found.title === args.title.trim() && (found.detail ?? null) === (args.detail?.trim() || null)
+          && found.personAdditions === args.personAdditions
           && (found.role ?? null) === (args.role.trim() || null)
           && JSON.stringify([...found.dependsOn].sort((a, b) => a - b)) === JSON.stringify([...new Set(args.dependsOn ?? [])].filter((dep) => board.intents.some((intent) => intent.id === dep)).sort((a, b) => a - b))
         if (!same) throw new Error(`Card #${found.id} was already opened for this step with different content, so nothing was added.`)
         return found
       }
     }
-    return this.#addIntent(board, args, by.kind === 'user' ? this.#userActor() : by)
+    return this.#addIntent(board, args, by.kind === 'user' ? this.#userActor() : by, args.personAdditions)
   }
 
   /** The host's current candidate refusal, visible in its flow card's instructions. */
@@ -2774,7 +2781,8 @@ export class Team {
     const carried = words ? `\n\n${words}` : ''
     const preserved = board.intents.find((one) => one.id === intentId)?.claim?.resumed
       ? ' Your preserved work predates this claim and remains this card’s to commit.' : ''
-    return `Claimed #${intentId} — ${intent.title}.${ownership}${preserved}${intent.detail ? `\n\n${intent.detail}` : ''}${carried}`
+    const detail = [intent.detail, personAdditionWords(intent)].filter(Boolean).join('\n\n')
+    return `Claimed #${intentId} — ${intent.title}.${ownership}${preserved}${detail ? `\n\n${detail}` : ''}${carried}`
   }
 
   /**
@@ -4887,6 +4895,7 @@ export class Team {
       dispatch?: string
     },
     by: TeamActor,
+    personAdditions?: string,
   ): Intent {
     this.#assertMutable(board)
     const dependsOn = [...new Set(args.dependsOn ?? [])].filter((dep) =>
@@ -4899,6 +4908,7 @@ export class Team {
       id: board.nextIntent,
       title: args.title.trim(),
       detail: args.detail?.trim() || null,
+      ...(personAdditions ? { personAdditions } : {}),
       state: blocked ? 'blocked' : 'open',
       // Canonical on the way in: what is stored is what every later
       // comparison sees, so no claim can be dodged by spelling.
@@ -5767,7 +5777,8 @@ export class Team {
         intent.state === 'done' && intent.handoff
           ? `\n    context package available — get_context(${intent.id})`
           : ''
-      const detail = intent.detail && intent.state !== 'done' ? `\n    ${intent.detail}` : ''
+      const instructions = [intent.detail, personAdditionWords(intent)].filter(Boolean).join('\n\n')
+      const detail = instructions && intent.state !== 'done' ? `\n    ${instructions}` : ''
       return `#${intent.id} ${status} — ${intent.title}${note}${detail}${files}${handoff}`
     })
     // The same first line status gives: a Seat that only lists the board inside its brief's turn still reads what the Team is for.

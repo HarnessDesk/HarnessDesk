@@ -4,6 +4,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  PERSON_ADDITIONS_LABEL,
   sessionKey,
   type BoardEvidence,
   type CardEvidence,
@@ -1104,6 +1105,12 @@ const IntentCard = ({
       {primary.label}
     </Button>
   ) : null
+  const personAdditions = intent.personAdditions && (
+    <Text as="span" role="meta" ink="secondary" data-board-row className="block w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <Text as="span" role="meta" ink="secondary" weight="medium" className="block">{PERSON_ADDITIONS_LABEL}</Text>
+      {intent.personAdditions}
+    </Text>
+  )
 
   return (
     <>
@@ -1114,6 +1121,7 @@ const IntentCard = ({
           {hostWork}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
+          {personAdditions && <div className="mt-1">{personAdditions}</div>}
           {intent.files.length > 0 && <Text role="meta" className="block min-w-0 truncate" title={`Owns ${intent.files.join(', ')} while claimed`}>{intent.files.join(', ')}</Text>}
           {!host && listColumns.has('assignee') && <span className="@[720px]/board:hidden">
             {assignee ? <Button variant="ghost" size="inline" onClick={() => void store.openSession(assignee.sessionId as SessionId, { runtime: assignee.runtime })}
@@ -1261,8 +1269,9 @@ const IntentCard = ({
           {left ?? answer ?? age}
         </StateMark>
       }
-      meta={summary || intent.files.length > 0 || waitsOn || intent.handoff ? (
+      meta={summary || intent.files.length > 0 || waitsOn || intent.handoff || personAdditions ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {personAdditions}
           <EvidenceChips id={intent.id} title={intent.title} card={evidence} finished={intent.state === 'done'} />
           {/* The paths a claim owns: what makes parallel edits safe, and the
               reason a second claim on them is refused. */}

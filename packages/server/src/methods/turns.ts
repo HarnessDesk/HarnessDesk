@@ -111,7 +111,10 @@ export const turnMethods = {
   'turn/send': (ctx, params) => sendTurn(ctx, params, undefined, true),
 
   'turn/steer': async (ctx, params) => {
-    await ctx.sessions.dispatch(params, live => live.steer(recordDeskInput(params.input), params.relayed === true ? { relayed: true } : undefined))
+    const input = recordDeskInput(params.input)
+    await ctx.sessions.dispatch(params, live => params.relayed === true
+      ? live.steer(input, { relayed: true })
+      : ctx.flows.withPersonSteer(params.runtime, params.sessionId, input, joinOnly => live.steer(input, joinOnly ? { joinOnly } : undefined)))
     return null
   },
 

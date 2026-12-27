@@ -501,6 +501,13 @@ to, a finished card carries the word it answered, and a card addressed to a
 answer may carry a context package of its own, exactly as an agent's does —
 their step is a step, so what they say reaches the round that depends on it.
 
+When you use **Add to this turn** in a working Seat's conversation, the desk
+keeps the text the agent takes. Cards opened in later rounds for that role
+in the same Run show it under **Added by the person** and pass it to their
+Seats. The desk keeps up to 500 characters per addition and 1,000 per role,
+keeping the newest additions when space runs out. Only text you add
+directly to the turn is carried forward.
+
 **A run holds the flow it started with, frozen.** Editing the file under a
 running flow changes the next run and never this one — a run whose rules
 changed halfway has cards open under a policy that no longer exists. To change

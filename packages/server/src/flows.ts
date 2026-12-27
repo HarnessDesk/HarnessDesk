@@ -31,6 +31,7 @@ import type {
   RuntimeId,
   SeatId,
   SeatRecord,
+  UserContent,
 } from '@harnessdesk/protocol'
 
 import { runCommand } from './evidence/run.js'
@@ -524,6 +525,10 @@ export class Flows implements TeamFlows {
     const intent = this.#team.hasRoom(goal) ? this.#team.stateFor(goal).intents.find(one => one.id === card) : undefined
     const step = intent && flowStepOf(intent, undefined, this.executionsFor(goal))
     return step?.unchanged && this.#review ? this.#review.withPersonCard(goal, card, answer) : answer()
+  }
+
+  withPersonSteer(runtime: string, sessionId: string, input: readonly UserContent[], steer: (joinOnly?: boolean) => Promise<void>): Promise<void> {
+    return this.#executions?.withPersonSteer(runtime, sessionId, input, steer) ?? steer()
   }
 
   watchingPullRequest(goal: string, cwd: string): boolean {

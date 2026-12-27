@@ -4712,6 +4712,11 @@ runtime choice that cannot enforce that access remains refused beside its row,
 with a way to choose a compatible agent. Automatic uses the same strict plan,
 so an earlier incompatible preference cannot block a later compatible one.
 
+Codex edit seats set and read back Agent decides and You as their approval
+policy and reviewer. A config that starts at Never ask therefore still lets
+an edit seat request approval for work outside its sandbox. If the runtime
+cannot hold those settings, the seat's permission result gives the reason.
+
 ## New conversations start carefully, with defaults in General
 
 For issue #1675 the owner chose D2 A and D12 A on 2026-10-15: a new
@@ -8687,8 +8692,8 @@ agent. How an adapter holds a list is in `docs/extending.md`.
 - **Codex** is told the list as the extra folders of its thread, and reads it
   back from the sandbox the thread reports. What a person reads is "Workspace
   sandbox limited to these folders; anything past it asks you". It is held only
-  while the person is the reviewer of what goes past the sandbox, the approval
-  policy is not never, no permission profile is active, and the sandbox is
+  when both the person as reviewer and the `on-request` approval policy read
+  back, no permission profile is active, and the sandbox is
   read-only or workspace-write with every folder it names inside the list (a
   sandbox that lets it change any folder is asked). Under a profile the list is
   only asked, because the adapter reads the sandbox only while none is active. A
