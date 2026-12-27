@@ -29,6 +29,7 @@ import {
   type BrowserSitesChange,
   type BrowserSitesView,
   type ApprovalOption,
+  type PermissionApproval,
   BROWSER_DECLINED,
 } from '@harnessdesk/protocol'
 
@@ -301,20 +302,29 @@ const fileShown = (address: string, cwd: string | undefined): string | null => {
   return path
 }
 
+type ApprovalFact = NonNullable<PermissionApproval['facts']>[number]
+const addressShown = (address: string): string =>
+  address.length > ADDRESS_SHOWN_MAX ? `${address.slice(0, ADDRESS_SHOWN_MAX)}…` : address
+
 /**
- * What a question's address reads as on its card, as label and value: the
- * file by its path, a web page by its whole address. A page that reaches no
- * site (data:, about:) is no place to name, and a `blob:` is named by the
- * site that made it, which the question already says.
+ * Name a file by its path and a web page by its address. Full browser access
+ * shows the current site's path with a disclosure for the rest of the address.
+ * A blob is named by the site that made it, which the question already says.
  */
-const addressFacts = (address: string | undefined, cwd: string | undefined, label = 'Address'): { readonly label: string; readonly value: string }[] => {
+const addressFacts = (address: string | undefined, cwd: string | undefined, label = 'Address'): ApprovalFact[] => {
   if (!address) return []
   if (address.startsWith('file:')) {
     const file = fileShown(address, cwd)
     return file ? [{ label: 'File', value: file }] : []
   }
   if (!/^https?:/i.test(address)) return []
-  return [{ label, value: address.length > ADDRESS_SHOWN_MAX ? `${address.slice(0, ADDRESS_SHOWN_MAX)}\u2026` : address }]
+  if (label !== 'Page') return [{ label, value: addressShown(address) }]
+  const page = URL.parse(address)
+  if (!page) return []
+  page.username = ''
+  page.password = ''
+  const value = addressShown(page.origin + page.pathname)
+  return [{ label, value, ...(page.href !== value ? { full: page.href } : {}) }]
 }
 
 const HANDOFF_OPTIONS: readonly ApprovalOption[] = [
@@ -349,7 +359,7 @@ export const browserQuestionWords = (
 interface BrowserQuestionWords {
   readonly summary: string
   readonly reason: string
-  readonly facts: readonly { readonly label: string; readonly value: string }[]
+  readonly facts: readonly ApprovalFact[]
   readonly options: readonly ApprovalOption[]
 }
 

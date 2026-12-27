@@ -87,6 +87,26 @@ it.each([
 // Blind tests K13 and S22: an access card named neither the page nor the
 // file, and a bright one-time Allow outweighed Don't allow.
 describe('an access card names what it lets in', () => {
+  it('reveals the full page address on demand and hides it again', () => {
+    const address = 'https://example.com/settings?key=placeholder#activity'
+    mount(ask({
+      type: 'permission',
+      summary: "Allow Agent A full developer access to this conversation's browser?",
+      facts: [{ label: 'Page', value: 'https://example.com/settings', full: address }],
+      browser: { kind: 'browser' },
+      options: BROWSER_OPTIONS,
+    }))
+    const toggle = [...document.querySelectorAll('button')].find(button => button.textContent === 'Show the full address')
+    expect(document.body.textContent).toContain('https://example.com/settings')
+    expect(document.body.innerHTML).not.toContain('key=placeholder')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    act(() => toggle!.click())
+    expect(document.body.textContent).toContain(address)
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    act(() => toggle!.click())
+    expect(document.body.innerHTML).not.toContain('key=placeholder')
+  })
+
   it('shows the page and the call of a full-access question, with every answer drawn alike', () => {
     mount(ask({
       type: 'permission',

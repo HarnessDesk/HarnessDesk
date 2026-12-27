@@ -1702,10 +1702,11 @@ The card names the page the call acts on (**Address**), and for files on this
 computer, asked as **Allow *agent* to open files on this computer?**, the
 **File**, relative to the conversation's folder when it is inside it; full
 developer access names the **Page** and the **Requested action** or protocol
-**Call**. A resize request includes the requested dimensions when both are
-given. Every answer to a browser question is drawn alike, and the declines and
-grants can move to separate rows together. A grant of access has no default
-answer. A download, a
+**Call**. The Page shows the site and path. **Show the full address** reveals
+the query and fragment when present. A resize request includes the requested
+dimensions when both are given. Every answer to a browser question is drawn
+alike, and the declines and grants can move to separate rows together.
+A grant of access has no default answer. A download, a
 file upload and developer access on the site (**Allow *agent* developer access
 on example.com?**, for running its own code in the site's pages) each ask their
 own question in the same card, with the same four answers. A download that
