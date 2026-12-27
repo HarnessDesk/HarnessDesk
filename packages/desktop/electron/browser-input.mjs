@@ -70,13 +70,15 @@ const evaluate = (wc, code) =>
 // them: once it has arrived, so have they. The page itself does not get it.
 const LAST_KEY = 'F24'
 function watchLastKey(last) {
-  let doc = document
-  while (doc.activeElement?.contentDocument) doc = doc.activeElement.contentDocument
-  const win = doc.defaultView
+  globalThis.browserKeys?.finish()
+  let at = document.activeElement
+  for (let inner; (inner = at?.shadowRoot?.activeElement ?? at?.contentDocument?.activeElement);) at = inner
   // The keys went to a frame this page cannot look into: there is nothing to wait for here.
-  const hidden = doc.activeElement?.contentWindow
-  globalThis.browserKeysArrived = hidden ? undefined : new Promise(resolve => {
-    const finish = () => {
+  if (at?.contentWindow) return false
+  const win = (at?.ownerDocument ?? document).defaultView
+  let finish
+  const arrived = new Promise(resolve => {
+    finish = () => {
       win.removeEventListener('keyup', observe, true)
       clearTimeout(timer)
       resolve()
@@ -90,12 +92,22 @@ function watchLastKey(last) {
     const timer = setTimeout(finish, 500)
     win.addEventListener('keyup', observe, true)
   })
+  globalThis.browserKeys = { arrived, finish }
+  return true
 }
 async function keysArrived(wc, check) {
-  await evaluate(wc, `(${watchLastKey})(${JSON.stringify(LAST_KEY)})`)
-  // Sent also when the action was stopped meanwhile: it types nothing, and left waiting it would take the next one's.
-  if (!wc.isDestroyed()) sendKey(wc, { type: 'keyUp', keyCode: LAST_KEY })
-  await evaluate(wc, 'globalThis.browserKeysArrived')
+  const watching = await evaluate(wc, `(${watchLastKey})(${JSON.stringify(LAST_KEY)})`)
+  check()
+  if (!watching) return
+  sendKey(wc, { type: 'keyUp', keyCode: LAST_KEY })
+  // A stopped action waits no longer: the keys it still holds are let go behind this.
+  let look
+  const stopped = new Promise((_resolve, reject) => {
+    look = setInterval(() => { try { check() } catch (cause) { reject(cause) } }, 20)
+  })
+  try {
+    await Promise.race([evaluate(wc, 'globalThis.browserKeys.arrived'), stopped])
+  } finally { clearInterval(look) }
   check()
 }
 

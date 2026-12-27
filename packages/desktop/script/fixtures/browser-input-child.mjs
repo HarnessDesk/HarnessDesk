@@ -404,7 +404,7 @@ async function run() {
   const stopped = new AbortController(), run = guest.executeJavaScriptInIsolatedWorld
   guest.executeJavaScriptInIsolatedWorld = async (...args) => {
     const result = await run.apply(guest, args)
-    if (args[1][0].code.includes('browserKeysArrived =')) stopped.abort(new Error('The text stopped.'))
+    if (args[1][0].code.includes('browserKeys?.finish')) stopped.abort(new Error('The text stopped.'))
     return result
   }
   try {
@@ -415,6 +415,15 @@ async function run() {
   await inPlace.send('Input.insertText', { text: '四' })
   assert.ok(Date.now() - asked < 450, 'the next text does not wait for the stopped one')
   await eventually(() => nested.executeJavaScript('nested.value'), 'q一二qq四', 'a stopped text is not typed')
+  // A page that keeps its key releases to itself does not hold up a Stop.
+  const kept = new AbortController()
+  await nested.executeJavaScript('addEventListener("keyup", window.keep = event => event.stopImmediatePropagation(), true)')
+  await key(inPlace, 'q', { text: 'q' })
+  const held = Date.now()
+  setTimeout(() => kept.abort(new Error('The text stopped.')), 100)
+  await assert.rejects(inPlace.send('Input.insertText', { text: '五' }, { signal: kept.signal }), /The text stopped/)
+  assert.ok(Date.now() - held < 400, 'a stopped text gives way at once')
+  await nested.executeJavaScript('removeEventListener("keyup", window.keep, true)')
   await nested.executeJavaScript('nested.value = "q字"')
   assert.deepEqual(await readDesk(), draft, 'guest editing leaves the desk and its caret alone')
 
