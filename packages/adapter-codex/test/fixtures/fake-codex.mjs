@@ -2433,8 +2433,12 @@ rl.on('line', (line) => {
         return
       }
       if (process.env['FAKE_CODEX_MUTABLE_HISTORY'] === '1') {
-        send({ id, result: { data: storedThreads().filter((t) => archivedThreads.has(t.id) === Boolean(params.archived)),
-          nextCursor: null, backwardsCursor: null } })
+        const page = { id, result: { data: storedThreads().filter((t) => archivedThreads.has(t.id) === Boolean(params.archived)),
+          nextCursor: null, backwardsCursor: null } }
+        // One slow ordinary read, answered only after the next look at the archive.
+        if (process.env['FAKE_CODEX_HOLD_HISTORY_PAGE'] === 'until-archive' && params.limit === 20 && !params.archived) { pendingHistoryPage = page; return }
+        send(page)
+        if (params.archived && pendingHistoryPage) { send(pendingHistoryPage); pendingHistoryPage = null }
         return
       }
       if (process.env['FAKE_CODEX_PAGED_HISTORY'] === '1') {

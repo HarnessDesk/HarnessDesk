@@ -383,6 +383,19 @@ it('leaves a Team’s conversations and one that is working out of archiving a p
   expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith([rows[0]])
 })
 
+it('removes no project while one of its conversations began to work after the question', () => {
+  const one = { id: 'one', runtime: 'agent', cwd: '/projects/alpha', updatedAt: 1, status: { type: 'notLoaded' } } as unknown as SessionSummary
+  const show = (sessions: SessionSummary[]) => act(() => root.render(<StoreProvider store={store}><WorkspaceMenu group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
+    actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
+  const store = mount([], group('/projects/alpha', 'alpha'))
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((found) => found.textContent === name)!
+  show([one])
+  act(() => row('Remove project').click())
+  expect(button('Remove').disabled).toBe(false)
+  show([{ ...one, status: { type: 'active' } } as unknown as SessionSummary])
+  expect(button('Remove').disabled).toBe(true)
+})
+
 it('archives what a wrapped Team left behind', () => {
   const seat = { id: 'seat', runtime: 'agent', cwd: '/projects/alpha', updatedAt: 1, status: { type: 'notLoaded' } } as unknown as SessionSummary
   mount([], { ...group('/projects/alpha', 'alpha'), sessions: [seat] }, {

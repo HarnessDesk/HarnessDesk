@@ -1287,7 +1287,7 @@ export class CodexRuntime implements AgentRuntime {
       if (!page) throw new Error('This history page has not been read; start the runtime first.')
       return inFolder(page)
     }
-    const epoch = this.#listingEpoch
+    const epoch = this.#listingEpoch, asked = ++this.#listingsAsked
     const response = await this.#server.request('thread/list', {
       cursor: query.cursor ?? null,
       limit: query.pageSize ?? 40,
@@ -1300,8 +1300,10 @@ export class CodexRuntime implements AgentRuntime {
     // Archived in Codex's own window while it is open here: the ordinary list stops showing it too.
     // Taken out again there, it comes back. What was archived from here answers to `archiveSession` alone.
     if (epoch === this.#listingEpoch) for (const { id } of stored) {
-      if (!onlyArchived) { if (this.#archivedElsewhere.delete(id)) this.#archived.delete(id) }
-      else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.add(id) }
+      if (!onlyArchived) {
+        // Only a list asked for since then knows better: an older one can still be on its way.
+        if (asked > (this.#archivedElsewhere.get(id) ?? Infinity)) { this.#archivedElsewhere.delete(id); this.#archived.delete(id) }
+      } else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.set(id, this.#listingsAsked) }
     }
     const live =
       query.cursor
@@ -1425,7 +1427,8 @@ export class CodexRuntime implements AgentRuntime {
   /** Threads archived while open here, so the overlay below leaves them out. */
   readonly #archived = new Set<string>()
   /** Those of them that Codex's archived list told of, not `archiveSession`. */
-  readonly #archivedElsewhere = new Set<string>()
+  readonly #archivedElsewhere = new Map<string, number>()
+  #listingsAsked = 0
 
   // ------------------------------------------------------------ live sessions
 

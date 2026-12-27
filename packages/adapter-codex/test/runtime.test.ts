@@ -650,7 +650,7 @@ test('a thread archived in Codex’s own window while open here leaves the ordin
   const { join } = await import('node:path')
   const { tmpdir } = await import('node:os')
   const home = await mkdtemp(join(tmpdir(), 'hd-shared-archive-'))
-  const env = { FAKE_CODEX_MUTABLE_HISTORY: '1', FAKE_CODEX_MCP_CHILDREN: join(home, 'children.jsonl'), HARNESSDESK_CODEX_PROCESS_GROUP: 'archive' }
+  const env = { FAKE_CODEX_MUTABLE_HISTORY: '1', FAKE_CODEX_HOLD_HISTORY_PAGE: 'until-archive', FAKE_CODEX_MCP_CHILDREN: join(home, 'children.jsonl'), HARNESSDESK_CODEX_PROCESS_GROUP: 'archive' }
   const runtime = makeRuntime(env, { codexHome: home })
   const elsewhere = makeRuntime(env, { codexHome: home })
   t.after(async () => { await runtime.dispose(); await elsewhere.dispose(); await rm(home, { recursive: true, force: true }) })
@@ -667,6 +667,12 @@ test('a thread archived in Codex’s own window while open here leaves the ordin
   await elsewhere.archiveSession(live.id, false)
   assert.equal(await listed(), true)
   assert.equal(await inArchive(), false)
+  // A list asked for before it was archived again, and answered after, does not bring it back.
+  const slow = runtime.listSessions({ pageSize: 20 })
+  await elsewhere.archiveSession(live.id, true)
+  assert.equal(await inArchive(), true)
+  await slow
+  assert.equal(await listed(), false)
 })
 
 test('deleteSession closes and removes live session from in-memory registry (#412)', async (t) => {

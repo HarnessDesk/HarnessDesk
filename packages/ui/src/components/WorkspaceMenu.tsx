@@ -193,10 +193,11 @@ const WorkspaceRows = ({
   const all = group.hiddenSessions ? [...group.sessions, ...group.hiddenSessions] : group.sessions
   // A Team keeps its conversations until it is wrapped, and one that is working finishes first.
   const inTeam = teamKeysOf({ ...snapshot, teams: new Map([...snapshot.teams].filter(([id]) => snapshot.goals.get(id)?.goal.state !== 'wrapped')) })
-  const sessions = all.filter(({ runtime, id, status }) => {
+  const goes = ({ runtime, id, status }: SessionSummary): boolean => {
     const key = sessionKey(runtime, id), live = snapshot.sessions.get(key)
     return !inTeam.has(String(key)) && !(live ? isBusy(live) : status.type === 'active')
-  })
+  }
+  const sessions = all.filter(goes)
   const staying = all.length - sessions.length
   const count = sessions.length
   const wordFor = (rows: readonly SessionSummary[]): string => rows.length === 1 ? '1 session' : `${rows.length} sessions`
@@ -226,7 +227,9 @@ const WorkspaceRows = ({
 
   if (confirming) {
     const remove = confirming === 'remove'
-    const going = wordFor(asked)
+    // One that began to work while the question was open stays too.
+    const now = busy ? asked : asked.filter(goes)
+    const going = wordFor(now)
     return (
       <div className={styles.confirm} role="group" aria-label={remove ? 'Remove project' : 'Archive sessions'}>
         <PopoverGroupLabel>
@@ -234,10 +237,10 @@ const WorkspaceRows = ({
         </PopoverGroupLabel>
         <MenuNote>
           {[remove
-            ? asked.length === 0 ? 'The folder leaves this list. Its files stay.' : `The folder leaves this list and its files stay. ${going} ${asked.length === 1 ? 'moves' : 'move'} to Archive.`
-            : asked.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
+            ? now.length === 0 ? 'The folder leaves this list. Its files stay.' : `The folder leaves this list and its files stay. ${going} ${now.length === 1 ? 'moves' : 'move'} to Archive.`
+            : now.length === 0 ? '' : now.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
           staying > 0 && `${staying} in a Team or still working ${staying === 1 ? 'stays' : 'stay'}.`,
-          asked.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.'].filter(Boolean).join(' ')}
+          now.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.'].filter(Boolean).join(' ')}
         </MenuNote>
         <div className={styles.confirmActions}>
           <Button
@@ -249,10 +252,11 @@ const WorkspaceRows = ({
           </Button>
           <Button
             variant="destructive" size="sm"
-            disabled={busy}
+            disabled={busy || (remove ? staying > 0 : now.length === 0)}
             onClick={() =>
               void run(async () => {
-                await store.archiveSessions(asked)
+                setAsked(now)
+                await store.archiveSessions(now)
                 if (remove && openEntry) await store.forgetWorkspace(openEntry.path)
               })
             }
