@@ -6776,7 +6776,7 @@ export class FlowExecutions {
        must still hold or stall the run instead of handing the card back
        (#939): read the gate again, right before the card goes out. */
     const ready = async (): Promise<boolean> => {
-      if (!await this.#sameSeat(id, seat, card.id, round.role, why, ended ? { operation, again, left } : undefined)) return false
+      if (!await this.#sameSeat(id, seat, card.id, round.role, why, ended || why === 'relaunched' ? { operation, again, left } : undefined)) return false
       held.pending = false
       if ((run.intake || run.lead) && !await this.#mayDispatch(id, held)) {
         await this.#noteHeld(id, operation, held.pending)
@@ -6959,13 +6959,12 @@ export class FlowExecutions {
    * all: false once the run is stalled with why. `reseat` is also what
    * reopens a conversation a relaunch left closed, so a refusal to reopen it
    * for a card going back after a quit or a hold stalls the run too, rather
-   * than leaving it running over nothing. After a turn that simply ended
-   * (`ended`) a conversation that may yet open is asked for again first, a few
-   * times, and the run stalls once that is spent (#2919).
+   * than leaving it running over nothing. A program missing at desk start
+   * gets the same waits as one that went away during a turn.
    */
   async #sameSeat(
     id: string, seat: SeatRecord, cardId: number, roleId: string, why: HandBack | 'answered',
-    ended?: { readonly operation: FlowOperation; readonly again: HandBackAgain; readonly left: AgentLeft },
+    retry?: { readonly operation: FlowOperation; readonly again: HandBackAgain; readonly left: AgentLeft },
   ): Promise<boolean> {
     const run = this.#get(id)
     if (run.lead && !await this.#mayDispatch(id)) return false
@@ -6981,25 +6980,25 @@ export class FlowExecutions {
     try {
       running = await this.#port.reseat(seat)
     } catch (error) {
-      if ((why === 'turn-ended' || why === 'agent-stopped') && ended) {
+      if (retry && (why === 'turn-ended' || why === 'agent-stopped' || (why === 'relaunched' && isRuntimeDown(error)))) {
         // A turn that began meanwhile hands the card back at its own end.
         if (this.#port.busy?.(seat)) return false
-        const wait = reopenAgainAfter(error, ended.again.reopened ?? 0, this.#reopenWaitsMs)
+        const wait = reopenAgainAfter(error, retry.again.reopened ?? 0, this.#reopenWaitsMs)
         if (wait !== null) {
-          this.#port.log('a Seat’s conversation would not open after its turn, and is tried again', {
+          this.#port.log('a Seat’s conversation would not open, and is tried again', {
             run: id, card: cardId, inMs: wait, error: error instanceof Error ? error.message : String(error),
           })
-          this.#lookAgain(id, ended.operation, why, ended.again)
+          this.#lookAgain(id, retry.operation, why, retry.again)
           return false
         }
       }
       const said = error instanceof Error ? error.message : String(error)
       const agent = this.#port.agentState?.(seat) ?? 'up'
       // An agent may report its turn as ended before its program is reported gone: the turn's end alone does not say it stopped.
-      const left = !ended || agent === 'stopped' ? null
-        : why === 'agent-stopped' ? ended.left
+      const left = !retry || agent === 'stopped' ? null
+        : why === 'agent-stopped' ? retry.left
         : why !== 'turn-ended' || agent === 'up' ? null
-        : ended.left.at !== 'work' || this.#port.turnCutOff?.(seat) ? ended.left : { ...ended.left, at: 'between' as const }
+        : retry.left.at !== 'work' || this.#port.turnCutOff?.(seat) ? retry.left : { ...retry.left, at: 'between' as const }
       await this.#stall(id, left ? agentStoppedReason(cardId, left, said, agent === 'down')
         : `Card #${cardId} could not be handed back to its Seat${why === 'relaunched' ? ' after the desk restarted' : ''}: ${said}`)
       return false

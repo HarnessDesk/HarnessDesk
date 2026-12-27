@@ -113,6 +113,43 @@ const briefed = async (t: TestContext) => {
   return { d, run, runtime, orders, first, instead, working, settled }
 }
 
+for (const reason of ['notInstalled', 'spawnFailed', 'crashed'] as const) test(`a writer whose agent is ${reason} at desk start ${reason === 'notInstalled' ? 'comes back and gets its card once' : 'stops the Run with the startup failure'} (#2936)`, { timeout: 120_000 }, async (t) => {
+  const returns = reason === 'notInstalled'
+  const { d, run, first, working, settled } = await briefed(t)
+  first.finish()
+  await working(1)
+  await settled(1)
+  await d.host.dispose()
+
+  const later = await desk(t, undefined, { stateDir: d.stateDir, skipStart: true })
+  const runtime = later.runtimes[0]!
+  const start = runtime.start.bind(runtime)
+  let starts = 0
+  runtime.start = async () => {
+    starts++
+    if (returns && starts > 1) return start()
+    runtime.setHealth({ state: 'starting' })
+    // The failed start cuts short the open that was waiting for it.
+    if (starts === 1) await whenChanged(later, () => later.host.registry.opens(runtime.info.id, first.id).pending ? true : null, 'the Seat reopening')
+    const message = returns ? 'The agent program is missing.' : 'The agent program would not run.'
+    runtime.setHealth({ state: 'unavailable', reason, message })
+    throw new Error(message)
+  }
+  await later.host.start()
+  const after = await whenChanged(later, async () => {
+    const now = await execution(later, run.id)
+    return now.state === 'stalled' || runtime.sessions.get(first.id)?.busy ? now : null
+  }, 'the card handed back or the Run stopped')
+  if (returns) {
+    assert.equal(after.state, 'running', after.reason ?? '')
+    assert.equal(runtime.resumes, 1)
+    assert.equal(starts, 2)
+  } else {
+    assert.match(after.reason ?? '', reason === 'crashed' ? /is not running: The agent program would not run\./ : /could not be started: The agent program would not run\./)
+    assert.equal(starts, 4)
+  }
+})
+
 test('an agent whose program goes away in the middle of a turn gets its card back once, however it says so (#2935)', { timeout: 120_000 }, async (t) => {
   const { runtime, first, working, settled } = await briefed(t)
   first.finish()

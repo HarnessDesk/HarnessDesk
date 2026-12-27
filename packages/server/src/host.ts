@@ -2538,7 +2538,19 @@ export class Host {
       laneOf: (seat) => this.#lanes.forSeat(seat.id),
       holdLeadSeat: async (seat, level) => (await this.#holdSeat(seat.session.runtime, seat.session.sessionId, level)).ceiling.hold === 'held',
       reseat: async (seat) => {
-        const live = await this.#teamLive(seat.session.runtime as RuntimeId, seat.session.sessionId)
+        const runtime = seat.session.runtime as RuntimeId
+        const live = await this.#teamLive(runtime, seat.session.sessionId).catch((error: unknown) => {
+          // A failed start can cancel the open before it gets to report why.
+          const health = this.#runtimes.get(runtime)?.health()
+          const failed = health?.state === 'unavailable' && isProgramFailure(health.reason)
+          if (health?.state === 'unavailable' && (failed || health.reason === 'crashed')
+            && (error instanceof OpenUnavailableError || isRuntimeDown(error))) {
+            const message = `The agent ${failed ? 'could not be started' : 'is not running'}: ${health.message}`
+            if (health.reason === 'versionTooOld') throw new Error(message, { cause: error })
+            throw new AgentDownError(message)
+          }
+          throw error
+        })
         await this.#applySeatPicks(live, seat.seat)
         return this.#labelOf(seat.seat.runtime, live.options())
       },
