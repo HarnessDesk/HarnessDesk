@@ -6,7 +6,7 @@ import {
 } from '@harnessdesk/protocol'
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
-import { brandKeyField, declinedWithReason, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
+import { brandKeyField, declinedWithReason, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
@@ -349,7 +349,7 @@ export class StartRefused extends PhoneWorkRefusal {
 const refuse = (message: string): never => { throw new PhoneWorkRefusal(message) }
 
 /** Wire codes a phone acts on that survive the phone's refusal wrapper; everything else stays `methodFailed`. */
-const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', NO_MODELS_AVAILABLE])
+const PHONE_KEPT_CODES: ReadonlySet<string> = new Set(['historyUnavailable', 'sessionBusy', NO_MODELS_AVAILABLE])
 
 /** A refusal with a code the phone can act on, its sentence already in product words. */
 const refuseWith = (code: string, message: string): never => { throw Object.assign(new PhoneWorkRefusal(message), { wireCode: code }) }
@@ -554,15 +554,9 @@ export async function phoneSessionValues(
   }
   const base = await read({})
   // A permissions switch turned on (approving everything without asking), or a choice the runtime marks with a risk that `risky` takes.
-  const marked = (options: readonly ConfigOption[], id: string, value: OptionValue, risky: (risk: 'elevated' | 'high' | undefined) => boolean) => {
-    const option = findOption(options, id)
-    if (option?.type === 'boolean') return option.category === '_permissions' && value === true
-    return option?.type === 'select' && option.choices.some(choice => choice.value === value && risky(choice.risk))
-  }
-  // Widening: a choice marked with any risk, elevated or high. What a cautious start is held off.
-  const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => marked(options, id, value, risk => risk !== undefined)
+  const widens = (options: readonly ConfigOption[], id: string, value: OptionValue) => widensStart(findOption(options, id), value)
   // The most widening: a choice marked high risk. What no start made away from the desk takes from a saved default.
-  const highRisk = (options: readonly ConfigOption[], id: string, value: OptionValue) => marked(options, id, value, risk => risk === 'high')
+  const highRisk = (options: readonly ConfigOption[], id: string, value: OptionValue) => markedStartRisk(findOption(options, id), value, risk => risk === 'high')
   // A saved default that widens what the agent may do the most — the host's
   // Approvals Allow, an agent's own skip-all-permissions mode, an approve-
   // everything switch — is a choice the person makes on the desk, where they
@@ -662,6 +656,14 @@ export async function phoneSessionValues(
   }
   return refuse('New-session choices changed while starting. Try again on the desk.')
 }
+
+const markedStartRisk = (option: ConfigOption | undefined, value: OptionValue, risky: (risk: 'elevated' | 'high' | undefined) => boolean): boolean => {
+  if (option?.type === 'boolean') return option.category === '_permissions' && value === true
+  return option?.type === 'select' && option.choices.some(choice => choice.value === value && risky(choice.risk))
+}
+
+const widensStart = (option: ConfigOption | undefined, value: OptionValue): boolean =>
+  markedStartRisk(option, value, risk => risk !== undefined)
 
 /**
  * A failure from the desk, said to the phone without whatever the desk's own error carried: a message from a
@@ -1740,6 +1742,65 @@ export class PhoneWork {
       if (error instanceof StartRefused) { refused?.(); return { id: '', problem: scrub(error.message, 300) } }
       throw error
     })
+  }
+
+  /** Copy a listed chat and dispatch its first message under one receipt. */
+  async sessionContinueInCopy(params: HostParams<'workspace/session/continueInCopy'>,
+    fork: (address: HostParams<'session/fork'>, effectStarted: EffectStarted) => Promise<Session>,
+    options: (runtime: RuntimeId, session: SessionId) => readonly ConfigOption[],
+  ): Promise<HostResult<'workspace/session/continueInCopy'>> {
+    const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
+    if (!acts) return refuse('Continue in a copy on the desk.')
+    const held = this.#ports.heldSessionStart?.(device.id)
+    const answer = await guarded(() => acts.once<HostResult<'workspace/session/continueInCopy'>>(device.id, params.key, 'session-copy', params.id, async () => {
+      const source = () => {
+        const target = this.#target(params.id)
+        if (target.seat) return refuse('Continue this Team seat on the desk.')
+        return target
+      }
+      const { runtime, session } = source()
+      if (params.images?.length && !this.#ports.imageInput?.(runtime)) return refuse('This agent does not accept photos.')
+      if (this.#ports.checkAccount) {
+        try { await this.#ports.checkAccount(runtime) }
+        catch { return refuse('Could not verify sign-in. Check this agent on the computer.') }
+      }
+      const problem = this.#ports.agentProblem?.(runtime)
+      if (problem) return refuse(problem)
+
+      let began = false
+      let copy: Session
+      try {
+        copy = await fork({ runtime, sessionId: session }, stillHeld(held, () => {
+          source()
+          began = true
+        }))
+      } catch (error) {
+        if (began && !openedNone(error)) throw new PhoneActUnsettled()
+        throw error
+      }
+
+      const id = `${runtime}:${copy.id}`
+      let sending = false
+      try {
+        if (this.#ports.deviceKind?.(device.id) !== 'browser') this.#ports.markPhone?.(runtime, copy.id)
+        const asks = this.#approving(device.id, runtime, copy.id)
+        await this.#ports.send({ runtime, sessionId: copy.id, input: this.#content(params) }, undefined, stillHeld(held, () => {
+          // A copy inherits its settings. An elevated setting cannot ride into a remote start.
+          if (options(runtime, copy.id).some(option => widensStart(option, option.currentValue) ||
+            (option.id === HOST_APPROVALS_OPTION_ID && option.currentValue === 'allow'))) {
+            refuse('Send from the desk to use these permission settings.')
+          }
+          sending = true
+        }, asks))
+      } catch (error) {
+        const reason = sending ? 'Check the conversation before sending again.'
+          : scrub(error instanceof Error ? error.message : '', 160)
+        return { id, problem: sending ? `The copy was made, but its message could not be confirmed. ${reason}`
+          : `The copy was made, but its message was not sent.${reason ? ' ' + reason : ''}` }
+      }
+      return { id }
+    }))
+    return 'id' in answer ? answer : { id: '', ...answer }
   }
 
   /**

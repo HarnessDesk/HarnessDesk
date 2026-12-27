@@ -46,14 +46,17 @@ let store: AppStore
 let answers: Partial<Record<HostMethodName, unknown>>
 let refusals: Partial<Record<HostMethodName, Error>>
 let asked: HostMethodName[]
+let parameters: unknown[]
 
 beforeEach(() => {
   store = new AppStore('ws://localhost:0/')
   answers = {}
   refusals = {}
   asked = []
-  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName) => {
+  parameters = []
+  vi.spyOn(store.transport, 'request').mockImplementation((async (method: HostMethodName, params: unknown) => {
     asked.push(method)
+    parameters.push(params)
     const refusal = refusals[method]
     if (refusal) throw refusal
     return answers[method] ?? null
@@ -85,7 +88,7 @@ describe('opening a conversation another writer holds', () => {
     await store.openSession(ID, { runtime: RUNTIME })
 
     const notice = store.getSnapshot().notices.at(-1)
-    expect(notice?.action?.label).toBe('Open a copy')
+    expect(notice?.action?.label).toBe('Continue in a copy')
 
     answers['session/fork'] = session({ id: sessionId('01a04ee7-d069') })
     notice?.action?.run()
@@ -100,7 +103,7 @@ describe('opening a conversation another writer holds', () => {
 
     const notice = store.getSnapshot().notices.at(-1)
     expect(notice?.message).toContain('Jane-Work')
-    expect(notice?.action?.label).toBe('Open a copy')
+    expect(notice?.action?.label).toBe('Continue in a copy')
   })
 })
 
@@ -176,4 +179,25 @@ describe('every other reason a conversation will not reopen', () => {
     expect(notice?.message).toContain('Session not found')
     expect(notice?.action).toBeUndefined()
   })
+})
+
+it('continues a refused reply in a single copy with the input sent only to the copy', async () => {
+  const copy = sessionId('copy')
+  const input = [{ type: 'text', text: 'Pick up the work here' }] as const
+  answers['session/read'] = session()
+  refusals['session/resume'] = busy('This conversation already has a writer.')
+  await store.openSession(ID, { runtime: RUNTIME })
+  refusals['turn/queue'] = busy('This conversation already has a writer.')
+  answers['session/fork'] = session({ id: copy })
+  await expect(store.queue(input, KEY)).resolves.toBe(false)
+  const offers = store.getSnapshot().notices.filter(notice => notice.action?.label === 'Continue in a copy')
+  expect(offers).toHaveLength(1)
+  const action = offers[0]?.action
+  action?.run()
+  action?.run()
+  await vi.waitFor(() => expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(RUNTIME, copy)))
+  expect(asked).toEqual(expect.arrayContaining(['turn/queue', 'session/fork', 'turn/send']))
+  expect(asked.filter(method => method === 'session/fork')).toHaveLength(1)
+  expect(parameters[asked.indexOf('session/fork')]).toEqual({ runtime: RUNTIME, sessionId: ID })
+  expect(parameters[asked.indexOf('turn/send')]).toEqual({ runtime: RUNTIME, sessionId: copy, input })
 })

@@ -281,6 +281,7 @@ const CALLS: Readonly<Record<string, Call>> = {
 
   'workspace/session/start': run(started),
   'workspace/session/send': run(sent),
+  'workspace/session/continueInCopy': run(started),
   'workspace/session/steer': run(steered),
   'workspace/session/queue': run(WHOLE),
   'workspace/session/option': run(DONE),
@@ -398,7 +399,7 @@ export const browserDeskResult = (method: string, result: unknown, tiers: readon
 }
 
 /** The calls that happen once per key. A page's link can drop between a press and its answer, so it always sends one. */
-const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send', 'workspace/session/steer', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/check/retry', 'workspace/team/findings/decide'])
+const KEYED: ReadonlySet<string> = new Set(['workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/steer', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/check/retry', 'workspace/team/findings/decide'])
 const isKey = (value: unknown): boolean => typeof value === 'string' && PHONE_START_KEY.test(value)
 
 /**

@@ -109,6 +109,7 @@ export const PHONE_POLICY: PhonePolicy = {
     'workspace/team/stop': 'run',
     'workspace/session/start': 'run',
     'workspace/session/send': 'run',
+    'workspace/session/continueInCopy': 'run',
     // One of a session's permission controls, never to a risky choice: the desk keeps those (`PhoneWork.sessionOption`).
     'workspace/session/option': 'run',
     'workspace/stop': 'run',
@@ -328,7 +329,7 @@ const PHONE_DEVICE_METHODS = new Set([
   'workspace/session/steer', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   // A sign-in belongs to the phone that started it.
   // A start and a message are remembered under a key too, when the device sends one.
-  'workspace/session/start', 'workspace/session/send',
+  'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy',
   // Releasing a waiting reply sends it, so what the asking device may do is looked at.
   'workspace/session/queue',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel',
@@ -336,7 +337,7 @@ const PHONE_DEVICE_METHODS = new Set([
 ])
 /** Methods about the asking phone itself: the link names it as `phone`, over anything the phone sent. */
 const PHONE_OWN_METHODS = new Set(['phone/unpair', 'phone/alerts/read', 'phone/cards/notes', 'phone/cards/mute', 'workspace/team/flows', 'workspace/team/start', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/stop',
-  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
+  'workspace/session/steer', 'workspace/session/start', 'workspace/session/send', 'workspace/session/continueInCopy', 'workspace/session/queue', 'workspace/approval/decide', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings/decide', 'lead/steer',
   'phone/signin/list', 'phone/signin/start', 'phone/signin/code', 'phone/signin/cancel'])
 const phoneDeviceRef = (device: Device) => ({
   id: `phone:${device.id.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48)}`,

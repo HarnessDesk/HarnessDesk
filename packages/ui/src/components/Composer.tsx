@@ -33,6 +33,7 @@ import {
   Dialog,
   ImageAttachmentDropHint,
   ImageAttachmentPreview,
+  dismissToast,
   ImageAttachmentTiles,
   Input,
   Popover,
@@ -53,6 +54,7 @@ import { HoldingMessagesChip, RoomMessagesHeld } from './RoomMessaging'
 import { ComposerNoticeStack } from '../design'
 import { mainNoticeHost } from '../state/workbench'
 import { draftIdOf } from '../state/snapshot'
+import { heldConversationNotice } from '../state/store'
 import { availableCommands, matchCommands, typedCommand, type CommandDefinition } from '../state/commands'
 import { contributionsHere, scopeHere } from '../lib/contributions'
 import { stepPromptHistory, type SentPrompt } from '../lib/composer-prompt-history'
@@ -193,6 +195,10 @@ type Trigger =
   | { readonly kind: 'file'; readonly query: string }
   | { readonly kind: 'choose'; readonly command: CommandDefinition }
 
+const sameDraft = (draft: Draft | null, text: string, attachments: readonly Attachment[]): boolean =>
+  draft?.text === text && draft.attachments.length === attachments.length &&
+  draft.attachments.every((one, index) => one === attachments[index])
+
 // Isolate snapshot-dependent memo callbacks from Composer's retained event handlers.
 const useComposerScope = (snapshot: ReturnType<typeof useSnapshot>, key: ReturnType<typeof useSessionKey>) =>
   useMemo(() => scopeHere(snapshot, key), [snapshot, key])
@@ -317,7 +323,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
   const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
-  const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string } | null>(null)
+  const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string; copy?: { draft: Draft; run: () => void } } | null>(null)
   const recalled = useRef<SentPrompt | null>(null)
   const [trigger, setTrigger] = useState<Trigger>({ kind: 'none' })
   const [attachments, setAttachments] = useState<Attachment[]>(() => [...(drafts.live(draftKey)?.attachments ?? [])])
@@ -899,8 +905,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // Opening a folder can replace this composer. Consume its stored draft
     // as well as its state, but leave any newer words in that slot alone.
     const live = drafts.live(draftKey)
-    if (live?.text === text && live.attachments.length === attachments.length
-      && live.attachments.every((one, index) => one === attachments[index])) {
+    if (sameDraft(live, text, attachments)) {
       drafts.setLive(draftKey, { text: '', attachments: [] })
       if (mounted.current && draftOf.current === key && storedUnder.current === draftKey) {
         setText('')
@@ -926,17 +931,36 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     }
     // The host sends a queued message at once when idle or holds it while busy.
     let failure: string | undefined
+    let continueInCopy: ((onSent?: () => void) => void) | undefined
     const delivered = key
-      ? await store.queue(content, key, sendAt, message => { failure = message })
+      ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
       : sendAt === undefined ? await store.queue(content, key) : await store.queue(content, key, sendAt)
     if (delivered) return
     if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
       drafts.setLive(draftKey, draft)
       setText(draft.text)
       setAttachments([...draft.attachments])
-      setSendRefusal({ key, message: failure })
+      const copy = continueInCopy
+      if (copy) dismissToast(heldConversationNotice(key))
+      const run = copy ? () => {
+        setSendRefusal(null)
+        copy(() => {
+          if (!sameDraft(drafts.live(draftKey), draft.text, draft.attachments)) return
+          drafts.setLive(draftKey, { text: '', attachments: [] })
+          if (mounted.current && draftOf.current === key && storedUnder.current === draftKey) {
+            setText('')
+            setAttachments([])
+            setImageReloadWarning(false)
+            setTrigger({ kind: 'none' })
+          }
+        })
+      } : undefined
+      setSendRefusal({ key, message: failure, ...(run ? { copy: { draft, run } } : {}) })
     } else {
       recoverDraft(draft, key, failure)
+      if (key && failure && continueInCopy) {
+        store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(key))
+      }
     }
   }, [
     acceptsImages,
@@ -1242,7 +1266,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           tone: 'warning',
           title: 'Message not sent.',
           body: sendRefusal.message,
-        }} />}
+          ...(sendRefusal.copy && sameDraft(sendRefusal.copy.draft, text, attachments)
+            ? { action: { label: 'Continue in a copy', onSelect: sendRefusal.copy.run } } : {}),
+        }} onDismiss={() => setSendRefusal(null)} />}
         {storedRecoverable.map(({ key: ownerKey, item }) => (
           <ComposerNotice
             key={`stored-${ownerKey}-${item.id}`}

@@ -319,6 +319,52 @@ export async function createConversation(ctx: HostContext, params: HostParams<'s
   return created
 }
 
+/** The window and paired devices share the native fork and its inherited limits. */
+export async function forkConversation(ctx: HostContext, params: HostParams<'session/fork'>, effectStarted?: EffectStarted): Promise<Session> {
+  if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
+  assertAbsoluteCwd(params.options)
+  const runtime = ctx.runtimes.resolve(params)
+  const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
+    routeId?: string
+    grant?: unknown
+  }
+  let options = rest as NonNullable<typeof params.options>
+  if (typeof routeId === 'string') {
+    options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }
+  }
+  // A fork is a new conversation, not the Seat: it would run with none of
+  // the Seat's approved filter, on the runtime's own defaults. Refused.
+  if (ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)?.runtimeServers !== undefined) throw new Error('This Seat has a frozen native server selection; start a new Seat to choose its servers.')
+  const refusal = await ctx.attachments?.forkRefusal(runtime.info.id, makeSessionId(params.sessionId))
+  if (refusal) throw new Error(refusal)
+  await ctx.runtimes.ensureStarted(runtime)
+  const environment = await ctx.laneEnvironment.forSession(String(runtime.info.id), params.sessionId)
+  // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
+  // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
+  if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(unplacedHelper('fork'))
+  effectStarted?.()
+  const live = await runtime.forkSession(makeSessionId(params.sessionId), {
+    ...options,
+    ...(environment ? { environment } : {}),
+  })
+  if (live.id === params.sessionId) throw new Error('The agent did not create a separate conversation.')
+  // A fork is a new conversation that would otherwise run without limits; it keeps what its source was held to. The row is written
+  // before the fork is attached here, and before anything can send it a turn.
+  try {
+    ctx.grants.carry({ runtime: String(runtime.info.id), sessionId: String(params.sessionId) }, { runtime: String(runtime.info.id), sessionId: String(live.id) })
+  } catch (error) {
+    // The source turned unreadable while the agent was copying it. The copy is handed to no one, and is not left running.
+    await ctx.sessions.closePane({ runtime: runtime.info.id, sessionId: live.id }).catch(() => undefined)
+    throw error
+  }
+  const attached = await ctx.sessions.attach(runtime, live.id, live)
+  // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
+  // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
+  // each, and the session `attach` returned is how it was before.
+  await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
+  return grantedSession(ctx.registry.get(runtime.info.id, live.id)?.session ?? attached, ctx.grants.view)
+}
+
 /**
  * Conversations as the host holds them: listing and search across the
  * runtime's own store and the host's, opening, reopening, forking, and the
@@ -507,48 +553,7 @@ export const sessionMethods = {
     } finally { release?.() }
   },
 
-  'session/fork': async (ctx, params) => {
-    if (ctx.briefs.readOnly(params.runtime, params.sessionId)) throw new Error('Start a new conversation to work outside this read-only conversation.')
-    assertAbsoluteCwd(params.options)
-    const runtime = ctx.runtimes.resolve(params)
-    const { route: _clientRoute, testCheckout: _testCheckout, attachments: _clientAttachments, runtimeServers: _clientRuntimeServers, knownCwd: _clientKnownCwd, grant: _clientGrant, narrowed: _clientNarrowed, grantWrite: _clientGrantWrite, routeId, ...rest } = (params.options ?? {}) as typeof params.options & {
-      routeId?: string
-      grant?: unknown
-    }
-    let options = rest as NonNullable<typeof params.options>
-    if (typeof routeId === 'string') {
-      options = { ...options, route: await ctx.routes.resolve(runtime, routeId) }
-    }
-    // A fork is a new conversation, not the Seat: it would run with none of
-    // the Seat's approved filter, on the runtime's own defaults. Refused.
-    if (ctx.evidence.seats.latestKeptOf(runtime.info.id, params.sessionId)?.runtimeServers !== undefined) throw new Error('This Seat has a frozen native server selection; start a new Seat to choose its servers.')
-    const refusal = await ctx.attachments?.forkRefusal(runtime.info.id, makeSessionId(params.sessionId))
-    if (refusal) throw new Error(refusal)
-    await ctx.runtimes.ensureStarted(runtime)
-    const environment = await ctx.laneEnvironment.forSession(String(runtime.info.id), params.sessionId)
-    // A fork is a new conversation that would otherwise run without what its source is held to. A source whose limits cannot be read
-    // yet is refused here, before the agent is asked to copy it: a copy refused afterwards is still there, in the agent's own history.
-    if (ctx.grants.view({ runtime: runtime.info.id, sessionId: makeSessionId(params.sessionId) }).pending) throw new Error(unplacedHelper('fork'))
-    const live = await runtime.forkSession(makeSessionId(params.sessionId), {
-      ...options,
-      ...(environment ? { environment } : {}),
-    })
-    // A fork is a new conversation that would otherwise run without limits; it keeps what its source was held to. The row is written
-    // before the fork is attached here, and before anything can send it a turn.
-    try {
-      ctx.grants.carry({ runtime: String(runtime.info.id), sessionId: String(params.sessionId) }, { runtime: String(runtime.info.id), sessionId: String(live.id) })
-    } catch (error) {
-      // The source turned unreadable while the agent was copying it. The copy is handed to no one, and is not left running.
-      await ctx.sessions.closePane({ runtime: runtime.info.id, sessionId: live.id }).catch(() => undefined)
-      throw error
-    }
-    const attached = await ctx.sessions.attach(runtime, live.id, live)
-    // The carry holds what it wrote on the fork's handle without waiting for the agent. A fork is handed back only once that is done,
-    // as a conversation opened again is (`session/resume`), and as the desk has it then: the hold moves the controls, the agent reports
-    // each, and the session `attach` returned is how it was before.
-    await ctx.grants.hold({ runtime: runtime.info.id, sessionId: live.id })
-    return grantedSession(ctx.registry.get(runtime.info.id, live.id)?.session ?? attached, ctx.grants.view)
-  },
+  'session/fork': (ctx, params) => forkConversation(ctx, params),
 
   'session/opened': (ctx, params) => { ctx.sessionIndex.opened(params.runtime, params.sessionId); return null },
   'session/keepWaiting': (ctx, params) => {
