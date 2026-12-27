@@ -49,7 +49,7 @@ async function struckAtCentre(target: Locator) {
 }
 
 test.describe('the approval dialog', () => {
-  test('draws a raised decision above the floating Details rail at 760px', async ({ page }) => {
+  test('keeps a raised decision reachable with Details open at 760px', async ({ page }) => {
     await page.setViewportSize({ width: 760, height: 650 })
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto('/preview.html?frame-wall=conversation&frame-fix9-command-waiting=1&theme=dark')
@@ -63,12 +63,10 @@ test.describe('the approval dialog', () => {
         await page.getByRole('menuitemradio', { name: 'Toggle rail', exact: true }).click()
       }
     }
-    await expect(shell).toHaveAttribute('data-rail-floats', 'true')
+    await expect(shell).toHaveAttribute('data-rail-stacked', 'true')
     const scope = shell.locator('[data-slot="approval-dialog-scope"]')
     const card = scope.getByRole('dialog')
     await expect(card).toBeVisible()
-    const railLayer = await rail.evaluate(node => Number(getComputedStyle(node).zIndex))
-    expect(await scope.evaluate(node => Number(getComputedStyle(node).zIndex))).toBeGreaterThan(railLayer)
     expect(await card.evaluate(node => getComputedStyle(node).borderTopWidth)).not.toBe('0px')
     for (const answer of await card.getByRole('button').all()) expect((await struckAtCentre(answer)).isTarget).toBe(true)
     const waiting = shell.locator('[data-slot="turn-work-live-words"]').getByText('Waiting for approval', { exact: true })

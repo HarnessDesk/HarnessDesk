@@ -6833,7 +6833,7 @@ export class Host {
         // host holds it to: the registry's copy has none a person set, and may hold one an agent echoed back.
         sessions: this.registry.snapshot()
           .filter((session) => !this.#consulting.has(sessionKey(session.runtime, session.id)))
-          .map((session) => this.#withQuietFact(grantedSession(this.#withTestCommit(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId))))),
+          .map((session) => grantedSession(this.#conversationProjection(session), (at) => this.#grantViewOf(String(at.runtime), String(at.sessionId)))),
         // What each conversation has waiting. A reloading client must get this
         // back: a queue that vanished on ⌘R would be the very bug queueing
         // exists to fix.
@@ -8797,6 +8797,8 @@ export class Host {
       sessionIndex: {
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
+        turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
+        setTurnReverted: (runtime, id, turn, reverted) => this.#sessionIndex.setTurnReverted(runtime, id, turn, reverted),
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)
@@ -16041,10 +16043,17 @@ export class Host {
     return clean as T
   }
 
+  /** A reopened body can still carry the runtime's earlier name. */
+  #withIndexedTitle<T extends Session | SessionSummary>(session: T): T {
+    const title = this.#sessionIndex.get(session.runtime, session.id)?.title
+    return title != null && title !== session.title ? { ...session, title } : session
+  }
+
   #conversationProjection<T extends Session | SessionSummary>(native: T): T {
     native = this.#withQuietFact(this.#withTestCommit(native))
     const conversation = this.#sessionIndex.conversations.read({ runtime: native.runtime, sessionId: native.id })
     if (!conversation) {
+      native = this.#withIndexedTitle(native)
       if (native.conversation === undefined) return native
       const { conversation: _lineage, ...clean } = native
       return clean as T
@@ -19969,7 +19978,7 @@ export class Host {
       const { runtime, event } = notification.params
       if (event.type === 'approval/requested' || event.type === 'approval/resolved') this.#noteQuietActivity(runtime, event)
       if (event.type === 'session/started') {
-        const session = this.#withQuietFact(event.session)
+        const session = this.#withQuietFact(this.#withIndexedTitle(event.session))
         if (session !== event.session) notification = { ...notification, params: { ...notification.params, event: { ...event, session } } }
       }
     }

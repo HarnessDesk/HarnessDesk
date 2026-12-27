@@ -926,3 +926,31 @@ test('a turn that ends on the desk shows the phone when the conversation last wo
   assert.ok(again, 'the conversation is listed after the restart')
   assert.equal(again.updatedAt, row.updatedAt, 'the same last activity as before the restart')
 })
+
+for (const nameHistory of [false, true]) {
+  test(`restoring an archived conversation keeps its chosen title (native naming: ${nameHistory})`, async (t) => {
+    const root = tempDir('hd-archive-title-')
+    const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+      builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+    t.after(() => host.dispose())
+    const runtime = new FakeRuntime({ capabilities: { nameHistory } })
+    host.register(runtime)
+    await host.start()
+    const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+    const at = { runtime: session.runtime, sessionId: session.id }
+    const live = runtime.sessions.get(String(session.id))!
+    await live.send([{ type: 'text', text: 'Check the cache' }])
+    live.finish()
+    await live.setTitle('Check the cache')
+    await host.call('session/setTitle', { ...at, title: 'Cache review' })
+    await host.call('session/archive', { ...at, archived: true })
+    // The body returned on reopen can still have the runtime's earlier title.
+    live.title = 'Check the cache'
+    await host.call('session/archive', { ...at, archived: false })
+
+    assert.equal((await host.call('session/index', {})).data.find(row => row.id === session.id)?.title, 'Cache review')
+    assert.equal((await host.call('session/read', at)).title, 'Cache review')
+    assert.equal((await host.call('session/resume', at)).title, 'Cache review')
+    assert.equal(host.syncPayload().params.sessions.find(row => row.id === session.id)?.title, 'Cache review')
+  })
+}
