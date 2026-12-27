@@ -19497,7 +19497,7 @@ export class Host {
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
         // The person's reply goes behind any held replies and releases them. A refusal's reason goes past them.
-        const assertQueueOpen = !releases && params.afterDeny !== true
+        const assertQueueOpen = !person && params.afterDeny !== true
           ? () => this.#assertLeadQueueOpen(this.registry.get(params.runtime, params.sessionId))
           : undefined
         const held = (): void => {
