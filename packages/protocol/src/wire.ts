@@ -506,6 +506,13 @@ export interface GitStashRef {
  * conflicted paths are left in the working tree — the Changes surface shows
  * them, and a commit concludes the operation.
  */
+export interface FlowBranchWork {
+  readonly branch: string
+  readonly revision: string
+  readonly destination: string
+  readonly base: string
+}
+
 export interface GitMergeOutcome {
   readonly summary: string
   readonly conflicts: readonly string[]
@@ -3032,6 +3039,13 @@ export interface HostMethods {
   'flow/start-goal': { params: FlowStartRequest & { readonly expectedFolder?: WorkspaceFolderBinding; readonly returnAfterCreate?: boolean }; result: FlowExecution }
   /** One run's current execution state. */
   'flow/execution': { params: { readonly run: string; readonly lookForPullRequest?: boolean }; result: FlowExecution }
+  /** A finished Run's recorded revision still awaiting a local merge. */
+  'flow/branch-work': { params: { readonly run: string }; result: FlowBranchWork | null }
+  /** The person confirmed the revision and destination shown on the finished Run. */
+  'flow/branch-work/merge': {
+    params: FlowBranchWork & { readonly run: string }
+    result: { readonly branch: string; readonly commit: string }
+  }
   /** The frozen outcomes and observed evidence that opened a person card. */
   'flow/person-card': {
     params: { readonly room: string; readonly card: number }

@@ -72,6 +72,13 @@ it('answers with the word picked, and no note unless one was written', async () 
   expect(onAnswer).toHaveBeenCalledWith(7, 'request-changes', '')
 })
 
+it('labels a plain approval without changing the outcome the Flow routes on', async () => {
+  const { onAnswer } = draw({ kind: 'answer', card: 7, answers: [{ outcome: 'merged', effect: 'Approval finishes the Run.' }] })
+  expect(buttons().map(one => one.textContent)).toEqual(['Approve'])
+  await act(async () => button('Approve').click())
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith(7, 'merged', '')
+})
+
 it('sends the note the person wrote, trimmed, with the answer', async () => {
   const { onAnswer } = draw(door)
   typeNote('  Ship it once the retry has a ceiling.  ')

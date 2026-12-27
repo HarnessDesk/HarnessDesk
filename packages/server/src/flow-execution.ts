@@ -34,6 +34,7 @@ import type {
   FlowStepOutput,
   PluginJob,
   FlowAsk,
+  FlowBranchWork,
   FlowExecution,
   FlowExecutionEnd,
   FlowStoppedVia,
@@ -419,6 +420,7 @@ export interface FlowExecutionPort {
   holds?(goal: string, revision: string, commit: string): Promise<boolean>
   /** A completed attempt's named local branch, even while the person uses its shared checkout to merge. */
   branchHeadOf?(cwd: string, branch: string): Promise<string | null>
+  branchWorkFor?(goal: string, branch: string, revision: string, startedBranch?: string): Promise<FlowBranchWork | null>
   /** Fetches the configured base once, after its intent is journaled and before adoption. */
   fetchBase?(root: string, base: FlowBase, run: string): Promise<FlowBasePin>
   /** Deletes only an aborted, unadopted run’s retained base ref. */
@@ -3010,6 +3012,31 @@ export class FlowExecutions {
     if (!run || run.state !== 'running' || !round || round.state === 'closed' || policyOf(run).roles.find((one) => one.id === round.role)?.kind !== 'person') return null
     const card = this.#team.stateFor(run.goal).intents.find((one) => round.cards.includes(one.id))
     return card ? this.#landedBefore(run, round, card.dependsOn) : null
+  }
+
+  /** Read Git against the revisions recorded when the writers finished. */
+  async branchWork(id: string): Promise<FlowBranchWork | null> {
+    const run = this.#runs.get(id)
+    if (!run || run.state !== 'settled' || run.end?.kind !== 'complete' ||
+        !this.#records || !this.#port.branchWorkFor || this.#targetPr(run) !== null) return null
+    await this.#port.settledDiffsFor?.(run.goal)
+    const cards = new Set(run.rounds.flatMap(round => round.cards))
+    const records = (await this.#records(run.goal)).filter(one => !one.restored && one.card?.board === run.goal && cards.has(one.card.id))
+    if (records.some(one => one.fact.kind === 'pr')) return null
+    const changes = this.#team.stateFor(run.goal, 'committed').intents.flatMap(card => {
+      if (!cards.has(card.id) || card.state !== 'done' || !card.untilBranch || !card.until || !this.#writer(run, card.id)) return []
+      const { until: revision, untilBranch: branch } = card
+      return records.some(({ card: owner, fact }) => owner?.id === card.id && fact.kind === 'diff' &&
+        fact.to === revision && fact.from !== revision && fact.files > 0) ? [{ branch, revision }] : []
+    })
+    const latest = changes.at(-1)
+    // A finished Team can offer one branch. Independent attempts still use their own pick.
+    if (!latest || changes.some(one => one.branch !== latest.branch)) return null
+    for (const change of changes) {
+      if (change.revision === latest.revision) continue
+      if (await this.#port.holds?.(run.goal, latest.revision, change.revision) !== true) return null
+    }
+    return this.#port.branchWorkFor(run.goal, latest.branch, latest.revision, run.startedOn?.branch)
   }
 
   /** Each attempt a person's card offers, with what of the Run's own is already where its answer merges. */
@@ -5933,7 +5960,7 @@ export class FlowExecutions {
       const cards = this.#team.stateFor(run.goal).intents.filter((card) => last.cards.includes(card.id))
       // Only a person's step carries the desk's receipt; an agent's handoff is its own words.
       const byPerson = policyOf(run).roles.find((role) => role.id === last.role)?.kind === 'person'
-      const answered = cards.map((card) => `"${card.title}" (#${card.id}) answered ${(byPerson ? shownOutcome(card) : card.outcome) ?? 'nothing'}`).join(', ')
+      const answered = cards.map((card) => `"${card.title}" (#${card.id}) answered ${shownOutcome(card, byPerson) ?? 'nothing'}`).join(', ')
       const from = cards.length > 1 ? 'them' : 'it'
       const why = (found.decision.passed ?? []).map((one) => `${one.rule} did not apply: ${one.reason}`).join('; ')
       const rules = policyOf(run).rules.filter((rule) => rule.on === last.role)

@@ -3203,6 +3203,12 @@ the existing Run-again form. A merge with conflicts leaves the person step
 unanswered. The receipt makes no branch retention promise and offers no Undo
 merge action.
 
+A plain person step can record approval without changing Git. When the
+current Run finishes with committed work still on its own branch, Work names
+the branch and offers **Show diff** and **Merge into …**. The confirmation
+names the recorded revision and destination. Work confirms that the revision
+is on the destination only after Git verifies it there.
+
 With two or more Seats visible, Split has one ordinary composer centred
 over the bottom of the grid. **To: Both** reaches the visible Seats; **A** or **B**
 chooses one. `@A` and `@B`, or member names, update that same audience. The quiet

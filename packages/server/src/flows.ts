@@ -11,6 +11,7 @@ import type {
   FindingSeries,
   Flow,
   FlowCheck,
+  FlowBranchWork,
   FlowExecution,
   FlowExecutionSummary,
   FlowRoundState,
@@ -497,6 +498,32 @@ export class Flows implements TeamFlows {
   executionOf(run: string): FlowExecution | null {
     const stored = this.#executions?.stored(run)
     return stored ? this.#executions!.runs(stored.goal).find((one) => one.id === run) ?? null : null
+  }
+
+  branchWork(run: string): Promise<FlowBranchWork | null> {
+    return this.#executions?.branchWork(run) ?? Promise.resolve(null)
+  }
+
+  async mergeBranchWork(run: string, work: FlowBranchWork): Promise<{ branch: string; commit: string }> {
+    const stored = this.#executions?.stored(run)
+    if (!stored || !this.#port.mergePersonAttempt) throw new Error('This Run cannot merge its branch here.')
+    const check = (): void => {
+      if (this.executionsFor(stored.goal).at(-1)?.id !== run ||
+          this.#executions?.stored(run)?.state !== 'settled' || this.#port.canMutateBoard?.(stored.goal)?.ok === false) {
+        throw new Error('This Team can no longer merge from that Run.')
+      }
+    }
+    const prepare = async (): Promise<() => void> => {
+      const fresh = await this.branchWork(run)
+      if (fresh?.branch !== work.branch || fresh.revision !== work.revision ||
+          fresh.destination !== work.destination || fresh.base !== work.base) {
+        throw new Error('The Team revision or its destination changed. Check the branch before merging again.')
+      }
+      check()
+      return check
+    }
+    await prepare()
+    return this.#port.mergePersonAttempt(stored.goal, work.revision, work.destination, prepare)
   }
 
   async lookForPullRequest(run: string): Promise<void> {

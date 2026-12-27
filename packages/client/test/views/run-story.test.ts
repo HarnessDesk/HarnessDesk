@@ -35,7 +35,7 @@ describe('runStory', () => {
     const merged = { ...execution, end: { kind: 'unrouted', card: 2, outcome: 'merged' } } as FlowExecution
     const answer = (receipt: object) => runStory({ execution: merged, cards: [{ id: 2, role: 'align', title: 'Approve', state: 'done', outcome: 'merged', handoff: JSON.stringify({ comparisonMerge: receipt }) }] }).title
     assert.equal(answer({ already: true }), 'You answered approved')
-    assert.equal(answer({}), 'You answered merged')
+    assert.equal(answer({}), 'You answered approved')
     assert.equal(runNeedsAttention(execution, false), false)
     assert.equal(endedOnPersonAnswer(alignment({ state: 'settled', end: { kind: 'unrouted', card: 1, outcome: 'disagree' } })), false)
   })

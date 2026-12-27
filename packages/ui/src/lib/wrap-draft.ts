@@ -19,7 +19,7 @@ export type WrapDraft = {
  */
 export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evidence: BoardEvidence | undefined,
   runs: readonly FlowExecution[] = []): WrapDraft & { readonly notKept: ReadonlySet<number>; readonly interrupted: string | null } => {
-  const { rows, attempts, merged, notKept } = comparisonResults(execution, view.board.intents, evidence)
+  const { rows, attempts, merged, approved, notKept } = comparisonResults(execution, view.board.intents, evidence)
   const shortOf = (run: FlowExecution): string | null => {
     if (run.state === 'running') return null
     const story = runStory({ execution: run, cards: view.board.intents })
@@ -40,14 +40,14 @@ export const wrapDraft = (view: GoalView, execution: FlowExecution | null, evide
   const cards = new Map(view.board.intents.map(intent => [intent.id, {
     resolution: notKept.has(intent.id) || intent.state === 'abandoned' ? 'dropped' as const
       // A verified merge is accepted work whatever the Run did after it.
-      : intent.state === 'done' && (!unaccepted.has(intent.id) || merged.has(intent.id)) ? 'finished' as const : null,
+      : intent.state === 'done' && (!unaccepted.has(intent.id) || merged.has(intent.id) || approved === intent.id) ? 'finished' as const : null,
     reason: notKept.has(intent.id) ? 'Not kept after comparing the attempts.' : intent.state === 'abandoned' ? intent.note ?? '' : '',
   }]))
   const summary = !execution ? '' : (attempts.length ? attempts : rows.filter(row => row.card !== null && row.kind !== 'attempt' && row.kind !== 'findings'))
     .map(row => {
       const intent = view.board.intents.find(intent => intent.id === row.card)
       if (!intent) return null
-      const outcome = merged.has(intent.id) ? 'Merged' : notKept.has(intent.id) ? 'Not kept' : row.keep === 'kept' ? 'Kept' : row.status
+      const outcome = merged.has(intent.id) ? 'Merged' : approved === intent.id ? 'Approved' : notKept.has(intent.id) ? 'Not kept' : row.keep === 'kept' ? 'Kept' : row.status
       return outcome ? `#${intent.id} · ${intent.title} — ${outcome}` : null
     }).filter(Boolean).join('\n')
   return { summary, cards, notKept, interrupted }

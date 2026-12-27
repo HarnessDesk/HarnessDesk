@@ -17,6 +17,7 @@ import { RunRoundCards, type SeatName } from './RunRoundCards'
 import { mayBeDocument } from '../state/committed-document'
 import { formatDuration } from '../lib/duration'
 import { RunSteps } from './RunSteps'
+import { RunBranchEnding } from './RunBranchEnding'
 import styles from './RunView.module.css'
 
 const words = (value: string): string => {
@@ -29,13 +30,15 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest, branchRoot }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
   /** What must be answered before the Run is read — a stopped seat's question — first, above the Flow. */
   lead?: ReactNode
   introduction?: ReactNode
+  /** The current open Team's folder, where its finished revision can be reviewed. */
+  branchRoot?: string
   home?: string | null
   stepsInput?: RunTimelineInput
   attemptsRead?: 'reading' | 'failed'
@@ -229,6 +232,9 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
 
   }
   const endingTitle = !ending || quietEnding(ending.title) ? undefined : words(ending.title)
+  const endingSummary = <Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
+    {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
+  </Banner>
   // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
   const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain
     && !(header.interruptedCheck !== null && onReviewCheck)
@@ -253,9 +259,9 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
-        {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
-          {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
-        </Banner></div>}
+        {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending">{branchRoot && header.end.kind === 'complete'
+          ? <RunBranchEnding key={header.run} run={header.run} root={branchRoot} actions={endActions()} fallback={endingSummary} />
+          : endingSummary}</div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}
         {!unified && record}</div>
         {!model.rows.some(row => row.kind === 'round') && <EmptyState title="No rounds have opened yet" />}

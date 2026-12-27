@@ -71,8 +71,8 @@ describe('runTimeline · a round of several cards', () => {
       handoff: encodeComparisonMerge({ version: 1, run: execution.id, card: 1, revision: REV.a, commit: REV.a, branch: 'main', at: 1, ...(already ? { already: true as const } : {}) }) } : card)
     assert.equal(find(rowsOf({ execution, cards: answered(true), evidence }), 'person-4-6').status, 'Approved')
     assert.equal(find(rowsOf({ execution, cards: answered(false), evidence }), 'person-4-6').status, 'Merged')
-    // The word shown decides nothing: the approved attempt is the one kept, as a merged one is.
-    assert.deepEqual([...comparisonResults(execution, answered(true), evidence).merged], [1])
+    assert.equal(comparisonResults(execution, answered(true), evidence).approved, 1)
+    assert.deepEqual([...comparisonResults(execution, answered(true), evidence).merged], [])
     assert.deepEqual([...comparisonResults(execution, answered(true), evidence).notKept], [2])
   })
 

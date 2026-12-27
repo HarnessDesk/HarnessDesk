@@ -114,6 +114,10 @@ export const flowMethods = {
 
   'flow/person-card': (ctx, params) => ctx.flows.personCardDetails(params.room, params.card),
 
+  'flow/branch-work': (ctx, params) => ctx.flows.branchWork(params.run),
+
+  'flow/branch-work/merge': (ctx, { run, ...work }) => ctx.flows.mergeBranchWork(run, work),
+
   /**
    * The exact source/vars this run was started with, so `flow/preview`'s own
    * `retry` equality check can be satisfied by a renderer that only just

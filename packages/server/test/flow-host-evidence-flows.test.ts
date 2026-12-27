@@ -84,6 +84,44 @@ test('the staged relay flow reaches its end', E2E, async (t) => {
   await settled(d, run.id)
 })
 
+test('a finished plain person step offers the Team revision until it reaches the destination', E2E, async (t) => {
+  const d = await desk(t)
+  const base = await git(d.root, 'rev-parse', 'main')
+  const run = await start(d, `
+version: 2
+name: Finish a change
+inputs:
+  work: { label: Work }
+roles:
+  writer: { kind: agent, uses: implementer, grant: edit }
+  referee: { kind: person, outcomes: [merged, dropped] }
+complete: { referee: [merged, dropped] }
+seed: { role: writer, title: "{{work}}" }
+rules:
+  - id: ask
+    on: writer
+    then: { role: referee, title: Finish the change }
+`, { work: TASK.task })
+  const revision = await write(d, (await claimed(d, run.goal, 'writer', 1))[0]!, 'written', 'committed')
+  const card = await person(d, run.goal, 'referee', 'merged')
+  const done = await settled(d, run.id)
+  assert.equal((await board(d, run.goal)).find(one => one.id === card.id)?.outcome, 'merged')
+  assert.match(done.reason ?? '', /answered approved/)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), base)
+  const work = await d.host.call('flow/branch-work', { run: run.id })
+  assert.deepEqual(work, { branch: 'work', revision, destination: 'main', base })
+  await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work!, base: revision }), /destination changed/)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), base)
+  await git(d.root, 'commit', '--allow-empty', '-m', 'Later work on the branch')
+  const later = await git(d.root, 'rev-parse', 'work')
+  assert.deepEqual(await d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), { branch: 'main', commit: revision })
+  assert.equal(await git(d.root, 'rev-parse', 'main'), revision)
+  assert.equal(await git(d.root, 'rev-parse', 'work'), later)
+  assert.equal(await git(d.root, 'branch', '--show-current'), 'work')
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
+  await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), /destination changed/)
+})
+
 for (const merge of [false, true]) test(`Write and review offers the reviewed attempt on the shared merge destination (${merge ? 'Merge' : 'I merged it'})`, E2E, async (t) => {
   const d = await desk(t)
   // Keep the shipped writer's answers and maximum; the Flow narrows it to
@@ -144,13 +182,14 @@ test('Write and review on the project\'s own branch asks for an answer, not a me
   await settled(d, run.id)
   const answered = (await board(d, run.goal)).find(card => card.id === handoff.id)!
   assert.equal(answered.outcome, 'merged', 'the word a Flow routes on')
-  assert.equal(shownOutcome(answered), 'approved', 'the word a person is told, since nothing was merged')
+  assert.equal(shownOutcome(answered, true), 'approved', 'the word a person is told, since nothing was merged')
   const said = (await d.host.call('team/state', { room: run.goal }) as { channel: readonly { kind: string; intent?: number; signal?: string; detail?: string | null }[] }).channel
     .find((one) => one.kind === 'signal' && one.signal === 'completed' && one.intent === handoff.id)
   assert.equal(said?.detail, 'you answered approved', 'and what the Team’s chat keeps')
   const { reason } = await d.host.call('flow/execution', { run: run.id }) as { reason: string | null }
   assert.match(reason ?? '', /answered approved; /, 'and the reason the Run ended says the same')
   assert.equal(await git(d.root, 'rev-parse', 'main'), head, 'the branch is where the writer left it')
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 test('Write and review offers another review when the branch moved after the approval', E2E, async (t) => {
