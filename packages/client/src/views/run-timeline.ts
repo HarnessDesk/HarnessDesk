@@ -94,7 +94,7 @@ export interface RunTimelineRow {
    * consent dialog. Null on every other row, where it means nothing.
    */
   retryRefusal: string | null
-  /** Round rows only: how many cards the round opened, and how many of them are done or abandoned. */
+  /** Round rows only: how many cards the round opened, and how many of them somebody answered (an abandoned one was not). */
   asked: number | null
   answered: number | null
   /**
@@ -285,13 +285,15 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   for (const round of sorted) {
     const cards = round.cards.map(id => input.cards.find(one => one.id === id))
     const finished = cards.filter(one => one && terminal(one)).length
+    // An abandoned card is finished, but nobody answered it.
+    const answered = cards.filter(one => one?.state === 'done').length
     const starts = cards.flatMap(one => { const at = one ? claimAt(one, input.signals ?? []) : null; return at === null ? [] : [at] })
     const since = starts.length === cards.length && starts.length ? Math.min(...starts) : null
     const durationMs = round.state === 'closed' && since !== null && cards.every(Boolean)
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
-      round: round.n, detail: `${finished} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
-      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id)), asked: round.cards.length, answered: finished,
+      round: round.n, detail: `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
+      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id)), asked: round.cards.length, answered,
       blind: round.cards.length > 1 && round.blind === true && round.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled'),
     }))
     const roundFindings = (input.findings ?? []).filter(one => one.origin.run === execution.id && one.origin.round === round.n)
