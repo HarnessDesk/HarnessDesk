@@ -3032,6 +3032,11 @@ rl.on('line', (line) => {
         return
       }
       send({ id, result: {} })
+      if (process.env.FAKE_CODEX_ECHO_STEER === '1') {
+        const item = { id: 'steered-user', type: 'userMessage', content: params.input }
+        notify('item/started', { threadId: params.threadId, turnId: params.expectedTurnId, item })
+        notify('item/completed', { threadId: params.threadId, turnId: params.expectedTurnId, item })
+      }
       if (mode === 'web-search') notify('item/completed', { threadId: params.threadId, turnId: params.expectedTurnId,
         item: { id: 'web-search', type: 'webSearch', query: 'fixture documentation', action: { type: 'search', query: 'fixture documentation', queries: null }, results: [] } })
       return

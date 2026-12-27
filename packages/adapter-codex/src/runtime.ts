@@ -2110,8 +2110,8 @@ export class CodexRuntime implements AgentRuntime {
     const session = this.#sessions.get(event.sessionId)
     if (!session) return event
     const recorded = session.recordedUserInput(event.item, event.type === 'item/completed')
-    if (!session.isSilentTurn(event.turnId)) return { ...event, item: recorded }
-    return { ...event, item: noticeFromUserMessage(event.item, session.noticeKindOf(event.turnId)) }
+    const opening = session.silentOpening(event.turnId, event.item.id)
+    return { ...event, item: opening ? noticeFromUserMessage(event.item, opening.kind) : recorded }
   }
 
   /** Counts a conversation being opened, so the process is not rested under it. */

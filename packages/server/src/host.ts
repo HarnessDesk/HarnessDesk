@@ -11614,7 +11614,7 @@ export class Host {
     return answer === 'standing' ? 'refused' : answer
   }
 
-  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
+  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number | null, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record || this.#disposed) return 'unanswered'
     if (signal?.aborted) return 'unanswered'
@@ -11645,7 +11645,7 @@ export class Host {
     this.#audit.record(record.runtime, requested, () => record.session.cwd)
     this.registry.apply(record.runtime, requested)
     this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
-    const waitMs = gatewayWaitMs ?? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000
+    const waitMs = gatewayWaitMs === undefined ? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000 : gatewayWaitMs
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
       const abort = () => answer('unanswered', { outcome: 'abandoned', reason: 'The call ended before anyone answered.' })
       const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
@@ -11663,7 +11663,7 @@ export class Host {
         })
         resolve(said)
       }
-      const timer = setTimeout(() => answer('unanswered'), waitMs)
+      const timer = waitMs === null ? undefined : setTimeout(() => answer('unanswered'), waitMs)
       this.#heldAnswers.set(key, { runtime, sessionId, answer })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()

@@ -1763,6 +1763,25 @@ for (const order of ['separate', 'one-chunk']) {
   })
 }
 
+test('words steered into an Agent brief are recorded as the person’s own message', async (t) => {
+  const runtime = makeRuntime({ FAKE_CODEX_ECHO_STEER: '1' })
+  t.after(() => runtime.dispose())
+  await runtime.start()
+  const tape = recorder(runtime)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await session.send([{ type: 'text', text: 'Read the task.' }], { recordAs: 'notice', noticeKind: 'agentBrief' })
+  await tape.until(events => events.some(event => event.type === 'approval/requested'))
+
+  const content = [{ type: 'text' as const, text: 'Also check the tests.' }]
+  await session.steer(content)
+  await tape.until(events => events.some(event => event.type === 'item/completed' && event.item.id === 'steered-user'))
+  const items = allItems(reduceAll(baseSession(String(session.id)), tape.events))
+  assert.ok(items.some(item => item.type === 'notice' && item.kind === 'agentBrief'))
+  const addition = items.find(item => item.id === 'steered-user')
+  assert.equal(addition?.type, 'userMessage')
+  if (addition?.type === 'userMessage') assert.deepEqual(addition.content, [{ ...content[0], deskContext: { prefixLength: 0 } }])
+})
+
 test('automatic context carries its record through the native user-message echo', async t => {
   const runtime = makeRuntime({}, { capabilities: await gitKernel(t) })
   t.after(() => runtime.dispose())

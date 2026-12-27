@@ -123,8 +123,8 @@ export interface ApprovalStep {
   readonly plugin: string
   /** Null for a step the plugin did not declare, which says nothing either way. */
   readonly undoable: boolean | null
-  /** When an unanswered question is read as no, in epoch milliseconds. */
-  readonly deadlineAt: number
+  /** When an unanswered question is read as no, in epoch milliseconds. Omitted when it waits for the person. */
+  readonly deadlineAt?: number
   /**
    * The sentence in pieces — the plugin's words, and each value filled in from the call — so a card can show the
    * values as values. Absent on a step the plugin did not declare; `summary` is the same sentence as one line.

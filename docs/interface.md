@@ -1857,14 +1857,15 @@ reads **Add and use**. On a Mac with no runtime installed, one that this
 build of HarnessDesk carries a copy of comes first, marked **Nothing to install**, and the line
 under the list is **See every runtime you can add, and how to install it: Add a
 runtime…**, which opens Settings › Runtimes › Add a runtime. The welcome replaces the sign-in, plan-window and
-unavailable panes described below until the desk has worked, and it never
-appears before the desk's conversation index has answered.
+unavailable panes described below until the desk has worked. A Team with a
+member or a completed card counts as work here. The welcome waits for the
+desk’s conversation index.
 
 An empty conversation offers runtimes already installed on this Mac, with a
 compact row of each runtime's name and a small secondary **Add** button beside
 **Installed on this Mac**. The pane draws before the background scan answers;
-the scan runs once per window and the offer is omitted when nothing new is
-found. Adding uses the same registration as Settings › Runtimes › Add a
+it refreshes when the draft is open and the window regains focus. Dismissing
+the offer keeps those runtimes out of the pane. Newly found runtimes can still appear. Adding uses the same registration as Settings › Runtimes › Add a
 runtime. The new runtime becomes available in the composer, and its offer
 disappears. When the draft's runtime cannot run (out of its window, signed
 out, or not working), the added runtime also becomes the draft's runtime.

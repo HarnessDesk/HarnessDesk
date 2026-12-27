@@ -107,10 +107,8 @@ export const addIncludedTitle = (name: string): string =>
  * kept apart because every list of `offers` calls them installed on this Mac. A
  * registry agent the host would have to download is neither.
  *
- * `readAgain` is for a page whose business this list is: it is read again each
- * time the person comes back to the window, since what they left for may have
- * been to install one. The other places keep the window's one reading, which
- * runs every agent's program to learn its version.
+ * `readAgain` refreshes the catalogue on return to the window, when the person
+ * may have installed a runtime. Other surfaces share the cached reading.
  */
 export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeInfo[], { readAgain = false } = {}) => {
   const [templates, setTemplates] = useState<readonly AgentTemplateInfo[]>([])
@@ -236,8 +234,11 @@ export const useInstalledAgents = (store: AppStore, runtimes: readonly RuntimeIn
 export const hasWorkedHere = (snapshot: Pick<AppSnapshot, 'history'>): boolean =>
   snapshot.history.some(row => row.lastCompletedAt !== undefined)
 
-const activeIndexWorked = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity'>): boolean =>
+type FirstRunSnapshot = Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked' | 'teams'>
+
+const activeIndexWorked = (snapshot: FirstRunSnapshot): boolean =>
   hasWorkedHere(snapshot) || hasWorkedHere({ history: snapshot.historyIdentity })
+  || [...snapshot.teams.values()].some(team => team.members.length > 0 || team.intents.some(card => card.state === 'done'))
 
 /**
  * Whether a new draft opens on the welcome rather than the plain empty pane:
@@ -247,9 +248,9 @@ const activeIndexWorked = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdent
  * the archived ones either. Until all of that is known the plain pane stands,
  * so a desk that has worked never flashes the welcome.
  */
-export const isFirstRun = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+export const isFirstRun = (snapshot: FirstRunSnapshot): boolean =>
   snapshot.historyLoaded && snapshot.deskWorked === false && !activeIndexWorked(snapshot)
 
 /** The sidebar index shows no finished turn, so only the archived conversations can still say whether the desk is new. */
-export const needsDeskWorkedCheck = (snapshot: Pick<AppSnapshot, 'history' | 'historyIdentity' | 'historyLoaded' | 'deskWorked'>): boolean =>
+export const needsDeskWorkedCheck = (snapshot: FirstRunSnapshot): boolean =>
   snapshot.historyLoaded && snapshot.deskWorked === null && !activeIndexWorked(snapshot)

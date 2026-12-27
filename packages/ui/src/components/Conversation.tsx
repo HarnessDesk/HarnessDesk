@@ -1,3 +1,4 @@
+import { isSilenced, type NoticeIdentity } from '../lib/notice-policy'
 import { loopbackUrl } from '../lib/loopback-url'
 import { fileLink, filePathInRoot } from '../lib/file-link'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -212,6 +213,11 @@ const RemovedAgentNotice = ({ session, linked, onOpenRuntimes }: {
   )
 }
 
+const installedOfferIdentity = (key: string): NoticeIdentity => {
+  const identity = `installed-runtime:${key}`
+  return { key: identity, kind: identity, lifetime: 'once' }
+}
+
 const ConversationEmpty = ({
   height,
   onSignIn,
@@ -240,7 +246,8 @@ const ConversationEmpty = ({
   const folderPath = session?.cwd || snapshot.workspace?.path || null
   const folder = folderPath && !/^\/+$/.test(folderPath) ? folderName(folderPath) : null
   const [startingTeam, setStartingTeam] = useState(false)
-  const installed = useInstalledAgents(store, snapshot.runtimes)
+  const installed = useInstalledAgents(store, snapshot.runtimes, { readAgain: !session })
+  const offers = installed.offers.filter(offer => !isSilenced(snapshot.noticePolicy, installedOfferIdentity(offer.key)))
   // The sidebar index leaves archived conversations out, so a new draft on a
   // desk whose index shows no finished turn asks about those before it can
   // open on the welcome; the plain pane stands meanwhile.
@@ -251,12 +258,18 @@ const ConversationEmpty = ({
   /* The answer can land seconds after first paint, so the strip takes no
      height of its own: it hangs in the pane's bottom padding, and the words
      above it stay where they were drawn. */
-  const installedOffer = installed.offers.length > 0 ? (
+  const installedOffer = offers.length > 0 ? (
     <ConversationEmptyAside role="group" aria-label="Installed on this Mac">
-      <Text as="span" role="meta">Installed on this Mac, not added yet</Text>
+      <InlineParts>
+        <Text as="span" role="meta">Installed on this Mac, not added yet</Text>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Dismiss installed runtimes" title="Dismiss installed runtimes"
+          onClick={() => offers.forEach(offer => store.dismissStanding(installedOfferIdentity(offer.key)))}>
+          <CrossIcon size={14} />
+        </Button>
+      </InlineParts>
       {/* One button an agent, its name on it: a name and an Add apart read as a run of loose words once they wrap. */}
       <InlineParts>
-        {installed.offers.map(template => (
+        {offers.map(template => (
           <Button key={template.key} type="button" variant="secondary" size="sm"
             aria-label={`Add ${template.name}`} disabled={installed.busy !== null}
             title={addInstalledTitle(template.name)}

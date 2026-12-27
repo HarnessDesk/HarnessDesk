@@ -931,7 +931,7 @@ const heldStrip = (
   return shown.length === 0 ? ref.current : null
 }
 
-/** The card at the foot of the sidebar: offers and news that can wait. */
+/** The sidebar card for offers and news that can wait. */
 export const SidebarNotices = () => {
   const store = useStore()
   const snapshot = useSnapshot()

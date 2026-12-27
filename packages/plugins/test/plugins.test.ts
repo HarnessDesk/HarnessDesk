@@ -241,6 +241,20 @@ test('reading a status again after doing something else is not a loop until it h
   assert.equal((await call('server_list', {})).decision, 'allow', 'asked once, not at every read after')
 })
 
+test('Guardrails asks at 300 tool calls by default, once per turn', async (t) => {
+  const kernel = new ExtensionKernel()
+  t.after(() => kernel.dispose())
+  await kernel.load(guardrailsPlugin)
+  await settle()
+  const call = (n: number) => kernel.runHooks({ event: 'preToolUse', toolName: 'read_file', arguments: { n }, scope: {} })
+
+  for (let n = 1; n < 300; n++) assert.equal((await call(n)).decision, 'allow', `call ${n}`)
+  const question = await call(300)
+  assert.equal(question.decision, 'ask')
+  if (question.decision === 'ask') assert.match(question.reason, /300 tool calls/)
+  assert.equal((await call(301)).decision, 'allow')
+})
+
 test('different arguments are not a repeat', async (t) => {
   const kernel = new ExtensionKernel()
   t.after(() => kernel.dispose())

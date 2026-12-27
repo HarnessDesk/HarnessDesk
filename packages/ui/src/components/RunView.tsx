@@ -28,7 +28,7 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest, onOpenActivity }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -49,6 +49,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   selectedRow: string | null
   selectedRows?: readonly string[]
   onSelect: (id: string) => void
+  onOpenActivity?: (round: number) => boolean
   faces?: ReadonlyMap<string, ReactNode>
   /** What each Seat is called, and the model it ran: the headers of the cards a round of several cards draws. */
   seatNames?: ReadonlyMap<string, SeatName>
@@ -229,7 +230,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     && !(header.interruptedCheck !== null && onReviewCheck)
   const latest = execution?.rounds.length ? Math.max(...execution.rounds.map(one => one.n)) : undefined
   const stepRecords = stepsInput ? <RunSteps doing={doing} recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
-    onSelectStep={id => onSelect(`step:${id}`)} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
+    onSelectStep={id => onSelect(`step:${id}`)} onOpenActivity={onOpenActivity} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
   const record = unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>
   const standing = needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={unified ? undefined : styles.need}>
     <Banner tone="warning" measure={unified ? 'container' : 'column'} title={words(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}

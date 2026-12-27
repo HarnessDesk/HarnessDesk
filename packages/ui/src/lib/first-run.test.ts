@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { runtimeId, sessionId, sessionKey, turnId, type Session, type SessionSummary } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, turnId, type Session, type SessionSummary, type TeamState } from '@harnessdesk/protocol'
 
 import { emptySnapshot } from '../state/store'
 import { hasWorkedHere, isFirstRun, needsDeskWorkedCheck } from './first-run'
@@ -36,4 +36,12 @@ it('the sidebar index alone cannot say a desk is new: archived work counts too',
   expect(needsDeskWorkedCheck({ ...emptySnapshot(), historyLoaded: true, deskWorked: true })).toBe(false)
   expect(needsDeskWorkedCheck({ ...emptySnapshot() })).toBe(false)
   expect(needsDeskWorkedCheck({ ...emptySnapshot(), historyLoaded: true, history: [{ ...row, lastCompletedAt: 1 }] })).toBe(false)
+})
+
+it('a Team with a member counts as a desk already in use before history catches up', () => {
+  const known = { ...emptySnapshot(), historyLoaded: true, deskWorked: false }
+  const team: TeamState = { id: 'team', root: row.cwd, name: 'Checkout', updatedAt: 1, messaging: true,
+    members: [sessionKey(row.runtime, row.id)], intents: [], channel: [] }
+  expect(isFirstRun({ ...known, teams: new Map([['team', team]]) })).toBe(false)
+  expect(needsDeskWorkedCheck({ ...known, deskWorked: null, teams: new Map([['team', team]]) })).toBe(false)
 })
