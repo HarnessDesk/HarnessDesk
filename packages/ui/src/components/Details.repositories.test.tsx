@@ -7,7 +7,7 @@ import { StoreProvider, PaneProvider } from '../state/context'
 import { MountProvider } from '../panels/mount'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { lineNotes } from '../lib/line-notes'
-import { requestChangesFocus } from '../lib/changes-reveal'
+import { requestChangesFocus, requestChangesReveal } from '../lib/changes-reveal'
 import { ChangesView } from './Details'
 
 /**
@@ -157,6 +157,25 @@ const open = async (setup: Setup) => {
 }
 
 describe('Changes grouped by repository', () => {
+  it.each(['working tree', 'committed'])('opens a folded repository and focuses its %s file for Review', async (kind) => {
+    const path = 'src/review.ts'
+    const view = await open({
+      members: [WEB, API], cwd: API.path,
+      trees: { [WEB.path]: changed('other.ts'), [API.path]: kind === 'working tree' ? changed(path) : [] },
+      ...(kind === 'committed' ? { committed: { [API.path]: diffOf(path) } } : {}),
+    })
+    const group = view.group('api')!
+    const fold = group.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    if (kind === 'working tree') await act(async () => fold.click())
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => requestChangesReveal(sessionKey('fixture', 'one'), [path]))
+
+    expect(fold.getAttribute('aria-expanded')).toBe('true')
+    expect(group.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.textContent).toContain('review.ts')
+  })
+
   it('renders one group per linked repository with its own header', async () => {
     const view = await open({
       members: [WEB, API],

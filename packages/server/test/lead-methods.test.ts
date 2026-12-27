@@ -10,6 +10,9 @@ import { LEAD_LIMITS, parseLeadAcceptanceContract, parseLeadWindowProjection, ty
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { leadProgress, leadRunTeam } from '../src/lead/projection.js'
 import { LeadBudgets } from '../src/lead/budgets.js'
+import { LeadPrFollow } from '../src/lead/pr-follow.js'
+import { GitGateway } from '../src/git-gateway/index.js'
+import { tempDir } from './scratch.js'
 
 const key = 'sk-test-not-real-0000'
 const project = { id: 'demo', path: '/workspace/demo' }
@@ -2380,6 +2383,47 @@ test('Stop cancels Accept and open PR while the fresh usage reading is pending',
     release()
     await s.controls.idle()
     assert.deepEqual(published, [])
+  } finally { release(); await Promise.allSettled([deciding, stopping]); s.controls.close() }
+})
+
+for (const before of ['push', 'create'] as const) test(`Stop while publication checks are pending prevents ${before}`, async () => {
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const reading = new Promise<void>(resolve => { release = resolve })
+  let pushes = 0, creates = 0
+  const s = await rig({ controls: { publishResult: (...args: Parameters<LeadPrFollow['accept']>) => follow.accept(...args) } })
+  const source = { cwd: project.path, remote: 'origin', remoteUrl: 'https://github.com/acme/widgets.git', defaultBranch: 'main', repository: 'acme/widgets', branch: 'worker', head: 'a'.repeat(40),
+    runId: 'run-1', teamId: 'team-1', runtime: 'fixture', sessionId: 'worker-1' }
+  const follow = new LeadPrFollow({
+    journal: s.journal, gateway: new GitGateway({ directory: tempDir('hd-lead-publication-stop-') }), now: () => 100,
+    validate: async () => {}, source: async () => source,
+    find: async (_source, recovering) => {
+      if (recovering === (before === 'create')) { enter(); await reading }
+      return []
+    },
+    push: async () => { pushes++ },
+    create: async () => { creates++; return { ...source, number: 7 } },
+  })
+  await s.journal.offerCard(plan); await s.journal.decideCard(planClick, 1000)
+  const card: LeadCard = { version: 1, id: 'result', revision: 1, type: 'result', contractDigest: contract.digest,
+    outcome: 'reviewed', summary: 'Ready', assertions: [], budget: leadBudgetProjection(s.journal.state.budget!, 100) }
+  await s.journal.offerCard(card)
+  const view = await s.call('lead/thread/read')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: 'result',
+    expectedRevision: 1, contractDigest: card.contractDigest, choice: 'accept-open-pr' })
+  const decision = Promise.allSettled([deciding])
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, decision.then(() => assert.fail('decision did not wait for publication checks'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    release()
+    await decision
+    assert.deepEqual({ pushes, creates }, { pushes: before === 'push' ? 0 : 1, creates: 0 })
+    await assert.rejects(deciding, code('lead-decision-stopped'))
+    assert.equal((await within(response)).thread.state, 'stopped')
+    assert.equal(s.journal.state.publication?.effectStarted, before === 'create')
+    if (before === 'create') assert.ok(s.records.some((record: any) => record.operation?.stage === 'pushed'))
   } finally { release(); await Promise.allSettled([deciding, stopping]); s.controls.close() }
 })
 

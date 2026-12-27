@@ -77,7 +77,7 @@ import {
 import { decideLoop, FINDINGS_PAUSE, QUESTION_STOP, roundLimit } from './findings/rounds.js'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
 import { handedCheckout, writes } from './flow-handed.js'
-import { INDEPENDENT_PROVIDER, independentProviderReason } from './flow-provider.js'
+import { INDEPENDENT_PROVIDER, independentProviderReason, type FlowIndependenceRuntimes } from './flow-provider.js'
 import { mayCommit, resolveCheckGuard, reviewsIn } from './flow-policy.js'
 import type { FindingJournal, FindingJournalEntry } from './findings/journal.js'
 import type { PublicationEntry, PublicationJournal, StoredPublication } from './findings/publication.js'
@@ -104,6 +104,7 @@ import { canonicalDestination } from './git-worktree.js'
 
 export type StoredFlowExecution = FlowExecution & {
   readonly stepProject?: string
+  readonly independentRuntimes?: FlowIndependenceRuntimes
   /** A settled ending still eligible for a phone alert. Cleared durably before sending. */
   phoneDonePending?: true
   /** Durable one-shot ownership fence; stored as version 3, never projected to clients. */
@@ -285,6 +286,7 @@ export interface FlowStartRequest {
   readonly overrides?: Readonly<Record<string, readonly FlowSeat[]>>
   /** From the preview token only: roles the person confirmed as independent at start. */
   readonly independent?: readonly string[]
+  readonly independentRuntimes?: FlowIndependenceRuntimes
   readonly compiled: CompiledFlow
   readonly vars?: Readonly<Record<string, string>>
   readonly continues?: string | null
@@ -3837,6 +3839,7 @@ export class FlowExecutions {
       ...(request.overrides && Object.keys(request.overrides).length ? { overrides: structuredClone(request.overrides) } : {}),
       // The person's answer at start, so a restart never asks it again.
       ...(request.independent?.length ? { independent: [...request.independent] } : {}),
+      ...(request.independentRuntimes ? { independentRuntimes: structuredClone(request.independentRuntimes) } : {}),
       // Written before the first dispatch, and frozen for the life of the run.
       findings: startingFindings(policy),
       // Frozen with it: every Seat this run ever opens holds its ceiling, later and recovered rounds too.
@@ -5034,9 +5037,12 @@ export class FlowExecutions {
     return out
   }
 
-  /** Providers of every Seat that worked a round of these roles; null in the set means one was unknown. */
-  async #writers(run: StoredFlowExecution, roles: readonly string[]): Promise<Set<string | null>> {
-    return new Set((await this.#writerSeats(run, roles)).map((one) => one.provider))
+  #confirmedReviewers(run: StoredFlowExecution, role: string, predecessors: readonly string[], actual: readonly (string | null)[]): readonly string[] {
+    if (!run.independent?.includes(role) || !run.independentRuntimes) return []
+    const expected = new Set(predecessors.flatMap(id => run.independentRuntimes?.[id] ?? []))
+    const observed = new Set(actual)
+    if (expected.size === 0 || expected.size !== observed.size || [...expected].some(runtime => !observed.has(runtime))) return []
+    return run.independentRuntimes[role] ?? []
   }
 
   /**
@@ -5206,19 +5212,20 @@ export class FlowExecutions {
       // Independence is decided on providers the host knows, before and after opening.
       let candidates: readonly FlowSeat[] = binding.seats
       let writers: Set<string | null> | null = null
-      const confirmed = run.independent?.includes(round.role) === true
+      let confirmedRuntime: string | undefined
       if (independentOf.length > 0) {
         const priorSeats = await this.#writerSeats(run, independentOf)
+        confirmedRuntime = this.#confirmedReviewers(run, round.role, independentOf, priorSeats.map(one => one.runtime))[index]
         const known = new Set(priorSeats.map((one) => one.provider))
         writers = known
         const offered = binding.seats.length > 0 ? binding.seats : binding.agent.prefer
         const board = this.#team.stateFor(run.goal)
         const kept: FlowSeat[] = []
-        const blockedByUnreadablePredecessor = known.has(null) && !confirmed
+        const blockedByUnreadablePredecessor = known.has(null) && !confirmedRuntime
         if (!blockedByUnreadablePredecessor) {
           for (const seat of offered) {
             const provider = await this.#port.providerOf(seat.runtime, board.cwd ?? board.root)
-            if (!independentProviderReason(provider, known, confirmed)) kept.push(seat)
+            if (!independentProviderReason(provider, known, seat.runtime === confirmedRuntime)) kept.push(seat)
           }
         }
         candidates = kept
@@ -5258,7 +5265,7 @@ export class FlowExecutions {
       if (record.briefDigest !== binding.digest) return fail(BRIEF_CHANGED)
       if (writers) {
         const actual = await this.#port.providerOf(record.session.runtime, record.checkout.cwd)
-        if (independentProviderReason(actual, writers, confirmed)) return fail(INDEPENDENT)
+        if (independentProviderReason(actual, writers, record.session.runtime === confirmedRuntime)) return fail(INDEPENDENT)
       }
       if (isolate || base !== null) {
         const lane = this.#port.laneOf(record)
@@ -6395,7 +6402,9 @@ export class FlowExecutions {
     const provider = await this.#port.providerOf(target, seat.checkout.cwd)
     const unknown = 'its provider cannot be read, so its independence cannot be shown'
     if (role.independentOf.length > 0) {
-      const reason = independentProviderReason(provider, await this.#writers(run, role.independentOf), run.independent?.includes(role.id) === true)
+      const writers = await this.#writerSeats(run, role.independentOf)
+      const confirmed = this.#confirmedReviewers(run, role.id, role.independentOf, writers.map(one => one.runtime))
+      const reason = independentProviderReason(provider, new Set(writers.map(one => one.provider)), confirmed.includes(target))
       if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with the work this seat must be independent of' : unknown
     }
     const policy = policyOf(run)
@@ -6404,10 +6413,12 @@ export class FlowExecutions {
     const seated = (id: string): boolean => run.rounds.some((one) => one.role === id)
     for (const other of agents) {
       if (other.id === role.id || !other.independentOf.includes(role.id) || !seated(other.id)) continue
+      const actual = target === seat.session.runtime ? await this.#writerSeats(run, other.independentOf) : []
+      const confirmed = this.#confirmedReviewers(run, other.id, other.independentOf, actual.map(one => one.runtime))
       for (const id of new Set(run.rounds.filter((one) => one.role === other.id).flatMap((one) => one.seats))) {
         const reviewer = this.#port.seatOf(id)
         if (!reviewer) continue
-        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]), run.independent?.includes(other.id) === true)
+        const reason = independentProviderReason(await this.#port.providerOf(reviewer.session.runtime, reviewer.checkout.cwd), new Set([provider]), confirmed.includes(reviewer.session.runtime))
         if (reason) return reason.kind === 'sameProvider' ? 'it shares a provider with a seat that must be independent of this one' : unknown
       }
     }
@@ -6435,13 +6446,19 @@ export class FlowExecutions {
     // Per role: its own writers, and each binding's distinct candidate providers, the same set kept once.
     const slots: { readonly role: (typeof agents)[number]; readonly writers: ReadonlySet<string | null>; readonly bindings: readonly (readonly (string | null)[])[] }[] = []
     for (const other of ordered) {
-      const writers = await this.#writers(run, other.independentOf)
+      const actual = await this.#writerSeats(run, other.independentOf)
+      const writers = new Set(actual.map(one => one.provider))
+      const confirmed = target === seat.session.runtime && other.independentOf.every(seated)
+        ? this.#confirmedReviewers(run, other.id, other.independentOf, actual.map(one => one.runtime)) : []
       if (other.independentOf.includes(role.id)) writers.add(provider)
       const bindings = new Map<string, (string | null)[]>()
       for (const binding of bindingsFor(run, other.id)) {
         const offered = binding.seats.length > 0 ? binding.seats : binding.agent.prefer
         const providers = new Set<string | null>()
-        for (const candidate of offered) providers.add(await this.#port.providerOf(candidate.runtime, board.cwd ?? board.root))
+        for (const candidate of offered) {
+          const provider = await this.#port.providerOf(candidate.runtime, board.cwd ?? board.root)
+          if (!independentProviderReason(provider, writers, candidate.runtime === confirmed[binding.index])) providers.add(provider)
+        }
         bindings.set(JSON.stringify([...providers].sort()), [...providers])
       }
       slots.push({ role: other, writers, bindings: [...bindings.values()] })
@@ -6457,7 +6474,9 @@ export class FlowExecutions {
       if (!slot) return true
       const writers = new Set(slot.writers)
       for (const dependency of slot.role.independentOf) for (const one of chosen.get(dependency) ?? []) writers.add(one)
-      const allowed = slot.bindings.map((providers) => providers.filter((candidate) => !independentProviderReason(candidate, writers, run.independent?.includes(slot.role.id) === true)))
+      const allowed = slot.role.independentOf.some(id => chosen.has(id))
+        ? slot.bindings.map((providers) => providers.filter((candidate) => !independentProviderReason(candidate, writers)))
+        : slot.bindings
       if (allowed.some((providers) => providers.length === 0)) return false
       const universe = [...new Set(allowed.flat())]
       if (universe.length > 16) return 'exhausted'

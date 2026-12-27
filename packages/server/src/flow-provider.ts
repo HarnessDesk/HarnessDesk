@@ -3,6 +3,9 @@ import type { SeatReason } from '@harnessdesk/protocol'
 /** The refusal the flow runner records when no distinct provider can be seated. */
 export const INDEPENDENT_PROVIDER = 'This step needs an independent provider. Choose a seat from another provider.'
 
+/** The dry run's winning runtimes, in binding order for each role. */
+export type FlowIndependenceRuntimes = Readonly<Record<string, readonly string[]>>
+
 /** Shared pre-open and post-open provider rule for execution and its dry run. */
 export const independentProviderReason = (
   candidate: string | null,

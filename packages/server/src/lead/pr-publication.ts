@@ -94,14 +94,14 @@ export const leadPublicationPorts = (port: PublicationPorts): Pick<LeadPrFollowO
       }
       return verified
     },
-    create: async (source, _card, contract) => {
+    create: async (source, _card, contract, beforeSpawn) => {
       await verifyPublicationSource(source, port.gateway)
       await allowed(source)
       if (await port.gateway.remoteHead(source.repository, source.branch) !== source.head) throw new Error('lead-publication-remote-head-changed')
       const seat = await port.forge.seat(source), template = port.signature() ?? DEFAULT_SIGNATURE
       if (!seat) throw new Error('lead-publication-seat-unavailable')
       const body = `${deskMarked(signDescription(unmarked(contract.goal), template, seat))}\n\n<!-- harnessdesk:lead:${port.journal.state.budget!.logicalGoalId}:${port.journal.state.publication!.id} -->`
-      const url = await port.gateway.createPullRequest({ ...target(source), title: contract.goal.split(/\r?\n/)[0]!.slice(0, 256), body, base: source.defaultBranch })
+      const url = await port.gateway.createPullRequest({ ...target(source), title: contract.goal.split(/\r?\n/)[0]!.slice(0, 256), body, base: source.defaultBranch, beforeSpawn })
       const match = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)$/.exec(url)
       if (!match) throw new Error('lead-publication-pr-unverifiable')
       const fresh = JSON.parse(await port.gateway.findPullRequest({ ...target(source), number: Number(match[1]) })) as GhPullRequest & { headRefOid: string }
