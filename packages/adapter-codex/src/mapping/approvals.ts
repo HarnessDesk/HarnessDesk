@@ -448,15 +448,19 @@ export const mapElicitationApproval = (
       ? /^(?:"([\w.-]+)"|([\w.-]+))\?$/.exec(params.message.slice(prefix.length)) : null
     const name = call?.['tool_name']
     const tool = typeof name === 'string' && name !== '' ? name : fallback?.[1] ?? fallback?.[2]
+    const args = call?.['tool_params']
+    const hasArguments = call !== undefined && (args == null || record(args) !== undefined)
     const standardMessage = tool !== undefined && [`${prefix}"${tool}"?`, `${prefix}${tool}?`].includes(params.message)
+    const reason = [standardMessage ? '' : visibleText(params.message), tool && !hasArguments ? 'Tool arguments were not provided.' : '']
+      .filter(Boolean).join('\n')
     return {
       approval: {
         ...common, type: 'permission', asks: 'tool', summary: params.message,
-        reason: standardMessage ? null : visibleText(params.message),
+        reason: reason || null,
         facts: [
           { label: 'Server', value: visibleText(params.serverName) },
           ...(tool ? [{ label: 'Tool', value: visibleText(tool) }] : []),
-          ...(call || tool ? [{ label: 'Arguments', value: call ? argumentWords(call['tool_params']) : 'Not provided' }] : []),
+          ...(hasArguments ? [{ label: 'Arguments', value: argumentWords(args ?? {}) }] : []),
         ],
         options: [
           { id: 'allow', label: 'Allow once', intent: 'approve' },

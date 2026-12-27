@@ -27,6 +27,8 @@ export type PhoneApprovalTurn = Extract<PhoneWorkTurn, { type: 'approval' }>
 export const TOOL_APPROVAL_TITLE = 'Run this tool?'
 // Both remote clients must be able to show the same complete tool request. The browser's `why` field takes 2,000 characters.
 const TOOL_APPROVAL_LIMIT = 2_000
+// Argument strings are quoted and can contain paths that the prose scrubber treats as URLs or relative text.
+const TOOL_LOCAL_PATH = /(?:\bfile:|(?:^|[\s"'=`(])(?:\/|[A-Za-z]:\\|\\\\))/im
 
 /** Domain-tagged UTF-16 preserves distinct code units; uniqueness relies on full SHA-256 collision resistance.
  * Hashing keeps provider IDs out of the phone projection; it is not encryption against guessing an input. */
@@ -679,8 +681,11 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     const reason = approval.reason ?? ''
     const whole = [details, reason].filter(Boolean).join('\n')
     // As with a command, the same assessment is used to draw the card and to take its answer.
-    readable = details !== '' && facts.every(fact => fact.full === undefined) &&
-      whole.length <= TOOL_APPROVAL_LIMIT && !hasSecret(whole) && scrubText(whole, TOOL_APPROVAL_LIMIT) === whole
+    const [server, tool, args] = facts
+    readable = facts.length === 3 && server?.label === 'Server' && tool?.label === 'Tool' && args?.label === 'Arguments' &&
+      /^[\w.-]+$/.test(server.value) && /^[\w.-]+$/.test(tool.value) && !!args.value &&
+      facts.every(fact => fact.full === undefined) && whole.length <= TOOL_APPROVAL_LIMIT &&
+      !TOOL_LOCAL_PATH.test(whole) && !hasSecret(whole) && scrubText(whole, TOOL_APPROVAL_LIMIT) === whole
     command = readable ? details : 'Review the tool details on the desk.'
     why = readable ? reason : ''
     highRisk = true
