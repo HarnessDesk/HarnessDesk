@@ -69,7 +69,8 @@ const evaluate = (wc, code) =>
 // way, on which it can overtake them. A key that no keyboard has goes behind
 // them: once it has arrived, so have they. The page itself does not get it.
 const LAST_KEY = 'F24'
-function watchLastKey(last) {
+const LAST_KEY_WAIT = 500
+function watchLastKey(last, wait) {
   globalThis.browserKeys?.finish()
   let at = document.activeElement
   for (let inner; (inner = at?.shadowRoot?.activeElement ?? at?.contentDocument?.activeElement);) at = inner
@@ -79,35 +80,43 @@ function watchLastKey(last) {
   let finish
   const arrived = new Promise(resolve => {
     finish = () => {
-      win.removeEventListener('keyup', observe, true)
+      globalThis.browserKeys = undefined
       clearTimeout(timer)
       resolve()
+      // The frame may show another site by now, and then it has no listener of ours either.
+      try { win.removeEventListener('keyup', observe, true) } catch {}
     }
     const observe = event => {
       if (!event.isTrusted || event.key !== last) return
       event.stopImmediatePropagation()
       finish()
     }
-    // The page may keep its keys to itself.
-    const timer = setTimeout(finish, 500)
+    const timer = setTimeout(finish, wait)
     win.addEventListener('keyup', observe, true)
   })
   globalThis.browserKeys = { arrived, finish }
   return true
 }
 async function keysArrived(wc, check) {
-  const watching = await evaluate(wc, `(${watchLastKey})(${JSON.stringify(LAST_KEY)})`)
-  check()
-  if (!watching) return
-  sendKey(wc, { type: 'keyUp', keyCode: LAST_KEY })
-  // A stopped action waits no longer: the keys it still holds are let go behind this.
-  let look
-  const stopped = new Promise((_resolve, reject) => {
+  let over = false, look, late
+  // A page that is still loading or keeps its keys to itself gets its text anyway,
+  // and a stopped action waits no longer: the keys it still holds are let go behind this.
+  const enough = new Promise((resolve, reject) => {
+    late = setTimeout(resolve, LAST_KEY_WAIT)
     look = setInterval(() => { try { check() } catch (cause) { reject(cause) } }, 20)
   })
+  const arrived = async () => {
+    if (!await evaluate(wc, `(${watchLastKey})(${JSON.stringify(LAST_KEY)}, ${LAST_KEY_WAIT})`) || over) return
+    sendKey(wc, { type: 'keyUp', keyCode: LAST_KEY })
+    await evaluate(wc, 'globalThis.browserKeys?.arrived')
+  }
   try {
-    await Promise.race([evaluate(wc, 'globalThis.browserKeys.arrived'), stopped])
-  } finally { clearInterval(look) }
+    await Promise.race([arrived().catch(() => {}), enough])
+  } finally {
+    over = true
+    clearTimeout(late)
+    clearInterval(look)
+  }
   check()
 }
 

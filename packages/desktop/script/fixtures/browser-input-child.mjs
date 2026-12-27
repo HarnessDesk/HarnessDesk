@@ -424,6 +424,42 @@ async function run() {
   await assert.rejects(inPlace.send('Input.insertText', { text: '五' }, { signal: kept.signal }), /The text stopped/)
   assert.ok(Date.now() - held < 400, 'a stopped text gives way at once')
   await nested.executeJavaScript('removeEventListener("keyup", window.keep, true)')
+  // A page that does not answer yet, as while it loads: Stop gives way at once, and text goes in after its short wait.
+  guest.executeJavaScriptInIsolatedWorld = (...args) => args[1][0].code.includes('browserKeys?.finish') ? new Promise(() => {}) : run.apply(guest, args)
+  try {
+    const early = new AbortController()
+    await key(inPlace, 'q', { text: 'q' })
+    const loading = Date.now()
+    setTimeout(() => early.abort(new Error('The text stopped.')), 100)
+    await assert.rejects(inPlace.send('Input.insertText', { text: '六' }, { signal: early.signal }), /The text stopped/)
+    assert.ok(Date.now() - loading < 400, 'a text stopped while the page loads gives way at once')
+    await nested.executeJavaScript('nested.value = ""')
+    await key(inPlace, 'q', { text: 'q' })
+    await inPlace.send('Input.insertText', { text: '七' })
+    await eventually(() => nested.executeJavaScript('nested.value'), 'q七', 'a page that does not answer yet still gets its text')
+  } finally { guest.executeJavaScriptInIsolatedWorld = run }
+  // The frame the last text went to shows another site: the page around it still takes keys and text.
+  await guest.executeJavaScript(`new Promise(resolve => {
+    const away = document.createElement('iframe')
+    away.id = 'away'
+    away.srcdoc = '<input>'
+    away.onload = () => { away.contentDocument.querySelector('input').focus(); resolve() }
+    document.body.append(away)
+  })`)
+  await key(inPlace, 'q', { text: 'q' })
+  await inPlace.send('Input.insertText', { text: '字' })
+  const around = await guest.executeJavaScript(`new Promise(resolve => {
+    const before = field.value
+    away.onload = () => { field.value = ''; field.focus(); resolve(before) }
+    away.sandbox = 'allow-scripts'
+    away.srcdoc = '<p>Another site</p>'
+  })`)
+  for (const times of [1, 2]) {
+    await key(inPlace, 'q', { text: 'q' })
+    await inPlace.send('Input.insertText', { text: '字' })
+    await eventually(async () => (await readPage()).value, 'q字'.repeat(times), 'the page around a frame that went elsewhere takes text')
+  }
+  await guest.executeJavaScript(`away.remove(); field.value = ${JSON.stringify(around)}; document.querySelector('iframe').contentDocument.querySelector('input').focus()`)
   await nested.executeJavaScript('nested.value = "q字"')
   assert.deepEqual(await readDesk(), draft, 'guest editing leaves the desk and its caret alone')
 
