@@ -23,6 +23,7 @@ import {
   type UsageStandingStatus,
   usageStandingOf,
   usageIsFresh,
+  hasStopWithoutFigures,
 } from '@harnessdesk/protocol'
 
 import { burn, MARGIN_BAND, type BurnView } from './burn'
@@ -752,7 +753,7 @@ export const runway = (
   // A prepaid balance is usage reported as much as a window is: Amp's and
   // Cline's accounts have nothing else, and one of them at zero cannot run a
   // turn, which this line exists to say before anyone reads a card.
-  const metered = reports.filter((report) => bindingLane(report.lanes) !== null || hasBalance(report))
+  const metered = reports.filter((report) => bindingLane(report.lanes) !== null || hasBalance(report) || hasStopWithoutFigures(report))
   // Figures for another sign-in (`unverified`) never count as an agent's own,
   // here or anywhere; they are only named, so the line above a card full of
   // them does not read as a contradiction of it.
@@ -1142,7 +1143,8 @@ export const describeHostReport = (
     all: lower.all.map(item => lane(item)!),
     reachedLane: lane(lower.reachedLane),
     pace: stablePace,
-    stale: !upper || lower.stale || upper.stale,
+    // A source-reported stop has no freshness deadline. The host clears it when there is evidence it ended.
+    stale: !hasStopWithoutFigures(report) && (!upper || lower.stale || upper.stale),
     age: upper && lower.age === upper.age ? lower.age : 'read time unverified',
   }
 }
