@@ -15,7 +15,7 @@ const thread = (items: AgentItem[], control?: LeadChatControl, showAnswerRoutes 
   running: false, project: 'project', pending: [], decided: [], ...(control ? { leadControl: control } : {}),
   ...(showAnswerRoutes ? { projectAnswer: text => scrubAnswer(text, [cwd, '/Users/jane'], absent) } : {}),
 }, { home: '/Users/jane', seat: 'Agent' })
-const run = (output: string): AgentItem => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
+const run = (output: string): Extract<AgentItem, { type: 'command' }> => ({ id: itemId('run'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'failed', actions: [], output, exitCode: 1 })
 const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), type: 'fileChange', status: 'completed', changes: [{ path, kind: { type: 'update' }, diff }] })
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
@@ -25,12 +25,18 @@ test('phone work steps show tool names as words and keep invocation data at the 
     id: itemId(`call-${name}`), type: 'toolCall', tool: name, source, status: 'failed',
     args: { query: 'keep this query private' }, error: 'Failed with argument: keep this query private',
   })
-  const steps = work(thread([
+  const result = thread([
     tool('list_files'), tool('mcp__harnessdesk__browser_open', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('mcp__harnessdesk__check_conflicts', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('do_thing', { kind: 'mcp', server: '/Users/jane/private' }),
     tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'),
-  ])).steps
-  assert.deepEqual(steps.map(step => step.title), ['Used List files', 'Used Browser open', 'Used a tool', 'Used a tool'])
-  assert.doesNotMatch(JSON.stringify(steps), /keep this query private|private\.md|sk-proj-/)
+  ])
+  const steps = work(result).steps
+  const labels = ['List files', 'harnessdesk · Browser open', 'harnessdesk · Check who is editing these files', 'Used a tool', 'Used a tool', 'Used a tool']
+  assert.deepEqual(steps.map(step => step.title), labels)
+  const browser = browserDeskResult('workspace/thread/read', result, ['read']) as typeof result
+  assert.deepEqual(work(browser).steps.map(step => step.title), labels)
+  assert.doesNotMatch(JSON.stringify(steps), /keep this query private|\/Users\/jane|private\.md|sk-proj-/)
   assert.ok(steps.every(step => step.failed))
 })
 
@@ -172,6 +178,25 @@ test('command output sends a scrubbed forty-line tail and keeps failure and exit
   assert.equal(step.exitCode, 1)
   assert.equal(step.failed, true)
   assert.equal(threadProjection(result)?.truncated, true)
+})
+
+test('a wide table of command output can be projected within one thread refresh', () => {
+  const padding = ' '.repeat(12_000)
+  const output = Array.from({ length: 40 }, (_, index) => `  ${index}${padding}value\t `).join('\n')
+  const started = performance.now()
+  const result = thread([run(output)])
+  const elapsed = performance.now() - started
+  assert.ok(elapsed < 1_000, `Projecting the table took ${Math.round(elapsed)} ms`)
+  assert.equal(work(result).steps[0]!.output.at(-1), '  39…')
+  assert.equal(threadProjection(result)?.truncated, true)
+})
+
+test('thread refreshes reuse finished command tails and project revised output', () => {
+  const finished = run('done')
+  const first = work(thread([finished])).steps[0]!.output
+  const next = work(thread([finished, run('more')])).steps[0]!.output
+  assert.strictEqual(next, first)
+  assert.deepEqual(work(thread([{ ...finished, output: 'recovered' }])).steps[0]!.output, ['recovered'])
 })
 
 test('a run step carries its whole command as an approval shows it, and none where it may hold a secret', () => {

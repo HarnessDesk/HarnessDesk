@@ -720,7 +720,7 @@ test('a phone reads a Team’s Run at Read and stops it at Run, once per key, wi
     // The list carries the same Run in its light form, so the list and the page agree.
     const item = (await reader.request('workspace/read', {})).result.items.find((one: PhoneWorkItem) => one.id === TEAM)
     assert.deepEqual(item.team.run, { id: 'run-1', state: 'running', needs: 0, fromPhone: true,
-      path: [{ name: 'Writer', state: 'working' }, { name: 'Verify', state: 'future' }, { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' }] })
+      path: [{ name: 'Writer', state: 'working' }, { name: 'Verify', state: 'future' }, { name: 'Reviewer', state: 'future' }, { name: 'Merge the reviewed change', state: 'future' }] })
     // A read-only phone reads; it does not stop. A Team it names that has no Run is refused in a sentence.
     assert.equal((await reader.request('workspace/team/stop', { id: TEAM, run: 'run-1', key: key(9) })).error.code, 'tierNotGranted')
     const missing = await reader.request('workspace/team/run/read', { id: 'goal-unknown' })
@@ -801,7 +801,7 @@ test('a check that failed on the commit the change is on is said as failed, with
     assert.deepEqual(run.checks[0], { name: 'verify', command: 'pnpm test', state: 'failed', exit: 1, outcome: 'fail', commit: COMMIT, at: 5 }, 'that it failed, and nothing it printed')
     const listed = (await phone.request('workspace/read', {})).result
     assert.deepEqual(listed.items[0].team.run, { id: 'run-1', state: 'checks-failed', needs: 0, fromPhone: true,
-      path: [{ name: 'Writer', state: 'done' }, { name: 'Verify', state: 'done' }, { name: 'Reviewer', state: 'future' }, { name: 'Referee', state: 'future' }] })
+      path: [{ name: 'Writer', state: 'done' }, { name: 'Verify', state: 'done' }, { name: 'Reviewer', state: 'future' }, { name: 'Merge the reviewed change', state: 'future' }] })
     for (const sent of [run, listed]) assert.ok(!JSON.stringify(sent).includes('not ok 3') && !JSON.stringify(sent).includes('1 failed'))
     phone.close()
   } finally { await d.done() }

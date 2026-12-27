@@ -1,10 +1,10 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, toolWords } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, transcriptToolTitle } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PlanStep, Session, SessionQueue, SplitText, Turn, UserContent,
+  PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
@@ -639,6 +639,16 @@ const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
   return view.tooLong ? 'This command is too long. Review it on the desk.' : 'Hidden: it may hold a secret. Review it on the desk.'
 }
 
+/** The command view uses "~" for home and may leave another spelling of the same path. */
+const namesHomePath = (command: string, home: string | null | undefined): boolean => {
+  const line = command.replaceAll('\\', '/')
+  if (line.includes('~/')) return true
+  const folder = home?.replaceAll('\\', '/').replace(/\/+$/, '')
+  if (!folder) return false
+  const literal = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`${literal}(?=$|[/\\s"'\`;|&()<>])`, 'i').test(line)
+}
+
 /**
  * One pending approval as the phone draws it, and the buttons it may press. Null for an approval a phone cannot
  * answer at all (a structured question), which the thread says in a sentence instead.
@@ -655,12 +665,15 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 
   let title: string, command: string, highRisk: boolean, readable = true, runsChecks = false
   let files: PhoneWorkFileChange[] | undefined
-  if (approval.type === 'command' && approval.kind !== 'stdin') {
-    const view = commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
+  const shell = ((approval.type === 'command' && approval.kind !== 'stdin') ||
+    (approval.type === 'permission' && approval.asks === 'command')) ? approval : undefined
+  if (shell) {
     title = 'Run a command'
-    readable = view.whole
-    command = shownCommand(view)
-    const kind = view.whole ? lowRiskCommandKind(approval.command, approval.cwd) : null
+    const view = shell.command === undefined ? null : commandForApproval(shell.command, shell.cwd, context.home, hasSecret)
+    const privatePath = view?.whole && namesHomePath(view.text, context.home)
+    readable = view?.whole === true && !privatePath
+    command = view && !privatePath ? shownCommand(view) : 'Review the command on the desk.'
+    const kind = readable && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
     highRisk = kind === null
     runsChecks = kind === 'run'
   } else if (approval.type === 'command') {
@@ -668,13 +681,6 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     title = 'Type into a running command'
     readable = false
     command = `${commandTitle(approval.command)} (what is typed is hidden)`
-    highRisk = true
-  } else if (approval.type === 'permission' && approval.asks === 'command') {
-    title = 'Run a command'
-    const view = approval.command === undefined ? null : commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
-    // Permission summaries already keep outside paths off the phone. Only show the command if it needs no such masking.
-    readable = !!view?.whole && scrubProjectText(view.text, '', view.text.length) === view.text
-    command = view && (!view.whole || readable) ? shownCommand(view) : 'Review the command on the desk.'
     highRisk = true
   } else if (approval.type === 'fileChange') {
     title = `Change ${plural(approval.changes.length, 'file')}`
@@ -733,7 +739,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   // The warning mark: every request that is not a plain command keeps it whenever it needs the closer look (typed
   // input, a write outside the project or over a secret, a deletion, a change of what the agent may do). A command
   // keeps it only for what `commandNeedsCaution` names.
-  const caution = highRisk && (approval.type !== 'command' || approval.kind === 'stdin' || !readable || !!approval.extraGrants?.length || commandNeedsCaution(approval.command, approval.cwd))
+  const caution = highRisk && (!shell || shell.command === undefined || !readable || !!approval.extraGrants?.length || commandNeedsCaution(shell.command, shell.cwd))
 
   return {
     readable,
@@ -805,12 +811,8 @@ const step = (id: string, kind: PhoneWorkStep['kind'], title: string, rest: Part
   id, kind, title, files: [], failed: false, output: [], todos: [], ...rest,
 })
 
-const boundedLine = (text: string, cwd: string, noteTruncated: () => void): string => {
-  const whole = scrubProjectText(text, cwd, Infinity)
-  const shown = scrubProjectText(text, cwd, 300)
-  if (shown !== whole) noteTruncated()
-  return shown
-}
+const boundedLine = (text: string, cwd: string, noteTruncated: () => void): string =>
+  scrubProjectText(text, cwd, 300, noteTruncated)
 
 const outputTail = (output: string, cwd: string, noteTruncated: () => void): string[] => {
   if (!output) return []
@@ -826,6 +828,23 @@ const outputTail = (output: string, cwd: string, noteTruncated: () => void): str
     shown.push(text)
   }
   return shown.reverse()
+}
+
+// Transcript updates keep unchanged items by reference. Keep just the scrubbed tail with each finished item.
+const finishedTails = new WeakMap<CommandItem, { cwd: string; output: string; tail: readonly string[]; truncated: boolean }>()
+const commandOutputTail = (item: CommandItem, cwd: string, noteTruncated: () => void): readonly string[] => {
+  const output = item.output ?? ''
+  if (!output || item.status === 'inProgress') return outputTail(output, cwd, noteTruncated)
+  const kept = finishedTails.get(item)
+  if (kept?.cwd === cwd && kept.output === output) {
+    if (kept.truncated) noteTruncated()
+    return kept.tail
+  }
+  let truncated = false
+  const tail = Object.freeze(outputTail(output, cwd, () => { truncated = true }))
+  finishedTails.set(item, { cwd, output, tail, truncated })
+  if (truncated) noteTruncated()
+  return tail
 }
 
 /**
@@ -844,12 +863,12 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, 
   // Declined at its approval: it never ran, and it did not fail. Said as the desk's row says it, never "Ran …".
   if (item.status === 'declined') return step(String(item.id), 'run', `Declined to run ${commandTitle(item.command)}`)
   if (cutOffRun(item, turn)) {
-    return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: outputTail(item.output ?? '', cwd, noteTruncated) })
+    return step(String(item.id), 'run', `${CUT_OFF_RUN}${commandTitle(item.command)} finished`, { output: commandOutputTail(item, cwd, noteTruncated) })
   }
   const action = item.actions[0]
   const failed = typeof item.exitCode === 'number' ? item.exitCode !== 0 : item.status === 'failed'
   const common: Partial<PhoneWorkStep> = {
-    ...(failed && action && ['read', 'listFiles', 'search'].includes(action.type) ? { detail: commandTitle(item.command), output: outputTail(item.output ?? '', cwd, noteTruncated) } : {}),
+    ...(failed && action && ['read', 'listFiles', 'search'].includes(action.type) ? { detail: commandTitle(item.command), output: commandOutputTail(item, cwd, noteTruncated) } : {}),
     failed, ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
   }
   if (action?.type === 'read') return step(String(item.id), 'read', `Read ${scrub(action.name, 60) || 'a file'}`, { ...common, files: [projectPath(action.path, cwd)] })
@@ -860,17 +879,17 @@ const commandStep = (item: CommandItem, cwd: string, noteTruncated: () => void, 
     return step(String(item.id), 'search', 'Searched the code', empty ? { ...common, failed: false, detail: 'No matches' } : common)
   }
   const command = shown(item.command, item.cwd)
-  return step(String(item.id), 'run', commandTitle(item.command), { ...common, ...(command ? { command } : {}), output: outputTail(item.output ?? '', cwd, noteTruncated) })
+  return step(String(item.id), 'run', commandTitle(item.command), { ...common, ...(command ? { command } : {}), output: commandOutputTail(item, cwd, noteTruncated) })
 }
 
 /** A cut-off write's step: no counts, like a proposal, but not one — nothing waits on it now. */
 const CUT_OFF_EDIT = 'Stopped before editing '
 
 /** An adapter can put a whole command or path in this field. Only names reach a phone. */
-const toolTitle = (tool: string, hasSecret: (text: string) => boolean): string => {
-  if (!/^[a-z][a-z0-9_-]{0,79}$/i.test(tool) || scrub(tool, 80) !== tool || hasSecret(tool)) return 'Used a tool'
-  const words = toolWords(tool)
-  return words ? `Used ${words}` : 'Used a tool'
+const toolTitle = (item: ToolCallItem, hasSecret: (text: string) => boolean): string => {
+  const safeName = (name: string) => /^[a-z][a-z0-9_-]{0,79}$/i.test(name) && scrub(name, 80) === name && !hasSecret(name)
+  if (!safeName(item.tool) || (item.source.kind === 'mcp' && !safeName(item.source.server))) return 'Used a tool'
+  return transcriptToolTitle(item)
 }
 
 const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting: ReadonlySet<string>, turn: Turn, shown: CommandShown, hasSecret: (text: string) => boolean): PhoneWorkStep | null => {
@@ -897,7 +916,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
         files: merged.map(file => file.path), added, removed, failed: item.status === 'failed', ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
       })
     }
-    case 'toolCall': return waiting.has(id) ? null : step(phoneRowId(['tool', id]), 'run', toolTitle(item.tool, hasSecret), {
+    case 'toolCall': return waiting.has(id) ? null : step(phoneRowId(['tool', id]), 'run', toolTitle(item, hasSecret), {
       failed: effectiveItemStatus(item) !== 'declined' && (effectiveItemStatus(item) === 'failed' || !!item.error), ...(seconds(item) !== undefined ? { seconds: seconds(item)! } : {}),
     })
     case 'subagent': {
@@ -906,8 +925,7 @@ const stepOf = (item: AgentItem, cwd: string, noteTruncated: () => void, waiting
     }
     case 'webSearch': return step(id, 'search', 'Searched the web', { detail: scrub(item.query, 100), failed: item.status === 'failed' })
     case 'plan': {
-      const detail = scrubText(item.text, 8000)
-      if (detail !== scrubText(item.text, Infinity)) noteTruncated()
+      const detail = scrubText(item.text, 8000, noteTruncated)
       return step(id, 'todo', 'Wrote a plan', { detail })
     }
     case 'image': return step(id, 'read', item.generated ? 'Made an image' : 'Looked at an image')
@@ -1025,8 +1043,7 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitTe
     ...verified.map(block => leadMessageWords(block.text)),
     split.text,
   ].filter(Boolean).join('\n') : split.text
-  const text = scrubText(source)
-  if (text !== scrubText(source, Infinity)) noteTruncated()
+  const text = scrubText(source, undefined, noteTruncated)
   const attachments = item.content.flatMap((part: UserContent) => {
     if (part.type === 'image') return [scrub(part.name ?? 'Image', 60) || 'Image']
     if (part.type === 'localImage') return [scrub(basename(part.path), 60) || 'Image']
@@ -1036,8 +1053,7 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitTe
 }
 
 const noticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
-  const safe = scrubText(text)
-  if (safe !== scrubText(text, Infinity)) noteTruncated()
+  const safe = scrubText(text, undefined, noteTruncated)
   // Older phones read the note as Markdown. Keep the words literal.
   return { type: 'agent', id, notice: true, markdown: safe.replace(/[\\`*_~[\]<>&]/g, '\\$&') }
 }
@@ -1124,8 +1140,8 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
       const text = turn.items.some(isWalkthroughPrompt) ? walkthroughChatText(item.text) || 'The walkthrough is in Review on the computer.' : item.text
       const answer = projectAnswer?.(text)
-      const markdown = answer?.markdown ?? scrubText(text)
-      if (answer?.truncated ?? markdown !== scrubText(text, Infinity)) noteTruncated()
+      const markdown = answer?.markdown ?? scrubText(text, undefined, noteTruncated)
+      if (answer?.truncated) noteTruncated()
       if (markdown !== '') turns.push({ type: 'agent', id: rowId('agent', position), markdown })
       continue
     }

@@ -91,7 +91,7 @@ export * from './browser.js'
 export * from './phone-signin.js'
 export * from './screen.js'
 export {
-  bareToolName, toolWords, wireNameOf, toolSentences, isPlanTool, toolSentence,
+  bareToolName, toolWords, wireNameOf, toolSentences, isPlanTool, toolSentence, transcriptToolTitle,
   shortestUniquePathLabels, toolsOfPlugin, BOARD_TOOL_PHRASES, boardToolPhrase,
   shellCommandOf as shellCommandLineOf, type ToolSentenceDetail,
 } from './tool-names.js'

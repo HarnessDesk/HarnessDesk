@@ -335,6 +335,29 @@ test('phone approval text refuses secret-bearing or unparseable wrappers', () =>
   }
 })
 
+test('phone approval text distinguishes long test names and paths from credentials', () => {
+  const name = 'replyRefusalIsVisibleIndependentlyOfComposerRecovery'
+  for (const command of [
+    `xcodebuild test -only-testing:LeadKitTests/SessionControlsTests/${name}`,
+    `swift test --filter ${name}`,
+    'node --test packages/server/test/fixtures/session-controls/reply-refusal.test.js',
+  ]) {
+    assert.deepEqual(commandForApproval(command, cwd, null, () => false), { text: command, whole: true })
+  }
+  for (const secret of [
+    'sk-abcdefghijklmnop', // hd-secrets-ok: a synthetic key shape
+    'TOKEN=example',
+    'notHex7'.repeat(7),
+    'Nb9czDE4b8yRwqYK5Vrc/vdskgH56xr0OhUaeKjI3ju',
+    `tests/${'12ab'.repeat(16)}/test.swift`,
+    `tests/${'AaBbCcDd'.repeat(8)}/test.swift`,
+  ]) {
+    assert.deepEqual(commandForApproval(`echo "${secret}"`, cwd, null, () => false), { text: '', whole: false })
+  }
+  assert.deepEqual(commandForApproval(`node cli.js --access-token "${name}"`, cwd, null, () => false), { text: '', whole: false })
+  assert.deepEqual(commandForApproval(`git show ${'12ab'.repeat(10)}`, cwd, null, () => false), { text: 'git show …', whole: true })
+})
+
 test('the home directory never becomes a project display name', () => {
   assert.equal(folderName(homedir()) === null, true)
   assert.equal(folderName(`${homedir()}/`) === null, true)

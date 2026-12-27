@@ -1,6 +1,7 @@
 import { unwrapGitCommand } from './git-steer.js'
 import { FLOW_BOARD_TOOL_NAMES } from './approval.js'
 import type { CapabilityContribution, PluginInstance } from './capability.js'
+import type { ToolCallItem } from './items.js'
 
 /**
  * A tool call, said the way a person would say it.
@@ -193,6 +194,32 @@ export const toolSentence = (
   detail
     ? detailedSentence(tool, detail)
     : sentences.get(bareToolName(tool)) ?? sentences.get(tool) ?? toolWords(tool)
+
+/** Board mechanics read as actions. The exact identifier stays inside the opened tool row. */
+const BOARD_TITLES: Readonly<Partial<Record<string, string>>> = {
+  list_intents: 'Read the task list', add_intent: 'Add a task',
+  claim_work: 'Pick up a task', claim_next: 'Pick up the next task',
+  check_conflicts: 'Check who is editing these files', complete_claim: 'Finish the task',
+  commit_work: 'Save the changes in Git', release_claim: 'Return the task',
+  get_context: 'Read the previous result', get_team_status: 'See what the team is doing',
+  await_work: 'Wait for a task', await_member: 'Wait for another agent',
+  review_candidates: 'Read the changes to review', record_review: 'Save the review',
+  raise_finding: 'Report a problem', repair_finding: 'Report a fix',
+  decide_finding: 'Check a reported fix', list_findings: 'Read the reported problems',
+  run_check: 'Run the check',
+}
+
+/** The transcript's tool label, with the MCP server named where it supplied the tool. */
+export const transcriptToolTitle = (
+  { tool, source }: Pick<ToolCallItem, 'tool' | 'source'>,
+  fallback = toolWords(tool),
+): string => {
+  const board = source.kind === 'mcp' ? source.server === 'harnessdesk'
+    : source.kind === 'dynamic' && (source.namespace === 'hd_team' || source.namespace === 'team')
+  const name = bareToolName(tool).replace(/^team_/, '')
+  const title = board && Object.hasOwn(BOARD_TITLES, name) ? BOARD_TITLES[name] ?? fallback : fallback
+  return source.kind === 'mcp' ? `${source.server} · ${title}` : title
+}
 
 /**
  * The shortest suffix of each path that still names only that path.

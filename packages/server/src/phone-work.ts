@@ -16,7 +16,7 @@ import {
 } from '@harnessdesk/protocol'
 import { assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
-import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText } from './phone-redact.js'
+import { folderName, phoneAppliesAtDesk, phoneProposalLine, phoneSecretName, scrub, scrubAnswer, scrubText, tidyText } from './phone-redact.js'
 import { isShellProjectIdentity } from './shell-project.js'
 import { isManagedChatFolder } from './chats.js'
 import { canonicalPath } from './path-identity.js'
@@ -1544,7 +1544,7 @@ export class PhoneWork {
     try { seen = await look(found.run, found.card) } catch (error) {
       return { key, ...said('checkBusy', scrub(error instanceof Error ? error.message : '', 200) || 'This check cannot be run again now.') }
     }
-    if (scrubText(seen.command, CHECK_COMMAND) !== seen.command.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()) {
+    if (scrubText(seen.command, CHECK_COMMAND) !== tidyText(seen.command)) {
       return { key, ...said('commandHidden', 'This check’s command cannot be shown whole on a phone. Run it again on the desk.') }
     }
     const expiresAt = this.#ports.now() + CHECK_LOOK_MS

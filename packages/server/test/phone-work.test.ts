@@ -379,10 +379,10 @@ test('names and folders that usually hold secrets need the closer look wherever 
 
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
-  const plain = assessApproval(command(`cat ${CWD}/src/a.ts ${HOME}/notes.txt`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
-  assert.equal(plain.turn.command, 'cat ./src/a.ts ~/notes.txt')
+  const plain = assessApproval(command(`cat ${CWD}/src/a.ts /etc/hosts`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
+  assert.equal(plain.turn.command, 'cat ./src/a.ts /etc/hosts')
   assert.equal(plain.turn.why, 'needs …')
-  assert.equal(plain.turn.highRisk, true, 'a read of the home folder is outside the project')
+  assert.equal(plain.turn.highRisk, true, 'a read outside the project is high risk')
   assert.equal(plain.turn.sessionGrant, undefined)
 
   const test_ = assessApproval(command('pnpm test'), CWD, ctx)!
@@ -431,21 +431,28 @@ test('sensitive text, oversized commands and typed input require desktop approva
 
 test('phone and browser can read and allow a whole 4,000-character command once', async () => {
   const full = `printf "${'first\n'.padEnd(3_987, '界 ')}last"`
+  const testSelector = 'xcodebuild test -only-testing:LeadKitTests/SessionControlsTests/replyRefusalIsVisibleIndependentlyOfComposerRecovery'
   assert.equal(full.length, 4_000)
   const shellPermission = (text: string | undefined): Approval => ({
     id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command',
     summary: 'Run the layout check', cwd: CWD, ...(text === undefined ? {} : { command: text }), options: [allow, deny],
   })
-  for (const ask of [command(full), shellPermission(full)]) {
+  for (const text of [full, 'git status --short 2>/dev/null', 'cat /private/other/note.txt', 'git status --short']) {
+    const views = [command(text, { options: [allow, deny] }), shellPermission(text)]
+      .map(ask => assessApproval(ask, CWD, { home: HOME, seat: 'Agent A' }))
+    assert.deepEqual(views[1], views[0])
+  }
+  for (const [ask, expected] of [full, testSelector, 'git status --short 2>/dev/null', 'cat /private/other/note.txt']
+    .flatMap(text => [[command(text), text], [shellPermission(text), text]] as const)) {
     const r = rig()
     r.setPending([ask])
     const thread = await r.work.threadReadForPhone({ id: key })
     const row = thread.turns.find(turn => turn.type === 'approval')!
-    assert.equal(row.command, full)
+    assert.equal(row.command, expected)
     assert.equal(row.allowAtDesk, undefined)
     const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'answer']) as typeof thread
     const card = browser.turns.find(turn => turn.type === 'approval')!
-    assert.equal(card.command, full)
+    assert.equal(card.command, expected)
     assert.equal(card.allowAtDesk, undefined)
     await r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' })
     assert.equal(r.responded[0]?.decision.optionId, 'allow')
@@ -455,12 +462,15 @@ test('phone and browser can read and allow a whole 4,000-character command once'
   assert.equal(over.length, 4_001)
   const secret = `echo "${'layout '.repeat(500)}sk-abcdefghijklmnop"`
   const rawOver = full.replace('first', `${CWD}/x`)
-  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined), shellPermission('cat /private/other/note.txt')]) {
+  const home = `cat "${HOME}/private notes.txt"`
+  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined),
+    ...[home, 'cat ~/private-notes.txt', `cat "${HOME.toUpperCase()}/private-notes.txt"`]
+      .flatMap(text => [command(text), shellPermission(text)])]) {
     const r = rig()
     r.setPending([ask])
     const row = (await r.work.threadReadForPhone({ id: key })).turns.find(turn => turn.type === 'approval')!
     assert.equal(row.allowAtDesk, true)
-    assert.doesNotMatch(row.command, /界|layout layout|sk-abc|\/private\/other/)
+    assert.doesNotMatch(row.command, /界|layout layout|sk-abc|private.notes\.txt/)
     await assert.rejects(r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' }), /too long or too sensitive/)
     assert.equal(r.responded.length, 0)
     await r.work.approvalDecide({ id: row.id, session: key, allow: false })
@@ -729,7 +739,7 @@ test('a conversation is read as what was asked, answered and done, with bounded 
   assert.deepEqual(you.attachments, ['shot.png'])
   assert.equal(agent.markdown, 'Done. I edited …. Ask … if it breaks.')
   assert.deepEqual(work.steps.map((one: any) => [one.kind, one.title]), [
-    ['thought', 'Looking at the sign-in code first.'], ['run', 'rg'], ['run', 'pnpm test'], ['edit', 'Edited 2 files'], ['run', 'Used tracker'], ['todo', 'Plan'],
+    ['thought', 'Looking at the sign-in code first.'], ['run', 'rg'], ['run', 'pnpm test'], ['edit', 'Edited 2 files'], ['run', 'tracker · Do thing'], ['todo', 'Plan'],
   ])
   // The desk's own count (`turnWorkCounts`, the desktop fold line's): edits first, a tool call is a tool, and the plan.
   assert.equal(work.summary, 'Edited 2 files, ran 2 commands, called 1 tool, updated the plan')
