@@ -87,7 +87,7 @@ test('phone and browser can decide a readable tool call once, with the entire ca
   await assert.rejects(r.work.approvalDecide({ id: card.id, session: key, allow: true }), /not waiting any more/)
 
   for (const [index, value] of [
-    undefined, 'scheme: "sk-placeholderSecret123"', 'path: "/outside/private.txt"', 'path: "/private"',
+    undefined, 'scheme: "sk-placeholderSecret123"', 'path: "/outside/private.txt"', 'path: "/private"', // hd-secrets-ok: made up
     'path: "file:///etc/hosts"', 'path: "C:\\\\Users\\\\Jane"', `scheme: "${'test '.repeat(400)}"`,
   ].entries()) {
     r.setPending([{ ...base, id: approvalId(`hidden-tool-${index}`), facts: value === undefined ? facts : [...facts, { label: 'Arguments', value }] }])

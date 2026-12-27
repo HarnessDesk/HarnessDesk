@@ -908,6 +908,10 @@ const PATTERN_SYMBOL_AXES: Readonly<Record<string, CatalogSymbolAxes>> = {
  * names the mechanism and the registered presentation that exercises it. */
 export const CATALOG_EXPORT_EXEMPTIONS = [
   {
+    export: 'packages/ui/src/design/patterns/Notices.tsx#dismissToast',
+    reason: 'dismissToast closes one notice by its id without rendering; the registered Notices renders the notice it closes.',
+  },
+  {
     export: 'packages/ui/src/design/patterns/AgentCard.tsx#AgentCardModeContext',
     reason: 'AgentCardModeContext carries the card presentation mode; the registered AgentCard renders its full and facts-only anatomy.',
   },

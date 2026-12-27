@@ -19327,7 +19327,7 @@ export class Host {
       })
     }
     const projectBinding = (root: string) => {
-      const entry = this.#state.state.workspaces.find(one => one.path === root)
+      const entry = this.#state.state.workspaces.find(one => samePath(one.path, root))
       return entry && savedWorkspaceBinding(entry)
     }
     return this.#phoneWork = new PhoneWork({

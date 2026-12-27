@@ -29,7 +29,7 @@ test('phone work steps show tool names as words and keep invocation data at the 
     tool('list_files'), tool('mcp__harnessdesk__browser_open', { kind: 'mcp', server: 'harnessdesk' }),
     tool('mcp__harnessdesk__check_conflicts', { kind: 'mcp', server: 'harnessdesk' }),
     tool('do_thing', { kind: 'mcp', server: '/Users/jane/private' }),
-    tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'),
+    tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'), // hd-secrets-ok: made up
   ])
   const steps = work(result).steps
   const labels = ['List files', 'harnessdesk · Browser open', 'harnessdesk · Check who is editing these files', 'Used a tool', 'Used a tool', 'Used a tool']

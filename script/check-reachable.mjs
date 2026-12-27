@@ -125,6 +125,8 @@ const UNREACHED = {
     'likewise — a paired phone reads the writing seat\u2019s change; the window opens Review on the seat',
   'workspace/team/stop':
     'likewise — a paired phone stops a Team\u2019s Run under its own key; the window stops with flow/execution/stop',
+  'workspace/session/continueInCopy':
+    'For a paired phone: continues a conversation another app holds in a copy, once per key (docs/phone-actions.md). The window has `session/fork`.',
   'workspace/session/steer':
     'For a paired phone: adds the person’s words to the turn that is running, once per key (docs/phone-actions.md). The window has `turn/steer`.',
   'workspace/session/unread':
