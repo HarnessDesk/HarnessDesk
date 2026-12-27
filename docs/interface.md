@@ -3035,11 +3035,11 @@ pixels. A 400px reading column is protected in this order:
   700px with a 280px panel, main and panel stand side by side with 419px for
   reading (the 1px divider between them is counted). When the panel covers main, that conversation is out of reach as it
   is under the floating sidebar; putting the panel away gives it back.
-- **The details rail floats under 1100px.** Below `FRAME.fold.railFloats` (1100px) the
-  Conversation details rail takes no column: opened from its button it floats over the
-  conversation, so the transcript keeps the window's width. At 1100px and above it docks beside
-  the thread as before, and it still floats whenever its column would leave the thread under
-  its reading minimum.
+- **Conversation Details keep the transcript and its controls in reach.** In a
+  narrow window (below 1000px), Details sits below the conversation and both
+  regions scroll independently. From 1000px it floats if the window is below
+  1100px or a Details column would leave too little reading width. With room
+  beside the conversation, Details takes its own column.
 - **Team Work and Home keep their content clear of Details.** The rail takes
   its own column while there is room beside the page. In narrower windows
   it sits below the page, where both regions can scroll independently.
