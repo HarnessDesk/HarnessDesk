@@ -303,6 +303,57 @@ describe('which agents a usage read has finished for (#2111 review rounds 3 and 
     answer([])
     await vi.waitFor(() => expect(store.getSnapshot().usageAsked).toContain(runtimeId('cursor')))
   })
+
+  it("drops the previous registration's usage and asks again after a remove and re-add", async () => {
+    const runtime = runtimeId('fixture')
+    const add = (): void => push({
+      method: 'runtime/added',
+      params: { info: { id: runtime, presentation: { name: 'Fixture' }, capabilities: {} } },
+    } as WireNotification)
+    const first = report('first', 25, runtime)
+    const second = report('second', 70, runtime)
+    answers['usage/reports'] = [first]
+    add()
+    await vi.waitFor(() => expect(store.getSnapshot().usage).toEqual([first]))
+    expect(store.getSnapshot().usageAsked).toEqual([runtime])
+
+    let answerPrevious!: (reports: UsageReport[]) => void
+    let answerReplacement!: (reports: UsageReport[]) => void
+    answers['usage/refresh'] = new Promise(resolve => { answerPrevious = resolve })
+    answers['usage/reports'] = new Promise(resolve => { answerReplacement = resolve })
+    const request = vi.mocked(store.transport.request)
+    const pending = store.refreshUsage(runtime)
+    request.mockClear()
+
+    push({ method: 'runtime/removed', params: { runtime } })
+    expect(store.getSnapshot().usage).toEqual([])
+    expect(store.getSnapshot().usageAsked).toEqual([])
+    add()
+    expect(request).toHaveBeenCalledWith('usage/reports', {})
+
+    answerPrevious([first])
+    await pending
+    expect(store.getSnapshot().usage).toEqual([])
+    expect(store.getSnapshot().usageAsked).toEqual([])
+    answerReplacement([second])
+    await vi.waitFor(() => expect(store.getSnapshot().usage).toEqual([second]))
+    expect(store.getSnapshot().usageAsked).toEqual([runtime])
+  })
+
+  for (const method of ['usage/refresh', 'usage/reports'] as const) {
+    it(`keeps a ${method} answer that was asked for before a reconnect's sync`, async () => {
+      seatTwoAccounts()
+      let answer!: (reports: UsageReport[]) => void
+      answers[method] = new Promise(resolve => { answer = resolve })
+      // Made while the link was down: it is sent only once the socket opens, and the host's sync comes first.
+      const pending = method === 'usage/refresh' ? store.refreshUsage() : store.loadUsage()
+      push({ method: 'sync', params: { sessions: [], runtimes: store.getSnapshot().runtimes } } as unknown as WireNotification)
+      answer([report('work', 40)])
+      await pending
+      expect(store.getSnapshot().usage).toEqual([report('work', 40)])
+      expect(store.getSnapshot().usageAsked).toEqual([runtimeId('codex'), runtimeId('codex-2')])
+    })
+  }
 })
 
 describe('a notice the first read of a window no longer bears out (#2111 review round 4)', () => {

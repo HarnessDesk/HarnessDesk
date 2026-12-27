@@ -138,7 +138,12 @@ or sending another reply. The same key cannot start a different action.
 - A Flow step's question in the inbox is pointed at the desk ("Continue on
   desktop") only when this phone cannot answer it: it may not answer, or the
   question does not reach it whole.
-- The Lead's timetable names each task's project, never its folder's path.
+- The Lead's timetable and the Lead's window (its thread, the contract in
+  force and every plan card) name the project, never its folder's path. A
+  worker's request and a saved approval still say which file or folder they
+  are about, because that is what the person answers.
+- The work board that answers a phone's change to it is the one the workspace
+  sends, in the same scrubbed words.
 
 ## Not here
 

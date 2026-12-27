@@ -133,7 +133,7 @@ test('an unconfirmed mention stop exposes a new person-authorized cleanup withou
     { originKey: 'trigger-firing-1', goalStartedSeq: s.journal.state.goalStartedSeq }), true)
   const view = await s.call('lead/thread/read')
   assert.equal(parseLeadWindowProjection(JSON.parse(JSON.stringify(view))).canStop, true)
-  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision - 1 }), code('lead-revision-stale'))
+  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision + 1 }), code('lead-revision-stale'))
   assert.equal(effects, 0)
   const stopped = await s.call('lead/stop', { expectedRevision: view.revision })
   assert.equal(effects, 1, 'the new person Stop authorizes ordinary cleanup')
@@ -2083,6 +2083,81 @@ test('a Lead request re-reads worker spend first, and a refusal over unknown spe
   const read = await s.call('lead/thread/read')
   assert.equal(s.journal.state.phase, 'waiting-for-user')
   assert.equal(read.waitReason, 'lead-budget-unknown')
+})
+
+test('Stop lets an earlier card decision finish while its usage read is held', async () => {
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const s = await rig({ controls: { meterSpend: () => { enter(); return held } } })
+  await s.journal.changeBudgetCaps({ usdMicros: 200_000, rounds: 5 }, { id: 'raise', revision: 1 }, 100)
+  const view = await s.call('lead/thread/read')
+  const card = s.journal.state.cards.at(-1)!
+  assert.equal(card.type, 'budget-change')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: card.type, expectedRevision: card.revision,
+    contractDigest: card.contractDigest, choice: 'decline' })
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, deciding.then(() => assert.fail('decision did not wait for usage'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    const stopped = await within(response)
+    assert.equal(stopped.thread.state, 'stopped')
+    assert.ok((await deciding).revision > view.revision)
+    assert.equal(s.journal.state.phase, 'stopped')
+  } finally { release(); await Promise.allSettled([deciding, stopping]); await s.controls.idle(); s.controls.close() }
+})
+
+test('Stop answers while a detached request is still waiting for usage', async () => {
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const s = await rig({ configured: true, controls: { meterSpend: () => { enter(); return held } } })
+  let stopping: Promise<unknown> | undefined
+  try {
+    const sent = await s.call('lead/thread/send', { idempotencyKey: 'held-usage', text: 'Inspect the check' })
+    await within(entered)
+    const response = s.call('lead/stop', { expectedRevision: sent.revision })
+    stopping = response
+    const stopped = await within(response)
+    assert.equal(stopped.thread.state, 'stopped')
+    assert.equal(stopped.requestInFlight, false)
+    assert.deepEqual(s.sends, [])
+  } finally { release(); await Promise.allSettled([stopping]); await s.controls.idle(); s.controls.close() }
+  assert.deepEqual(s.sends, [])
+})
+
+test('Stop refuses a revision from the goal replaced by the send ahead of it', async t => {
+  const s = await rig({ configured: true }); t.after(() => s.controls.close())
+  await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  const view = await s.call('lead/thread/read')
+  const sending = s.call('lead/thread/send', { idempotencyKey: 'replacement', text: 'Inspect the next check' })
+  await assert.rejects(s.call('lead/stop', { expectedRevision: view.revision }), code('lead-revision-stale'))
+  await sending; await s.controls.idle()
+  assert.ok(s.journal.state.goalStartedSeq > view.revision)
+  assert.notEqual(s.journal.state.phase, 'stopped')
+})
+
+test('Stop refuses a revision from an earlier goal when an older checkpoint does not say where this one began', async t => {
+  const s = await rig()
+  await s.journal.stop(); await s.journal.runStopEffects(async () => {})
+  const earlier = s.journal.state.seq
+  await s.journal.beginGoal('logical-2', 100)
+  await s.journal.appendMessage('second', 'Inspect the next check', 'person')
+  s.controls.close()
+  const saved: any = structuredClone(leadCheckpoint(s.journal.state, '0'.repeat(64)))
+  delete saved.state.goalStartedSeq
+  const later: LeadJournalRecord[] = []
+  const journal = await createLeadJournal({ async read() { return later }, async append(record: LeadJournalRecord) { later.push(record) }, checkpoint: () => parseLeadCheckpoint(saved).state })
+  assert.equal(journal.state.goalStartedSeq, 0)
+  const { LeadControls } = await controlsModule()
+  const controls = new LeadControls({ journal, service: s.service, project, model: 'fixture-model', now: () => 100, nextId: () => 'card', push: () => {} })
+  t.after(() => controls.close())
+  const view = await controls.readThread()
+  await assert.rejects(controls.stop({ expectedRevision: earlier }), code('lead-revision-stale'))
+  assert.notEqual(journal.state.phase, 'stopped')
+  await journal.appendMessage('third', 'And the one after', 'person')
+  assert.equal((await controls.stop({ expectedRevision: view.revision })).thread.state, 'stopped', 'what was shown since it opened still stops it')
 })
 
 test('turning the limit Off releases a thread held only by an unreadable cost, and sends nothing itself', async () => {

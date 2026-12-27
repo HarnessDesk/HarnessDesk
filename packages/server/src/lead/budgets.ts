@@ -115,7 +115,7 @@ export class LeadBudgets implements FlowLeadGuard {
   async prepareSecondLook(run: StoredFlowExecution, key: string, round: number): Promise<void> {
     const journal = this.#journal(run), contract = journal.state.contract
     if (!contract || !await this.port.member(contract.project)) throw new Error('lead-second-look-not-approved')
-    await this.meter(journal)
+    await this.#untilStopped(journal, this.meter(journal))
     const state = journal.state, consent = state.consent, budget = state.budget!, roundId = leadRoundId(run.id, round)
     const owned = state.runs.some(owned => owned.runId === run.id && owned.teamId === run.goal && owned.correlationId === run.lead!.startId)
     if (!owned || state.contract?.digest !== contract.digest || !consent || consent.contractDigest !== contract.digest ||
@@ -161,7 +161,7 @@ export class LeadBudgets implements FlowLeadGuard {
   }
   async prepareRepair(run: StoredFlowExecution, key: string, round: number): Promise<void> {
     const journal = this.#journal(run), state = journal.state, op = state.handbacks.at(-1)
-    await this.meter(journal)
+    await this.#untilStopped(journal, this.meter(journal))
     if (!op || op.key !== key || op.round !== round || op.runId !== run.id || op.teamId !== run.goal || op.stage !== 'prepared' || !state.follow[op.kind] ||
       state.pr?.state !== 'open' || state.pr.branchOwner === 'person' || state.handbackLimit || state.recoveryBlocked ||
       !state.consent || state.consent.expiresAt <= this.port.now() || state.consent.renewalCardRevision !== undefined || state.phase !== 'running' ||
@@ -214,7 +214,7 @@ export class LeadBudgets implements FlowLeadGuard {
       const journal = this.#journal(run), state = journal.state
       if (!state.runs.some(item => item.runId === run.id && item.teamId === run.goal) || !state.budget!.executionIds.includes(run.id)) throw new Error('lead-run-unowned')
       if (!await this.port.member(state.contract!.project)) throw new Error('lead-project-withdrawn')
-      await this.#refresh(run, journal)
+      await this.#untilStopped(journal, this.#refresh(run, journal))
       // Read again after membership awaits: a latch may have landed meanwhile.
       const current = journal.state, budget = current.budget!
       if (budget.stop || leadWorkerDispatchBlockedByOpenPr(current, run.id) || ['stopped', 'accepted', 'declined'].includes(current.phase) || current.recoveryBlocked) throw new Error('lead-budget-stopped')
@@ -256,6 +256,17 @@ export class LeadBudgets implements FlowLeadGuard {
     const active = this.#metering.get(id!)
     if (active) await active.catch(() => {})
     return this.#refresh(run, journal)
+  }
+  /** Waits for a reading no longer than the goal runs. These waits hold the run's queue, and a stop's cleanup is behind
+   * them in it. The reading goes on by itself, and the caller, which looks at the stop next, refuses. */
+  async #untilStopped(journal: LeadJournal, reading: Promise<void>): Promise<void> {
+    let detach = (): void => {}
+    const stopped = new Promise<void>(resolve => {
+      const look = (): void => { if (journal.state.budget?.stop || ['stopped', 'accepted', 'declined'].includes(journal.state.phase)) resolve() }
+      detach = journal.onChange(look)
+      look()
+    })
+    try { await Promise.race([reading, stopped]) } finally { detach() }
   }
   /** Rebuild meters from the host-created Seats' full usage windows. The
    * durable aggregate only moves upwards; a restart needs no guessed baseline. */

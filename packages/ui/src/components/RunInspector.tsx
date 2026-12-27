@@ -138,7 +138,7 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
   const showFindings = <Section title="Findings">{findings.length ? listOf(findings) : unread === 'reading' ? <Text role="meta" as="div">Reading findings…</Text>
     : <Words>{unread === 'failed' ? 'Findings could not be read' : 'No findings recorded'}</Words>}</Section>
   const title = card ? `#${card.id} · ${card.title}` : selected?.kind === 'findings' ? 'Findings' : 'Run details'
-  const abandon = onAbandon && card
+  const abandon = !input.continued && onAbandon && card
     ? <SectionBody spacing="inline"><AbandonCard key={JSON.stringify([execution.id, card.id])} execution={execution} cards={cards} card={card} holder={seat?.name} onAbandon={onAbandon} onStop={onStop} /></SectionBody>
     : null
   // Until a selected step has a recorded card, inspect its frozen declaration
@@ -190,11 +190,11 @@ export const RunInspector = ({ inspectionOnly = false, home, teamState, input, w
       </Section> : !results && attemptsRead ? <Section title="Attempts">{attemptsRead === 'failed' ? <Words>Earlier attempts could not be read</Words>
         : <Text role="meta" as="div">Reading attempts…</Text>}</Section> : null}
       {abandon}
-      <SectionBody spacing="inline"><RunAgain run={execution.id} card={card.id} refusal={isRecordState(teamState) ? RECORD_REASON : selected.retryRefusal} terminal={isRecordState(teamState) || execution.state === 'settled' || execution.state === 'stopped'} /></SectionBody>
+      {!input.continued && <SectionBody spacing="inline"><RunAgain run={execution.id} card={card.id} refusal={isRecordState(teamState) ? RECORD_REASON : selected.retryRefusal} terminal={isRecordState(teamState) || execution.state === 'settled' || execution.state === 'stopped'} /></SectionBody>}
     </>
   } else if (selected?.kind === 'person' && card) {
     // A card recorded without its role is still its round's: the round is what opened it.
-    const door = onAnswer && onPickAttempt && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
+    const door = !input.continued && onAnswer && onPickAttempt && round ? stepDoor({ ...card, role: card.role ?? round.role }, execution) : null
     /* What the person is answering: the handoff of the cards this one waits on, else of the round just before it
        (a plan's approval reads the proposal). The answer was asked with nothing to read but the step's name
        (UX round 12-15, fresh Alignment run). */
@@ -347,7 +347,7 @@ const RunSummary = ({ input, waiting = false, seats, faces, faceTints, pullReque
             </span></SummaryItem>}
             {diff?.kind === 'diff' && <SummaryItem label="Changes"><ChangeStats added={diff.added} removed={diff.removed} /></SummaryItem>}
           </SummaryList></ToolSection>}
-        <ToolSection label="Run" fold value={checkout ? 'Needs you' : runStateWord(execution, waiting || header.needsYou || rows.some(one => one.attention))} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
+        <ToolSection label="Run" fold value={checkout && !input.continued ? 'Needs you' : runStateWord(execution, waiting || header.needsYou || rows.some(one => one.attention), input.continued)} action={flowFile}><SummaryList surface="panel" aria-label="Team Run facts">
             <SummaryItem label="Flow">{sanitizeText(execution.document.flow.name)}{execution.revision ? ` · ${sanitizeText(execution.revision)}` : ''}</SummaryItem>
             {execution.continues && <SummaryItem label="Continues" action={<RunComparison key={execution.id} execution={execution} />}>Earlier Run</SummaryItem>}
             {execution.base && <SummaryItem label="Base" kind="path">{sanitizeText(`${execution.base.remote} · ${execution.base.branch ?? 'Default branch'} · ${execution.base.at}`)}</SummaryItem>}

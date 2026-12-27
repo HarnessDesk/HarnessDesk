@@ -29,7 +29,7 @@ const words = (value: string): string => {
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, unified = false, lead, introduction, recordRequest }: {
+export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -71,6 +71,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   onWrap?: () => void
   onBoard?: () => void
   onReviewCheck?: () => void
+  continuationAction?: ReactNode
   runChooser?: ReactNode
   /** Opens the Run summary from its header tool row. */
   onDetails?: () => void
@@ -116,7 +117,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const needsYou = header.needsYou || Boolean(waiting)
   const need = waiting ?? ending ?? model.rows.find(row => row.attention)
   const decideFindings = onDecideFindings && <Button size="sm" onClick={onDecideFindings}>Decide findings</Button>
-  const endActions = (primary = false) => decideFindings || (header.end ? <>
+  const endActions = (primary = false) => stepsInput?.continued ? continuationAction : decideFindings || (header.end ? <>
     {(header.end.kind === 'complete' || (execution && endedOnPersonAnswer(execution))) && onWrap && <Button size="sm" variant={primary ? "default" : "outline"} onClick={onWrap}>Wrap</Button>}
     {header.interruptedCheck !== null && onReviewCheck ? <Button size="sm" variant={primary ? "default" : "outline"} onClick={onReviewCheck}>Review and run again…</Button>
       : onRunAgain ? <Button size="sm" variant={primary && header.end.kind !== 'complete' ? "default" : "outline"} onClick={onRunAgain}>Run again…</Button> : null}
@@ -135,7 +136,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   const stepState = (row: typeof model.rows[number], records: typeof model.rows): TimelineState => {
     if (row.kind === 'ahead') return 'pending'
     if (records.some(one => one.kind !== 'attempt' && ['fail', 'failed', 'timed out', 'did not finish', 'refused', 'withdrawn', 'expired', 'cancelled', 'interrupted'].includes(one.status?.toLowerCase() ?? ''))) return 'danger'
-    if (row.attention || records.some(one => one.attention) || (header.state === 'stalled' && row.kind === 'round' && row.round === round)) return 'warning'
+    if (row.attention || records.some(one => one.attention) || (!stepsInput?.continued && header.state === 'stalled' && row.kind === 'round' && row.round === round)) return 'warning'
     const recorded = execution?.rounds.find(one => one.n === row.round)
     if (header.state === 'running' && recorded?.state === 'waiting-evidence') return needsYou ? 'warning' : 'active'
     if (row.working || records.some(one => one.working)) return 'active'
@@ -230,7 +231,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   }
   const endingTitle = !ending || quietEnding(ending.title) ? undefined : words(ending.title)
   // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
-  const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain
+  const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain && !continuationAction
     && !(header.interruptedCheck !== null && onReviewCheck)
   const latest = execution?.rounds.length ? Math.max(...execution.rounds.map(one => one.n)) : undefined
   const stepRecords = stepsInput ? <RunSteps doing={doing} recent={unified && !fullRecord ? 3 : undefined} input={stepsInput} selectedRow={selectedRow} selectedStep={selectedRow?.startsWith('step:') ? selectedRow.slice(5) : undefined} faces={faces} faceTints={faceTints} attemptsRead={attemptsRead} onSelect={onSelect}
@@ -253,7 +254,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}
-        {stepsInput && header.end && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
+        {stepsInput && (header.end || stepsInput.continued) && !needsYou && !endsQuietly && <div data-slot="run-ending"><Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
           {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
         </Banner></div>}
         {unified && <Section level="heading" title={fullRecord ? "Timeline" : "Recent activity"} action={<Button variant="outline" size="sm" aria-expanded={fullRecord} onClick={() => setFullRecord(!fullRecord)}>{fullRecord ? "Recent activity" : "Full record"}</Button>}>{record}</Section>}

@@ -60,15 +60,19 @@ const runShell =
  * What was learned last time, and what it was learned from.
  *
  * Asking the shell costs whatever the person's profile costs, every launch.
- * The answer only changes when the shell or one of its profile files does,
- * so it is remembered against their modification times: an unchanged setup
- * pays nothing at all, and an edited `.zshrc` pays once.
+ * The shell and its profiles have modification times we can check. A file
+ * sourced by a profile can change on its own, so we also remember when
+ * the shell answered.
  */
 export interface PathCache {
   readonly shell: string
   readonly stamps: Readonly<Record<string, number>>
   readonly path: string
+  readonly checkedAt?: number
 }
+
+/** A login shell is slow, and an agent can stay missing for good: it is not asked on every return. */
+const RECHECK_AFTER_MS = 10 * 60_000
 
 export interface ShellPathOptions {
   readonly platform?: NodeJS.Platform
@@ -78,6 +82,12 @@ export interface ShellPathOptions {
   readonly run?: (shell: string, args: readonly string[]) => Promise<string>
   /** Where the answer is remembered between launches; no cache without it. */
   readonly stateDir?: string
+  /**
+   * An agent here has no program it could run. The folder may be named in a
+   * file a profile loads, which no stamp shows, so an answer older than
+   * `RECHECK_AFTER_MS` is asked for again.
+   */
+  readonly agentMissing?: boolean
   /** File stamps, for the cache's freshness check. Injectable for tests. */
   readonly stampOf?: (path: string) => number | null
   /** Reads and writes the cache. Injectable for tests. */
@@ -344,7 +354,8 @@ const diskCache = (stateDir: string): NonNullable<ShellPathOptions['cache']> => 
       try {
         const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PathCache>
         if (typeof parsed.shell !== 'string' || typeof parsed.path !== 'string') return null
-        return { shell: parsed.shell, path: parsed.path, stamps: parsed.stamps ?? {} }
+        const checkedAt = typeof parsed.checkedAt === 'number' ? parsed.checkedAt : 0
+        return { shell: parsed.shell, path: parsed.path, stamps: parsed.stamps ?? {}, checkedAt }
       } catch {
         return null
       }
@@ -415,6 +426,8 @@ export interface AppliedPath {
  *    nearly every agent CLI is findable from that alone.
  * 2. **Shortly, from the shell.** The probe runs in the background and its
  *    answer is merged in front when it lands, then remembered for next time.
+ *    A remembered answer skips this, unless an agent is missing and the
+ *    answer is some minutes old.
  *
  * The first step is what the interface starts on, and it is never worse than
  * what the process had. The second is what makes an unusual PATH work.
@@ -440,12 +453,17 @@ export const applyLoginShellPath = (
     from: fresh ? 'cache' : 'this process and the known install folders',
     added: applied.added,
   })
-  if (fresh || !shell) return { applied, settled: Promise.resolve(applied) }
+  const recheck = options.agentMissing && Date.now() - (remembered?.checkedAt ?? 0) > RECHECK_AFTER_MS
+  if (!shell || (fresh && !recheck)) return { applied, settled: Promise.resolve(applied) }
 
   const settled = loginShellPath(options).then((answer) => {
-    if (answer === null) return applied
+    if (answer === null) {
+      // A shell that hangs would otherwise be waited for on every return.
+      if (fresh) cache?.write({ ...remembered, checkedAt: Date.now() })
+      return applied
+    }
     const next = put(resolvePath(answer, options))
-    cache?.write({ shell, stamps, path: answer })
+    cache?.write({ shell, stamps, path: answer, checkedAt: Date.now() })
     options.log?.('PATH refined by the login shell', { shell, added: next.added })
     return next
   })

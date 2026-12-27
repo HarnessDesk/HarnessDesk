@@ -2188,7 +2188,7 @@ The toolbar's Merge: pick what joins the current branch.
 
 `packages/ui/src/design/patterns/GitComparisonDialogs.tsx`
 
-“Diff against current”: the plain difference between two revisions.
+Compare two revisions, optionally from where their histories parted.
 
 ### `useHeaderStatusGroup`
 

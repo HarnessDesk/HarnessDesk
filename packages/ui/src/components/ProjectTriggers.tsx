@@ -48,6 +48,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
   const [flows, setFlows] = useState<readonly FlowEntry[] | null>(null)
   const [chosenFlow, setChosenFlow] = useState<string>('')
   const [creating, setCreating] = useState<{ readonly flow: string } | null>(null)
+  const [savedId, setSavedId] = useState<string | null>(null)
 
   const [stopRead, setStopRead] = useState<{ root: string; view: Pick<TriggerProjectView, 'retainedStopTriggers' | 'stopHistoryFull'> } | { root: string; problem: string } | null>(null)
   const [mentionPages, setMentionPages] = useState<ReadonlyMap<string, TriggerDecisionsPage>>(new Map())
@@ -146,6 +147,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
   }
 
   const openChooser = (): void => {
+    setSavedId(null)
     if (flow) {
       setCreating({ flow })
       return
@@ -161,6 +163,15 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
       )
     }
   }
+
+  const onSaved = (id: string): void => {
+    setSavedId(id)
+    setCreating(null)
+    load(activation)
+  }
+  // The list reads the committed file: the saved row joins it, and this notice leaves, once that file is committed.
+  const savedCommitted = !!read && 'view' in read && !read.view.workingCopyChanged && read.view.triggers.some(trigger => trigger.id === savedId)
+  const savedNotice = savedId && !savedCommitted && <Note role="status">Saved to .harnessdesk/triggers.yml. Commit it, then arm it here.</Note>
 
   const listedMentions = new Set<string>()
   if (stopRead?.root === root && 'view' in stopRead && read?.root === root && 'view' in read && read.view.exists) {
@@ -181,6 +192,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
   if ('problem' in read) {
     return (
       <TriggerSection embedded={embedded}>
+        {savedNotice}
         {retained}
         <Rows>
           <Row title="Its triggers could not be read" desc={read.problem} />
@@ -197,13 +209,13 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
     return (
       <TriggerSection embedded={embedded} action={<Button size="sm" variant="outline" onClick={openChooser}>New trigger…</Button>}>
         {retained}
-        <Rows>
+        {savedNotice || <Rows>
           <EmptyState
             variant="row"
             title="No triggers"
             description={`Declare one in ${shortPath(view.path, snapshot.home)} to let this project open bounded work on its own.`}
           />
-        </Rows>
+        </Rows>}
         <FlowChooser
           open={destinationActive && choosingFlow}
           flows={flows}
@@ -220,10 +232,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
             root={root}
             opens={{ flow: creating.flow }}
             onClose={() => setCreating(null)}
-            onSaved={() => {
-              setCreating(null)
-              load(activation)
-            }}
+            onSaved={onSaved}
           />
         )}
       </TriggerSection>
@@ -232,9 +241,9 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
 
   return (
     <TriggerSection embedded={embedded} action={<Button size="sm" variant="outline" onClick={openChooser}>New trigger…</Button>}>
-      <Note>
+      {savedNotice || <Note>
         {`Read from ${shortPath(view.path, snapshot.home)}, as committed. Nothing here runs until you arm it on this machine.`}
-      </Note>
+      </Note>}
       {view.workingCopyChanged && (
         <Note tone="warn">
           Your working copy of this file is not what is committed. Only the committed file can be armed.
@@ -256,6 +265,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
           <TriggerRowGroup
             key={trigger.id}
             trigger={trigger}
+            selected={trigger.id === savedId}
             root={root}
             onStopReviewed={loadStopHistory}
             onMentionPage={rememberMention}
@@ -288,6 +298,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
           }}
           onArmed={() => {
             const id = dialog
+            setSavedId(null)
             setDialog(null)
             load(activation)
             restoreFocus(id)
@@ -310,13 +321,7 @@ export const ProjectTriggers = ({ root, flow, embedded = false }: ProjectTrigger
           root={root}
           opens={{ flow: creating.flow }}
           onClose={() => setCreating(null)}
-          onSaved={() => {
-            // Save writes the working tree only; a fresh read shows the new
-            // trigger and, per decision, the Intake refusal until it is
-            // committed — the existing Commit/Arm path handles that.
-            setCreating(null)
-            load(activation)
-          }}
+          onSaved={onSaved}
         />
       )}
     </TriggerSection>
@@ -384,9 +389,10 @@ const RetainedStopGroup = ({ root, item, projectFull, onReviewed }: { readonly r
 }
 
 const TriggerRowGroup = ({
-  trigger, root, busy, rowProblem, expanded, onToggleHistory, onStopReviewed, onMentionPage, onSwitch, onRearm, onWatchFromNow,
+  trigger, selected, root, busy, rowProblem, expanded, onToggleHistory, onStopReviewed, onMentionPage, onSwitch, onRearm, onWatchFromNow,
 }: {
   readonly trigger: TriggerView
+  readonly selected: boolean
   readonly root: string
   readonly busy: boolean
   readonly rowProblem: string | null
@@ -428,6 +434,7 @@ const TriggerRowGroup = ({
     <>
       <ListRow
         density="compact"
+        selected={selected}
         title={<>{title} {stateChip}</>}
         wrapTitle
         {...(desc ? { subtitle: desc, wrapSubtitle: true } : {})}

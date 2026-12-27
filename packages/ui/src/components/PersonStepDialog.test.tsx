@@ -189,7 +189,7 @@ it('names the chosen attempt and both short commits in its diff heading', async 
   const title = `Attempt B · ${REFS.headSha.slice(0, 7)} → ${SHAPE_REV[1]!.slice(0, 7)}`
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find(one => one.getAttribute('aria-label') === title)
   expect(dialog?.querySelector('h2')?.textContent).toBe(title)
-  expect(r.request).toHaveBeenCalledWith('git/diffRange', { root: '/code/project', from: REFS.headSha, to: SHAPE_REV[1]! })
+  expect(r.request).toHaveBeenCalledWith('git/diffRange', { root: '/code/project', from: REFS.headSha, to: SHAPE_REV[1]!, fromMergeBase: true })
 })
 
 it('keeps its own words on the primary button while the attempts load, and says Saving… only once the person acts', async () => {

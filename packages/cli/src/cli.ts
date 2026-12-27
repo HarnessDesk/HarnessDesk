@@ -534,12 +534,18 @@ const commandUsage = (command: string | undefined) => {
   return entry ? `harnessdesk ${entry.usage} [--help]` : USAGE_LINE
 }
 
+/** The command list: every command, or those of one group, such as `plugin`. */
+function commandList(group?: string): string {
+  const prefix = group ? `${group} ` : ''
+  return [`harnessdesk ${prefix}<command> [options]`, '', 'Commands', ...HELP_COMMANDS.filter(one => one.name.startsWith(prefix)).map(one =>
+    `  ${one.name.padEnd(15)} ${one.description.split(/(?<=\.) /)[0]}`),
+  '', `Use harnessdesk ${prefix}<command> --help for flags and exit codes.`, ''].join('\n')
+}
+
 function help(io: CommandIo, name?: string): number {
   const command = HELP_COMMANDS.find(one => one.name === name)
   if (!command) {
-    io.out([USAGE_LINE, '', 'Commands', ...HELP_COMMANDS.map(one =>
-      `  ${one.name.padEnd(15)} ${one.description.split(/(?<=\.) /)[0]}`),
-    '', 'Use harnessdesk <command> --help for flags and exit codes.', ''].join('\n'))
+    io.out(commandList(name))
     return 0
   }
   const options = command.name === 'mcp' ? command.options : [...command.options, ...GLOBAL_OPTIONS]
@@ -1225,6 +1231,13 @@ export async function runCommand(argv: readonly string[], io: CommandIo): Promis
   try {
     if (argv.length === 1 && argv[0] === '--help') return help(io)
     if (entry && argv.length === entry.name.split(' ').length + 1 && argv.at(-1) === '--help') return help(io, entry.name)
+    const group = !entry && HELP_COMMANDS.some(one => one.name.startsWith(`${argv[0]} `)) ? argv[0] : undefined
+    if (group && argv.length === 2 && argv[1] === '--help') return help(io, group)
+    if (group && argv.length === 1) {
+      // Nothing was asked for, so this is a usage error, with the choices in place of the general usage line.
+      io.err(`Usage: Choose one of the ${group} commands${suggestion(group, HELP_COMMANDS.map(one => one.name))}\n${commandList(group)}`)
+      return 2
+    }
     const args = parseArgs(argv)
     command = args.command
     // An MCP server's standard input is its client's channel, not a file.

@@ -3653,9 +3653,9 @@ export interface HostMethods {
     params: { readonly root: string; readonly ancestor: string; readonly descendant: string }
     result: { readonly ancestor: boolean }
   }
-  /** The plain difference between two revisions' trees. */
+  /** Compare two trees, optionally starting at their merge base when one exists. */
   'git/diffRange': {
-    params: { readonly root: string; readonly from: string; readonly to: string }
+    params: { readonly root: string; readonly from: string; readonly to: string; readonly fromMergeBase?: boolean }
     result: { readonly diff: string }
   }
   /**

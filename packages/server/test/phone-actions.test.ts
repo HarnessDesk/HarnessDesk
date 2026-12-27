@@ -11,7 +11,7 @@ import { dispatch, type HostContext } from '../src/methods/index.js'
 import { KEY_USED_ELSEWHERE, NOT_SETTLED, PhoneActs, PhoneActUnsettled, steerRejection } from '../src/phone-acts.js'
 import { phoneLinkOff, PHONE_POLICY, phoneResult, startPhoneLink, type PhoneLinkControl } from '../src/phone-link.js'
 import { scrub, scrubText } from '../src/phone-redact.js'
-import { phoneFindingId, phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, type PhoneTeamRunSource } from '../src/phone-work.js'
+import { phoneFindingId, phoneFindings, phoneInbox, phoneTasks, phoneTaskToken, PhoneWork, phoneWorkBoard, type PhoneTeamRunSource } from '../src/phone-work.js'
 
 /*
  * Six more things a paired phone may do with what it is already shown (docs/phone-actions.md), asked the way a phone
@@ -683,6 +683,45 @@ test('the Lead’s timetable names each task’s project on a phone, never its f
   }
   // The desk's own record is not touched: the window reads it as it is.
   assert.equal((schedule as { tasks: { project: string }[] }).tasks[0]!.project, '/home/dev/acme-app')
+})
+
+test('the Lead’s window names its project on a phone, never the folder’s path, in every answer that carries it', () => {
+  const project = { id: 'p-1', path: '/home/dev/acme-app' }
+  const contract = { digest: 'digest-1', goal: 'Tidy the docs', project }
+  const plan = { version: 1, id: 'plan-1', revision: 2, type: 'plan', contractDigest: 'digest-1', contract }
+  const waiting = { version: 1, id: 'wait-1', revision: 1, type: 'waiting', contractDigest: 'digest-1', summary: 'Look at the page' }
+  const view = { version: 1, revision: 7, recordedStepInFlight: false, requestInFlight: false, settings: { name: 'dex' },
+    thread: { id: 'lead', revision: 7, state: 'running', project, contract, messages: [], cards: [plan, waiting], decisions: [{ card: plan, choice: 'approve', position: 3 }, { card: waiting, position: 4 }] } }
+  const kept = JSON.stringify(view)
+  const named = { id: 'p-1', path: 'acme-app' }
+  for (const method of ['lead/thread/read', 'lead/settings/read', 'lead/card/decide', 'lead/approval/revoke', 'lead/action/perform', 'lead/stop', 'lead/resume', 'lead/steer', 'lead/budget/raise', 'lead/spendLimit/set', 'lead/changed']) {
+    const { thread, ...sent } = phoneResult(method, view) as Omit<typeof view, 'recordedStepInFlight'>
+    assert.deepEqual([thread.project, thread.contract], [named, { ...contract, project: named }], method)
+    // A plan waiting for its answer and one already answered each carry the contract again; nothing else of them changes.
+    const shown = { ...plan, contract: { ...contract, project: named } }
+    assert.deepEqual([thread.cards, thread.decisions], [[shown, waiting], [{ card: shown, choice: 'approve', position: 3 }, { card: waiting, position: 4 }]], method)
+    assert.deepEqual(sent, { version: 1, revision: 7, requestInFlight: false, settings: { name: 'dex' } }, method)
+    assert.ok(!JSON.stringify(thread).includes('/home/dev'), method)
+  }
+  // The desk's own record is not touched: the window reads it as it is.
+  assert.equal(JSON.stringify(view), kept)
+  // A Lead with no project yet, a folder with no name of its own, and a window that could not be read.
+  const without = { ...view, thread: { id: 'lead', project: null, contract: null, cards: [] } }
+  assert.deepEqual((phoneResult('lead/thread/read', without) as typeof without).thread, without.thread)
+  assert.equal((phoneResult('lead/steer', { ...view, thread: { ...view.thread, project: { id: 'p-1', path: '/' } } }) as typeof view).thread.project.path, 'Project')
+  const failed = { version: 1, revision: 7, error: 'lead-projection-failed' }
+  assert.deepEqual(phoneResult('lead/changed', failed), failed)
+})
+
+test('the work board answers a phone in the words the workspace sends it', () => {
+  const card = { id: 'work-1', title: 'Tidy the docs', project: 'acme-app', stage: 'blocked', group: 'working', fact: 'Could not open /home/dev/acme-app/notes.md', links: { chats: [], teams: [], prs: [], issues: [] }, createdAt: 1, updatedAt: 2 } as const
+  const board = { version: 1, items: [card], more: 0 } as const
+  const said = phoneWorkBoard(board)
+  assert.ok(!JSON.stringify(said).includes('/home/dev'))
+  for (const method of ['lead/work/close', 'lead/reminder/cancel', 'lead/reminder/clear']) assert.deepEqual(phoneResult(method, board), said, method)
+  assert.deepEqual(phoneResult('lead/work/judge', card), said.items[0])
+  assert.deepEqual(phoneResult('lead/work/check', { card, unapproved: ['line-1'] }), { card: said.items[0], unapproved: ['line-1'] })
+  assert.equal(card.fact, 'Could not open /home/dev/acme-app/notes.md', 'the desk’s own card is not touched')
 })
 
 test('a rejected steer frees its key only when the rejection says the words did not go', () => {

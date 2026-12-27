@@ -26,9 +26,10 @@ const findingsRead = (list: FindingsListState | undefined): 'reading' | 'failed'
 }
 
 /** Reads only while the Run is mounted; the pane's rail owns conversation navigation. */
-export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, waiting, insight, ...view }: ComponentProps<typeof RunView> & {
+export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, drawFlow, attempts, incompleteAttempts, attemptsRead, waitingSeats, waiting, continued, insight, ...view }: ComponentProps<typeof RunView> & {
   /** The page counts this Run as waiting on the person. */
   waiting?: boolean
+  continued?: boolean
   execution: RunTimelineInput['execution']
   origin: string | null
   /** The room owns usage reads when supplied; null means it has no report yet. Omit for a standalone Run. */
@@ -106,7 +107,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     onOpenSeat(seat.key)
     return true
   }
-  const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
+  const flow = drawFlow ? <RunFlow inline={view.unified} execution={execution} continued={continued} root={goal?.goal.root ?? null} seats={goal?.members ?? []}
     cards={cards} pendingConsent={snapshot.pendingConsent} sessions={snapshot.sessions} waitingSeats={waitingSeats} attempts={attempts ? new Map([...attempts].map(([id, history]) => [id, { attempts: history, complete: attemptsRead !== 'failed' && !incompleteAttempts?.has(id) }])) : undefined} selectedStep={selectedStep} onSelectStep={id => {
       if (view.unified && openRoundSeat(execution.rounds.filter(round => round.role === id).at(-1))) return
       const rows = rowsForStep(execution, view.model.rows, id)
@@ -124,7 +125,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
     faceTints,
     pullRequest: view.pullRequest,
     flowFile: <RunFlowFile root={goal?.goal.root ?? null} name={execution.document.flow.name} flow={execution.document.format === 'agents' ? execution.document.flow : undefined} compact />,
-    input: { execution, cards, origin, pendingConsent: snapshot.pendingConsent, sessions: snapshot.sessions, waitingSeats,
+    input: { execution, continued, cards, origin, pendingConsent: snapshot.pendingConsent, sessions: snapshot.sessions, waitingSeats,
       signals: (team?.channel ?? goal?.board.channel ?? []).filter((entry): entry is TeamSignal => entry.kind === 'signal'),
       evidence: snapshot.boardEvidence.get(execution.goal),
       findings: findingsList?.rows,

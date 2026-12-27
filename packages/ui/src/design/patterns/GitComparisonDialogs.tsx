@@ -145,11 +145,12 @@ const settle = (store: ReturnType<typeof useStore>, root: string, outcome: GitMe
 
 const revisionLabel = (ref: string): string => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref) ? shortSha(ref) : ref
 
-/** “Diff against current”: the plain difference between two revisions. */
+/** Compare two revisions, optionally from where their histories parted. */
 export const DiffRangeDialog = ({
   root,
   from,
   to,
+  fromMergeBase,
   subject,
   onDone,
   returnFocus,
@@ -157,6 +158,7 @@ export const DiffRangeDialog = ({
   root: string
   from: string
   to: string
+  fromMergeBase?: boolean
   /** A named comparison subject, such as the chosen attempt. */
   subject?: string
   onDone: () => void
@@ -169,7 +171,7 @@ export const DiffRangeDialog = ({
   useEffect(() => {
     let cancelled = false
     void store.transport
-      .request('git/diffRange', { root, from, to })
+      .request('git/diffRange', { root, from, to, ...(fromMergeBase ? { fromMergeBase } : {}) })
       .then((result) => {
         if (!cancelled) setDiff(result.diff)
       })
@@ -179,7 +181,7 @@ export const DiffRangeDialog = ({
     return () => {
       cancelled = true
     }
-  }, [root, from, to, store])
+  }, [root, from, to, fromMergeBase, store])
 
   return (
     <Dialog

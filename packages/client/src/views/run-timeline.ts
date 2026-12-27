@@ -118,6 +118,8 @@ export interface RunTimelineRow {
 export interface RunTimelineInput {
   pendingConsent?: readonly import('./run-attention.js').LiveFlowConsent[] | null
   execution: FlowExecution
+  /** A newer Run took over, so this Run's recorded waits ask for nothing. */
+  continued?: boolean
   cards: readonly Intent[]
   /** Live conversations qualify a retained claim after the Run ends. */
   sessions?: ReadonlyMap<SessionKey, Session> | undefined
@@ -241,8 +243,8 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
   const endedAt = currentRunEnd(execution)
   const findingRun = input.findingRun?.run === execution.id && input.findingRun.goal === execution.goal ? input.findingRun : null
   const publication = runPublication(findingRun, input.publicationOn !== false)
-  const pending = pendingFlowCards(execution, input.pendingConsent)
-  const needsYou = pending.size > 0 || runNeedsAttention(execution, publication?.needsYou === true)
+  const pending = pendingFlowCards(execution, input.continued ? undefined : input.pendingConsent)
+  const needsYou = !input.continued && (pending.size > 0 || runNeedsAttention(execution, publication?.needsYou === true))
   const header: RunHeader = { run: execution.id, flow: execution.document.flow.name, state: execution.state, needsYou, publication,
     revision: execution.revision ?? null, continues: execution.continues ?? null, end: execution.end,
     interruptedCheck: !execution.providers && execution.state === 'stalled' ? execution.operations.find(one => one.kind === 'check' && one.state === 'uncertain')?.card ?? null : null,
@@ -318,7 +320,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       if (!card) { rows.push(row(`card-${round.n}-${id}`, 'card', `#${id} · Card unavailable`, { round: round.n, card: id })); return }
       const since = claimAt(card, input.signals ?? [])
       const operation = [...execution.operations].reverse().find(one => one.kind === 'check' && one.card === id)
-      const uncertain = role?.kind === 'check' && operation?.state === 'uncertain'
+      const uncertain = !input.continued && role?.kind === 'check' && operation?.state === 'uncertain'
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
       const timing = runCardTiming(execution, card, inFlight, since, input.sessions)
       const { working, stoppedWork, durationMs } = timing
@@ -327,17 +329,18 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       let status: string = outcome ?? (working ? 'Working' : card.state === 'done' ? 'Done' : card.state === 'abandoned' ? 'Abandoned' : card.state === 'blocked' ? 'Blocked' : 'Waiting')
       let title = `#${id} · ${card.title}`
       let kind: RunTimelineRow['kind'] = 'card'
-      const personWaiting = role?.kind === 'person' && (execution.state === 'running' || execution.state === 'stalled') && round.state !== 'closed'
+      const personWaiting = !input.continued && role?.kind === 'person' && (execution.state === 'running' || execution.state === 'stalled') && round.state !== 'closed'
         && (card.state === 'open' || card.state === 'claimed' || (card.blockedBy === 'hand' && Boolean(card.blockedReason?.trim())))
       const assignedSeat = round.seats[index] ?? null
-      const approvalWaiting = role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
+      const approvalWaiting = !input.continued && role?.kind === 'agent' && assignedSeat !== null && input.waitingSeats?.has(assignedSeat) === true
         && (execution.state === 'running' || execution.state === 'stalled') && round.state === 'running' && !terminal(card)
       if (role?.kind === 'person') { kind = 'person'; if (personWaiting) status = 'Needs you' }
       let retryRefusal: string | null = null
       if (role?.kind === 'check') {
         kind = 'check'
         title = role.check?.run ?? card.title
-        retryRefusal = execution.providers && (execution.state === 'stalled' || execution.state === 'stopped')
+        retryRefusal = input.continued ? 'A newer Run continues this one.'
+          : execution.providers && (execution.state === 'stalled' || execution.state === 'stopped')
           ? 'Inspect the recorded work before starting a new Run.' : checkRetryRefusal(execution.state, operation?.state ?? null)
         const result = input.evidence?.cards.find(one => one.card === id)?.facts
           .map(one => one.record).filter(one => one.round === round.n && one.fact.kind === 'check' && one.fact.name === round.role && one.fact.run === title)
@@ -347,7 +350,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       }
       if (timing.status) status = timing.status
       if (approvalWaiting) status = 'Waiting for you'
-      const attention = (!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id && !endedOnPersonAnswer(execution))
+      const attention = !input.continued && ((!stoppedWork && (uncertain || personWaiting || approvalWaiting)) || (execution.end?.kind === 'unrouted' && execution.end.card === id && !endedOnPersonAnswer(execution)))
       // The attempt a check ran on: by its revision or checkout, qualifying shared revisions by checkout; else by card order before a result.
       const subject = (): string | null => {
         const attempts = attemptsBefore(round.n)

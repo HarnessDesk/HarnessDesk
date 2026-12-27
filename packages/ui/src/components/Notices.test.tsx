@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1126,6 +1126,21 @@ describe('an error toast', () => {
       expect(title('Chat is stuck.')).toBe(false)
       expect(store.getSnapshot().inbox).toHaveLength(0)
     } finally { sonner.dismiss(); vi.useRealTimers() }
+  })
+
+  it('is not shown when it was withdrawn between the render and the toast', async () => {
+    const store = makeStore({})
+    showToast.mockClear()
+    // A layout effect runs before the effect that raises the toast.
+    const Withdraw = () => {
+      const { notices } = useSnapshot()
+      useLayoutEffect(() => { for (const notice of notices) store.dismissNotice(notice.id) }, [notices])
+      return null
+    }
+    act(() => root.render(<StoreProvider store={store}><Notices /><Withdraw /></StoreProvider>))
+    await act(async () => failing('No longer so.')(store))
+    expect(showToast).not.toHaveBeenCalled()
+    expect(store.getSnapshot().inbox).toHaveLength(0)
   })
 
   it('does not keep a failure whose kind was muted', async () => {

@@ -12,7 +12,7 @@ import * as frontDoor from './FrontDoor'
 import * as triggersView from './ProjectTriggers'
 import { PREVIEW_GOAL } from '../preview/goal-fixture'
 import type { AppSnapshot, AppStore } from '../state/store'
-import { prDefinition, triggerProjectView } from '../preview/intake-fixture'
+import { prDefinition, triggerProjectView, triggerView } from '../preview/intake-fixture'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -250,6 +250,9 @@ it('keeps the current trigger editor mounted while an updated project list is be
   })
   expect(document.querySelector('[aria-label="Trigger draft"]')).toBe(draft)
   expect(draft.value).toBe('Unsaved trigger edit')
+  const project = document.querySelector<HTMLSelectElement>('[role="dialog"][aria-label="Triggers"] select')!
+  expect([...project.options].map(option => option.value)).toEqual(['/work/demo', '/work/other'])
+  expect(project.value).toBe('/work/demo')
 })
 
 it('keeps the plain Team draft on its chosen project through a pending read and a changed default project', async () => {
@@ -524,6 +527,32 @@ it('retains the explicitly chosen trigger project when it becomes unavailable', 
   expect(dialog.textContent).not.toContain('This project folder is unavailable')
   await act(async () => { select.value = '/work/demo'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   expect(document.querySelector<HTMLInputElement>('[aria-label="Trigger draft"]')!.value).toBe('/work/demo')
+})
+
+it.each([false, true])('confirms a trigger save and selects its row when listed (existing file: %s)', async exists => {
+  const triggers = exists ? [triggerView()] : []
+  const { store } = await mount(store => {
+    store.draftTrigger = async ({ id }) => prDefinition({ id })
+    store.renderTriggers = async () => ({ source: 'triggers: []', issues: [] })
+    store.projectTriggers = async () => triggerProjectView({ exists, triggers })
+  })
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-topbar="more"] button')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Manage triggers'))!.click())
+  for (const label of ['New trigger…', 'Continue', 'Save']) {
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === label)!.click())
+  }
+  const dialog = document.querySelector('[role="dialog"][aria-label="Triggers"]')!
+  expect(document.querySelector('[role="dialog"][aria-label="Every time"]')).toBeNull()
+  expect(dialog.textContent).toContain('Saved to .harnessdesk/triggers.yml. Commit it, then arm it here.')
+  // The list reads the committed file, so the new row arrives with the commit.
+  store.projectTriggers = async () => triggerProjectView({ triggers: [...triggers, triggerView({ id: 'review', definition: prDefinition({ id: 'review' }) })] })
+  await act(async () => {
+    ;(store as unknown as { patch: (next: Partial<AppSnapshot>) => void }).patch({ triggerRevisions: { '/work/demo': 1 } })
+  })
+  const selected = dialog.querySelectorAll('[data-slot="list-row"][aria-current="true"]')
+  expect(selected).toHaveLength(1)
+  expect(selected[0]!.querySelector('[aria-label="Arm review"]')?.getAttribute('aria-checked')).toBe('false')
+  expect(dialog.textContent).not.toContain('Commit it, then arm it here.')
 })
 
 it('keeps an actual unsaved trigger creation dialog when its project becomes unreadable', async () => {

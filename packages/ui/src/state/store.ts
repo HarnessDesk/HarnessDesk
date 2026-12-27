@@ -545,6 +545,11 @@ export class AppStore {
   #flowGeneration = 0
   /** Usage pushes land per runtime, before a slow sibling lets the batch reply return. */
   readonly #usageEvents = new Map<RuntimeId, number>()
+  /**
+   * Counts an agent's removals and additions, so an answer asked for before one is not kept after it. A sync does not
+   * count: a request made while the link was down is only sent, and answered, after the sync that reconnecting brings.
+   */
+  readonly #usageOwners = new Map<RuntimeId, number>()
 
   #keepCaptureHealth(health: import('@harnessdesk/protocol').CaptureHealth): void {
     if (health.revision < (this.#snapshot.provenanceRevision.get(health.project) ?? -1)) return
@@ -2235,6 +2240,7 @@ export class AppStore {
           this.#accountOwners.set(info.id, (this.#accountOwners.get(info.id) ?? 0) + 1)
           this.#historyRemovedRuntimes.delete(info.id)
           if (!this.#snapshot.runtimes.some((entry) => entry.id === info.id)) {
+            this.#usageOwners.set(info.id, (this.#usageOwners.get(info.id) ?? 0) + 1)
             this.#patch({ runtimes: [...this.#snapshot.runtimes, info] })
             const removedDefault = this.#removedDefault
             if (removedDefault?.runtime === info.id) {
@@ -2266,6 +2272,7 @@ export class AppStore {
           for (const key of this.#transcriptReceipts.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptReceipts.delete(key)
           for (const key of this.#transcriptTouches.keys()) if (splitSessionKey(key).runtime === runtime) this.#transcriptTouches.delete(key)
           this.#accountOwners.set(runtime, (this.#accountOwners.get(runtime) ?? 0) + 1)
+          this.#usageOwners.set(runtime, (this.#usageOwners.get(runtime) ?? 0) + 1)
           // In-flight searches include this runtime's response. Invalidate
           // the request before filtering visible history so a late response
           // cannot put this runtime's rows back. A combined search is then
@@ -2300,6 +2307,8 @@ export class AppStore {
             historyLoading: searchQuery ? restartSearch : this.#historyPageChanges !== null,
             accountsByRuntime,
             healthByRuntime,
+            usage: this.#snapshot.usage.filter((report) => report.runtime !== runtime),
+            usageAsked: (this.#snapshot.usageAsked ?? []).filter((id) => id !== runtime),
             activeRuntime,
             defaultRuntime,
             historyIdentity: this.#snapshot.historyIdentity.filter((entry) => entry.runtime !== runtime),
@@ -4392,11 +4401,13 @@ export class AppStore {
    */
   async loadUsage(): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reports = await this.transport.request('usage/reports', {})
-      const unchanged = (runtime: RuntimeId): boolean => this.#usageEvents.get(runtime) === events.get(runtime)
-      this.#patch({ usageAsked: this.#askedAlso(asking, reports), usage: [
+      const unchanged = (runtime: RuntimeId): boolean =>
+        this.#usageOwners.get(runtime) === owners.get(runtime) && this.#usageEvents.get(runtime) === events.get(runtime)
+      this.#patch({ usageAsked: this.#askedAlso(asking, reports, owners), usage: [
         ...this.#snapshot.usage.filter((report) => !unchanged(report.runtime)),
         ...reports.filter((report) => unchanged(report.runtime)),
       ] })
@@ -4442,11 +4453,13 @@ export class AppStore {
    */
   /**
    * `usageAsked` with the agents one answered read covered added: the host answers only once every agent's read has
-   * settled, so each agent the window knew when it asked was asked, and so was each agent the answer names.
+   * settled. A reply counts only for the registrations it covered when sent.
    */
-  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[]): readonly RuntimeId[] {
+  #askedAlso(asking: readonly RuntimeId[], reports: readonly UsageReport[], owners: ReadonlyMap<RuntimeId, number>): readonly RuntimeId[] {
     const asked = new Set(this.#snapshot.usageAsked ?? [])
-    for (const id of [...asking, ...reports.map((report) => report.runtime)]) asked.add(id)
+    for (const id of [...asking, ...reports.map((report) => report.runtime)]) {
+      if (this.#usageOwners.get(id) === owners.get(id)) asked.add(id)
+    }
     return [...asked]
   }
 
@@ -4519,6 +4532,7 @@ export class AppStore {
   /** Asks the sources again — one agent, or all of them. */
   async refreshUsage(runtime?: RuntimeId): Promise<void> {
     const events = new Map(this.#usageEvents)
+    const owners = new Map(this.#usageOwners)
     const asking = runtime ? [runtime] : this.#snapshot.runtimes.map((entry) => entry.id)
     try {
       const reply = await this.transport.request(
@@ -4527,7 +4541,9 @@ export class AppStore {
       )
       // A newer push owns that runtime, even if this older batch still has
       // its former account. Unrelated runtimes in the reply still land.
-      const reports = reply.filter((report) => this.#usageEvents.get(report.runtime) === events.get(report.runtime))
+      const reports = reply.filter((report) =>
+        this.#usageOwners.get(report.runtime) === owners.get(report.runtime) &&
+        this.#usageEvents.get(report.runtime) === events.get(report.runtime))
       /* One account however it is spelled, as in `usage/updated` (review of
          #216). The account is quoted, for the reason `laneKey` quotes it: a
          `:` in a name would otherwise let one account's key read as another's
@@ -4540,7 +4556,7 @@ export class AppStore {
       const usage = [...kept, ...reports]
       // The agents this refresh covered are asked, as a first read's are: without it, a start whose first
       // `usage/reports` failed would hide each silent agent's card for as long as the window is open.
-      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply) })
+      this.#patch({ usage, usageAsked: this.#askedAlso(asking, reply, owners) })
       this.#syncUsageLimits()
       this.#announceUsage(before, usage)
       this.#startOnReadyRuntime()
@@ -12979,7 +12995,7 @@ export class AppStore {
    * the repeat check below never had anything to find. A failure that fires
    * twice in a row used to show two persistent error toasts instead of one.
    */
-  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number } | null = null
+  #lastToast: { readonly level: NoticeLevel; readonly message: string; readonly at: number; readonly subject?: string } | null = null
 
   /** Public controls report the outcome of their own action here. */
   notice(level: NoticeLevel, message: string, action?: NoticeAction): void {
@@ -13001,7 +13017,7 @@ export class AppStore {
     // toast is already exempt from being suppressed by it, and letting one
     // set the record anyway would make a *later* plain toast with the same
     // words look like a repeat of an action toast it has nothing to do with.
-    if (!action) this.#lastToast = { level, message, at: now }
+    if (!action) this.#lastToast = { level, message, at: now, subject }
     const notice: Notice = {
       id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
       class: 'result',
@@ -13072,11 +13088,54 @@ export class AppStore {
     this.#patch({ notices: this.#snapshot.notices.filter((entry) => entry.id !== id) })
   }
 
+  readonly #noticeWithdrawals = new Set<(subject: string) => void>()
+
+  /** Called with the subject of a notice that no longer holds, so a toast already shown can leave. */
+  onNoticeWithdrawn(listener: (subject: string) => void): () => void {
+    this.#noticeWithdrawals.add(listener)
+    return () => { this.#noticeWithdrawals.delete(listener) }
+  }
+
+  /** Takes back what was said about one subject: waiting, on screen, and its copy in the inbox. */
+  #withdrawNotice(subject: string): void {
+    if (this.#lastToast?.subject === subject) this.#lastToast = null
+    const { notices, inbox } = this.#snapshot
+    if (notices.some(entry => entry.subject === subject)) this.#patch({ notices: notices.filter(entry => entry.subject !== subject) })
+    if (inbox.some(entry => entry.id === subject)) this.#setInbox(inbox.filter(entry => entry.id !== subject))
+    for (const listener of this.#noticeWithdrawals) listener(subject)
+  }
+
   // ----------------------------------------------------------------- plugins
+
+  /** Subjects warned about in this window: with warnings muted, the toast has no inbox copy to find it by. */
+  readonly #pluginStartWarnings = new Set<string>()
+
+  /** Until the whole list was read, a plugin that is not in it may only be unread. */
+  #pluginsListed = false
+
+  /** Says an installed plugin did not start. Withdrawn once it runs or is uninstalled. */
+  pluginStartWarning(pluginId: string, message: string): void {
+    const subject = `${PLUGIN_START_SUBJECT}${pluginId}`
+    this.#pluginStartWarnings.add(subject)
+    this.resultNotice('warning', message, undefined, undefined, subject)
+  }
+
+  #withdrawSettledPluginStarts(plugins: AppSnapshot['plugins']): void {
+    // The inbox is saved, so a copy can be from before this window opened.
+    const kept = this.#snapshot.inbox.map(entry => entry.id).filter(id => id.startsWith(PLUGIN_START_SUBJECT))
+    for (const subject of new Set([...this.#pluginStartWarnings, ...kept])) {
+      const plugin = plugins.find(entry => `${PLUGIN_START_SUBJECT}${entry.identity.id}` === subject)
+      if (plugin ? plugin.state.type !== 'active' : !this.#pluginsListed) continue
+      this.#pluginStartWarnings.delete(subject)
+      this.#withdrawNotice(subject)
+    }
+  }
 
   async loadPlugins(): Promise<void> {
     try {
-      this.#patch({ plugins: await this.transport.request('plugin/list', {}) })
+      const plugins = await this.transport.request('plugin/list', {})
+      this.#pluginsListed = true
+      this.#patch({ plugins })
     } catch {
       // A build with no extension kernel is a valid configuration.
     }
@@ -13836,6 +13895,8 @@ export class AppStore {
         next.listPrefs !== this.#snapshot.listPrefs || next.loadingSessions !== this.#snapshot.loadingSessions ||
         next.draftHandoff !== this.#snapshot.draftHandoff || next.planEdits !== this.#snapshot.planEdits) this.#transcriptChange++
     this.#snapshot = next
+    // Both a fresh list and a live update can settle an install.
+    if (patch.plugins) this.#withdrawSettledPluginStarts(patch.plugins)
     // A requested roster follows every folder transition, including the native picker and No folder.
     if (agentsFolderChanged && this.#agentsRequested) void this.loadAgents()
     // Remembered like any change of layout, unless it came through
@@ -13981,6 +14042,9 @@ export interface TurnUndo {
   readonly unrecoverable: boolean
   readonly partial: boolean
 }
+
+/** The subject of a warning that a plugin was installed but did not start, before the plugin's id. */
+const PLUGIN_START_SUBJECT = 'plugin-start:'
 
 /** The subject of a toast about one agent's new-session options (`#tellDraftOptionsFailure`). */
 const DRAFT_OPTIONS_SUBJECT = 'draft-options:'

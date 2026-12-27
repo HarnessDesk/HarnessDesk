@@ -438,6 +438,74 @@ test('accepted agent titles replace an already-titled desk row', async (t) => {
   })
 })
 
+test('an older name the agent takes late does not replace the newer one', { timeout: 5_000 }, async (t) => {
+  const root = tempDir('hd-index-rename-order-')
+  const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
+    builtinAgents: join(root, 'agents'), libraryHome: join(root, 'library') })
+  const gates = new Map<string, ReturnType<typeof deferred>>()
+  t.after(async () => { for (const gate of gates.values()) gate.resolve(); await host.dispose() })
+  const runtime = new FakeRuntime({ capabilities: { nameHistory: true } })
+  host.register(runtime)
+  await host.start()
+  const session = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } })
+  const at = { runtime: runtime.info.id, sessionId: session.id }
+  const live = runtime.sessions.get(String(session.id))!
+  const take = live.setTitle.bind(live)
+  live.setTitle = async title => {
+    await gates.get(title)?.promise
+    if (title.startsWith('Refused')) throw new Error('Agent refused the name')
+    await take(title)
+    if (title.startsWith('Given up')) throw new Error('No answer in time')
+  }
+  const slow = (title: string) => {
+    const gate = deferred()
+    gates.set(title, gate)
+    return { answer: gate.resolve, done: host.call('session/setTitle', { ...at, title }) }
+  }
+  const rename = (title: string) => host.call('session/setTitle', { ...at, title })
+  const names = async () => [live.title, (await host.call('session/index', {})).data.find(row => row.id === session.id)?.title]
+
+  const first = slow('First name')
+  await rename('Second name')
+  assert.deepEqual(await names(), ['Second name', 'Second name'], 'a name with no answer yet holds no newer one up')
+  first.answer()
+  await first.done
+  assert.deepEqual(await names(), ['Second name', 'Second name'])
+
+  const givenUp = slow('Given up name')
+  await rename('Third name')
+  givenUp.answer()
+  await assert.rejects(givenUp.done, /No answer in time/)
+  assert.deepEqual(await names(), ['Third name', 'Third name'], 'nor one the agent took without saying so')
+
+  const kept = slow('Fourth name')
+  await assert.rejects(rename('Refused name'), /Agent refused the name/)
+  kept.answer()
+  await kept.done
+  assert.deepEqual(await names(), ['Fourth name', 'Fourth name'], 'a newer name that was refused is not put back')
+
+  const late = slow('Fifth name')
+  await rename('Sixth name')
+  const again = deferred()
+  gates.set('Sixth name', again)
+  late.answer()
+  await new Promise(resolve => setImmediate(resolve))
+  await rename('Seventh name')
+  again.resolve()
+  await late.done
+  assert.deepEqual(await names(), ['Seventh name', 'Seventh name'], 'a name put back late gives way to a newer one too')
+
+  const closed = slow('Eighth name')
+  await rename('Ninth name')
+  await host.call('session/close', at)
+  const { length } = runtime.titles
+  closed.answer()
+  await closed.done
+  assert.deepEqual(runtime.titles.slice(length), ['Eighth name'], 'nothing is sent to a closed conversation')
+  assert.equal(host.registry.get(at.runtime, at.sessionId)?.live ?? null, null, 'and it stays closed')
+  assert.equal((await names())[1], 'Ninth name')
+})
+
 test('an accepted native title clear removes the indexed title', async (t) => {
   const root = tempDir('hd-index-title-clear-')
   const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')),
