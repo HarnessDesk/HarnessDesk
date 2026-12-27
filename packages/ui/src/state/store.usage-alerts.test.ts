@@ -132,7 +132,7 @@ const seatTwoAccounts = (): void => {
   for (const id of ['codex', 'codex-2']) {
     push({
       method: 'runtime/added',
-      params: { info: { id: runtimeId(id), name: 'OpenAI Codex', slot: { agent: runtimeId('codex') }, presentation: { name: 'OpenAI Codex' } } },
+      params: { info: { id: runtimeId(id), name: 'OpenAI Codex', slot: { agent: runtimeId('codex') }, presentation: { name: 'OpenAI Codex' }, capabilities: {} } },
     } as unknown as WireNotification)
   }
 }
@@ -296,7 +296,7 @@ describe('which agents a usage read has finished for (#2111 review rounds 3 and 
       if (method === 'usage/reports') return new Promise((resolve) => { answer = resolve })
       return answers[method] ?? null
     }) as never)
-    push({ method: 'runtime/added', params: { info: { id: runtimeId('cursor'), name: 'cursor', presentation: { name: 'Cursor' } } } } as unknown as WireNotification)
+    push({ method: 'runtime/added', params: { info: { id: runtimeId('cursor'), name: 'cursor', presentation: { name: 'Cursor' }, capabilities: {} } } } as unknown as WireNotification)
     // Added, and asked about, but nothing has come back: not yet an agent that does not report.
     expect(store.getSnapshot().usageAsked).not.toContain(runtimeId('cursor'))
     expect(store.transport.request).toHaveBeenCalledWith('usage/reports', {})
@@ -348,9 +348,10 @@ describe('which agents a usage read has finished for (#2111 review rounds 3 and 
       // Made while the link was down: it is sent only once the socket opens, and the host's sync comes first.
       const pending = method === 'usage/refresh' ? store.refreshUsage() : store.loadUsage()
       push({ method: 'sync', params: { sessions: [], runtimes: store.getSnapshot().runtimes } } as unknown as WireNotification)
-      answer([report('work', 40)])
+      const read = report('work', 40)
+      answer([read])
       await pending
-      expect(store.getSnapshot().usage).toEqual([report('work', 40)])
+      expect(store.getSnapshot().usage).toEqual([read])
       expect(store.getSnapshot().usageAsked).toEqual([runtimeId('codex'), runtimeId('codex-2')])
     })
   }
