@@ -9,7 +9,6 @@ import { approvalId, runtimeId, sessionId, type Approval, type EvidenceRecord, t
 import { assistantResult } from '../src/assistant-device.js'
 import { browserDeskResult } from '../src/browser-desk.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
-import { browserDeskResult } from '../src/browser-desk.js'
 import { Logger } from '../src/log.js'
 import { dispatch, type HostContext } from '../src/methods/index.js'
 import { browserStarts, PhoneFlowDoor, phoneFlowRevision, type PhoneFlowDoorPorts } from '../src/phone-flow-door.js'
