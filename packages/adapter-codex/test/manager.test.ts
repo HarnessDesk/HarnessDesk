@@ -107,6 +107,8 @@ test('a wait does nothing, so the agent goes on after it', async t => {
   assert.equal((await session.turn('Go', never)).text, 'Done.')
   assert.ok(!session.ended)
   assert.ok(MANAGER_OVERRIDES.includes('features.sleep_tool=false'))
+  // Switched off once with the wait, on a real Codex: the model then reached none of the desk's tools and said its access was off.
+  assert.ok(!MANAGER_OVERRIDES.some(override => override.includes('code_mode_host')))
 })
 
 test('an approval it asks for is refused, and ends the session', async t => {

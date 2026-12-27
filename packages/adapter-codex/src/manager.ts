@@ -32,13 +32,17 @@ import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
  * rests and restarts are theirs.
  */
 
-/** Process-wide switches, from Codex's configuration reference. A build that does not know one ignores it. */
+/**
+ * Process-wide switches, from Codex's configuration reference. A build that does not know one ignores it.
+ *
+ * `code_mode_host` is left as it is: newer models call the tools they were handed through it, and without it the desk's own are out of reach.
+ */
 export const MANAGER_OVERRIDES: readonly string[] = Object.freeze([
   'web_search="disabled"',
   'project_doc_max_bytes=0',
   'skills.include_instructions=false',
   'agents.enabled=false',
-  ...['apps', 'browser_use', 'code_mode', 'code_mode_host', 'computer_use', 'goals', 'hooks', 'image_generation', 'js_repl', 'memories', 'multi_agent', 'plugins', 'remote_plugin', 'shell_snapshot', 'shell_tool',
+  ...['apps', 'browser_use', 'code_mode', 'computer_use', 'goals', 'hooks', 'image_generation', 'js_repl', 'memories', 'multi_agent', 'plugins', 'remote_plugin', 'shell_snapshot', 'shell_tool',
     'skill_mcp_dependency_install', 'sleep_tool', 'tool_suggest', 'view_image']
     .map(feature => `features.${feature}=false`),
 ])
