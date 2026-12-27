@@ -77,6 +77,26 @@ test('root and command help come from the command reference without reaching a d
   assert.match(err.join(''), /Unknown command flow show\. Did you mean flow preview\?/)
 })
 
+test('a command group alone, or with --help, lists its own commands without reaching a desk', async () => {
+  const groups = new Set(COMMANDS.map(command => command.name.split(' ')).filter(words => words.length > 1).map(words => words[0]!))
+  assert.ok(groups.has('plugin'))
+  for (const group of groups) {
+    const out: string[] = [], err: string[] = []
+    const io: CommandIo = { out: text => out.push(text), err: text => err.push(text), interactive: false }
+    const listed = (text: string) => [...text.matchAll(/^  (\S+(?: \S+)?) {2,}\S/gm)].map(match => match[1])
+    const own = COMMANDS.map(command => command.name).filter(name => name.startsWith(`${group} `))
+    assert.equal(await runCommand([group, '--help'], io), 0, group)
+    assert.deepEqual(listed(out.join('')), own)
+    assert.deepEqual(err, [])
+    out.length = 0
+    // Nothing was run, so a script that left the command out still sees a failure.
+    assert.equal(await runCommand([group], io), 2, group)
+    assert.deepEqual(listed(err.join('')), own)
+    assert.match(err.join(''), new RegExp(`^Usage: Choose one of the ${group} commands`))
+    assert.deepEqual(out, [])
+  }
+})
+
 test('usage errors name nearby spellings and distinguish invalid flag values', () => {
   assert.deepEqual(parseArgs(['status', '--team=git', '--json']), { command: 'status', team: 'git', json: true })
   assert.throws(() => parseArgs(['statsu']), /statsu.*status/)
