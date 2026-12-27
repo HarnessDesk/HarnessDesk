@@ -1034,6 +1034,40 @@ test('dismissing an empty hold from a stale window keeps a newly queued reply', 
   assert.equal(r.attempts(), 1)
 })
 
+test('dismissing an unconfirmed send preserves the next reply and its scheduled time', async t => {
+  const r = await rig(t), created = await r.start()
+  const target = { runtime: r.runtime.info.id, sessionId: sessionId(created.id.slice(created.id.indexOf(':') + 1)) }
+  const session = r.runtime.sessions.get(String(target.sessionId))!
+  const record = r.host.registry.get(target.runtime, target.sessionId)!
+  assert.deepEqual(await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Check the second example' } }), { queued: true })
+
+  const now = Date.now(), sendAt = now + 60_000
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  const timed = await r.host.call('turn/queue', {
+    ...target, sendAt, input: [{ type: 'text', text: 'Send my scheduled reply' }],
+  })
+  const loss = t.mock.method(session, 'send', async () => { throw new Error('Synthetic lost send confirmation') })
+  r.host.registry.pauseQueue(record, 'Waiting for explicit delivery')
+  session.finish('The first turn finished')
+  await r.host.call('turn/queue/flush', target)
+  assert.equal(loss.mock.callCount(), 1)
+  loss.mock.restore()
+  assert.equal(record.queue.unconfirmedSend, true)
+  const scheduled = record.queue.messages[0]!
+  assert.equal(scheduled.id, timed.queuedId)
+  assert.equal(scheduled.sendAt, sendAt)
+
+  await r.host.call('turn/queue/clear', { ...target, onlyUnconfirmed: true })
+  assert.deepEqual(record.queue, { status: 'waiting', reason: null, messages: [scheduled] })
+  assert.equal(r.host.sendLaterAt, sendAt)
+  t.mock.timers.tick(sendAt - now - 1)
+  assert.equal(r.prompts.length, 1, 'the timed reply has not gone out early')
+  t.mock.timers.tick(1)
+  t.mock.timers.reset()
+  await until(() => record.queue.messages.length === 0 ? true : null, 'scheduled reply delivered')
+  assert.deepEqual(r.prompts.slice(1), ['Send my scheduled reply'])
+})
+
 test('a fresh send after an unconfirmed retry still checks the account that ran out', async t => {
   for (const [now, goes] of [['two', false], ['one', true]] as const) {
     const r = await rig(t), created = await r.start()

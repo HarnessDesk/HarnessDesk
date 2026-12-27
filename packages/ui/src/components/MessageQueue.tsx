@@ -1,6 +1,6 @@
 import { isRecordConversation, RECORD_REASON } from '../lib/team-record'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { isBusy, type UserContent } from '@harnessdesk/protocol'
+import { isBusy, isDueQueued, type UserContent } from '@harnessdesk/protocol'
 
 import { useActiveSession, useQueue, useRuntime, useSessionKey, useStore, useSnapshot } from '../state/context'
 import { noteKey, wrapContext } from '../lib/context-envelope'
@@ -195,7 +195,8 @@ export const MessageQueue = () => {
   const waiting = `${count} message${count === 1 ? '' : 's'} waiting`
   const now = Date.now()
   // Every one of them timed for later: none of them waits on this turn.
-  const scheduled = queue.messages.every((message) => message.sendAt !== undefined && message.sendAt > now)
+  const scheduled = queue.messages.every((message) => !isDueQueued(message, now))
+  const dismissUnconfirmed = queue.unconfirmedSend === true && scheduled
 
   /*
     The queue is a notice about this conversation, standing where the goal
@@ -217,7 +218,7 @@ export const MessageQueue = () => {
         <Text role="meta" {...(paused ? { tone: 'warning' as const } : { ink: 'muted' as const })}>
           {paused ? <AlertIcon size={13} /> : <QueueIcon size={13} />}
         </Text>
-        <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={queue.unconfirmedSend ? undefined : styles.headerText}>
+        <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={queue.unconfirmedSend ? undefined : styles.headerText} title={queue.unconfirmedSend ? queue.reason ?? undefined : undefined}>
           {queue.unconfirmedSend ? (count === 0 ? 'Queued message unconfirmed' : `Queued message unconfirmed. ${waiting}.`)
             : paused ? `${queue.reason ?? 'The turn did not finish.'} ${waiting}.`
             : scheduled ? `${count} message${count === 1 ? '' : 's'} scheduled`
@@ -226,10 +227,10 @@ export const MessageQueue = () => {
         <ToolbarGap />
         <Button
           variant="quiet" size="sm" className={styles.action}
-          onClick={count === 0 ? () => void store.clearQueue(key ?? undefined, true) : () => void store.clearQueue(key ?? undefined)}
-          title={count === 0 ? 'Dismiss the delivery warning' : 'Throw away everything waiting'}
+          onClick={dismissUnconfirmed ? () => void store.clearQueue(key ?? undefined, true) : () => void store.clearQueue(key ?? undefined)}
+          title={dismissUnconfirmed ? 'Dismiss the delivery warning' : 'Throw away everything waiting'}
         >
-          {count === 0 ? 'Dismiss' : count === 1 ? 'Discard' : 'Discard all'}
+          {dismissUnconfirmed ? 'Dismiss' : count === 1 ? 'Discard' : 'Discard all'}
         </Button>
       </Toolbar>
       {count > 0 && <ol aria-label="Waiting messages" className="flex flex-col gap-0.5">

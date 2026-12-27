@@ -2429,7 +2429,7 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly id: string }
     result: null
   }
-  /** Throws the whole queue away, or dismisses an unconfirmed send only if the queue is still empty. */
+  /** Throws the whole queue away, or dismisses an unconfirmed send when no reply is due, keeping later replies scheduled. */
   'turn/queue/clear': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly onlyUnconfirmed?: boolean }
     result: null
