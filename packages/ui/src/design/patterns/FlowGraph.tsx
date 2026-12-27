@@ -44,6 +44,7 @@ const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing']
 const lineOf = (step: FlowStep, run: FlowStepRun | undefined, object: string, words: typeof sanitizeText): string =>
   (step.kind === 'consent' || step.kind === 'job') && run?.line ? words(run.line)
     : step.kind === 'person' && (!run || run.state === 'future') ? 'Planned decision'
+    : step.kind === 'person' && run?.state === 'waiting' ? `Choices: ${words(run.line ?? step.line).replaceAll(' · ', ' or ')}`
     : run?.state === 'working' ? object || ROLE_KIND_WORDS[step.kind] : run?.state === 'stopped' || run?.state === 'stopping' ? statusOf(run) : words(run?.line ?? step.line)
 
 /** A working Agent shows an activity object; otherwise its line keeps the command or ceiling title. */
