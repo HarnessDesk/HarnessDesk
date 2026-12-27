@@ -126,20 +126,16 @@ test('an active seat permits the person’s replies and one-time decisions', asy
   await assert.rejects(r.work.threadRead({ id: key }), /not a session/)
 })
 
-test('a deny from the phone carries its reason to the agent as the next message, after the refusal (#2702)', async () => {
-  const order: string[] = []
-  const queued: any[] = []
+test('a deny from the phone carries its reason in the same request (#2702)', async () => {
   const r = rig({
-    respond: async params => { order.push('respond'); r.responded.push(params); r.setPending([]) },
-    queue: async params => { order.push('queue'); queued.push(params); return { queuedId: null, sent: true } },
+    respond: async params => { r.responded.push(params); r.setPending([]) },
+    queue: async () => assert.fail('the host response owns delivery of the reason'),
   })
   r.setPending([command('pnpm db:reset')])
   const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
   assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: '  Use the staging database instead.  ' }), {})
-  assert.deepEqual(order, ['respond', 'queue'])
   assert.equal(r.responded[0].decision.optionId, 'deny')
-  // Marked as a refusal's reason, so it goes next even past a hold its own refusal caused (#2746).
-  assert.deepEqual(queued, [{ runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'I declined that: Use the staging database instead.' }], afterDeny: true }])
+  assert.equal(r.responded[0].reason, 'Use the staging database instead.')
   const receipt = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
   assert.equal(receipt.type === 'approval' && receipt.state, 'denied')
 })
@@ -192,7 +188,7 @@ test('a phone continues or discards waiting replies through the desk, and lists 
 })
 
 test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
-  const r = rig({ queue: async () => { throw new Error('The queue for this conversation is full. Send or clear some of it first.') } })
+  const r = rig({ respond: async params => { r.responded.push(params); return { outcome: 'reasonUnsent' } } })
   r.setPending([command('pnpm db:reset')])
   const ask = (await r.work.threadRead({ id: key })).turns.find(one => one.type === 'approval')!
   assert.deepEqual(await r.work.approvalDecide({ id: ask.id, session: key, allow: false, reason: 'Not on main.' }), { unsentReason: true })

@@ -167,10 +167,10 @@ export const turnMethods = {
     ctx.sessions.assertDispatchable(params)
     const record = ctx.sessions.record(params)
     const runtime = ctx.runtimes.resolve(params)
-    ctx.registry.releaseHolds(record, params.id)
     await ctx.queue.sendQueuedNow(record, params.id, {
       steer: ctx.runtimes.infoOf(runtime).capabilities.steer,
       stop: () => stopAsPerson(ctx, params),
+      admitted: () => ctx.registry.releaseHolds(record, params.id),
     })
     return null
   },

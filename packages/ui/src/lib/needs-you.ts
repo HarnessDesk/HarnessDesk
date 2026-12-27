@@ -166,7 +166,7 @@ export interface ApprovalDoor {
 }
 
 export type ApprovalResponseResult =
-  | { readonly ok: true }
+  | { readonly ok: true; readonly unsentReason?: true }
   | { readonly ok: false; readonly message: string }
 
 export interface ApprovalRefusal {

@@ -2010,6 +2010,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     sessionId: isString,
     approvalId: isString,
     decision: approvalDecisionValidator,
+    reason: optional(atMost(TYPED_ANSWER_MAX, isFilled)),
   }),
 
   'acp/catalog': isObject,

@@ -676,6 +676,64 @@ test('a phone’s Stop after a refusal’s reason holds it at the head of the qu
   assert.equal(runtime.sessions.get(id)!.busy, false)
 })
 
+test('a phone Stop reports when a queued send is already awaiting acceptance', async t => {
+  const { host, runtime } = await desk(t)
+  const { id: chat } = await host.call('workspace/session/start', { text: 'Start' })
+  const id = sessionId(chat.slice(chat.indexOf(':') + 1))
+  const live = runtime.sessions.get(id)!
+  const record = host.registry.get(runtime.info.id, id)!
+  await host.call('workspace/session/send', { id: chat, text: 'On its way' })
+  await host.call('workspace/session/send', { id: chat, text: 'Keep waiting' })
+  const send = live.send.bind(live)
+  let accept = (): void => {}
+  const entered = new Promise<void>(resolve => {
+    live.send = async (input, options) => {
+      await new Promise<void>(done => { accept = done; resolve() })
+      return send(input, options)
+    }
+  })
+  live.finish()
+  await entered
+  try {
+    await assert.rejects(host.call('workspace/stop', { id: chat }), /reply is still starting/i)
+  } finally { accept() }
+  await until(() => live.busy && waitingTexts(record).length === 1)
+  assert.equal(record.queue.status, 'paused')
+  assert.deepEqual(waitingTexts(record), ['Keep waiting'])
+  await host.call('workspace/stop', { id: chat })
+  assert.equal(live.busy, false)
+})
+
+for (const waiting of [false, true]) {
+  test(`Stop holds the reason while a phone decline awaits its receipt (${waiting ? 'with' : 'without'} earlier replies)`, async t => {
+    const { host, runtime } = await waitingDesk(t)
+    const { id: chat } = await host.call('workspace/session/start', { text: 'Start' })
+    const id = sessionId(chat.slice(chat.indexOf(':') + 1))
+    const live = runtime.sessions.get(id)!
+    const record = host.registry.get(runtime.info.id, id)!
+    if (waiting) await host.call('workspace/session/send', { id: chat, text: 'Keep waiting' })
+    const approval = approvalId('ap-deny')
+    void live.askApproval(approval)
+    const respond = live.respondToApproval.bind(live)
+    let receipt = (): void => {}
+    const answered = new Promise<void>(resolve => {
+      live.respondToApproval = async (id, decision) => {
+        await respond(id, decision)
+        await new Promise<void>(done => { receipt = done; resolve() })
+      }
+    })
+    const said: string[] = []
+    runtime.onSend = (_live, line) => { said.push(line) }
+    const declining = host.call('workspace/approval/decide', { id: approval, session: chat, allow: false, reason: 'use staging' })
+    await answered
+    try { await host.call('workspace/stop', { id: chat }) } finally { receipt() }
+    assert.deepEqual(await declining, {})
+    assert.deepEqual(said, [])
+    assert.equal(record.queue.status, 'paused')
+    assert.deepEqual(waitingTexts(record), [...(waiting ? ['Keep waiting'] : []), 'I declined that: use staging'])
+  })
+}
+
 for (const operation of ['snapshot', 'start'] as const) test(`phone ${operation} starts a cold runtime before reading its model catalogue`, async t => {
   const { host, root, state } = await desk(t)
   class ColdModelsRuntime extends FakeRuntime {
