@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -324,6 +324,7 @@ const Row = ({
   stopped = false,
   defaultOpen = false,
   bareBody = false,
+  preview,
   children,
 }: {
   icon: ReactNode
@@ -336,6 +337,7 @@ const Row = ({
   defaultOpen?: boolean
   /** The child draws its own plate, so the body only spaces it vertically. */
   bareBody?: boolean
+  preview?: ReactNode
   children?: ReactNode
 }) => {
   const [opened, setOpen] = useState(defaultOpen)
@@ -362,13 +364,13 @@ const Row = ({
         </Text>
         {collapsible && <DisclosureChevron open={open} size="lg" />}
       </Button>
-      {collapsible && open && (
+      {collapsible && (open || preview != null) && (
         <ListRowDetail
           inset="step-title"
           within={register === 'light' ? 'row' : 'card'}
           holds={bareBody ? 'plate' : 'text'}
         >
-          {children}
+          {open ? children : preview}
         </ListRowDetail>
       )}
     </>
@@ -895,6 +897,14 @@ const describeCommand = (
   }
 }
 
+const commandPreview = (command: string | undefined, output: string | undefined): ReactNode => {
+  const body = output?.trimEnd()
+  if (!body && command === undefined) return null
+  const lines = body?.split(/\r?\n/) ?? []
+  const tail = `${lines.length > 5 ? '…\n' : ''}${lines.slice(-5).join('\n')}`
+  return <CodeBlock command={command} output={tail || undefined} />
+}
+
 const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const copyFailed = useCopyFailed()
   const labels = useContext(StepPathLabels)
@@ -907,6 +917,7 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const stripNamed = useContext(StripNamed)
   const stripped = !waiting && (stripNamed?.(item) ?? false)
   // A command the person declined never ran, so it never reads "Ran …" (#2440).
+  const noMatches = searchFoundNothing(item)
   const sentence = waiting ? `Waiting for approval · ${listing ? `List files in ${folder}` : shellCommandOf(item.command)}`
     : item.status === 'declined' ? `Declined ${listing ? `to list files in ${folder}` : shellCommandOf(item.command)}`
     : listing ? `${item.status === 'completed' ? 'Listed' : item.status === 'failed' ? 'Could not list' : 'Listing'} files in ${folder}`
@@ -915,10 +926,11 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
   const output = item.output ? stripAnsi(item.output) : item.status === 'inProgress' ? '' : item.status === 'declined' ? '(not run)' : '(no output)'
   // The test runner prints its assertion details after the counts. Put that
   // section first on an open failure card and retain the whole report.
-  const failureHeading = item.status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
+  const failureHeading = !noMatches && item.status === 'failed' ? /^[✖ℹi]\uFE0F? failing tests:[ \t]*$/m.exec(output) : null
   const report = failureHeading && output.slice(failureHeading.index + failureHeading[0].length).trim()
     ? `${output.slice(failureHeading.index).trimEnd()}\n\n${output.slice(0, failureHeading.index).trimEnd()}`.trimEnd()
     : null
+  const command = stripped ? undefined : shellCommandOf(item.command)
   return (
     <Row
       icon={<TerminalIcon size={14} />}
@@ -927,19 +939,20 @@ const Command = ({ item, root }: { item: CommandItem; root?: string }) => {
       meta={
         <>
           {item.origin === 'user' && <Chip tone="neutral" size="sm">You</Chip>}
+          {noMatches && <span>No matches</span>}
           {formatDuration(item.durationMs)}
         </>
       }
-      status={waiting || item.status === 'declined' ? undefined : effectiveItemStatus(item)}
+      status={waiting || noMatches || item.status === 'declined' ? undefined : effectiveItemStatus(item)}
       stopped={useStopped(item.id)}
-      defaultOpen={item.status === 'inProgress'}
+      preview={item.status === 'inProgress' && !waiting ? commandPreview(command, output) : undefined}
       bareBody
     >
       <CodeBlock
-        {...(stripped ? {} : { command: shellCommandOf(item.command) })}
-        output={report ?? output}
+        command={command}
+        output={noMatches && !item.output ? 'No matches' : report ?? output}
         unfolded={report !== null}
-        exitCode={item.exitCode}
+        exitCode={noMatches ? undefined : item.exitCode}
         onCopyError={copyFailed}
       />
     </Row>
@@ -1192,7 +1205,9 @@ const resultPartView = (part: ToolResultContent, key: string, hasImage = false):
     // A command's own record (Antigravity's shell tool, among others) draws
     // as the same plate a `command` step does — the exit line included,
     // through the plate's own mechanism rather than a second one here.
-    return <CodeBlock key={key} command={reading.command} output={reading.output ? stripAnsi(reading.output) : '(no output)'} exitCode={reading.exitCode} />
+    const noMatches = emptySearchResult(reading.command, reading.exitCode)
+    return <CodeBlock key={key} command={reading.command} output={reading.output ? stripAnsi(reading.output) : noMatches ? 'No matches' : '(no output)'}
+      exitCode={noMatches ? undefined : reading.exitCode} />
   }
   // A result with nothing in it draws nothing: an empty plate under a step
   // reads as output that failed to load, when there was simply none.
@@ -1302,6 +1317,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       : item.status === 'declined' ? `Access to ${site} denied` : `Access ${site}`
     return <Row icon={<GlobeIcon size={14} />} title={title} status={waiting || item.status === 'declined' ? undefined : item.status} stopped={stopped} />
   }
+  const noMatches = searchFoundNothing(item)
   const described = describedTitle(item)
   const verb = toolCallVerb(item)
   // Null when the adapter's "tool name" was already the sentence above.
@@ -1313,7 +1329,11 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   const relativePath = path ? relativeTo(path, root) : null
   const target = path ? fileLabel(path, root, labels) : null
   const command = toolCallCommandOf(item)
-  const recordsCommand = item.result?.some((part) => part.type === 'json' && readToolResult(part.value).kind === 'command') ?? false
+  const commandRecord = item.result?.flatMap(part => {
+    const reading = part.type === 'json' ? readToolResult(part.value) : null
+    return reading?.kind === 'command' ? [reading] : []
+  })[0]
+  const recordsCommand = commandRecord !== undefined
   const resultParts = resultPartsToDraw(item.result ?? [])
   const hasImage = resultParts.some(({ part }) => part.type === 'image')
   const commandOutputParts = command ? resultParts.map(({ part }) => {
@@ -1414,16 +1434,20 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       }
       hoverTitle={relativePath ?? undefined}
       meta={
-        counts ? (
+        noMatches ? <span>No matches</span> : counts ? (
           <ChangeStats added={counts.added} removed={counts.removed} />
         ) : (
           formatDuration(item.durationMs)
         )
       }
-      status={waiting || declinedCommand ? undefined : effectiveItemStatus(item)}
+      status={waiting || declinedCommand || noMatches ? undefined : effectiveItemStatus(item)}
       stopped={stopped}
       // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
-      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && !isInspectionVerb(verb)}
+      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb)}
+      preview={item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
+        ? commandPreview(command ? shellCommandOf(command) : commandRecord?.command,
+          commandOutput ?? (commandRecord?.output === undefined ? undefined : stripAnsi(commandRecord.output)))
+        : undefined}
       bareBody={Boolean(change) || Boolean(command) || recordsCommand}
     >
       {bodyEmpty ? null : (<>

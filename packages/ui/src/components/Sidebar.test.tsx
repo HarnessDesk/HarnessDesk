@@ -8,6 +8,7 @@ import {
   sessionKey,
   type RuntimeHealth,
   type RuntimeInfo,
+  type Library,
   type Session,
   type SessionSummary,
 } from '@harnessdesk/protocol'
@@ -102,6 +103,17 @@ const mount = (overrides: Partial<AppSnapshot> = {}, activeDestination: 'teams' 
     loadAgents: vi.fn(async () => {}),
     returnToWork: vi.fn(),
     flowCatalog: vi.fn(async () => []), agentsIn: vi.fn(async () => []), openFrontDoor: vi.fn(), closeFrontDoor: vi.fn(),
+    detectImports: async () => [{ kind: 'SKILLS' }],
+    transport: { request: async (method: string) => {
+      if (method !== 'library/read') return null
+      return {
+        runtimes: [CODEX, CLAUDE],
+        locations: [{ runtime: CODEX, kind: 'skill', scope: 'user', scanned: true }],
+        entries: [{ kind: 'skill', reach: [{ state: 'absent' }, { state: 'reaches' }],
+          copies: [{ readOnly: false, hollow: false, readBy: [CLAUDE] }] }],
+      } as unknown as Library
+    } },
+    keep: vi.fn(), clearNoticeKept: vi.fn(), markNoticeKept: vi.fn(),
   } as unknown as AppStore
 
   act(() => {
@@ -679,4 +691,18 @@ it.each([false, true])('shows the Lead navigation row only for capability=%s', e
   mount({ leadAvailable: enabled })
   const rows = [...container.querySelectorAll('button')]
   expect(rows.some(row => row.getAttribute('aria-label') === 'Dex')).toBe(enabled)
+})
+
+it('reserves a sidebar region above the scrollable projects for the sharing offer', async () => {
+  const ready = [codex, claude].map(info => ({ ...info, capabilities: { ...info.capabilities, extensionStore: true } }))
+  mount({
+    runtimes: ready, preferencesLoaded: true,
+    history: [{ id: sessionId('used'), runtime: CLAUDE, cwd: '/workspace/repo', status: { type: 'idle' },
+      createdAt: 1, updatedAt: 2, lastCompletedAt: 2 }],
+  })
+  await act(async () => {})
+  const card = container.querySelector('[data-slot="notice-card"]')!
+  const projects = container.querySelector('[data-region="sidebar-content"]')!
+  expect(card.textContent).toContain('Skills and servers to share')
+  expect(card.closest('[data-region="sidebar-header"]')?.nextElementSibling).toBe(projects)
 })

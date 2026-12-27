@@ -13,6 +13,7 @@ import {
   withToolCall,
   withToolCallSignal,
   type ConsentAnswer,
+  toolConsentQuestion,
   type ConsentQuestion,
   type ConsentResponse,
   type ConsentSpend,
@@ -163,7 +164,8 @@ test('the host decides each gated call with the declared sentence, filled from t
   assert.equal(asked[0]!.plugin, 'shipper')
   assert.deepEqual(asked[0]!.details, [{ key: 'build', label: 'Build', value: '42' }, { key: 'app', label: 'App', value: 'Notes' }])
   // Unless the step names one, an unanswered question stands for 24 hours.
-  assert.ok(asked[0]!.deadlineAt >= before + PLUGIN_ACTION_LIMITS.defaultWaitMs && asked[0]!.deadlineAt <= Date.now() + PLUGIN_ACTION_LIMITS.defaultWaitMs)
+  const deadline = asked[0]?.deadlineAt
+  assert.ok(deadline !== undefined && deadline >= before + PLUGIN_ACTION_LIMITS.defaultWaitMs && deadline <= Date.now() + PLUGIN_ACTION_LIMITS.defaultWaitMs)
   assert.deepEqual(ran.map((entry) => [entry.name, entry.consent?.mode]), [['upload', 'act']])
 })
 
@@ -189,6 +191,15 @@ test('each mode: off and no refuse, observe hands the executor a dry run, act go
   answer = { answer: 'yes', mode: 'ask' }
   assert.equal(text(await kernel.invokeTool(tool('upload'), { build: '4', app: 'Notes' }, scope)), 'uploaded', 'a person’s yes adds nothing to the result')
   assert.equal(ran.length, 3)
+})
+
+test('a plugin step whose title starts with Run says the verb once', () => {
+  const question = toolConsentQuestion({
+    plugin: 'browser', pluginName: 'Browser', actions: [], tool: { name: 'browser_evaluate', title: 'Run page script' },
+    args: {}, scope: {}, now: 0,
+  })
+  assert.ok('sentence' in question)
+  assert.equal(question.sentence, 'Run page script')
 })
 
 test('a tool that asks before every call, or names an action its manifest lacks, is asked about as an undeclared step', async (t) => {

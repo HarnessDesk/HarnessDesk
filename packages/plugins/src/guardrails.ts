@@ -61,7 +61,7 @@ export const guardrailsPlugin: HarnessPlugin = {
     inject: ['hooks'],
     apply(ctx: HarnessContext, config: Config) {
       const repeatThreshold = Math.max(config?.repeatThreshold ?? 3, 2)
-      const warnAfter = Math.max(config?.warnAfterCalls ?? 60, 5)
+      const warnAfter = Math.max(config?.warnAfterCalls ?? 300, 5)
 
       /* Per conversation, not per process: the kernel is one instance for the
          whole application, so a shared counter meant one turn starting anywhere

@@ -109,7 +109,7 @@ const mount = async (
   await act(async () => {
     root.render(
       <StoreProvider store={store}>
-        {/* Its default place: the card at the sidebar's foot. */}
+        {/* Its default surface is the sidebar card. */}
         <ShellProvider actions={{ chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes: () => {}, openAgents: () => {}, reviewImports: onReview }}>
           <SidebarNotices />
         </ShellProvider>
