@@ -46,7 +46,7 @@ real keystrokes and mouse clicks.
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped |
-| You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once and nothing waits. Otherwise, and when the turn would not take it, it goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press before it is delivered still holds, with the reason first ✓ |
+| You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once. Otherwise it goes next, even if the refusal ended the turn. It goes past a hold while the other replies stay held. A Stop you press before delivery holds the reason too. |
 
 ### While it waits
 
@@ -58,6 +58,7 @@ real keystrokes and mouse clicks.
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The head goes out; the queue resumes ✓ |
+| **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |

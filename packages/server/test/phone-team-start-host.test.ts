@@ -703,6 +703,36 @@ test('a waiting reply goes only while the browser that wrote it may, and a refus
   assert.deepEqual(queue().messages, before)
 })
 
+for (const kind of ['phone', 'browser'] as const) {
+  test(`Stop from a ${kind} holds a reply whose delivery is still being checked`, async t => {
+    const { host, runtime, project, setKind } = await desk(t)
+    setKind(kind)
+    runtime.hostApprovalsOffered = true
+    const made = await host.call('workspace/session/start', { text: 'Fix the banner', project, key: KEY, ...PHONE })
+    const id = sessionId(made.id.slice(String(runtime.info.id).length + 1))
+    const live = await until(async () => runtime.sessions.get(id), 'the session')
+    const record = host.registry.get(runtime.info.id, id)!
+    const said: string[] = []
+    runtime.onSend = (_session, line) => { said.push(line) }
+    let admit = (): void => {}
+    const checking = new Promise<void>(resolve => {
+      host.registry.enqueue(record, 'checked', [{ type: 'text', text: 'Check the tests' }], undefined,
+        () => new Promise<void>(done => { admit = done; resolve() }))
+    })
+    live.finish()
+    await checking
+    try {
+      assert.deepEqual(await host.call('workspace/stop', { id: made.id, ...PHONE }), { queued: true })
+    } finally {
+      admit()
+    }
+    await until(async () => !record.queue.messages.some(message => message.state === 'sending'), 'delivery to settle')
+    assert.equal(record.queue.status, 'paused')
+    assert.deepEqual(record.queue.messages.map(message => message.id), ['checked'])
+    assert.deepEqual(said, [])
+  })
+}
+
 test('a browser that lets a stopped queue go on takes none of the person’s replies as its own, and answers for its own still', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)
   setKind('browser')
