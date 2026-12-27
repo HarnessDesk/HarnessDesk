@@ -3,6 +3,7 @@ import { seatLabelsOf } from '../lib/seat-names'
 import { isRecordConversation } from '../lib/team-record'
 import type { Destination, DestinationHistory } from './destinations'
 import type { AppSnapshot } from './snapshot'
+import type { Workbench } from './workbench'
 
 export const segmentKey = (segment: ConversationLineage['segments'][number]): SessionKey =>
   sessionKey(segment.runtime, segment.sessionId)
@@ -74,6 +75,29 @@ export const conversationHistory = (history: DestinationHistory, lineages: AppSn
   const current = resolve(history.current), back = history.back.map(resolve), forward = history.forward.map(resolve)
   return current === history.current && back.every((one, i) => one === history.back[i]) && forward.every((one, i) => one === history.forward[i])
     ? history : { current, back, forward }
+}
+
+/** Panels follow the chat. Their mounted resources, including browser partitions, keep their own identity. */
+export const conversationPanels = (workbench: Workbench, lineages: AppSnapshot['conversationLineages']): Workbench => {
+  const frameTools = { ...workbench.frameTools }
+  const frameSubjects = { ...workbench.frameSubjects }
+  const owners = new Map<string, string>()
+  for (const [key] of lineages) {
+    const subject = `session:${key}`
+    const intent = workbench.frameTools[subject], scope = workbench.frameSubjects[subject]
+    if (!intent && !scope) continue
+    const active = activeSegmentKey(lineages, key)
+    if (active === key) continue
+    const target = `session:${active}`
+    owners.set(subject, target)
+    if (intent) frameTools[target] = intent
+    if (scope) frameSubjects[target] = { ...scope, view: { kind: 'conversation', session: active } }
+    delete frameTools[subject]
+    delete frameSubjects[subject]
+  }
+  if (owners.size === 0) return workbench
+  const toolOwners = Object.fromEntries(Object.entries(workbench.toolOwners).map(([id, owner]) => [id, owners.get(owner) ?? owner]))
+  return { ...workbench, frameTools, frameSubjects, toolOwners }
 }
 
 /** A page can contain only the newest segment. Each lineage still gets the original row identity. */

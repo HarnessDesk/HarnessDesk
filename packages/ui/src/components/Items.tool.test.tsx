@@ -54,8 +54,7 @@ const call = (fields: {
 // same object every read or the render never settles.
 const snapshot = emptySnapshot()
 
-/** Render the step and open it, the way a reader would. */
-const open = (item: AgentItem): void => {
+const renderStep = (item: AgentItem): void => {
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
@@ -67,12 +66,33 @@ const open = (item: AgentItem): void => {
       </StoreProvider>,
     )
   })
+}
+
+/** Render the step and open it, the way a reader would. */
+const open = (item: AgentItem): void => {
+  renderStep(item)
   const header = container.querySelector('button')
   if (!header) throw new Error('no step header')
   act(() => {
     header.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 }
+
+it.each([
+  { tool: 'record_review', source: { kind: 'dynamic' } },
+  { tool: 'record_review', source: { kind: 'mcp', server: 'harnessdesk' } },
+  { tool: 'record_review (harnessdesk MCP Server)', source: { kind: 'builtin' } },
+] satisfies Pick<ToolCallItem, 'source' | 'tool'>[])('keeps a $source.kind plugin call folded from start to completion', ({ tool, source }) => {
+  const item = { ...call({ tool, args: { verdict: 'approve' } }), source }
+  renderStep({ ...item, status: 'inProgress' })
+  expect(container.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+  renderStep({ ...item, result: [{ type: 'json', value: { recorded: true } }] })
+  expect(container.querySelector('[data-slot="list-row-detail"]')).toBeNull()
+
+  open({ ...item, result: [{ type: 'json', value: { recorded: true } }] })
+  expect(container.textContent).toContain('approve')
+  expect(container.textContent).toContain('recorded')
+})
 
 // CSS module class names arrive hashed here exactly as they do in a real
 // build, so the few screen-owned structures are matched rather than compared.

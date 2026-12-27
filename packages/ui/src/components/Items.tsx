@@ -1,5 +1,6 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
 import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, emptySearchResult, networkDestination, searchFoundNothing, splitSessionKey, transcriptToolTitle } from '@harnessdesk/protocol'
+import { deskToolOf } from '../lib/plugin-panels'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -1417,6 +1418,7 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
   /* A step with nothing to show under it does not offer to open: an opened
      card with an empty body reads as something that failed to load. */
   const bodyEmpty = !wire && !item.error && !change && !command && !argsShown && !resultsShown
+  const pluginCall = deskToolOf(item) !== null || (item.source.kind === 'mcp' && Boolean(item.source.pluginId))
 
   return (
     <Row
@@ -1441,8 +1443,8 @@ const ToolCall = ({ item, root }: { item: ToolCallItem; root?: string }) => {
       }
       status={waiting || declinedCommand || noMatches ? undefined : effectiveItemStatus(item)}
       stopped={stopped}
-      // Edits open on their diff. File inspection keeps its output behind the row, including during a turn.
-      defaultOpen={change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb)}
+      // Plugin details and file inspection stay behind the row, including during a turn.
+      defaultOpen={!pluginCall && (change ? change.kind.type !== 'add' : item.status === 'inProgress' && verb !== 'command' && !command && !commandRecord && !isInspectionVerb(verb))}
       preview={item.status === 'inProgress' && !waiting && !item.error && (command || commandRecord)
         ? commandPreview(command ? shellCommandOf(command) : commandRecord?.command,
           commandOutput ?? (commandRecord?.output === undefined ? undefined : stripAnsi(commandRecord.output)))
