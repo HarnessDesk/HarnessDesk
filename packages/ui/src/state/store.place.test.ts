@@ -450,6 +450,53 @@ describe('where a draft starts', () => {
     expect(calls('session/create').at(-1)).toMatchObject({ options: { cwd: TREE } })
   })
 
+  it('keeps a local first message through reload before the host acknowledges its save', async () => {
+    localStorage.clear()
+    try {
+      let refuse!: (error: Error) => void
+      answers['session/create'] = () => new Promise((_, reject) => { refuse = reject })
+      let acknowledge!: (value: null) => void
+      answers['session/startRecovery/save'] = () => new Promise(resolve => { acknowledge = resolve })
+      store.startDraftIn(null)
+      const input = [{ type: 'text', text: 'Keep these words' }, { type: 'mention', name: 'notes.txt', path: '/repo/notes.txt' }] as const
+      const first = store.queue(input)
+      await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+      store.newDraft()
+      refuse(new Error('The connection to HarnessDesk was lost.'))
+      expect(await first).toBe(false)
+      await vi.waitFor(() => expect(acknowledge).toBeTypeOf('function'))
+      expect(store.getSnapshot().notices.map(one => one.message)).not.toContain('First message saved in the Inbox.')
+      const reopened = new AppStore('ws://localhost:0/')
+      expect(reopened.getSnapshot().failedStarts).toEqual([expect.objectContaining({ input })])
+      acknowledge(null)
+      await vi.waitFor(() => expect(store.getSnapshot().notices.map(one => one.message)).toContain('First message saved in the Inbox.'))
+      expect(new AppStore('ws://localhost:0/').getSnapshot().failedStarts).toEqual([])
+    } finally { localStorage.clear() }
+  })
+
+  it('opens the conversation and offers no replay when a saved send loses its reply', async () => {
+    let refuse!: (error: Error) => void
+    answers['session/create'] = () => new Promise((_, reject) => { refuse = reject })
+    store.startDraftIn(null)
+    const first = store.queue([{ type: 'text', text: 'Send once' }])
+    await vi.waitFor(() => expect(refuse).toBeTypeOf('function'))
+    store.newDraft()
+    refuse(new Error('The agent refused to start'))
+    expect(await first).toBe(false)
+    answers['session/create'] = conversation('retried', REPO.path)
+    const saved = store.getSnapshot().failedStarts[0]!
+    const opens = vi.spyOn(store, 'openSession').mockResolvedValue(undefined as never)
+    refused['turn/queue'] = 'The connection to HarnessDesk was lost.'
+    refused['session/startRecovery/send'] = refused['turn/queue']
+
+    await store.retryFailedStart(saved.id)
+    expect(opens).toHaveBeenCalledWith(sessionId('retried'), expect.objectContaining({ runtime: AGENT }))
+    expect(store.getSnapshot().notices.at(-1)?.message).toContain('could not confirm')
+    await store.retryFailedStart(saved.id)
+    expect(calls('session/startRecovery/send')).toHaveLength(1)
+    expect(calls('turn/queue')).toHaveLength(0)
+  })
+
   it.each(['The agent refused to start', 'thread/start timed out'])('keeps a background start failure with its original message and allocated worktree (%s)', async (failure) => {
     let finishCheckout!: () => void
     answers['worktree/create'] = () => new Promise(resolve => { finishCheckout = () => resolve(LISTED.tree) })
@@ -484,16 +531,17 @@ describe('where a draft starts', () => {
     expect(store.getSnapshot().failedStarts).toHaveLength(1)
 
     answers['session/create'] = conversation('retried', TREE)
-    refused['turn/queue'] = 'The agent is still unavailable'
+    answers['session/startRecovery/send'] = { outcome: 'refused', detail: 'The agent is still unavailable' }
     await store.retryFailedStart(saved!.id)
     expect(store.getSnapshot().failedStarts[0]).toMatchObject({ session: sessionKey(AGENT, sessionId('retried')) })
-    delete refused['turn/queue']
+    answers['session/startRecovery/send'] = { outcome: 'accepted', session: sessionKey(AGENT, sessionId('retried')) }
     await Promise.all([store.retryFailedStart(saved!.id), store.retryFailedStart(saved!.id)])
     expect(calls('worktree/create')).toHaveLength(1)
     expect(calls('session/create')).toHaveLength(3)
-    expect(calls('turn/queue')).toHaveLength(3)
+    expect(calls('turn/queue')).toHaveLength(1)
     expect(calls('session/create').at(-1)).toMatchObject({ runtime: AGENT, options: { cwd: TREE } })
-    expect(calls('turn/queue').at(-1)).toMatchObject({ sessionId: 'retried', input })
+    expect(calls('session/startRecovery/save')[0]).toMatchObject({ input })
+    expect(calls('session/startRecovery/send')).toEqual(Array(2).fill({ id: saved!.id, runtime: AGENT, sessionId: 'retried' }))
     expect(store.getSnapshot().failedStarts).toHaveLength(0)
     expect(store.getSnapshot().activeSessionKey).toBe(second)
   })

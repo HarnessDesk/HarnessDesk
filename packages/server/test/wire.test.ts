@@ -820,6 +820,61 @@ test('saved first messages and their attachments survive a host restart and can 
   assert.deepEqual(await reader.call('session/startRecovery/list', {}), [])
 })
 
+test('a saved first message is dispatched once when the accepting reply is lost', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const writer = await Client.connect(harness.server)
+  const reader = await Client.connect(harness.server)
+  t.after(() => { writer.close(); reader.close() })
+  const runtime = FAKE_RUNTIME_ID
+  const session = await reader.call('session/create', { runtime, options: { cwd: harness.stateDir } }) as Session
+  const entry = {
+    id: '56f3096a-7ed6-4e92-9a29-960c25149567', text: 'Send once',
+    input: [{ type: 'text', text: 'Send once' }], runtime, routeId: null,
+    place: { cwd: harness.stateDir }, detail: 'Agent was unavailable',
+  }
+  await reader.call('session/startRecovery/save', entry)
+  const live = harness.runtime.sessions.get(session.id)!
+  const original = live.send.bind(live)
+  const send = t.mock.method(live, 'send', async (...args: Parameters<typeof original>) => {
+    const turn = await original(...args)
+    writer.close()
+    return turn
+  })
+  const method = 'session/startRecovery/send'
+  const params = { id: entry.id, runtime, sessionId: session.id }
+  void writer.call(method, params).catch(() => {})
+  await reader.until(() => send.mock.callCount() === 1)
+  const receipt = { outcome: 'accepted', session: `${runtime}\u0000${session.id}` }
+  assert.deepEqual(await reader.call(method, params), receipt)
+  // A stale window can still have a pending copy of the original save.
+  await reader.call('session/startRecovery/save', entry)
+  assert.deepEqual(await reader.call('session/startRecovery/list', {}), [])
+  assert.deepEqual(await reader.call(method, params), receipt)
+  assert.equal(send.mock.callCount(), 1)
+})
+
+test('a saved send that began without a confirmed outcome stays open for inspection', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const runtime = FAKE_RUNTIME_ID
+  const chat = await client.call('session/create', { runtime, options: { cwd: harness.stateDir } }) as Session
+  const id = '56f3096a-7ed6-4e92-9a29-960c25149567'
+  const entry = { id, runtime, routeId: null, detail: 'Agent not available', place: { cwd: harness.stateDir },
+    text: 'Send once', input: [{ type: 'text', text: 'Send once' }] }
+  await client.call('session/startRecovery/save', entry)
+  const send = t.mock.method(harness.runtime.sessions.get(chat.id)!, 'send', async () => { throw new Error('Agent reply lost') })
+  const address = { id, runtime, sessionId: chat.id }
+  const session = `${runtime}\u0000${chat.id}`
+  const result = { outcome: 'unconfirmed', session }
+  assert.deepEqual(await client.call('session/startRecovery/send', address), result)
+  assert.deepEqual(await client.call('session/startRecovery/list', {}), [{ ...entry, session, delivery: 'unconfirmed' }])
+  assert.deepEqual(await client.call('session/startRecovery/send', address), result)
+  assert.equal(send.mock.callCount(), 1)
+})
+
 // The whole path, into a real sign-in command, is `login-code.test.ts`; this is the relay and the wire's refusals.
 test('a pasted sign-in code is relayed to the runtime, and never reaches the log', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-login-code-'))

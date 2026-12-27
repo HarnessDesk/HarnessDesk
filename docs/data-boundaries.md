@@ -40,8 +40,10 @@ or deleting its conversation, or quitting the host releases that buffer.
 
 When a session fails to start after its draft is left, the desk keeps its
 message, attachments, and retry location in `failed-starts/` in the local host
-state folder. Retry sends the saved input to the chosen agent through the
-ordinary message queue. Sending or discarding the message removes the record.
+state folder. A local browser copy waits for the host's save acknowledgement.
+Retry sends the saved input to the chosen agent through the ordinary message
+queue. Sending or discarding removes the words and attachments and leaves a
+receipt so a repeated request cannot deliver the same message again.
 The host's start failure log records the operation and failure category.
 
 ## Plugin jobs and artifacts

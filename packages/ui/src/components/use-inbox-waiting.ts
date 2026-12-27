@@ -101,7 +101,7 @@ export const useLeadInbox = (): LeadInbox | null => {
 /** The bell's needs-you rows, including any first messages that wait on this desk. */
 export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (id: string) => void): { readonly rows: readonly InboxWaiting[]; readonly needs: number; readonly failures: readonly InboxWaiting[] } => {
   const store = useStore(), inbox = useLeadInbox()
-  const { tasks, sessions, history, historyIdentity, failedStarts } = useSnapshot()
+  const { tasks, sessions, history, historyIdentity, failedStarts, pendingFailedStarts } = useSnapshot()
   const failures = useMemo(() => backgroundFailures({ tasks, sessions, history, historyIdentity }, (runtime, session) => {
     void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }).then(() => {
       if (store.getSnapshot().activeSessionKey === sessionKey(runtime, session)) store.openDetailsTab('tasks')
@@ -111,7 +111,10 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
     const starts = reviewStart ? failedStarts.map(start => ({
       id: `failed-start:${start.id}`,
       title: start.text.trim().split('\n')[0] || 'Message with attachments',
-      detail: start.session ? 'Message could not be sent' : 'Session could not start',
+      detail: pendingFailedStarts.get(start.id) === 'window' ? 'Kept only in this window'
+        : pendingFailedStarts.has(start.id) ? 'Waiting to save on the desk'
+        : start.session && start.delivery !== 'ready' ? 'Send could not be confirmed'
+        : start.session ? 'Message could not be sent' : 'Session could not start',
       onOpen: () => reviewStart(start.id),
     })) : []
     const waiting = inboxWaiting(inbox, {
@@ -122,5 +125,5 @@ export const useInboxWaiting = (consent?: (id: string) => void, reviewStart?: (i
       chat: (runtime, session) => { void store.openSession(sessionId(session), { runtime: runtimeId(runtime) }) },
     })
     return { rows: [...starts, ...waiting], needs: (inbox?.needsYou ?? 0) + starts.length, failures }
-  }, [inbox, store, failures, consent, failedStarts, reviewStart])
+  }, [inbox, store, failures, consent, failedStarts, pendingFailedStarts, reviewStart])
 }

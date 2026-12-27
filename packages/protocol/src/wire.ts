@@ -2185,6 +2185,10 @@ export interface HostMethods {
   /** Unsent first messages waiting for the person on the desk. */
   'session/startRecovery/list': { params: Record<string, never>; result: readonly import('./failed-start.js').FailedStart[] }
   'session/startRecovery/save': { params: import('./failed-start.js').FailedStart; result: null }
+  'session/startRecovery/send': {
+    params: { readonly id: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: import('./failed-start.js').FailedStartDelivery
+  }
   'session/startRecovery/remove': { params: { readonly id: string }; result: null }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked

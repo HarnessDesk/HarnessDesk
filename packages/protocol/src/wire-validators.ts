@@ -280,6 +280,7 @@ export const failedStartValidator = shape({
   carried: optional(shape({ runtime: isString, values: recordOf(isString) })),
   sendAt: optional(isNumber),
   session: optional(isString),
+  delivery: optional(literalUnion('ready', 'unconfirmed')),
   detail: isString,
 }) as Validator<FailedStart>
 
@@ -1928,6 +1929,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/startRecovery/list': shape({}),
   'session/startRecovery/save': failedStartValidator,
+  'session/startRecovery/send': shape({ id: failedStartId, runtime: isString, sessionId: isString }),
   'session/startRecovery/remove': shape({ id: failedStartId }),
   'session/resume': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)), reading: optional(onlyTrue) }),
   'session/fork': shape({ runtime: isString, sessionId: isString, options: optional(withoutHostOnly(isObject)) }),

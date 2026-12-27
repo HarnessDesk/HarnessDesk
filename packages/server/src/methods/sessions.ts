@@ -28,7 +28,7 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
-import { listFailedStarts, removeFailedStart, saveFailedStart } from '../failed-starts.js'
+import { listFailedStarts, removeFailedStart, saveFailedStart, sendFailedStart } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
@@ -41,6 +41,7 @@ import { grantedSession } from '../grants/settings.js'
 import { assertAbsoluteCwd, CONFINE_DEADLINE_MS, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { checkOption } from './runtimes.js'
+import { queueTurn } from './turns.js'
 
 const OPTION_CALLER_WAIT_MS = 5_000
 
@@ -481,6 +482,12 @@ export const sessionMethods = {
   'session/create': (ctx, params) => createConversation(ctx, params),
   'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
   'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
+  'session/startRecovery/send': (ctx, { id, ...target }) =>
+    sendFailedStart(ctx.state.directory, id, sessionKey(target.runtime, target.sessionId), (start, began) => {
+      if (start.runtime && start.runtime !== target.runtime) throw new Error('The saved message belongs to a different agent.')
+      const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
+      return queueTurn(ctx, { ...target, input: start.input, sendAt }, began, undefined, true)
+    }),
   'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
 
   'session/resume': async (ctx, params) => {

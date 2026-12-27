@@ -22,5 +22,11 @@ export interface FailedStart {
   readonly carried?: { readonly runtime: RuntimeId; readonly values: Readonly<Record<string, string>> }
   readonly sendAt?: number
   readonly session?: SessionKey
+  /** An older record with a session and no delivery state may already have sent. */
+  readonly delivery?: 'ready' | 'unconfirmed'
   readonly detail: string
 }
+
+export type FailedStartDelivery = { readonly outcome: 'accepted'; readonly session: SessionKey }
+  | { readonly outcome: 'refused'; readonly detail: string }
+  | { readonly outcome: 'unconfirmed'; readonly session?: SessionKey }
