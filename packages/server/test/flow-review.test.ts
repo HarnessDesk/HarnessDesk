@@ -6,6 +6,7 @@ import type { EvidenceRecord, EvidenceView, ReviewInput } from '@harnessdesk/pro
 
 import { FlowReview, PERSON_REVIEWER_ID, type ReviewAppendOutcome, type ReviewBinding, type ReviewSubjectPort } from '../src/flow-evidence.js'
 import { evidenceRecordOf, factOf } from '../src/evidence/records.js'
+import { freshnessReader } from '../src/evidence/board.js'
 import { EvidenceStore } from '../src/evidence/store.js'
 import { tempDir } from './scratch.js'
 import type { TeamCallScope } from '../src/team.js'
@@ -360,6 +361,27 @@ test('a person choosing between attempts at the same commit sees the check from 
   })))
   const candidates = await new FlowReview(port).personCandidates('run-1', 5)
   assert.deepEqual(candidates.map(candidate => candidate.evidence), [['verify-1'], ['verify-2']])
+})
+
+test('the attempt chooser shows an exact-commit check without a recorded checkout', async () => {
+  const port = new FakePort()
+  const subject = { card: 1, round: 1, at: SHA_A, checkout: { cwd: '/repo/attempt', branch: 'attempt' } }
+  port.personBindings.set('run-1\u00005', { goal: 'goal-1', seat: PERSON_REVIEWER_ID, answers: ['picked'], round: 3, subjects: [subject] })
+  const fact = { kind: 'check', name: 'verify', run: 'npm test', exit: 0, timedOut: false, at: SHA_A, dirty: false, tail: '' } as const
+  const record = { id: 'legacy', fact, card: { board: 'goal-1', id: 3 }, round: 2, observedAt: 1 }
+  const records: EvidenceRecord[] = [record,
+    { ...record, id: 'other-commit', fact: { ...fact, at: SHA_B } },
+    { ...record, id: 'dirty', fact: { ...fact, dirty: true } },
+    { ...record, id: 'advisory', fact: { ...fact, advisory: true } },
+    { ...record, id: 'uncounted', fact: { ...fact, counted: false } },
+    { ...record, id: 'restored', restored: { at: 2 } },
+  ]
+  const freshness = freshnessReader('/repo')
+  port.facts = () => Promise.all(records.map(async record => ({ record, freshness: await freshness(record), by: null })))
+
+  assert.equal((await freshness(record)).state, 'unknown')
+  const [candidate] = await new FlowReview(port).personCandidates('run-1', 5)
+  assert.deepEqual(candidate?.evidence, ['legacy'])
 })
 
 test('a person review records the stable person marker on a held candidate and refuses stale, unknown, and conflicting choices', async () => {

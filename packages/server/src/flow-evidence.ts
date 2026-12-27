@@ -574,13 +574,15 @@ const attemptOutcomes = (binding: ReviewBinding, unchanged: boolean): readonly s
 
 const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject, includeChecks = false): readonly string[] =>
   facts
-    .filter((view) =>
-      view.freshness.state === 'fresh' && !view.record.restored &&
-      (view.record.card?.id === subject.card || (includeChecks && view.record.fact.kind === 'check' &&
-        // A check that names no checkout (an earlier version's, say) is still about this commit.
-        view.record.fact.at === subject.at && (!view.record.checkout ||
-          (view.record.checkout.cwd === subject.checkout.cwd && view.record.checkout.branch === subject.checkout.branch)))),
-    )
+    .filter(({ record: { restored, fact, checkout, card }, freshness }) => {
+      if (restored) return false
+      if (includeChecks && fact.kind === 'check') {
+        if (fact.at !== subject.at || fact.dirty || fact.advisory || fact.counted === false) return false
+        // A legacy check without a checkout still describes the exact commit it ran on.
+        return !checkout || (freshness.state === 'fresh' && checkout.cwd === subject.checkout.cwd && checkout.branch === subject.checkout.branch)
+      }
+      return freshness.state === 'fresh' && card?.id === subject.card
+    })
     .map((view) => view.record.id)
 
 interface HeldCandidate {
