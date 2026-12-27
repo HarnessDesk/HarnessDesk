@@ -1042,6 +1042,11 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   assert.equal((browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as { seatReplies?: true }).seatReplies, true)
   assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Then check resume' }), { queued: true })
   assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Keep this for later' }), { queued: true })
+  const steer = { id, text: 'The pause happens after switching tabs', key: actKey(1), ...PHONE_CALLER }
+  assert.deepEqual(await host.call('workspace/session/steer', steer), { state: 'added' })
+  assert.deepEqual(await host.call('workspace/session/steer', steer), { state: 'added' })
+  assert.deepEqual(steerTexts(live), [[steer.text, false]], 'the seat gets the person’s words in this turn once')
+  assert.deepEqual(said, ['Check the pause first'], 'the steer starts no turn and the replies still wait')
   const replies = (await host.call('workspace/thread/read', { id })).queue?.replies ?? []
   assert.deepEqual(replies.map(reply => reply.text), ['Then check resume', 'Keep this for later'])
   for (const params of [{ action: 'continue' }, { action: 'discard' }, { action: 'now', reply: replies[0]!.id }] as const) {
@@ -1196,7 +1201,7 @@ test('a phone’s added words join the running turn through the real host, once 
   await until(() => host.registry.get(runtime.info.id, id)!.running.size === 1, 5_000, 'the next turn to start')
   assert.deepEqual(await steer(2, 'One more thing'), { state: 'added' })
   assert.deepEqual(steerTexts(live).map(([text]) => text), ['Not that file', 'One more thing'])
-  // A Team seat's turn and an archived conversation are the desk's, and a caller the link did not prove is no phone.
+  // A stale seat address and an archive are outside this phone's scope, as is an unpaired caller.
   for (const target of ['seat', 'shelved']) await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: `${runtime.info.id}:${target}`, text: 'x', key: actKey(3), ...PHONE_CALLER }), /not a session this desk can show|archived/)
   await assert.rejects(phoneCall(host, 'workspace/session/steer', { id: created.id, text: 'x', key: actKey(4) }), /Only a paired phone/)
 })

@@ -19282,20 +19282,29 @@ export class Host {
       acts: this.#phoneActs,
       steers: runtime => this.#runtimes.get(runtime)?.info.capabilities.steer === true,
       steerTurn: async ({ runtime, sessionId, text }, effectStarted) => {
+        const at = { runtime, sessionId }
+        const visible = () => this.#sessionIndex.isOwn(runtime, sessionId) || this.#phoneSeat(runtime, sessionId)
+        const gone = { refused: 'That is not a session this desk can show.' }
         // Refused here, the words never left the desk.
+        if (!visible()) return gone
         try {
-          if (!this.#sessionIndex.isOwn(runtime, sessionId)) throw new Error('That is not a session this desk can show.')
-          this.#assertDispatchable({ runtime, sessionId })
+          this.#assertDispatchable(at)
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
-        this.#noteReach({ runtime, sessionId })
+        this.#noteReach(at)
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
-        try { await this.#dispatch({ runtime, sessionId }, live => { effectStarted?.(); return live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true }) }) } catch (error) {
+        try {
+          return await this.#dispatch(at, async live => {
+            if (!visible()) return gone
+            effectStarted?.()
+            await live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })
+            return 'added' as const
+          })
+        } catch (error) {
           // Known not to have gone, or the agent's own refusal; anything else does not say whether the words went.
           const known = steerRejection(error)
           if (known) return known
           throw error
         }
-        return 'added'
       },
       runOf: run => this.#flows.runOf(run),
       workspace: this.#phoneWorkspaceView(),

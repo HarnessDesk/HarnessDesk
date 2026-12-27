@@ -54,10 +54,9 @@ may do, each to something it is already shown. The code is
 - **Added words are the person's own message**, under the session's present
   permissions, and change none of them. The desk treats them as it treats a
   reply the person sent: they win over a carry-on, and start the job-notice
-  count again. They join the turn that is running or go nowhere: with no turn
-  running, or an agent that cannot take words while it works, nothing is sent
-  and the phone keeps the words. A phone never starts a turn this way, and
-  never stops one to make room.
+  count again. A phone or browser can add them to an open Team seat under the
+  same device rights as any session. With no running turn, or with an agent
+  that cannot take words while it works, the draft stays with the device.
 - **"Send now" refuses before it touches the queue.** The desk's own "send
   now" stops the turn for an agent that cannot take words; a phone's leaves
   the reply waiting, in its place and with its time. A reply held for a

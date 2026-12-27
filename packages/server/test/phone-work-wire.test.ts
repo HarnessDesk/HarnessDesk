@@ -412,18 +412,22 @@ test('bad params are refused before any work, and a conversation that is not the
   } finally { await d.done() }
 })
 
-test('a Team seat’s conversation opens on the phone and takes an answer once, and nothing else', async () => {
+test('a Team seat’s conversation takes replies at Run and approval decisions once', async () => {
   const d = await door()
   try {
     d.state.own = false
     d.state.seat = true
+    const reader = await d.pair(['read', 'answer'])
+    assert.equal((await reader.request('workspace/session/send', { id: KEY, text: 'hello' })).error.code, 'tierNotGranted')
+    reader.close()
     const phone = await d.pair(['read', 'answer', 'run'])
     const thread = await phone.request('workspace/thread/read', { id: KEY })
     assert.equal(thread.ok, true, JSON.stringify(thread))
     assert.equal(thread.result.teamSeat, true)
+    assert.equal(thread.result.seatReplies, true)
     assert.equal(thread.result.permissions, undefined, 'a seat runs under its standing order: the phone changes none of it')
     const send = await phone.request('workspace/session/send', { id: KEY, text: 'hello' })
-    assert.equal(send.error.message, 'That is not a session this desk can show.')
+    assert.deepEqual(send.result, {})
     const stop = await phone.request('workspace/stop', { id: KEY })
     assert.equal(stop.error.message, 'That is not a session this desk can show.')
     const wide = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true, scope: 'session' })
@@ -432,7 +436,7 @@ test('a Team seat’s conversation opens on the phone and takes an answer once, 
     const once = await phone.request('workspace/approval/decide', { id: 'ap-1', session: KEY, allow: true })
     assert.equal(once.ok, true, JSON.stringify(once))
     assert.equal(d.state.responded.length, 1)
-    assert.deepEqual(d.state.actions.filter(one => one[0] !== 'opened'), [], 'nothing was sent, stopped or changed')
+    assert.deepEqual(d.state.actions.filter(one => one[0] !== 'opened'), [['send', { runtime: RT, sessionId: SID, input: [{ type: 'text', text: 'hello' }] }]])
 
     d.state.seat = false
     const gone = await phone.request('workspace/thread/read', { id: KEY })

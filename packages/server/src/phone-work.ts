@@ -1346,9 +1346,9 @@ export class PhoneWork {
   // ------------------------------------------------------------------ later actions (docs/phone-actions.md)
 
   /**
-   * Adds the person's words to the turn that is running, once per key. They are the person's own message under the
-   * session's present permissions, and change none of them. It never starts a turn and never stops one: with no turn
-   * running, or an agent that cannot take words while it works, nothing is sent and the phone keeps the words.
+   * Adds the person's words to the turn that is running in a session or Team seat, once per key. The session keeps
+   * its present permissions. With no turn running, or an agent that cannot take words while it works, nothing is
+   * sent and the device keeps the words.
    */
   async sessionSteer(params: HostParams<'workspace/session/steer'>): Promise<HostResult<'workspace/session/steer'>> {
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts, steer = this.#ports.steerTurn
@@ -1357,12 +1357,12 @@ export class PhoneWork {
     return guarded(() => acts.once<HostResult<'workspace/session/steer'>>(device.id, params.key, 'steer', params.id, async () => {
       // Looked for only when there is something to do: what a key came to is answered from the record, whatever has
       // become of the session since.
-      const { runtime, session } = this.#target(params.id)
+      const { runtime, session } = this.#target(params.id, false, true)
       if (this.#ports.leadHolds?.(runtime, session)) return said('leadHolds', 'The Lead is managing this conversation. Take it over on the desk to add to its turn.')
       if (!this.#ports.live(runtime, session).running) return said('notRunning', TURN_ENDED)
       if (!this.#ports.steers?.(runtime)) return said('cannotSteer', 'This agent cannot take words while it works. Send them as a reply and they wait for the turn to end.')
       const asks = await this.#asksFirst(device.id, runtime, session, true)
-      this.#target(params.id)
+      this.#target(params.id, false, true)
       // From here the words may leave. The key is freed only when it is known that they did not: the turn was over
       // before it could take them, or they were refused. An agent that did not confirm, or went away, may have taken
       // them: that stays unsettled, and the phone is told to look before it sends them again.

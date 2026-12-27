@@ -57,15 +57,17 @@ const rig = (over: Partial<PhoneWorkPorts> = {}): Rig => {
 
 const key = `${RT}:${SID}`
 
-test('an active seat permits a read and one decision, never a chat send or standing grant', async () => {
+test('an active seat permits the person’s replies and one-time decisions', async () => {
   let active = true
   const r = rig({ isOwn: () => false, isSeat: (runtime, id) => active && runtime === RT && id === SID })
   r.setPending([command('pnpm test')])
   const thread = await r.work.threadRead({ id: key })
   assert.equal(thread.teamSeat, true)
+  assert.equal(thread.seatReplies, true)
   assert.equal(thread.permissions, undefined)
   const ask = thread.turns.find(row => row.type === 'approval')!
-  await assert.rejects(r.work.sessionSend({ id: key, text: 'No' }), /not a session/)
+  assert.deepEqual(await r.work.sessionSend({ id: key, text: 'Check this first' }), {})
+  await assert.rejects(r.work.sessionSend({ id: key, text: '' }, undefined, undefined, undefined, [{ type: 'text', text: 'From the Lead' }]), /not a session/)
   await assert.rejects(r.work.approvalDecide({ id: ask.id, session: key, scope: 'session', allow: true }), /only once/)
   assert.equal(r.responded.length, 0)
   await r.work.approvalDecide({ id: ask.id, session: key, scope: 'once', allow: false })
@@ -129,13 +131,14 @@ test('a phone continues or discards waiting replies through the desk, and lists 
     { runtime: RT, sessionId: SID, action: 'discard', reply: 'q-1' },
     { runtime: RT, sessionId: SID, action: 'discard' },
   ])
-  // A Team seat's queue is its Team's: not listed, and not the phone's to move.
+  // A Team seat shows its replies and lets the phone take one back by id.
   const seat = rig({ isOwn: () => false, isSeat: () => true, live: () => ({ running: false, pending: [], cwd: CWD, queued: 3, queue }), queueControl: async params => { controls.push(params) } })
-  assert.equal((await seat.work.threadRead({ id: key })).queue, undefined)
+  assert.deepEqual((await seat.work.threadRead({ id: key })).queue, thread.queue)
   await assert.rejects(seat.work.sessionQueue({ id: key, action: 'discard' }), /not a session/)
+  assert.deepEqual(await seat.work.sessionQueue({ id: key, action: 'discard', reply: 'q-2' }), {})
   // A desk without the control says where to do it.
   await assert.rejects(rig().work.sessionQueue({ id: key, action: 'discard' }), /on the desk/)
-  assert.equal(controls.length, 3)
+  assert.deepEqual(controls.slice(3), [{ runtime: RT, sessionId: SID, action: 'discard', reply: 'q-2' }])
 })
 
 test('a reason the desk could not send goes back to the phone, and the refusal stands (#2702)', async () => {
