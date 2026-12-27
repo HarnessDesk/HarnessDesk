@@ -92,14 +92,30 @@ it('asks about working alone only once the reply has ended, and a press meant fo
   expect(sent('lead/agent/away')).toEqual([{ agent: 'alpha', on: false }])
   clean.splice(0).forEach(fn => fn())
 
-  let busy = true
-  const later = await mount('agent-first-wake', method => method === 'lead/thread/read' && busy
+  let busy = true, jobs: unknown
+  const later = await mount('agent-first-wake', method => method === 'lead/work/list' ? jobs : method === 'lead/thread/read' && busy
     ? { ...read, requestInFlight: true, thread: { ...thread, messages: [...thread.messages, { version: 1, id: 'asked', revision: read.revision, role: 'user', text: 'And the coupons.' }] } } : undefined)
   expect(later.box.querySelector('[data-slot="lead-working"]')).not.toBeNull()
   expect(later.box.querySelector('[data-lead-away-question]'), 'not under a reply being written').toBeNull()
   busy = false
   await act(async () => { later.store.lead.changed({ method: 'lead/changed', params: { ...read, revision: later.store.lead.state.revision + 1, requestInFlight: false } } as never) }); await settle()
-  expect(later.box.querySelector('[data-lead-away-question]')).not.toBeNull()
+  const asked = () => later.box.querySelector('[data-lead-away-question]')
+  expect(asked()).not.toBeNull()
+
+  // The work ends, and a new job starts under the next reply: it waits again.
+  const work = later.store.lead.state.work!
+  const board = async (items: typeof work.items, inFlight: boolean) => {
+    await act(async () => {
+      later.store.lead.changed({ method: 'lead/changed', params: { ...read, revision: later.store.lead.state.revision + 1, requestInFlight: inFlight } } as never)
+      later.store.lead.changed({ method: 'lead/work/changed', params: jobs = { ...work, items } } as never)
+    }); await settle()
+  }
+  await board([], false)
+  expect(asked()).toBeNull()
+  await board(work.items, true)
+  expect(asked(), 'not under the next reply either').toBeNull()
+  await board(work.items, false)
+  expect(asked()).not.toBeNull()
 })
 
 it('says when it is back and offers another agent; taking the offer goes on with what was open', async () => {
