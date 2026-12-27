@@ -10,6 +10,7 @@ import { accountCloudUrl, accountStayCloudUrl, createDefaultHost, loadBuiltinPlu
 import electronUpdater from 'electron-updater'
 
 import { createInlineBrowserEngine } from './browser-engine.mjs'
+import { allowBrowserShortcuts } from './browser-input.mjs'
 import { downloadOutcome, holdDownload, remember, uniqueName } from './downloads.mjs'
 import { respondToCrash } from './crash-policy.mjs'
 import { attachQuitSignals } from './quit-signals.mjs'
@@ -258,6 +259,7 @@ const createWindow = async (url) => {
     // The focused page can handle a keystroke before it reaches the native
     // menu. Take zoom in the guest first, and let the renderer step its tab.
     guest.on('before-input-event', (event, input) => {
+      if (!allowBrowserShortcuts(guest)) return
       if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.isComposing) return
       const action = input.key === '=' || input.key === '+' ? 'in'
         : input.key === '-' ? 'out'

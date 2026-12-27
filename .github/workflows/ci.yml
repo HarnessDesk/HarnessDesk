@@ -331,6 +331,9 @@ jobs:
       - name: Native browser cookie persistence
         run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:cookie
 
+      - name: Native browser input
+        run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:browser-input
+
       - name: Native app page sandbox
         run: xvfb-run -a pnpm --filter @harnessdesk/desktop run test:app
 

@@ -1,0 +1,200 @@
+import { answered } from './deadline.mjs'
+
+const INPUT_WORLD = 1015
+const modifierNames = ['alt', 'control', 'meta', 'shift']
+const keyNames = new Map([
+  ['ArrowLeft', 'Left'], ['ArrowRight', 'Right'], ['ArrowUp', 'Up'], ['ArrowDown', 'Down'],
+  [' ', 'Space'],
+])
+const macEdits = new Map([
+  ['a', 'selectAll'], ['z', 'undo'],
+  // Chromium's editor handles these keys itself, including native clipboard
+  // formats and paste events. The WebContents edit methods follow window focus.
+  ['c', { keyCode: 'Insert', modifiers: ['control'] }],
+  ['x', { keyCode: 'Delete', modifiers: ['shift'] }],
+  ['v', { keyCode: 'Insert', modifiers: ['shift'] }],
+])
+const sendingKeys = new WeakSet()
+export function allowBrowserShortcuts(wc) {
+  const allowed = !sendingKeys.has(wc)
+  // Chromium can answer an unhandled key after sendInputEvent returns.
+  // Keep native menu handling off until the next key from the person.
+  wc.setIgnoreMenuShortcuts(!allowed)
+  return allowed
+}
+
+function sendKey(wc, event) {
+  sendingKeys.add(wc)
+  try {
+    wc.sendInputEvent(event)
+  } finally {
+    sendingKeys.delete(wc)
+  }
+}
+
+// Wait for the page's keydown handlers before supplying the Mac editing
+// default. The guest's own handler may already have taken care of the shortcut.
+function watchEditKey(key, command) {
+  let doc = document
+  while (doc.activeElement?.contentDocument) doc = doc.activeElement.contentDocument
+  const win = doc.defaultView
+  globalThis.browserEditKey = new Promise(resolve => {
+    const finish = allowed => {
+      win.removeEventListener('keydown', observe, true)
+      clearTimeout(timer)
+      resolve(allowed)
+    }
+    const observe = event => {
+      if (!event.isTrusted || !event.metaKey || event.ctrlKey || event.altKey ||
+          event.shiftKey !== (command === 'redo') || event.key.toLowerCase() !== key) return
+      win.removeEventListener('keydown', observe, true)
+      // The event has finished propagating by the time the timer runs.
+      setTimeout(() => {
+        if (event.defaultPrevented) finish(false)
+        else if (command) {
+          doc.execCommand(command)
+          finish(false)
+        } else finish(true)
+      }, 0)
+    }
+    const timer = setTimeout(() => finish(false), 500)
+    win.addEventListener('keydown', observe, true)
+  })
+}
+
+const evaluate = (wc, code) =>
+  answered('browser input', wc.executeJavaScriptInIsolatedWorld(INPUT_WORLD, [{ code }]), 2000)
+
+async function dispatchKey(wc, params, check) {
+  const { type, key = '', text, code, modifiers: mask = 0 } = params
+  const char = type === 'char'
+  const down = type === 'keyDown' || type === 'rawKeyDown'
+  const keyCode = char ? text ?? key : keyNames.get(key) ?? key
+  if (!keyCode || !(char || down || type === 'keyUp')) throw new Error('Give a key and a keyboard event type.')
+  const modifiers = modifierNames.filter((_name, index) => mask & (1 << index))
+  if (params.autoRepeat) modifiers.push('isautorepeat')
+  if (params.isKeypad) modifiers.push('iskeypad')
+  if (params.location === 1 || /^(Alt|Control|Meta|Shift)Left$/.test(code)) modifiers.push('left')
+  if (params.location === 2 || /^(Alt|Control|Meta|Shift)Right$/.test(code)) modifiers.push('right')
+  if (!char && !mask && /^[A-Z]$/.test(key)) modifiers.push('shift')
+
+  const lower = key.toLowerCase()
+  const edit = process.platform === 'darwin' && down &&
+    (mask === 4 ? macEdits.get(lower) : mask === 12 && lower === 'z' ? 'redo' : undefined)
+  if (edit) {
+    await evaluate(wc, `(${watchEditKey})(${JSON.stringify(lower)}, ${JSON.stringify(typeof edit === 'string' ? edit : null)})`)
+    check()
+  }
+
+  sendKey(wc, { type, keyCode, modifiers })
+  // Electron treats keyDown as rawKeyDown. Give Blink the character as well.
+  if (type === 'keyDown' && text) sendKey(wc, { type: 'char', keyCode: text, modifiers })
+
+  if (edit && await evaluate(wc, 'globalThis.browserEditKey')) {
+    check()
+    sendKey(wc, { ...edit, type: 'keyDown' })
+    sendKey(wc, { ...edit, type: 'keyUp' })
+  }
+}
+
+function saveDeskFocus(token) {
+  globalThis.browserInputFocus ??= new Map()
+  globalThis.browserInputFocus.set(token, document.activeElement)
+}
+
+function restoreDeskFocus(token, guestIds) {
+  const previous = globalThis.browserInputFocus?.get(token)
+  globalThis.browserInputFocus?.delete(token)
+  const current = document.activeElement
+  // If the person or the app moved on while the event was in flight, leave
+  // that new focus alone. Focusing the old element keeps its DOM selection.
+  if (!previous?.isConnected || previous === current || current?.tagName !== 'WEBVIEW') return
+  let id
+  try { id = current.getWebContentsId() } catch { return } // A tab still attaching has no guest yet.
+  if (!guestIds.includes(id)) return
+  previous.focus({ preventScroll: true })
+  if (document.activeElement === current) current.blur()
+}
+
+export function createBrowserInput() {
+  const emulating = new WeakMap()
+  const typedKey = new WeakSet()
+  const keyboards = new WeakMap()
+  const pointers = new WeakMap()
+  let nextFocus = 0
+  const keepPageFocused = wc => {
+    if (!emulating.has(wc)) {
+      const command = 'Emulation.setFocusEmulationEnabled'
+      const pending = answered(command, wc.debugger.sendCommand(command, { enabled: true }))
+      emulating.set(wc, pending)
+      const forget = () => emulating.delete(wc)
+      wc.debugger.once('detach', forget)
+      pending.catch(() => {
+        wc.debugger.removeListener('detach', forget)
+        forget()
+      })
+    }
+    return emulating.get(wc)
+  }
+
+  async function pointer(wc, method, params, check) {
+    const desk = wc.hostWebContents
+    let work = pointers.get(desk)
+    if (!work) {
+      const token = ++nextFocus
+      const ready = answered('the desk’s focus', desk.executeJavaScript(`(${saveDeskFocus})(${token})`), 2000)
+      work = { token, ready, count: 0, guests: new Set() }
+      pointers.set(desk, work)
+    }
+    work.count++
+    work.guests.add(wc.id)
+    try {
+      await work.ready
+      await keepPageFocused(wc)
+      check()
+      return await answered(method, wc.debugger.sendCommand(method, params))
+    } finally {
+      if (--work.count === 0) {
+        pointers.delete(desk)
+        if (!desk.isDestroyed()) {
+          await answered('restoring the desk’s focus', desk.executeJavaScript(
+            `(${restoreDeskFocus})(${work.token}, ${JSON.stringify([...work.guests])})`,
+          ), 2000)
+        }
+      }
+    }
+  }
+
+  const keyboard = (wc, params, check) => {
+    const send = async () => {
+      check()
+      typedKey.add(wc)
+      await dispatchKey(wc, params, check)
+      return {}
+    }
+    // In particular, a release that arrives while a shortcut is being
+    // prepared follows its down. Pointer work and captures use neither queue.
+    const work = (keyboards.get(wc) ?? Promise.resolve()).then(send)
+    const settled = work.catch(() => {})
+    keyboards.set(wc, settled)
+    void settled.then(() => { if (keyboards.get(wc) === settled) keyboards.delete(wc) })
+    return work
+  }
+  return async (wc, method, params, check) => {
+    if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check)
+    if (method === 'Input.insertText') {
+      if (typeof params.text !== 'string') throw new Error('Give text to type on the page.')
+      await keyboards.get(wc)
+      // sendInputEvent queues input and returns before Blink handles it.
+      // Let the preceding keys reach the renderer before committing the text.
+      if (typedKey.delete(wc)) await evaluate(wc, 'void 0')
+      check()
+      await answered(method, wc.insertText(params.text))
+      return {}
+    }
+    // Chromium's composition command follows window focus, like its insertText.
+    if (method === 'Input.imeSetComposition') throw new Error('Use Insert text to type into a page in the Browser pane.')
+    if (method.startsWith('Input.')) return pointer(wc, method, params, check)
+    return answered(method, wc.debugger.sendCommand(method, params))
+  }
+}

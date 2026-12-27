@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as pause } from 'node:timers/promises'
+import { createBrowserInput } from './browser-input.mjs'
 import { answered } from './deadline.mjs'
 import { printOptions, printResult } from './pdf.mjs'
 
@@ -56,6 +57,7 @@ export function createProfileBrowserEngine({
   const profilesByPartition = new Map()
   const chosenPartitions = new Map()
   const attaching = new WeakMap()
+  const sendToPage = createBrowserInput()
   let nextRequest = 0
   let tail = Promise.resolve()
   const serial = (body) => {
@@ -385,29 +387,36 @@ export function createProfileBrowserEngine({
     // The queue protects fronting and focus. A pinned guest needs neither,
     // and an unanswered capture must never hold up its input releases.
     const schedule = inPlace ? body => body() : serial
+    const check = () => {
+      assertGuest(profile, wc)
+      if (inPlace && guests.get(profileKey(profile)) !== wc) {
+        throw new Error('The driven browser tab changed.')
+      }
+    }
     return {
       tabSignal: life.tab.signal,
       documentSignal: () => life.document.signal,
       release: async (method, params) => {
-        assertGuest(profile, wc)
-        return answered(method, wc.debugger.sendCommand(method, params))
+        const stillOwned = () => assertGuest(profile, wc)
+        stillOwned()
+        return sendToPage(wc, method, params ?? {}, stillOwned)
       },
       send: (method, params) =>
         schedule(async () => {
           assertGuest(profile, wc)
           if (!inPlace) await front(profile)
-          if (inPlace && guests.get(profileKey(profile)) !== wc) {
-            throw new Error('The driven browser tab changed.')
-          }
-          assertGuest(profile, wc)
-          if (!inPlace && method.startsWith('Input.')) wc.focus()
+          check()
+          const document = life.document.signal
           if (method === 'Page.captureScreenshot') return screenshot(wc, params ?? {})
           if (method === 'Page.printToPDF') {
             return printResult(
               await answered(method, wc.printToPDF(printOptions(params ?? {}))),
             )
           }
-          return answered(method, wc.debugger.sendCommand(method, params ?? {}))
+          return sendToPage(wc, method, params ?? {}, () => {
+            check()
+            document.throwIfAborted()
+          })
         }),
       drain: async () => {
         assertGuest(profile, wc)
