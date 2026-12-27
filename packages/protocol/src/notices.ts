@@ -3,6 +3,8 @@ import { sessionKey, type RuntimeId, type SessionId, type SessionKey } from './i
 import { reduceSession } from './reduce.js'
 import type { Session } from './session.js'
 
+export const QUEUED_SEND_UNCONFIRMED = 'conversation:queued-send-unconfirmed'
+
 const MAX_PENDING_NOTICES_PER_CONVERSATION = 20
 const MAX_PENDING_CONVERSATIONS = 100
 

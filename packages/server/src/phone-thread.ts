@@ -1,4 +1,5 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -1020,10 +1021,10 @@ const youOf = (item: Extract<AgentItem, { type: 'userMessage' }>, split: SplitTe
   return text === '' && attachments.length === 0 ? null : { type: 'you', id: String(item.id), text, attachments, ...(verified.length === 1 && split.text === '' && attachments.length === 0 ? { lead: { name: scrub(verified[0]!.label.slice(LEAD_MESSAGE_PREFIX.length), 60) } } : {}) }
 }
 
-const jobNoticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
+const noticeRow = (id: string, text: string, noteTruncated: () => void): PhoneWorkTurn => {
   const safe = scrubText(text)
   if (safe !== scrubText(text, Infinity)) noteTruncated()
-  // Older phones read the note as Markdown. Keep punctuation in plugin titles literal.
+  // Older phones read the note as Markdown. Keep the words literal.
   return { type: 'agent', id, notice: true, markdown: safe.replace(/[\\`*_~[\]<>&]/g, '\\$&') }
 }
 
@@ -1084,7 +1085,7 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
           return name ? `${name}, ${outcome}` : outcome
         })
         const text = jobs.length ? `${JOB_NOTICE_SOURCE}: ${jobs.join(' · ')}` : JOB_NOTICE_SOURCE
-        turns.push(jobNoticeRow(rowId(`job-context:${index}`, position), text, noteTruncated))
+        turns.push(noticeRow(rowId(`job-context:${index}`, position), text, noteTruncated))
       }
       const you = youOf(item, split, noteTruncated, sent, chatId)
       if (you) {
@@ -1096,7 +1097,12 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     }
     if (item.type === 'notice' && item.kind === JOB_NOTICE_KIND) {
       close()
-      turns.push(jobNoticeRow(rowId('job-note', position), item.text, noteTruncated))
+      turns.push(noticeRow(rowId('job-note', position), item.text, noteTruncated))
+      continue
+    }
+    if (item.type === 'notice' && item.kind === QUEUED_SEND_UNCONFIRMED) {
+      close()
+      turns.push(noticeRow(rowId('queued-send-unconfirmed', position), item.text, noteTruncated))
       continue
     }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {

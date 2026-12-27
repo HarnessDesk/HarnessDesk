@@ -1,5 +1,5 @@
 import { WALKTHROUGH_CONTEXT, WALKTHROUGH_REQUEST } from '@harnessdesk/protocol'
-import { carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, carryOnMarker, networkDestination, splitSessionKey } from '@harnessdesk/protocol'
 import { ReadOnlyTranscriptContext } from '../lib/read-only-transcript'
 import { FindRevealContext, useFindReveal } from '../lib/transcript-find'
 import {
@@ -1663,12 +1663,14 @@ const Notice = ({ item }: { item: NoticeItem }) => {
       <Markdown text={sanitizeText(item.text)} document />
     </Row>
   )
-  if (item.kind && surfaceFor(snapshot.noticePolicy, item.kind) === null) return null
+  const unconfirmed = item.kind === QUEUED_SEND_UNCONFIRMED
+  if (!unconfirmed && item.kind && surfaceFor(snapshot.noticePolicy, item.kind) === null) return null
   const text = sanitizeText(snapshot.home ? item.text.split(`${snapshot.home}/`).join('~/') : item.text)
+  const textLayout = unconfirmed ? 'whitespace-pre-wrap' : undefined
   const count = item.count && item.count > 1 ? ` ×${item.count}` : ''
   if (item.kind === 'git:outside') return <Banner tone="warning">{text}{count}</Banner>
   const long = text.length > 180 || text.split('\n').length > 4
-  const warning = item.kind === 'conversation:warning' || item.kind === 'runtime:warning'
+  const warning = unconfirmed || item.kind === 'conversation:warning' || item.kind === 'runtime:warning'
   // Kind, never a phrase in authored text, decides which notices are housekeeping.
   const neutral = !item.kind || item.kind === 'conversation:compacted' || item.kind === 'conversation:rerouted'
   if (long && neutral) return <Row icon={<InfoIcon size={14} />} title="Recorded note" meta={count}>
@@ -1677,14 +1679,16 @@ const Notice = ({ item }: { item: NoticeItem }) => {
   if (long && warning) {
     const firstLine = text.split('\n')[0]?.trim()
     const summary = firstLine && firstLine.length <= 180 ? firstLine : null
+    const label = unconfirmed ? summary ?? 'Queued message unconfirmed' : `Runtime warning${summary ? `: ${summary}` : ''}`
+    const details = unconfirmed && summary ? text.slice(summary.length).replace(/^\n\n/, '') : text
     return <>
       <Note tone="warn" icon={<AlertIcon size={14} />} action={<Button variant="link" size="inline-link" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide details' : 'Show details'}</Button>}>
-        Runtime warning{summary ? `: ${summary}` : ''}{count}
+        {label}{count}
       </Note>
-      {expanded && <Note id={detailsId} tone="warn">{text}</Note>}
+      {expanded && <Note id={detailsId} tone="warn" className={textLayout}>{details}</Note>}
     </>
   }
-  return <Note ink={warning ? 'secondary' : 'muted'} tone={warning ? 'warn' : undefined} icon={warning ? <AlertIcon size={14} /> : <InfoIcon size={12} className={styles.noticeIcon} />}>
+  return <Note ink={warning ? 'secondary' : 'muted'} tone={warning ? 'warn' : undefined} className={textLayout} icon={warning ? <AlertIcon size={14} /> : <InfoIcon size={12} className={styles.noticeIcon} />}>
     {text}{count}
   </Note>
 }

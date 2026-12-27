@@ -191,12 +191,14 @@ export class LeadChats {
   }
   async #activity(id: string): Promise<LeadChatActivity> {
     const incident = this.incidents?.get(id)
-    if (this.#stateOf(id) === 'waiting') return { id, project: this.ports.project.path, state: 'waiting', stage: this.#stageOf(id) }
+    const state = this.#stateOf(id), stage = this.#stageOf(id)
+    // A queue hold can accompany an incident. Keep its recovery choices unless an approval takes precedence.
+    if (state === 'waiting' && (incident?.state !== 'asked' || stage === 'you-answer')) return { id, project: this.ports.project.path, state, stage }
     if (incident?.state === 'asked') {
       const candidates = (await this.ports.recovery!.candidates(id)).map(({ key, name }) => ({ key, name }))
       return { id, project: this.ports.project.path, state: 'waiting', stage: 'you-blocked', incident: { chatId: incident.chatId, turnId: incident.turnId, kind: incident.kind, attempts: incident.attempts, firstAt: incident.firstAt, lastAt: incident.lastAt, resetsAt: incident.resetsAt, lastError: incident.lastError, state: incident.state, ...(incident.movedTo ? { movedTo: incident.movedTo } : {}), candidates } }
     }
-    return { id, project: this.ports.project.path, state: this.incidents?.waiting(id) ? 'running' : this.#stateOf(id), stage: this.#stageOf(id) }
+    return { id, project: this.ports.project.path, state: this.incidents?.waiting(id) ? 'running' : state, stage }
   }
 
   #stateOf(id: string): 'running' | 'waiting' | 'idle' {

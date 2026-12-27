@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -5683,7 +5684,8 @@ export class Host {
       cwd: async (runtime, id) => this.registry.get(runtime, id)?.session.cwd ?? this.#sessionIndex.get(runtime, id)?.cwd ?? null,
       live: (runtime, id) => {
         const held = this.registry.get(runtime, id)
-        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused: held?.queue.status === 'paused' && held.queue.messages.length > 0, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || held?.queue.status === 'paused' && held.queue.messages.length > 0,
+        const queuePaused = held?.queue.status === 'paused'
+        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
           stopped: held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
@@ -14621,6 +14623,11 @@ export class Host {
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
+        // A fresh person message can release an unconfirmed send's hold when no replies are due.
+        if (!admitLive && record.queue.status === 'paused' && !hasDueQueued(record)) {
+          this.registry.resumeQueue(record)
+          this.#pushQueue(record)
+        }
         const turn = await this.#sendWithPersonMarker(record, live, input, personSeat, handoff)
         try { admitLive?.dispatchAccepted?.(String(turn), live) } catch { /* A receipt must never change send semantics. */ }
         return turn
@@ -14925,13 +14932,23 @@ export class Host {
         if (sendStarted && sendingAdmission?.retireUnconfirmed) {
           this.registry.cancelQueued(record, sending.id)
           if (sendingAdmission.retireUnconfirmed === 'hold') {
-            this.registry.pauseQueue(record, describeError(error))
-            // Keep the text that actually went out, even if the agent never echoed it.
+            this.registry.pauseQueue(record, describeError(error), { afterUnconfirmedSend: true })
+            // Keep the attempted words and attachment names, even if the agent never echoed them.
             const { injections, text } = splitContextContent(sending.input)
             const words = [...injections.map(block => isLeadMessageSource(block.label) ? leadMessageWords(block.text) : block.text), text]
+            const attachments = sending.input.flatMap(part => {
+              switch (part.type) {
+                case 'text': return []
+                case 'image': return [part.name || 'Image']
+                case 'localImage': return [basename(part.path) || 'Image']
+                case 'mention': return [part.name || basename(part.path)]
+                case 'skill': return [part.name || basename(part.path)]
+              }
+            })
             this.#onEvent(record.runtime, {
-              type: 'notice', class: 'conversation', level: 'warning', sessionId: record.session.id,
-              message: ['The queued message could not be confirmed. Check the conversation before retrying.', ...words].filter(Boolean).join('\n\n'),
+              type: 'notice', class: 'conversation', level: 'warning', kind: QUEUED_SEND_UNCONFIRMED, sessionId: record.session.id,
+              message: ['The queued message could not be confirmed. Check the conversation before retrying.', ...words,
+                attachments.length ? `Attachments: ${attachments.join(', ')}` : ''].filter(Boolean).join('\n\n'),
             })
           } else cancelled = true
           this.#pushQueue(record)
@@ -18531,7 +18548,7 @@ export class Host {
         const last = record.session.turns.at(-1)
         const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
           last.items.every(item => item.type === 'userMessage')
-        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused' && record.queue.messages.length > 0, queued: hasDueQueued(record),
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused', queued: hasDueQueued(record),
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,

@@ -44,6 +44,7 @@ real keystrokes and mouse clicks.
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
 | The turn is **stopped** | The queue **holds**. Nothing sent, nothing lost ✓ |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
+| A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped |
 | You **deny** a request **with a reason** | Where the agent can steer, the reason joins the running turn at once and nothing waits. Otherwise, and when the turn would not take it, it goes next, ahead of what was already waiting and past any hold — even when the agent takes the refusal as the end of its turn. A Stop you press before it is delivered still holds, with the reason first ✓ |
 
@@ -101,8 +102,9 @@ A Team seat's queue belongs to its Team and is not shown or moved from a phone.
 **Ordering rule.** The drain sends the first message in queue order that is
 *due*: an untimed message is always due, a timed one from its `sendAt` on.
 Messages not yet due are passed over, never waited for. A held (paused) queue
-holds every due message as before; a pause is only set when something was due,
-and removing the last due message from a held queue releases it.
+holds every due message. Removing the last due message normally releases the
+hold. If the Lead's send could not be confirmed, the hold is set even when no
+other message is due.
 
 **One alarm.** The host keeps a single timer (`SendLaterAlarm`) for the
 earliest future `sendAt` across every conversation, set again whenever any

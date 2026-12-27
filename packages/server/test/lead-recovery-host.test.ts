@@ -416,7 +416,7 @@ test('a queued retry rejected after dispatch asks without replay', { timeout: 30
   let holdRead = true
   r.onResolve(async call => { if (call.method === 'lead/chat/read' && holdRead) { holdRead = false; readEntered.resolve(); await releaseRead.promise } })
   const pause = r.host.registry.pauseQueue.bind(r.host.registry)
-  t.mock.method(r.host.registry, 'pauseQueue', (record: Parameters<typeof pause>[0], reason: string) => { pause(record, reason); paused.resolve() })
+  t.mock.method(r.host.registry, 'pauseQueue', (...args: Parameters<typeof pause>) => { pause(...args); paused.resolve() })
   session.finish('The earlier turn finished')
   try {
     await readEntered.promise; await paused.promise
@@ -434,6 +434,8 @@ test('a queued retry rejected after dispatch asks without replay', { timeout: 30
     assert.equal(r.prompts.length, 2)
   } finally { releaseRead.resolve(); await r.idle() }
   assert.equal((await r.stored()).records[0].state, 'asked', 'an older turn observation cannot clear the newer unconfirmed send')
+  const activity = (await r.host.leadChatActivities()).find(item => item.id === created.id)
+  assert.equal(activity?.incident?.state, 'asked', 'the queue hold does not hide an existing recovery incident')
 })
 
 test('an earlier turn observation cannot settle a queued retry while its send is pending', { timeout: 30_000 }, async t => {
@@ -885,6 +887,16 @@ test('an unconfirmed queued Lead follow-up stays readable and needs a fresh send
   const followUp = 'Preserve  these words.\nAnd this line.'
   const reply = { method: 'lead/chat/send', params: { id: created.id, text: followUp } } as const
   assert.deepEqual(await r.execute(reply), { queued: true })
+  const record = r.host.registry.get(target.runtime, target.sessionId)!
+  const waiting = record.queue.messages[0]!
+  const attachments = ['Reference image', 'sketch.png', 'requirements.md', 'Review changes'] as const
+  await r.host.call('turn/queue/update', { ...target, id: waiting.id, input: [
+    ...waiting.input,
+    { type: 'image', url: 'https://example.com/reference.png', name: attachments[0] },
+    { type: 'localImage', path: join(r.repo.dir, attachments[1]) },
+    { type: 'mention', path: join(r.repo.dir, attachments[2]), name: attachments[2] },
+    { type: 'skill', path: join(r.repo.dir, 'SKILL.md'), name: attachments[3] },
+  ] })
 
   const send = session.send.bind(session)
   let attempts = 0
@@ -895,11 +907,33 @@ test('an unconfirmed queued Lead follow-up stays readable and needs a fresh send
     }
     return send(...args)
   })
-  const record = r.host.registry.get(target.runtime, target.sessionId)!
   r.host.registry.pauseQueue(record, 'Waiting for explicit delivery')
   session.finish('The first turn finished')
   await r.host.call('turn/queue/flush', target)
   assert.equal(attempts, 1)
+  await r.idle()
+  assert.equal(record.queue.messages.length, 0)
+
+  await t.test('the empty queue still needs the person', async () => {
+    const work = await r.host.call('workspace/sessions/list', {})
+    const chat = work.items.find(item => item.id === created.id)
+    assert.deepEqual([chat?.stage, chat?.stageReason], ['you-blocked', 'queue-paused'])
+    const activity = (await r.host.leadChatActivities()).find(item => item.id === created.id)
+    assert.deepEqual([activity?.stage, activity?.state], ['you-blocked', 'waiting'])
+    assert.ok(r.notifications.some(one => one.method === 'lead/chat/changed' && one.params.id === created.id &&
+      one.params.stage === 'you-blocked' && one.params.state === 'waiting'))
+  })
+
+  await t.test('the phone and Lead read the kept words as a notice', async () => {
+    const phone = await r.host.call('workspace/thread/read', { id: created.id })
+    const lead = await r.execute({ method: 'lead/chat/read', params: { id: created.id } }) as typeof phone
+    for (const thread of [phone, lead]) {
+      const notice = thread.turns.find(row => row.type === 'agent' && row.notice && row.markdown.includes(followUp))
+      assert.ok(notice?.type === 'agent')
+      assert.match(notice.markdown, /queued message could not be confirmed/i)
+      for (const name of attachments) assert.ok(notice.markdown.includes(name), name)
+    }
+  })
 
   await r.host.call('workspace/session/send', { id: created.id, text: 'A new person message' })
   await until(() => r.prompts.length > 1 ? true : null, 'the queue resumes after the person writes')
@@ -910,8 +944,13 @@ test('an unconfirmed queued Lead follow-up stays readable and needs a fresh send
   const notice = transcript.turns.flatMap(turn => turn.items).find(item => item.type === 'notice' && item.text.includes(followUp))
   assert.ok(notice?.type === 'notice', 'the transcript keeps the follow-up even without the agent echo')
   assert.match(notice.text, /queued message could not be confirmed/i)
+  await t.test('the transcript names each attachment', () => {
+    for (const name of attachments) assert.ok(notice.text.includes(name), name)
+  })
 
   session.finish('The person message finished')
+  const work = await r.host.call('workspace/sessions/list', {})
+  assert.equal(work.items.find(item => item.id === created.id)?.stage, 'idle', 'a fresh person message resolves the hold')
   await r.execute(reply)
   assert.equal(attempts, 2, 'a fresh send can deliver those words again')
 

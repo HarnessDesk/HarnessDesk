@@ -830,11 +830,12 @@ export class SessionRegistry {
    * delivering into a rate limit, a crashed agent, or a turn the user just
    * stopped would spend a turn on a guess about what they meant.
    */
-  pauseQueue(record: SessionRecord, reason: string): void {
+  pauseQueue(record: SessionRecord, reason: string, options?: { readonly afterUnconfirmedSend: boolean }): void {
     // Only what would go now is held. A message timed for later holds itself,
     // and a turn that failed tonight is no reason to keep tomorrow's back.
+    // An unconfirmed delivery still needs a person after its message leaves the queue.
     const now = Date.now()
-    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
+    if (!options?.afterUnconfirmedSend && !record.queue.messages.some((message) => isDueQueued(message, now))) return
     record.queue = { ...record.queue, status: 'paused', reason }
   }
 
