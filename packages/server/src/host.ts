@@ -2495,7 +2495,11 @@ export class Host {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
         return last ? String(last.id) : null
       },
-      hasTurn: (seat, turn) => this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.some((one) => one.id === turn) ?? false,
+      hasTurn: (seat, turn) => {
+        const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
+        // A start can still be watched while the conversation's history is out of memory.
+        return record !== undefined && (record.watched.has(turn as TurnId) || record.session.turns.some(one => one.id === turn))
+      },
       agentState: (seat) => {
         const health = this.#runtimes.get(seat.session.runtime as RuntimeId)?.health()
         // An agent that was removed, or stopped on purpose: `unknown` may be a stop.

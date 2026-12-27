@@ -39,8 +39,8 @@ mock.method(globalThis, 'setTimeout', (run: () => void, ms?: number) => {
   return timer
 })
 
-const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orderBeginMs?: number } = {}) => {
-  for (const ms of [...options.reopenWaitsMs ?? [], options.orderBeginMs ?? WAITS.orderBeginMs]) deskWaits.add(ms)
+const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orderBeginMs?: number; orderSeenMs?: number } = {}) => {
+  for (const ms of [...options.reopenWaitsMs ?? [], options.orderBeginMs ?? WAITS.orderBeginMs, ...(options.orderSeenMs === undefined ? [] : [options.orderSeenMs])]) deskWaits.add(ms)
   const rig = await goalRig(t, { executionOptions: { ...WAITS, ...options } })
   const run = await rig.start(WRITE, AGENTS)
   await rig.flows.flush()
@@ -702,6 +702,34 @@ test('a returned turn ID counts as a start even before the turn is reported (#29
   await quiet(2 * WAITS.orderBeginMs)
   await rig.flows.flush()
   assert.equal(rig.executions.stored(run.id)?.state, 'running')
+})
+
+test('a turn the agent named and never reports still stops the Run in the end (#2947)', async (t) => {
+  const { rig, orders, read, ended } = await started(t, { orderSeenMs: 400 })
+  rig.onOrder = () => 'card-turn'
+  rig.lastTurns.set('seat-1', 'prior-turn')
+  await ended()
+  assert.equal(orders(), 2)
+  await quiet(2 * WAITS.orderBeginMs)
+  await rig.flows.flush()
+  assert.equal(read().state, 'running', 'the news of a named turn may be late')
+  await until('the Run stopped', () => read().state !== 'running')
+  assert.equal(read().state, 'stalled')
+  assert.equal(read().reason, 'Card #1 was accepted by its Seat, but the agent did not report the turn. Open its conversation to see why.')
+  assert.equal(orders(), 2, 'and it is not sent again')
+})
+
+test('a turn whose history leaves memory as it ends still answers its order (#2947)', async (t) => {
+  const { rig, orders, ended } = await started(t)
+  rig.lastTurns.set('seat-1', 'prior-turn')
+  rig.onOrder = () => 'card-turn'
+  await ended()
+  assert.equal(orders(), 2)
+  rig.lastTurns.set('seat-1', 'card-turn')
+  const end = ended()
+  rig.lastTurns.delete('seat-1')
+  await end
+  assert.equal(orders(), 3)
 })
 
 test('losing turn history while an acknowledged order is out does not send it twice (#2947)', async (t) => {

@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 
-import { turnId } from '@harnessdesk/protocol'
-
 import type { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { claimed, desk, execution, scopeOf, start, whenChanged } from './fixtures/flow-host-evidence.js'
 
@@ -38,17 +36,30 @@ test('a seat whose turn ends gets its card back once for that end, and again for
 
   const orders: string[] = []
   const send = session.send.bind(session)
+  const emit = runtime.emit.bind(runtime)
+  let reported = 0
   session.send = async (input, opts) => {
     orders.push(input.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'))
-    setTimeout(() => void send(input, opts), 250)
-    return turnId(`accepted-${orders.length}`)
+    // Delay the report, while returning the same ID the fake will report.
+    const events: Parameters<FakeRuntime['emit']>[0][] = []
+    runtime.emit = event => { events.push(event) }
+    try {
+      const accepted = await send(input, opts)
+      setTimeout(() => {
+        for (const event of events) emit(event)
+        reported++
+      }, 250)
+      return accepted
+    } finally {
+      runtime.emit = emit
+    }
   }
   const idle = () => runtime.emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
   const end = () => { session.finish(); idle(); setTimeout(idle, 100) }
 
   for (const times of [1, 2]) {
     end()
-    await whenChanged(d, () => orders.length >= times && session.busy ? true : null, `hand-back ${times}, begun`)
+    await whenChanged(d, () => reported >= times && session.busy ? true : null, `hand-back ${times}, begun`)
     assert.equal(orders.length, times, 'one order for one ended turn')
   }
   for (const order of orders) assert.match(order, /^Card #1 on this Goal is yours/)
@@ -56,7 +67,7 @@ test('a seat whose turn ends gets its card back once for that end, and again for
   const stored = await execution(d, run.id)
   assert.equal(stored.state, 'running')
   end()
-  await whenChanged(d, () => orders.length >= 3 && session.busy ? true : null, 'the third and last hand-back')
+  await whenChanged(d, () => reported >= 3 && session.busy ? true : null, 'the third and last hand-back')
   assert.equal(orders.length, 3, 'three ended turns used the three hand-backs, and no fewer')
 })
 
