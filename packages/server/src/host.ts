@@ -2426,7 +2426,9 @@ export class Host {
         const base = refs.branches.find(one => one.name === destination)?.sha
         if (!source || !destination || !base || destination === branch ||
             !await isAncestor(root, revision, source.sha) || await isAncestor(root, revision, base)) return null
-        return { branch, revision, destination, base }
+        // Squashed or picked over there already: the same files under another commit.
+        const trees = (await this.#frontDoorContext.git(root, ['rev-parse', `${revision}^{tree}`, `${base}^{tree}`])).trim().split('\n')
+        return trees[0] === trees[1] ? null : { branch, revision, destination, base }
       },
       mergeInto: async (goal, attempt) => {
         const state = this.#goalState(goal)

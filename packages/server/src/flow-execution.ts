@@ -3052,16 +3052,21 @@ export class FlowExecutions {
     const cards = new Set(run.rounds.flatMap(round => round.cards))
     const records = (await this.#records(run.goal)).filter(one => !one.restored && one.card?.board === run.goal && cards.has(one.card.id))
     if (records.some(one => one.fact.kind === 'pr')) return null
-    const changes = this.#team.stateFor(run.goal, 'committed').intents.flatMap(card => {
+    const intents = this.#team.stateFor(run.goal, 'committed').intents
+    // The person dropped it: its branch is left as it is, and nothing asks to merge it.
+    if (run.rounds.at(-1)?.cards.some(id => intents.some(card => card.id === id && card.outcome === 'dropped'))) return null
+    const changes = intents.flatMap(card => {
       if (!cards.has(card.id) || card.state !== 'done' || !card.untilBranch || !card.until || !this.#writer(run, card.id)) return []
       const { until: revision, untilBranch: branch } = card
       return records.some(({ card: owner, fact }) => owner?.id === card.id && fact.kind === 'diff' &&
-        fact.to === revision && fact.from !== revision && fact.files > 0) ? [{ branch, revision }] : []
+        fact.to === revision && fact.from !== revision && fact.files > 0) ? [{ card: card.id, branch, revision }] : []
     })
     const latest = changes.at(-1)
-    // A repair may be on a branch of its own that goes on from the one before. What counts is that the last
-    // revision holds every other: independent attempts do not, and keep their own pick.
-    if (!latest) return null
+    // A repair may be on a branch of its own that goes on from the one before: what counts is that the last
+    // revision holds every other. Attempts made side by side in one round keep their own pick.
+    const sideBySide = run.rounds.some(round =>
+      new Set(changes.filter(one => round.cards.includes(one.card)).map(one => one.branch)).size > 1)
+    if (!latest || sideBySide) return null
     for (const change of changes) {
       if (change.revision === latest.revision) continue
       if (await this.#port.holds?.(run.goal, latest.revision, change.revision) !== true) return null

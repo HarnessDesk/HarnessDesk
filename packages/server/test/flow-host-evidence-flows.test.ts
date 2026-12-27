@@ -67,12 +67,16 @@ test('the mechanical contest flow reaches its end', E2E, async (t) => {
   await assert.rejects(readFile(join(d.root, 'script', 'flow-contest.sh')), { code: 'ENOENT' })
   const run = await start(d, await shipped(d, 'mechanical-contest'), TASK)
   const competitors = await claimed(d, run.goal, 'competitor', 2)
-  for (const [index, card] of competitors.entries()) await write(d, card, `attempt ${index + 1}`)
+  const [first, second] = competitors
+  const made = await write(d, first!, 'attempt 1')
+  // Even one that started from the other is an attempt beside it, not its repair.
+  await git(cwdOf(d, second!), 'reset', '-q', '--hard', made)
+  await write(d, second!, 'attempt 2')
   await person(d, run.goal, 'referee', 'merged')
   const done = await settled(d, run.id)
   assert.deepEqual(done.rounds.map(one => one.role), ['competitor', 'referee'])
   assert.equal(done.operations.some(one => one.kind === 'check'), false)
-  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null, 'neither attempt holds the other')
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
 
 test('the staged relay flow reaches its end', E2E, async (t) => {
@@ -123,7 +127,7 @@ rules:
   await assert.rejects(d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), /destination changed/)
 })
 
-test('a repair on a branch of its own is offered with the work it goes on from', E2E, async (t) => {
+for (const answered of ['merged', 'dropped']) test(`a repair on a branch of its own is offered with the work it goes on from (${answered})`, E2E, async (t) => {
   const d = await desk(t)
   const run = await start(d, `
 version: 2
@@ -148,11 +152,16 @@ rules:
   const repair = (await claimed(d, run.goal, 'repair', 1))[0]!
   await git(cwdOf(d, repair), 'checkout', '-q', '-b', 'repair')
   const revision = await write(d, repair, 'repaired', 'committed')
-  await person(d, run.goal, 'referee', 'merged')
+  await person(d, run.goal, 'referee', answered)
   await settled(d, run.id)
+  if (answered === 'dropped') return assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
   const work = await d.host.call('flow/branch-work', { run: run.id })
   // The project was on `work` when the Run started, so that is where the repair goes back to.
   assert.deepEqual(work, { branch: 'repair', revision, destination: 'work', base: first })
+  // The same files on the destination under another commit, as a squash leaves them: nothing is left to merge.
+  await git(d.root, 'branch', '-f', 'work', await git(d.root, 'commit-tree', `${revision}^{tree}`, '-p', first, '-m', 'Squashed'))
+  assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
+  await git(d.root, 'branch', '-f', 'work', first)
   assert.deepEqual(await d.host.call('flow/branch-work/merge', { run: run.id, ...work! }), { branch: 'work', commit: revision })
   assert.equal(await d.host.call('flow/branch-work', { run: run.id }), null)
 })
