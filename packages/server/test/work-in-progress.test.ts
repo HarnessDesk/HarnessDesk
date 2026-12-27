@@ -49,6 +49,29 @@ test('a conversation whose sub-agents outlast its own turn still counts until th
   await until(() => h.host.workInProgress() === 0)
 })
 
+test('a reply on its way out of a paused queue is work, so a quit waits for it', async t => {
+  const runtime = new FakeRuntime()
+  runtime.onSend = () => {}
+  const h = await start({ catalogRefreshMs: 0 }, undefined, runtime)
+  t.after(() => stop(h))
+  const session = await h.host.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: h.stateDir } })
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await h.host.call('turn/send', { ...address, input: [{ type: 'text', text: 'first turn' }] })
+  const queued = await h.host.call('turn/queue', { ...address, input: [{ type: 'text', text: 'reply to keep' }] })
+  await h.host.call('turn/interrupt', address)
+  const record = h.host.registry.get(FAKE_RUNTIME_ID, session.id)!
+  await until(() => record.queue.status === 'paused' && record.running.size === 0)
+  let deliver: (() => void) | undefined
+  const live = record.live!, send = live.send.bind(live)
+  live.send = async (...args) => { await new Promise<void>(resolve => { deliver = resolve }); return send(...args) }
+  const sending = h.host.call('turn/queue/now', { ...address, id: queued.queuedId! })
+  await until(() => deliver !== undefined)
+  assert.deepEqual([record.queue.status, record.queue.messages[0]?.state], ['paused', 'sending'])
+  assert.equal(h.host.workInProgress(), 1)
+  deliver?.()
+  await sending
+})
+
 test('a paused reply lets the desk quit and survives the next start', async t => {
   const runtime = new FakeRuntime()
   runtime.onSend = () => {}

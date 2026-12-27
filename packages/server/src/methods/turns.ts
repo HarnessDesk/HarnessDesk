@@ -3,6 +3,7 @@ import { isDueQueued, recordDeskInput, approvalId as makeApprovalId, sessionId a
 
 import type { AgentSession, HostParams, HostResult, TurnId } from '@harnessdesk/protocol'
 import type { HostContext, MethodsUnder } from './context.js'
+import { leaveArchive } from './sessions.js'
 
 /**
  * A typed answer names a question of the pending card that takes one. The
@@ -110,7 +111,10 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
  * one to end, the agent's background tasks, and the answer to an approval.
  */
 export const turnMethods = {
-  'turn/send': (ctx, params) => sendTurn(ctx, params, undefined, true),
+  'turn/send': async (ctx, params) => {
+    await leaveArchive(ctx, params.runtime, makeSessionId(params.sessionId))
+    return sendTurn(ctx, params, undefined, true)
+  },
 
   'turn/steer': async (ctx, params) => {
     const input = recordDeskInput(params.input)
@@ -128,7 +132,10 @@ export const turnMethods = {
     return null
   },
 
-  'turn/queue': (ctx, params) => queueTurn(ctx, params, undefined, undefined, true),
+  'turn/queue': async (ctx, params) => {
+    await leaveArchive(ctx, params.runtime, makeSessionId(params.sessionId))
+    return queueTurn(ctx, params, undefined, undefined, true)
+  },
 
   'turn/queue/cancel': (ctx, params) => {
     const record = ctx.sessions.record(params)

@@ -733,6 +733,32 @@ test('a refused steer leaves a timed reply queued when the turn ends before the 
   assert.deepEqual(prompts(harness, session.id), ['the first thing'])
 })
 
+test('a “Send now” the agent refuses holds the reply that came after it in sight, with the reason', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  live.finish()
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  await client.until(() => client.events.some(event => event.type === 'turn/completed'))
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const sendAt = Date.now() + 60_000
+  const { queuedId } = await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'later' }], sendAt }) as { queuedId: string }
+  let refuse: (error: Error) => void = () => {}
+  const reached = new Promise<void>(resolve => {
+    live.send = () => new Promise((_, reject) => { refuse = reject; resolve() })
+  })
+  const sending = client.call('turn/queue/now', { ...at, id: queuedId }).catch(() => null)
+  await reached
+  await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'after it' }] })
+  refuse(Object.assign(new Error('The agent refused.'), { rpcCode: -32602 }))
+  await sending
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.match(queueOf(client)?.reason ?? '', /The agent refused/)
+  assert.deepEqual(record.queue.messages.map(message => [text(message), message.sendAt, message.state]), [['later', sendAt, 'queued'], ['after it', undefined, 'queued']])
+})
+
 for (const steer of [false, true]) {
   test(`a refused “Send now” preserves waiting replies when the agent refuses to ${steer ? 'steer' : 'stop'}`, async (t) => {
     const harness = await start({}, undefined, new FakeRuntime({ capabilities: { steer } }))

@@ -2173,9 +2173,14 @@ export interface HostMethods {
     )
     result: ConversationLineage | null
   }
+  /**
+   * A conversation's messages. Reading takes nothing out of the archive. With
+   * `reopen`, a person went back to it: an archived one is listed again, with
+   * the worktree its archive removed. `keptArchived` says it is still archived.
+   */
   'session/read': {
-    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: Session
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly reopen?: true }
+    result: Session & { readonly keptArchived?: true }
   }
   /** With no cwd, the host creates a fresh directory inside its configured chats folder. */
   'session/create': {

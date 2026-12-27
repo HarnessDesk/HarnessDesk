@@ -1925,7 +1925,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
       throw new ValidationError(`${path}.attemptId`, 'required only when releasing an allocation')
     return parsed
   },
-  'session/read': shape({ runtime: isString, sessionId: isString }),
+  'session/read': shape({ runtime: isString, sessionId: isString, reopen: optional(onlyTrue) }),
   'session/create': shape({ mode: optional(literalUnion('test')), commit: optional(atMost(512, isFilled)), runtime: isString, options: withoutHostOnly(shape({ cwd: optional(isString) })), expectedFolder: optional(workspaceFolderBinding) }),
   'session/startRecovery/list': shape({}),
   'session/startRecovery/save': failedStartValidator,

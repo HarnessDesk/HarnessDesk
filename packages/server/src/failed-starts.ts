@@ -3,6 +3,7 @@ import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { failedStartValidator, isFailedStartId, type FailedStart, type FailedStartDelivery, type SessionKey } from '@harnessdesk/protocol'
 import { ensureDirectory, syncDirectory } from './directory-sync.js'
+import { agentRefused } from './phone-acts.js'
 
 type Receipt = { readonly resolved: 'accepted'; readonly session: SessionKey } | { readonly resolved: 'discarded' }
 type Record = FailedStart | Receipt
@@ -96,7 +97,8 @@ export function sendFailedStart(home: string, id: string, session: SessionKey,
     let began = false
     try { await send(attempt, () => { began = true }) }
     catch (error) {
-      if (began) return { outcome: 'unconfirmed', session }
+      // The agent's own refusal is an answer: it does not have the words, so they can be sent again.
+      if (began && !agentRefused(error)) return { outcome: 'unconfirmed', session }
       const detail = error instanceof Error ? error.message : String(error)
       await write(home, path, { ...attempt, delivery: 'ready', detail })
       return { outcome: 'refused', detail }

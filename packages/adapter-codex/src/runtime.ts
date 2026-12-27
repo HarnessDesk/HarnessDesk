@@ -1297,6 +1297,8 @@ export class CodexRuntime implements AgentRuntime {
     })
     const skip = this.#automatic()
     const stored = response.data.map((thread) => mapSummary(thread, this.#id, skip))
+    // Archived in Codex's own window while it is open here: the ordinary list stops showing it too.
+    if (onlyArchived && epoch === this.#listingEpoch) for (const { id } of stored) if (this.#sessions.has(id)) this.#archived.add(id)
     const live =
       query.cursor
         ? []

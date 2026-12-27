@@ -176,6 +176,7 @@ const savedPausedQueue = shape({
     person: isBoolean,
     fixed: optional(isBoolean),
   })),
+  held: optional(arrayOf(isString)),
 })
 
 /** The local conversation index. Queries never read a transcript or ask an agent or Git. */
@@ -889,17 +890,17 @@ export class SessionIndex {
     this.#db.prepare(sql).run(runtime, id, turn)
   }
 
-  /** Keep a person's held replies with their conversation. Waiting queues stay in memory. */
-  savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue): void {
+  /** Keep a person's held replies with their conversation. Waiting queues stay in memory. `held` names those a device sent. */
+  savePausedReplies(runtime: RuntimeId, id: SessionId, queue: SessionQueue, held: readonly string[] = []): void {
     if (queue.status === 'paused' && queue.messages.length > 0) {
       this.#db.prepare(`INSERT INTO paused_replies(runtime,id,queue) VALUES(?,?,?)
-        ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`).run(runtime, id, JSON.stringify(queue))
+        ON CONFLICT(runtime,id) DO UPDATE SET queue=excluded.queue`).run(runtime, id, JSON.stringify(held.length > 0 ? { ...queue, held } : queue))
     } else {
       this.#db.prepare('DELETE FROM paused_replies WHERE runtime=? AND id=?').run(runtime, id)
     }
   }
 
-  pausedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue }[] {
+  pausedReplies(): { runtime: RuntimeId; id: SessionId; queue: SessionQueue; held: readonly string[] }[] {
     const rows = this.#db.prepare(`SELECT p.runtime,p.id,p.queue FROM paused_replies p
       JOIN sessions s ON s.runtime=p.runtime AND s.id=p.id WHERE s.removed_at IS NULL`).all() as
       { runtime: RuntimeId; id: SessionId; queue: string }[]
@@ -909,7 +910,8 @@ export class SessionIndex {
         const checked = tryParse(savedPausedQueue, raw)
         if (checked.ok && checked.value.unconfirmedSend !== false && checked.value.messages.length > 0 &&
             checked.value.messages.every(message => message.person && message.fixed === undefined)) {
-          return [{ runtime, id, queue: raw as SessionQueue }]
+          const { held = [], ...queue } = raw as SessionQueue & { held?: readonly string[] }
+          return [{ runtime, id, queue, held }]
         }
       } catch { /* A damaged queue must never dispatch. */ }
       return []

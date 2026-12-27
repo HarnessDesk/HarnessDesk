@@ -177,11 +177,14 @@ describe('a session worktree removed by hand (#2443)', { concurrency: 4 }, () =>
     assert.deepEqual(await loadedFolders(), [])
   })
 
-  test('the first read after archive returns the recreated worktree identity', async t => {
-    const { host, pointer } = await fixture(t)
+  test('going back to an archived conversation returns the recreated worktree identity', async t => {
+    const { host, tree, pointer } = await fixture(t)
     const initial = await rowOf(host, pointer, row => !!row.folderBinding?.identity)
     await host.call('session/archive', { ...pointer, archived: true })
-    const first = await host.call('session/read', pointer)
+    // Only shown, it is read where it is: the worktree stays removed, as its archive left it.
+    assert.equal((await host.call('session/read', pointer)).keptArchived, true)
+    assert.equal(await exists(tree.path), false)
+    const first = await host.call('session/read', { ...pointer, reopen: true })
     const reopened = await rowOf(host, pointer, row => row.worktree?.state === 'present')
     assert.ok(reopened.folderBinding?.identity)
     assert.notEqual(reopened.folderBinding.identity, initial.folderBinding?.identity)

@@ -47,8 +47,7 @@ const FLOW = [
 const PHONE = { phone: '0a1b2c3d-device', device: { id: 'phone:0a1b2c3d-device', label: 'Jane’s phone' } }
 const KEY = '6f1c2f0e-8d0a-4c57-9a43-2b7f6f1f0a11'
 
-const desk = async (t: TestContext) => {
-  const stateDir = tempDir('hd-phone-team-state-')
+const desk = async (t: TestContext, stateDir = tempDir('hd-phone-team-state-')) => {
   const host = new Host({ logger: silent, state: new StateStore(join(stateDir, 'state.json')), builtinAgents: tempDir('hd-phone-team-builtins-'), catalogRefreshMs: 0 })
   const runtime = new FakeRuntime()
   host.register(runtime)
@@ -760,6 +759,51 @@ test('a browser that lets a stopped queue go on takes none of the person’s rep
   assert.deepEqual([said, queue().messages.length], [['One', 'Two'], 1])
   assert.match(queue().reason ?? '', /may not start work any more/)
 })
+
+for (const goesOn of ['the browser', 'the person'] as const) {
+  test(`after a restart, a browser’s waiting reply still answers for its sender when ${goesOn} lets the queue go on`, async (t) => {
+    const first = await desk(t)
+    first.setKind('browser')
+    first.setTiers(['read', 'run'])
+    first.runtime.hostApprovalsOffered = true
+    const made = await first.host.call('workspace/session/start', { text: 'Fix the banner', project: first.project, key: KEY, ...PHONE })
+    const id = sessionId(made.id.slice(String(first.runtime.info.id).length + 1)), at = { runtime: first.runtime.info.id, sessionId: id }
+    const before = await until(async () => first.runtime.sessions.get(id), 'the session')
+    await first.host.call('turn/queue', { ...at, input: [{ type: 'text', text: 'One' }] })
+    assert.deepEqual(await first.host.call('workspace/session/send', { id: made.id, text: 'And the docs', key: KEY.replace(/11$/, '12'), ...PHONE }), { queued: true })
+    await first.host.call('turn/interrupt', at)
+    await until(async () => (first.host.registry.get(at.runtime, id)!.queue.status === 'paused' && !before.busy) || null, 'the queue to stop')
+    await first.host.dispose()
+
+    const { host, runtime, setTiers, setKind } = await desk(t, first.stateDir)
+    setKind('browser')
+    setTiers(['read', 'run'])
+    runtime.hostApprovalsOffered = true
+    const said: string[] = []
+    runtime.onSend = (_session, text) => { said.push(text) }
+    const record = await until(async () => host.registry.get(at.runtime, id), 'the restored queue')
+    const queue = () => record.queue
+    await until(async () => queue().messages.length === 2 || null, 'both replies')
+    assert.equal(JSON.stringify(queue()).includes('held'), false, 'no window is told whose check it was')
+    const live = () => until(async () => runtime.sessions.get(id), 'the reopened session')
+    if (goesOn === 'the person') {
+      await host.call('turn/queue/flush', at)
+      for (const left of [1, 0]) {
+        await until(async () => queue().messages.length === left || null, 'a reply to go')
+        ;(await live()).finish()
+      }
+      assert.deepEqual(said, ['One', 'And the docs'])
+      return
+    }
+    await host.call('workspace/session/queue', { id: made.id, action: 'continue', ...PHONE })
+    await until(async () => said.length === 1 || null, 'the person’s reply to go')
+    setTiers(['read'])
+    ;(await live()).finish()
+    await until(async () => queue().status === 'paused' || null, 'the browser’s own to wait')
+    assert.deepEqual([said, queue().messages.length], [['One'], 1])
+    assert.match(queue().reason ?? '', /may not start work any more/)
+  })
+}
 
 test('a Send now that is refused leaves no waiting reply to answer for', async (t) => {
   const { host, runtime, project, setTiers, setKind } = await desk(t)

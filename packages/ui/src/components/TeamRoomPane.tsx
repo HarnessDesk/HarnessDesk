@@ -714,7 +714,7 @@ export const TeamRoomPane = ({
       asked.current.add(key)
       const { runtime, id } = splitSessionKey(key)
       void store
-        .openSession(id, { runtime, reveal: false })
+        .openSession(id, { runtime, reveal: false, shown: true })
         /* `openSession` reports its own failures and resolves either way, so
            this is belt and braces — but it has to be a `catch` and not only a
            `finally`, which passes the rejection straight through to nobody. */

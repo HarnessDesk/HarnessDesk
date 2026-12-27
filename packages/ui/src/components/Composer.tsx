@@ -933,9 +933,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     let failure: string | undefined
     let continueInCopy: ((onSent?: () => void) => void) | undefined
     let startSaved = false
+    // A first message can make its conversation and still be refused by it: that conversation is on screen, so it holds the words.
+    let started: ReturnType<typeof sessionKey> | null = null
     const delivered = key
       ? await store.queue(content, key, sendAt, (message, copy) => { failure = message; continueInCopy = copy })
-      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true })
+      : await store.queue(content, null, sendAt, undefined, () => { startSaved = true }, (made) => { started = made })
     if (delivered || startSaved) return
     if (failure && key && mounted.current && draftOf.current === key && storedUnder.current === draftKey && !drafts.live(draftKey)) {
       drafts.setLive(draftKey, draft)
@@ -958,7 +960,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       } : undefined
       setSendRefusal({ key, message: failure, ...(run ? { copy: { draft, run } } : {}) })
     } else {
-      recoverDraft(draft, key, failure)
+      recoverDraft(draft, key ?? started, failure)
       if (key && failure && continueInCopy) {
         store.resultNotice('error', failure, { label: 'Continue in a copy', run: continueInCopy }, undefined, heldConversationNotice(key))
       }

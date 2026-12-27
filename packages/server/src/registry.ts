@@ -319,6 +319,9 @@ const noticesFromFork = (fork: Session, source: Session | undefined): Session =>
 const charsOf = (input: readonly UserContent[]): number =>
   input.reduce((total, part) => total + (part.type === 'text' ? part.text.length : 0), 0)
 
+/** The check of whoever sent a waiting reply did not outlive its process: only a person, or a device that may send now, lets it go. */
+const RESTORED_HOLD = (): void => { throw new Error('A paired device sent this before HarnessDesk restarted. Send now sends it anyway.') }
+
 /**
  * Records are keyed by `(runtime, id)`. Session ids are the runtime's own and
  * two runtimes may issue the same one, so an id alone never identifies a
@@ -738,13 +741,25 @@ export class SessionRegistry {
   holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id: string): void {
     let holds = this.#queuedHolds.get(record)
     if (!holds) this.#queuedHolds.set(record, holds = new Map())
+    if (holds.get(id) === hold) return
     holds.set(id, hold)
+    this.#queueChanged?.(record, record.queue)
+  }
+
+  /** Messages a device sent before the host restarted, whose check went with that process. */
+  holdRestored(record: SessionRecord, ids: readonly string[]): void {
+    for (const id of ids) this.holdQueued(record, RESTORED_HOLD, id)
+  }
+
+  /** A device lets the queue go on: it answers for what an earlier process held, and for nothing the person wrote. */
+  answerForRestored(record: SessionRecord, hold: (joins?: boolean) => void): void {
+    for (const [id, held] of this.#queuedHolds.get(record) ?? []) if (held === RESTORED_HOLD) this.holdQueued(record, hold, id)
   }
 
   /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */
   releaseHolds(record: SessionRecord, id?: string): void {
-    if (id === undefined) this.#queuedHolds.delete(record)
-    else this.#queuedHolds.get(record)?.delete(id)
+    const released = id === undefined ? this.#queuedHolds.delete(record) : this.#queuedHolds.get(record)?.delete(id)
+    if (released) this.#queueChanged?.(record, record.queue)
   }
 
   enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: EffectStarted,

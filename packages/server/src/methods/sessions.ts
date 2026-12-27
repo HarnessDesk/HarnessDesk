@@ -13,6 +13,7 @@ import {
   sessionKey,
   SessionContinuationAvailableError,
   SessionFolderGoneError,
+  SessionArchivedError,
   SessionGoneError,
   type AgentRuntime,
   type AgentSession,
@@ -268,6 +269,22 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
   return warning ? { warning } : null
 }
 
+const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
+/** Somebody is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
+export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId): Promise<void> => {
+  if (!ctx.sessionIndex.archived(runtime, sessionId)) return
+  let leaving = leavingArchive.get(ctx)
+  if (!leaving) leavingArchive.set(ctx, leaving = new Map())
+  // Typing and Enter ask for it a moment apart, and it leaves once.
+  const key = sessionKey(runtime, sessionId)
+  let pending = leaving.get(key)
+  if (!pending) {
+    const held = leaving
+    held.set(key, pending = archiveConversation(ctx, { runtime, sessionId, archived: false }).then(() => {}).finally(() => { held.delete(key) }))
+  }
+  await pending
+}
+
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */
 export async function createConversation(ctx: HostContext, params: HostParams<'session/create'>, effectStarted?: EffectStarted,
   /** The handle the creation attached, handed over the moment it is attached, before any later await. */
@@ -469,7 +486,7 @@ export const sessionMethods = {
       if (retained) return grantedSession(ctx.conversations.project(retained), ctx.grants.view)
     }
     if (!runtime) throw new Error('HarnessDesk has no saved messages for this conversation.')
-    const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId))
+    const session = await ctx.sessions.read(runtime, makeSessionId(params.sessionId), { keepArchived: params.reopen !== true })
     if (!historical) ctx.sessionIndex.reopen(session)
     // The pending mark describes this client view, not a new writable fact.
     // Folding it into the record would change the snapshot a protected retry owns.
@@ -478,7 +495,9 @@ export const sessionMethods = {
     ctx.sessions.noteReconciled(record, session)
     const read = historyPending ? { ...record.session, historyPending: true } : record.session
     if (!record.live) await ctx.sessions.releaseBody({ runtime: read.runtime, sessionId: read.id })
-    return grantedSession(ctx.conversations.project(read), ctx.grants.view)
+    const shown = grantedSession(ctx.conversations.project(read), ctx.grants.view)
+    // About this answer only: the index, not the session, holds the mark.
+    return ctx.sessionIndex.archived(params.runtime, makeSessionId(params.sessionId)) ? { ...shown, keptArchived: true as const } : shown
   },
 
   'session/create': (ctx, params) => createConversation(ctx, params),
@@ -498,6 +517,7 @@ export const sessionMethods = {
     if (!runtime) throw new Error('This agent was removed from HarnessDesk.')
     ctx.sessions.opening({ runtime: params.runtime, sessionId: makeSessionId(params.sessionId), reading: params.reading === true })
     const coordinatedId = makeSessionId(params.sessionId)
+    if (!params.reading) await leaveArchive(ctx, params.runtime, coordinatedId)
     if (runtime.resumeOwner && runtime.beginResumeAttempt) {
       // Laid over what the reopen returns, here, so that one it shares with another caller is read as the host holds it now.
       return grantedSession(await ctx.sessions.coordinatedResume(runtime, coordinatedId, async check => {
@@ -572,6 +592,8 @@ export const sessionMethods = {
         // The scoped path reopens through the host, which has already worded the
         // refusal and kept its code; wording it again says the sentence twice.
         if (scoped || error instanceof OpenUnavailableError || error instanceof SessionContinuationAvailableError) throw error
+        // Archived in the agent's own window: the list here follows.
+        if (error instanceof SessionArchivedError) { ctx.sessionIndex.confirmArchived(runtime.info.id, sessionId, true); throw error }
         // A conversation held by another writer is not a failure to explain
         // but a place to be sent; it keeps its own sentence and its code.
         if (isSessionBusy(error)) {

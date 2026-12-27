@@ -645,6 +645,25 @@ test('a thread working on its first turn is in the list, under its ask', async (
   )
 })
 
+test('a thread archived in Codex’s own window while open here leaves the ordinary list too', async (t) => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const home = await mkdtemp(join(tmpdir(), 'hd-shared-archive-'))
+  const env = { FAKE_CODEX_MUTABLE_HISTORY: '1', FAKE_CODEX_MCP_CHILDREN: join(home, 'children.jsonl'), HARNESSDESK_CODEX_PROCESS_GROUP: 'archive' }
+  const runtime = makeRuntime(env, { codexHome: home })
+  const elsewhere = makeRuntime(env, { codexHome: home })
+  t.after(async () => { await runtime.dispose(); await elsewhere.dispose(); await rm(home, { recursive: true, force: true }) })
+  await runtime.start()
+  await elsewhere.start()
+  const live = await runtime.resumeSession(sessionId('thread-2'))
+  const listed = async () => (await runtime.listSessions()).data.some(row => row.id === live.id)
+  assert.equal(await listed(), true)
+  await elsewhere.archiveSession(live.id, true)
+  assert.equal((await runtime.listSessions({ archived: 'only' })).data.some(row => row.id === live.id), true)
+  assert.equal(await listed(), false)
+})
+
 test('deleteSession closes and removes live session from in-memory registry (#412)', async (t) => {
   const runtime = makeRuntime()
   t.after(() => runtime.dispose())

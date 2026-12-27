@@ -210,7 +210,10 @@ export interface HostContext {
     setPinned(runtime: RuntimeId, id: SessionId, pinned: boolean): void
     markUnread(runtime: RuntimeId, id: SessionId): void
     setTitle(runtime: RuntimeId, id: SessionId, title: string | null): void
+    archived(runtime: RuntimeId, id: SessionId): boolean
     setArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
+    /** What the agent's own archive says about a conversation already on the list. */
+    confirmArchived(runtime: RuntimeId, id: SessionId, archived: boolean): void
     remove(runtime: RuntimeId, id: SessionId): void
     setRemoved(runtime: RuntimeId, id: SessionId, removed: boolean): { undoUntil: number | null }
     deleted(runtime: RuntimeId, id: SessionId): void
@@ -546,8 +549,11 @@ export interface HostContext {
     discardConflictOwners(owners: readonly string[]): void
     /** Establish a base only when the current full record exactly matches the saved row. */
     noteReconciled(record: SessionRecord, read: Session): void
-    /** A full read, enriched from the host's own transcript where the backend's is thin. */
-    read(runtime: AgentRuntime, id: SessionId): Promise<Session>
+    /**
+     * A full read, enriched from the host's own transcript where the backend's is thin. An archived conversation goes
+     * back on the list with it, unless `keepArchived`.
+     */
+    read(runtime: AgentRuntime, id: SessionId, options?: { readonly keepArchived?: boolean }): Promise<Session>
     /** Joins a live handle to the registry and announces it. */
     attach(runtime: AgentRuntime, id: SessionId, live: AgentSession): Session
     /**

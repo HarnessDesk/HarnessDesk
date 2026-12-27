@@ -71,7 +71,7 @@ test('opening WAL mode waits for a short independent read lock', { timeout: 15_0
   try {
     assert.equal(Atomics.load(new Int32Array(signal), 1), 1, 'the peer finished its bounded hold')
     assert.equal(db.prepare('PRAGMA journal_mode').get()?.['journal_mode'], 'wal')
-    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 19)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 18)
     assert.equal(db.prepare('SELECT value FROM fixture_marker').get()?.['value'], 'preserved')
   } finally { db.close() }
 })
@@ -87,11 +87,25 @@ test('concurrent initializers apply each migration only once after acquiring its
   for (const result of opened) {
     assert.notEqual(result, 'locked')
     const value = result as Opened
-    assert.equal(value.version, 19)
+    assert.equal(value.version, 18)
     assert.equal(value.marker, 'preserved')
     assert.ok(value.worktreeColumns.includes('title'))
     assert.ok(value.worktreeColumns.includes('updated_at'))
   }
+})
+
+test('a desk the release before left gets the search indexes, and that release can still open it', async t => {
+  const { file } = await fixture(t)
+  openSessionDatabase(file).close()
+  const earlier = new DatabaseSync(file)
+  earlier.exec('DROP INDEX sessions_search_order; DROP INDEX turns_search_order; DROP INDEX items_search_order')
+  assert.equal(earlier.prepare('PRAGMA user_version').get()?.['user_version'], 18)
+  earlier.close()
+  const db = openSessionDatabase(file)
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name LIKE '%_search_order'").get()?.['n'], 3)
+    assert.equal(db.prepare('PRAGMA user_version').get()?.['user_version'], 18, 'a higher number would lock that release out')
+  } finally { db.close() }
 })
 
 test('a newer schema committed while migration waits is rejected without modification', { timeout: 15_000 }, async t => {

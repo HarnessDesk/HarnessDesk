@@ -3371,7 +3371,7 @@ export class AppStore {
         const target = after.current
         if (target.kind === 'work' && target.view.kind === 'conversation' && target.view.session) {
           const { runtime, id } = splitSessionKey(target.view.session)
-          if (!await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })) {
+          if (!await this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })) {
             if (!stillSelected()) return
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             continue
@@ -3415,7 +3415,7 @@ export class AppStore {
         const target = after.current
         if (target.kind === 'work' && target.view.kind === 'conversation' && target.view.session) {
           const { runtime, id } = splitSessionKey(target.view.session)
-          if (!await this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })) {
+          if (!await this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })) {
             if (!stillSelected()) return
             this.#setWorkbench({ ...this.#snapshot.workbench, navigation: this.#withoutSessionHistory(target.view.session) })
             skipped = true
@@ -5160,7 +5160,7 @@ export class AppStore {
     this.#setWorkbench(this.#snapshot.workbench)
     if (active && active !== key && openVisible && !this.#snapshot.loadingSessions.has(active)) {
       const { runtime, id } = splitSessionKey(active)
-      void this.openSession(id, { runtime, reveal: false, preserveLayoutOnReadFailure: true })
+      void this.openSession(id, { runtime, reveal: false, shown: true, preserveLayoutOnReadFailure: true })
     }
     if (adjacent) {
       // A changed main native key releases its old subject’s reader. Reacquire
@@ -5241,6 +5241,12 @@ export class AppStore {
       readonly preview?: boolean
       /** A layout restore rather than a person's click. */
       readonly restoring?: boolean
+      /**
+       * On screen without being picked: a Team draws its members, Back returns
+       * to a page. Like a restore and a preview, it leaves an archived
+       * conversation in the archive until the person works in it.
+       */
+      readonly shown?: boolean
       /** Cwd returned by the host when this conversation's worktree was recreated. */
       readonly restoredCwd?: string
       /**
@@ -5345,7 +5351,8 @@ export class AppStore {
     let readSucceeded = false
     try {
       if (this.#releasedTranscripts.has(key) && !await this.restoreTranscript(runtime, id)) throw new Error('The saved conversation could not be restored')
-      const session = await this.transport.request('session/read', { runtime, sessionId: id })
+      const shown = options.restoring || options.preview || options.shown
+      const { keptArchived, ...session } = await this.transport.request('session/read', { runtime, sessionId: id, ...(shown ? {} : { reopen: true as const }) })
       if (!stillHeld()) return false
       this.#rememberConversations([session], false)
       const redirected = openLatest()
@@ -5356,13 +5363,15 @@ export class AppStore {
         this.#markedUnread.delete(String(key))
         void this.transport.request('session/opened', { runtime, sessionId: id }).catch(error => this.resultNotice('error', describe(error)))
       }
-      if (!options.preview && !options.restoring) this.#ensureHistorySummary(session)
+      if (!options.preview && !options.restoring && !keptArchived) this.#ensureHistorySummary(session)
       await followFolder(session)
       if (stillSelected()) options.onTranscriptReady?.(key)
       if (!stillHeld()) return false
       // A removed agent has no live handle to resume. Keep the desk's read
       // in this pane until the person adds the agent back.
       if (this.#runtimeAbsent(runtime)) return true
+      // Its agent is asked for by `reachFor`, which takes it out of the archive first.
+      if (keptArchived && !this.#reachedFor.has(key)) { this.#openToRead.add(key); return true }
       // Putting its folder back is for working in it.
       let reading = !this.#reachedFor.delete(key) && options.restoredCwd === undefined
       if (options.browsing && reading && !this.#hasWork(session)) {
@@ -11472,10 +11481,11 @@ export class AppStore {
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void, onStarted?: (key: SessionKey) => void): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input, sendAt, onStartSaved)
       if (!key) return false
+      onStarted?.(key)
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {
       if (key) this.#dropFirstSend(key)

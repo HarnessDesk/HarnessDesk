@@ -1157,7 +1157,7 @@ export class Host {
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
-      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.tasks.some(task => task.state === 'running')).length
+      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.queue.messages.some(message => message.state === 'sending') || record.tasks.some(task => task.state === 'running')).length
     return conversations + this.#flows.underway()
   }
 
@@ -1659,7 +1659,8 @@ export class Host {
       // Dispatch admissions belong to the original process. Only replies from the person can be kept.
       const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
         !message.fixed && !this.registry.queuedAdmission(record, message.id))
-      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }) }
+      const held = messages.filter(message => this.registry.queuedHold(record, message.id)).map(message => message.id)
+      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }, held) }
       catch { this.#logger.warn('a paused reply could not be saved') }
     })
     this.registry.onHandleRetired((record, hadTasks) => {
@@ -8058,7 +8059,7 @@ export class Host {
     if (!runtime) return { answer: null, gaps: [`${seat.seatLabel}'s transcript is unavailable.`] }
     let session: Session
     try {
-      session = await this.#read(runtime, makeSessionId(seat.session.sessionId))
+      session = await this.#read(runtime, makeSessionId(seat.session.sessionId), undefined, true)
     } catch {
       return { answer: null, gaps: [`${seat.seatLabel}'s transcript is unavailable.`] }
     }
@@ -8892,6 +8893,8 @@ export class Host {
           this.#flushSessionIndex(runtime, id)
           this.#sessionIndex.setTitle(runtime, id, title)
         },
+        archived: (runtime, id) => this.#sessionIndex.get(runtime, id)?.archived === true,
+        confirmArchived: (runtime, id, archived) => this.#sessionIndex.confirmArchived(runtime, id, archived),
         setArchived: (runtime, id, archived) => {
           this.#flushSessionIndex(runtime, id)
           this.#indexArchiveChanges.set(String(sessionKey(runtime, id)), (this.#indexArchiveChanges.get(String(sessionKey(runtime, id))) ?? 0) + 1)
@@ -9329,7 +9332,7 @@ export class Host {
             this.#importedTranscriptBases.delete(record)
           }
         },
-        read: (runtime, id) => this.#read(runtime, id),
+        read: (runtime, id, options) => this.#read(runtime, id, undefined, options?.keepArchived),
         releaseBody: async (params) => {
           const record = this.registry.get(params.runtime, makeSessionId(params.sessionId))
           if (record) await this.#releaseSessionBody(record, true)
@@ -14146,8 +14149,8 @@ export class Host {
       }
       if (!current || error instanceof OpenUnavailableError) throw new OpenUnavailableError()
       if (isSessionBusy(error)) throw await this.#busyElsewhere(runtime, id, error)
-      // Already whole, and its code is what offers the way out.
-      if (error instanceof SessionArchivedError) throw error
+      // Already whole, and its code is what offers the way out. The list here follows the agent's archive.
+      if (error instanceof SessionArchivedError) { this.#sessionIndex.confirmArchived(runtime.info.id, id, true); throw error }
       // These typed failures name the runtime process, not the conversation.
       // Keep the code so #teamLive can distinguish a stopped agent from a
       // conversation that the running agent refused to reopen.
@@ -14325,7 +14328,8 @@ export class Host {
     }
   }
 
-  async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}): Promise<Session> {
+  /** `keepArchived`: only shown, so an archived conversation stays in the archive (its agent's too) and its worktree stays away. */
+  async #read(runtime: AgentRuntime, id: SessionId, check: () => void = () => {}, keepArchived = false): Promise<Session> {
     check()
     const address = { runtime: runtime.info.id, sessionId: id }
     const active = this.#sessionIndex.conversations.read(address)?.segments.at(-1)
@@ -14335,9 +14339,10 @@ export class Host {
     const finishRead = this.#beginTranscriptOperation(runtime.info.id, id)
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
-      if (this.#sessionIndex.get(runtime.info.id, id)?.archived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
+      const archived = !!this.#sessionIndex.get(runtime.info.id, id)?.archived
+      if (archived && !keepArchived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
       check()
-      const restored = await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
+      const restored: { cwd?: string; warning?: string } = archived && keepArchived ? {} : await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
       check()
       const pending = this.registry.get(runtime.info.id, id)
       if (pending) this.#clearSettledHistoryPending(pending)
@@ -14638,7 +14643,7 @@ export class Host {
   }
 
   async #restorePausedReplies(): Promise<void> {
-    for (const { runtime, id, queue } of this.#sessionIndex.pausedReplies()) {
+    for (const { runtime, id, queue, held } of this.#sessionIndex.pausedReplies()) {
       if (!this.#runtimes.has(runtime) || this.#sessionIndex.isRemoved(runtime, id)) continue
       await this.#prepareReopenTranscript(runtime, id)
       if (this.#disposed) return
@@ -14647,7 +14652,10 @@ export class Host {
       const record = this.registry.get(runtime, id) ?? (summary && this.registry.upsert({
         ...summary, status: { type: 'notLoaded' }, turns: [], itemsLoaded: false,
       }, null))
-      if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') record.queue = queue
+      if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') {
+        record.queue = queue
+        this.registry.holdRestored(record, held)
+      }
     }
   }
 
@@ -15090,6 +15098,7 @@ export class Host {
     const key = recordKey(record)
     let cancelled = false
     let accepted: TurnId | undefined
+    let explicitRefusal: string | null = null
     const stop = this.#queueStops.get(record)
     const stopped = (): boolean => this.#queueStops.get(record) !== stop
     const canSend = (): boolean => {
@@ -15118,7 +15127,7 @@ export class Host {
           const explicit = this.#currentQueuedNow(record) !== undefined
           this.#queuedNow.delete(record)
           this.#reasonsNext.delete(record)
-          if (explicit) this.#queuedDeliveryNotice(record, describeError(error))
+          if (explicit) this.#queuedDeliveryNotice(record, explicitRefusal = describeError(error))
           else this.registry.pauseQueue(record, describeError(error))
           this.#pushQueue(record)
           return
@@ -15236,7 +15245,8 @@ export class Host {
           this.#holdUnconfirmedReply(record, sending.id, error)
           return
         }
-        if (!explicit && !stopped()) this.registry.pauseQueue(record, describeError(error))
+        if (explicit) explicitRefusal = describeError(error)
+        else if (!stopped()) this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
         this.#queuedDeliveryNotice(record, describeError(error))
       } finally {
@@ -15250,6 +15260,7 @@ export class Host {
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
       const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
       if (ended || (!accepted && next)) void this.#drain(record)
+      else if (explicitRefusal !== null) this.#afterRefusedSend(record, explicitRefusal)
       // An accepted reply's own turn looks again when it ends.
       if (!accepted || ended) this.#recoverSeatAfterSend(record)
     }
@@ -19871,7 +19882,8 @@ export class Host {
           // In the order typed: the held ones go first, one per turn, and this one after them.
           // The person sends on what a browser left here as well. A browser's Continue does not: each reply one wrote is
           // asked about as it goes, and the person's own are the person's, whoever lets them go on.
-          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           if (!this.#queueBusy(record)) void this.#drain(record)
@@ -19899,7 +19911,8 @@ export class Host {
           this.#assertDispatchable(params)
           this.#noteReach(params)
           effectStarted?.()
-          if (!effectStarted?.whenDelivered) this.registry.releaseHolds(record)
+          if (effectStarted?.whenDelivered) this.registry.answerForRestored(record, effectStarted.whenDelivered)
+          else this.registry.releaseHolds(record)
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
           // Mid-turn, the turn's end sends the head; idle, it goes now, as the desk's Send now on a held queue does.

@@ -875,6 +875,27 @@ test('a saved send that began without a confirmed outcome stays open for inspect
   assert.equal(send.mock.callCount(), 1)
 })
 
+test('a saved first message the agent refused can be sent again', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const runtime = FAKE_RUNTIME_ID
+  const chat = await client.call('session/create', { runtime, options: { cwd: harness.stateDir } }) as Session
+  const id = '56f3096a-7ed6-4e92-9a29-960c25149567'
+  const entry = { id, runtime, routeId: null, detail: 'Agent not available', place: { cwd: harness.stateDir },
+    text: 'Send once', input: [{ type: 'text', text: 'Send once' }] }
+  await client.call('session/startRecovery/save', entry)
+  const live = harness.runtime.sessions.get(chat.id)!
+  const refusal = t.mock.method(live, 'send', async () => { throw Object.assign(new Error('That model is not offered.'), { rpcCode: -32602 }) })
+  const address = { id, runtime, sessionId: chat.id }
+  const session = `${runtime}\u0000${chat.id}`
+  assert.deepEqual(await client.call('session/startRecovery/send', address), { outcome: 'refused', detail: 'That model is not offered.' })
+  assert.deepEqual(await client.call('session/startRecovery/list', {}), [{ ...entry, session, delivery: 'ready', detail: 'That model is not offered.' }])
+  refusal.mock.restore()
+  assert.deepEqual(await client.call('session/startRecovery/send', address), { outcome: 'accepted', session })
+})
+
 // The whole path, into a real sign-in command, is `login-code.test.ts`; this is the relay and the wire's refusals.
 test('a pasted sign-in code is relayed to the runtime, and never reaches the log', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hd-login-code-'))
