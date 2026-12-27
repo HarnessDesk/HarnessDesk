@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
 import type { AccountStatus, AgentEvent, LoginStart, RuntimeId } from '@harnessdesk/protocol'
+import { managerEnvironment } from '@harnessdesk/protocol'
 
 /**
  * Identity for ACP agents, from the agent's own CLI.
@@ -139,6 +140,7 @@ export class CliAccount {
       readonly urlSettleMs?: number
       readonly killGraceMs?: number
     } = {},
+    private readonly baseEnv: () => NodeJS.ProcessEnv = () => managerEnvironment(process.env),
   ) {}
 
   get #commands(): AcpAccountCommands {
@@ -189,7 +191,7 @@ export class CliAccount {
       // An input only where there is something to write to it: a command
       // that reads it and was never told to has always found it closed.
       stdio: [prompt ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ...spec.env },
+      env: { ...this.baseEnv(), ...spec.env },
     })
     this.#logins.set(loginId, child)
     /* A write to a command that has already left fails on the pipe, and an
@@ -518,7 +520,7 @@ export class CliAccount {
       execFile(
         spec.command,
         [...(spec.args ?? [])],
-        { timeout: 20_000, env: { ...process.env, ...spec.env } },
+        { timeout: 20_000, env: { ...this.baseEnv(), ...spec.env } },
         (error, stdout, stderr) => {
           if (error && !answer?.(stdout)) {
             reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))

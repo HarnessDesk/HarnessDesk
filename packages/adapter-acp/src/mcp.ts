@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 
 import type { McpAuth, McpServer } from '@harnessdesk/protocol'
+import { managerEnvironment } from '@harnessdesk/protocol'
 
 import type { AcpCommandSpec } from './account.js'
 
@@ -31,6 +32,7 @@ export class CliMcp {
   constructor(
     private readonly commands: AcpMcpCommands,
     private readonly log?: (message: string, details?: unknown) => void,
+    private readonly baseEnv: () => NodeJS.ProcessEnv = () => managerEnvironment(process.env),
   ) {}
 
   async list(): Promise<readonly McpServer[]> {
@@ -61,7 +63,7 @@ export class CliMcp {
       execFile(
         spec.command,
         [...(spec.args ?? [])],
-        { timeout: 20_000, env: { ...process.env, ...spec.env } },
+        { timeout: 20_000, env: { ...this.baseEnv(), ...spec.env } },
         (error, stdout, stderr) => {
           if (error) reject(new Error(stderr.trim().split('\n').slice(-2).join(' · ') || error.message))
           else resolve(stdout)

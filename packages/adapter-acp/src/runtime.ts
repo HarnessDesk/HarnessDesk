@@ -1398,9 +1398,11 @@ export class AcpRuntime implements AgentRuntime {
       runtimeId(config.id),
       (event) => this.#accountEvent(event),
       (message, details) => config.logger?.debug?.(message, details),
+      undefined,
+      config.baseEnv,
     )
     this.extensions = config.mcp
-      ? new AcpExtensions(new CliMcp(config.mcp, (msg, details) => config.logger?.debug?.(msg, details)))
+      ? new AcpExtensions(new CliMcp(config.mcp, (msg, details) => config.logger?.debug?.(msg, details), config.baseEnv))
       : undefined
     this.#connection = this.#makeConnection()
   }
