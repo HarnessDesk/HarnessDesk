@@ -639,20 +639,22 @@ it('unifies the recorded Flow and concise recent activity without a Flow or Time
   } finally { view.close() }
 })
 
-it('opens the linked Reviewer chat from the Flow step and recent activity row', async () => {
+it('opens the linked Reviewer chat from the Flow and selects its record from recent activity', async () => {
   const store = storeWith()
   const fixture = runFixture('complete')
   const goal = store.getSnapshot().goals.get(fixture.execution.goal)!
   const reviewer = goal.members.find(member => member.id === 'seat-1')!
   const openSeat = vi.fn()
-  const view = await mount(store, { drawFlow: true, unified: true, selectedRow: null, onOpenSeat: openSeat })
+  const select = vi.fn()
+  const view = await mount(store, { drawFlow: true, unified: true, selectedRow: null, onOpenSeat: openSeat, onSelect: select })
   try {
     const step = view.container.querySelector<HTMLButtonElement>('[data-slot="run-flow"] button[data-step-row="reviewer"]')!
     const row = view.container.querySelector<HTMLButtonElement>('button[data-presentation="activity"][data-step-row="reviewer"]')!
     expect(row.querySelector('[data-slot="list-row-title"]')?.textContent).toBe('Reviewer')
     act(() => step.click())
     act(() => row.click())
-    expect(openSeat.mock.calls).toEqual(Array.from({ length: 2 }, () => [`${reviewer.session.runtime}\0${reviewer.session.sessionId}`]))
+    expect(openSeat.mock.calls).toEqual([[`${reviewer.session.runtime}\0${reviewer.session.sessionId}`]])
+    expect(select).toHaveBeenCalledExactlyOnceWith('card-3-3')
   } finally { view.close() }
 })
 

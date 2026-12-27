@@ -11,7 +11,6 @@ import { reviewRound, roundWords } from '../lib/team-run-facts'
 export interface RunStepsProps {
   /** Only the latest steps, one line each. */
   recent?: number
-  onOpenActivity?: (round: number) => boolean
   /** What each working Seat is doing now, by Seat. */
   doing?: ReadonlyMap<string, string | null>
   timeline?: boolean
@@ -28,7 +27,7 @@ export interface RunStepsProps {
   renderRound?: (round: number) => ReactNode
 }
 
-export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, attemptsRead, onSelect, onSelectStep, renderRound, timeline = false, seatNames, recent, doing, onOpenActivity }: RunStepsProps) => {
+export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, attemptsRead, onSelect, onSelectStep, renderRound, timeline = false, seatNames, recent, doing }: RunStepsProps) => {
   const { execution } = input
   const model = flowModel(execution.document.flow), rows = runTimeline(input).rows
   const rounds = [...execution.rounds].sort((a, b) => a.n - b.n)
@@ -117,7 +116,7 @@ export const RunSteps = ({ input, selectedRow, selectedStep, faces, faceTints, a
     step={model.steps.find(step => step.id === one.step)
       ?? { id: one.step, kind: 'agent', name: wordOf(one.step), line: '', count: 1, agents: [] }}
     run={runOf(one)} faces={faces} faceTints={faceTints} now={now} round={roundWords(execution, one.round.n)} subtitle={recent ? did(one) : `${roundWords(execution, one.round.n)}${timeline && roundFacts(one.round.n) ? ` · ${roundFacts(one.round.n)}` : ''}`}
-    selected={step === one.step} onSelect={() => { if (!recent || !onOpenActivity?.(one.round.n)) onSelect(select(one)) }} />
+    selected={step === one.step} onSelect={() => onSelect(select(one))} />
   if (recent) return <ListRows>{normalized.slice(-recent).map(one => <Fragment key={one.round.n}>{renderOne(one)}</Fragment>)}</ListRows>
   const taken = groupRunSteps(recent ? normalized.slice(-recent) : normalized).map(group => {
     const first = group[0]!

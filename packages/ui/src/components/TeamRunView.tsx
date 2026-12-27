@@ -116,7 +116,7 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
       if (person && owner) store.chooseWorkTool('details', 'run-details')
     }} faces={view.faces} faceTints={faceTints} doing={view.doing} /> : view.flow
   return <RunWorkspace {...view} home={snapshot.home} seatNames={new Map(seats.map(seat => [seat.record.id, { name: seat.name,
-    detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} onOpenActivity={n => openRoundSeat(execution.rounds.find(round => round.n === n))} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
+    detail: seatDetail(seat.record.id) ?? null }]))} flow={flow} selectedRows={stepRows} onRetry={() => { setReadAgain(was => was + 1); view.onRetry?.() }} problem={view.problem ?? readProblem} inspector={{
     home: snapshot.home,
     teamState: goal?.goal.state,
     waiting,
