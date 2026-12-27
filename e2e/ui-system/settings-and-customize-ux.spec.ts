@@ -136,7 +136,9 @@ test('installed-agent offers stand under their label in centered rows, each butt
   await expect(group.getByRole('button', { name: 'Add Echo Workspace Agent' })).toBeVisible()
   const layout = await group.evaluate(element => {
     const parent = element.getBoundingClientRect()
-    const parts = [element.firstElementChild!, ...element.querySelectorAll('button')].map(part => part.getBoundingClientRect())
+    // The Dismiss beside the label belongs to the label's row.
+    const offers = [...element.querySelectorAll('button')].filter(button => !button.getAttribute('aria-label')?.startsWith('Dismiss'))
+    const parts = [element.firstElementChild!, ...offers].map(part => part.getBoundingClientRect())
     const rows = new Map<number, DOMRect[]>()
     for (const box of parts) {
       const matching = [...rows.keys()].find(top => Math.abs(top - box.top) < 10)
@@ -147,7 +149,7 @@ test('installed-agent offers stand under their label in centered rows, each butt
       rows: rows.size,
       centered: [...rows.values()].every(row =>
         Math.abs((row[0]!.left + row.at(-1)!.right) / 2 - (parent.left + parent.right) / 2) < 2),
-      named: [...element.querySelectorAll('button')].every(button => `Add ${button.textContent!.trim()}` === button.getAttribute('aria-label')),
+      named: offers.every(button => `Add ${button.textContent!.trim()}` === button.getAttribute('aria-label')),
     }
   })
   expect(layout.rows).toBeGreaterThan(1)

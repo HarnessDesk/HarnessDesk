@@ -8,6 +8,7 @@ import type { FlowExecution, Intent } from '@harnessdesk/protocol'
 import { AbandonCard } from '../components/AbandonCard'
 import { RunWorkspace } from '../components/RunWorkspace'
 import { runTimeline } from '../lib/run-timeline'
+import { BranchEndingExample } from './frames-run-work'
 import { mergeReviewFixture, runFixture } from './run-view-fixture'
 
 const CatalogueRunWorkspace = (props: ComponentProps<typeof RunWorkspace>) => {
@@ -121,6 +122,7 @@ export const RunControlsBoard = () => (
   <div className="flex flex-col gap-4">
     {RUN_CONTROL_STATES.map(scene => <section key={scene} data-catalog-state={scene} className={frame(scene)}><RunControlExample scene={scene} /></section>)}
     <section data-catalog-state="abandon-question" className="p-4"><AbandonQuestionControl /></section>
+    <section data-catalog-state="branch-ending" className="p-4"><BranchEndingExample /></section>
   </div>
 )
 
@@ -128,6 +130,7 @@ export const RunControlsBoard = () => (
 export const RunControlsFrames = ({ variant }: { variant: AbandonVariant | null }) => (
   <div className="flex flex-col gap-4 p-4">
     {RUN_CONTROL_STATES.map(scene => <section key={scene} id={`run-controls-${scene}`} className={frame(scene)}><RunControlExample scene={scene} /></section>)}
+    <section id="run-controls-branch-ending"><BranchEndingExample /></section>
     {variant && <section id={`run-controls-abandon-${variant}`}><AbandonDialogExample variant={variant} /></section>}
   </div>
 )

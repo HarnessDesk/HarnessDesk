@@ -96,7 +96,8 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) {
 for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1100, 720]) {
   test(`C9 suggestion listbox uses the only row at ${width} ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation&popup=suggestions', theme, width)
-    const list = page.getByRole('listbox')
+    // Details sits below a narrow conversation, so its transcript scrolls and shows its message map, a listbox too.
+    const list = page.getByRole('listbox', { name: 'Workspace suggestions' })
     await expect(list).toBeVisible()
     await expect(list).toHaveAttribute('data-popup-kind', 'wide-menu')
     await expectMenuGeometry(list)

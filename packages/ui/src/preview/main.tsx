@@ -154,6 +154,7 @@ import { RunViewFrames, RunEndingRigFrames, RunAgainExample, RunAgainFrames, RUN
 import { InapplicableActionsFrames } from './frames-inapplicable-actions'
 import { RunInspectorFrames } from './frames-run-inspector'
 import { ReviewPublicationFrames } from './frames-review-publication'
+import { RunDialogFrame } from './frames-run-work'
 import { ABANDON_VARIANTS, RunControlsFrames, type AbandonVariant } from './frames-run-controls'
 import { overviewPreviewStore, TeamOverviewFrames, TeamOverviewPreview } from './frames-team-overview'
 import { STOP_RUN_DIALOG_STATES, STOP_RUN_STATES, StopRunDialogFrames, StopRunFrames } from './frames-stop-run'
@@ -1610,6 +1611,8 @@ createRoot(container).render(
           ? <InstalledAgentsFrames />
           : new URLSearchParams(window.location.search).has('review-publication')
           ? <PublicationPreview />
+          : new URLSearchParams(window.location.search).has('run-dialog')
+          ? <RunDialogFrame dialog={new URLSearchParams(window.location.search).get('run-dialog')} />
           : new URLSearchParams(window.location.search).has('flow-brief')
           ? <FlowBriefDialog scene={(BRIEF_SCENES.find((one) => one === new URLSearchParams(window.location.search).get('flow-brief')) ?? 'empty') as BriefScene} />
           : new URLSearchParams(window.location.search).has('flow-overlay') ? <FlowOverlayFrames />

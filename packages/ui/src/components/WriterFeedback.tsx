@@ -31,8 +31,8 @@ export const WriterFeedback = ({ onSend, onClose }: {
     description="The writer gets your feedback. The revision goes through review before it comes back to you."
     onClose={() => { if (!sending.current) onClose() }}
     footer={<>
-      <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
       <Button variant="default" disabled={busy || !feedback.trim()} onClick={() => void send()}>{busy ? 'Sending…' : SEND_BACK_TO_WRITER}</Button>
+      <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
     </>}>
     <Field label="What should the writer change?">
       {field => <Textarea {...field} controlSize="note" maxLength={WRITER_FEEDBACK_LIMIT}

@@ -3556,7 +3556,7 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   {
     id: 'run-controls',
     title: 'Run controls',
-    about: 'Abandoning a card, with the question that says first what the rule after its role will do, and answering a person’s step from the inspector — the production components.',
+    about: 'Abandoning a card, with the question that says first what the rule after its role will do, answering a person’s step from the inspector, and the branch a finished Team’s work is still on — the production components.',
     render: RunControlsBoard,
   },
   {

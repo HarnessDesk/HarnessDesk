@@ -6,6 +6,7 @@ import { TurnWork } from '../components/TurnWork'
 import { ItemView } from '../components/Items'
 import { RoomComposer } from '../components/RoomComposer'
 import { teamOverview } from '../lib/team-overview'
+import { encodeComparisonMerge } from '../lib/comparison-merge'
 import { runTimeline } from '../lib/run-timeline'
 import { useTheme } from '../state/theme'
 import { StoreProvider } from '../state/context'
@@ -13,12 +14,13 @@ import { shapeFixture } from './run-shapes-fixture'
 import { PREVIEW_GOAL } from './goal-fixture'
 import { previewStore } from './harness'
 
-/** Completed comparison with identical attempt titles and an observed merge. */
-export const teamWordsFixture = () => {
+/** Completed comparison with identical attempt titles; `merged` adds what the desk writes once Git has made the merge. */
+export const teamWordsFixture = (merged = false) => {
   const input = shapeFixture('comparison', 2)
   input.execution = { ...input.execution, state: 'settled', rounds: input.execution.rounds.map(round => ({ ...round, state: 'closed' })) }
   if (input.execution.document.format === 'agents') input.execution = { ...input.execution, document: { ...input.execution.document, flow: { ...input.execution.document.flow, roles: input.execution.document.flow.roles.map(role => role.kind === 'person' ? { ...role, review: true } : role) } } }
-  const cards = input.cards.map(card => ({ ...card, title: card.id < 3 ? 'Improve the session store' : card.title, state: 'done' as const, outcome: card.id === 6 ? 'merged' : card.outcome }))
+  const cards = input.cards.map(card => ({ ...card, title: card.id < 3 ? 'Improve the session store' : card.title, state: 'done' as const, outcome: card.id === 6 ? 'merged' : card.outcome,
+    ...(merged && card.id === 6 ? { handoff: encodeComparisonMerge({ version: 1, run: input.execution.id, card: 1, revision: 'a'.repeat(40), commit: 'b'.repeat(40), branch: 'main', at: 1_800_000_000_000 }) } : {}) }))
   input.cards = cards
   const evidence = { ...input.evidence!, cards: [...input.evidence!.cards, { card: 6, running: [], facts: [{ freshness: { state: 'fresh' as const }, by: null, record: { id: 'merged', observedAt: 1_800_000_000_000, round: 4, card: { board: input.execution.goal, id: 6 }, fact: { kind: 'review' as const, at: 'a'.repeat(40), verdict: 'merged', by: 'person' as never }, checkout: { cwd: '/repo/attempt-0', branch: 'attempt-a' } } }] }] }
   input.evidence = evidence
@@ -31,7 +33,7 @@ export const teamWordsFixture = () => {
 
 /** Mounted by the headless preview spec so the shared preview router stays untouched. */
 export const mountTeamWordsPreview = (scene: 'run' | 'wrap') => {
-  const { input, view, store, model } = teamWordsFixture()
+  const { input, view, store, model } = teamWordsFixture(true)
   const failed = { id: 'test', type: 'command', command: 'pnpm test', cwd: '/repo', origin: 'agent', actions: [], status: 'failed', exitCode: 1, output: 'First run failed; fixed before committing.' } as unknown as AgentItem
   const turn: Turn = { id: turnId('attempt'), status: 'completed', durationMs: 42_000, items: [failed] }
   const node = document.createElement('div')
