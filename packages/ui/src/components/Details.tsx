@@ -390,6 +390,8 @@ const Changes = ({
    * two they are looking at.
    */
   const [selected, setSelected] = useState<string | null>(null)
+  // Follow the default fold until a click on the header or a Review opens the group.
+  const [repositoryOpen, setRepositoryOpen] = useState<boolean | null>(null)
   const [fileDiff, setFileDiff] = useState<string>('')
   // Moves when this pane itself changed the index or the tree, so the status
   // is read again at once rather than at the next poll.
@@ -607,10 +609,10 @@ const Changes = ({
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   /** Each group's heading, which says what its files are counted against. */
   const groupHeads = useRef(new Map<'committed' | 'tree', HTMLSpanElement>())
-  const [landOn, setLandOn] = useState<string | null>(null)
   const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
+  const groupOpen = repositoryOpen ?? !folded
   useEffect(() => {
-    if (!review || git === undefined || branch === undefined) return
+    if (!review || query || git === undefined || branch === undefined) return
     setReviewProblem(null)
     const wanted = new Set(review.paths)
     if (showTurn && turnFiles.some(file => wanted.has(file.path))) {
@@ -619,35 +621,32 @@ const Changes = ({
       turnHeading.current?.focus({ preventScroll: true })
       return
     }
-    const inTree = (git?.files ?? []).find(file => inView(file, staged) && wanted.has(file.path))
-    if (inTree) { takeChangesReveal(review); setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
+    const inTree = files.find(file => wanted.has(file.path))
     const aside = stagedFiles.find(file => wanted.has(file.path))
-    if (aside) { takeChangesReveal(review); setSelected(aside.path); setLandOn(`merged:${aside.path}`); return }
-    const committed = branchFiles(branch).find(file => wanted.has(file.path))
-    if (committed) { takeChangesReveal(review); setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`); return }
+    const committed = committedFiles.find(file => wanted.has(file.path))
+    const tree = inTree ?? aside
+    const file = tree ?? committed
+    if (file) {
+      if (repository && !groupOpen) setRepositoryOpen(true)
+      if (tree && selected !== file.path) { setSelected(file.path); return }
+      if (!tree && committedOpen !== file.path) { setCommittedOpen(file.path); return }
+      const row = rowRefs.current.get(`${inTree ? 'tree' : aside ? 'merged' : 'committed'}:${file.path}`)
+      if (!row) return
+      takeChangesReveal(review)
+      // Keep the heading that explains what the file's changes are measured against in view.
+      const head = groupHeads.current.get(tree ? 'tree' : 'committed')
+      head?.scrollIntoView?.({ block: 'start' })
+      row.scrollIntoView?.({ block: head ? 'nearest' : 'start' })
+      row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
+      return
+    }
     const unreadable = !git || branchFailed(branch)
     if (repository && onReviewMiss) onReviewMiss(repository.path, review, unreadable)
     else {
       takeChangesReveal(review)
       setReviewProblem({ key: review.key, text: reviewUnavailable(unreadable) })
     }
-  }, [review, git, branch, turnFiles, stagedFiles, staged, showTurn, repository, onReviewMiss])
-  useEffect(() => {
-    if (!landOn) return
-    const row = rowRefs.current.get(landOn)
-    if (!row) return
-    /* The row lands under its group's heading, not above it: a Review from a
-       turn's card opened on a file whose figure was counted since the
-       conversation started, with the words saying so scrolled away, so the
-       pane read as a different set of edits than the card (kenji-57). */
-    const head = groupHeads.current.get(landOn.startsWith('committed:') ? 'committed' : 'tree')
-    if (head) {
-      head.scrollIntoView?.({ block: 'start' })
-      row.scrollIntoView?.({ block: 'nearest' })
-    } else row.scrollIntoView?.({ block: 'start' })
-    row.querySelector<HTMLElement>('button, [tabindex]')?.focus({ preventScroll: true })
-    setLandOn(null)
-  }, [landOn, committedOpen, selected])
+  }, [review, query, git, branch, turnFiles, files, stagedFiles, committedFiles, showTurn, repository, onReviewMiss, groupOpen, selected, committedOpen])
   const groupHead = (group: 'committed' | 'tree') => (element: HTMLSpanElement | null): void => {
     if (element) groupHeads.current.set(group, element)
     else groupHeads.current.delete(group)
@@ -939,7 +938,7 @@ const Changes = ({
         </>
       )}
       {repository
-        ? <RepositoryGroup repository={repository} git={git} folded={folded}>{workingTree}</RepositoryGroup>
+        ? <RepositoryGroup repository={repository} git={git} open={groupOpen} onToggle={() => setRepositoryOpen(!groupOpen)}>{workingTree}</RepositoryGroup>
         : workingTree}
       {discarding && (
         <ConfirmDialog
@@ -963,24 +962,21 @@ const Changes = ({
 /**
  * One linked repository's part of the Changes view: its own header — name, branch, how much has changed and how far
  * it is from its upstream, all on the header's own line — and Commit…, over its list, which folds.
- *
- * The list starts as `folded` says (a clean repository has nothing to show) and goes on following that until the
- * person opens or folds it themselves.
  */
 const RepositoryGroup = ({
   repository,
   git,
-  folded,
+  open,
+  onToggle,
   children,
 }: {
   repository: ProjectRepository
   git: GitStatus | null | undefined
-  folded: boolean
+  open: boolean
+  onToggle: () => void
   children: ReactNode
 }) => {
   const store = useStore()
-  const [chosen, setChosen] = useState<boolean | null>(null)
-  const open = chosen ?? !folded
   const bodyId = useId()
   const changed = git ? distinctFiles(git.files) : 0
   // A merge whose last conflict was settled to what is already committed lists no file, and still waits for its commit.
@@ -993,7 +989,7 @@ const RepositoryGroup = ({
         title={
           /* The `row` variant, because an open fold is not a lit button: the chevron already says open. */
           <Button variant="row" size="content-min" bordered={false} aria-expanded={open} aria-controls={bodyId}
-            onClick={() => setChosen(!open)}>
+            onClick={onToggle}>
             <Text role="row" ink="primary" truncate>{repository.folder}</Text><DisclosureChevron open={open} size="sm" />
           </Button>
         }
