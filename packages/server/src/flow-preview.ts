@@ -95,7 +95,7 @@ export interface FlowPreviewPort {
   resolveTarget?(context: StartContext): Promise<string>
   /** A retried check's own run: its saved source and inputs, read back for the equality check — never a new choice. */
   previewCheck?(run: string, card: number): Promise<CheckRetry>
-  storedRun?(run: string): Promise<{ readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled?: CompiledFlow } | null>
+  storedRun?(run: string): Promise<{ readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled?: CompiledFlow; readonly independent?: readonly string[] } | null>
   /** Host-owned Team identity and effective checkout for a fresh continuation. Refuses a different project. */
   continuation?(run: string, root: string): Promise<{ readonly team: string; readonly cwd: string }>
   /**
@@ -115,6 +115,21 @@ const TOKEN_TTL_MS = 10 * 60_000
  * and the preview only warns.
  */
 const confirmedRoles = (roles: readonly string[] | undefined): ReadonlySet<string> | null => roles ? new Set(roles) : null
+
+type SavedRun = NonNullable<Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>>>
+
+/** An answer is about the agents on both sides. Model and effort edits keep it. */
+const carriedConfirmations = (saved: SavedRun | null, compiled: CompiledFlow): readonly string[] => {
+  const previous = saved?.compiled, answers = saved?.independent
+  if (!answers?.length || !previous || compiled.document.format !== 'agents') return []
+  const assignment = (flow: CompiledFlow, role: string) => flow.bindings
+    .filter(binding => binding.role === role)
+    .map(binding => [binding.index, binding.agent.id, binding.origin,
+      [...new Set((binding.seats.length ? binding.seats : binding.agent.prefer).map(seat => seat.runtime))]])
+  return compiled.document.flow.roles.flatMap(role => role.kind === 'agent' && answers.includes(role.id) &&
+    [role.id, ...role.independentOf].every(id => JSON.stringify(assignment(previous, id)) === JSON.stringify(assignment(compiled, id)))
+    ? [role.id] : [])
+}
 /** How many Seat plans one preview reads at once; each may start an agent's own program. */
 const PLAN_READS = 4
 
@@ -356,6 +371,8 @@ export class FlowPreviews {
       try { continuation = { run: options.continues, ...await this.#port.continuation(options.continues, root) } }
       catch (error) { return emptyPreview([{ level: 'error', at: 'run', text: error instanceof Error ? error.message : String(error) }]) }
     }
+    const earlier = continuation ? await this.#port.storedRun?.(continuation.run) : null
+    const savedAnswers = earlier?.source === source ? earlier : null
     let actualSource = source
     let actualVars = vars
     let retryCompiled: CompiledFlow | undefined
@@ -380,7 +397,7 @@ export class FlowPreviews {
     }
     const built = retryCheck && retryCompiled?.document.format === 'agents'
       ? { compiled: retryCompiled, seats: [], commands: [retryCheck.command], guards: [], messaging: retryCompiled.document.flow.messaging, problems: [] }
-      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource)
+      : await this.#build(root, actualSource, options.attended === false, frontDoor !== undefined || options.requireHeld === true, null, options.seats, continuation?.cwd, confirmedRoles(options.independent), actualVars, options.pluginSource, savedAnswers)
     if (built.compiled.document.format === 'agents' && built.compiled.document.flow.base &&
       frontDoor && (frontDoor.goal || frontDoor.target.resolved)) {
       return { ...built, token: null, problems: [...built.problems, { level: 'error', at: 'base', text: 'A Flow with a remote base starts a new Team from the project. Remove base to review a target or use an existing Team.' }] }
@@ -392,7 +409,10 @@ export class FlowPreviews {
       token = randomUUID()
       this.#tokens.set(token, {
         ...(options.requireHeld ? { requireHeld: true as const } : {}),
-        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {}, independent: options.independent ? [...new Set(options.independent)].sort() : null, compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
+        root, source: actualSource, vars: structuredClone(actualVars), attended: options.attended !== false, overrides: options.seats ?? {},
+        independent: options.independent || savedAnswers?.independent?.length
+          ? [...new Set([...(options.independent ?? []), ...carriedConfirmations(savedAnswers, built.compiled)])].sort() : null,
+        compiled: built.compiled, seats: built.seats, commands: built.commands, ...(continuation ? { continuation } : {}),
         expires: this.#port.now() + TOKEN_TTL_MS, ...(retry ? { retryOf: retry } : {}), ...(retryCheck ? { retryCheck } : {}), ...(frontDoor ? { frontDoor } : {}), consumed: false,
       })
     }
@@ -453,7 +473,7 @@ export class FlowPreviews {
    * which keeps warning and leaves the decision to the step; a person's dry
    * run passes the roles they confirmed, and asks about every other one.
    */
-  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource): Promise<Omit<FlowPreview, 'token'>> {
+  async #build(root: string, source: string, unattended = false, requireHeld = false, againRole: string | null = null, overrides: NonNullable<FlowRunOptions['seats']> = {}, cwd = root, confirmed: ReadonlySet<string> | null = null, vars: Readonly<Record<string, string>> = {}, pluginSource?: PluginFlowSource, savedAnswers: SavedRun | null = null): Promise<Omit<FlowPreview, 'token'>> {
     const problems: FlowProblem[] = []
     const parsed = parseFlowPolicy(source)
     problems.push(...parsed.problems)
@@ -465,6 +485,7 @@ export class FlowPreviews {
       ? [] : await this.#port.agents(root)
     const projectCheckRuns = await this.#unresolvedCheckRuns(root, parsed.document)
     let compiled = compileFlowPolicy(parsed.document, agents, projectCheckRuns, overrides)
+    if (savedAnswers?.independent?.length) confirmed = new Set([...(confirmed ?? []), ...carriedConfirmations(savedAnswers, compiled)])
     /* A plugin's steps stay as shipped: a Run's seat choice says who sits, never how many. */
     if (pluginSource && Object.keys(overrides).length > 0) {
       const shipped = compileFlowPolicy(parsed.document, agents, projectCheckRuns)

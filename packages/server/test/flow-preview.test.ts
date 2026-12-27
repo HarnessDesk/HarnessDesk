@@ -1061,6 +1061,37 @@ test('a dry run nobody is asked in still only warns, and its token carries no an
   assert.deepEqual((await previews.redeem(unasked.token!, '/repo', UNREADABLE_WRITER, {}))?.independent, [])
 })
 
+test('Run again carries the answer for the same agents and asks again when either agent changes', async () => {
+  let saved: Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>> = null
+  const previews = new FlowPreviews({
+    ...unreadableWriterPort(),
+    continuation: async () => ({ team: 'team', cwd: '/repo' }),
+    storedRun: async () => saved,
+  })
+  const source = UNREADABLE_WRITER
+  const confirmed = await previews.preview('/repo', source, {}, undefined, undefined, { independent: ['reviewer'] })
+  const original = await previews.redeem(confirmed.token!, '/repo', source, {})
+  assert.ok(original)
+  saved = { source, vars: {}, compiled: original.compiled, independent: original.independent }
+
+  const continues = { continues: 'earlier', independent: [] }
+  const again = await previews.preview('/repo', source, {}, undefined, undefined, continues)
+  assert.ok(again.token, JSON.stringify(again.problems))
+  assert.deepEqual((await previews.redeem(again.token, '/repo', source, {}, continues))?.independent, ['reviewer'])
+
+  const sameRuntime = await previews.preview('/repo', source, {}, undefined, undefined, {
+    ...continues, seats: { reviewer: [{ runtime: 'alpha', model: 'a-different-model' }] },
+  })
+  assert.ok(sameRuntime.token, JSON.stringify(sameRuntime.problems))
+
+  for (const role of ['writer', 'reviewer']) {
+    const changed = await previews.preview('/repo', source, {}, undefined, undefined, {
+      ...continues, seats: { [role]: [{ runtime: 'beta' }] },
+    })
+    assert.ok(changed.problems.some(problem => problem.confirm?.role === 'reviewer'), JSON.stringify(changed.problems))
+  }
+})
+
 test('a confirmation never lets a known shared provider through', () => {
   assert.deepEqual(independentProviderReason('openai', new Set(['openai']), true), { kind: 'sameProvider' })
   assert.deepEqual(independentProviderReason('openai', new Set(['openai', null]), true), { kind: 'sameProvider' })

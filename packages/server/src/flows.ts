@@ -489,9 +489,9 @@ export class Flows implements TeamFlows {
     return (this.#executions?.runs() ?? []).filter(run => run.state === 'running' || run.state === 'stalled' && this.isLeadManaged(run.id)).length
   }
 
-  storedRun(run: string): { readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled: CompiledFlow } | null {
+  storedRun(run: string): { readonly source: string; readonly vars: Readonly<Record<string, string>>; readonly compiled: CompiledFlow; readonly independent?: readonly string[] } | null {
     const stored = this.#executions?.stored(run)
-    return stored ? { source: stored.source, vars: stored.vars, compiled: stored.compiled } : null
+    return stored ? { source: stored.source, vars: stored.vars, compiled: stored.compiled, independent: stored.independent } : null
   }
 
   /** One run's current execution state, by id alone — the wire read `flow/execution` answers. */

@@ -15,6 +15,36 @@ rules:
   - { id: check, on: person, then: { role: check, title: Check } }
 `
 
+test('Run again reads the saved independence answer from the earlier Run', E2E, async t => {
+  const d = await desk(t, { id: 'fake-b', provider: null })
+  const source = `version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: requirements-analyst, grant: read }
+  reviewer: { kind: agent, uses: code-reviewer, grant: read, independentOf: [writer] }
+seed: { role: writer, title: Draft the plan }
+rules:
+  - { id: review, on: writer, then: { role: reviewer, title: Review the plan } }
+`
+  const params = { root: await realpath(d.root), source }
+  const asked = await d.host.call('flow/preview', { ...params, independent: [] })
+  assert.deepEqual(asked.problems.flatMap(problem => problem.confirm ?? []), [{ kind: 'independent', role: 'reviewer' }])
+  const confirmed = await d.host.call('flow/preview', { ...params, independent: ['reviewer'] })
+  assert.ok(confirmed.token, JSON.stringify(confirmed.problems))
+  const first = await d.host.call('flow/start-goal', { ...params, token: confirmed.token, sentence: 'Draft and review the plan' })
+  d.runs.push(first.id)
+  assert.deepEqual(first.independent, ['reviewer'])
+  await d.host.call('flow/execution/stop', { run: first.id, reason: 'Restart the work' })
+
+  const continuation = { ...params, continues: first.id }
+  const again = await d.host.call('flow/preview', { ...continuation, independent: [] })
+  assert.ok(again.token, JSON.stringify(again.problems))
+  assert.ok(again.problems.some(problem => problem.level === 'warning' && problem.text.startsWith('You said')))
+  const next = await d.host.call('flow/start-goal', { ...continuation, token: again.token, sentence: 'Draft and review the plan' })
+  d.runs.push(next.id)
+  assert.deepEqual(next.independent, ['reviewer'])
+})
+
 test('the wire continuation previews the retained Team checkout and runs its check there', E2E, async t => {
   const d = await desk(t)
   const retained = join(d.root, 'retained')
