@@ -1013,6 +1013,7 @@ export interface HarnessDeskAccountStatus {
    * an account it could not read yet. Absent, the desk holds none: it signed out, or the account signed it out.
    */
   readonly held?: true
+  readonly recoverableStorage?: true
 }
 
 /** A Host incarnation, record generation, body revision and contiguous session notification cursor. */
@@ -1121,6 +1122,7 @@ export interface HostMethods {
   'brief/read': { params: { readonly run: string; readonly wait?: boolean; readonly timeoutMs?: number }; result: BriefResult }
   'account/status': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/signIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
+  'account/recoverStorage': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/openSignIn': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/cancel': { params: Record<string, never>; result: HarnessDeskAccountStatus }
   'account/delete': { params: Record<string, never>; result: HarnessDeskAccountStatus }
