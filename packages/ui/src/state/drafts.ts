@@ -1,5 +1,7 @@
-/** Conversation-owned drafts and their one reload mirror. */
-import type { RuntimeId, SessionKey } from '@harnessdesk/protocol'
+/** Conversation and project drafts and their one reload mirror. */
+import type { RuntimeId, SessionKey, WorkspaceEntry } from '@harnessdesk/protocol'
+import { isChatFolder } from '../lib/chats'
+import { newSessionRootOf } from '../lib/projects'
 
 /** One attached chip, as the composer holds it. Image bytes never enter storage. */
 export interface DraftAttachment {
@@ -59,8 +61,16 @@ const WRITE_DELAY_MS = 250
 const MEMORY_ONLY = ' Not saved for a reload — it stays only while this window is open.'
 /** Recoveries from a refused first send have no conversation to own them yet. */
 export const UNSCOPED_RECOVERY_KEY = '\u0000new-session' as SessionKey
-/** The live composer for an unstarted conversation; separate from recoverable drafts. */
-export const NEW_SESSION_DRAFT_KEY = '\u0000new-session-live' as SessionKey
+const LEGACY_NEW_SESSION_DRAFT_KEY = '\u0000new-session-live' as SessionKey
+/** New session remembers one draft per project, including one for No folder. */
+export const newSessionDraftKey = ({ workspace, chatsFolderRoots }: {
+  readonly workspace: WorkspaceEntry | null
+  readonly chatsFolderRoots: readonly string[]
+}): SessionKey => {
+  const folder = workspace?.realPath ?? workspace?.path
+  const project = folder && !isChatFolder(folder, chatsFolderRoots) ? newSessionRootOf(workspace, folder) : null
+  return `\u0000new-session-live:${JSON.stringify(project)}` as SessionKey
+}
 /** The Lead composer's live words. One Lead, one draft; an empty box is kept as no draft. */
 export const LEAD_DRAFT_KEY = '\u0000lead-live' as SessionKey
 
@@ -143,6 +153,13 @@ export class Drafts {
     this.#storage = storage
     this.#onMemoryOnly = options.onMemoryOnly
     this.#read()
+    const unassigned = this.live(LEGACY_NEW_SESSION_DRAFT_KEY)
+    if (unassigned) {
+      this.addRecoverable(UNSCOPED_RECOVERY_KEY, {
+        ...unassigned, reason: 'saved', detail: 'Saved before drafts were kept by project. Restore it in the project you choose.',
+      })
+      this.setLive(LEGACY_NEW_SESSION_DRAFT_KEY, { text: '', attachments: [] })
+    }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.#flushNow)
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.#onVisibilityChange)
   }
@@ -289,6 +306,17 @@ export class Drafts {
     return this.#entries.get(key)?.live ?? null
   }
 
+  /** A person explicitly changed where the message already in the box should go. */
+  moveLive(from: SessionKey, to: SessionKey): void {
+    if (from === to || this.#forgotten.has(to)) return
+    const draft = this.live(from)
+    if (!draft) return
+    const displaced = this.live(to)
+    if (displaced) this.addRecoverable(to, { ...displaced, reason: 'saved', detail: 'Saved when another draft took its place.' })
+    this.setLive(to, draft)
+    this.setLive(from, { text: '', attachments: [] })
+  }
+
   /** Keep what is typed now. Empty drafts delete the mirror synchronously. */
   setLive(key: SessionKey, draft: Draft): void {
     if (this.#forgotten.has(key)) return
@@ -385,8 +413,6 @@ export class Drafts {
         : {}),
     }
     entry.recoverable = entry.recoverable.filter((draft) => draft.id !== id)
-    // Fresh composers keep their live text locally. Only a conversation can
-    // own a live draft; its displaced text can still use the unscoped list.
     const target = this.#entry(destination.key ?? UNSCOPED_RECOVERY_KEY)
     if (destination.key) target.live = restored
     if (displaced && !empty(displaced)) {

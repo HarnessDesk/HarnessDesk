@@ -106,7 +106,7 @@ import { SendLater } from './SendLater'
 import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAttachments, workspaceFileAttachment } from './ImageAttachments'
 import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
-import { draftsOf, NEW_SESSION_DRAFT_KEY, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
+import { draftsOf, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
 import styles from './Composer.module.css'
 
 const contextChipIcon = (icon: ContextChipIcon | undefined, form: 'instructions' | 'resource' | undefined): ReactNode => {
@@ -306,7 +306,6 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const pane = usePane()
   // The draft this composer's pane holds; a fresh one gets a new id.
   const draftId = draftIdOf(snapshot, pane?.paneId.split(':')[0])
-  const openingReferenceDraft = !key && snapshot.draftContextPicker?.draftId === draftId
   const draftStarting = key === null && snapshot.draftsStarting.has(draftId)
   const record = isRecordConversation(goals.values(), key)
   const focused = useIsFocusedPane()
@@ -316,7 +315,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
 
   const drafts = draftsOf(store)
   const first = key ? snapshot.conversationLineages.get(key)?.segments[0] : null
-  const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? NEW_SESSION_DRAFT_KEY
+  const draftKey = first ? sessionKey(first.runtime, first.sessionId) : key ?? newSessionDraftKey(snapshot)
   const [text, setText] = useState(() => drafts.live(draftKey)?.text ?? '')
   const [sendRefusal, setSendRefusal] = useState<{ key: typeof key; message: string } | null>(null)
   const recalled = useRef<SentPrompt | null>(null)
@@ -345,14 +344,14 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   useLayoutEffect(() => {
     const imagesWillBeLostOnReload =
       imageReloadWarning || attachments.some((attachment) => attachment.kind === 'image')
-    if (draftOf.current !== key || attachments.length || recalled.current?.text !== text) recalled.current = null
+    if (draftOf.current !== key || storedUnder.current !== draftKey || attachments.length || recalled.current?.text !== text) recalled.current = null
     if (draftOf.current === key && storedUnder.current === draftKey) {
       drafts.setLive(draftKey, { text, attachments, imagesWillBeLostOnReload })
     }
   }, [drafts, key, draftKey, text, attachments, imageReloadWarning])
   useLayoutEffect(() => {
     if (draftOf.current === key && storedUnder.current === draftKey) return
-    let held = key || openingReferenceDraft ? drafts.live(draftKey) : null
+    let held = drafts.live(draftKey)
     // A deep link can reveal its lineage after the person starts typing.
     // Keep those new words in the box and make an existing saved draft recoverable.
     if (key && draftOf.current === key && storedUnder.current !== draftKey) {
@@ -370,7 +369,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setText(held?.text ?? '')
     setAttachments(held ? [...held.attachments] : [])
     setImageReloadWarning(held?.imagesWillBeLostOnReload === true)
-  }, [drafts, key, draftKey, openingReferenceDraft])
+  }, [drafts, key, draftKey])
   const [preview, setPreview] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const triggerMenuId = useId()
@@ -734,22 +733,23 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       detail: failure ?? 'Restore the refused message to the composer; your current draft stays available.',
       reason: 'refused',
     })
-    else store.addRecoverableDraft(UNSCOPED_RECOVERY_KEY, {
+    else store.addRecoverableDraft(draftKey, {
       text: draft.text,
       attachments: draft.attachments,
-      detail: 'This message failed before a conversation was created. Restore it to the composer you choose.',
+      detail: 'This message failed before a conversation was created. Restore it to try again.',
       reason: 'refused',
     })
-  }, [store])
+  }, [store, draftKey])
 
+  const recoverableKey = key ?? draftKey
   const storedRecoverable = [
-    ...(key ? (recoverableDrafts.get(key) ?? []).map((item) => ({ key, item })) : []),
+    ...(recoverableDrafts.get(recoverableKey) ?? []).map((item) => ({ key: recoverableKey, item })),
     ...(recoverableDrafts.get(UNSCOPED_RECOVERY_KEY) ?? [])
       .map((item) => ({ key: UNSCOPED_RECOVERY_KEY, item })),
   ]
   const restoreStoredDraft = useCallback((ownerKey: ReturnType<typeof sessionKey>, id: number) => {
     const restored = store.restoreRecoverableDraft(ownerKey, id, {
-      key,
+      key: key ?? draftKey,
       draft: { text, attachments, imagesWillBeLostOnReload: imageReloadWarning },
     })
     if (!restored) return
@@ -759,7 +759,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     setImageReloadWarning(
       restored.imagesWillBeLostOnReload === true || restored.attachments.some((attachment) => attachment.kind === 'image'),
     )
-  }, [store, key, text, attachments, imageReloadWarning])
+  }, [store, key, draftKey, text, attachments, imageReloadWarning])
 
   const deliver = useCallback(async (mode: 'auto' | 'now' = 'auto', release: () => void = () => {}, sendAt?: number) => {
     // `/open src/a.ts` is a command with an argument, not a message that
@@ -866,6 +866,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       }
     }
 
+    // Context may take time to prepare. A first send uses the current project,
+    // so keep this draft if the person moved away while it was preparing.
+    if (key === null && newSessionDraftKey(store.getSnapshot()) !== draftKey) return
+
     // Blocks the desk composed for this message — the marks made on a page —
     // are already whole. They go in the same envelope a plugin's context
     // travels in, so the transcript folds them the same way.
@@ -898,7 +902,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (live?.text === text && live.attachments.length === attachments.length
       && live.attachments.every((one, index) => one === attachments[index])) {
       drafts.setLive(draftKey, { text: '', attachments: [] })
-      if (mounted.current && draftOf.current === key) {
+      if (mounted.current && draftOf.current === key && storedUnder.current === draftKey) {
         setText('')
         setAttachments([])
         // The image went with the message: nothing is left to lose on reload.

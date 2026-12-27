@@ -8,7 +8,7 @@ import { StoreProvider } from '../state/context'
 import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { PlaceControl } from './ComposerControls'
 import { Composer } from './Composer'
-import { NEW_SESSION_DRAFT_KEY } from '../state/drafts'
+import { newSessionDraftKey } from '../state/drafts'
 import { emptyWorkbench } from '../state/workbench'
 import { only } from '../state/layout'
 import { destinationOf, visitDestination } from '../state/destinations'
@@ -586,7 +586,7 @@ it.each([
   const current = container.querySelector('textarea')!
   expect(current.value).toBe('Keep the hand-off draft.')
   expect([current.selectionStart, current.selectionEnd]).toEqual([5, 8])
-  expect(store.drafts.live(NEW_SESSION_DRAFT_KEY)?.attachments).toEqual([expect.objectContaining({ name: 'Carry note', kind: 'note', path: 'note:handoff', text: 'Keep this context.' })])
+  expect(store.drafts.live(newSessionDraftKey(store.getSnapshot()))?.attachments).toEqual([expect.objectContaining({ name: 'Carry note', kind: 'note', path: 'note:handoff', text: 'Keep this context.' })])
   await store.queue([{ type: 'text', text: current.value }])
   const create = vi.mocked(store.transport.request).mock.calls.filter(([method]) => method === 'session/create').at(-1)
   expect(create?.[1]).toMatchObject({ options: { cwd: PICKED.path } })
