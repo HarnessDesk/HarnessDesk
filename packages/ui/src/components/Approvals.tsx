@@ -425,7 +425,7 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
       if (event.key.length !== 1) return
       const now = Date.now()
       if (event.target instanceof Element && event.target.closest(TYPING)) lastTyped.current = now
-      // The sentence goes on: into the card it ran into, or in the moment between that card and the next.
+      // The sentence goes on in the moment between one card and the next, where no card is up to see its keys.
       if (now < typedThrough.current) typedThrough.current = now + TYPED_THROUGH_MS
     }
     window.addEventListener('keydown', typing, true)
