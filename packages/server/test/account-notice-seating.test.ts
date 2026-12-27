@@ -36,6 +36,40 @@ const FLOW = [
   '',
 ].join('\n')
 
+for (const required of [false, true]) {
+  test(required ? 'New Team refuses a seat missing a required sign-in' : 'New Team offers a seat when the provider needs no sign-in', async (t) => {
+    const home = tempDir('hd-provider-account-')
+    const runtime = new CodexRuntime({
+      binaryPath: FAKE,
+      codexHome: join(home, 'codex'),
+      env: { FAKE_CODEX_ACCOUNT: 'signedOut', FAKE_CODEX_REQUIRES_AUTH: required ? '1' : '0' },
+    })
+    const host = new Host({ logger: silent, state: new StateStore(join(home, 'state.json')), catalogRefreshMs: 0 })
+    host.register(runtime)
+    t.after(() => host.dispose())
+    await host.start()
+    await mkdir(join(home, 'agents', 'implementer'), { recursive: true })
+    await writeFile(join(home, 'agents', 'implementer', 'AGENT.md'), AGENT)
+    await host.call('workspace/open', { path: home })
+
+    const { flow } = await host.call('authoring/start/preview', { context: { kind: 'project', root: home }, source: FLOW, vars: {} })
+    const candidate = flow.seats[0]?.plan.candidates[0]
+    if (required) {
+      assert.equal(flow.token, null)
+      assert.equal(candidate?.reason?.kind, 'signedOut')
+      assert.equal(candidate?.fix?.kind, 'signIn')
+    } else {
+      assert.ok(flow.token, JSON.stringify(flow.problems))
+      assert.equal(candidate?.reason, null)
+      assert.equal(candidate?.fix, null)
+    }
+    const status = await host.call('runtime/account', { runtime: runtime.info.id })
+    assert.deepEqual(status.accounts, [])
+    assert.ok(!status.unchecked)
+    assert.equal(status.signInMethods.length > 0, required)
+  })
+}
+
 test('a Flow seat on a signed-in Codex is not refused because its account notice lands while the account is read', { timeout: 30_000 }, async (t) => {
   const home = tempDir('hd-account-notice-')
   const hold = join(home, 'hold-account')

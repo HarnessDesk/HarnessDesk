@@ -897,7 +897,7 @@ export class CodexRuntime implements AgentRuntime {
     if (restoredAccount) return {
       accounts: this.#unverifiedIdleAccount ? [] : restoredAccount.accounts,
       signInMethods: signInMethods(null).filter(method => restoredAccount.signInFlows?.includes(method.flow)),
-      ...(this.#unverifiedIdleAccount ? { unchecked: true } : {}),
+      ...(this.#unverifiedIdleAccount ? { unchecked: true } : restoredAccount.signInNotRequired ? { signInNotRequired: true } : {}),
     }
     if (this.#idleStopped && this.#unverifiedIdleAccount && !this.#lastAccount) {
       return { accounts: [], signInMethods: [], unchecked: true }
@@ -914,7 +914,9 @@ export class CodexRuntime implements AgentRuntime {
     if (this.#unverifiedIdleAccount && epoch !== this.#accountEpoch) {
       return { accounts: [], signInMethods: signInMethods(forced), unchecked: true }
     }
-    this.#lastAccount = { accounts: mapAccount(response.account), signInMethods: signInMethods(forced) }
+    this.#lastAccount = response.account === null && response.requiresOpenaiAuth === false
+      ? { accounts: [], signInMethods: [], signInNotRequired: true }
+      : { accounts: mapAccount(response.account), signInMethods: signInMethods(forced) }
     return this.#lastAccount
   }
 
