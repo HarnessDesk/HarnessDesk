@@ -675,6 +675,7 @@ test('a reviewer the person confirmed as independent at start is seated past an 
     compiled: rig.compile(source, [agent('writer', ['done']), agent('reviewer', ['approve'])]),
     authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
     independent: ['reviewer'],
+    independentRuntimes: { author: ['alpha'], reviewer: ['beta'] },
   })
   assert.deepEqual(run.independent, ['reviewer'])
   const { flows } = await rig.restart()
@@ -697,6 +698,7 @@ test('a confirmation at start never seats a reviewer on a provider the writer is
     compiled: rig.compile(source, [agent('writer', ['done']), agent('reviewer', ['approve'])]),
     authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
     independent: ['reviewer'],
+    independentRuntimes: { author: ['alpha'], reviewer: ['beta'] },
   })
   await rig.flows.flush()
   await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
@@ -705,6 +707,31 @@ test('a confirmation at start never seats a reviewer on a provider the writer is
   const execution = rig.flows.executionsFor(run.goal)[0]!
   assert.equal(execution.state, 'stalled')
   assert.deepEqual(opens(rig.events), ['open:seat-1'])
+})
+
+for (const role of ['author', 'reviewer'] as const) test(`a confirmed independence answer does not cover the ${role} runtime fallback`, async (t) => {
+  const rig = await goalRig(t)
+  rig.providers.set('beta', 'second').set('beta-two', 'second')
+  rig.opensAs = asked => (role === 'author' && asked === 'alpha') ? 'alpha-two' : (role === 'reviewer' && asked === 'beta') ? 'beta-two' : asked
+  const source = unreadableWriterFlow('alpha').replaceAll(/, seats: \[[a-z]+\]/g, '')
+  const writer = agent('writer', ['done'], 'alpha')
+  const reviewer = agent('reviewer', ['approve'], 'beta')
+  const agents = [writer, reviewer].map((entry, index) => ({ ...entry, definition: { ...entry.definition!,
+    prefer: [...entry.definition!.prefer, { runtime: index === 0 ? 'alpha-two' : 'beta-two' }],
+  } }))
+  const confirmation = { independent: ['reviewer'], independentRuntimes: { author: ['alpha'], reviewer: ['beta'] } }
+  const run = await rig.flows.startGoal({
+    root: '/repo', sentence: 'Finish the change', source, sourcePath: null,
+    compiled: rig.compile(source, agents),
+    authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
+    ...confirmation,
+  })
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+
+  assert.deepEqual(orders(rig.events), ['order:seat-1'])
+  assert.equal(rig.flows.executionsFor(run.goal)[0]?.state, 'stalled')
 })
 
 test('a confirmed reviewer refused for known collisions does not blame an unreadable predecessor', async (t) => {
@@ -728,6 +755,7 @@ rules:
       compiled: rig.compile(source, agents),
       authorization: { sourceDigest: sourceDigest(source), commandDigest: sourceDigest(''), approvedAt: 1 },
       independent: ['reviewer'],
+      independentRuntimes: { author: ['alpha', 'alpha-two'], reviewer: ['beta'] },
     })
     await rig.flows.flush()
     assert.deepEqual([...rig.seats.values()].map(seat => seat.session.runtime), ['alpha', 'alpha-two'])

@@ -338,6 +338,7 @@ export async function startGoal(
     attended: redeemed.attended,
     overrides: redeemed.overrides,
     ...(redeemed.independent.length ? { independent: redeemed.independent } : {}),
+    ...(redeemed.independentRuntimes ? { independentRuntimes: redeemed.independentRuntimes } : {}),
     ...(params.vars ? { vars: params.vars } : {}),
     ...(params.continues !== undefined ? { continues: params.continues } : {}),
     ...(bound || redeemed.lead ? { requireHeld: true as const } : {}),
