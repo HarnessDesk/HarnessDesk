@@ -91,6 +91,8 @@ export async function stopAsPerson(ctx: HostContext, params: HostParams<'turn/in
   if (record && record.running.size !== 1) {
     throw Object.assign(new Error('More than one turn is active in this conversation. Open it in the app to stop it.'), { wireCode: 'refused' })
   }
+  // A stop aimed at one turn is always the person's own. Without one, Send now may be making room, so its caller says.
+  if (record) ctx.queue.stopHolds(record)
   ctx.computerStop?.(params.runtime, params.sessionId)
   const live = record?.live ?? await ctx.sessions.live(params)
   let undo: unknown

@@ -216,7 +216,7 @@ export interface PhoneWorkPorts {
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
   /** What this host holds of a conversation right now. */
-  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
+  readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly deliveringReply?: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
   readonly respond: (params: HostParams<'approval/respond'>) => Promise<void | HostResult<'approval/respond'>>
   readonly defaultRuntime: () => RuntimeId | null
   /** Runtimes that can start a session now or on demand, in the desk's stable order. */
@@ -1931,9 +1931,9 @@ export class PhoneWork {
     let cancelledRecovery = false
     if (this.#ports.cancelRecovery) { await admit?.(); cancelledRecovery = await this.#ports.cancelRecovery(params.id) }
     const live = this.#ports.live(runtime, session)
-    if (!live.running && cancelledRecovery) return live.queued ? { queued: true } : {}
+    if (!live.running && !live.deliveringReply && cancelledRecovery) return live.queued ? { queued: true } : {}
     if (!this.#ports.canInterrupt(runtime)) return refuse('This agent cannot stop a session from the phone.')
-    if (!live.running) return live.queued ? { queued: true } : {}
+    if (!live.running && !live.deliveringReply) return live.queued ? { queued: true } : {}
     await admit?.()
     this.#target(params.id)
     await guarded(() => this.#ports.interrupt({ runtime, sessionId: session }, effectStarted, admitCwd))

@@ -876,16 +876,6 @@ export class SessionRegistry {
     return sending
   }
 
-  /** Takes a message's time off, so it goes in turn like any other: what Send now means for a timed one. */
-  untimeQueued(record: SessionRecord, id: string): void {
-    const messages = record.queue.messages.map((message) => {
-      if (message.id !== id || message.sendAt === undefined) return message
-      const { sendAt: _dropped, ...rest } = message
-      return rest
-    })
-    record.queue = { ...record.queue, messages }
-  }
-
   /** Every waiting message's time, for the host's one alarm. */
   queuedTimes(): number[] {
     return this.all().flatMap((record) => record.queue.messages.flatMap((message) =>

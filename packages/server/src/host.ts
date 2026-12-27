@@ -1094,6 +1094,9 @@ const findingDecisionRefusal = (store: GoalStore, goal: string): string | null =
 /** A conversation an agent's program held as it went away, and whether it was in a turn. */
 interface OpenConversation { readonly id: string; readonly cutOff: boolean; readonly runningTurns: readonly TurnId[] }
 
+/** A Send now that is stopping the turn to make room. */
+type SendAfterStop = { readonly id: string; stop: 'asked' | 'confirmed' | 'failed'; ended: boolean; readonly before: SendAfterStop | undefined }
+
 export class Host {
   /** Desktop restores only a known conversation or a retained legacy lane profile. */
   browserProfileAllowed(profile: string): boolean {
@@ -14790,23 +14793,59 @@ export class Host {
   }
 
   /**
-   * A waiting message the person asked to send now, on a runtime that cannot
-   * take it into the running turn: the turn is being stopped for it. The stop
-   * ends the turn as interrupted, which would hold the queue; this id says the
-   * stop was the person making room, so that message goes instead.
+   * The Send now that goes when this turn ends: it needs both the turn's end and confirmation of the stop. One whose
+   * stop fails gives way to the one `before` it.
    */
-  readonly #sendAfterStop = new Map<string, string>()
+  readonly #sendAfterStop = new WeakMap<SessionRecord, SendAfterStop>()
+
+  /** An explicit Send now ready to try without changing the waiting row or releasing the queue. */
+  readonly #replyNow = new WeakMap<SessionRecord, string>()
+
+  /** Refusals' reasons still to go, oldest first. They go past a hold on the queue, until the person presses Stop. */
+  readonly #reasonsNext = new WeakMap<SessionRecord, readonly string[]>()
 
   /**
    * Refusals' reasons on their way into a running turn, by conversation: how many, and when the last one is through, so
    * each goes in after the one before it. A Stop the person presses meanwhile takes the entry away, and that holds them.
    */
   readonly #reasonsJoining = new Map<string, { count: number; last: Promise<void> }>()
+  // A late answer can still tell that a Stop happened after it started.
+  readonly #queueStops = new WeakMap<SessionRecord, symbol>()
 
   /** The person's own Stop holds everything that waits, even a message that was to go next. */
   #personStopHolds(record: SessionRecord): void {
-    this.#sendAfterStop.delete(recordKey(record))
+    this.#queueStops.set(record, Symbol())
+    this.#sendAfterStop.delete(record)
+    this.#replyNow.delete(record)
+    this.#reasonsNext.delete(record)
     this.#reasonsJoining.delete(recordKey(record))
+    // Held now, not at the turn's end: an agent may report a stopped turn as a clean one.
+    if (record.queue.messages.length === 0) return
+    this.registry.pauseQueue(record, STOPPED_TURN)
+    this.#pushQueue(record)
+  }
+
+  /** Puts a refusal's reason first, behind the reasons given before it. */
+  #reasonGoesNext(record: SessionRecord, id: string): void {
+    const before = (this.#reasonsNext.get(record) ?? []).filter(one => one !== id && record.queue.messages.some(message => message.id === one))
+    this.#reasonsNext.set(record, [...before, id])
+    this.registry.moveQueued(record, id, before.length)
+    this.#pushQueue(record)
+  }
+
+  /** A Send now's stop was answered: the newest one that was not refused goes, once the turn is over. */
+  #sendNowSettled(record: SessionRecord): void {
+    let next = this.#sendAfterStop.get(record)
+    const ended = next?.ended === true
+    while (next?.stop === 'failed') next = next.before
+    if (next) {
+      next.ended ||= ended
+      this.#sendAfterStop.set(record, next)
+    } else this.#sendAfterStop.delete(record)
+    if (!ended || next?.stop === 'asked') return
+    this.#sendAfterStop.delete(record)
+    if (next) this.#replyNow.set(record, next.id)
+    void this.#drain(record)
   }
 
   /**
@@ -14815,11 +14854,14 @@ export class Host {
    * turn ends, however it ends. Never stops anything.
    */
   async #refusalReasonNext(record: SessionRecord, id: string, steer: boolean): Promise<boolean> {
+    const stop = this.#queueStops.get(record)
     if (steer && record.running.size > 0) {
       const outcome = await this.#reasonJoins(record, id)
       if (outcome !== 'refused') return outcome === 'joined'
     }
-    await this.#sendQueuedNow(record, id, { steer: false, stop: async () => {} })
+    if (this.#queueStops.get(record) !== stop || !record.queue.messages.some(message => message.id === id)) return false
+    this.#reasonGoesNext(record, id)
+    if (record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) await this.#drain(record)
     return false
   }
 
@@ -14843,15 +14885,8 @@ export class Host {
       if (held()) return waits() ? 'waits' : 'joined'
       // The turn that asked is over, and nothing took its place: the reason starts the next one.
       if (record.running.size === 0 && !this.#sendingNow.has(key)) return 'refused'
-      await this.#sendQueuedNow(record, id, { steer: true, stop: async () => {}, held })
-      if (waits()) return 'waits'
-      // The turn ended as it took the reason: what waited behind it is released, as when the reason goes first.
-      if (record.queue.status === 'paused' && !held()) {
-        this.registry.resumeQueue(record)
-        this.#pushQueue(record)
-        if (!this.#queueBusy(record)) void this.#drain(record)
-      }
-      return 'joined'
+      await this.#sendQueuedNow(record, id, { steer: true, held })
+      return waits() ? 'waits' : 'joined'
     } catch (error) {
       this.#logger.info('a refusal’s reason waits for the turn to end', { runtime: record.runtime, session: record.session.id, error: describeError(error) })
       return held() ? 'waits' : 'refused'
@@ -14862,32 +14897,40 @@ export class Host {
     }
   }
 
-  /** `held` says the person pressed Stop while the message was on its way: then it waits at the head with the rest. */
-  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly held?: () => boolean }): Promise<void> {
+  #markQueuedSending(record: SessionRecord, id: string) {
+    const message = record.queue.messages.find(one => one.id === id && one.state === 'queued')
+    if (!message) return null
+    const sending = { ...message, state: 'sending' as const }
+    record.queue = { ...record.queue, messages: record.queue.messages.map(one => one === message ? sending : one) }
+    return sending
+  }
+
+  /** A Stop while the message is on its way leaves it waiting. */
+  async #sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop?: () => Promise<void>; readonly held?: () => boolean }): Promise<void> {
     const waiting = record.queue.messages.find((message) => message.id === id)
     // Gone or already going: either way it is on its way or out of reach.
     if (!waiting || waiting.state === 'sending') return
     if (waiting.fixed) throw new Error('This message waits until the agent is done.')
-    // Now means now: a message timed for later loses its time.
-    this.registry.untimeQueued(record, id)
-    this.registry.moveQueued(record, id, 0)
+    const key = recordKey(record)
     // A turn that is actually running, or a send on its way — not the status,
     // which trails a finished turn: steering then would reach no turn at all.
-    const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(recordKey(record))
+    const turnRunning = (): boolean => record.running.size > 0 || this.#sendingNow.has(key)
     if (!turnRunning()) {
-      // Nothing to wait for: this is a flush with this message at the head.
-      this.registry.resumeQueue(record)
-      this.#pushQueue(record)
+      if (how.stop) this.#replyNow.set(record, id)
+      else this.#reasonGoesNext(record, id)
       await this.#drain(record)
       return
     }
     // A message admitted for a held conversation waits for its admission at
     // delivery; it is never pushed past it into a running turn.
     if (how.steer && !this.registry.queuedAdmission(record, id)) {
+      const stop = this.#queueStops.get(record)
+      const held = (): boolean => !!how.held?.() || this.#queueStops.get(record) !== stop
+      if (how.held) this.registry.moveQueued(record, id, 0)
       // Marked as going before the await, so a drain the turn's end starts
-      // meanwhile finds the head taken and sends nothing twice.
-      const sending = this.registry.markSending(record)
-      if (!sending || sending.id !== id) return
+      // meanwhile leaves it alone. A refused steer keeps its place and time.
+      const sending = this.#markQueuedSending(record, id)
+      if (!sending) return
       this.#pushQueue(record)
       let steered = false
       try {
@@ -14896,6 +14939,7 @@ export class Host {
         const at = { runtime: record.runtime, sessionId: record.session.id }
         await this.#dispatch(at, live => {
           const steer = async () => {
+            if (held()) throw new Error(STOPPED_TURN)
             this.registry.queuedHold(record, id)?.(true)
             await live.steer(sending.input, { joinOnly: true })
             steered = true
@@ -14904,57 +14948,70 @@ export class Host {
         })
       } catch (error) {
         if (steered) throw error
-        record.queue = {
-          ...record.queue,
-          messages: record.queue.messages.map((message) => message.id === id ? { ...message, state: 'queued' } : message),
-        }
-        if (how.held?.() && record.queue.messages.some((message) => message.id === id)) {
-          if (!turnRunning()) this.registry.pauseQueue(record, STOPPED_TURN)
-          this.#pushQueue(record)
-          throw error
-        }
-        if (!turnRunning() && record.queue.messages.some((message) => message.id === id)) {
-          // The turn ended while the steer was on its way: nothing to add to,
-          // so the message goes as the next turn, as the person asked.
-          this.registry.moveQueued(record, id, 0)
-          this.registry.resumeQueue(record)
-          this.#pushQueue(record)
+        this.#restoreWaitingReply(record, id)
+        if (!how.stop && !held() && !turnRunning() && record.queue.messages.some((message) => message.id === id)) {
+          // The reason still belongs to the request, even when its turn ended before it could take the steer.
+          this.#reasonGoesNext(record, id)
           await this.#drain(record)
           return
         }
         this.#pushQueue(record)
-        if (!this.#queueBusy(record)) void this.#drain(record)
+        void this.#drain(record)
         throw error
       } finally {
         // If recording the person's words failed after delivery, they still went to the agent.
         if (steered) {
           this.registry.cancelQueued(record, id)
           this.#pushQueue(record)
-          if (!this.#queueBusy(record)) void this.#drain(record)
+          void this.#drain(record)
         }
       }
       return
     }
-    const key = recordKey(record)
-    this.#sendAfterStop.set(key, id)
-    this.registry.resumeQueue(record)
-    this.#pushQueue(record)
+    if (!how.stop) {
+      this.#reasonGoesNext(record, id)
+      return
+    }
+    const next: SendAfterStop = { id, stop: 'asked', ended: false, before: this.#sendAfterStop.get(record) }
+    this.#sendAfterStop.set(record, next)
     try {
       await how.stop()
+      next.stop = 'confirmed'
     } catch (error) {
-      if (this.#sendAfterStop.get(key) === id) this.#sendAfterStop.delete(key)
+      next.stop = 'failed'
       throw error
+    } finally {
+      if (this.#sendAfterStop.has(record)) this.#sendNowSettled(record)
     }
+  }
+
+  #restoreWaitingReply(record: SessionRecord, id: string): void {
+    record.queue = {
+      ...record.queue,
+      messages: record.queue.messages.map(message => message.id === id ? { ...message, state: 'queued' } : message),
+    }
+  }
+
+  #priorityReply(record: SessionRecord): string | undefined {
+    const waiting = (id: string): boolean => record.queue.messages.some(message => message.id === id && message.state === 'queued')
+    const now = this.#replyNow.get(record)
+    if (now !== undefined && !waiting(now)) this.#replyNow.delete(record)
+    return this.#reasonsNext.get(record)?.find(waiting) ?? this.#replyNow.get(record)
   }
 
   async #drain(record: SessionRecord): Promise<void> {
     const key = recordKey(record)
     let cancelled = false
-    if (this.#draining.has(key)) return
-    if (record.queue.status === 'paused') return
-    // Nothing that may go yet: a message timed for later waits for its alarm.
-    const now = Date.now()
-    if (!record.queue.messages.some((message) => isDueQueued(message, now))) return
+    let accepted: TurnId | undefined
+    const stop = this.#queueStops.get(record)
+    const stopped = (): boolean => this.#queueStops.get(record) !== stop
+    const canSend = (): boolean => {
+      const { status, messages } = record.queue
+      if (record.running.size > 0 || this.#sendingNow.has(key) ||
+        this.#sendAfterStop.get(record)?.stop === 'asked' || messages.some(message => message.state === 'sending')) return false
+      return this.#priorityReply(record) !== undefined || (status !== 'paused' && messages.some(message => isDueQueued(message, Date.now())))
+    }
+    if (this.#draining.has(key) || !canSend()) return
     // The lock goes on before the first await, or two drains triggered in
     // the same breath — a flush and a turn ending, say — both pass the check
     // above while the first is still waiting for a live conversation, and
@@ -14969,21 +15026,30 @@ export class Host {
           this.#assertDispatchable({ runtime: record.runtime, sessionId: record.session.id })
           live = await this.#liveFor(record.runtime, record.session.id)
         } catch (error) {
-          this.registry.pauseQueue(record, describeError(error))
+          if (stopped()) return
+          const explicit = this.#replyNow.delete(record)
+          this.#reasonsNext.delete(record)
+          if (explicit) this.#queuedDeliveryNotice(record, describeError(error))
+          else this.registry.pauseQueue(record, describeError(error))
           this.#pushQueue(record)
           return
         }
       }
-      // Reopening awaited, so the world may have moved: read the queue again
-      // under the lock before anything is marked as going. A fresh binding,
-      // because the compiler otherwise carries the check from the top of the
-      // function across the await.
-      const queue: SessionRecord['queue'] = record.queue
-      if (queue.status === 'paused') return
-      const sending = this.registry.markSending(record)
+      // Reopening awaited, so read the queue again before taking a message.
+      if (stopped() || !canSend()) return
+      const priority = this.#priorityReply(record)
+      const sending = priority === undefined ? this.registry.markSending(record) : this.#markQueuedSending(record, priority)
       if (!sending) return
-      // Those it was behind: messages timed for later that it overtook stay ahead if it comes back.
-      const ahead = new Set(record.queue.messages.slice(0, record.queue.messages.findIndex(message => message.id === sending.id)).map(message => message.id))
+      // One try each: a reason that could not be sent waits with the rest.
+      const reasons = this.#reasonsNext.get(record)
+      const isReason = reasons?.includes(sending.id) === true
+      const explicit = !isReason && this.#replyNow.get(record) === sending.id
+      if (isReason && reasons) {
+        const remaining = reasons.filter(id => id !== sending.id)
+        if (remaining.length > 0) this.#reasonsNext.set(record, remaining)
+        else this.#reasonsNext.delete(record)
+      }
+      if (explicit) this.#replyNow.delete(record)
       this.#pushQueue(record)
       let sendStarted = false
       let sendingAdmission: DispatchAdmission<AgentSession> | undefined
@@ -15003,15 +15069,25 @@ export class Host {
           await admit?.lastLook?.()
           if (gone()) { cancelled = true; return }
           admit?.assertDispatch?.()
+          // A Stop invalidates this dispatch, even if the person has since continued the queue.
+          if (stopped()) {
+            this.#restoreWaitingReply(record, sending.id)
+            return
+          }
           this.registry.queuedHold(record, sending.id)?.()
           const handoff = this.#beginSegmentSend(record, current, scope)
           sendStarted = true
           admit?.dispatchStarted?.()
           const turn = await this.#sendWithPersonMarker(record, current, sending.input, this.registry.queuedPersonSeat(record, sending.id) ?? null, handoff)
+          accepted = turn
           try { admit?.dispatchAccepted?.(String(turn), current) } catch { /* Receipt observation cannot change delivery. */ }
           return turn
         })
-        this.registry.cancelQueued(record, sending.id)
+        if (accepted && explicit && !stopped()) {
+          const ended = record.session.turns.find(turn => turn.id === accepted && turn.status !== 'inProgress')
+          if (!ended || ended.status === 'completed') this.registry.resumeQueue(record)
+        }
+        if (sendStarted || cancelled) this.registry.cancelQueued(record, sending.id)
         this.#pushQueue(record)
       } catch (error) {
         // An admission refusal cannot fail delivery of an already cancelled
@@ -15059,38 +15135,32 @@ export class Host {
           this.#pushQueue(record)
           return
         }
-        // Put it back exactly where it was and stop: the message is the thing
-        // worth keeping, and a queue that kept firing into a broken agent would
-        // burn the rest of it the same way.
-        this.registry.moveQueued(record, sending.id, record.queue.messages.filter(message => message.id !== sending.id && ahead.has(message.id)).length)
-        record.queue = {
-          ...record.queue,
-          messages: record.queue.messages.map((message) =>
-            message.id === sending.id ? { ...message, state: 'queued' } : message,
-          ),
-        }
-        this.registry.pauseQueue(record, describeError(error))
+        this.#restoreWaitingReply(record, sending.id)
+        if (!explicit && !stopped()) this.registry.pauseQueue(record, describeError(error))
         this.#pushQueue(record)
-        this.#push({
-          method: 'event',
-          params: {
-            runtime: record.runtime,
-            event: {
-              type: 'notice',
-              sessionId: record.session.id,
-              level: 'warning',
-              message: sendStarted ? QUEUED_SEND_UNCONFIRMED_MESSAGE : `The queued message was not sent: ${describeError(error)}`,
-            },
-          },
-        })
+        this.#queuedDeliveryNotice(record, sendStarted ? undefined : describeError(error))
       }
     } finally {
       this.#draining.delete(key)
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
-      // Cancellation may have emptied the queue long enough for a person to
-      // start a new turn. Its completion will drain any new tail in that case.
-      if (cancelled && !this.#queueBusy(record)) void this.#drain(record)
+      const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
+      if (ended || (!accepted && (cancelled || stopped() || this.#priorityReply(record) !== undefined))) void this.#drain(record)
     }
+  }
+
+  #queuedDeliveryNotice(record: SessionRecord, refusal?: string): void {
+    this.#push({
+      method: 'event',
+      params: {
+        runtime: record.runtime,
+        event: {
+          type: 'notice',
+          sessionId: record.session.id,
+          level: 'warning',
+          message: refusal === undefined ? QUEUED_SEND_UNCONFIRMED_MESSAGE : `The queued message was not sent: ${refusal}`,
+        },
+      },
+    })
   }
 
   /**
@@ -17195,23 +17265,18 @@ export class Host {
     // sends the next message; anything else holds the queue and says why,
     // because delivering into a rate limit, a crash, or a turn the user just
     // stopped spends a turn on a guess about what they meant.
-    // A stop the person made to send a waiting message is not a reason to hold
-    // the queue: that message goes, at the head, as they asked.
-    const madeRoomFor = event.type === 'turn/completed' && record ? this.#sendAfterStop.get(recordKey(record)) : undefined
-    if (madeRoomFor !== undefined && record) this.#sendAfterStop.delete(recordKey(record))
-    if (event.type === 'turn/completed' && record && record.queue.messages.length > 0) {
-      const room = madeRoomFor !== undefined && record.queue.messages.some((message) => message.id === madeRoomFor && message.state === 'queued')
-      if (event.turn.status === 'completed' || room) {
-        if (room) {
-          this.registry.moveQueued(record, madeRoomFor, 0)
-          this.registry.resumeQueue(record)
-          this.#pushQueue(record)
-        }
-        void this.#drain(record)
-      } else {
+    // Send now can release the queue after making room. A refusal's reason
+    // goes through a hold without releasing the other replies.
+    if (event.type === 'turn/completed' && record) {
+      const next = this.#sendAfterStop.get(record)
+      if (event.turn.status !== 'completed' && record.queue.messages.length > 0) {
         this.registry.pauseQueue(record, pauseReason(event.turn))
         this.#pushQueue(record)
       }
+      if (next && record.running.size === 0) {
+        next.ended = true
+        this.#sendNowSettled(record)
+      } else void this.#drain(record)
     }
     // A pane closed while this turn ran: the conversation goes once nothing is left in flight. Put off a turn, so a
     // queued message the drain above is starting counts as work first.
@@ -18452,7 +18517,13 @@ export class Host {
         for (const waiting of this.#admissionStarts.values()) if (current && waiting.promise === current) preserve.add(waiting.admission)
       }
       const stoppedIn = this.#openIn(runtime, this.registry.all())
-      for (const record of this.registry.detachAll(runtime, undefined, preserve)) this.#pushQueue(record)
+      for (const record of this.registry.detachAll(runtime, undefined, preserve)) {
+        // A refusal's reason waits with the rest: the agent that asked is gone.
+        this.#reasonsNext.delete(record)
+        this.#replyNow.delete(record)
+        this.#sendAfterStop.delete(record)
+        this.#pushQueue(record)
+      }
       this.#recordDetachedTranscripts(runtime)
       this.#terminals.detachAll(runtime)
       // Same reason as `unregister`: these sessions went down without a
@@ -19541,7 +19612,10 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`
         const retrying = this.#leadChatControl?.directs(key) && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
+        const queueKey = record && recordKey(record)
+        return { running: (record?.running.size ?? 0) > 0 || (queueKey !== undefined && this.#sendingNow.has(queueKey)) || !!retrying,
+          deliveringReply: !!record && (this.#draining.has(recordKey(record)) || record.queue.messages.some(message => message.state === 'sending')),
+          pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
@@ -19765,6 +19839,7 @@ export class Host {
         if (record) this.#personStopHolds(record)
         this.#browserTurnStopped(String(params.runtime), String(params.sessionId))
         this.options.computer?.engine.stop(JSON.stringify([String(params.runtime), String(params.sessionId)]))
+        if (record && record.running.size === 0 && !this.#sendingNow.has(recordKey(record))) return
         await this.#interruptLive(params.runtime, live)
       },
       hasSecret: (text) => leadContainsSecret(text),

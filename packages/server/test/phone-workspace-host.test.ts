@@ -650,9 +650,12 @@ test('a refusalâ€™s reason from the phone goes next, past the hold the refusalâ€
     if (ends === 'after the reason') await live.interrupt()
     const record = host.registry.get(runtime.info.id, id)!
     await sent(record, 'I declined that: use the staging database')
-    assert.equal(record.queue.status, 'waiting', ends)
-    assert.deepEqual(waitingTexts(record), ['Queued reply'], ends)
+    // The reason alone goes past the hold; the reply waits until somebody continues the queue.
     live.finish()
+    assert.equal(record.queue.status, 'paused', ends)
+    assert.deepEqual(waitingTexts(record), ['Queued reply'], ends)
+    assert.deepEqual(messages, ['I declined that: use the staging database'], ends)
+    assert.deepEqual(await host.call('workspace/session/queue', { id: created.id, action: 'continue' }), {})
     await sent(record, 'Queued reply')
     assert.deepEqual(messages, ['I declined that: use the staging database', 'Queued reply'], ends)
   }

@@ -740,11 +740,11 @@ export interface HostContext {
     sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
     /**
      * Sends a refusal's reason as soon as the agent can take it: into the running turn when `steer` says the runtime can
-     * take that, and then true; else first, at once on an idle conversation (releasing a held queue) or when the running
-     * turn ends, however it ends. Never stops anything.
+     * take that, and then true; else first, at once on an idle conversation or when the running turn ends, however it
+     * ends. What else a held queue holds stays held. Never stops anything.
      */
     goesNext(record: SessionRecord, id: string, how: { readonly steer: boolean }): Promise<boolean>
-    /** A stop the person pressed: the turn's end holds the queue, so a message marked to go next waits at the head. */
+    /** A stop the person pressed: what waits is held at once, and a message marked to go next waits at the head. */
     stopHolds(record: SessionRecord): void
   }
 
