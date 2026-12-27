@@ -141,7 +141,7 @@ const context = (io: CommandIo, one: WaitingStep, attempts: readonly number[], t
   for (const before of one.view.board.intents) {
     if (!one.card.dependsOn.includes(before.id) || attempts.includes(before.id)) continue
     const said = before.handoff || before.note
-    text += `\n  ${brief(io, before.title)}${before.outcome ? `: ${printable(shownOutcome(before)!, 24)}` : ''}\n${said ? relayed(io, said, more(before.id)) : ''}`
+    text += `\n  ${brief(io, before.title)}${before.outcome ? `: ${printable(shownOutcome(before, flowStepOf(before, undefined, [one.run])?.kind === 'person')!, 24)}` : ''}\n${said ? relayed(io, said, more(before.id)) : ''}`
   }
   return text
 }

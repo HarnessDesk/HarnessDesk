@@ -30,6 +30,10 @@ describe('personMergeDestination', () => {
   })
 })
 
+it('labels a plain merge outcome as approval when the step changes no Git refs', () => {
+  assert.deepEqual(personAnswerWords('merged', null), { title: 'Approve', desc: 'Records your approval. Merging is a separate action.' })
+})
+
 describe('changeStart', () => {
   const run = (first: readonly string[]) => ({
     document: { format: 'agents', flow: { roles: [{ id: 'plan', kind: 'person' }, { id: 'writer', kind: 'agent' }, { id: 'reviewer', kind: 'agent' }] } },

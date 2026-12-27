@@ -1481,6 +1481,7 @@ export const TeamRoomPane = ({
                 onDecideFindings={canDecideFindings(timelineRun.id) ? () => openFindingsDecision(timelineRun.id) : undefined}
                 onRunAgain={goal?.goal.state === 'open' ? () => setAgain(timelineRun) : undefined}
                 onWrap={!wrapDisabled ? () => setWrapping(true) : undefined}
+                branchRoot={!record && goal?.goal.state === 'open' && timelineRun.id === flowExecution?.id ? goal.goal.cwd ?? goal.goal.root : undefined}
                 onBoard={() => show('board')}
                 onReviewCheck={() => { const check = timelineRun.operations.find(one => one.kind === 'check' && one.state === 'uncertain'); if (check?.card != null) setRetryCheck({ run: timelineRun.id, card: check.card }) }}
                 origin={runOrigin(timelineRun, goal?.goal.origin.kind)}

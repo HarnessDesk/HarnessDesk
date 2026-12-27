@@ -2185,6 +2185,8 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
     cause: optional(literalUnion('person', 'automatic')),
   })),
   'flow/execution': goalShape({ run: isFilled, lookForPullRequest: optional(isBoolean) }),
+  'flow/branch-work': goalShape({ run: isFilled }),
+  'flow/branch-work/merge': goalShape({ run: isFilled, branch: isFilled, revision: isFilled, destination: isFilled, base: isFilled }),
   'flow/person-card': goalShape({ room: isFilled, card: isNumber }),
   'flow/execution/stop': goalShape({ run: isFilled, reason: atMost(4096, isFilled) }),
   'flow/execution/source': goalShape({ run: isFilled }),

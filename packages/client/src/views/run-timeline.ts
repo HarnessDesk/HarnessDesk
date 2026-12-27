@@ -326,7 +326,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
       const timing = runCardTiming(execution, card, inFlight, since, input.sessions)
       const { working, stoppedWork, durationMs } = timing
-      const shown = role?.kind === 'person' ? shownOutcome(card) : card.outcome ?? null
+      const shown = shownOutcome(card, role?.kind === 'person')
       const outcome = shown === null ? null : wordOf(shown)
       let status: string = outcome ?? (working ? 'Working' : card.state === 'done' ? 'Done' : card.state === 'abandoned' ? 'Abandoned' : card.state === 'blocked' ? 'Blocked' : 'Waiting')
       let title = `#${id} · ${card.title}`

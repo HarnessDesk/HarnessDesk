@@ -1737,7 +1737,7 @@ export class Team {
         handoff,
       })
       // Where the person's `merged` answer merged nothing, the chat says approved, as every other surface does.
-      const told = said === null ? null : shownOutcome({ state: 'done', outcome: said, handoff })
+      const told = said === null ? null : shownOutcome({ state: 'done', outcome: said, handoff }, person !== null)
       this.#signal(board, by, 'completed', intent, origin ? `check answered ${said}` : client !== undefined ? `answered from ${clientSurface === 'mcp' ? 'an MCP client' : 'the command line'} (${client}): ${told}` : said ? `you answered ${told}` : 'marked done by you')
       this.#unblock(board, by)
       if (!await save()) return

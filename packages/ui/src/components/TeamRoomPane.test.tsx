@@ -5362,6 +5362,43 @@ it('a ready Goal’s completed Run says the Team waits to be wrapped up, not tha
  expect(container.textContent).not.toContain('Nothing waits.')
 })
 
+it('shows where the finished work stays and merges only after confirmation', async () => {
+  const execution = { version: 2, id: 'finished-branch', goal: ROOM, state: 'settled', reason: null,
+    end: { kind: 'complete' }, endedAt: 20, operations: [], rounds: [], legacyRun: null, document: FLOW_DOCUMENT } as unknown as FlowExecution
+  const { store } = rig([], undefined, { intents: [] }, { ...GOAL, activity: 'ready-to-wrap' }, new Map([[execution.id, execution]]))
+  const work = { branch: 'team/fix-import', revision: 'abc1234', destination: 'main', base: 'def1234' }
+  let merged = false
+  const merge = vi.fn().mockRejectedValueOnce(new Error('The destination moved.')).mockImplementationOnce(async () => {
+    merged = true
+    return { branch: 'main', commit: work.revision }
+  })
+  const request = vi.fn(async (method: string, params: unknown) => {
+    if (method === 'flow/branch-work') return merged ? null : work
+    if (method === 'flow/branch-work/merge') return merge(params)
+    return null
+  })
+  Object.assign(store, { transport: { request } })
+  const click = async (label: string) => {
+    const button = [...document.querySelectorAll('button')].find(one => one.textContent?.trim() === label)
+    expect(button, label).toBeDefined()
+    await act(async () => button!.click())
+  }
+  await render(store)
+  expect(container.querySelector('[data-slot="run-ending"]')?.textContent).toContain('The Team’s committed work is still on team/fix-import.')
+  expect(merge).not.toHaveBeenCalled()
+  await click('Merge into main…')
+  await click('Cancel')
+  expect(merge).not.toHaveBeenCalled()
+  await click('Merge into main…')
+  await click('Merge')
+  expect(document.body.textContent).toContain('The destination moved.')
+  expect(container.textContent).not.toContain('The Team’s revision is on main.')
+  await click('Merge')
+  expect(merge).toHaveBeenLastCalledWith({ run: execution.id, ...work })
+  expect(container.textContent).toContain('The Team’s revision is on main.')
+  expect(container.textContent).not.toContain('Merge into main…')
+})
+
 it('acknowledges ready, ended Run and unread Seat news arriving while the Team is open', async () => {
  const execution={version:2,id:'watched-run',goal:ROOM,state:'running',reason:null,endedAt:null,operations:[],rounds:[],legacyRun:null,document:FLOW_DOCUMENT} as FlowExecution
  const {store}=rig([],undefined,{intents:[]},{...GOAL,activity:'working',readyAt:1,lastSeenAt:1},new Map([[execution.id,execution]]))

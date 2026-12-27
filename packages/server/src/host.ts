@@ -2400,6 +2400,19 @@ export class Host {
         } catch { return resolved }
       },
       branchHeadOf: (cwd, branch) => tipOf(cwd, branch),
+      branchWorkFor: async (goal, branch, revision, startedBranch) => {
+        const state = this.#goalState(goal)
+        const root = await this.#confineGitRoot(state.cwd ?? state.root)
+        const refs = await gitHistory.refs(root)
+        if (!refs) return null
+        const source = refs.branches.find(one => one.name === branch)
+        const anchor = startedBranch && refs.branches.some(one => one.name === startedBranch) ? startedBranch : refs.branch
+        const destination = mergeBranchFor(anchor, refs.branches.map(one => one.name), branch)
+        const base = refs.branches.find(one => one.name === destination)?.sha
+        if (!source || !destination || !base || destination === branch ||
+            !await isAncestor(root, revision, source.sha) || await isAncestor(root, revision, base)) return null
+        return { branch, revision, destination, base }
+      },
       mergeInto: async (goal, attempt) => {
         const state = this.#goalState(goal)
         const refs = await gitHistory.refs(await this.#confineGitRoot(state.cwd ?? state.root))

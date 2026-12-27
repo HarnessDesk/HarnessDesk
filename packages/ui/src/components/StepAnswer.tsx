@@ -1,11 +1,15 @@
 import { useId, useState } from 'react'
+import { personAnswerWords } from '@harnessdesk/protocol'
 import { ActionError, Button, InlineParts, Text, Textarea } from '../design'
 import { wordOf } from '../lib/agents'
 import { reviewDoorLabel, type StepAnswer as Answer, type StepDoor } from '../lib/needs-you'
 import { sanitizeText } from '../lib/sanitize'
 import { SEND_BACK_TO_WRITER, WriterFeedback } from './WriterFeedback'
 
-const wordsOf = (answer: Answer): string => answer.outcome === null ? 'Mark done' : sanitizeText(wordOf(answer.outcome))
+const wordsOf = (answer: Answer): string => {
+  if (answer.outcome === 'merged') return personAnswerWords(answer.outcome, null).title
+  return answer.outcome === null ? 'Mark done' : sanitizeText(wordOf(answer.outcome))
+}
 
 /**
  * Answering a card a Flow addressed to a person: one button for each word its
