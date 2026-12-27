@@ -3244,16 +3244,19 @@ export class AppStore {
     this.#selectWork(view)
     return true
   }
-  #selectWork(request: WorkView): void {
+  #selectWork(request: WorkView, chatMember?: SessionKey): void {
     const remembered = focusedPane(this.#snapshot.layout).view
     // Opening a Team by identity returns to its remembered view; an explicit
     // history payload must instead be restored in full, even for the same room.
     const previous = [this.#snapshot.workbench.navigation.current, ...this.#snapshot.workbench.navigation.back.slice().reverse()]
       .find((entry) => entry.kind === 'work' && entry.view.kind === 'room' && request.kind === 'room' && entry.view.room === request.room)
-    const view = request.kind === 'room' && Object.keys(request).length === 2
+    const selected = request.kind === 'room' && Object.keys(request).length === 2
       ? remembered.kind === 'room' && remembered.room === request.room ? remembered
         : previous?.kind === 'work' ? previous.view : request
       : request
+    const view = chatMember !== undefined && selected.kind === 'room'
+      ? { ...selected, framePage: 'room' as const, chatLayout: 'thread' as const, chatMember }
+      : selected
     const main = (remembered.kind === 'conversation' || remembered.kind === 'room')
       && sameDestination(destinationOf(remembered), destinationOf(view)) ? this.#snapshot.layout
       : settleExpansion(singleConversation(onlyIn(this.#snapshot.layout, view)))
@@ -6963,14 +6966,14 @@ export class AppStore {
    * The team room, as a pane. Same keying and the same absence of a round
    * trip as `openTeamBoard` — the channel is already in the snapshot.
    */
-  openTeamRoom(room?: string): void {
+  openTeamRoom(room?: string, chatMember?: SessionKey): void {
     const base = this.#roomToShow(room)
     if (!base) return
     // Like a conversation: a room is a place to go, the one on screen included.
     this.closeFloatingSidebar()
     // Before the conversation, not after it: sessions on the left, the room in
     // the middle, the thread you are reading on the right.
-    this.openDefaultView({ kind: 'room', room: base })
+    this.#selectWork({ kind: 'room', room: base }, chatMember)
   }
 
   openGitHistory(root?: string): void {

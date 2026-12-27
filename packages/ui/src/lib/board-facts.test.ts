@@ -277,7 +277,9 @@ describe('a card a Goal’s run addressed to the person', () => {
    */
   it('keeps a card’s role once the run that opened it has settled or stopped', () => {
     const card = intent({ id: 2, state: 'done', outcome: 'closed', role: 'close' })
-    expect(flowStepOf(card, undefined, [execution([2], 'settled')])).toEqual({ kind: 'person', outcomes: ['closed'], stopped: false, live: false })
+    const finished = flowStepOf(card, undefined, [execution([2], 'settled')])
+    expect(finished).toEqual({ kind: 'person', outcomes: ['closed'], stopped: false, live: false, finished: true })
+    expect(place({ intent: card, forPerson: true, flowStep: finished })).toEqual({ column: 'done', why: null })
     expect(flowStepOf(card, undefined, [execution([2], 'stopped')])).toEqual({ kind: 'person', outcomes: ['closed'], stopped: false, live: false })
     // A done card keeps its role regardless of live: it needs no run still asking.
     expect(place({ intent: card, forPerson: true, live: false })).toEqual({ column: 'ready', why: null })

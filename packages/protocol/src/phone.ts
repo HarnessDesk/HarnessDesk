@@ -1605,6 +1605,8 @@ export interface PhoneRunStep {
   readonly at?: number
   readonly n: number
   readonly role: string
+  /** The recorded wording of a person’s step, when the card names it. */
+  readonly title?: string
   readonly kind: 'agent' | 'check' | 'person' | 'host'
   readonly state: 'running' | 'waiting' | 'done' | 'stopped'
   /** The word the step answered with, once it has. */

@@ -20,6 +20,20 @@ const change = (path: string, diff: string): AgentItem => ({ id: itemId(path), t
 const work = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'work')!
 const changes = (result: ReturnType<typeof thread>) => result.turns.find(t => t.type === 'changes')!
 
+test('phone work steps show tool names as words and keep invocation data at the desk', () => {
+  const tool = (name: string, source: Extract<AgentItem, { type: 'toolCall' }>['source'] = { kind: 'builtin' }): AgentItem => ({
+    id: itemId(`call-${name}`), type: 'toolCall', tool: name, source, status: 'failed',
+    args: { query: 'keep this query private' }, error: 'Failed with argument: keep this query private',
+  })
+  const steps = work(thread([
+    tool('list_files'), tool('mcp__harnessdesk__browser_open', { kind: 'mcp', server: 'harnessdesk' }),
+    tool('Write /Users/jane/private.md'), tool('sk-proj-1234567890abcdefghijklmnopqrstuv'),
+  ])).steps
+  assert.deepEqual(steps.map(step => step.title), ['Used List files', 'Used Browser open', 'Used a tool', 'Used a tool'])
+  assert.doesNotMatch(JSON.stringify(steps), /keep this query private|private\.md|sk-proj-/)
+  assert.ok(steps.every(step => step.failed))
+})
+
 test('remote session usage counts fresh input (including cache writes) and output, apart from context', () => {
   for (const [inputTokens, cachedInputTokens, outputTokens, expected] of [
     [53_000_000, 52_000_000, 500_000, 1_500_000],

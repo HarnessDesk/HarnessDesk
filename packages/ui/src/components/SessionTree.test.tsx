@@ -248,6 +248,24 @@ it('ArrowLeft from a Team focuses its owning project without opening the Team', 
   expect(store.openTeamRoom).not.toHaveBeenCalled()
 })
 
+it('opens the Team at its waiting member and otherwise uses the saved Team page', () => {
+  const last = summary({ id: 'last-seat' })
+  const waiting = summary({ id: 'waiting-seat' })
+  const key = sessionKey(waiting.runtime, waiting.id)
+  const board = room({ id: 'room', name: 'Build', members: [sessionKey(last.runtime, last.id), key].map(String) })
+  const { container: tree, store, update } = treeWith([board], [last, waiting])
+  const external = sessionKey(waiting.runtime, sessionId('unrelated'))
+  const approval = { type: 'permission', id: approvalId('pending'), sessionId: waiting.id, requestedAt: 1, summary: 'Run the check', options: [] } as AppSnapshot['approvals'][number]['approval']
+  update({ approvals: [{ key: external, approval }, { key, approval }] })
+
+  act(() => roomRow(tree, 'Build').click())
+  expect(store.openTeamRoom).toHaveBeenCalledExactlyOnceWith(board.id, key)
+
+  update({ approvals: [{ key: external, approval }] })
+  act(() => roomRow(tree, 'Build').click())
+  expect(store.openTeamRoom).toHaveBeenLastCalledWith(board.id)
+})
+
 
 it('the Team owning the active conversation starts expanded and can fold', () => {
   const member = summary({ id: 'room-member' })

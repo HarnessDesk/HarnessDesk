@@ -132,6 +132,16 @@ test('a command that ends inside its own turn is not a background task, even whe
   assert.deepEqual((await runtime.tasks.list(session.id)).map((task) => task.label), ['tail -f server.log'])
 })
 
+test('a preview server interrupted by the agent is stopped even when its item says failed', async (t) => {
+  const runtime = await started(t)
+  const session = await runtime.createSession({ cwd: '/w' })
+  await ask(session, 'bg pnpm dev --port 5173')
+  const [server] = await settle(() => runtime.tasks.list(session.id), list => list[0]?.state === 'running', 'the preview server')
+  await ask(session, `stopbg ${server!.id}`)
+  const [stopped] = await settle(() => runtime.tasks.list(session.id), list => list[0] !== undefined && list[0].state !== 'running', 'the interrupted server')
+  assert.deepEqual([stopped?.state, stopped?.exitCode, stopped?.stoppable], ['stopped', 130, false])
+})
+
 test('a session that outlived its turn and then ended badly is failed, with its exit code', async (t) => {
   const runtime = await started(t)
   const session = await runtime.createSession({ cwd: '/w' })

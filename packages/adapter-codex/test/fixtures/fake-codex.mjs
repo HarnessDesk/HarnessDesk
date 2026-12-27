@@ -1052,14 +1052,17 @@ const startBackground = (command, { fails = false, completesAtStart = false, uns
   return processId
 }
 
-const crashBackground = (processId) => {
+const crashBackground = (processId, interrupted = false) => {
   const terminal = backgroundTerminals.get(processId)
   if (!terminal) return
+  if (interrupted) notify('item/commandExecution/terminalInteraction', {
+    threadId: THREAD, turnId: TURN, itemId: terminal.itemId, processId, stdin: '\x03',
+  })
   backgroundTerminals.delete(processId)
   notify('item/completed', {
     threadId: THREAD,
     turnId: TURN,
-    item: { ...terminal.base, status: 'failed', exitCode: 2, aggregatedOutput: 'boom\n', durationMs: 5000 },
+    item: { ...terminal.base, status: 'failed', exitCode: interrupted ? 130 : 2, aggregatedOutput: interrupted ? 'Interrupted\n' : 'boom\n', durationMs: 5000 },
     completedAtMs: nowMs(),
   })
 }
@@ -2909,7 +2912,7 @@ rl.on('line', (line) => {
         })
         return
       }
-      const background = /^(bg|failbg|endbg|crashbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
+      const background = /^(bg|failbg|endbg|crashbg|stopbg|bgstart|orphanbg)\s+(.+)$/.exec(said)
       if (background) {
         send(response)
         setImmediate(() => {
@@ -2918,7 +2921,7 @@ rl.on('line', (line) => {
             turn: { id: TURN, items: [], itemsView: 'full', status: 'inProgress', error: null, startedAt: nowMs() },
           })
           if (background[1] === 'endbg') backgroundTerminals.delete(background[2])
-          else if (background[1] === 'crashbg') crashBackground(background[2])
+          else if (background[1] === 'crashbg' || background[1] === 'stopbg') crashBackground(background[2], background[1] === 'stopbg')
           else startBackground(background[2], { fails: background[1] === 'failbg', completesAtStart: background[1] === 'bgstart', unseen: background[1] === 'orphanbg' })
           notify('turn/completed', {
             threadId: THREAD,
