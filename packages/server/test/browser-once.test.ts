@@ -55,7 +55,13 @@ const rig = async (t: TestContext, over: Partial<PhoneWorkPorts> = {}) => {
     agentProblem: () => state.problem,
     isOwn: (_runtime, id) => id === S1, summary: () => null, read: async () => { throw new Error('not read here') },
     live: () => ({ running: state.running, pending: state.pending, cwd: '/home/dev/acme-app' }),
-    respond: async () => { state.denied++; state.pending = []; state.meanwhile() },
+    // The desk queues a reason itself, once the answer went and only while its sender still may.
+    respond: async ({ reason }, admitReason) => {
+      state.denied++; state.pending = []; state.meanwhile()
+      if (reason === undefined) return
+      try { admitReason?.() } catch { return { outcome: 'reasonUnsent' } }
+      state.sent.push(reason)
+    },
     defaultRuntime: () => RT, readyRuntimes: () => [RT], projectRoots: () => ['/home/dev/acme-app'], canInterrupt: () => true,
     models: async () => [], knownModels: async () => null, newSessionValues: async () => ({}), interrupt: async () => {},
     create: async (_params, began) => {
@@ -181,6 +187,10 @@ test('a reason with a refusal is a message to the agent, so a browser needs Star
   state.meanwhile = () => { state.may = false }
   assert.deepEqual(await work.approvalDecide({ ...withReason, ...BROWSER } as never), { unsentReason: true })
   assert.deepEqual([state.denied, state.sent], [1, []])
+  // Still allowed, the words go.
+  const allowed = await rig(t)
+  assert.deepEqual(await allowed.work.approvalDecide({ ...withReason, ...BROWSER } as never), {})
+  assert.deepEqual([allowed.state.denied, allowed.state.sent], [1, [withReason.reason]])
 })
 
 test('only a string that passes the key’s own rule is a key', () => {
