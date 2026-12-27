@@ -210,6 +210,85 @@ test('a person sends a checked change back without spending another review round
   assert.deepEqual(record.pendingExceptions, [])
 })
 
+/**
+ * A person's own Flow, with checks under names of its own: two before the reviewer, one of which failed once and was
+ * tried again through a third, and one between the reviewer and the person. The first pass uses the whole budget.
+ */
+const OWN_CHECKS = (once: string): string => `version: 2
+name: Write, test and review
+roles:
+  write: { kind: agent, uses: [implementer], grant: edit, isolate: true, independentOf: [] }
+  lint: { kind: check, run: "test -s attempt.txt", exits: { 0: pass }, otherwise: fail }
+  tests: { kind: check, run: "test -e '${once}' || { touch '${once}'; exit 1; }", exits: { 0: pass }, otherwise: fail }
+  why: { kind: check, run: "cat attempt.txt", exits: { 0: pass }, otherwise: fail }
+  review: { kind: agent, uses: [code-reviewer], grant: read, independentOf: [write] }
+  size: { kind: check, run: "test $(wc -c < attempt.txt) -lt 100", exits: { 0: pass }, otherwise: fail }
+  merge: { kind: person, outcomes: [merged, dropped], review: true }
+complete: { merge: [merged, dropped] }
+seed: { role: write, title: Write the change }
+rules:
+  - { id: lint-it, on: write, when: { every: [committed] }, then: { role: lint, title: Lint it } }
+  - { id: test-it, on: lint, when: { every: [pass] }, then: { role: tests, title: Run the tests } }
+  - { id: ask-why, on: tests, when: { any: [fail] }, then: { role: why, title: Say why the tests fail } }
+  - { id: test-again, on: why, when: { every: [pass] }, then: { role: tests, title: Run the tests once more } }
+  - { id: review-it, on: tests, when: { every: [pass] }, then: { role: review, title: Review the change } }
+  - { id: repair-work, on: review, when: { any: [request-changes] }, then: { role: write, title: Answer the review } }
+  - { id: size-it, on: review, when: { every: [approve], evidence: [{ review: approve }] }, then: { role: size, title: Look at its size } }
+  - { id: handoff, on: size, when: { every: [pass] }, then: { role: merge, title: Merge into main } }
+budget: { rounds: 8, without-progress: 8 }
+`
+
+test('a saved Flow with checks of its own takes a change back from the person, and reviews a moved branch through them', E2E, async t => {
+  const d = await desk(t, undefined, { beforeHost: async stateDir => {
+    await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+      '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+  } })
+  const run = await start(d, OWN_CHECKS(join(d.stateDir, 'tests-ran-once')), TASK)
+  const gate = () => whenChanged(d, async () => (await board(d, run.goal)).find(card => card.role === 'merge' && card.state === 'open') ?? null, 'the person’s merge decision')
+  const [writer] = await claimed(d, run.goal, 'write', 1)
+  const approved = await write(d, writer!, 'first change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', approved)
+  const first = await gate()
+
+  // The person sends it back: the writer, the checks and the reviewer take it again, past the budget the first pass used up.
+  await d.host.call('flow/review/again', { run: run.id, card: first.id, feedback: 'Handle retries before merging.' })
+  const [revision] = await claimed(d, run.goal, 'write', 1)
+  assert.equal(revision!.personAdditions, 'Handle retries before merging.')
+  const lane = cwdOf(d, revision!)
+  const revised = await write(d, revision!, 'revised change', 'committed')
+  await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', revised)
+  const second = await gate()
+  assert.notEqual(second.id, first.id)
+  const [again] = await d.host.call('flow/review/candidates', { run: run.id, card: second.id })
+  assert.equal(again?.at, revised)
+
+  // The branch moves after that approval, twice: each time the checks read the moved head before the reviewer does.
+  let asked = second, read = revised
+  for (const text of ['moved by hand', 'moved again']) {
+    await writeFile(join(lane, 'attempt.txt'), `${text}\n`)
+    await git(lane, 'commit', '-qam', text)
+    const moved = await git(lane, 'rev-parse', 'HEAD')
+    const [later] = await d.host.call('flow/review/candidates', { run: run.id, card: asked.id })
+    assert.deepEqual([later?.at, later?.unreviewed], [moved, { approved: read }])
+    await d.host.call('flow/review/again', { run: run.id, card: asked.id })
+    await review(d, (await claimed(d, run.goal, 'review', 1))[0]!, 'approve', moved)
+    asked = await gate()
+    read = moved
+    const [settledAttempt] = await d.host.call('flow/review/candidates', { run: run.id, card: asked.id })
+    assert.deepEqual([settledAttempt?.at, settledAttempt?.unreviewed], [moved, undefined])
+  }
+  const [attempt] = await d.host.call('flow/review/candidates', { run: run.id, card: asked.id })
+  await d.host.call('flow/review/decide', { run: run.id, card: asked.id, candidate: attempt!.id, verdict: 'dropped' })
+
+  const done = await settled(d, run.id)
+  assert.deepEqual(done.rounds.map(round => [round.role, round.personRequested ?? null]), [
+    ['write', null], ['lint', null], ['tests', null], ['why', null], ['tests', null], ['review', null], ['size', null], ['merge', 8],
+    ['write', 8], ['lint', 8], ['tests', 8], ['review', 8], ['size', 8], ['merge', 8],
+    ['lint', 14], ['tests', 14], ['review', 14], ['size', 14], ['merge', 14],
+    ['lint', 19], ['tests', 19], ['review', 19], ['size', 19], ['merge', 19],
+  ])
+})
+
 test('a paired phone starts built-in Write and review with the check it previewed', E2E, async (t) => {
   let link: Awaited<ReturnType<typeof startPhoneLink>> | undefined
   let phone: PhoneSim | undefined

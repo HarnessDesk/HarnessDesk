@@ -19,6 +19,7 @@ This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, 
 - **A first message is not lost when a session cannot start.** It stays in the Inbox, and Retry sends it once.
 - **Send now sends once.** A reply that may already have arrived waits for you to look at it.
 - **Write to an agent of a Team while it works**, from the Mac, a browser or the phone. The next cards of the same role get your words too.
+- **Send a change back before you merge it.** On the merge step, say what the writer should change. The new version goes through your Flow's checks and the review again before it returns to you.
 - **A finished Flow says when nothing was merged**, and which branch the work is still on.
 - **A step that stopped says what it waits for** and which button goes on. After you answer one question, the other agents go on by themselves.
 - **Your project's check runs before the review**, and not twice for the same commit. When you choose between attempts, each one shows its own checks.

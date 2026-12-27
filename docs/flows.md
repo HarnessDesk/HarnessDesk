@@ -1365,14 +1365,14 @@ approved, and no reviewer has read the new head since, its candidate carries
 abandons the person card ("Sent back for another review") and opens a new
 round of the role that reviewed, with the same title, brief and dependencies
 as the round that approved, on the moved head. An approve there opens a fresh
-person card. With a command set in Write and review, the check runs on the
-moved head before the fresh review. The Run saves the request and replays the
-same round after a restart.
+person card. Every step that led there from the writer runs again on the moved
+head, in the same order: a Flow's own checks, or the command set in Write and
+review, then the review. The Run saves the request and replays the same round
+after a restart.
 
 On the merge step, **Send back to the writer…** takes up to 1,000 characters of
 feedback. The writer receives those words on a card starting from the approved
-commit. If configured, the check runs on the revised commit before the fresh
-review. The Run still pauses for pending findings before returning the next
+commit, and the same steps follow on the revised commit. The Run still pauses for pending findings before returning the next
 approval to you. The requested pass uses none of the automatic round budget.
 Any further repair the Flow starts on its own uses its ordinary budget.
 The separate limits on unattended trigger work still apply.

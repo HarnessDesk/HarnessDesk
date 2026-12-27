@@ -90,6 +90,8 @@ test('a recovered run reads back the review a person sent back, and refuses one 
   stored.reviewAgain = { 1: entry }
   assert.deepEqual(executionOf(stored).reviewAgain?.['1'], entry)
   for (const bad of [
+    { 1: { ...entry, follow: ['writer'] } },
+    { 1: { ...entry, follow: ['nobody'] } },
     { 2: entry },
     { 1: { ...entry, card: card + 50 } },
     { 1: { ...entry, then: { title: 'No role' } } },
@@ -276,6 +278,62 @@ rules:
   await rig.team.complete(fresh.id, { outcome: 'approve' }, freshScope)
   await rig.flows.flush()
   assert.equal(rig.flows.executionOf(run.id)?.rounds.at(-1)?.role, 'referee')
+})
+
+test('review again takes every step back from the last person to the next across a restart', async t => {
+  const rig = await goalRig(t)
+  const old = 'a'.repeat(40), moved = 'b'.repeat(40)
+  rig.heads.set('/repo', { at: old, dirty: false })
+  const entry = agent('reviewer', ['approve'])
+  const reviewer = { ...entry, definition: { ...entry.definition!, ceiling: 'read' as const, produces: ['review' as const] } }
+  const run = await rig.start(`
+version: 2
+name: Two people
+budget: { rounds: 7, without-progress: 7 }
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  scope: { kind: person, outcomes: [go] }
+  lint: { kind: check, run: "true", exits: { "0": pass }, otherwise: fail }
+  tests: { kind: check, run: "true", exits: { "0": pass }, otherwise: fail }
+  reviewer: { kind: agent, uses: reviewer, grant: read }
+  size: { kind: check, run: "true", exits: { "0": pass }, otherwise: fail }
+  referee: { kind: person, review: true, outcomes: [dropped] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: scope-it, on: writer, then: { role: scope, title: Is this what you want } }
+  - { id: lint-it, on: scope, then: { role: lint, title: Lint } }
+  - { id: test-it, on: lint, then: { role: tests, title: Test } }
+  - { id: read-it, on: tests, then: { role: reviewer, title: Read the committed work } }
+  - { id: size-it, on: reviewer, when: { evidence: [{ review: approve }] }, then: { role: size, title: Size } }
+  - { id: decide, on: size, then: { role: referee, title: Decide } }
+`, [agent('writer', ['done']), reviewer])
+  const open = (role: string) => rig.board(run.goal).intents.findLast(one => one.role === role)!
+  const approve = async () => {
+    const card = open('reviewer'), scope = rig.sessionOf(rig.executions.stored(run.id)!.rounds.findLast(one => one.role === 'reviewer')!.seats[0]!)
+    const [candidate] = await rig.review.candidates(card.id, scope)
+    await rig.review.record({ intent: card.id, candidate: candidate!.id, verdict: 'approve' }, scope)
+    await rig.team.complete(card.id, { outcome: 'approve' }, scope)
+    await rig.flows.flush()
+    return candidate!.at
+  }
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  await rig.team.intentAction(run.goal, open('scope').id, 'done', undefined, 'go')
+  await rig.flows.flush()
+  assert.equal(await approve(), old)
+
+  rig.heads.set('/repo', { at: moved, dirty: false })
+  await rig.flows.reviewAgain(run.id, open('referee').id)
+  await rig.flows.flush()
+  await rig.restart()
+  await rig.flows.resume()
+  await rig.flows.flush()
+  assert.deepEqual(rig.executions.stored(run.id)!.reviewAgain?.['7']?.follow, ['tests', 'reviewer', 'size'])
+  assert.equal(await approve(), moved)
+  assert.deepEqual(rig.executions.stored(run.id)!.rounds.map(one => [one.role, one.personRequested ?? null]), [
+    ['writer', null], ['scope', null], ['lint', null], ['tests', null], ['reviewer', null], ['size', null], ['referee', 7],
+    ['lint', 7], ['tests', 7], ['reviewer', 7], ['size', 7], ['referee', 7],
+  ])
 })
 
 test('old run recovery never replays an uncertain check', async (t) => {

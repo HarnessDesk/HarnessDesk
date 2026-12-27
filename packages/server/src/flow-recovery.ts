@@ -509,7 +509,7 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     const owner = (raw['rounds'] as { n: number; cards: number[] }[]).find((one) => one.n === Number(round))
     const then = entry['then']
     const follow = entry['follow']
-    if (follow !== undefined && (!texts(follow) || follow.length > 2 || new Set(follow).size !== follow.length ||
+    if (follow !== undefined && (!texts(follow) || new Set(follow).size !== follow.length ||
       follow.some(role => !role || (object(then) && role === then['role'])))) return false
     const revision = entry['revision']
     if (revision !== undefined) {
@@ -575,6 +575,11 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     bad('document does not match the text it was started from')
   }
   if ((authorization as { sourceDigest: string }).sourceDigest !== sourceDigest(raw['source'] as string)) bad('source does not match its authorization')
+  // The way back to a person's step names each of the Flow's own roles once, however many it has.
+  const roles = new Set(reparsed.document!.flow.roles.map(role => role.id))
+  if (Object.values((reviewAgain ?? {}) as Record<string, { follow?: string[] }>).some(entry => entry.follow?.some(role => !roles.has(role)))) {
+    bad('has a review sent back that it cannot describe')
+  }
   if (raw['revision'] !== undefined && raw['revision'] !== null && raw['revision'] !== flowRevision(reparsed.document!)) bad('Flow revision does not match its document')
   if (raw['brief'] !== undefined) {
     const flow = reparsed.document!.flow

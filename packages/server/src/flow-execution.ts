@@ -166,7 +166,7 @@ export interface ReviewAgain {
   readonly then: FlowThen
   readonly dependsOn: readonly number[]
   readonly evidence: readonly string[]
-  /** The check and reviewer still to follow the first step of the requested pass. */
+  /** The steps still to follow the first one of the requested pass: checks, the reviewer, and any between it and the person. */
   readonly follow?: readonly string[]
   readonly revision?: {
     readonly feedback: string
@@ -3093,7 +3093,7 @@ export class FlowExecutions {
   /**
    * "Review again": a `review: true` person card whose branch moved after the
    * agent review that approved it goes back for another review instead of
-   * being answered. Its configured check and reviewer read the moved head.
+   * being answered. The steps that led here from the writer read the moved head.
    * With feedback, the writer revises the approved commit first. Both paths
    * return through the Flow's own rules.
    */
@@ -3111,8 +3111,8 @@ export class FlowExecutions {
         throw new Error('This card is not an open review step of this run, so it cannot be sent back for another review.')
       }
       const again = feedback === undefined
-        ? await this.#repeatReview(run, card, binding)
-        : this.#reviseReview(run, card, binding, feedback)
+        ? await this.#repeatReview(run, found.round, card, binding)
+        : this.#reviseReview(run, found.round, card, binding, feedback)
       const now = this.#get(id)
       if (this.#stopRequests.has(id)) throw new Error('This step is no longer waiting for an answer.')
       await this.#put({ ...now, reviewAgain: { ...now.reviewAgain, [String(found.round.n)]: again } })
@@ -3128,7 +3128,7 @@ export class FlowExecutions {
     })
   }
 
-  async #repeatReview(run: StoredFlowExecution, card: number, binding: PersonReviewBinding): Promise<ReviewAgain> {
+  async #repeatReview(run: StoredFlowExecution, step: FlowRoundState, card: number, binding: PersonReviewBinding): Promise<ReviewAgain> {
     const facts = this.#facts ? await this.#facts(run.goal) : []
     if (!binding.subjects.some((subject) => reviewGap(subject, binding.reviewed ?? [], facts))) {
       throw new Error('The branch has not moved since the review that approved it, so there is nothing new to review.')
@@ -3137,12 +3137,12 @@ export class FlowExecutions {
       binding.subjects.some((subject) => reviewGap(subject, [record], facts))).at(-1)
     const reviewed = approval ? run.rounds.find((one) => one.n === approval.round) : undefined
     if (!reviewed) throw new Error('The review this step was opened on can no longer be read, so it cannot be repeated.')
-    const check = this.#checkBeforeReview(run, reviewed)
-    const repeat = check ?? reviewed
+    const way = this.#wayTo(run, step)
+    const [repeat = reviewed, ...after] = way.some(round => round.role === reviewed.role) ? way : [reviewed]
     const then = this.#thenOf(run, repeat)
     if (!then) throw new Error('The step this review repeats can no longer be read.')
     return { card, then, dependsOn: this.#dependenciesOf(run, repeat), evidence: repeat.evidence,
-      ...(check ? { follow: [reviewed.role] } : {}) }
+      ...(after.length ? { follow: after.map(round => round.role) } : {}) }
   }
 
   #dependenciesOf(run: StoredFlowExecution, round: FlowRoundState): number[] {
@@ -3150,14 +3150,28 @@ export class FlowExecutions {
     return [...new Set(round.cards.flatMap(card => board.intents.find(intent => intent.id === card)?.dependsOn ?? []))]
   }
 
-  #checkBeforeReview(run: StoredFlowExecution, review: FlowRoundState): FlowRoundState | undefined {
-    const check = writeReviewCheckOf(policyOf(run))
-    if (!check) return undefined
-    const dependencies = this.#dependenciesOf(run, review)
-    return run.rounds.find(round => round.role === check.id && round.cards.some(card => dependencies.includes(card)))
+  /**
+   * The rounds that led to a person's step, first to last, as this Run went:
+   * a saved Flow names its own checks and helpers. The way starts after the
+   * writer, or after another person's step when that came later. Where it went
+   * round in a circle it is read without the circle, and a step that such a
+   * request opened stands where the step before it stood.
+   */
+  #wayTo(run: StoredFlowExecution, step: FlowRoundState): FlowRoundState[] {
+    const roles = policyOf(run).roles, way: FlowRoundState[] = []
+    for (let at = step; ;) {
+      const cause = /^after:(\d+):(.+)$/.exec(at.cause)
+      const before = cause ? run.rounds.find(round => round.n === Number(cause[1]) && round.n < at.n) : undefined
+      if (!before || before.cards.some(card => this.#writer(run, card))) return way
+      if (cause![2] !== REVIEW_AGAIN_RULE) {
+        if (roles.find(role => role.id === before.role)?.kind === 'person') return way
+        way.splice(0, way.findIndex(round => round.role === before.role) + 1, before)
+      }
+      at = before
+    }
   }
 
-  #reviseReview(run: StoredFlowExecution, card: number, binding: PersonReviewBinding, feedback: string): ReviewAgain {
+  #reviseReview(run: StoredFlowExecution, step: FlowRoundState, card: number, binding: PersonReviewBinding, feedback: string): ReviewAgain {
     if (binding.refusal) throw new Error(binding.refusal)
     const subject = binding.subjects.length === 1 ? binding.subjects[0] : undefined
     const approval = subject && binding.reviewed?.find(record => record.fact.kind === 'review' && record.fact.by !== PERSON_REVIEWER_ID &&
@@ -3169,8 +3183,8 @@ export class FlowExecutions {
       !this.#writer(run, subject.card) || bindingsFor(run, writer.round.role).length !== 1) {
       throw new Error('The desk could not verify one approved change and a writer that can send its revision back to this reviewer.')
     }
-    const check = this.#checkBeforeReview(run, reader)
-    const follow = check ? [check.role, reader.role] : [reader.role]
+    const way = this.#wayTo(run, step).map(round => round.role)
+    const follow = way.includes(reader.role) ? way : [reader.role]
     const route = [writer.round.role, ...follow]
     const rules = policyOf(run).rules
     if (!follow.every((role, index) => rules.some(rule => rule.on === route[index] && rule.then.role === role))) {

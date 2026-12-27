@@ -3219,7 +3219,7 @@ On a reviewed merge step, **Approve and merge…** opens the review and merge
 question. **Approve the reviewed change…** opens the approval question when the
 change is already on its destination. **End run without merging…** sets that final step
 aside. **Send back to the writer…** opens a feedback box. The writer receives
-the feedback on the revision card. When Write and review has a check, it runs
+the feedback on the revision card. The Flow's checks run
 on the revised commit before the reviewer reads it. Pending findings still ask
 for a decision before the next approval. You can find the requested rounds in
 the Run's record.
