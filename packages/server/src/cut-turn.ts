@@ -21,9 +21,12 @@ const spanOf = (turn: Turn, endedAt: number): number | null =>
  * `interrupted` code, its pending steps no longer pending, and its time
  * counted up to `endedAt` — the instant the host last knew it was alive —
  * never to a later replay, which would count the hours the app was closed.
+ * `awaiting` names the commands whose approval was still open. One that already
+ * has output or a process was asked about a second time, so it did start.
  */
-export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE): Turn => {
+export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE, awaiting: ReadonlySet<string> = new Set()): Turn => {
   const pending = turn.items.filter(isStep).filter((item) => item.status === 'inProgress')
+  const unstarted = pending.filter((item) => item.type === 'command' && awaiting.has(String(item.id)) && !item.output && !item.processId && !item.startedInBackground)
   const duration = spanOf(turn, endedAt)
   return {
     ...turn,
@@ -31,6 +34,7 @@ export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE)
     status: 'failed',
     error: { message, code: 'interrupted' },
     interruptedItems: pending.map((item) => item.id),
+    ...(unstarted.length ? { unstartedItems: unstarted.map((item) => item.id) } : {}),
     completedAt: endedAt,
     durationMs: duration,
   }

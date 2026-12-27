@@ -562,6 +562,8 @@ export interface Turn {
    * Read as stopped, never as failures.
    */
   readonly interruptedItems?: readonly string[]
+  /** Of those, the commands that never started: they were still waiting for approval when the app quit. */
+  readonly unstartedItems?: readonly string[]
   readonly startedAt?: number | null
   readonly completedAt?: number | null
   readonly durationMs?: number | null

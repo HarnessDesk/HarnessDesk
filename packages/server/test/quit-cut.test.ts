@@ -6,12 +6,12 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { AcpRuntime } from '@harnessdesk/adapter-acp'
-import { runtimeId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { approvalId, itemId, runtimeId, sessionId, turnId, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { cutTurn, isCutOff, QUIT_CUT_MESSAGE } from '../src/cut-turn.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { Client, halt, start, stop } from './fixtures/harness.js'
-import type { FakeRuntime } from './fixtures/fake-runtime.js'
+import { FAKE_RUNTIME_ID, type FakeRuntime } from './fixtures/fake-runtime.js'
 import { tempDir } from './scratch.js'
 
 const item = (id: string, type: string, extra: object = {}): AgentItem =>
@@ -178,4 +178,32 @@ test('quitting the host mid-turn records the turn as cut, and it is still cut af
   assert.equal(last.error?.code, 'interrupted')
   assert.equal(last.error?.message, QUIT_CUT_MESSAGE)
   assert.ok((last.durationMs ?? 0) < 20_000)
+})
+
+test('quitting while a command waits for its approval records that it never started, and a replay keeps that (#2701)', { timeout: 30_000 }, async (t) => {
+  const first = await start()
+  const client = await Client.connect(first.server)
+  const { id } = await client.call('session/create', { runtime: FAKE_RUNTIME_ID, options: { cwd: tempDir('hd-quit-ask-') } }) as Session
+  const command = (name: string, extra: object = {}) => item(name, 'command', { status: 'inProgress', ...extra })
+  const running = turn('t1', [item('u', 'userMessage'), command('asked'), command('typed-into'), command('asked-again', { output: 'denied' }), command('running')], { status: 'inProgress', startedAt: Date.now() - 5_000 })
+  first.runtime.emit({ type: 'turn/started', sessionId: id, turn: running })
+  const ask = (name: string, extra: object = {}) => first.runtime.emit({ type: 'approval/requested', approval: {
+    id: approvalId(`ask-${name}`), type: 'command', sessionId: id, turnId: running.id, itemId: itemId(name), requestedAt: Date.now(), command: 'ls', cwd: '/', actions: [], options: [], ...extra } })
+  ask('asked')
+  ask('typed-into', { kind: 'stdin', input: 'y' })
+  ask('asked-again')
+  await client.until(() => client.events.filter(event => event.type === 'approval/requested').length === 3, 10_000)
+  client.close()
+  await halt(first)
+  t.after(() => rm(first.stateDir, { recursive: true, force: true }))
+  const store = new TranscriptStore(join(first.stateDir, 'transcripts'))
+  t.after(() => store.close())
+  const kept = (await store.recover(FAKE_RUNTIME_ID, id))!
+  const cut = kept.turns.at(-1)!
+  assert.ok(isCutOff(cut))
+  assert.deepEqual(cut.interruptedItems, ['asked', 'typed-into', 'asked-again', 'running'])
+  assert.deepEqual(cut.unstartedItems, ['asked'], 'a command that was typed into, or already had output, did start')
+  const replayed = (await store.enrich({ ...kept, turns: [turn('t1', [item('u', 'userMessage')], { status: 'interrupted' })] })).turns.at(-1)!
+  assert.deepEqual(replayed.unstartedItems, ['asked'])
+  assert.equal(replayed.durationMs, cut.durationMs)
 })

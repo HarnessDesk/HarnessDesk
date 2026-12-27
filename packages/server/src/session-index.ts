@@ -87,7 +87,9 @@ const worktreeRoot = `CASE WHEN w.root IS NOT NULL AND (${cwdKey}=${worktreeKey}
 const listingRoot = `COALESCE(r.repo_root,${worktreeRoot},CASE WHEN f.path IS NULL AND raw.cwd IS NULL THEN s.repo_root END)`
 // Bound conversations use their own physical measurement. Several conversations can share a former alias.
 // A prompt without any other item, plan or diff has no recorded answer.
+// A turn the app's quit cut is a stop, not a failure of the agent's.
 const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
+  WHEN json_extract(t.payload,'$.turn.status')='failed' AND json_extract(t.payload,'$.turn.error.code')='interrupted' THEN 'interrupted'
   WHEN json_extract(t.payload,'$.turn.status')='completed' AND json_extract(t.payload,'$.turn.plan') IS NULL
     AND json_extract(t.payload,'$.turn.diff') IS NULL AND
     (SELECT MAX(CASE WHEN i.kind='userMessage' THEN 0 ELSE 1 END) FROM items i
@@ -562,9 +564,10 @@ export class SessionIndex {
   }
 
   /** Read only the terminal state for a cold conversation, without loading its transcript. */
-  lastTurnIssue(runtime: RuntimeId, id: SessionId): 'failed' | 'no-reply' | undefined {
+  lastTurnIssue(runtime: RuntimeId, id: SessionId): 'failed' | 'no-reply' | 'stopped' | undefined {
     const row = this.#db.prepare(`SELECT ${LAST_OUTCOME} AS status
       FROM turns t WHERE runtime=? AND id=? ORDER BY seq DESC LIMIT 1`).get(runtime, id)
+    if (row?.status === 'interrupted') return 'stopped'
     return row?.status === 'failed' || row?.status === 'no-reply' ? row.status : undefined
   }
 

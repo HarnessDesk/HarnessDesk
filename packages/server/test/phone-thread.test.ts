@@ -552,12 +552,31 @@ test('a command the desk going cut before it finished never reads as run (#2701)
     ['Stopped before pnpm test finished', null, false],
   ])
   assert.equal(cut.summary, 'Ran 1 command, then stopped', 'the cut command is not counted as run, or as failed')
+  // Still waiting for its approval when the app quit: it never started.
+  const unstarted = read({ ...quit, interruptedItems: [itemId('waited')], unstartedItems: [itemId('waited')] }, [{ ...waited, status: 'failed' }])
+  assert.deepEqual(unstarted.steps.map(one => [one.title, one.detail]), [['Not run · HarnessDesk quit', 'pnpm test']])
   // Left in flight by a crash, which a later read cuts.
   const crashed = read(quit, [{ ...waited }])
   assert.equal(crashed.steps[0]!.title, 'Stopped before pnpm test finished')
   assert.equal(crashed.summary, 'Stopped, nothing was written')
   // A command that ran to its end before the stop keeps its line.
   assert.equal(read({}, [ran]).steps[0]!.title, 'pnpm lint')
+})
+
+test('a stop with no recorded end is not timed to the moment it is read, and a cut turn says why it stopped once (#2701)', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const read = (turn: Partial<Turn>) => buildThread({
+    id, session: { id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+      turns: [{ id: turnId('turn'), status: 'interrupted', startedAt: 900_000, items: [{ id: itemId('c'), type: 'command', command: 'pnpm test', cwd, origin: 'agent', status: 'inProgress', actions: [] }], ...turn }] } as Session,
+    running: false, project: 'project', pending: [], decided: [],
+  }, { home: null, seat: 'Agent' }).turns
+  const before = read({})
+  t.mock.timers.tick(120_000)
+  assert.deepEqual(read({}), before)
+  const words = 'Stopped when HarnessDesk quit. Send a message to continue.'
+  const cut = read({ status: 'failed', error: { code: 'interrupted', message: words }, completedAt: 930_000, durationMs: 30_000 })
+  assert.deepEqual(cut.flatMap(row => row.type === 'agent' ? [row.markdown] : []), [words])
+  assert.deepEqual(cut.flatMap(row => row.type === 'work' ? [row.seconds] : []), [30])
 })
 
 test('a write with a completion time landed, even when its runtime left it marked in flight, so a stop never says nothing was written', () => {
