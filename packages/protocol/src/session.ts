@@ -247,6 +247,8 @@ export interface SessionQueue {
   readonly status: QueueStatus
   /** Why it paused, in words a person can read. Null while waiting. */
   readonly reason?: string | null
+  /** A queued Lead message left without a receipt. This pause can outlast the last waiting reply. */
+  readonly unconfirmedSend?: true
 }
 
 /** An empty queue — what every session starts with, and returns to. */

@@ -127,6 +127,14 @@ describe('the queue in the store', () => {
     expect(stored?.reason).toBe('The turn was stopped.')
   })
 
+  it('keeps an unconfirmed send after the last reply leaves and clears it on dismissal', () => {
+    const held = { ...queue(), status: 'paused', unconfirmedSend: true, reason: 'Delivery could not be confirmed.' } as const
+    feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: held })
+    expect(store.getSnapshot().queues.get(KEY)).toEqual(held)
+    feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: queue() })
+    expect(store.getSnapshot().queues.has(KEY)).toBe(false)
+  })
+
   it('keeps one conversation’s queue out of another’s', () => {
     feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: queue('mine') })
     feed({ type: 'session/queue', sessionId: sessionId('s2'), queue: queue('theirs') })

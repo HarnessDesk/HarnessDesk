@@ -27,6 +27,7 @@ export interface PhoneLiveSession {
   readonly failed?: boolean
   readonly queued?: boolean
   readonly queuePaused?: boolean
+  readonly unconfirmedSend?: boolean
   readonly running: boolean
   /** An approval or a question is waiting on the person. */
   readonly waiting: boolean
@@ -259,7 +260,7 @@ export class PhoneWorkspace {
   }
 
   #sessionStage(one: PhoneLiveSession | undefined, archived = false) {
-    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
+    return leadStage({ kind: 'session', archived, waiting: one?.waiting ?? false, failed: one?.failed ?? false, queuePaused: one?.queuePaused ?? false, unconfirmedSend: one?.unconfirmedSend === true, running: one?.running ?? false, queued: one?.queued ?? false, stopped: one?.stopped ?? false })
   }
 
   /**

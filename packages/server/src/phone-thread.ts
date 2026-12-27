@@ -1277,7 +1277,7 @@ const QUEUE_SHOWN = 20, QUEUE_TEXT = 600
  * (scrubbed like transcript text), or what it carries when it has none, and when it goes. Null while nothing waits.
  */
 export const phoneQueue = (queue: SessionQueue, now: number): PhoneWorkQueue | null => {
-  if (queue.messages.length === 0) return null
+  if (queue.messages.length === 0 && !queue.unconfirmedSend) return null
   const replies = queue.messages.slice(0, QUEUE_SHOWN).map((message): PhoneQueuedReply => {
     const split = splitContextContent(message.input)
     const photos = message.input.filter(part => part.type === 'image' || part.type === 'localImage').length

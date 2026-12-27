@@ -146,6 +146,17 @@ describe('MessageQueue', () => {
     expect(container.textContent).toBe('')
   })
 
+  it('can dismiss an unconfirmed send when no messages are waiting', () => {
+    const reason = 'The queued message could not be confirmed. Check the conversation before retrying.'
+    mount({ status: 'paused', reason, messages: [], unconfirmedSend: true })
+    expect(container.textContent).toContain('Queued message unconfirmed')
+    expect(rows()).toHaveLength(0)
+    const dismiss = [...container.querySelectorAll('button')].find(button => button.textContent === 'Dismiss')
+    expect(dismiss).toBeDefined()
+    act(() => dismiss!.click())
+    expect(calls.clearQueue).toHaveBeenCalledWith(KEY, true)
+  })
+
   it('lists what is waiting, in the host’s order, and says when it goes', () => {
     mount(waiting('run the tests', 'then commit it'))
     expect(container.textContent).toContain('2 messages waiting — sent when this turn ends')
