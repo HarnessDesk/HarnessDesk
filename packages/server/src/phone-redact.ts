@@ -723,7 +723,7 @@ export const commandTitle = (command: string): string => {
 }
 
 export interface CommandView {
-  /** The command as the person is asked to approve it: the project's folder as `.`, the home folder as `~`. */
+  /** The command as the person is asked to approve it, with local folder prefixes masked. */
   readonly text: string
   /** Whether the command is readable on the phone with its display redactions. */
   readonly whole: boolean
@@ -735,11 +735,13 @@ const APPROVAL_COMMAND_LIMIT = 4_000
 const GIT_OBJECT_ID = /(?<![A-Za-z0-9+/_-])(?:[a-f0-9]{64}|[a-f0-9]{40})(?![A-Za-z0-9+/_=-])/gi
 const COMMAND_NAME_WORD = /^(?:[A-Z]?[a-z]+[0-9]{0,3}|[A-Z]{1,4}|[0-9]{1,4})$/
 const COMMAND_HEX_RUN = /(?:^|[/_=-])[a-f0-9]{32,}(?=$|[/_=-])/i
+// macOS spells the same per-user temporary folder with and without the /private prefix.
+const MAC_TEMP_FOLDER = /(?<![\w./\\~-])\/(?:private\/)?var\/folders\/[a-z0-9_]{2}\/[a-z0-9_]{30}\/T(?=$|[/\s"'`;|&()<>])/g
 
 const hasOpaqueCommandRun = (text: string): boolean => {
   for (const { 0: run, index } of text.matchAll(LONG_RUN)) {
     if (COMMAND_HEX_RUN.test(run)) return true
-    const flag = /(?:^|\s)--([\w-]+)\s+["']?$/.exec(text.slice(0, index))?.[1]
+    const flag = /(?:^|\s)--([\w-]+)\s+["']?\$?$/.exec(text.slice(0, index))?.[1]
     if (flag && phoneSecretName(flag)) return true
     // A test selector, flag or file path can join several words into one long run.
     const words = run.split(/[/_=-]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean)
@@ -772,6 +774,6 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   swap(home, '~', 'gi')
   const homeName = home && win32.basename(home)
   if (homeName && /^[\w.-]+$/.test(homeName)) swap(`~${homeName}`, '~', 'gi')
-  text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…')
+  text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…').replace(MAC_TEMP_FOLDER, '$TMPDIR')
   return hasOpaqueCommandRun(text) ? { text: '', whole: false } : { text, whole: true }
 }

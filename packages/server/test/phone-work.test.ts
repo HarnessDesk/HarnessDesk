@@ -444,6 +444,9 @@ test('phone and browser can read and allow a whole 4,000-character command once'
   }
   const shown: [string, string][] = [full, testSelector, 'git status --short 2>/dev/null', 'cat /private/other/note.txt'].map(text => [text, text])
   shown.push([`cat ${HOME}/notes.txt`, 'cat ~/notes.txt'])
+  const macTemp = `/var/folders/q7/${'a0bcd9'.repeat(5)}/T`
+  shown.push([`rm -rf ${macTemp}/some-test-folder`, 'rm -rf $TMPDIR/some-test-folder'])
+  shown.push([`rm -rf /private${macTemp}/some-test-folder`, 'rm -rf $TMPDIR/some-test-folder'])
   for (const home of [HOME, HOME.toUpperCase(), '~']) shown.push([`cat "${home}/notes.txt"`, 'cat "~/notes.txt"'])
   for (const [ask, expected] of shown.flatMap(([text, words]) => [[command(text), words], [shellPermission(text), words]] as const)) {
     const r = rig()

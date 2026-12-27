@@ -344,6 +344,22 @@ test('phone approval text masks the account in home paths', () => {
   ] as const) assert.deepEqual(commandForApproval(command, cwd, home, () => false), { text: expected, whole: true })
 })
 
+test('phone approvals mask the macOS temporary root and still screen the path under it', () => {
+  const folder = `/var/folders/q7/${'a0bcd9'.repeat(5)}/T`
+  for (const root of [folder, `/private${folder}`]) {
+    for (const [given, shown] of [
+      [`rm -rf ${root}/some-test-folder`, 'rm -rf $TMPDIR/some-test-folder'],
+      [`rm -rf "${root}/test leftovers"`, 'rm -rf "$TMPDIR/test leftovers"'],
+      [`ls ${root}`, 'ls $TMPDIR'],
+    ] as const) assert.deepEqual(commandForApproval(given, cwd, null, () => false), { text: shown, whole: true })
+    const token = 'notHex7'.repeat(7)
+    for (const path of [`${root}/${token}`, `${root}/${'12ab'.repeat(16)}`, `${root}-other/some-test-folder`]) {
+      assert.deepEqual(commandForApproval(`rm -rf "${path}"`, cwd, null, () => false), { text: '', whole: false })
+    }
+    assert.deepEqual(commandForApproval(`tool --access-token "${root}/replyRefusalIsVisibleIndependentlyOfComposerRecovery"`, cwd, null, () => false), { text: '', whole: false })
+  }
+})
+
 test('phone approval text distinguishes long test names and paths from credentials', () => {
   const name = 'replyRefusalIsVisibleIndependentlyOfComposerRecovery'
   for (const command of [
