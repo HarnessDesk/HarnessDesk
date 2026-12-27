@@ -473,6 +473,9 @@ try {
         evidence.push({ template, firstRecord: 'path/name/lastOpenedAt/id only', lanes: diffs.length, changedPaths, distinctContents: true, checks: checks.map(one => ({ command: one.fact.run, exitCode: one.fact.exit, at: one.fact.at })), pickedHead: diffs[0].fact.to, mergedHead: rig.git('rev-parse', 'main'), rounds: picked.execution.rounds.map(one => one.role) })
       } else {
         rig.release('writer')
+        await observe(cards => cards.some(one => one.role === 'verify' && one.state === 'open'), 'the project check on the committed change')
+        await expect(boardTitle('Check the committed change')).toBeVisible()
+        rig.release('checks')
         await observe(cards => cards.some(one => one.role === 'reviewer' && one.state === 'claimed'), 'fresh reviewer seated')
         await expect(boardTitle('Review the committed change')).toBeVisible()
         await expect(boardColumn('Working').getByRole('heading', { level: 4 })).toHaveCount(1)
@@ -491,7 +494,7 @@ try {
         await photograph('12-person-merged')
         await returnToBoard()
         await page.getByRole('button', { name: `What to do with #${referee.id}`, exact: true }).click()
-        await page.getByRole('menuitem', { name: 'Pick an attempt…', exact: true }).click()
+        await page.getByRole('menuitem', { name: 'Approve and merge…', exact: true }).click()
         // The decision names where it merges only once the destination is read, so its title drops "into main".
         const reviewDialog = page.getByRole('dialog', { name: referee.title.replace(/ into .+$/, ''), exact: true })
         await expect(reviewDialog).toBeVisible()
@@ -554,7 +557,9 @@ try {
       await tab('Board')
       await expect(boardColumn('Needs you').getByRole('heading', { level: 4 })).toHaveCount(0)
       await expect(boardColumn('In review').getByRole('heading', { level: 4 })).toHaveCount(0)
-      await expect(boardColumn('Ready').getByRole('heading', { level: 4 })).toHaveCount(template === 'comparison' ? 6 : 3)
+      // A finished Run's cards all stand under Done, whatever was checked on the way.
+      await expect(boardColumn('Ready').getByRole('heading', { level: 4 })).toHaveCount(0)
+      await expect(boardColumn('Done').getByRole('heading', { level: 4 })).toHaveCount(template === 'comparison' ? 6 : 4)
       await photograph('15-finished-board')
       await chatView('Thread')
       await expect(page.locator('[data-slot="side-by-side-grid"]')).toHaveCount(0)

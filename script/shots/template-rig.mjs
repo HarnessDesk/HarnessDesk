@@ -75,7 +75,8 @@ while (!existsSync(gate)) {
   if (Date.now() > until) throw new Error('The scripted check camera gate was not released')
   await delay(50)
 }
-if (!existsSync('rig-attempt.txt') || !readFileSync('rig-attempt.txt', 'utf8').startsWith('Attempt ')) throw new Error('No committed retry attempt')
+const written = [['rig-attempt.txt', 'Attempt '], ['rig-review.txt', 'Retry ']]
+if (!written.some(([file, start]) => existsSync(file) && readFileSync(file, 'utf8').startsWith(start))) throw new Error('No committed retry attempt')
 console.log('Retry attempt passed')
 `)
   if (defaultPreferences) {
