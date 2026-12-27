@@ -17328,7 +17328,7 @@ export class Host {
     // any interval.
     if (event.type === 'turn/completed') {
       this.#loadouts.turnCompleted(runtime, event.sessionId)
-      this.#usageService.invalidate(runtime)
+      this.#usageService.invalidate(runtime, 'activity', ranHere ? event.turn : undefined)
       // A write list that was told to an agent that takes its folders with its next turn is read back once that turn has ended, when
       // the agent said outright that it waits (`GrantHold.queued`): what it says of why is not read for that.
       if (!this.#disposed && this.#heldOn(String(runtime), String(event.sessionId))?.hold.queued) {
