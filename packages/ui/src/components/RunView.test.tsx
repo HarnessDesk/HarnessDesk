@@ -502,7 +502,7 @@ it('tells the person’s own unrouted answer as a decision, with Wrap, Run again
     expect(onSelect).not.toHaveBeenCalled()
     // The Run's story: the person's answer, and what they can do now.
     expect(ending.textContent).toContain('You answered no-pr')
-    expect(ending.textContent).toContain('Wrap the Team, or Run again with a changed task.')
+    expect(ending.textContent).toContain('Wrap the Team, or Run again from the first step.')
   } finally { done() }
 })
 

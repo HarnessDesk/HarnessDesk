@@ -78,10 +78,10 @@ export function runStory(input: RunStoryInput): RunStory {
     if (endedOnPersonAnswer(execution)) {
       const answer = shownOutcome({ ...card, outcome }, true)
       return { state: 'stopped', from: 'run', title: `You answered ${answer}`,
-        detail: `The Run stopped at your answer on ${step}${missed.length ? `, so ${list(missed)} ${missed.length === 1 ? 'was' : 'were'} not reached` : ''}. Wrap the Team, or Run again with a changed task.` }
+        detail: `The Run stopped at your answer on ${step}${missed.length ? `, so ${list(missed)} ${missed.length === 1 ? 'was' : 'were'} not reached` : ''}. Wrap the Team, or Run again from the first step.` }
     }
     return { state: 'needs-you', from: 'run', title: `${step} answered ${outcome}`,
-      detail: `Nothing in ${execution.document.flow.name} follows “${outcome}”${after}. Run again with a changed task, or decide the task yourself on the Board.${why ? `\n${reason(why)}` : ''}` }
+      detail: `Nothing in ${execution.document.flow.name} follows “${outcome}”${after}. Run again from the first step, or decide the task yourself on the Board.${why ? `\n${reason(why)}` : ''}` }
   }
   if (end?.kind === 'budget') {
     return { state: 'needs-you', from: 'run', title: end.which === 'rounds' ? 'Round budget reached' : 'Rounds without progress reached',

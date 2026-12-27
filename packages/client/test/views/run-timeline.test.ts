@@ -180,7 +180,7 @@ describe('runTimeline', () => {
     assert.equal(model.rows.find(row => row.kind === 'person')?.status, 'No pr')
     assert.partialDeepStrictEqual(runTimeline({ execution: run({ rounds: [{ ...run().rounds[0]!, role: 'person' }] }), cards: [card({ state: 'open', claim: null })] }).rows.find(row => row.kind === 'person'), { status: 'Needs you', attention: true })
     assert.partialDeepStrictEqual(model.rows.at(-1), { title: 'You answered no-pr',
-      detail: 'The Run stopped at your answer on Person, so Verify was not reached. Wrap the Team, or Run again with a changed task.' })
+      detail: 'The Run stopped at your answer on Person, so Verify was not reached. Wrap the Team, or Run again from the first step.' })
   })
 })
 
