@@ -1,4 +1,5 @@
 import { answered } from './deadline.mjs'
+import { createFrameInput } from './browser-frame-input.mjs'
 
 const INPUT_WORLD = 1015
 const modifierNames = ['alt', 'control', 'meta', 'shift']
@@ -13,6 +14,9 @@ const macEdits = new Map([
   ['c', { keyCode: 'Insert', modifiers: ['control'] }],
   ['x', { keyCode: 'Delete', modifiers: ['shift'] }],
   ['v', { keyCode: 'Insert', modifiers: ['shift'] }],
+])
+const frameEdits = new Map([
+  ['a', 'SelectAll'], ['c', 'Copy'], ['x', 'Cut'], ['v', 'Paste'], ['z', 'Undo'],
 ])
 const sendingKeys = new WeakSet()
 export function allowBrowserShortcuts(wc) {
@@ -97,6 +101,24 @@ async function dispatchKey(wc, params, check) {
   }
 }
 
+async function dispatchFrameKey(wc, send, params) {
+  // A frame key has no corresponding OS event or app menu shortcut.
+  const { nativeVirtualKeyCode: _native, isSystemKey: _system, ...event } = params
+  if (process.platform === 'darwin' && !event.commands &&
+      (event.type === 'keyDown' || event.type === 'rawKeyDown')) {
+    const key = event.key?.toLowerCase()
+    const edit = event.modifiers === 4 ? frameEdits.get(key)
+      : event.modifiers === 12 && key === 'z' ? 'Redo' : undefined
+    if (edit) event.commands = [edit]
+  }
+  sendingKeys.add(wc)
+  try {
+    return await send('Input.dispatchKeyEvent', event)
+  } finally {
+    sendingKeys.delete(wc)
+  }
+}
+
 function saveDeskFocus(token) {
   globalThis.browserInputFocus ??= new Map()
   globalThis.browserInputFocus.set(token, document.activeElement)
@@ -117,6 +139,7 @@ function restoreDeskFocus(token, guestIds) {
 }
 
 export function createBrowserInput() {
+  const focusedFrameInput = createFrameInput()
   const emulating = new WeakMap()
   const typedKey = new WeakSet()
   const keyboards = new WeakMap()
@@ -165,9 +188,13 @@ export function createBrowserInput() {
     }
   }
 
-  const keyboard = (wc, params, check) => {
+  const keyboard = (wc, params, check, expectedFrame) => {
     const send = async () => {
       check()
+      const error = cause => new Error('The key could not be typed in that frame.', { cause })
+      const frame = await focusedFrameInput(wc, expectedFrame).catch(cause => { throw error(cause) })
+      check()
+      if (frame) return dispatchFrameKey(wc, frame, params).catch(cause => { throw error(cause) })
       typedKey.add(wc)
       await dispatchKey(wc, params, check)
       return {}
@@ -180,11 +207,15 @@ export function createBrowserInput() {
     void settled.then(() => { if (keyboards.get(wc) === settled) keyboards.delete(wc) })
     return work
   }
-  return async (wc, method, params, check) => {
-    if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check)
+  return async (wc, method, params, check, expectedFrame) => {
+    if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check, expectedFrame)
     if (method === 'Input.insertText') {
       if (typeof params.text !== 'string') throw new Error('Give text to type on the page.')
       await keyboards.get(wc)
+      const error = cause => new Error('The text could not be typed in that frame.', { cause })
+      const frame = await focusedFrameInput(wc, expectedFrame).catch(cause => { throw error(cause) })
+      check()
+      if (frame) return frame(method, params).catch(cause => { throw error(cause) })
       // sendInputEvent queues input and returns before Blink handles it.
       // Let the preceding keys reach the renderer before committing the text.
       if (typedKey.delete(wc)) await evaluate(wc, 'void 0')

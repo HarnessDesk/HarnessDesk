@@ -193,11 +193,11 @@ export function createProfileBrowserEngine({
       wc.debugger.attach('1.3')
       const events = []
       banked.set(wc, events)
-      wc.debugger.on('message', (_event, method, params) => {
+      wc.debugger.on('message', (_event, method, params, sessionId) => {
         const life = lifetimes.get(wc)
-        const top = method === 'Page.frameNavigated' && !params?.frame?.parentId
+        const top = !sessionId && method === 'Page.frameNavigated' && !params?.frame?.parentId
         if (life && top) life.mainFrame = params?.frame?.id
-        const within = method === 'Page.navigatedWithinDocument' && (!life?.mainFrame || params?.frameId === life.mainFrame)
+        const within = !sessionId && method === 'Page.navigatedWithinDocument' && (!life?.mainFrame || params?.frameId === life.mainFrame)
         if (life && (top || within)) {
           life.document.abort(new Error('The page navigated.'))
           life.document = new AbortController()
@@ -401,7 +401,7 @@ export function createProfileBrowserEngine({
         stillOwned()
         return sendToPage(wc, method, params ?? {}, stillOwned)
       },
-      send: (method, params) =>
+      send: (method, params, expectedFrame) =>
         schedule(async () => {
           assertGuest(profile, wc)
           if (!inPlace) await front(profile)
@@ -416,7 +416,7 @@ export function createProfileBrowserEngine({
           return sendToPage(wc, method, params ?? {}, () => {
             check()
             document.throwIfAborted()
-          })
+          }, expectedFrame)
         }),
       drain: async () => {
         assertGuest(profile, wc)

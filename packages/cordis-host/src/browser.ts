@@ -147,7 +147,7 @@ export interface CdpSender {
   documentSignal?(): AbortSignal
   /** A release stays bound to the original tab even if it is no longer selected. */
   release?(method: string, params: Record<string, unknown>): Promise<unknown>
-  send(method: string, params?: Record<string, unknown>): Promise<unknown>
+  send(method: string, params?: Record<string, unknown>, expectedFrame?: { id: string; loaderId: string }): Promise<unknown>
   /** Embedded guests size the element that hosts the page. */
   paneViewport?(options: ViewportOptions): Promise<BrowserViewport>
   /**
@@ -1096,10 +1096,10 @@ export class BrowserService extends Service {
       actionSignal,
       ...(sender.documentSignal ? { documentSignal: () => sender.documentSignal!() } : {}),
       release: (method, params) => sender.release?.(method, params) ?? sender.send(method, params),
-      send: (method, params) => {
+      send: (method, params, expectedFrame) => {
         currentBrowserIdentity(currentActor() === 'agent')
         actionSignal.throwIfAborted()
-        return interruptible(sender.send(method, params), actionSignal)
+        return interruptible(sender.send(method, params, expectedFrame), actionSignal)
       },
       ...(sender.paneViewport
         ? {
