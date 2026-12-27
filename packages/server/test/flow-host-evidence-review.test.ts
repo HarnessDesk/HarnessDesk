@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { PhoneSim } from '@harnessdesk/phone-link/sim'
 import { withWriteReviewCheck, type FlowPreview } from '@harnessdesk/protocol'
 import { test } from 'node:test'
 
 import { EvidencePlane } from '../src/evidence/plane.js'
 import { FlowExecutions } from '../src/flow-execution.js'
 import { parseFlowPolicy, serializeFlowPolicy } from '../src/flow-policy.js'
+import { Logger } from '../src/log.js'
+import { startPhoneLink } from '../src/phone-link.js'
 
 import {
   answer, board, claimed, cwdOf, desk, E2E, execution, git, person, review, scopeOf, settled, shipped, start, TASK, type Behaviour, whenChanged, workInsideTheBrief, write,
@@ -129,6 +132,52 @@ test('Write and review sends a failed check back to the writer and reviews the r
   await settled(d, run.id)
   const finished = await execution(d, run.id)
   assert.equal(finished.rounds.at(-1)!.evidence.length, 2, 'handoff is backed by the check and review')
+})
+
+test('a paired phone starts built-in Write and review with the check it previewed', E2E, async (t) => {
+  let link: Awaited<ReturnType<typeof startPhoneLink>> | undefined
+  let phone: PhoneSim | undefined
+  const d = await desk(t, undefined, {
+    beforeHost: async stateDir => {
+      await writeFile(join(stateDir, 'agents', 'implementer', 'AGENT.md'),
+        '---\nname: implementer\nceiling: edit\nanswers: [committed]\nproduces: [diff]\nprefer: [fake]\n---\nWrite and commit the change.\n')
+    },
+    registerHostCleanup: host => t.after(async () => { phone?.close(); await link?.close(); await host.dispose() }),
+  })
+  await writeFile(join(d.root, 'package.json'), JSON.stringify({ scripts: { test: 'grep -qx ready attempt.txt' } }))
+  await git(d.root, 'add', 'package.json')
+  await git(d.root, 'commit', '-m', 'Declare the project test')
+  link = await startPhoneLink(d.host, new Logger('test', { console: false }), { home: d.stateDir, host: '127.0.0.1', includeLoopback: true, name: 'Studio' })
+  const settings = await d.host.call('phone/starts/get', {})
+  await d.host.call('phone/starts/set', { revision: settings.revision, mayStart: true })
+  const pairing = await link.control.pairing()
+  phone = await PhoneSim.fromCode(pairing.url)
+  await phone.open(link.service.port, phone.offer!.deskPub)
+  await phone.enroll(phone.offer!.enroll, 'Test phone')
+  const request = await whenChanged(d, () => link!.control.state().pending[0] ?? null, 'the phone to ask to pair')
+  link.control.allow(request.id)
+  await phone.next(message => message.t === 'enroll.ok')
+
+  const project = basename(d.root)
+  const choice = (await phone.request('workspace/team/flows', { project })).result.flows.find((flow: { id: string }) => flow.id === 'fix-and-review')
+  assert.ok(choice)
+  const draft = { project, flow: choice.id, goal: 'Update the cart', key: '2a6b0035-98c4-4f53-8287-735b99e80002' }
+  const preview = (await phone.request('workspace/team/preview', { ...draft, revision: choice.revision })).result
+  assert.equal(preview.code, undefined, JSON.stringify(preview))
+  assert.deepEqual(preview.checks, [{ name: 'verify', command: 'npm test' }])
+  const run = (await phone.request('workspace/team/start', draft)).result
+  assert.ok(run.id && run.run, JSON.stringify(run))
+  d.runs.push(run.run)
+  const [writer] = await claimed(d, run.id, 'writer', 1)
+  assert.notEqual(cwdOf(d, writer!), d.root)
+  const head = await write(d, writer!, 'ready', 'committed')
+  const [reviewer] = await claimed(d, run.id, 'reviewer', 1)
+  const cards = await board(d, run.id)
+  assert.deepEqual(cards.map(card => [card.role, card.outcome]), [['writer', 'committed'], ['verify', 'pass'], ['reviewer', null]])
+  await review(d, reviewer!, 'approve', head)
+  await person(d, run.id, 'referee', 'dropped')
+  await settled(d, run.run)
+  assert.equal(await git(d.root, 'status', '--porcelain'), '')
 })
 
 test('a check, green CI and an open pull request, each observed at the build revision, open the ship card together', E2E, async (t) => {

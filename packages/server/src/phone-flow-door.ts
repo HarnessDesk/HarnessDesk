@@ -1,14 +1,16 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 
 import {
-  brandKeyField, DEFAULT_FLOW_BUDGET, wireCodeOf,
+  brandKeyField, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, wireCodeOf, withWriteReviewCheck, writeReviewCheckOf,
   type FlowEntry, type FlowExecution, type FlowPolicy, type FlowPreview, type FlowStartedBy,
   type PhoneAgentLabel, type PhoneFlowChoice, type PhoneFlowPreview, type PhoneFlowPreviewResult, type PhoneFlowSeat, type PhoneFlowsResult,
   type PhoneStartReceipt, type PhoneStartRefusal, type PhoneStartRefused,
 } from '@harnessdesk/protocol'
 
 import { leadDataContainsCredential } from '@harnessdesk/lead'
+import { projectCheckCommand } from './authoring/project-check.js'
 import { checksBeforeAnyWriter, writerRole } from './flow-handed.js'
+import { serializeFlowPolicy } from './flow-policy.js'
 import { phoneStartStands, type DeviceDoor } from './flows.js'
 import { scrub, scrubText } from './phone-redact.js'
 import { PHONE_KEY_TTL_MS, PHONE_STARTS_OFF, type PhoneKeyRecord, type PhoneStartClaim, type PhoneStarts, type PhoneStartTicket } from './phone-starts.js'
@@ -256,25 +258,44 @@ export class PhoneFlowDoor {
     return held ?? null
   }
 
+  #startable(entry: FlowEntry): ReturnType<typeof startable> {
+    const policy = entry.policy
+    // The desktop template writes in the open checkout. Its device start needs a separate checkout from the first card.
+    if (this.#via === 'assistant' || entry.origin !== 'builtin' || entry.id !== 'fix-and-review' || !policy || policy.base || !supportsWriteReviewCheck(policy)) return startable(entry)
+    const roles = policy.roles.map(role => role.kind === 'agent' && role.id === policy.seed.role && role.grant === 'edit' && !role.isolate
+      ? { ...role, isolate: true } : role)
+    return startable({ ...entry, policy: { ...policy, roles } })
+  }
+
+  #usesProjectCheck(policy: FlowPolicy): boolean {
+    return this.#via !== 'assistant' && supportsWriteReviewCheck(policy) && !writeReviewCheckOf(policy)
+  }
+
   /** The saved Flows a phone can start in this project. Weighs no seat and spends nothing. */
   async flows(root: string, device = ''): Promise<PhoneFlowsResult> {
     if (!await this.enabled(device)) return { flows: [], ...this.#off }
     let entries: Awaited<ReturnType<PhoneFlowDoorPorts['catalog']>>
     try { entries = await this.#ports.catalog(root) } catch (error) { return { flows: [], ...refused('failed', error instanceof Error ? error.message : '') } }
     const flows: PhoneFlowChoice[] = []
+    let projectCommand: string | null | undefined
     for (const { entry, source } of entries) {
       if (flows.length >= FLOWS_LISTED) break
       // A file name a phone would not be sent whole is not sent in part either: the Flow is left out.
       if (!sendable(entry.id)) continue
-      const can = startable(entry)
+      const can = this.#startable(entry)
       if (!('policy' in can) || source === null) continue
+      let policy = can.policy
+      if (this.#usesProjectCheck(policy)) {
+        if (projectCommand === undefined) projectCommand = await projectCheckCommand(root)
+        if (projectCommand) policy = withWriteReviewCheck(policy, projectCommand)
+      }
       const summary = scrub(entry.summary ?? '', 160)
       flows.push({
         id: this.#told(root, entry.id), revision: phoneFlowRevision(source), name: scrub(entry.name, 80) || this.#told(root, entry.id),
         ...(summary ? { summary } : {}),
-        seats: can.policy.roles.flatMap(role => { const seat = roleSeat(can.policy, role.id); return seat ? [seat] : [] }),
-        checks: checksOf(can.policy).map(check => check.name),
-        person: personOf(can.policy),
+        seats: policy.roles.flatMap(role => { const seat = roleSeat(policy, role.id); return seat ? [seat] : [] }),
+        checks: checksOf(policy).map(check => check.name),
+        person: personOf(policy),
       })
     }
     return { flows }
@@ -288,7 +309,7 @@ export class PhoneFlowDoor {
     // One that is not listed is not started by its name either.
     const found = entries.find(one => sendable(one.entry.id) && this.#told(root, one.entry.id) === flow)
     if (!found) return refused('flowGone', GONE)
-    const can = startable(found.entry)
+    const can = this.#startable(found.entry)
     if (!('policy' in can)) return refused('notStartable', can.why)
     if (found.source === null) return refused('flowGone', GONE)
     return { entry: found.entry, policy: can.policy, source: found.source }
@@ -308,8 +329,12 @@ export class PhoneFlowDoor {
     if ('code' in saved) return { key, ...saved }
     if (phoneFlowRevision(saved.source) !== params.revision) return { key, ...refused('flowChanged', CHANGED) }
     const vars = varsFor(saved.policy, goal)
+    const suggested = this.#usesProjectCheck(saved.policy) ? await projectCheckCommand(root) : null
+    const proposed = suggested ? withWriteReviewCheck(saved.policy, suggested) : saved.policy
+    // Keep the catalogue digest for the Start freshness check, and redeem the exact policy previewed here.
+    const source = proposed === saved.entry.policy ? saved.source : serializeFlowPolicy(proposed)
     let preview: FlowPreview
-    try { preview = await this.#ports.preview(root, saved.source, vars) }
+    try { preview = await this.#ports.preview(root, source, vars) }
     catch (error) { return { key, ...refused('failed', error instanceof Error ? error.message : '') } }
     const unseated = preview.seats.find(seat => seat.plan.winner === null)
     if (unseated) {
@@ -319,7 +344,7 @@ export class PhoneFlowDoor {
     const error = preview.problems.find(problem => problem.level === 'error')
     if (error || preview.token === null) return { key, ...refused('notStartable', error?.text ?? 'This Flow cannot start as it is saved.') }
     if (preview.hostSteps?.length) return { key, ...refused('notStartable', 'This Flow has a step a plugin runs, which starts at the computer.') }
-    const policy = preview.compiled.document.format === 'agents' ? preview.compiled.document.flow : saved.policy
+    const policy = preview.compiled.document.format === 'agents' ? preview.compiled.document.flow : proposed
     // As the engine itself would seat it: every seat in a checkout of its own, or one cut from the work it is handed.
     const shared = policy.base ? undefined : preview.seats.find(seat => !seat.isolate && seat.atPredecessor !== 'always')
     if (shared) return { key, ...refused('notStartable', `The ${shared.role} seat of this Flow would work in the project’s own folder, so it starts at the computer.`) }
@@ -332,7 +357,7 @@ export class PhoneFlowDoor {
     const now = this.#ports.now(), expiresAt = now + PREVIEW_TTL_MS
     const slot = this.#slot(device.id, key)
     this.#previews.delete(slot)
-    this.#previews.set(slot, { root, project, flow: params.flow, saved: saved.entry.id, goal, source: saved.source, digest: digestOf(saved.source), origin: saved.entry.origin, vars, token: preview.token, expiresAt })
+    this.#previews.set(slot, { root, project, flow: params.flow, saved: saved.entry.id, goal, source, digest: digestOf(saved.source), origin: saved.entry.origin, vars, token: preview.token, expiresAt })
     for (const [held, one] of this.#previews) if (one.expiresAt <= now) this.#previews.delete(held)
     while (this.#previews.size > PREVIEWS_HELD) this.#previews.delete(this.#previews.keys().next().value!)
     const machine = scrub(this.#ports.deskName(), 60) || 'this computer'
@@ -354,7 +379,9 @@ export class PhoneFlowDoor {
       startsLeft: view.remaining,
       notes: [
         `It starts a new Team on ${machine}. Every seat works in a checkout of its own of ${project}, and the checks run there.`,
-        'It runs the saved Flow as it is now. If the Flow changes before you start, you are asked to look again.',
+        suggested
+          ? 'It runs the project check shown here. If the saved Flow changes before you start, you are asked to look again.'
+          : 'It runs the saved Flow as shown here. If the Flow changes before you start, you are asked to look again.',
         ...(seats.some(seat => seat.grant === 'publish' || seat.grant === 'merge') ? ['A seat in this Flow may publish or merge, as the Flow was saved.'] : []),
         ...(person.length ? ['A step that is yours to decide waits at the computer, not on this phone.'] : []),
       ],
