@@ -563,9 +563,9 @@ export const create = async (
     await git(main, [...target.config, 'update-ref', '-m', 'branch: Created for a worktree', `refs/heads/${branch}`, target.at, '0'.repeat(target.at.length)])
       .catch((error: unknown) => { throw notMade(error) })
     await git(main, [...target.config, 'worktree', 'add', '--no-checkout', path, branch]).catch(async (error: unknown) => {
-      // Left behind, it takes the name from the next try. git keeps a branch another checkout is on.
-      const tip = await git(main, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(out => out.trim(), () => '')
-      if (tip === target.at) await git(main, [...target.config, 'branch', '-D', '--', branch]).catch(() => undefined)
+      // Left behind, it takes the name from the next try. One that somebody checked out or moved on since is theirs.
+      const usedBy = await git(main, ['for-each-ref', '--format=%(worktreepath)', `refs/heads/${branch}`]).then(out => out.trim(), () => 'unknown')
+      if (!usedBy) await git(main, [...target.config, 'update-ref', '-d', `refs/heads/${branch}`, target.at]).catch(() => undefined)
       throw notMade(error)
     })
     return { path, branch }

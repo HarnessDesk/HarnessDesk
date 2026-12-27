@@ -14772,6 +14772,8 @@ export class Host {
   async #sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
     admitLive?: DispatchAdmission<AgentSession>, personSeat: string | null = null): Promise<TurnId> {
     if (this.#sendingNow.get(recordKey(record))?.queued) throw new Error('A queued reply is still starting. Wait for it before sending.')
+    // Words already waiting wait for the turn before this message, not for this one.
+    const first = !hasDueQueued(record)
     const pending = this.#markSendPending(record, false)
     this.#nameByOpening(record, input)
     let sendStarted = false
@@ -14806,12 +14808,11 @@ export class Host {
       const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
       // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
       pending.accepted(turn)
-      this.#recoverAfterSend.delete(recordKey(record))
       return turn
     } catch (error) {
       pending.release()
       // Only a definite refusal: words that may have arrived can still start their turn.
-      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted ? describeError(error) : null)
+      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted && first ? describeError(error) : null)
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
@@ -15246,8 +15247,8 @@ export class Host {
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
       const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
       if (ended || (!accepted && next)) void this.#drain(record)
-      if (accepted && !ended) this.#recoverAfterSend.delete(key)
-      else this.#recoverSeatAfterSend(record)
+      // An accepted reply's own turn looks again when it ends.
+      if (!accepted || ended) this.#recoverSeatAfterSend(record)
     }
   }
 
@@ -15261,12 +15262,12 @@ export class Host {
 
   /**
    * A message sent straight out, and refused. What was queued behind it was waiting for its turn, and none is coming:
-   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. A message that never left
-   * was refused for itself alone, so the next one goes.
+   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. Without one the refusal
+   * was that message's alone, and the next one goes.
    */
   #afterRefusedSend(record: SessionRecord, refusal: string | null): void {
     if (this.#disposed) return
-    if (!this.#queueBusy(record) && !this.#draining.has(recordKey(record)) && record.queue.status === 'waiting' && hasDueQueued(record)) {
+    if (!this.#queueBusy(record) && record.queue.status === 'waiting' && hasDueQueued(record)) {
       if (refusal === null) void this.#drain(record)
       else {
         this.registry.pauseQueue(record, refusal)

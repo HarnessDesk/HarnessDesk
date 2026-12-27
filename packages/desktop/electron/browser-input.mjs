@@ -143,11 +143,10 @@ function restoreDeskFocus(token, guestIds) {
 // typing: their next Space would press whatever button it reached. Put the
 // focus back in the same event, before another key can arrive. Every Tab holds
 // it for itself, and lets go by itself should the desk never hear the end of it.
-function holdDeskFocus(token, guest) {
+function holdDeskFocus(token) {
   let hold = globalThis.browserFocusHold
   if (!hold) {
     let held = document.activeElement
-    const guestOf = element => { try { return element.getWebContentsId() } catch { return undefined } }
     const release = () => {
       for (const tab of hold.tabs.values()) clearTimeout(tab.timer)
       removeEventListener('focusin', moved, true)
@@ -158,10 +157,9 @@ function holdDeskFocus(token, guest) {
     const moved = event => {
       const to = event.target
       if (to === held) return
-      // The app's own move, a dialog's field say, runs this under its script. A page's Tab has none.
-      if (new Error().stack.split('\n').length > 2) { held = to; return }
-      // The person pressed in the page itself, which the desk hears of only here.
-      if (to.tagName === 'WEBVIEW' && [...hold.tabs.values()].some(tab => tab.guest === guestOf(to))) return release()
+      // The app's own move, a dialog's field say, runs this under its script; a page's Tab has none. And a press
+      // inside a page is heard of only here. Both are where the person is from now on.
+      if (to.tagName === 'WEBVIEW' || new Error().stack.split('\n').length > 2) { held = to; return }
       if (held?.isConnected && held !== document.body) held.focus({ preventScroll: true })
       if (document.activeElement === to) to.blur()
     }
@@ -181,7 +179,7 @@ function holdDeskFocus(token, guest) {
     addEventListener('pointerdown', release, true)
     addEventListener('keydown', pressed, true)
   }
-  hold.tabs.set(token, { guest, timer: setTimeout(() => hold.drop(token), 15_000) })
+  hold.tabs.set(token, { timer: setTimeout(() => hold.drop(token), 15_000) })
 }
 
 // The move into the desk can arrive after the page has answered its key.
@@ -251,7 +249,7 @@ export function createBrowserInput() {
     const desk = wc.hostWebContents
     const token = ++nextFocus
     try {
-      await answered('holding the desk’s focus', desk.executeJavaScript(`(${holdDeskFocus})(${token}, ${wc.id})`), 2000)
+      await answered('holding the desk’s focus', desk.executeJavaScript(`(${holdDeskFocus})(${token})`), 2000)
       check()
       return await type()
     } finally {
