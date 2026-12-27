@@ -43,8 +43,8 @@ const subscribe = (listener: () => void): (() => void) => {
 }
 
 /** The latest Review for this conversation not yet acted on, or null. */
-export const useChangesReveal = (key: SessionKey | null | undefined): ChangesReveal | null =>
-  useSyncExternalStore(subscribe, () => (key && current?.key === key && current.sequence > taken ? current : null), () => null)
+export const useChangesReveal = (key: SessionKey | null | undefined, seats?: ReadonlySet<SessionKey>): ChangesReveal | null =>
+  useSyncExternalStore(subscribe, () => (current && current.sequence > taken && (current.key === key || seats?.has(current.key)) ? current : null), () => null)
 
 /**
  * ⇧⌘D, asking the Changes tool it opens for the keyboard (#2398): focus goes

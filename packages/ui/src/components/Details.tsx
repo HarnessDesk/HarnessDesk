@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository } from '@harnessdesk/protocol'
+import { allItems, currentTurn, type GitFileStatus, type GitStatus, type ProjectRepositories, type ProjectRepository, type SessionKey } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
 import { LineNotes, useLineNoteTarget } from './LineNotes'
 import { landedEdits, useSlowRead, useWorkingTree } from '../lib/tree-refresh'
 import { branchFailed, branchFiles, committedStatus, COMMITTED_FAILED, COMMITTED_TITLE, useBranchChanges } from '../lib/branch-changes'
-import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal } from '../lib/changes-reveal'
+import { changesFocusReturn, takeChangesFocus, takeChangesReveal, useChangesFocus, useChangesReveal, type ChangesReveal } from '../lib/changes-reveal'
 import { projectRootOf } from '../lib/projects'
 import { countChanges, isBinaryDiff, splitByFile, DiffView, DiffFilesView } from '../editor'
 import { isPathInside, knownOpenRoots, reportedAbsolutePath, reportedPathsLocation } from '../lib/paths'
@@ -223,6 +223,7 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
   // commit" versus "what else is there" — so the panel shows one at a time
   // rather than a merged diff that hides which is which.
   const [staged, setStaged] = useState(false)
+  useEffect(() => { if (review) setStaged(false) }, [review])
   const [foot, onFoot] = useFoot()
   const snapshot = useSnapshot()
   const { root, pinned } = useChangesRoot()
@@ -259,8 +260,8 @@ export const ChangesView = ({ turnReveal = 0 }: { turnReveal?: number }) => {
       }
     >
       {members.length > 0
-        ? <RepositoryChanges members={members} query={query} staged={staged} onFoot={onFoot} turnReveal={turnReveal} />
-        : <Changes query={query} staged={staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
+        ? <RepositoryChanges members={members} query={review ? '' : query} staged={!review && staged} onFoot={onFoot} turnReveal={turnReveal} />
+        : <Changes query={review ? '' : query} staged={!review && staged} onFoot={onFoot} onEmptyChange={setEmpty} turnReveal={turnReveal} />}
     </InspectorFrame>
   )
 }
@@ -349,9 +350,14 @@ interface RepositoryGroupProps {
   folded?: boolean
   /** How many files the working tree holds whatever the view and filter, or `null` when git could not read it. */
   onCount?: (count: number | null) => void
+  onReviewMiss?: (path: string, review: ChangesReveal, unreadable: boolean) => void
   /** Moves when something outside this list committed, so the tree is read again at once. */
   refresh?: number
 }
+
+const reviewUnavailable = (unreadable: boolean): string => unreadable
+  ? 'The agent reported these edits, but the checkout could not be read completely.'
+  : 'The agent reported these edits, but no patch is available for those files.'
 
 /** What this conversation edited, and what the tree looks like now. */
 const Changes = ({
@@ -364,6 +370,7 @@ const Changes = ({
   showTurn = true,
   folded = false,
   onCount,
+  onReviewMiss,
   refresh = 0,
 }: ChangesProps & RepositoryGroupProps) => {
   const store = useStore()
@@ -601,20 +608,30 @@ const Changes = ({
   /** Each group's heading, which says what its files are counted against. */
   const groupHeads = useRef(new Map<'committed' | 'tree', HTMLSpanElement>())
   const [landOn, setLandOn] = useState<string | null>(null)
+  const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
   useEffect(() => {
     if (!review || git === undefined || branch === undefined) return
-    takeChangesReveal(review)
-    if (turnFiles.length > 0) {
+    setReviewProblem(null)
+    const wanted = new Set(review.paths)
+    if (showTurn && turnFiles.some(file => wanted.has(file.path))) {
+      takeChangesReveal(review)
       turnHeading.current?.scrollIntoView?.({ block: 'nearest' })
       turnHeading.current?.focus({ preventScroll: true })
       return
     }
-    const wanted = new Set(review.paths)
-    const inTree = staged ? undefined : (git?.files ?? []).find((file) => inView(file, false) && wanted.has(file.path))
-    if (inTree) { setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
-    const committed = branchFiles(branch).find((file) => wanted.has(file.path)) ?? branchFiles(branch)[0]
-    if (committed) { setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`) }
-  }, [review, git, branch, turnFiles.length, staged])
+    const inTree = (git?.files ?? []).find(file => inView(file, staged) && wanted.has(file.path))
+    if (inTree) { takeChangesReveal(review); setSelected(inTree.path); setLandOn(`tree:${inTree.path}`); return }
+    const aside = stagedFiles.find(file => wanted.has(file.path))
+    if (aside) { takeChangesReveal(review); setSelected(aside.path); setLandOn(`merged:${aside.path}`); return }
+    const committed = branchFiles(branch).find(file => wanted.has(file.path))
+    if (committed) { takeChangesReveal(review); setCommittedOpen(committed.path); setLandOn(`committed:${committed.path}`); return }
+    const unreadable = !git || branchFailed(branch)
+    if (repository && onReviewMiss) onReviewMiss(repository.path, review, unreadable)
+    else {
+      takeChangesReveal(review)
+      setReviewProblem({ key: review.key, text: reviewUnavailable(unreadable) })
+    }
+  }, [review, git, branch, turnFiles, stagedFiles, staged, showTurn, repository, onReviewMiss])
   useEffect(() => {
     if (!landOn) return
     const row = rowRefs.current.get(landOn)
@@ -909,8 +926,11 @@ const Changes = ({
     </>
   )
 
-  return empty && !repository ? <PanelEmpty>No changes yet</PanelEmpty> : (
+  const reviewMessage = reviewProblem && reviewProblem.key === ownKey ? <Note role="status">{reviewProblem.text}</Note> : null
+  if (empty && !repository) return reviewMessage ?? <PanelEmpty>No changes yet</PanelEmpty>
+  return (
     <>
+      {reviewMessage}
       {showTurn && <LineNotes sessionKey={noteKey} />}
       {showTurn && turnFiles.length > 0 && (
         <>
@@ -1020,11 +1040,29 @@ const RepositoryChanges = ({
   const focusAsk = useChangesFocus(useSessionKey())
   const allRead = members.every((member) => held[member.path] !== undefined)
   useEffect(() => { if (focusAsk && allRead) takeChangesFocus(focusAsk) }, [focusAsk, allRead])
+  const key = useSessionKey()
+  const review = useChangesReveal(key)
+  const [misses, setMisses] = useState<{ sequence: number; paths: ReadonlyMap<string, boolean> } | null>(null)
+  const [reviewProblem, setReviewProblem] = useState<{ key: SessionKey; text: string } | null>(null)
+  const onReviewMiss = useCallback((path: string, request: ChangesReveal, unreadable: boolean) => {
+    setMisses(previous => {
+      const paths = previous?.sequence === request.sequence ? previous.paths : new Map()
+      return paths.get(path) === unreadable ? previous : { sequence: request.sequence, paths: new Map(paths).set(path, unreadable) }
+    })
+  }, [])
+  useEffect(() => {
+    if (!review) return
+    setReviewProblem(null)
+    if (misses?.sequence !== review.sequence || !members.every(member => misses.paths.has(member.path))) return
+    takeChangesReveal(review)
+    setReviewProblem({ key: review.key, text: reviewUnavailable(members.some(member => misses.paths.get(member.path))) })
+  }, [review, misses, members])
   useEffect(() => {
     onFoot(total > 0 ? `${total} ${staged ? 'staged' : 'working tree'} file${total === 1 ? '' : 's'}` : '', `${members.length} ${members.length === 1 ? 'repository' : 'repositories'}`)
   }, [total, members.length, onFoot, staged])
   return (
     <>
+      {reviewProblem && reviewProblem.key === key && <Note role="status">{reviewProblem.text}</Note>}
       <CommitAll members={members} changed={changed} onRan={() => setCommitted((count) => count + 1)} />
       {members.map((member, index) => {
         const count = held[member.path]
@@ -1041,6 +1079,7 @@ const RepositoryChanges = ({
             folded={count === undefined || count === 0 || changed.indexOf(member) >= FOLD_AFTER}
             refresh={committed}
             onCount={(next) => setHeld((current) => (current[member.path] === next ? current : { ...current, [member.path]: next }))}
+            onReviewMiss={onReviewMiss}
           />
         )
       })}
