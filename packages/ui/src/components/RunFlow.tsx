@@ -50,7 +50,7 @@ export const runFlowEntries = (entries: readonly FlowEntry[], name: string, flow
  */
 export const RunFlow = ({ inline = false, execution, continued, root, seats, cards = [], attempts, pendingConsent, waitingSeats, selectedStep, onSelectStep, faces, faceTints, doing, sessions }: {
   inline?: boolean
-  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'id' | 'steps' | 'operations' | 'state' | 'currentEndedAt'>>
+  execution: Pick<FlowExecution, 'document' | 'revision' | 'rounds'> & Partial<Pick<FlowExecution, 'id' | 'steps' | 'operations' | 'state' | 'currentEndedAt' | 'intake'>>
   continued?: boolean
   /** The project the Run belongs to, where its Flow's file is looked for; null when it is not known. */
   root: string | null

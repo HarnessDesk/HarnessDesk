@@ -310,7 +310,7 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
       execution !== null && execution.state !== 'running' || typeof turnStart === 'number' && turnStart <= lastAnswer)
     const state: SeatState = moved ? 'idle' : waiting || blocked || seat.paused || stuck ? 'needs-you'
       : seat.unreadSince !== null ? 'unread'
-        : (busy && !answered) || card?.state === 'claimed' ? 'working' : 'idle'
+        : (busy && !answered) || (card?.state === 'claimed' && !execution?.intake?.heldFor) ? 'working' : 'idle'
     const round = [...rounds].reverse().find((one) => card ? one.cards.includes(card.id) : one.seats.includes(seat.record.id))
     const dependencies = card?.blockedBy === 'graph' ? card.dependsOn.filter((id) => {
       const dependency = input.cards.find((one) => one.id === id)

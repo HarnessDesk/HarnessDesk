@@ -49,7 +49,7 @@ export const stepName = (id: string): string => {
   return words === '' ? '' : `${words[0]!.toUpperCase()}${words.slice(1)}`
 }
 
-export type FlowStepState = 'future' | 'done' | 'working' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
+export type FlowStepState = 'future' | 'done' | 'working' | 'paused' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
 export interface FlowStepRun {
   readonly state: FlowStepState
   /** Null when earlier check results are unavailable or damaged. */

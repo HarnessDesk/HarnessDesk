@@ -1048,8 +1048,7 @@ export const TeamRoomPane = ({
   const pendingApproval = roster.find((one) => snapshot.approvals.some((entry) => entry.key === one.key)) ?? null
   /**
    * The header's own single state chip: what this Goal's run is doing right
-   * now, in the words this design settled on — Running, Needs you, Stopped
-   * or Done. `FlowRunStatus` used to draw a second chip under this one, in
+   * now, in the same words as the details panel. `FlowRunStatus` used to draw a second chip under this one, in
    * a wordier vocabulary that never actually disagreed with it; it draws
    * neither now.
    */
@@ -1093,6 +1092,7 @@ export const TeamRoomPane = ({
       seat: null, card: null, summary: 'A request is waiting for your reply', since: entry.approval.requestedAt,
       sessionKey: entry.key, approval: entry.approval.id } })
   }
+  const runHold = flowExecution?.state === 'running' ? flowExecution.intake?.heldFor : null
   const runState: { readonly label: string; readonly tone: Tone; readonly pulse: boolean } | null = !goal
     ? null
     : record ? { label: 'Wrapped', tone: 'success', pulse: false }
@@ -1103,7 +1103,7 @@ export const TeamRoomPane = ({
         // A Run the person's own answer ended ("disagree" on a plan) settled on the record, but it stopped there: not Done.
         : flowExecution?.state === 'stopped' || (flowExecution && endedOnPersonAnswer(flowExecution)) || originStatus?.budget?.stop
           ? { label: flowExecution?.state === 'stopped' && stoppingSessions.size ? 'Stopping' : 'Stopped', tone: 'neutral', pulse: false }
-          : { label: 'Running', tone: 'info', pulse: false }
+          : runHold ? { label: 'Paused', tone: 'neutral', pulse: false } : { label: 'Running', tone: 'info', pulse: false }
   /* Matched on everything a person might type: the room name, the harness, the
      model, the conversation's own title. A filter that only matched the
      nickname would be useless in the room it exists for — four Cursor
@@ -1265,7 +1265,8 @@ export const TeamRoomPane = ({
     : ({ armed: 'Armed', off: 'Off', changed: 'Changed', refused: 'Refused', paused: 'Paused' } as const)[triggerControl.view.state])
   const runWord = detailsRun ? recorded ? 'Recorded' : runState?.label ?? detailState ?? 'Recorded' : 'No Run'
   // The page says what waits; the column names the state and keeps the reason on hover.
-  const waits = attention && sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)
+  const waits = attention ? sanitizeText(attention.kind === 'request' ? attention.item.summary : attention.reason ?? attention.title)
+    : !recorded && runWord === 'Paused' && runHold ? sanitizeText(runHold) : null
   useWorkDetails(mainOwner, <ToolBody>
     <ToolSection label="Run" fold defaultOpen value={<StateMark>{runWord}</StateMark>} valueTitle={waits ? `${runWord}: ${waits}` : runWord}>
       <TeamRunFacts input={detailsInput} number={detailsRun ? runs.findIndex(one => one.id === detailsRun.id) + 1 : 0}

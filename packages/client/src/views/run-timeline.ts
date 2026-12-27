@@ -157,17 +157,20 @@ export const currentRunEnd = (execution: Pick<FlowExecution, 'state' | 'currentE
   execution.state !== 'running' ? execution.currentEndedAt ?? null : null
 
 /** Shared by the Timeline and Flow: an ended claim may still have its original turn live. */
-export const runCardTiming = (execution: Pick<FlowExecution, 'state' | 'currentEndedAt'>, card: Intent,
-  inFlight: boolean, since: number | null, sessions?: ReadonlyMap<SessionKey, Session>) => {
+export const runCardTiming = (execution: Pick<FlowExecution, 'state' | 'currentEndedAt' | 'intake'>, card: Intent,
+  inFlight: boolean, since: number | null, sessions?: ReadonlyMap<SessionKey, Session>, agent = false) => {
   const endedAt = currentRunEnd(execution)
-  const working = execution.state === 'running' && inFlight
   const stoppedWork = execution.state !== 'running' && !terminal(card) && (card.state === 'claimed' || inFlight)
   const until = terminal(card) ? Math.min(card.updatedAt, endedAt ?? Infinity) : stoppedWork ? endedAt : null
-  const session = stoppedWork && card.claim ? sessions?.get(sessionKey(card.claim.runtime, card.claim.sessionId)) : undefined
+  const session = card.claim ? sessions?.get(sessionKey(card.claim.runtime, card.claim.sessionId)) : undefined
+  // A hold keeps the claim, so the same Seat can take the card back. A person's step is not held: it can still be answered.
+  const paused = agent && execution.state === 'running' && Boolean(execution.intake?.heldFor)
+    && (card.state === 'open' || card.state === 'claimed' && !(session && isBusy(session)))
+  const working = execution.state === 'running' && inFlight && !paused
   const turn = session ? currentTurn(session) : undefined
   // A later follow-up in the same conversation is not this Run's turn.
   const live = session && isBusy(session) && endedAt !== null && (turn?.startedAt == null || turn.startedAt <= endedAt)
-  return { working, stoppedWork, status: stoppedWork ? live ? 'Stopping' as const : 'Stopped' as const : null,
+  return { working, stoppedWork, status: paused ? 'Paused' as const : stoppedWork ? live ? 'Stopping' as const : 'Stopped' as const : null,
     since, until, durationMs: since !== null && until !== null ? Math.max(0, until - since) : null }
 }
 const claimAt = (card: Intent, signals: readonly TeamSignal[]): number | null => card.claim?.at
@@ -295,7 +298,10 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       ? Math.max(0, Math.min(Math.max(...cards.map(one => one!.updatedAt)), endedAt ?? Infinity) - since) : null
     rows.push(row(`round-${round.n}`, 'round', `${roundWords(execution, round.n)} · ${round.role}`, {
       round: round.n, detail: `${answered} of ${round.cards.length} answered`, complete: finished === round.cards.length, durationMs, since,
-      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id)), asked: round.cards.length, answered,
+      working: execution.state === 'running' && round.state === 'running' && !round.cards.some(id => pending.has(id))
+        && (!execution.intake?.heldFor || roleOf(round.role)?.kind !== 'agent'
+          || cards.some(card => card?.state === 'claimed' && runCardTiming(execution, card, true, null, input.sessions, true).working)),
+      asked: round.cards.length, answered,
       blind: round.cards.length > 1 && round.blind === true && round.state !== 'closed' && (execution.state === 'running' || execution.state === 'stalled'),
     }))
     const roundFindings = (input.findings ?? []).filter(one => one.origin.run === execution.id && one.origin.round === round.n)
@@ -324,7 +330,7 @@ export function runTimeline(input: RunTimelineInput): { header: RunHeader; rows:
       const operation = [...execution.operations].reverse().find(one => one.kind === 'check' && one.card === id)
       const uncertain = !input.continued && role?.kind === 'check' && operation?.state === 'uncertain'
       const inFlight = role?.kind === 'check' ? operation?.state === 'started' : card.state === 'claimed'
-      const timing = runCardTiming(execution, card, inFlight, since, input.sessions)
+      const timing = runCardTiming(execution, card, inFlight, since, input.sessions, role?.kind === 'agent')
       const { working, stoppedWork, durationMs } = timing
       const shown = shownOutcome(card, role?.kind === 'person')
       const outcome = shown === null ? null : wordOf(shown)
