@@ -1,8 +1,7 @@
 # What a paired phone may do with what it is shown
 
 A paired phone reads the work, answers what waits on the person, and starts a
-saved Flow ([the phone's door](phone-team.md)). This page is six more things it
-may do, each to something it is already shown. The code is
+saved Flow ([the phone's door](phone-team.md)). This page covers more things it may do, each to something it is already shown. The code is
 `packages/server/src/phone-work.ts` (the calls), `phone-acts.ts` (the keys) and
 `methods/phone-workspace.ts` (where each meets the desk's own call).
 
@@ -39,10 +38,11 @@ may do, each to something it is already shown. The code is
   damaged file is renamed beside itself (`phone-acts.json.damaged-…`), never
   deleted, with one line in the log; the keys that can be read in it still hold.
 
-## The six
+## Actions
 
 | What | Call | Tier |
 |---|---|---|
+| Continue a held conversation in a copy | `workspace/session/continueInCopy` | Run |
 | Add words to the running turn | `workspace/session/steer` | Run |
 | Send one waiting reply now | `workspace/session/queue` with `now` | Run |
 | A session's background tasks | `workspace/session/tasks`, `workspace/session/task/stop` | Read, Run |
@@ -93,6 +93,45 @@ may do, each to something it is already shown. The code is
   that exited) stops there: no second seat is handed them, the key stays
   taken, and the phone is told to look before sending again, now and after a
   restart. So is any failure after the words have gone.
+
+## Continue in a copy
+
+When an ordinary reply (`workspace/session/send`) hits another app's writer
+lock, the desk sends an error with `code: "sessionBusy"` and a message to show.
+The phone and paired browser can offer **Continue in a copy** for that code.
+Keep the draft until the desk confirms where it went.
+
+Send one request using the source conversation's listed id and the refused
+draft. The device makes a fresh key for this action and reuses it if the
+answer is lost.
+
+```json
+{"method":"workspace/session/continueInCopy","params":{"id":"agent:session","text":"Continue the earlier work","key":"continue-42a4"}}
+```
+
+`text` and optional `images` follow the reply's limits. `key` is required
+and accepts 8–64 letters, digits, dots, colons, dashes or underscores. The
+link supplies the device identity. The desk checks Run access, the source's
+visibility and eligibility to fork, sign-in, and the settings on the copy
+before sending. A browser with Start work alone can send only if the copy
+leaves approvals to the person. A copy that inherited elevated permissions
+needs its message sent on the desk.
+
+- `{"id":"agent:copy"}` confirms the reply and names the copy to open using
+  `workspace/thread/read`. The native fork keeps the history, folder, model
+  and permissions of the source. The original stays where it was.
+- `{"id":"agent:copy","problem":"…"}` names a copy that exists and explains
+  why the reply did not go or could not be confirmed. Open it, show the
+  problem and keep the draft available for recovery.
+- `{"id":"","code":"keyUsed","problem":"…"}` means the key belongs to a
+  different action or the desk could not settle what happened. Show the
+  problem and let the person check their conversations before trying again.
+  A request refused before allocation can instead return a wire error with
+  its own `code` and `message`.
+
+Concurrent calls using the same device, key and source share the same
+receipt. The persisted receipt answers retries without making another copy
+or sending another reply. The same key cannot start a different action.
 
 ## What a phone is told beside these
 

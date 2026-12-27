@@ -584,6 +584,24 @@ test('a switch turned on or off reaches the open page and the next call', async 
   sim.close()
 })
 
+test('a paired browser receives the writer refusal and can ask for a copy under Start work', async () => {
+  const desk = await online()
+  const { sim } = await pairBrowser(desk)
+  const request = { id: 'agent-a:s1', text: 'Continue here', key: KEY }
+  assert.equal((await sim.request('workspace/session/continueInCopy', request)).error.code, 'tierNotGranted')
+  await desk.turnTier(sim.id, 'run', true)
+  const message = 'This conversation is open in the agent’s other app.'
+  answers['workspace/session/send'] = Object.assign(new Error(message), { wireCode: 'sessionBusy' })
+  assert.deepEqual((await sim.request('workspace/session/send', request)).error, { code: 'sessionBusy', message })
+
+  answers['workspace/session/continueInCopy'] = { id: 'agent-a:copy', privateField: 'discard' }
+  assert.deepEqual((await sim.request('workspace/session/continueInCopy', { ...request, phone: 'other-device' })).result, { id: 'agent-a:copy' })
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/continueInCopy')!.params)), {
+    ...request, phone: sim.id, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' },
+  })
+  sim.close()
+})
+
 test('a browser’s switches are changed one at a time, against what the desk holds', async () => {
   const desk = await online()
   const { sim } = await pairBrowser(desk)

@@ -259,7 +259,7 @@ test('session paging needs Read and session start, send and stop each need Run',
   try {
     const reader = await d.pair(['read'])
     for (const [method, params] of [
-      ['workspace/team/start', { goal: 'Check notes', project: 'acme-api', flow: 'plan' }], ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: KEY, text: 'Hello' }], ['workspace/stop', { id: KEY }],
+      ['workspace/team/start', { goal: 'Check notes', project: 'acme-api', flow: 'plan' }], ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: KEY, text: 'Hello' }], ['workspace/session/continueInCopy', { id: KEY, text: 'Hello', key: 'copy-key-1' }], ['workspace/stop', { id: KEY }],
     ] as const) assert.equal((await reader.request(method, params)).error.code, 'tierNotGranted', method)
     reader.close()
     const runner = await d.pair(['run'])
@@ -278,6 +278,8 @@ test('session controls reject invalid text, hidden defaults, unbounded pages and
       ['workspace/session/start', { text: '' }], ['workspace/session/start', { text: ' \n ' }], ['workspace/session/start', { text: 'x'.repeat(32_001) }],
       ['workspace/session/start', { text: 'Hello', project: '' }], ['workspace/session/start', { text: 'Hello', permissions: 'always' }],
       ['workspace/session/send', { id: KEY, text: 'Hello', effort: 'high' }],
+      ['workspace/session/continueInCopy', { id: KEY, text: 'Hello' }],
+      ['workspace/session/continueInCopy', { id: KEY, text: 'Hello', key: 'copy-key-1', permissions: {} }],
       ['workspace/session/send', { id: KEY, text: ' ' }], ['workspace/session/send', { id: '', text: 'Hello' }],
       ['workspace/session/rename', { id: KEY, title: ' ' }], ['workspace/session/rename', { id: KEY, title: 'a'.repeat(201) }],
       ['workspace/session/rename', { id: KEY, title: 'Title', extra: true }],
@@ -300,7 +302,7 @@ test('the phone surface carries workspace controls at the tiers a phone needs, a
   assert.equal(PHONE_POLICY.methods['workspace/team/wrap'], 'run')
   assert.equal(PHONE_POLICY.methods['workspace/session/queue'], 'run')
   assert.equal(PHONE_POLICY.topics.workspace, 'read')
-  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/findings/decide', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
+  assert.deepEqual(Object.keys(PHONE_POLICY.methods).filter(name => name.startsWith('workspace/')).sort(), ['workspace/approval/decide', 'workspace/question/answer', 'workspace/read', 'workspace/session/archive', 'workspace/session/changes', 'workspace/session/continueInCopy', 'workspace/session/delete', 'workspace/session/opened', 'workspace/session/option', 'workspace/session/pin', 'workspace/session/queue', 'workspace/session/rename', 'workspace/session/send', 'workspace/session/start', 'workspace/session/steer', 'workspace/session/task/stop', 'workspace/session/tasks', 'workspace/session/unread', 'workspace/sessions/list', 'workspace/stop', 'workspace/team/changes', 'workspace/team/check/preview', 'workspace/team/check/retry', 'workspace/team/findings', 'workspace/team/findings/decide', 'workspace/team/flows', 'workspace/team/preview', 'workspace/team/receipt', 'workspace/team/run/read', 'workspace/team/start', 'workspace/team/stop', 'workspace/team/wrap', 'workspace/thread/photos', 'workspace/thread/read'])
 })
 
 test('sent photos require a readable session and a visible message, never a URL or a file', async () => {

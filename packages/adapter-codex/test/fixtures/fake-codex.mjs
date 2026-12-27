@@ -1726,6 +1726,12 @@ rl.on('line', (line) => {
         send({ id, error: { code: -32600, message: `thread ${params.threadId} not found` } })
         return
       }
+      // The scripted external writer keeps the source locked, even when it has no turn in flight.
+      const externalWriter = process.env.FAKE_CODEX_EXTERNAL_WRITER
+      if (method === 'thread/resume' && externalWriter && existsSync(externalWriter) && readFileSync(externalWriter, 'utf8') === params.threadId) {
+        send({ id, error: { code: -32600, message: `thread ${params.threadId} already has an active writer` } })
+        return
+      }
       /* FAKE_CODEX_ARCHIVED names a file; while it exists every reopen is refused the way Codex refuses an archived thread. */
       if (method === 'thread/resume' && process.env.FAKE_CODEX_ARCHIVED && existsSync(process.env.FAKE_CODEX_ARCHIVED)) {
         send({ id, error: { code: -32600, message: `session ${params.threadId} is archived. Run \`codex unarchive ${params.threadId}\` to unarchive it first.` } })

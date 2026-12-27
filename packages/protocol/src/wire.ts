@@ -1250,6 +1250,8 @@ export interface HostMethods {
    */
   'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
+  /** Forks a listed conversation and sends its first reply, once per paired device and key. */
+  'workspace/session/continueInCopy': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key?: string } & PhoneCaller; result: { readonly queued?: boolean } | import('./phone.js').PhoneActProblem }
   /**
    * Sets one of a session's permission controls, the ones its thread lists in `permissions` (option id to one listed

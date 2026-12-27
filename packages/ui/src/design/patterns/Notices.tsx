@@ -853,6 +853,8 @@ export const showToast = (
   if (how.expiresAt !== undefined) setTimeout(() => toast.dismiss(id), Math.max(0, how.expiresAt - Date.now()))
 }
 
+export const dismissToast = (id: string): void => { toast.dismiss(id) }
+
 /**
  * A result that takes a moment: one toast that says it is under way and then
  * turns into how it ended, rather than a spinner somewhere and a second toast

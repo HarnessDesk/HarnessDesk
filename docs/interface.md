@@ -2069,6 +2069,10 @@ Escape, Tab or a click outside leave it on the picker.
   text and chips available to swap back in the destination composer's list,
   including a fresh draft or another conversation. A transcript already loaded
   stays available when reopening fails.
+- **A conversation open in another app** offers *Continue in a copy* on
+  the refusal. Its native fork opens with the same history, folder, model
+  and permissions. When a reply was refused, the action sends that reply in
+  the copy and opens it. The original conversation stays where it was.
 - **A conversation whose folder has been deleted has no composer**, because
   there is nowhere for a message to go. In its place the pane states the fact
   in the runtime's own words, naming the folder by its last path segment with

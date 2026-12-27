@@ -5349,7 +5349,8 @@ export class AppStore {
       // A conversation that reopened is the only evidence its refusal — gone
       // folder or not — no longer holds.
       this.#lastResumeRefusal.delete(key)
-      this.#dropArchivedNotice(key)
+      this.#dropResultNotice(`unarchive:${key}`)
+      this.#dropResultNotice(heldConversationNotice(key))
       this.#retainMovedFolderSession(key, folderGone === true)
       this.#recordSessionFolder(this.#snapshot.sessions.get(key) ?? live, folderGone)
     } catch (error) {
@@ -5443,12 +5444,13 @@ export class AppStore {
       } else if (keptIdentity) {
         // The selected pane carries the saved identity and an inline reason.
       } else if (isHeldElsewhere(error)) {
+        this.#dropResultNotice(heldConversationNotice(key))
         this.resultNotice('error', describe(error), {
-          label: 'Open a copy',
-          run: () => void this.forkSession(key),
-        })
+          label: 'Continue in a copy',
+          run: this.#continueInCopy(key),
+        }, undefined, heldConversationNotice(key))
       } else if (isArchivedByAgent(error)) {
-        this.#dropArchivedNotice(key)
+        this.#dropResultNotice(`unarchive:${key}`)
         // Named, because the notice outlives the visit: “this conversation” would soon be a different one.
         const known = painted ?? this.#snapshot.sessions.get(key) ?? savedIdentity
         const title = sessionLabel(known?.title, known?.preview, '')
@@ -5495,9 +5497,8 @@ export class AppStore {
     return readSucceeded
   }
 
-  /** One offer to unarchive per conversation, and none once it is open. */
-  #dropArchivedNotice(key: SessionKey): void {
-    const notices = this.#snapshot.notices.filter(notice => notice.subject !== `unarchive:${key}`)
+  #dropResultNotice(subject: string): void {
+    const notices = this.#snapshot.notices.filter(notice => notice.subject !== subject)
     if (notices.length !== this.#snapshot.notices.length) this.#patch({ notices })
   }
 
@@ -6246,7 +6247,7 @@ export class AppStore {
 
   async forkSession(key = this.#snapshot.activeSessionKey): Promise<void> {
     if (!key) return
-    const { runtime, id } = splitSessionKey(key)
+    const { runtime } = splitSessionKey(key)
     /* An agent that cannot branch a conversation itself gets a copy instead of
        a refusal: a new conversation in the same agent carrying the whole
        transcript. Not `session/switchAgent` — that closes the source, and a
@@ -6260,12 +6261,34 @@ export class AppStore {
       return
     }
     try {
-      const session = await this.transport.request('session/fork', { runtime, sessionId: id })
-      this.#setSession(session)
-      this.#showInPane(sessionKey(runtime, session.id), 'row')
-      this.#ensureHistorySummary(session)
+      await this.#openFork(key)
     } catch (error) {
       this.resultNotice('error', describe(error))
+    }
+  }
+
+  async #openFork(key: SessionKey, input?: readonly UserContent[], onSent?: () => void): Promise<void> {
+    const session = await this.transport.request('session/fork', address(key))
+    const copy = sessionKey(session.runtime, session.id)
+    this.#setSession(session)
+    this.#ensureHistorySummary(session)
+    if (input) {
+      try {
+        await this.#withTranscriptOwner(copy, () => this.transport.request('turn/send', { ...address(copy), input }))
+        onSent?.()
+      } catch (error) {
+        this.resultNotice('error', `The copy was made, but its message could not be confirmed. ${describe(error)}`)
+      }
+    }
+    this.#showInPane(copy, 'row')
+  }
+
+  #continueInCopy(key: SessionKey, input?: readonly UserContent[]): ContinueInCopy {
+    let chosen = false
+    return onSent => {
+      if (chosen) return
+      chosen = true
+      void this.#openFork(key, input, onSent).catch(error => this.resultNotice('error', describe(error)))
     }
   }
 
@@ -11206,7 +11229,7 @@ export class AppStore {
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: (message: string) => void): Promise<boolean> {
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal): Promise<boolean> {
     return this.#queue(input, key, sendAt, onRefusal, false)
   }
 
@@ -11222,7 +11245,7 @@ export class AppStore {
     return this.#queue(input, key, undefined, undefined, true)
   }
 
-  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: ((message: string) => void) | undefined, afterDeny: boolean): Promise<boolean> {
+  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: QueueRefusal | undefined, afterDeny: boolean): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input)
       if (!key) return false
@@ -11238,8 +11261,14 @@ export class AppStore {
     } catch (error) {
       this.#dropFirstSend(key)
       const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED : describe(error)
-      if (onRefusal) onRefusal(message)
-      else this.resultNotice('error', message)
+      const runtime = this.#snapshot.runtimes.find(entry => entry.id === splitSessionKey(key).runtime)
+      const copy = isHeldElsewhere(error) && sendAt === undefined && !afterDeny && runtime?.capabilities.fork !== false
+        ? this.#continueInCopy(key, input) : undefined
+      // Once a reply fails, offer the copy that carries the message in place of the reopen action.
+      const subject = copy ? heldConversationNotice(key) : undefined
+      if (subject) this.#dropResultNotice(subject)
+      if (onRefusal) onRefusal(message, copy)
+      else this.resultNotice('error', message, copy ? { label: 'Continue in a copy', run: copy } : undefined, undefined, subject)
       return false
     }
   }
@@ -13902,6 +13931,11 @@ const pinsFromHost = (pins: unknown): string[] | null => Array.isArray(pins)
     return at > 0 ? String(sessionKey(pin.slice(0, at), pin.slice(at + 1))) : pin
   })
   : null
+
+export const heldConversationNotice = (key: SessionKey): string => `held:${key}`
+
+type ContinueInCopy = (onSent?: () => void) => void
+type QueueRefusal = (message: string, copy?: ContinueInCopy) => void
 
 /**
  * A conversation that could not be opened because something else has it.

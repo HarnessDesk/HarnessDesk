@@ -142,6 +142,7 @@ export {
   ComposerNoticeStack,
   ComposerTail,
   DecisionNotice,
+  dismissToast,
   InboxList,
   InboxPanel,
   NoticeCard,

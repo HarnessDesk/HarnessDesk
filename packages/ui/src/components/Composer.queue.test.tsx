@@ -75,7 +75,7 @@ const session = (busy: boolean, items: readonly unknown[] = [], id = 's1', outla
   }) as unknown as Session
 
 const calls = {
-  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: (message: string) => void) => true),
+  queue: vi.fn(async (_input: unknown, _key?: unknown, _sendAt?: number, _refuse?: Parameters<AppStore['queue']>[3]) => true),
   steer: vi.fn(async (..._args: Parameters<AppStore['steer']>) => true),
   send: vi.fn(async () => {}),
   interrupt: vi.fn(async (): Promise<boolean> => true),
@@ -522,6 +522,26 @@ describe('the composer while a turn is running', () => {
     expect(textarea().value).toBe('Keep this follow-up')
     expect(container.textContent).toContain('The saved conversation could not be restored.')
     expect(mockRecoveries.get(KEY)).toBeUndefined()
+  })
+
+  it('offers to continue a held reply in a copy and retains words typed while it starts', async () => {
+    let onSent: (() => void) | undefined
+    const copy = vi.fn((accepted?: () => void) => { onSent = accepted })
+    calls.queue.mockImplementationOnce(async (_input, _key, _sendAt, onRefusal) => {
+      onRefusal?.('This conversation is open in another app.', copy)
+      return false
+    })
+    mount({ busy: false })
+    type('Send these words in a copy')
+    await act(async () => { enter() })
+    expect(textarea().value).toBe('Send these words in a copy')
+    const action = [...container.querySelectorAll('button')].find(button => button.textContent === 'Continue in a copy')
+    expect(action).toBeDefined()
+    act(() => action?.click())
+    expect(copy).toHaveBeenCalledOnce()
+    type('Keep these newer words here')
+    act(() => onSent?.())
+    expect(textarea().value).toBe('Keep these newer words here')
   })
 
   it('restores path attachments when the first send is refused before a session exists', async () => {

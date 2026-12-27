@@ -186,7 +186,7 @@ test('a reason with a refusal is a message to the agent, so a browser needs Star
 test('only a string that passes the key’s own rule is a key', () => {
   const keyed = (method: string, params: unknown) => (browserRefusal as (method: string, params: unknown, tiers: readonly string[]) => string | null)(method, params, ['read', 'run'])
   const calls = [
-    ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: SESSION, text: 'Hello' }], ['workspace/session/steer', { id: SESSION, text: 'Hello' }],
+    ['workspace/session/start', { text: 'Hello' }], ['workspace/session/send', { id: SESSION, text: 'Hello' }], ['workspace/session/steer', { id: SESSION, text: 'Hello' }], ['workspace/session/continueInCopy', { id: SESSION, text: 'Hello' }],
     ['workspace/team/start', { project: 'p', goal: 'g', flow: 'f' }], ['workspace/team/stop', { id: 't', run: 'r' }], ['workspace/team/check/retry', { id: 't', check: 'verify' }], ['workspace/team/findings/decide', { id: 't', stamp: 'a'.repeat(64), back: [], dismiss: [] }],
   ] as const
   for (const [method, params] of calls) {
@@ -369,6 +369,7 @@ test('an answer kept under a key reaches a browser cut to its named fields, as a
   const extra = { note: 'later-value', cost: { micros: 5 } }
   for (const [method, answer] of [
     ['workspace/session/start', { id: NEW }], ['workspace/session/start', { id: '', problem: 'Sign in on the computer.', code: 'failed' }],
+    ['workspace/session/continueInCopy', { id: NEW }], ['workspace/session/continueInCopy', { id: NEW, problem: 'Check the chat.' }],
     ['workspace/session/send', {}], ['workspace/session/send', { queued: true }], ['workspace/session/send', { problem: NOT_SETTLED, code: 'keyUsed' }],
     ['workspace/session/steer', { state: 'added' }], ['workspace/session/steer', { problem: 'The turn has ended.', code: 'notRunning' }],
     ['workspace/team/findings/decide', { state: 'decided' }], ['workspace/team/findings/decide', { problem: 'Look again.', code: 'previewGone' }],
@@ -448,4 +449,52 @@ test('a setting changed while the desk was getting ready stops the words that we
   await work.sessionSendOnce({ id: SESSION, text: 'Tests first', key: key(1), ...BROWSER })
   await work.sessionSteer({ id: SESSION, text: 'Tests first', key: key(2), ...BROWSER })
   assert.deepEqual([state.sent, state.steered], [['Tests first'], ['Tests first']])
+})
+
+
+test('a browser copies and sends once, rechecking run and the copy’s permissions at dispatch', async t => {
+  let mayWrite = true, copies = 0, uncertain = false
+  let options: readonly ConfigOption[] = [ASKS]
+  const { work, state } = await rig(t, { asksFirst: () => () => mayWrite })
+  const run = (n: number, afterFork = () => {}) => work.sessionContinueInCopy({
+    ...BROWSER, id: SESSION, key: key(n), text: 'Pick up here',
+  }, async (_source, effectStarted) => {
+    effectStarted()
+    copies++
+    if (uncertain) throw new Error('The agent lost its connection')
+    afterFork()
+    return { id: 'new-1' } as never
+  }, () => options)
+  const [first, repeated] = await Promise.all([run(1), run(1)])
+  assert.deepEqual(first, { id: NEW })
+  assert.deepEqual(repeated, first)
+  assert.deepEqual(await run(1), first)
+  assert.equal(copies, 1)
+  assert.deepEqual(state.sent, ['Pick up here'])
+
+  state.may = false
+  await assert.rejects(run(2), GONE)
+  assert.equal(copies, 1)
+  state.may = true
+  const revoked = await run(2, () => { state.may = false })
+  assert.equal(revoked.id, NEW)
+  assert.match(revoked.problem ?? '', /no longer allowed/)
+  assert.deepEqual(await run(2), revoked)
+  assert.equal(copies, 2)
+
+  state.may = true
+  const noApprover = await run(3, () => { mayWrite = false })
+  assert.equal(noApprover.id, NEW)
+  assert.match(noApprover.problem ?? '', /browser may not approve/)
+  mayWrite = true
+  options = [standing('approvals', '_permissions', 'never', 'high')]
+  const elevated = await run(4)
+  assert.equal(elevated.id, NEW)
+  assert.match(elevated.problem ?? '', /Send from the desk to use these permission settings/)
+  assert.deepEqual(state.sent, ['Pick up here'])
+
+  uncertain = true
+  assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.deepEqual(await run(5), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(copies, 5)
 })
