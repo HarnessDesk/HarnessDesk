@@ -8,6 +8,7 @@ import { PhoneWork, deskPhoneProjectRoots, phoneProjectRoots, phonePermissionCon
 import { boundLeadChatRead } from '../src/lead/chat-read.js'
 import type { StateStore } from '../src/state.js'
 import { assessApproval, isLowRiskCommand, lowRiskCommandKind, phoneApprovalId } from '../src/phone-thread.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 
 const RT = runtimeId('agent-a')
 const SID = sessionId('s1')
@@ -414,18 +415,73 @@ test('an approval is drawn without the machine, and only a low risk one offers t
   assert.equal(danger.options.session, forTool, 'the option exists on the desk; the phone is just never told of it')
 })
 
-test('what could hold a secret, a cut command and typed input are shown as hidden and cannot be allowed from a phone', () => {
+test('sensitive text, oversized commands and typed input require desktop approval', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
   const secret = assessApproval(command('curl -H "Authorization: Bearer sk-abcdefghijklmnop" https://example.com'), CWD, ctx)!
   assert.equal(secret.readable, false)
   assert.equal(secret.turn.highRisk, true)
   assert.ok(!JSON.stringify(secret.turn).includes('sk-abcdef'))
-  const long = assessApproval(command(`echo ${'x '.repeat(500)}`), CWD, ctx)!
+  const long = assessApproval(command(`echo ${'x '.repeat(2_000)}end`), CWD, ctx)!
   assert.equal(long.readable, false)
   const stdin = assessApproval(command('sudo tool', { kind: 'stdin', input: 'hunter2' }), CWD, ctx)!
   assert.equal(stdin.readable, false)
   assert.equal(stdin.turn.highRisk, true)
   assert.ok(!JSON.stringify(stdin.turn).includes('hunter2'))
+})
+
+test('phone and browser can read and allow a whole 4,000-character command once', async () => {
+  const full = `printf "${'first\n'.padEnd(3_987, '界 ')}last"`
+  assert.equal(full.length, 4_000)
+  const shellPermission = (text: string | undefined): Approval => ({
+    id: approvalId('ap-1'), sessionId: SID, requestedAt: 1, type: 'permission', asks: 'command',
+    summary: 'Run the layout check', cwd: CWD, ...(text === undefined ? {} : { command: text }), options: [allow, deny],
+  })
+  for (const ask of [command(full), shellPermission(full)]) {
+    const r = rig()
+    r.setPending([ask])
+    const thread = await r.work.threadReadForPhone({ id: key })
+    const row = thread.turns.find(turn => turn.type === 'approval')!
+    assert.equal(row.command, full)
+    assert.equal(row.allowAtDesk, undefined)
+    const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'answer']) as typeof thread
+    const card = browser.turns.find(turn => turn.type === 'approval')!
+    assert.equal(card.command, full)
+    assert.equal(card.allowAtDesk, undefined)
+    await r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' })
+    assert.equal(r.responded[0]?.decision.optionId, 'allow')
+  }
+
+  const over = full.replace(/last"$/, 'later"')
+  assert.equal(over.length, 4_001)
+  const secret = `echo "${'layout '.repeat(500)}sk-abcdefghijklmnop"`
+  const rawOver = full.replace('first', `${CWD}/x`)
+  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined), shellPermission('cat /private/other/note.txt')]) {
+    const r = rig()
+    r.setPending([ask])
+    const row = (await r.work.threadReadForPhone({ id: key })).turns.find(turn => turn.type === 'approval')!
+    assert.equal(row.allowAtDesk, true)
+    assert.doesNotMatch(row.command, /界|layout layout|sk-abc|\/private\/other/)
+    await assert.rejects(r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' }), /too long or too sensitive/)
+    assert.equal(r.responded.length, 0)
+    await r.work.approvalDecide({ id: row.id, session: key, allow: false })
+    assert.equal(r.responded[0]?.decision.optionId, 'deny')
+  }
+})
+
+test('many waiting commands leave the workspace snapshot small and the thread bounded', async () => {
+  const r = rig()
+  const full = `echo "${'界 '.repeat(1_996)}x"`
+  assert.equal(full.length, 4_000)
+  const before = await r.work.snapshot()
+  r.setPending(Array.from({ length: 200 }, (_, i) => command(full, { id: approvalId(`ask-${i}`) })))
+  assert.deepEqual(await r.work.snapshot(), before, 'command bodies are read only when the conversation is opened')
+  const thread = await r.work.threadReadForPhone({ id: key })
+  assert.equal(thread.status, 'asksYou')
+  assert.ok(Buffer.byteLength(JSON.stringify(thread)) <= 512 * 1024)
+  const approvals = thread.turns.filter(row => row.type === 'approval')
+  assert.ok(approvals.length >= 3 && approvals.length < 200)
+  assert.equal(approvals.at(-1)?.id, phoneApprovalId('ask-199'))
+  assert.ok(approvals.every(row => row.command === full && row.allowAtDesk === undefined))
 })
 
 test('a change is high risk when it deletes, leaves the project, touches code that runs later, or widens the sandbox', () => {
@@ -893,7 +949,7 @@ test('a phone reads the command a conversation would serve, and can allow that o
   assert.equal(r.responded[0]?.decision.optionId, 'allow')
 
   // One the card would cut short, or that may hold a secret, is not allowed unread, and the secret stays at the desk.
-  for (const value of [`npm run dev -- ${'--flag '.repeat(100)}`, 'npm run dev -- sk-abcdefghijklmnop']) {
+  for (const value of [`npm run dev -- ${'--flag '.repeat(580)}`, 'npm run dev -- sk-abcdefghijklmnop']) {
     const desk = rig()
     desk.setPending([server(value)])
     const shown = (await desk.work.threadRead({ id: key })).turns[0] as any

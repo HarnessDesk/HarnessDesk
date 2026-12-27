@@ -1513,8 +1513,11 @@ are readable. The four Run methods `workspace/session/rename`,
 reuse the desk handlers with scrubbed failures. Only unarchive (`archived: false`)
 and delete accept archived ids; rename and pin require active conversations.
 Team-owned session ids are refused. Delete is offered per row only when that
-agent moves conversations to the Trash. Approval
-decisions retain the separate Answer grant and the existing approval path.
+agent moves conversations to the Trash. Command approvals show up to 4,000
+characters in the conversation, including line breaks. Longer commands and
+commands that may contain secrets are reviewed on the desk. The workspace
+snapshot carries only summaries, and the thread retains its byte budget.
+Approval decisions use the separate Answer grant.
 A paired device has a kind, fixed by the button the person pressed to make
 its code: a phone, a browser, or an assistant connected through the person's
 account. A browser gets `read` when it pairs, and Start work and Answer only by its

@@ -110,8 +110,8 @@ export interface PermissionApproval extends ApprovalBase {
   readonly step?: ApprovalStep
   /**
    * The shell line itself when `asks` is `command`, as the agent sent it,
-   * line breaks and all, which a one-line summary cannot carry. For the
-   * dialog only: policy, a Lead and the phone read the summary.
+   * line breaks and all, which a one-line summary cannot carry. Approval
+   * cards use it for display. Policy and the Lead read the summary.
    */
   readonly command?: string
   readonly options: readonly ApprovalOption[]

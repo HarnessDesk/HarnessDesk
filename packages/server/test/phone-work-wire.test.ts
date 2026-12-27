@@ -466,6 +466,26 @@ test('a phone decides once or for the session through the window’s own answer,
   } finally { await d.done() }
 })
 
+test('the phone wire delivers a 4,000-character command whole and takes Allow once', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'answer'])
+    const approval = asked()
+    assert.ok(approval.type === 'command')
+    const command = `echo "${'check this line\n'.padEnd(3_989, 'a b ')}done"`
+    assert.equal(command.length, 4_000)
+    d.state.pending = [{ ...approval, command }]
+    const { result } = await phone.request('workspace/thread/read', { id: KEY })
+    const shown = result.turns.find((turn: { type: string }) => turn.type === 'approval')
+    assert.equal(shown.command, command)
+    assert.equal(shown.allowAtDesk, undefined)
+    const decision = await phone.request('workspace/approval/decide', { id: shown.id, session: KEY, allow: true, scope: 'once' })
+    assert.deepEqual(decision.result, {})
+    assert.equal(d.state.responded[0]?.decision.optionId, 'allow')
+    phone.close()
+  } finally { await d.done() }
+})
+
 test('a listening phone gets the snapshot when the work changes, once for a change, and never for what did not', async () => {
   const d = await door()
   try {
