@@ -556,7 +556,11 @@ export const create = async (
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
     options.beforeAdd?.()
     await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
-      .catch((error: unknown) => { throw notMade(error) })
+      .catch(async (error: unknown) => {
+        // The branch is made before its folder. Left behind, it takes the name from the next try.
+        await git(main, ['update-ref', '-d', `refs/heads/${branch}`, target.at]).catch(() => undefined)
+        throw notMade(error)
+      })
     return { path, branch }
   })
   // The base is resolved to a commit id so the checkout is exactly that

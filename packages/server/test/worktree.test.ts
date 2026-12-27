@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -118,6 +118,18 @@ test('a worktree that cannot be made says why, not the git command', async (t) =
       return true
     })
   }
+})
+
+test('a start whose folder cannot be made leaves no branch to take the name from the next try', { skip: process.platform === 'win32' }, async (t) => {
+  const { repo, stateDir, worktrees } = await fixture(t)
+  const home = await worktreeHome(repo, stateDir)
+  await mkdir(home, { recursive: true })
+  await chmod(home, 0o500)
+  try {
+    await assert.rejects(worktrees.create(repo, { name: 'reviews' }), /^Error: Could not make the worktree: .*Permission denied/)
+  } finally { await chmod(home, 0o700) }
+  assert.equal(await git(repo, 'branch', '--list', 'harnessdesk/*'), '')
+  assert.equal((await worktrees.create(repo, { name: 'reviews' })).branch, 'harnessdesk/reviews')
 })
 
 test('automatic checkouts prefer the remote default over a local main branch', async (t) => {
