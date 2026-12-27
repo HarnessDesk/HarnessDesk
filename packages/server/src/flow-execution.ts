@@ -1779,6 +1779,7 @@ export class FlowExecutions {
         }
         throw error
       }
+      await this.#resumeOtherSeats(id, String(seat.id))
       return this.#projectExecution(this.#get(id))
     })
   }
@@ -1798,6 +1799,7 @@ export class FlowExecutions {
         const seating = this.#seatingOf(now, runtime, sessionId)
         if (seating && now.state === 'stalled' && now.reason === questionStall(seating.card, QUESTION_STOP)) {
           await this.#put({ ...now, state: 'running', reason: null })
+          await this.#resumeOtherSeats(run.id, seating.seat)
         }
       })
       return
@@ -1866,7 +1868,27 @@ export class FlowExecutions {
     // The old question closes as answered before the turn that carries the answer begins.
     await settle()
     await this.#deliverAnswer(id, seat, card.id, round, index, binding, { card: card.id, seat: String(seat.id), ...words, at: this.#now() })
+    await this.#resumeOtherSeats(id, String(seat.id))
     return true
+  }
+
+  /**
+   * The stop on a question dropped every other Seat's later look, and whatever
+   * ended while the Run was stopped was not acted on: each open card is looked
+   * at again once the Run goes on (#2956). The answer is already delivered, so
+   * a failure here is never reported as the answer's.
+   */
+  async #resumeOtherSeats(id: string, answeredSeat: string | null): Promise<void> {
+    for (const operation of this.#openCardSeatings(id)) {
+      if (operation.seat === answeredSeat) continue
+      try {
+        await this.#keepMoving(id, operation, 'turn-ended')
+      } catch (error) {
+        this.#port.log('a Seat could not be looked at again after an answer', {
+          run: id, card: operation.card, error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
   }
 
   async #deliverAnswer(
@@ -6251,10 +6273,13 @@ export class FlowExecutions {
     return true
   }
 
-  /** The running Run this conversation is seated in, with the operation that seated it. */
-  #seated(runtime: string, sessionId: string): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
+  /** Find the Run whose Seat this is. Order observations can outlive a question's stall. */
+  #seated(runtime: string, sessionId: string, observeQuestionStall = false): { readonly run: string; readonly operation: FlowOperation; readonly seat: SeatRecord } | null {
     for (const run of this.#runs.values()) {
-      if (run.state !== 'running') continue
+      if (run.state !== 'running') {
+        if (!observeQuestionStall || run.state !== 'stalled' || this.#continued(run)) continue
+        if (!run.keptAnswer && !run.rounds.some(round => round.cards.some(card => run.reason === questionStall(card, QUESTION_STOP)))) continue
+      }
       for (const operation of run.operations) {
         const seat = operation.kind === 'seat' && operation.seat ? this.#port.seatOf(operation.seat) : null
         if (seat?.session.runtime === runtime && seat.session.sessionId === sessionId) return { run: run.id, operation, seat }
@@ -6265,7 +6290,7 @@ export class FlowExecutions {
 
   /** A pane may close before the host hears the start of the turn the agent accepted. */
   orderPending(runtime: string, sessionId: string): boolean {
-    const found = this.#seated(runtime, sessionId)
+    const found = this.#seated(runtime, sessionId, true)
     return !!found && !found.seat.closed && this.#orders.get(String(found.seat.id))?.turn !== undefined && this.#orderOut(found.seat)
   }
 
@@ -6275,7 +6300,7 @@ export class FlowExecutions {
    * Run. The running IDs are read before the registry detaches the agent.
    */
   async agentStopped(runtime: string, sessionId: string, cutOff: boolean, runningTurns?: readonly string[]): Promise<void> {
-    const found = this.#seated(runtime, sessionId)
+    const found = this.#seated(runtime, sessionId, true)
     if (!found) return
     const key = String(found.seat.id)
     // Read now, before the program is back and something newer is sent.
