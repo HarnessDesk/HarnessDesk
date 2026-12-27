@@ -49,6 +49,8 @@ it('opens the Board’s same attempt dialog from a waiting person judge', async 
   expect(candidates).toHaveBeenCalledWith('run-comparison', 5)
   const question = document.querySelector('[role="dialog"]')!
   expect(question.textContent).toContain('Choose the attempt this step answers for.')
+  expect([...question.querySelectorAll('[role="radio"]')].map(row => [...row.querySelectorAll('[data-slot="chip"]')]
+    .map(chip => chip.textContent).filter(text => text?.startsWith('verify:')))).toEqual([['verify: Pass'], ['verify: Fail']])
   const radio = question.querySelector<HTMLButtonElement>('[role="radio"]')!
   await act(async () => radio.click())
   const confirm = [...question.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Record answer')!

@@ -576,7 +576,9 @@ const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject,
   facts
     .filter((view) =>
       view.freshness.state === 'fresh' && !view.record.restored &&
-      (view.record.card?.id === subject.card || (includeChecks && view.record.fact.kind === 'check' && view.record.fact.at === subject.at)),
+      (view.record.card?.id === subject.card || (includeChecks && view.record.fact.kind === 'check' &&
+        view.record.fact.at === subject.at && view.record.checkout?.cwd === subject.checkout.cwd &&
+        view.record.checkout.branch === subject.checkout.branch)),
     )
     .map((view) => view.record.id)
 

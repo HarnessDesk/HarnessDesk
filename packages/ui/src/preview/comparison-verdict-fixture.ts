@@ -99,7 +99,8 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
       if (sample.has('hold-attempts')) await new Promise<void>(resolve => window.addEventListener('show-fixture-attempts', () => resolve(), { once: true }))
       return input.evidence!.cards.filter(card => card.card <= 2).map(card => {
         const diff = card.facts.find(view => view.record.fact.kind === 'diff')!.record
-        return { id: `candidate-${card.card}`, card: card.card, ...(unchanged(card.card) ? { unchanged: true as const } : {}), at: unchanged(card.card) ? 'a'.repeat(40) : diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: [], holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
+        const checks = evidence.cards.find(one => one.card === card.card + 2)?.facts ?? []
+        return { id: `candidate-${card.card}`, card: card.card, ...(unchanged(card.card) ? { unchanged: true as const } : {}), at: unchanged(card.card) ? 'a'.repeat(40) : diff.fact.kind === 'diff' ? diff.fact.to : '', branch: `attempt-${card.card}`, evidence: checks.map(view => view.record.id), holder: SIDE_BY_SIDE_MEMBERS[card.card - 1]!.nickname,
           ...(noChange ? { outcomes: [unchanged(card.card) ? 'accepted' : 'merged'] } : {}),
           ...(noChange && !person && card.card === 1 ? { recommended: true as const } : {}),
           ...(scene === 'review-again' && card.card === 2 ? { unreviewed: { approved: 'c'.repeat(40) } } : {}) }

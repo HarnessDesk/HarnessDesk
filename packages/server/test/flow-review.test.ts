@@ -348,6 +348,20 @@ for (const changed of ['stopped', 'revision'] as const) test(`a person merge rec
   assert.equal(port.facts_.get('goal-1')?.length ?? 0, 0)
 })
 
+test('a person choosing between attempts at the same commit sees the check from each attempt’s checkout', async () => {
+  const port = new FakePort()
+  const subjects = ['a', 'b'].map((name, i) => ({
+    card: i + 1, round: 1, at: SHA_A, checkout: { cwd: `/repo/attempt-${name}`, branch: `attempt-${name}` },
+  }))
+  port.personBindings.set('run-1\u00005', { goal: 'goal-1', seat: PERSON_REVIEWER_ID, answers: ['picked'], round: 3, subjects })
+  port.facts_.set('goal-1', subjects.map((subject, i) => ({
+    id: `verify-${i + 1}`, card: { board: 'goal-1', id: i + 3 }, checkout: subject.checkout, round: 2, observedAt: 1,
+    fact: { kind: 'check', name: 'verify', run: 'npm test', exit: 0, timedOut: false, at: SHA_A, dirty: false, tail: '' },
+  })))
+  const candidates = await new FlowReview(port).personCandidates('run-1', 5)
+  assert.deepEqual(candidates.map(candidate => candidate.evidence), [['verify-1'], ['verify-2']])
+})
+
 test('a person review records the stable person marker on a held candidate and refuses stale, unknown, and conflicting choices', async () => {
   const port = new FakePort()
   const binding: ReviewBinding = {

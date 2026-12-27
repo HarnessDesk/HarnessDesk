@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { attemptDestination, attemptLabel as labelOf, attemptLanding, changeStart, landedNote, mergeQuestion, personAnswerWords, sameCandidate, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
-import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
+import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, InlineParts, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { findingState, moreLeft } from '../lib/findings'
 import { stepDoor } from '../lib/needs-you'
@@ -266,22 +266,24 @@ export const PersonStepDialog = ({ room, intent, role, mode, initialAnswer, onCl
                   const whole = chosen && (readWhole || reviewDialog.candidates.length > 1)
                   const where = `${candidate.at} · ${candidate.branch ?? 'detached'}`
                   const evidenceIds = new Set(candidate.evidence)
-                  const checkFacts = (snapshot.boardEvidence.get(room)?.cards.flatMap((one) => one.facts) ?? [])
-                    .filter((view) => evidenceIds.has(view.record.id) && view.record.fact.kind === 'check')
+                  const checks = new Map<string, { id: string; at: number; result: string }>()
+                  for (const { record } of snapshot.boardEvidence.get(room)?.cards.flatMap((one) => one.facts) ?? []) {
+                    if (!evidenceIds.has(record.id) || record.fact.kind !== 'check') continue
+                    const { name, timedOut, exit } = record.fact
+                    if ((checks.get(name)?.at ?? -Infinity) > record.observedAt) continue
+                    checks.set(name, { id: record.id, at: record.observedAt, result: timedOut ? 'Timed out' : exit === 0 ? 'Pass' : 'Fail' })
+                  }
                   return (
                     <RowChoice
                       key={candidate.id}
                       title={(
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate" title={sanitizeText(candidateHolder)}>{attemptLabel(candidate.card)} · {sanitizeText(model ?? candidateHolder)}</span>
+                        <InlineParts>
+                          <Text role="row" className="wrap-anywhere" title={sanitizeText(candidateHolder)}>{attemptLabel(candidate.card)} · {sanitizeText(model ?? candidateHolder)}</Text>
                           {model && !oneHolder && <Chip tone="neutral">{sanitizeText(candidateHolder)}</Chip>}
                           {role.unchanged && candidate.unchanged && <Chip tone="neutral">No changes</Chip>}
-                          {checkFacts.map((view) => {
-                            if (view.record.fact.kind !== 'check') return null
-                            const result = view.record.fact.timedOut ? 'Timed out' : view.record.fact.exit === 0 ? 'Pass' : 'Fail'
-                            return <Chip key={view.record.id} tone={result === 'Pass' ? 'success' : 'danger'}>{`${view.record.fact.name}: ${result}`}</Chip>
-                          })}
-                        </span>
+                          {[...checks].map(([name, { id, result }]) =>
+                            <Chip key={id} tone={result === 'Pass' ? 'success' : 'danger'}>{`${name}: ${result}`}</Chip>)}
+                        </InlineParts>
                       )}
                       desc={candidate.reviewTarget
                         ? <span>{candidate.reviewTarget.repository} #{candidate.reviewTarget.number}: head {candidate.reviewTarget.head} against {candidate.reviewTarget.baseRef} at {candidate.reviewTarget.baseTip}; not an integrated merge tree</span>
