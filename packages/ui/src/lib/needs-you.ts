@@ -187,6 +187,7 @@ const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation
   return {
     // What a running command is asked to take is the input, and what is approved is that.
     ...(approval.type === 'command' ? { code: approval.kind === 'stdin' ? approval.input ?? approval.command : approval.command } : {}),
+    ...(approval.type === 'permission' && approval.asks === 'tool' ? { code: approval.facts?.map(fact => `${fact.label}: ${fact.value}`).join('\n') } : {}),
     ...(approval.type === 'command' ? { folder: approval.cwd } : {}),
     ...(approval.type === 'command' && approval.kind === 'stdin' ? { inputTo: { command: approval.command } } : {}),
     ...(approval.reason ? { reason: approval.reason } : {}),

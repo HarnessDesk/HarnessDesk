@@ -16828,7 +16828,7 @@ export class Host {
         return
       }
       const approval = event.approval
-      if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
+      if (approval.type === 'command' && approval.kind !== 'stdin' || approval.type === 'permission' && approval.asks !== 'tool' && !String(approval.id).startsWith('held-')) {
         const write = parseGitCommand(approval.type === 'command' ? approval.command : approval.summary)
         const record = this.registry.get(runtime, approval.sessionId)
         const root = record?.shellCheckout?.project ?? record?.session.cwd
@@ -17415,6 +17415,8 @@ export class Host {
     if (approval.type === 'command' && approval.kind === 'stdin') return false
     const verdict = this.#judgedByLimits(runtime, approval)
     if (verdict.kind === 'decline') return this.#declineForGrant(runtime, approval, verdict.reason)
+    // An MCP invocation needs a fresh decision. Its message is neither a shell line nor a policy subject.
+    if (approval.type === 'permission' && approval.asks === 'tool') return false
     const denyOnly = verdict.kind === 'person'
     if (approval.type === 'command' || approval.type === 'permission' && !String(approval.id).startsWith('held-')) {
       const command = approval.type === 'command' ? approval.command : approval.summary

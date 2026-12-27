@@ -217,6 +217,11 @@ export class ApprovalRouter {
       }
 
       case 'permission': {
+        if (entry.approval.type === 'permission' && entry.approval.asks === 'tool') {
+          return decision.type === 'option'
+            ? entry.rawDecisions.get(decision.optionId) ?? { action: 'decline', content: null, _meta: null }
+            : { action: decision.type === 'cancel' ? 'cancel' : 'decline', content: null, _meta: null }
+        }
         if (decision.type !== 'option') return { permissions: {}, scope: 'turn' }
         const raw = entry.rawDecisions.get(decision.optionId) as
           | {

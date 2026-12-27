@@ -24,6 +24,9 @@ export const threadProjection = (thread: PhoneWorkThread): ThreadProjection | un
   (thread as PhoneWorkThread & { readonly [projectionKey]?: ThreadProjection })[projectionKey]
 
 export type PhoneApprovalTurn = Extract<PhoneWorkTurn, { type: 'approval' }>
+export const TOOL_APPROVAL_TITLE = 'Run this tool?'
+// Both remote clients must be able to show the same complete tool request. The browser's `why` field takes 2,000 characters.
+const TOOL_APPROVAL_LIMIT = 2_000
 
 /** Domain-tagged UTF-16 preserves distinct code units; uniqueness relies on full SHA-256 collision resistance.
  * Hashing keeps provider IDs out of the phone projection; it is not encryption against guessing an input. */
@@ -669,6 +672,18 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
     readable = false
     command = `${commandTitle(approval.command)} (what is typed is hidden)`
     highRisk = true
+  } else if (approval.type === 'permission' && approval.asks === 'tool') {
+    title = TOOL_APPROVAL_TITLE
+    const facts = approval.facts ?? []
+    const details = facts.map(fact => `${fact.label}: ${fact.value}`).join('\n')
+    const reason = approval.reason ?? ''
+    const whole = [details, reason].filter(Boolean).join('\n')
+    // As with a command, the same assessment is used to draw the card and to take its answer.
+    readable = details !== '' && facts.every(fact => fact.full === undefined) &&
+      whole.length <= TOOL_APPROVAL_LIMIT && !hasSecret(whole) && scrubText(whole, TOOL_APPROVAL_LIMIT) === whole
+    command = readable ? details : 'Review the tool details on the desk.'
+    why = readable ? reason : ''
+    highRisk = true
   } else if (approval.type === 'permission' && approval.asks === 'command') {
     title = 'Run a command'
     const view = approval.command === undefined ? null : commandForApproval(approval.command, approval.cwd, context.home, hasSecret)
@@ -750,6 +765,7 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
       // shown (a prefix the agent picks, in its global rules), which a phone cannot show. decisions.md, 2026-12-08.
       // A refusal that ends the turn says so, as the desk's button does, rather than reading as a plain Deny.
       ...(deny?.intent === 'cancel' ? { denyLabel: scrub(deny.label, 40) || 'Cancel turn' } : {}),
+      ...(approval.type === 'permission' && approval.asks === 'tool' && deny ? { denyLabel: 'Decline' } : {}),
     },
   }
 }
