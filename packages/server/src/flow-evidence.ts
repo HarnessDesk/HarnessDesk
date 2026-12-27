@@ -577,8 +577,9 @@ const candidateEvidence = (facts: readonly EvidenceView[], subject: FlowSubject,
     .filter((view) =>
       view.freshness.state === 'fresh' && !view.record.restored &&
       (view.record.card?.id === subject.card || (includeChecks && view.record.fact.kind === 'check' &&
-        view.record.fact.at === subject.at && view.record.checkout?.cwd === subject.checkout.cwd &&
-        view.record.checkout.branch === subject.checkout.branch)),
+        // A check that names no checkout (an earlier version's, say) is still about this commit.
+        view.record.fact.at === subject.at && (!view.record.checkout ||
+          (view.record.checkout.cwd === subject.checkout.cwd && view.record.checkout.branch === subject.checkout.branch)))),
     )
     .map((view) => view.record.id)
 
