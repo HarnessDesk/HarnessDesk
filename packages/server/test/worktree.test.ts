@@ -104,6 +104,22 @@ test('checkouts asked for at once under one name each take their own', async (t)
   assert.equal((await worktrees.create(repo, { name: 'lost' })).branch, 'harnessdesk/lost')
 })
 
+test('a worktree that cannot be made says why, not the git command', async (t) => {
+  const { repo, worktrees } = await fixture(t)
+  // A person's own branch of this name leaves no room for branches under it.
+  await git(repo, 'branch', 'harnessdesk')
+  for (const [options, why] of [
+    [{ name: 'reviews' }, /^Could not make the worktree: .*harnessdesk/],
+    [{ name: 'reviews', base: 'no-such-branch' }, /^Could not make the worktree: /],
+  ] as const) {
+    await assert.rejects(worktrees.create(repo, options), (error: Error) => {
+      assert.match(error.message, why)
+      assert.doesNotMatch(error.message, /Command failed|core\.hooksPath/)
+      return true
+    })
+  }
+})
+
 test('automatic checkouts prefer the remote default over a local main branch', async (t) => {
   const { repo, worktrees } = await fixture(t)
   await writeFile(join(repo, 'shared.txt'), 'remote default\n')

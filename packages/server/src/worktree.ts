@@ -15,6 +15,7 @@ import { HARDENED_GIT_CONFIG } from './git-hardening.js'
 import { automaticCheckout, readGit } from './git-read.js'
 import { commonDir } from './git-ops.js'
 import { withGitMutation } from './git-mutation.js'
+import { gitReason } from './git-reason.js'
 import { mergeBack, mergeState } from './merge-back.js'
 import { pathWithin, worktreePathKey } from './path-identity.js'
 
@@ -507,6 +508,11 @@ const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
   return turn
 }
 
+/** git's own reason a worktree could not be made, without the command around it. A refusal of ours is said as it is. */
+const notMade = (error: unknown): unknown => error instanceof Error && error.message.startsWith('Command failed')
+  ? new Error(`Could not make the worktree: ${gitReason(error)}`, { cause: error })
+  : error
+
 /**
  * Creates a worktree on a new branch from the repository's current HEAD (or
  * `base`). The branch is namespaced `harnessdesk/` so it is recognisable in
@@ -522,7 +528,7 @@ export const create = async (
   await mkdir(home, { recursive: true })
 
   const base = await chooseBase(main, options)
-  const target = await automaticCheckout(main, base ?? 'HEAD')
+  const target = await automaticCheckout(main, base ?? 'HEAD').catch((error: unknown) => { throw notMade(error) })
   const upstream = await remoteTrackingBase(main, base ?? 'HEAD')
   const { path, branch } = await namingInTurn(main, async () => {
     // Taken names are every local branch, not just the ones a worktree has
@@ -550,6 +556,7 @@ export const create = async (
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
     options.beforeAdd?.()
     await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
+      .catch((error: unknown) => { throw notMade(error) })
     return { path, branch }
   })
   // The base is resolved to a commit id so the checkout is exactly that
@@ -576,7 +583,7 @@ export const create = async (
     // there (it moved on, so it is no longer only ours).
     const kept = await git(main, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
     if (!kept) await git(main, ['config', '--remove-section', `branch.${branch}`]).catch(() => undefined)
-    throw error
+    throw notMade(error)
   }
   return { path, branch, head: (await git(path, ['rev-parse', 'HEAD'])).trim(), isMain: false, managed: true }
 }
@@ -729,7 +736,7 @@ export const createDetached = async (
       const limit = timeout >= 60_000 ? `${timeout / 60_000} minutes` : `${timeout} ms`
       throw new Error(`Cutting the checkout took longer than ${limit}.`, { cause: error })
     }
-    throw error
+    throw notMade(error)
   }
   return path
 }
