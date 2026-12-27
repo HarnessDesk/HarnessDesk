@@ -65,10 +65,13 @@ export const LeadSignIns = ({ agents, onSettings }: { readonly agents: readonly 
  * Asked once, when the Lead first has work under way: may its agent go on while nobody is there? Off until the person
  * says so, and either answer stands until they change it in Settings › Lead.
  */
-export const LeadAwayQuestion = ({ state, label }: { readonly state: LeadState; readonly label: string }) => {
+export const LeadAwayQuestion = ({ state, label, working }: { readonly state: LeadState; readonly label: string; readonly working: boolean }) => {
   const store = useStore(), agent = leadAwayQuestion(state.agent, state.work)
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
-  if (!agent) return null
+  // It waits for the reply to end: coming in under it moved Stop from under the pointer, and took the press. Once here, it stays.
+  const [asked, setAsked] = useState<string | null>(null)
+  if (agent && !working && asked !== agent.id) setAsked(agent.id)
+  if (!agent || asked !== agent.id) return null
   const answer = async (on: boolean) => {
     if (busy) return
     setBusy(true); setError(null)

@@ -38,8 +38,8 @@ export const MANAGER_OVERRIDES: readonly string[] = Object.freeze([
   'project_doc_max_bytes=0',
   'skills.include_instructions=false',
   'agents.enabled=false',
-  ...['apps', 'browser_use', 'code_mode', 'computer_use', 'goals', 'hooks', 'image_generation', 'js_repl', 'memories', 'multi_agent', 'plugins', 'remote_plugin', 'shell_snapshot', 'shell_tool',
-    'skill_mcp_dependency_install', 'tool_suggest', 'view_image']
+  ...['apps', 'browser_use', 'code_mode', 'code_mode_host', 'computer_use', 'goals', 'hooks', 'image_generation', 'js_repl', 'memories', 'multi_agent', 'plugins', 'remote_plugin', 'shell_snapshot', 'shell_tool',
+    'skill_mcp_dependency_install', 'sleep_tool', 'tool_suggest', 'view_image']
     .map(feature => `features.${feature}=false`),
 ])
 
@@ -50,8 +50,8 @@ export const MANAGER_CONTROL: ManagerControl = Object.freeze({
 /** Codex reserves some namespaces for its own tools; the desk's prefix can meet none of them (`NAMESPACE_PREFIX`). */
 const NAMESPACE = 'hd_desk'
 
-/** What a thread may show without having done anything outside the tools it was handed. */
-const HARMLESS: ReadonlySet<string> = new Set(['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction'])
+/** What a thread may show without having done anything outside the tools it was handed. A wait touches nothing, so a build without its switch may still wait. */
+const HARMLESS: ReadonlySet<string> = new Set(['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction', 'sleep'])
 
 /** The approvals that mean Codex reached for something this thread must not have. */
 const REACHED: Readonly<Record<string, string>> = Object.freeze({

@@ -400,7 +400,7 @@ export const LeadPage = ({ initialGoal = '', focus = null, nonce }: { readonly i
         {(state.waitReason === 'lead-handback-limit' || state.waitReason === 'lead-repair-recovery-failed') && <LeadCards {...cardProps} cards={[]} waitReason={state.waitReason} placement="thread" />}
         {pr && state.thread?.project && <PullRequestRecord root={state.thread.project.path} reference={{ repo: pr.repository, number: pr.number }} branch={pr.branch} />}
         {proofs.end.map(card => <LeadProofCard key={card.id} card={card} onAsk={ask} />)}
-        <LeadAwayQuestion state={state} label={label} />
+        <LeadAwayQuestion state={state} label={label} working={!!working} />
         {standIn && <Marker variant="separator" data-lead-stand-in={standIn.agent.id}><LeadAgentMark id={standIn.agent.id} />
           <MarkerContent>{`${label} now runs on ${standIn.agent.name}${standIn.until === undefined ? '' : ` until ${leadBackAt(standIn.until, Date.now())}`}`}</MarkerContent></Marker>}
         {working ? null : live}

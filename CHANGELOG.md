@@ -11,6 +11,8 @@ This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, 
 
 - **What an agent types in its browser stays in its browser**, forms inside a page included. When you stop the agent, it types nothing more. On a busy computer its words also stay behind the key it pressed before them.
 - **When an agent reloads the page in its browser, only that page reloads.** The whole HarnessDesk window did, and a message you were writing was cut off where you were. An agent can no longer close the app from there either.
+- **Dex keeps going when Codex pauses to wait.** With a current Codex, Dex could hand out work and then stop for good, saying its agent tried to do something other than manage.
+- **Stop stays where you reach for it while Dex works.** The question about working while you're away came in under the pointer and could take the press as its answer. It now waits until Dex has replied.
 - **You can type while an agent uses its browser.** Your words stay in the field you are in, also when the agent moves through its page.
 - **An approval no longer takes a key of the sentence you are typing.** One that opens while you type waits until you pause.
 - **Stop holds what is waiting.** A reply in the queue no longer goes out after you press Stop, on the Mac or on the phone, and Continue sends it. Stop also holds back work Dex was about to publish.

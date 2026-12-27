@@ -100,6 +100,15 @@ for (const [what, item] of [
   await assert.rejects(session.turn('Again', never), fails('breach', what))
 })
 
+test('a wait does nothing, so the agent goes on after it', async t => {
+  // Seen with Codex 0.173, whose wait is on by default: the Lead stopped for good while it waited for a chat it had started.
+  const { open } = await rig(t, [[{ item: { type: 'sleep', id: 'x', durationMs: 5000 } }, { say: 'Done.' }]])
+  const session = await open()
+  assert.equal((await session.turn('Go', never)).text, 'Done.')
+  assert.ok(!session.ended)
+  assert.ok(MANAGER_OVERRIDES.includes('features.sleep_tool=false'))
+})
+
 test('an approval it asks for is refused, and ends the session', async t => {
   const { open } = await rig(t, [[{ ask: 'item/commandExecution/requestApproval' }, { say: 'Done.' }]])
   await assert.rejects((await open()).turn('Go', never), fails('breach', 'commandExecution'))
