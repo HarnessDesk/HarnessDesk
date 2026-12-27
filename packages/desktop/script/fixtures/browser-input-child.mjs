@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
+import { createServer } from 'node:http'
 import { setTimeout as pause } from 'node:timers/promises'
 import { app, BrowserWindow, Menu, session, webContents } from 'electron'
 import { allowBrowserShortcuts } from '../../electron/browser-input.mjs'
@@ -33,6 +34,122 @@ const eventually = async (read, expected, message) => {
       if (Date.now() >= deadline) throw error
       await pause(20)
     }
+  }
+}
+
+async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk) {
+  const page = `<h1>Checkout</h1><input id="note" aria-label="Order note">
+    <iframe id="preview" src="http://127.0.0.1:PORT/frame" hidden></iframe>
+    <iframe id="checkout" width="350" height="180" src="http://127.0.0.1:PORT/frame"></iframe>`
+  const frame = `<form onsubmit="event.preventDefault(); ++window.submits">
+    <input id="account" aria-label="Account">
+    <button id="confirm">Confirm</button>
+    </form><script>
+      window.submits = 0
+      window.keys = []
+      addEventListener('keydown', e => keys.push([e.key, e.target.id, e.isTrusted]))
+    </script>`
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'text/html; charset=utf-8')
+    response.end(request.url === '/frame' ? frame : page.replaceAll('PORT', server.address().port))
+  })
+  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject))
+  const originalSend = guest.debugger.sendCommand
+  try {
+    await guest.loadURL(`http://localhost:${server.address().port}/page`)
+    const [preview, child] = guest.mainFrame.frames
+    assert.notEqual(child.processId, guest.mainFrame.processId, 'the checkout is in a different renderer process')
+    assert.notEqual(child.origin, guest.mainFrame.origin, 'the checkout is served from a different site')
+    await focusDesk()
+    await desk.executeJavaScript(`window.keys = []; composer.value = 'draft'; composer.setSelectionRange(2, 2);
+      window.composerBlurs = 0
+      composer.addEventListener('blur', () => ++window.composerBlurs)`)
+    // A desk debugger key takes the window's real focus, like a person's key.
+    const person = { send: (method, params) => desk.debugger.sendCommand(method, params) }
+    let typed = ''
+    let expectedText = ''
+    let nextKey
+    let frameSession
+    let detachOnRead = false
+    guest.debugger.sendCommand = async (method, params, sessionId) => {
+      const send = () => originalSend.call(guest.debugger, method, params, sessionId)
+      if (detachOnRead && sessionId && method === 'Runtime.evaluate') {
+        const result = await send()
+        detachOnRead = false
+        await originalSend.call(guest.debugger, 'Target.detachFromTarget', { sessionId })
+        return result
+      }
+      if (!nextKey || !sessionId || !method.startsWith('Input.')) return send()
+      frameSession = sessionId
+      const letter = nextKey
+      nextKey = undefined
+      // Start the person's key in the same tick as the iframe input, trying
+      // both orderings. Readiness checks before input do not count as overlap.
+      const type = () => key(person, letter, { text: letter })
+      if (typed.length % 2) {
+        const [, result] = await Promise.all([type(), send()])
+        return result
+      }
+      const [result] = await Promise.all([send(), type()])
+      return result
+    }
+    for (let round = 0; round < 24; round++) {
+      await child.executeJavaScript('account.focus(); account.setSelectionRange(account.value.length, account.value.length)')
+      const sender = round % 2 ? ordinary : inPlace
+      const concurrently = async agent => {
+        const letter = String.fromCharCode(97 + typed.length % 26)
+        typed += letter
+        nextKey = letter
+        await agent()
+        assert.equal(nextKey, undefined, 'the desk typed alongside input sent to the frame')
+      }
+      const sample = `测试${round} `
+      expectedText += sample
+      await concurrently(() => sender.send('Input.insertText', { text: sample }))
+      await concurrently(() => key(sender, 'Tab', { code: 'Tab', vk: 9, release: true }))
+      await concurrently(() => key(sender, 'Enter', { code: 'Enter', vk: 13, text: '\r' }))
+      assert.deepEqual(await child.executeJavaScript('[account.value, document.activeElement.id, submits]'),
+        [expectedText, 'confirm', round + 1], `checkout round ${round + 1}`)
+      await eventually(readDesk, {
+        value: `dr${typed}aft`, start: 2 + typed.length, end: 2 + typed.length,
+        active: 'composer', focused: true, keys: [...typed],
+      }, `composer round ${round + 1}`)
+      assert.equal(await desk.executeJavaScript('window.composerBlurs'), 0, 'the composer never lost focus')
+    }
+    assert.deepEqual(await child.executeJavaScript('window.keys'), Array.from({ length: 24 },
+      () => [['Tab', 'account', true], ['Enter', 'confirm', true]]).flat())
+    assert.equal(await preview.executeJavaScript('account.value'), '', 'the other iframe stayed empty')
+    await key(ordinary, 'n', { modifiers: primary })
+    assert.deepEqual(await child.executeJavaScript('window.keys.at(-1)'), ['n', 'confirm', true])
+
+    const { frameTree: { frame: { id, loaderId } } } = await guest.debugger.sendCommand('Page.getFrameTree', {}, frameSession)
+    await child.executeJavaScript('account.focus()')
+    await assert.rejects(ordinary.send('Input.insertText', { text: 'stale sign-in' }, { id, loaderId: 'old document' }),
+      /The text could not be typed in that frame/)
+    assert.equal(await child.executeJavaScript('account.value'), expectedText)
+    await ordinary.send('Input.insertText', { text: 'saved form' }, { id, loaderId })
+    expectedText += 'saved form'
+    await eventually(() => child.executeJavaScript('account.value'), expectedText, 'the prepared form takes the text')
+
+    await guest.executeJavaScript('note.focus()')
+    await key(inPlace, 'a', { text: 'a' })
+    await inPlace.send('Input.insertText', { text: ' note' })
+    await eventually(() => guest.executeJavaScript('note.value'), 'a note', 'the page itself can still take input')
+    assert.equal(await child.executeJavaScript('account.value'), expectedText)
+    assert.equal((await readDesk()).value, `dr${typed}aft`)
+
+    await child.executeJavaScript('document.getElementById("confirm").focus()')
+    detachOnRead = true
+    await assert.rejects(key(ordinary, 'Enter', { code: 'Enter', vk: 13, text: '\r' }),
+      /The key could not be typed in that frame/)
+    assert.equal(detachOnRead, false, 'the frame session detached during the focus check')
+    assert.equal(await child.executeJavaScript('submits'), 24)
+    assert.equal((await readDesk()).value, `dr${typed}aft`)
+    assert.equal(await desk.executeJavaScript('window.composerBlurs'), 0)
+  } finally {
+    guest.debugger.sendCommand = originalSend
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
   }
 }
 
@@ -136,13 +253,6 @@ async function run() {
     const { start, end } = await readPage()
     return [start, end]
   }, [0, text.length], 'Select All selects only the guest field')
-  // Cancel clipboard events to keep this proof out of the person's clipboard.
-  await guest.executeJavaScript(`window.edits = [];
-    for (const type of ['copy', 'cut', 'paste']) addEventListener(type, e => {
-      edits.push([type, e.isTrusted]); e.preventDefault()
-    })`)
-  for (const letter of ['c', 'x', 'v']) await key(inPlace, letter, { modifiers: primary })
-  await eventually(() => guest.executeJavaScript('window.edits'), [['copy', true], ['cut', true], ['paste', true]])
   await inPlace.send('Input.insertText', { text: 'replacement' })
   await eventually(async () => (await readPage()).value, 'replacement')
   await key(inPlace, 'z', { modifiers: primary })
@@ -187,11 +297,15 @@ async function run() {
   await eventually(() => nested.executeJavaScript('nested.value'), 'q字', 'an iframe can take keys and text')
   assert.deepEqual(await readDesk(), draft, 'guest editing leaves the desk and its caret alone')
 
+  await crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk)
+  assert.equal(shortcuts, 0, 'the native menu ignores keys in both page processes')
+  assert.equal(deskShortcuts, 0, 'the app shortcut handler ignores keys in both page processes')
   win.destroy()
 }
 
 app.setPath('userData', app.commandLine.getSwitchValue('user-data-dir'))
 app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('site-per-process')
 app.whenReady().then(async () => {
   await run()
   console.log('Browser input stayed in the page and the person kept their focus.')

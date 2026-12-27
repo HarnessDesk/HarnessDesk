@@ -3255,9 +3255,10 @@ conversation and back finds its pages where they were.
 
 An ordinary click on a transcript's HTTP(S) localhost or loopback link opens that conversation's Browser pane, where the person and agent can inspect the same page. A bare address on a bracketed IPv6 host (`http://[::1]:5173/`), which GFM's autolink leaves as text, is read as a link too. Modified clicks keep normal link navigation. The pane's **Open in default browser** offers the explicit handoff.
 
-An agent's keystrokes, typed text and saved sign-ins go to its page. When the
-agent clicks while you're writing a message, you can keep typing at the same
-spot. Menus the agent opens on the page stay open.
+An agent's keystrokes, typed text and saved sign-ins go to its page. The agent
+can also type in a form embedded from another site. When the agent clicks
+while you're writing a message, you can keep typing at the same spot. Menus
+the agent opens on the page stay open.
 
 **Device sizes** shows a tab's preset or the custom viewport its agent set. The
 pane fits a large page into the available space while the agent's screenshots

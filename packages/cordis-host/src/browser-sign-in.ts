@@ -145,7 +145,7 @@ export async function prepareSignIn(cdp: CdpSender): Promise<PreparedSignIn> {
           await check(frame)
           const text = kind === 'one-time code' ? values.code!() : values[kind]
           values.beforeInput(kind === 'username' ? undefined : text)
-          await cdp.send('Input.insertText', { text })
+          await cdp.send('Input.insertText', { text }, frame)
           filled.push(kind)
         }
         const last = filled.at(-1)
@@ -154,8 +154,8 @@ export async function prepareSignIn(cdp: CdpSender): Promise<PreparedSignIn> {
         await check(frame)
         values.beforeInput()
         const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
-        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' })
-        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' })
+        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' }, frame)
+        await cdp.send('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' }, frame)
         break
       }
       return filled
