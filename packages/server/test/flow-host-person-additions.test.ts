@@ -33,6 +33,10 @@ test('text added to a working seat follows its role on later cards and orders in
   const longer = 'Keep this prefix. ' + '🐈'.repeat(600)
   const input: UserContent[] = [deskContextContent(wrapContext('Git', 'Example branch')), { type: 'text', text: words }]
   await d.host.call('turn/steer', { ...scope, input })
+  const queuedWords = 'Check the session queue too.'
+  const queued = await d.host.call('turn/queue', { ...scope, input: [{ type: 'text', text: queuedWords }] })
+  assert.ok(queued.queuedId)
+  await d.host.call('turn/queue/now', { ...scope, id: queued.queuedId })
   await d.host.call('turn/steer', { ...scope, input: [{ type: 'text', text: 'Relayed by the Lead' }], relayed: true })
   const live = d.host.registry.get(scope.runtime, scope.sessionId)?.live
   assert.ok(live)
@@ -49,7 +53,7 @@ test('text added to a working seat follows its role on later cards and orders in
   const [later] = await claimed(d, run.goal, 'writer', 1)
   assert.ok(later && later.id !== writer.id)
   const additions = later.personAdditions
-  assert.ok(typeof additions === 'string' && additions.startsWith(`${words}\n\nKeep this prefix. `))
+  assert.ok(typeof additions === 'string' && additions.startsWith(`${words}\n\n${queuedWords}\n\nKeep this prefix. `))
   assert.ok(additions.endsWith('🐈…') && additions.length <= 1_000, 'the text is bounded without breaking the last character')
   const stored = executionOf(JSON.parse(await readFile(join(d.stateDir, 'flows-v2', `${encodeURIComponent(run.id)}.json`), 'utf8')))
   assert.equal(stored.personAdditions?.['writer']?.map(entry => entry.text).join('\n\n'), additions)
@@ -59,6 +63,7 @@ test('text added to a working seat follows its role on later cards and orders in
   laterSession.finish()
   const order = await whenChanged(d, () => orders.find(text => text.startsWith(`Card #${later.id} `)) ?? null, 'the later card order')
   assert.ok(order.includes(`Added by the person\n${words}`))
+  assert.ok(order.includes(queuedWords), 'the later order carries the words sent from the queue')
   assert.doesNotMatch(order, /Example branch|Relayed by the Lead|Refused addition/)
 
   await d.host.call('flow/execution/stop', { run: run.id, reason: 'Start a fresh Run' })

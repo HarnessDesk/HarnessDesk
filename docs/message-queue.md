@@ -86,7 +86,8 @@ turn goes when that turn ends cleanly. The Lead can send a new follow-up once
 the person has spoken to it again. The attempted message stays readable in
 the conversation and only a fresh send can deliver those words again.
 
-A Team seat's queue belongs to its Team and is not shown or moved from a phone.
+A phone or browser can see a Team seat's waiting messages and take back
+individual replies the person wrote.
 
 ### Sending later
 

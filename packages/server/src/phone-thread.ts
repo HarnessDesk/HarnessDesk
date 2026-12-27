@@ -1295,7 +1295,7 @@ const QUEUE_SHOWN = 20, QUEUE_TEXT = 600
  * A session's waiting messages as a phone lists them: each one's own words with any context envelope taken out
  * (scrubbed like transcript text), or what it carries when it has none, and when it goes. Null while nothing waits.
  */
-export const phoneQueue = (queue: SessionQueue, now: number): PhoneWorkQueue | null => {
+export const phoneQueue = (queue: SessionQueue, now: number, seat: boolean): PhoneWorkQueue | null => {
   if (queue.messages.length === 0 && !queue.unconfirmedSend) return null
   const replies = queue.messages.slice(0, QUEUE_SHOWN).map((message): PhoneQueuedReply => {
     const split = splitContextContent(message.input)
@@ -1310,6 +1310,7 @@ export const phoneQueue = (queue: SessionQueue, now: number): PhoneWorkQueue | n
       ...(photos > 0 ? { photos } : {}),
       ...(message.sendAt !== undefined && message.sendAt > now ? { sendAt: message.sendAt } : {}),
       ...(message.state === 'sending' ? { sending: true as const } : {}),
+      ...(seat && message.person && message.state === 'queued' ? { canDiscard: true as const } : {}),
     }
   })
   return {

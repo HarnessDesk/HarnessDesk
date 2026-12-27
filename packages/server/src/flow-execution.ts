@@ -1622,7 +1622,8 @@ export class FlowExecutions {
     for (const run of this.#runs.values()) {
       if (run.goal !== goal || !run.findings || run.document.format !== 'agents' || (run.state !== 'running' && run.state !== 'stalled')) continue
       for (const round of run.rounds) {
-        if (round.state === 'closed' || round.cards.length < 2) continue
+        // A completed review can still wait for its routing evidence after release.
+        if (round.state === 'closed' || run.findings.closedRounds.includes(round.n) || round.cards.length < 2) continue
         const role = run.document.flow.roles.find((one) => one.id === round.role)
         if (role?.kind !== 'agent') continue
         const reviews = bindingsFor(run, role.id).some(reviewsIn)

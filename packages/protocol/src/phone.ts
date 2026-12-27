@@ -1122,6 +1122,8 @@ export interface PhoneQueuedReply {
   readonly sendAt?: number
   /** Being handed to the agent now: it can no longer be taken back. */
   readonly sending?: true
+  /** A Team seat reply the person wrote and can still take back. */
+  readonly canDiscard?: true
 }
 
 /** One choice of a running session's permission control. `risky` choices are shown but only chosen at the desk. */

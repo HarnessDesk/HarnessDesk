@@ -1131,6 +1131,38 @@ test('phone and browser can reply to a seated Team member while its Team stands'
   assert.deepEqual((await forBrowser()).team.ask, { member: 'Fixer 1', title: 'Question for you', detail: prompt })
 })
 
+test('a Team queue only allows taking back a reply written by the person', async t => {
+  const { host, root, runtime } = await desk(t)
+  const work = join(root, 'acme-api')
+  await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
+  await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'))
+  await mkdir(work, { recursive: true })
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  await host.call('workspace/open', { path: work })
+  const goal = await host.call('goal/create', { root: work, sentence: 'Fix the pause' })
+  const seat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
+  const id = `${seat.session.runtime}:${seat.session.sessionId}`
+  const listed = async () => (await host.call('workspace/sessions/list', {})).items.some(item => item.id === id)
+  for (let i = 0; i < 50 && await listed(); i++) await new Promise(resolve => setTimeout(resolve, 20))
+  const record = host.registry.get(runtime.info.id, sessionId(seat.session.sessionId))!
+  assert.equal((await host.call('workspace/thread/read', { id })).teamSeat, true)
+  // A host hand-over waits behind the replacement Seat's opening turn.
+  host.registry.enqueue(record, 'handover', [{ type: 'text', text: 'Pick up from the previous seat' }])
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Check the pause first' }), { queued: true })
+  const thread = await host.call('workspace/thread/read', { id })
+  assert.equal(thread.queue?.replies[0]?.id, 'handover')
+  await assert.rejects(host.call('workspace/session/queue', { id, action: 'discard', reply: 'handover' }), /only take back your own/i)
+  const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as typeof thread
+  for (const view of [thread, browser]) {
+    assert.deepEqual(view.queue?.replies, [
+      { id: 'handover', text: 'Pick up from the previous seat' },
+      { id: thread.queue?.replies[1]?.id, text: 'Check the pause first', canDiscard: true },
+    ])
+  }
+  await host.call('workspace/session/queue', { id, action: 'discard', reply: thread.queue!.replies[1]!.id })
+  assert.deepEqual(record.queue.messages.map(reply => reply.id), ['handover'])
+})
+
 test('a Team seat whose conversation the desk has not loaded reads as idle on the phone, never as working', async t => {
   const { host, root, runtime } = await desk(t)
   const work = join(root, 'acme-api')

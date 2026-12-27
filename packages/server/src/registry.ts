@@ -739,7 +739,7 @@ export class SessionRegistry {
   }
 
   enqueue(record: SessionRecord, id: string, input: readonly UserContent[], effectStarted?: EffectStarted,
-    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number): QueuedMessage {
+    admitLive?: DispatchAdmission<AgentSession>, personSeat?: string, sendAt?: number, person = false): QueuedMessage {
     if (!hasQueuedContent(input)) throw new Error('A queued message must contain at least one non-empty content item.')
     const queue = record.queue
     if (queue.messages.length >= QUEUE_LIMIT) {
@@ -752,7 +752,12 @@ export class SessionRegistry {
       throw new Error('The queue for this conversation is full. Send or clear some of it first.')
     }
     admitLive?.assertDispatch?.()
-    const message: QueuedMessage = { id, input, queuedAt: Date.now(), state: 'queued', ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}), ...(sendAt === undefined ? {} : { sendAt }) }
+    const message: QueuedMessage = {
+      id, input, queuedAt: Date.now(), state: 'queued',
+      ...(person ? { person: true } : {}),
+      ...(admitLive?.fixedQueueEntry ? { fixed: true } : {}),
+      ...(sendAt === undefined ? {} : { sendAt }),
+    }
     effectStarted?.()
     if (admitLive) {
       let admissions = this.#queuedAdmissions.get(record)
