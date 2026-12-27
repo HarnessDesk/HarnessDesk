@@ -692,6 +692,56 @@ test('whatever hands a card over, a Seat that takes it and does not begin stops 
   }
 })
 
+test('a returned turn ID counts as a start even before the turn is reported (#2947)', async (t) => {
+  const rig = await goalRig(t, { executionOptions: WAITS })
+  rig.onOrder = () => 'card-turn'
+  const run = await rig.start(WRITE, AGENTS)
+  await rig.flows.flush()
+
+  await quiet(2 * WAITS.orderBeginMs)
+  await rig.flows.flush()
+  assert.equal(rig.executions.stored(run.id)?.state, 'running')
+})
+
+test('losing turn history while an acknowledged order is out does not send it twice (#2947)', async (t) => {
+  const { rig, orders, ended, stopped } = await started(t)
+  const { runtime, sessionId } = rig.sessionOf('seat-1')
+  rig.onOrder = () => 'card-turn'
+  rig.lastTurns.set('seat-1', 'prior-turn')
+  await ended()
+  assert.equal(orders(), 2)
+
+  rig.lastTurns.delete('seat-1')
+  assert.equal(rig.flows.orderPending(runtime, sessionId), true)
+  await ended()
+  assert.equal(orders(), 2, 'the acknowledged order is still out')
+
+  rig.lastTurns.set('seat-1', 'unrelated-turn')
+  await ended()
+  assert.equal(orders(), 2, 'only the acknowledged turn answers the order')
+
+  rig.onOrder = () => 'replacement-turn'
+  await stopped(false)
+  assert.equal(orders(), 3, 'the lost order can be handed back')
+
+  rig.lastTurns.set('seat-1', 'replacement-turn')
+  assert.equal(rig.flows.orderPending(runtime, sessionId), false)
+  await ended()
+  assert.equal(orders(), 4, 'the acknowledged turn ending allows a hand-back')
+})
+
+test('a stopped agent loses its acknowledged order while its conversation is still busy (#2947)', async (t) => {
+  const rig = await goalRig(t, { executionOptions: WAITS })
+  rig.onOrder = () => 'lost-turn'
+  await rig.start(WRITE, AGENTS)
+  await rig.flows.flush()
+  const { runtime, sessionId } = rig.sessionOf('seat-1')
+  rig.busySeats.add('seat-1')
+  rig.agentIs = 'down'
+  await rig.flows.agentStopped(runtime, sessionId, true, [])
+  assert.equal(rig.flows.orderPending(runtime, sessionId), false)
+})
+
 test('a first order is watched when its Seat accepts it but the journal write fails (#2948)', async (t) => {
   const rig = await goalRig(t, { executionOptions: WAITS })
   const run = await rig.startTriggered(WRITE, AGENTS)
@@ -719,6 +769,48 @@ test('a hand-back is watched when its Seat accepts it but the journal write fail
   assert.equal(read().state, 'stalled')
   assert.match(read().reason ?? '', /the Seat took it but did not begin/)
   assert.equal(orders(), 2)
+})
+
+test('an agent stopped in a different turn is said to have an open card (#2949)', async (t) => {
+  for (const rearm of [0, 3]) {
+    for (const running of ['card-turn', 'person-turn']) {
+      const rig = await goalRig(t, { executionOptions: WAITS })
+      rig.onOrder = () => 'card-turn'
+      const run = await rig.start(WRITE.replace('name: Write', `name: Write\nrearm: ${rearm}`), AGENTS)
+      await rig.flows.flush()
+      const { runtime, sessionId } = rig.sessionOf('seat-1')
+      rig.lastTurns.set('seat-1', running)
+      rig.agentIs = 'down'
+      rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+      const read = () => rig.executions.stored(run.id)!
+
+      await rig.flows.agentStopped(runtime, sessionId, true, [running])
+      await until('the Run stopped', () => read().state === 'stalled')
+      const reason = running === 'card-turn' ? 'The agent stopped while it was working on card #1' : 'The agent stopped with card #1 still open'
+      const end = rearm === 0 ? '. This Flow does not hand a card back, so it stopped there.' : ', and did not come back: the agent is not running.'
+      assert.equal(read().reason, `${reason}${end} Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.`)
+    }
+  }
+})
+
+test('a cut-off turn reported before the agent stops is attributed to the order only by its ID (#2949)', async (t) => {
+  const rig = await goalRig(t, { executionOptions: WAITS })
+  rig.onOrder = () => 'card-turn'
+  const run = await rig.start(WRITE, AGENTS)
+  await rig.flows.flush()
+  const { runtime, sessionId } = rig.sessionOf('seat-1')
+  rig.lastTurns.set('seat-1', 'card-turn')
+  rig.busySeats.add('seat-1')
+  await rig.flows.reArm(runtime, sessionId)
+
+  rig.lastTurns.set('seat-1', 'person-turn')
+  rig.busySeats.delete('seat-1')
+  rig.turnCutOff = true
+  rig.onReseat = () => { rig.agentIs = 'down'; throw refusal('notRunning', 'the agent is not running') }
+  const read = () => rig.executions.stored(run.id)!
+  await rig.flows.reArm(runtime, sessionId)
+  await until('the Run stopped', () => read().state === 'stalled')
+  assert.equal(read().reason, 'The agent stopped with card #1 still open, and did not come back: the agent is not running. Its work so far is kept. Check the agent in Settings › Runtimes, then choose Run again.')
 })
 
 test('a pause while a conversation is opened again holds its card, and the release hands it back once (#2935)', async (t) => {

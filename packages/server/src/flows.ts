@@ -1567,8 +1567,12 @@ export class Flows implements TeamFlows {
   }
 
   /** The agent's program went away with a conversation in it (#2935). Legacy runs are re-armed by a turn's end alone. */
-  async agentStopped(runtime: string, sessionId: string, cutOff: boolean): Promise<void> {
-    await this.#executions?.agentStopped(runtime, sessionId, cutOff)
+  async agentStopped(runtime: string, sessionId: string, cutOff: boolean, runningTurns?: readonly string[]): Promise<void> {
+    await this.#executions?.agentStopped(runtime, sessionId, cutOff, runningTurns)
+  }
+
+  orderPending(runtime: string, sessionId: string): boolean {
+    return this.#executions?.orderPending(runtime, sessionId) === true
   }
 
   /**
