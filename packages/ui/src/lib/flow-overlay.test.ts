@@ -113,9 +113,9 @@ it('keeps a host-closed unfinished round stopped and freezes its time at the Run
 
 it('clears Needs you for an answered person and distinguishes an evidence wait', () => {
   const execution = run([round(1, 'you', 'seed', false)])
-  expect(draw(execution, [card(1, 'merged')]).steps.get('you')).toMatchObject({ state: 'done', line: 'merged', since: null })
+  expect(draw(execution, [card(1, 'merged')]).steps.get('you')).toMatchObject({ state: 'done', line: 'approved', since: null })
   const waiting = { ...execution, rounds: execution.rounds.map(one => ({ ...one, state: 'waiting-evidence' as const })) }
-  expect(draw(waiting, [card(1, 'merged')]).steps.get('you')).toMatchObject({ state: 'blocked', line: 'merged' })
+  expect(draw(waiting, [card(1, 'merged')]).steps.get('you')).toMatchObject({ state: 'blocked', line: 'approved' })
   expect(draw(execution, [{ ...card(1, null), state: 'blocked', blockedBy: 'graph' }]).steps.get('you')?.state).toBe('blocked')
 })
 

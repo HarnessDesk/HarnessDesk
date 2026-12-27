@@ -234,7 +234,7 @@ it('prefills an editable summary and Not kept disposition from the run, distingu
   const { view, store } = teamWordsFixture()
   act(() => root.render(<StoreProvider store={store}><GoalWrap view={view} onClose={vi.fn()} /></StoreProvider>))
   const summary = document.querySelector<HTMLTextAreaElement>('[aria-label="What finished"]')!
-  expect(summary.value).toContain('#1 · Improve the session store — Merged')
+  expect(summary.value).toContain('#1 · Improve the session store — Kept')
   expect(summary.value).toContain('#2 · Improve the session store — Not kept')
   const selects = [...document.querySelectorAll<HTMLSelectElement>('select')]
   expect(selects[1]!.value).toBe('dropped')
