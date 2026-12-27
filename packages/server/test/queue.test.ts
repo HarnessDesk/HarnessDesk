@@ -916,7 +916,54 @@ test('an unconfirmed Send now does not get replayed when that turn ends', async 
   assert.deepEqual(prompts(harness, session.id), ['the first thing', 'Send just once', 'Try a different reply'])
 })
 
-test('a waiting message whose turn is never reported stops holding the conversation after the deadline', async t => {
+test('Stop can interrupt a queued reply whose turn starts before its receipt', async t => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await queueTwo(client, session.id)
+
+  const send = live.send.bind(live)
+  let accept = (): void => {}
+  const started = new Promise<void>(resolve => {
+    live.send = async (...args) => {
+      const turn = await send(...args)
+      await new Promise<void>(done => { accept = done; resolve() })
+      return turn
+    }
+  })
+  live.finish()
+  await started
+  try {
+    await client.call('turn/interrupt', address)
+    assert.equal(live.busy, false)
+  } finally { accept() }
+  await client.until(() => queueOf(client)?.messages.length === 1)
+  assert.equal(queueOf(client)?.status, 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['third'])
+})
+
+test('the send deadline drains replies already waiting when an accepted turn is never reported', async t => {
+  const harness = await start({ sendAcceptDeadlineMs: 300 })
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  await queueTwo(client, session.id)
+
+  const send = live.send.bind(live)
+  live.send = async () => {
+    live.send = send
+    return turnId('never-reported')
+  }
+  live.finish()
+  await client.until(() => queueOf(client)?.messages.length === 0, 2_000, 'the tail to drain without another action')
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'third'])
+})
+
+test('the send deadline releases an unreported turn without draining held replies', async t => {
   const harness = await start({ sendAcceptDeadlineMs: 300 })
   t.after(() => stop(harness))
   const client = await Client.connect(harness.server)
@@ -924,18 +971,22 @@ test('a waiting message whose turn is never reported stops holding the conversat
   const { session, live } = await busySession(client, harness)
   const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
   await client.call('turn/queue', { ...address, input: [{ type: 'text', text: 'taken in silence' }] })
+  await client.call('turn/queue', { ...address, input: [{ type: 'text', text: 'and on' }] })
 
   let taken = 0
   const send = live.send.bind(live)
   live.send = async () => { taken += 1; return turnId('never-reported') }
   live.finish()
-  await client.until(() => taken === 1 && queueOf(client)?.messages.length === 0)
+  await client.until(() => taken === 1 && queueOf(client)?.messages.length === 1)
   live.send = send
   await assert.rejects(client.call('turn/interrupt', address), /still starting/)
 
   await new Promise(resolve => setTimeout(resolve, 400))
-  const next = await client.call('turn/queue', { ...address, input: [{ type: 'text', text: 'and on' }] }) as { sent: boolean }
-  assert.equal(next.sent, true)
+  assert.equal(queueOf(client)?.status, 'paused')
+  assert.deepEqual(queueOf(client)?.messages.map(text), ['and on'])
+  assert.deepEqual(prompts(harness, session.id), ['the first thing'])
+  await client.call('turn/queue/flush', address)
+  assert.deepEqual(prompts(harness, session.id), ['the first thing', 'and on'])
 })
 
 test('Send now keeps its choice while reopening a conversation', async t => {
