@@ -82,6 +82,7 @@ import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
 import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
 import { readProcessTable, resourcesFromProcessTable } from './runtime-resources.js'
@@ -427,7 +428,7 @@ import type { UsageSample } from './ledger/insight.js'
 import { InsightContexts } from './insight/context.js'
 import { within } from './seat-reads.js'
 import { expectedRecentFolderPath, recoverRecentWorkspaceFolder } from './workspace-recovery.js'
-import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
+import { CONFINE_DEADLINE_MS, LocalFiles, WORKSPACE_FOLDER_TIMEOUT_MS, assertAbsolute, captureWorkspace, changedWorkspaceFolder, confine, confineWorkspaceAction, directFolderPath, isMissingWorkspaceFileError, measureWorkspaceFolder, outsideEveryWorkspace, readWorkspaceFolder, rootHeld, sameWorkspaceFolder, verifyWorkspaceSelection, volumeSilent } from './workspace.js'
 import { dispatch, TERMINAL_CHIP, type HostContext } from './methods/index.js'
 import { startGoal } from './methods/flows.js'
 import { ASKS_IN_A_TASK } from './client-plugins.js'
@@ -19293,6 +19294,10 @@ export class Host {
         return !repo?.worktree || samePath(repo.root, root) || !opened.has(worktreePathKey(repo.root))
       })
     }
+    const projectBinding = (root: string) => {
+      const entry = this.#state.state.workspaces.find(one => one.path === root)
+      return entry && savedWorkspaceBinding(entry)
+    }
     return this.#phoneWork = new PhoneWork({
       agentProblem,
       modelsUnavailable,
@@ -19443,6 +19448,22 @@ export class Host {
       },
       projectRoots,
       projectName: root => folderName(this.#sessionIndex.repo(root)?.repo?.root ?? root),
+      worktrees: {
+        available: async root => {
+          try {
+            const path = await confineWorkspaceAction(root, projectBinding(root), this.#context.workspaces.confineGitRoot)
+            return Boolean(await this.#worktrees.startingPoint(path, { fromDefault: true }))
+          } catch { return false }
+        },
+        create: async (root, name, effectStarted) => {
+          const expectedFolder = projectBinding(root)
+          const created = await createSessionWorktree(this.#context, { root, name, fromDefault: true, ...(expectedFolder ? { expectedFolder } : {}) }, () => {
+            if (!projectRoots().includes(root)) throw new Error('That project is not available on this desk.')
+            effectStarted?.()
+          })
+          return created.path
+        },
+      },
       // What `holdFlow` would let one start in, and no more. A folder whose repository is the whole home folder goes by
       // its own name: the home folder's is the person's.
       assistantProjects: () => {

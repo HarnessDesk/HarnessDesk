@@ -199,8 +199,11 @@ is left out, and an answer that cannot be read at all is refused. So:
 
 - an agent is told by its own name (`agent`), never by one the person typed for
   an account, and a second account of it by a number ("Codex 2");
-- usage is how full each window is and when it starts again, and nothing is
-  money: no cost, balance or spend;
+- usage is how full each allowance window is, when it starts again, and a
+  conversation's new input and output token count;
+- `workspace/read.projectChoices` lists each project's name and whether it
+  offers a new worktree. Starting in one uses the same Run grant as a local
+  session start. The desk chooses the checkout path and starting ref;
 - a request for approval is there with its command and reason whole, or not at
   all, and the same goes for a Flow's preview and for a plan of the Lead's;
 - the Lead's memory, rules, settings and money limits are not sent; a plan says

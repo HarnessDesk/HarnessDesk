@@ -1,11 +1,22 @@
 import { resolve, sep } from 'node:path'
 
-import { isBusy } from '@harnessdesk/protocol'
+import { isBusy, type HostParams } from '@harnessdesk/protocol'
 
+import type { EffectStarted } from '../dispatch-admission.js'
 import { confineToOpenRepository, openRepositoryRoot, repositoryRoot } from '../worktree.js'
 import { canonicalPath, pathWithin } from '../path-identity.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
-import type { MethodsUnder } from './context.js'
+import type { HostContext, MethodsUnder } from './context.js'
+
+export const createSessionWorktree = async (ctx: HostContext, params: HostParams<'worktree/create'>, effectStarted?: EffectStarted) => {
+  const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
+  return ctx.worktrees.create(root, {
+    name: params.name,
+    ...(params.base ? { base: params.base } : {}),
+    ...(params.fromDefault ? { fromDefault: true } : {}),
+    ...(effectStarted ? { beforeAdd: effectStarted } : {}),
+  })
+}
 
 /**
  * The managed worktrees a conversation can run in — the session plane's
@@ -34,14 +45,7 @@ export const worktreeMethods = {
   // open roots. That rule runs git in the path it judges, and admits every
   // checkout of a repository open here. Git then runs in the path that was
   // judged, not in the wire's spelling resolved again.
-  'worktree/create': async (ctx, params) => {
-    const root = await confineWorkspaceAction(params.root, params.expectedFolder, ctx.workspaces.confineGitRoot)
-    return ctx.worktrees.create(root, {
-      name: params.name,
-      ...(params.base ? { base: params.base } : {}),
-      ...(params.fromDefault ? { fromDefault: true } : {}),
-    })
-  },
+  'worktree/create': (ctx, params) => createSessionWorktree(ctx, params),
 
   // The verbs that change a repository, and the read their dialogs make
   // first, are held to repositories opened here (the projects the desk

@@ -537,7 +537,8 @@ test('a browser let in under today’s words reads conversations, and does nothi
   const thread = (await sim.request('workspace/thread/read', { id: 'agent-a:s1' })).result
   assert.deepEqual(thread.agent, { name: 'Agent A', brand: 'agentmark', model: 'Model One' })
   assert.deepEqual(thread.turns.map((turn: { type: string }) => turn.type), ['you', 'agent', 'work', 'approval'], 'a turn it does not know, and a request it cannot read whole, are left out')
-  assert.ok(!JSON.stringify(thread).includes('later-value') && !JSON.stringify(thread).includes('usedTokens'), JSON.stringify(thread))
+  assert.equal(thread.usedTokens, 900)
+  assert.ok(!JSON.stringify(thread).includes('later-value'), JSON.stringify(thread))
   // Every call that starts or answers something is refused by its tier until it is turned on, and none reaches the host.
   const doing = Object.entries(BROWSER_DESK_SURFACE.methods).filter(([, tier]) => tier !== 'read')
   for (const [method] of doing) assert.equal((await sim.request(method, {})).error.code, 'tierNotGranted', method)
@@ -566,13 +567,19 @@ test('a switch turned on or off reaches the open page and the next call', async 
   const { sim } = await pairBrowser(desk)
   const may = async () => (await sim.request('workspace/read', {})).result.may
   assert.deepEqual(await may(), { start: false, answer: false })
+  const start = { project: 'acme-app', worktree: true, text: 'Start in isolation', key: KEY }
+  assert.equal((await sim.request('workspace/session/start', start)).error.code, 'tierNotGranted')
   await desk.turnTier(sim.id, 'run', true)
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: true, answer: false }, 'the page is told, though no work moved')
   const send = { id: 'agent-a:s1', text: 'Tests first', key: KEY }
   assert.ok((await sim.request('workspace/session/send', send)).result)
   assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/send')!.params)), { ...send, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id }, 'the desk says who asks')
+  answers['workspace/session/start'] = { id: 'agent-a:new-worktree-session' }
+  assert.deepEqual((await sim.request('workspace/session/start', start)).result, { id: 'agent-a:new-worktree-session' })
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.find(one => one.method === 'workspace/session/start')!.params)), { ...start, device: { id: `phone:${sim.id}`, label: 'Jane’s browser' }, phone: sim.id })
   await desk.turnTier(sim.id, 'run', false)
   assert.equal((await sim.request('workspace/session/send', send)).error.code, 'tierNotGranted')
+  assert.equal((await sim.request('workspace/session/start', start)).error.code, 'tierNotGranted')
   assert.deepEqual((await sim.next(m => m.t === 'evt' && m.topic === 'workspace')).data.may, { start: false, answer: false })
   sim.close()
 })

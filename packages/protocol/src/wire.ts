@@ -1248,7 +1248,7 @@ export interface HostMethods {
    * With a `key`, a start and a message happen once for it: the same key again answers what the first came to. A
    * browser always sends one, since its link can drop with the answer on the way.
    */
-  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
+  'workspace/session/start': { params: { readonly text: string; readonly images?: readonly string[]; readonly project?: string; readonly worktree?: boolean; readonly agent?: string; readonly model?: string; readonly effort?: 'low' | 'medium' | 'high' | 'extra'; readonly permissions?: Readonly<Record<string, string>>; readonly key?: string } & PhoneCaller; result: { readonly id: string; readonly problem?: string; readonly code?: import('./phone.js').PhoneActRefusal } }
   'workspace/session/opened': { params: { readonly id: string }; result: null }
   'workspace/session/send': { params: { readonly id: string; readonly text: string; readonly images?: readonly string[]; readonly key?: string } & PhoneCaller; result: { readonly queued?: boolean } | import('./phone.js').PhoneActProblem }
   /**

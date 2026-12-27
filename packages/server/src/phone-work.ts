@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {
-  actionSentenceText, parsePendingConsentAnswer, parsePendingConsentRead, PLUGIN_ACTION_LIMITS,
+  actionSentenceText, automaticWorktreeName, parsePendingConsentAnswer, parsePendingConsentRead, PLUGIN_ACTION_LIMITS,
   type FlowJson, type LeadInboxItem, type PendingConsentAnswer, type PendingConsentView,
-  type PhonePendingConsent, type PhoneTier,
+  type PhonePendingConsent, type PhoneProjectChoice, type PhoneTier,
 } from '@harnessdesk/protocol'
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
@@ -224,6 +224,10 @@ export interface PhoneWorkPorts {
   /** Admitted project roots, with no caller-supplied path and no per-chat folder the host made for a no-folder chat. */
   readonly projectRoots: () => readonly string[]
   readonly projectName?: (root: string) => string | null
+  readonly worktrees?: {
+    readonly available: (root: string) => Promise<boolean>
+    readonly create: (root: string, name: string, effectStarted?: EffectStarted) => Promise<string>
+  }
   /**
    * The projects an assistant connected through the account may work in, what each is called to it, and the folders a
    * Team of that project can be in: its own and its repository's, with every link resolved.
@@ -928,18 +932,29 @@ export class PhoneWork {
     finally { clearTimeout(timer) }
   }
 
+  async #projectChoices(): Promise<PhoneProjectChoice[]> {
+    let projects: Map<string, string>
+    try { projects = new Map(this.openProjects().map(({ name, root }) => [name, root])) } catch { return [] }
+    return Promise.all([...projects.keys()].sort().slice(0, 50).map(async name => {
+      const root = projects.get(name)!
+      const canStart = this.#ports.worktrees
+      const read = canStart ? await this.#bounded(`worktree:${root}`, () => canStart.available(root)) : undefined
+      return read && 'value' in read && read.value ? { name, worktree: true as const } : { name }
+    }))
+  }
+
   async snapshot(refreshUsage = false): Promise<PhoneWorkSnapshot> {
     const runtime = this.#ports.defaultRuntime()
     const ids = this.#agents(runtime)
     const reads = [...new Set(runtime ? [runtime, ...ids] : ids)]
     // Only the default agent is started for its models; a snapshot never starts any other agent. Nothing a cold agent
     // or a long usage scan does holds the snapshot (and with it the phone's Sessions list) past a short wait.
-    const [items, usageRead, catalogues, work, autonomy, memory, inbox, teams, startDefaults] = await Promise.all([this.#ports.workspace.workItems(),
+    const [items, usageRead, catalogues, work, autonomy, memory, inbox, teams, startDefaults, projectChoices] = await Promise.all([this.#ports.workspace.workItems(),
       this.#bounded(`usage:${refreshUsage}`, () => this.#ports.workspace.workUsage(refreshUsage)),
       Promise.all(reads.map(one => this.#agentModels(one, one === runtime))),
       this.#ports.leadWork?.().catch(() => null) ?? null, this.#ports.leadAutonomy?.().catch(() => null) ?? null,
       this.#ports.leadMemory?.().catch(() => null) ?? null, this.#ports.leadInbox?.().catch(() => null) ?? null,
-      this.#ports.leadTeams?.().catch(() => []) ?? [], this.#startDefaultsOf(runtime)])
+      this.#ports.leadTeams?.().catch(() => []) ?? [], this.#startDefaultsOf(runtime), this.#projectChoices()])
     // The Inbox's needs-you Teams and chats no work item holds, so the phone's Work list counts what its Inbox counts.
     const waiting = work ? leadWorkWaiting(work, inbox && phoneInbox(inbox), leadTeamKey(teams)) : []
     const choices = new Map(reads.map((one, index) => [one, catalogues[index]!]))
@@ -952,13 +967,12 @@ export class PhoneWork {
     })
     let pluginJobs: import('@harnessdesk/protocol').PhoneJobRows | null = null
     try { pluginJobs = this.#ports.pluginJobs?.() ?? null } catch { /* A jobs list that cannot be read shows no rows. */ }
-    let projects: string[] = []
-    try { projects = [...this.#projectNames()].filter(([, roots]) => roots.length === 1).map(([name]) => name).sort().slice(0, 50) } catch { /* Unreadable admission metadata is not a project choice. */ }
+    const projects = projectChoices.map(({ name }) => name)
     // The person's switch, read fresh: off is said as false, so a phone offers the plan path only and says why.
     const startFlow = this.#ports.flowDoor ? await this.#ports.flowDoor.enabled().catch(() => false) && projects.length > 0 : undefined
     return {
       deskName: scrub(this.#ports.deskName(), 60) || 'Desk',
-      items: await this.#withRuns(items), projects,
+      items: await this.#withRuns(items), projects, ...(projectChoices.length ? { projectChoices } : {}),
       ...(usage ? { usage } : {}),
       ...('late' in usageRead ? { usageLoading: true as const } : {}),
       ...(work ? { work: phoneWorkBoard(work) } : {}),
@@ -1616,18 +1630,17 @@ export class PhoneWork {
     if (!acts) return refuse('Start this on the desk.')
     const browser = this.#ports.deviceKind?.(device.id) === 'browser'
     const answer = await acts.once<HostResult<'workspace/session/start'>>(device.id, key, 'session-start', start.project ?? '', async () => {
-      // From the moment a session may have been made, only its id settles the key: a second one is never made for it.
+      // Once a session or its worktree may exist, a retry must never allocate a second one.
       let began = false, refused = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
       const first: AsksFirst = { now: () => { if (may && !may()) refuse(RUNS_WITHOUT_ASKING) }, whenDelivered: () => { if (may && !may()) refuse(WAITS_FOR_THE_PERSON) } }
       try { made = await this.#sessionStart(start, !browser, { careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held, undefined, first) } : {}),
         opened: (runtime, session) => { may = this.#ports.asksFirst?.(device.id, runtime, session) }, refused: () => { refused = true } }) } catch (error) {
-        // Only an agent that refused to open one at all is known to have made none. One that refused what came next
-        // (its effort, its mode) had made it.
-        if (began && !openedNone(error)) throw new PhoneActUnsettled()
+        // An agent can refuse to open a session after the desk has already made its worktree.
+        if (began && (start.worktree || !openedNone(error))) throw new PhoneActUnsettled()
         throw error
       }
       if (made.id !== '') return made
-      if (began && !refused) throw new PhoneActUnsettled()
+      if (began && (start.worktree || !refused)) throw new PhoneActUnsettled()
       return said('failed', made.problem ?? 'The desk could not start that.')
     })
     return 'id' in answer ? answer : { id: '', ...answer }
@@ -1642,6 +1655,7 @@ export class PhoneWork {
       if (matches.length > 1) return refuse('More than one project has that name. Start it on the desk.')
       cwd = matches[0]!
     }
+    if (params.worktree && cwd === undefined) return refuse('Choose a project before starting a worktree.')
     // A phone start is always cautious: nothing that widens what the agent may do rides in on a saved default or the
     // agent's own recommendation; the person chooses that at the desk. What the person picks on the phone, from the
     // choices the desk offers a phone (never a high-risk one), is their own and stands.
@@ -1660,7 +1674,7 @@ export class PhoneWork {
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
-  async startInProject(params: { text: string; commit?: string; agent?: string; cautious?: boolean; careful?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: EffectStarted,
+  async startInProject(params: { text: string; commit?: string; agent?: string; cautious?: boolean; careful?: boolean; worktree?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: EffectStarted,
     /** The start ended as one that would not be careful enough: nothing was sent, and its sentence says what became of the chat. */
     refused?: () => void): Promise<HostResult<'workspace/session/start'>> {
     const preferred = this.#ports.defaultRuntime()
@@ -1680,20 +1694,31 @@ export class PhoneWork {
     return guarded(async () => {
       const choices: PhoneStartChoices = { ...(params.model !== undefined ? { model: params.model } : {}), ...(params.effort !== undefined ? { effort: params.effort } : {}),
         ...(params.permissions !== undefined && Object.keys(params.permissions).length ? { permissions: params.permissions } : {}) }
+      let startCwd = cwd
       let values: Readonly<Record<string, OptionValue>>
       let settled: readonly ConfigOption[] | undefined
       try {
         if (choices.model !== undefined && !modelChoices(await this.#ports.models(runtime)).some(model => model.id === choices.model)) {
           return { id: '', problem: 'That model is not available on this desk. Refresh the model list and try again.' }
         }
-        values = await this.#ports.newSessionValues(runtime, cwd, choices, params.cautious === true, params.cautious ? options => { settled = options } : undefined, params.careful === true)
+      } catch (error) {
+        if (choices.model !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'That model is no longer available.' }
+        throw error
+      }
+      if (params.worktree) {
+        const worktrees = this.#ports.worktrees
+        if (!cwd || !worktrees || !await worktrees.available(cwd)) return refuse('This project cannot start a worktree. Check its Git repository on the desk.')
+        startCwd = await worktrees.create(cwd, automaticWorktreeName(params.text), effectStarted)
+      }
+      try {
+        values = await this.#ports.newSessionValues(runtime, startCwd, choices, params.cautious === true, params.cautious ? options => { settled = options } : undefined, params.careful === true)
       }
       catch (error) {
         if (choices.model !== undefined || choices.effort !== undefined || choices.permissions !== undefined) return { id: '', problem: scrub(error instanceof Error ? error.message : '', 200) || 'Those choices are no longer available.' }
         throw error
       }
       await admit?.(undefined, runtime)
-      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(cwd ? { cwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted, settled)
+      const session = await this.#ports.create({ runtime, ...(params.commit ? { mode: 'test', commit: params.commit } : {}), options: { ...(startCwd ? { cwd: startCwd } : {}), ...(Object.keys(values).length ? { options: values } : {}) } }, effectStarted, settled)
       const id = `${runtime}:${session.id}`
       let started = false
       try {

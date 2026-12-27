@@ -437,6 +437,10 @@ const shorten = (text: string, limit: number): string =>
  */
 export const scrub = (text: string, limit = TITLE_LIMIT): string => shorten(redact(text).replace(/\s+/g, ' ').trim(), limit)
 
+/** Redact the whole task before taking its title, so a secret spanning lines stays hidden. */
+export const phoneTeamTitle = (task: string): string =>
+  shorten(redact(task).trim().split(/[\r\n\u2028\u2029]/, 1)[0]!.replace(/\s+/g, ' ').trim(), 80) || 'Untitled'
+
 /**
  * The one line of a settings proposal as a phone shows it, or nothing when the scrub leaves nothing. The phone may
  * apply a proposal only when this is the line itself: Apply writes the original words, so a line the scrub redacted,

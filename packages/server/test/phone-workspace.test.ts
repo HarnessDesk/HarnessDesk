@@ -276,6 +276,23 @@ const team = (id: string, over: { sentence?: string; state?: 'open' | 'wrapping'
   costs: over.costs ?? [1.25, 0.5],
 })
 
+test('Team lists use the scrubbed first line of the task, capped at 80 characters', async () => {
+  const f = await fixture()
+  try {
+    const title = 'Fix sign-in for …'
+    const long = 'A long Team task '.repeat(8)
+    f.teams = [
+      team('short', { sentence: 'Fix sign-in for dev@example.com\r\nLeave this detail in the task' }),
+      team('long', { sentence: long + '\nMore details' }),
+    ]
+    const expected = { short: title, long: long.slice(0, 79).trimEnd() + '…' }
+    for (const rows of [await f.workspace.workItems(), (await f.workspace.teamsList({})).rows, (await f.workspace.deskSummary({})).recent]) {
+      assert.equal(rows.find(row => row.id === 'short')?.title, expected.short)
+      assert.equal(rows.find(row => row.id === 'long')?.title, expected.long)
+    }
+  } finally { await f.done() }
+})
+
 test('a Team that needs its person says why, and each worker names the conversation the phone opens for it', async () => {
   const f = await fixture()
   try {

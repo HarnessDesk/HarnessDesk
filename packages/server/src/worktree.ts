@@ -336,7 +336,7 @@ export class Worktrees {
     }
   }
 
-  create(repoRoot: string, options: { readonly name: string; readonly base?: string; readonly fromDefault?: boolean }): Promise<Worktree> {
+  create(repoRoot: string, options: { readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly beforeAdd?: () => void }): Promise<Worktree> {
     return create(repoRoot, { ...options, stateDir: this.stateDir })
   }
 
@@ -514,7 +514,7 @@ const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
  */
 export const create = async (
   repoRoot: string,
-  options: { readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly stateDir: string },
+  options: { readonly name: string; readonly base?: string; readonly fromDefault?: boolean; readonly stateDir: string; readonly beforeAdd?: () => void },
 ): Promise<Worktree> => {
   const main = await repositoryRoot(repoRoot)
   if (!main) throw new Error(`${repoRoot} is not inside a git repository.`)
@@ -548,6 +548,7 @@ export const create = async (
     }
     const path = join(home, slug)
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
+    options.beforeAdd?.()
     await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
     return { path, branch }
   })

@@ -274,6 +274,48 @@ test('phone project selection accepts a known displayed name and refuses unknown
   await assert.rejects(phoneCall(host, 'workspace/session/start', { text: 'Hello', project: 'acme-api' }), /more than one|ambiguous/i)
 })
 
+test('a remote start offers committed projects and uses a managed worktree from the default branch', async t => {
+  const { host, root, runtime } = await desk(t)
+  const project = join(root, 'acme-api')
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  for (const name of ['acme-api', 'empty', 'notes']) await mkdir(join(root, name), { recursive: true })
+  git(project, 'init', '-q', '-b', 'main')
+  git(project, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'Base', '--allow-empty')
+  const base = git(project, 'rev-parse', 'HEAD')
+  git(project, 'switch', '-qc', 'wip')
+  git(project, '-c', 'user.name=Jane Doe', '-c', 'user.email=dev@example.com', 'commit', '-qm', 'WIP', '--allow-empty')
+  await writeFile(join(project, 'team-draft.txt'), 'Ongoing work')
+  git(join(root, 'empty'), 'init', '-q', '-b', 'main')
+  for (const name of ['acme-api', 'empty', 'notes']) {
+    await host.call('workspace/open', { path: join(root, name) })
+  }
+  const snapshot = await phoneCall(host, 'workspace/read', {})
+  const choices = [{ name: 'acme-api', worktree: true }, { name: 'empty' }, { name: 'notes' }]
+  assert.deepEqual(snapshot.projects, ['acme-api', 'empty', 'notes'])
+  assert.deepEqual(snapshot.projectChoices, choices)
+  const browser = browserDeskResult('workspace/read', snapshot, ['read', 'run']) as { projectChoices: unknown }
+  assert.deepEqual(browser.projectChoices, choices)
+  for (const name of [undefined, 'empty', 'notes', project]) {
+    await assert.rejects(phoneCall(host, 'workspace/session/start', { text: 'Fix the importer', project: name, worktree: true }), /choose a project|worktree|not available/i)
+    assert.equal(runtime.lastCreateOptions, null, 'a refused worktree request must not start locally')
+  }
+  runtime.onSend = live => live.finish()
+  const start = { text: 'Fix the importer', project: 'acme-api', worktree: true, key: actKey(1), ...PHONE_CALLER }
+  const result = await phoneCall(host, 'workspace/session/start', start)
+  assert.ok(result.id.startsWith(`${runtime.info.id}:`))
+  assert.equal(result.problem, undefined)
+  const cwd = runtime.lastCreateOptions?.cwd
+  assert.ok(cwd && cwd !== project)
+  assert.equal(git(cwd, 'rev-parse', 'HEAD'), base)
+  assert.equal(git(cwd, 'branch', '--show-current'), 'harnessdesk/fix-importer')
+  assert.equal(git(project, 'branch', '--show-current'), 'wip')
+  assert.equal(fs.readFileSync(join(project, 'team-draft.txt'), 'utf8'), 'Ongoing work')
+  assert.equal(fs.existsSync(join(cwd, 'team-draft.txt')), false)
+  assert.deepEqual(await phoneCall(host, 'workspace/session/start', start), result)
+  assert.deepEqual((await host.call('worktree/list', { root: project })).filter(checkout => checkout.managed).map(checkout => checkout.path), [cwd])
+  assert.equal((await host.call('workspace/thread/read', { id: result.id })).project, 'acme-api')
+})
+
 test('phone stop refuses a runtime that does not support interrupt', async t => {
   const { host, runtime } = await desk(t, false, false)
   await assert.rejects(phoneCall(host, 'workspace/stop', { id: `${runtime.info.id}:priced` }), /cannot stop|does not support/i)
