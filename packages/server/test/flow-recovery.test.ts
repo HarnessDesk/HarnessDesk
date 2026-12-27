@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import type { FlowExecution, SeatRecord } from '@harnessdesk/protocol'
+import { withWriteReviewCheck, type FlowExecution, type SeatRecord } from '@harnessdesk/protocol'
 
 import { ExecutionFiles, FlowExecutions, sourceDigest, type FlowExecutionPort } from '../src/flow-execution.js'
-import { compileFlowPolicy, parseFlowPolicy } from '../src/flow-policy.js'
+import { compileFlowPolicy, parseFlowPolicy, serializeFlowPolicy } from '../src/flow-policy.js'
 import { executionOf, recoveryOf } from '../src/flow-recovery.js'
 import { Flows, type FlowPort } from '../src/flows.js'
 import { Team, type TeamPeer } from '../src/team.js'
@@ -227,6 +227,55 @@ rules:
   assert.deepEqual(card.dependsOn, [1])
   const [fresh] = await rig.review.candidates(card.id, rig.sessionOf(restored.rounds[4]!.seats[0]!))
   assert.equal(fresh?.at, moved)
+})
+
+test('review again runs the configured Write and review check at the moved revision', async t => {
+  const rig = await goalRig(t)
+  const old = 'a'.repeat(40), moved = 'b'.repeat(40)
+  rig.heads.set('/repo', { at: old, dirty: false })
+  const entry = agent('reviewer', ['approve', 'request-changes'])
+  const reviewer = { ...entry, definition: { ...entry.definition!, ceiling: 'read' as const, produces: ['review' as const] } }
+  const { document } = parseFlowPolicy(`
+version: 2
+name: Write and review
+budget: { rounds: 7, without-progress: 7 }
+roles:
+  writer: { kind: agent, uses: writer, grant: edit }
+  reviewer: { kind: agent, uses: reviewer, grant: read }
+  referee: { kind: person, review: true, outcomes: [dropped] }
+seed: { role: writer, title: Write }
+rules:
+  - { id: review-it, on: writer, then: { role: reviewer, title: Read the committed work } }
+  - { id: fix-again, on: reviewer, when: { any: [request-changes] }, then: { role: writer, title: Repair it } }
+  - { id: handoff, on: reviewer, when: { evidence: [{ review: approve }] }, then: { role: referee, title: Decide } }
+`)
+  assert.equal(document?.format, 'agents')
+  const source = serializeFlowPolicy(withWriteReviewCheck(document.flow, 'test -f done'))
+  const run = await rig.start(source, [agent('writer', ['done']), reviewer])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const scope = rig.sessionOf('seat-2')
+  const [candidate] = await rig.review.candidates(3, scope)
+  await rig.review.record({ intent: 3, candidate: candidate!.id, verdict: 'approve' }, scope)
+  await rig.team.complete(3, { outcome: 'approve' }, scope)
+  await rig.flows.flush()
+  const referee = rig.board(run.goal).intents.find(one => one.role === 'referee')!
+
+  rig.heads.set('/repo', { at: moved, dirty: false })
+  await rig.flows.reviewAgain(run.id, referee.id)
+  await rig.flows.flush()
+  const stored = rig.executions.stored(run.id)!
+  assert.deepEqual(stored.rounds.map(one => one.role), ['writer', 'verify', 'reviewer', 'referee', 'verify', 'reviewer'])
+  assert.equal(stored.checkPlans?.['5']?.targets[0]?.at, moved)
+  const fresh = rig.board(run.goal).intents.find(one => one.role === 'reviewer' && one.state === 'claimed')!
+  const freshScope = rig.sessionOf(stored.rounds[5]!.seats[0]!)
+  const [freshCandidate] = await rig.review.candidates(fresh.id, freshScope)
+  assert.equal(freshCandidate?.at, moved)
+  await rig.review.record({ intent: fresh.id, candidate: freshCandidate!.id, verdict: 'approve' }, freshScope)
+  await rig.team.complete(fresh.id, { outcome: 'approve' }, freshScope)
+  await rig.flows.flush()
+  assert.equal(rig.flows.executionOf(run.id)?.rounds.at(-1)?.role, 'referee')
 })
 
 test('old run recovery never replays an uncertain check', async (t) => {

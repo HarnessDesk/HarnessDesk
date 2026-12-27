@@ -52,6 +52,28 @@ test('a check retains its output and waits for durable evidence before completin
   assert.equal(completed.detail, 'check answered fail')
 })
 
+test('a failed check hands its bounded output to the writer it sends back', async t => {
+  const rig = await goalRig(t)
+  const output = 'test progress '.repeat(100) + '\nFAIL: Cart total should include tax'
+  rig.checkOutcomes.set('pnpm verify', { exit: 2, timedOut: false, tail: output })
+  const run = await rig.start(CHECK_FLOW + '  - { id: fix, on: gate, when: { every: [fail] }, then: { role: author, title: Fix the failed check } }\n', [agent('writer', ['done'])])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+
+  const cards = rig.board(run.goal).intents
+  assert.deepEqual(cards.map(card => card.role), ['author', 'gate', 'author'])
+  assert.equal(cards[2]!.state, 'claimed')
+  assert.ok([...rig.orderTexts.values()].flat().some(text => text.includes('Fix the failed check') && text.includes(output)))
+  rig.checkOutcomes.set('pnpm verify', { exit: 0, timedOut: false, tail: 'PASS' })
+  await rig.flows.retryCheck(run.id, cards[1]!.id)
+  await rig.flows.flush()
+  const retried = rig.board(run.goal).intents
+  assert.equal(retried[1]!.outcome, 'pass')
+  assert.equal(retried[1]!.handoff, null, 'the passing check clears the old failure from its card')
+  assert.deepEqual(retried[2], cards[2], 'the writer has already started the repair')
+})
+
 test('a check whose evidence cannot be saved stalls the run rather than completing on an unsaved fact', async (t) => {
   const rig = await goalRig(t)
   rig.checkEvidenceFails = true

@@ -363,7 +363,7 @@ export const TEAM_START_POLICIES = {
         "then": {
           "role": "reviewer",
           "title": "Review the committed change",
-          "detail": "Review the committed branch and revision the writer's context package names independently."
+          "detail": "Review the offered committed branch and revision independently."
         }
       },
       {

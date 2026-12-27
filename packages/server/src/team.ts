@@ -1610,8 +1610,8 @@ export class Team {
      * other verbs, which say nothing about the merits.
      */
     outcome?: string,
-    /** The person's own context package, for the round that depends on this. */
-    context?: string,
+    /** Context for the round that depends on this. An automatic completion can clear its prior context. */
+    context?: string | null,
     /** The window or the named client that needs the outcome of this write. */
     caller?: string | { readonly surface: 'window' },
     /** Automatic work carries the Flow's origin, never a person supplied field. */
@@ -1632,6 +1632,7 @@ export class Team {
     const intent = board.intents.find((entry) => entry.id === id)
     if (!intent) throw Object.assign(new Error(`There is no card #${id} on this board.`), { wireCode: 'cardMissing' })
     if (intent.hostStep && !origin) throw Object.assign(new Error('Only the host may change this Flow card.'), { wireCode: 'refused' })
+    const requestedHandoff = context === null ? null : context?.trim() || undefined
     /* The same answer to a card already answered that way is a retry (a
        person's pick answered once, a second press), not news: nothing is
        signalled or handed to its flow twice. A changed person answer and
@@ -1639,7 +1640,7 @@ export class Team {
        manual agent-card handoff updates retain their existing behavior. */
     if (
       client === undefined && action === 'done' && intent.state === 'done' && intent.outcome === (outcome?.trim() || null) &&
-      (!context?.trim() || context.trim() === intent.handoff)
+      (requestedHandoff === undefined || requestedHandoff === intent.handoff)
     ) return
     const person = this.#flows?.personCard?.(board.id, intent) ?? null
     // Setting a question aside answers it, and an assistant never answers for the person.
@@ -1720,6 +1721,8 @@ export class Team {
       const said = outcome?.trim() || null
       const refusal = this.#flows?.refuseOutcome(board.id, intent, said) ?? null
       if (refusal) throw Object.assign(new Error(refusal), client !== undefined ? { wireCode: 'refused' } : {})
+      // Marking an agent's card done by hand preserves the context it left.
+      const handoff = requestedHandoff === undefined ? intent.handoff : requestedHandoff
       this.#patchIntent(board, id, {
         state: 'done',
         claim: null,
@@ -1727,24 +1730,22 @@ export class Team {
         blockedBy: null,
         blockedByAgent: null,
         outcome: said,
-        /* Left alone when the person did not write one, so marking an agent's
-           finished card done by hand does not erase the package it left. */
-        ...(context?.trim() ? { handoff: context.trim() } : {}),
+        handoff,
       })
       // Where the person's `merged` answer merged nothing, the chat says approved, as every other surface does.
-      const told = said === null ? null : shownOutcome({ state: 'done', outcome: said, handoff: context?.trim() || intent.handoff })
+      const told = said === null ? null : shownOutcome({ state: 'done', outcome: said, handoff })
       this.#signal(board, by, 'completed', intent, origin ? `check answered ${said}` : client !== undefined ? `answered from ${clientSurface === 'mcp' ? 'an MCP client' : 'the command line'} (${client}): ${told}` : said ? `you answered ${told}` : 'marked done by you')
       this.#unblock(board, by)
       if (!await save()) return
       // The flow waits for the checkout revision recorded by this card's save.
       await this.awaitStops(board.id)
       // Its flow hears of it once it is saved, and not at all when it is not.
-      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said })
+      this.#port.settled?.(board.id, { ...intent, state: 'done', outcome: said, handoff })
       this.#flows?.completed(board.id, {
         ...intent,
         state: 'done',
         outcome: said,
-        ...(context?.trim() ? { handoff: context.trim() } : {}),
+        handoff,
       })
       return
     } else {

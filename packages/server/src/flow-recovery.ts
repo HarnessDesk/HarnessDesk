@@ -5,6 +5,7 @@ import {
   type FlowStepEvent, type FlowStepOutput, type AgentEntry, type FlowSeat, type FlowRun, type FlowSeatRecord, type Intent, type SeatRecord,
 } from '@harnessdesk/protocol'
 
+import { TAIL_LIMIT } from './evidence/records.js'
 import { flowInputDigest, flowOperation, frozenStepInput } from './flow-host-steps.js'
 
 import { compileFlowPolicy, overrideFlowSeats, parseFlowPolicy } from './flow-policy.js'
@@ -412,7 +413,8 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
     for (const [key, result] of Object.entries(raw['checkCompletions'] as Record<string, unknown>)) {
       const operation = (raw['operations'] as { key: string; kind: string; state: string; card: number | null }[]).find((one) => one.key === key)
       if (!operation || operation.kind !== 'check' || operation.state !== 'finished' || operation.card === null ||
-        !object(result) || !text(result['outcome']) || typeof result['tail'] !== 'string' || result['tail'].length > 400) bad('has a check completion it cannot describe')
+        !object(result) || !text(result['outcome']) || typeof result['tail'] !== 'string' || result['tail'].length > 400 ||
+        (result['handoff'] !== undefined && (typeof result['handoff'] !== 'string' || result['handoff'].length > TAIL_LIMIT))) bad('has a check completion it cannot describe')
     }
   }
   if (raw['seatPlans'] !== undefined) {

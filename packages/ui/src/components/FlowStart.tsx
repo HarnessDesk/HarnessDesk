@@ -1,13 +1,13 @@
 import { readPluginFlow, providerChanged } from '../lib/plugin-flow'
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
+import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate } from '@harnessdesk/protocol'
 
 import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
-import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff } from '../lib/team-start'
+import { identicalAttempts, roleCeiling, seatLabel, startRefusal, startingModel, supportsAttemptCheck, supportsComparisonJudge, variedAttempt, withAttemptCheck, withComparisonJudge, withReviewHandoff, withTeamReviewCheck } from '../lib/team-start'
 import { evidenceGuardsWords, messagingWords, raceRoleId } from '../lib/flows'
 import { flowModel, flowProblemRole, stepName } from '../lib/flow-model'
 import { withoutRepeatedNames } from '../lib/options'
@@ -830,7 +830,10 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   const [detailsOpen, setDetailsOpen] = useState(false)
   const hasReviewLoop = flow.rules.some(rule => rule.on === 'reviewer' && rule.then.role === flow.seed.role)
   const mergeRules = template.rules.filter(rule => rule.then.role === 'referee')
-  const hasReviewOptions = hasReviewLoop && !template.roles.some(role => role.kind === 'check') && mergeRules.length > 0 && mergeRules.every(rule => rule.on === 'reviewer')
+  const hasReviewCheck = supportsWriteReviewCheck(template)
+  const reviewCheck = hasReviewCheck ? writeReviewCheckOf(flow) : undefined
+  const reviewCycle = reviewCheck ? 3 : 2
+  const hasReviewOptions = hasReviewLoop && (hasReviewCheck || !template.roles.some(role => role.kind === 'check')) && mergeRules.length > 0 && mergeRules.every(rule => rule.on === 'reviewer')
   const hasJudge = supportsComparisonJudge(template)
   const hasAttemptCheck = supportsAttemptCheck(template)
   const judgeRole = flow.roles.find(role => role.id === 'judge' && role.kind === 'agent')
@@ -972,6 +975,10 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
   return <div className={styles.flow}>
     <FlowHostPreview preview={preview} />
     {hasJudge && <Note>Each attempt must commit its file changes locally before it can finish.</Note>}
+    {hasReviewCheck && <Field label="Check the change with" optional hint="Runs after each write. Leave empty to go straight to review.">
+      {control => <Input {...control} disabled={editingDisabled ?? formDisabled} value={reviewCheck?.check.run ?? ''}
+        onChange={event => onPolicy(withTeamReviewCheck(flow, event.target.value))} />}
+    </Field>}
     <section aria-label="Who does what" className={styles.flow}>
       {assignments.length > 0 && <Fieldset legend="Who does what"><Rows>
         {assignments.map(one => <Row key={one.key} mark={one.mark} desc={one.problem ?? undefined} control={one.picker}
@@ -987,7 +994,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
     </section>
-    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify')).map(role => role.kind === 'check' && <Field key={role.id} label={stepName(role.id) === 'Check' ? 'Check' : `Check · ${stepName(role.id)}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
+    {flow.roles.filter(role => role.kind === 'check' && (!hasAttemptCheck || role.id !== 'verify') && role.id !== reviewCheck?.id).map(role => role.kind === 'check' && <Field key={role.id} label={stepName(role.id) === 'Check' ? 'Check' : `Check · ${stepName(role.id)}`}>{control => <Input {...control} disabled={editingDisabled} value={role.check.run} onChange={event => onPolicy({ ...flow, roles: flow.roles.map(one => one.id === role.id ? { ...role, check: { ...role.check, run: event.target.value } } : one) })} />}</Field>)}
     <FlowInputFields flow={{ ...flow, inputs: flow.inputs.filter(input => input.id !== primary && !boundInputValues(flow).has(input.id)) }} scope="team-start" vars={vars} disabled={formDisabled} onChange={onVar} onReadingChange={onReadingChange} />
     {done}
     <div className={styles.flow}>
@@ -997,7 +1004,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       </Button>
       <div id={detailsId} data-flow-details hidden={!detailsOpen} className={detailsOpen ? styles.flow : undefined}>
     {hasReviewOptions && <div className={styles.options}>
-      <Field label="Review rounds, at most">{() => <Segmented label="Review rounds, at most" value={String(Math.max(1, Math.min(3, Math.floor(((flow.budget?.rounds ?? 7) - 1) / 2))))} options={['1', '2', '3'].map(value => ({ value, label: value, disabled: stepsLocked }))} onChange={value => onPolicy({ ...flow, budget: { rounds: Number(value) * 2 + 1, withoutProgress: flow.budget?.withoutProgress ?? 2 } })} />}</Field>
+      <Field label="Review rounds, at most">{() => <Segmented label="Review rounds, at most" value={String(Math.max(1, Math.min(3, Math.floor(((flow.budget?.rounds ?? 7) - 1) / reviewCycle))))} options={['1', '2', '3'].map(value => ({ value, label: value, disabled: stepsLocked }))} onChange={value => onPolicy({ ...flow, budget: { rounds: Number(value) * reviewCycle + 1, withoutProgress: flow.budget?.withoutProgress ?? 2 } })} />}</Field>
       <Field label="When the review approves">{() => <Segmented label="When the review approves" value={flow.roles.find(one => one.id === 'referee')?.kind === 'agent' ? 'merge' : 'wait'} options={[{ value: 'merge', label: 'Merge it', disabled: stepsLocked }, { value: 'wait', label: 'Wait for me', disabled: stepsLocked }]} onChange={value => onPolicy(withReviewHandoff(flow, value))} />}</Field>
     </div>}
     {hasJudge && !judgeOn && <Rows><Row title={<span className={styles.roleTitle}>Judge<Chip tone="neutral" size="sm">Optional</Chip>{judgePreview && <Text as="span" role="meta">{instructionName(judgePreview)}</Text>}</span>} desc={judgeOn && judgePreview && !judgeAutomatic ? firstReason(judgePreview.plan, snapshot.runtimes) ?? undefined : undefined} control={<div className={styles.roleControls}>
