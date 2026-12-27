@@ -1147,14 +1147,13 @@ export class Host {
    * How many conversations and Lead runs still have work under way: a turn,
    * a queued message, a background task, or a run that is not finished. The
    * shell asks when the person quits with "Keep agents running" on, and quits
-   * for real once this reaches zero. A turn waiting on an approval counts. A
-   * message timed for later does not until its time comes: it is sent only
-   * while HarnessDesk runs, and a quit drops it like any other queued message.
+   * for real once this reaches zero. A turn waiting on an approval counts.
+   * A queued message counts once it is due and the queue can drain.
    */
   workInProgress(): number {
     // `isStoppable`, not `isBusy`: a conversation whose own turn ended while its sub-agents work is still working.
     const conversations = this.registry.all().filter(record => record.running.size > 0 || isStoppable(record.session) ||
-      hasDueQueued(record) || record.tasks.some(task => task.state === 'running')).length
+      (record.queue.status !== 'paused' && hasDueQueued(record)) || record.tasks.some(task => task.state === 'running')).length
     return conversations + this.#flows.underway()
   }
 
@@ -1650,6 +1649,14 @@ export class Host {
     this.registry.onBodyChanged(record => {
       if (!this.#runtimeFolds.has(recordKey(record))) this.#invalidateTranscriptCache(record)
       this.#rootsJudge.judge(record)
+    })
+    this.registry.onQueueChanged((record, previous) => {
+      if (this.#disposed || (record.queue.status !== 'paused' && previous.status !== 'paused')) return
+      // Dispatch admissions belong to the original process. Only replies from the person can be kept.
+      const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
+        !message.fixed && !this.registry.queuedAdmission(record, message.id))
+      try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }) }
+      catch { this.#logger.warn('a paused reply could not be saved') }
     })
     this.registry.onHandleRetired((record, hadTasks) => {
       if (this.#disposed) return
@@ -4323,6 +4330,8 @@ export class Host {
     // wearing its agent's name and settle only on the next refresh.
     await this.#names.load()
     await this.#lastPicks.load()
+    if (this.#disposed) return
+    await this.#restorePausedReplies()
     if (this.#disposed) return
     for (const state of this.#team.states()) this.#indexTeam(state)
     this.#sessionIndexSeed = this.#sessionIndex.seed(this.#state.directory, {
@@ -14566,6 +14575,20 @@ export class Host {
   #nextQueuedId(): string {
     this.#queuedCounter += 1
     return `q-${Date.now().toString(36)}-${this.#queuedCounter}`
+  }
+
+  async #restorePausedReplies(): Promise<void> {
+    for (const { runtime, id, queue } of this.#sessionIndex.pausedReplies()) {
+      if (!this.#runtimes.has(runtime) || this.#sessionIndex.isRemoved(runtime, id)) continue
+      await this.#prepareReopenTranscript(runtime, id)
+      if (this.#disposed) return
+      if (this.#sessionIndex.isRemoved(runtime, id)) continue
+      const summary = this.#sessionIndex.get(runtime, id)
+      const record = this.registry.get(runtime, id) ?? (summary && this.registry.upsert({
+        ...summary, status: { type: 'notLoaded' }, turns: [], itemsLoaded: false,
+      }, null))
+      if (record && record.queue.messages.length === 0 && record.queue.status === 'waiting') record.queue = queue
+    }
   }
 
   /** The whole queue, to every window — the `session/options` convention. */

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { AcpRuntime } from '../src/index.js'
 import { parseMcpList } from '../src/mcp.js'
 
 /**
@@ -8,6 +9,34 @@ import { parseMcpList } from '../src/mcp.js'
  * mcp list` and `cursor-agent mcp list` into the same `McpServer[]` the
  * extension plane produces.
  */
+
+test('MCP listing uses the agent environment and command overrides', async (t) => {
+  const previous = process.env.HD_TEST_DESK_SECRET
+  process.env.HD_TEST_DESK_SECRET = 'placeholder'
+  t.after(() => {
+    if (previous === undefined) delete process.env.HD_TEST_DESK_SECRET
+    else process.env.HD_TEST_DESK_SECRET = previous
+  })
+  const runtime = new AcpRuntime({
+    id: 'fake-acp', name: 'Fake ACP Agent', command: process.execPath,
+    baseEnv: () => ({ HD_TEST_ALLOWED: 'kept', HD_TEST_PROFILE: 'base' }),
+    mcp: { list: {
+      command: process.execPath,
+      args: ['-e', `
+        if (process.env.HD_TEST_DESK_SECRET !== undefined) throw new Error('desk-only variable reached the helper')
+        if (process.env.HD_TEST_PROFILE !== 'mcp' || process.env.HD_TEST_ALLOWED !== 'kept') {
+          throw new Error('the MCP environment is missing')
+        }
+        console.log('fixture-server: ready')
+      `],
+      env: { HD_TEST_PROFILE: 'mcp' },
+    } },
+  })
+  t.after(() => runtime.dispose())
+  assert.deepEqual(await runtime.extensions!.mcpServers(), [
+    { name: 'fixture-server', auth: 'none', tools: [], resources: 0 },
+  ])
+})
 
 test('parses Claude Code mcp list output', () => {
   const stdout = [

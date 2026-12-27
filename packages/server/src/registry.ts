@@ -326,6 +326,7 @@ const charsOf = (input: readonly UserContent[]): number =>
  */
 export class SessionRegistry {
   #bodyChanged: ((record: SessionRecord) => void) | undefined
+  #queueChanged: ((record: SessionRecord, previous: SessionQueue) => void) | undefined
   #deleted: ((record: SessionRecord) => void) | undefined
   #reconciled: ((record: SessionRecord, previous: Session) => void) | undefined
   #detached: ((record: SessionRecord, previous: Session) => void) | undefined
@@ -333,6 +334,7 @@ export class SessionRegistry {
   #liveChanged: ((previous: AgentSession | null, next: AgentSession | null) => void) | undefined
 
   onBodyChanged(listener: (record: SessionRecord) => void): void { this.#bodyChanged = listener }
+  onQueueChanged(listener: (record: SessionRecord, previous: SessionQueue) => void): void { this.#queueChanged = listener }
   onDeleted(listener: (record: SessionRecord) => void): void { this.#deleted = listener }
   onReconciled(listener: (record: SessionRecord, previous: Session) => void): void { this.#reconciled = listener }
   onDetached(listener: (record: SessionRecord, previous: Session) => void): void { this.#detached = listener }
@@ -529,7 +531,14 @@ export class SessionRegistry {
       watched: new Set(),
       running: new Set(),
       get queue() { return heldQueue },
-      set queue(next: SessionQueue) { if (heldQueue !== next) { heldQueue = next; bodyRevision++; registry.#bodyChanged?.(record) } },
+      set queue(next: SessionQueue) {
+        if (heldQueue === next) return
+        const previous = heldQueue
+        heldQueue = next
+        bodyRevision++
+        registry.#bodyChanged?.(record)
+        registry.#queueChanged?.(record, previous)
+      },
       get tasks() { return heldTasks },
       set tasks(next: readonly BackgroundTask[]) { if (heldTasks !== next) { heldTasks = next; bodyRevision++; registry.#bodyChanged?.(record) } },
       seatedAs: this.#restore?.(session.runtime, session.id) ?? null,

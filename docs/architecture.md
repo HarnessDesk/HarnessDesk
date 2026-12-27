@@ -806,7 +806,7 @@ flow across several domains through the context the host really builds.
 State lives in `~/.harnessdesk/` (overridable by `HARNESSDESK_HOME`):
 `state.json` (workspaces and UI preferences), `agents.json` (the ACP registry
 and fallback commands), `credentials.json`, `usage.sqlite` (the spend ledger),
-`sessions.sqlite` (the conversation index, turn metadata, items and search),
+`sessions.sqlite` (the conversation index, turn metadata, items, search and paused replies),
 `sessions-YYYY-MM-DD.sqlite` (the newest three daily snapshots),
 `transcripts/` (legacy files retained after the list-only seed),
 `plugins/`, `plugin-store/` (the values each plugin keeps for each project), `worktrees/`, `chats/` (the default location for fresh per-conversation

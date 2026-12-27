@@ -2138,18 +2138,18 @@ remain in a Restore list beside that conversation's composer. A turn that ended 
 but cleanly **holds** the queue and says why (amber, with *Send now* and
 *Discard*), and the conversation's sidebar row says *Needs you*: firing
 the rest of a queue into a rate limit, a crashed runtime, or a turn the user just
-stopped would spend money on a guess. The queue lives in the host, so it
-survives a reload and a second window; it does not survive the host, because a
-session that is no longer live could not deliver it anyway.
+stopped would spend money on a guess. The queue lives in the host and appears
+in every window. Paused replies you wrote are saved with the conversation and
+stay paused after a restart.
 
 **Send later.** Beside Send, in an open conversation with something typed, the
 clock button times the message instead of sending it: **In 1 hour** (its clock
 time shown beside it), **Tomorrow at 9:00** (local time) or **At a time…**,
 which asks for a date and time up to 7 days ahead. The menu says, in one line,
-*Sent only while HarnessDesk is running.* — timed messages wait in the host's
-queue, which is in memory, so one whose time comes while the app is closed is
-not sent. The message joins the strip with its time on the row (*Sends at 2:00
-AM*, *Sends tomorrow, 9:00 AM*, *Sends Fri, 9:00 AM*, and the date from six
+*Sent only while HarnessDesk is running.* Timed messages in a waiting queue
+are kept in memory until the app quits. The message joins the strip with its
+time on the row (*Sends at 2:00 AM*, *Sends tomorrow, 9:00 AM*,
+*Sends Fri, 9:00 AM*, and the date from six
 days out: *Sends Dec 22, 9:00 AM*); a strip of only timed
 messages reads *N messages scheduled*. It can be edited, removed or sent with
 **Send now** like any waiting message; Send now drops its time. At its time it
@@ -2241,6 +2241,7 @@ agents)**, and one notification says the same. The app quits by itself once
 nothing is under way; opening it before then brings the window back with the
 work still running. A turn waiting on an approval counts as under way, so it
 keeps the app in the menu bar until someone answers or chooses Quit Now.
+A paused reply stays with its conversation and, on its own, lets the app quit.
 Installing an update, a shutdown or logout, and SIGTERM or SIGINT stop the
 agents as Quit always did. With it on, a quit that will finish in the menu bar
 does not ask the Quit / Cancel question, because it stops nothing; Quit Now
