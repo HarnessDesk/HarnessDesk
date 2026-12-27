@@ -228,7 +228,7 @@ export function createBrowserInput() {
       await keyboards.get(wc)
       check()
       const error = frameError('text', check)
-      const frame = await focusedFrameInput(wc, expectedFrame, check).catch(error)
+      const frame = await focusedFrameInput(wc, expectedFrame, check, true).catch(error)
       check()
       if (frame) return frame(method, params, beforeInput).catch(error)
       // sendInputEvent queues input and returns before Blink handles it.

@@ -72,8 +72,15 @@ async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDes
     let frameSession
     let detachOnRead = false
     let cancelOnRead
+    let leaveFrameOnRead = false
     guest.debugger.sendCommand = async (method, params, sessionId) => {
       const send = () => originalSend.call(guest.debugger, method, params, sessionId)
+      if (leaveFrameOnRead && !sessionId && method === 'Page.getFrameTree') {
+        const result = await send()
+        leaveFrameOnRead = false
+        await guest.executeJavaScript('note.focus()')
+        return result
+      }
       if (cancelOnRead && sessionId && method === 'Runtime.evaluate') {
         const result = await send()
         cancelOnRead.abort(new Error('The iframe input stopped.'))
@@ -152,7 +159,11 @@ async function crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDes
     }
     assert.deepEqual(await child.executeJavaScript('[account.value, document.activeElement.id, keys]'), beforeCancel)
 
-    await guest.executeJavaScript('note.focus()')
+    leaveFrameOnRead = true
+    await assert.rejects(ordinary.send('Input.insertText', { text: 'prepared elsewhere' },
+      { expectedFrame: { id, loaderId } }), /The text could not be typed in that frame/)
+    assert.equal(leaveFrameOnRead, false)
+    assert.equal(await guest.executeJavaScript('note.value'), '')
     await key(inPlace, 'a', { text: 'a' })
     await inPlace.send('Input.insertText', { text: ' note' })
     await eventually(() => guest.executeJavaScript('note.value'), 'a note', 'the page itself can still take input')
@@ -337,6 +348,32 @@ async function run() {
   await inPlace.send('Input.insertText', { text: '字' })
   await eventually(() => nested.executeJavaScript('nested.value'), 'q字', 'an iframe can take keys and text')
   assert.deepEqual(await readDesk(), draft, 'guest editing leaves the desk and its caret alone')
+
+  const { frameTree: { childFrames: [{ frame: expectedFrame }] } } = await inPlace.send('Page.getFrameTree')
+  await inPlace.send('Input.insertText', { text: ' local' }, { expectedFrame })
+  assert.equal(await nested.executeJavaScript('nested.value'), 'q字 local')
+  await guest.executeJavaScript('field.focus()')
+  await assert.rejects(inPlace.send('Input.dispatchKeyEvent', {
+    type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r',
+  }, { expectedFrame }), /The key could not be typed in that frame/)
+  assert.equal(await guest.executeJavaScript('window.submits'), 1)
+
+  await nested.executeJavaScript('nested.focus()')
+  const sendCommand = guest.debugger.sendCommand
+  guest.debugger.sendCommand = async (method, params, sessionId) => {
+    if (method === 'Runtime.callFunctionOn' && params.arguments?.[0]?.value === 'late prepared text') {
+      await guest.executeJavaScript('field.focus()')
+    }
+    return sendCommand.call(guest.debugger, method, params, sessionId)
+  }
+  try {
+    await assert.rejects(inPlace.send('Input.insertText', { text: 'late prepared text' }, { expectedFrame }),
+      /The text could not be typed in that frame/)
+    assert.equal(await nested.executeJavaScript('nested.value'), 'q字 local')
+    assert.equal((await readPage()).value, text)
+  } finally {
+    guest.debugger.sendCommand = sendCommand
+  }
 
   await crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk)
   assert.equal(shortcuts, 0, 'the native menu ignores keys in both page processes')
