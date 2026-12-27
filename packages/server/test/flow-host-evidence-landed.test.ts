@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 
 import type { FlowExecution, Intent, PhoneTeamRun, ReviewCandidate } from '@harnessdesk/protocol'
 
+import { goalFile } from '../src/goals/store.js'
 import { builtinAgentRoot, Host } from '../src/host.js'
 import { StateStore } from '../src/index.js'
 import { asked, board, claimed, cwdOf, desk, E2E, execution, git, review, scopeOf, settled, shipped, start, TASK, terminal, write, type Desk } from './fixtures/flow-host-evidence.js'
@@ -219,7 +220,7 @@ test('a commit another person made on main is not called the Team’s', E2E, asy
 })
 
 /** The desk stops, its one Run's file is changed, and another desk opens the same home. */
-const reopened = async (t: TestContext, d: Desk, change: (kept: Record<string, unknown>) => void): Promise<Desk> => {
+const reopened = async (t: TestContext, d: Desk, change: (kept: Record<string, unknown>) => void | Promise<void>): Promise<Desk> => {
   await d.host.dispose()
   const folder = join(d.stateDir, 'flows-v2')
   let changed = 0
@@ -227,7 +228,7 @@ const reopened = async (t: TestContext, d: Desk, change: (kept: Record<string, u
     if (!name.endsWith('.json')) continue
     const kept = JSON.parse(await readFile(join(folder, name), 'utf8')) as Record<string, unknown>
     if (!('startedOn' in kept)) continue
-    change(kept)
+    await change(kept)
     await writeFile(join(folder, name), JSON.stringify(kept))
     changed += 1
   }
@@ -239,14 +240,70 @@ const reopened = async (t: TestContext, d: Desk, change: (kept: Record<string, u
   return { ...d, host }
 }
 
+const opening = (kept: Record<string, unknown>) => {
+  const rounds = kept['rounds'] as Record<string, unknown>[]
+  Object.assign(rounds.at(-1)!, { state: 'opening', cards: [] })
+  for (const one of kept['operations'] as Record<string, unknown>[]) if (one['key'] === `round:${rounds.length}`) one['state'] = 'prepared'
+}
+
+for (const keptCard of [true, false]) test(`a restart on main while opening the person's step ${keptCard ? 'keeps the question' : 'says why it waits'} (#2945)`, E2E, async t => {
+  const { d, run, before } = await started(t)
+  const work = await writer(d, run)
+  await git(cwdOf(d, work), 'checkout', '-q', '-b', 'repair')
+  const repair = await write(d, work, 'the fix', 'committed')
+  await review(d, await reviewer(d, run), 'approve')
+  const card = await asked(d, run, 'referee')
+  const later = await reopened(t, d, async kept => {
+    opening(kept)
+    if (!keptCard) {
+      const path = join(d.stateDir, 'goals', goalFile(run.goal))
+      const goal = JSON.parse(await readFile(path, 'utf8'))
+      goal.board.intents = goal.board.intents.filter((one: Intent) => one.id !== card.id)
+      await writeFile(path, JSON.stringify(goal))
+    }
+    await git(d.root, 'checkout', '-q', 'main')
+  })
+  // Reading the candidates queues behind the restart's advance.
+  const candidates = await candidatesOf(later, run, card)
+  const current = await execution(later, run.id)
+  const round = current.rounds.at(-1)!
+  const questions = async (desk: Desk) => (await board(desk, run.goal)).filter(one => one.role === 'referee')
+  assert.equal(current.state, 'running')
+  if (!keptCard) {
+    assert.equal(current.reason, 'Rule hand-to-the-person: Waiting for a structured review at this revision.')
+    assert.equal(round.state, 'waiting-evidence')
+    assert.deepEqual(round.cards, [])
+    assert.deepEqual(await questions(later), [])
+    // The next fact kept on the Goal looks again, as it does for any wait.
+    await git(d.root, 'checkout', '-q', 'repair')
+    await later.host.flowsPlane.wakeEvidence(run.goal)
+    const question = await asked(later, run, 'referee')
+    assert.equal((await execution(later, run.id)).reason, null)
+    assert.deepEqual((await questions(later)).map(one => one.id), [question.id])
+    return
+  }
+  assert.deepEqual(round.cards, [card.id])
+  assert.equal(round.state, 'running')
+  assert.equal(current.reason, null)
+  assert.deepEqual([candidates[0]?.branch, candidates[0]?.at], ['repair', repair])
+  const again = await reopened(t, later, () => {})
+  const [picked] = await candidatesOf(again, run, card)
+  assert.deepEqual((await questions(again)).map(one => [one.id, one.title, one.detail]), [[card.id, card.title, card.detail]])
+  const answer = { run: run.id, card: card.id, candidate: picked!.id, verdict: 'merged', expectedBranch: 'main' }
+  await assert.rejects(again.host.call('flow/review/decide', answer), /not reachable from main/)
+  assert.equal((await questions(again))[0]?.state, 'open')
+  assert.equal(await git(d.root, 'rev-parse', 'main'), before)
+  await again.host.call('flow/review/decide', { ...answer, merge: true })
+  await settled(again, run.id)
+  assert.equal(await git(d.root, 'rev-parse', 'main'), repair)
+})
+
 /* The desk stopped after the board kept the person's card and before the Run did, and main was put back meanwhile. The
    card is the one already asked, not another card for the same step. */
 test('a card the desk had already asked is found again after a restart, whatever main says by then', E2E, async (t) => {
   const { d, run, before, card } = await movedAway(t)
   const later = await reopened(t, d, (kept) => {
-    const rounds = kept['rounds'] as Record<string, unknown>[]
-    Object.assign(rounds.at(-1)!, { state: 'opening', cards: [] })
-    for (const one of kept['operations'] as Record<string, unknown>[]) if (one['key'] === `round:${rounds.length}`) one['state'] = 'prepared'
+    opening(kept)
     execFileSync('git', ['-C', d.root, 'branch', '-f', 'main', before])
   })
   const again = await asked(later, run, 'referee')

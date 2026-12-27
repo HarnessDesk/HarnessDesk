@@ -1902,7 +1902,7 @@ async function showRun(args: Arguments, io: CommandIo): Promise<number> {
     for (const report of findingRun.play?.findings ?? []) line(io, [report.verdict ?? 'open', report.title, report.where, report.commit])
     for (const row of timeline.rows) line(io, [row.title, row.kind === 'end' ? runStopper(run.end)?.name : null, row.status, row.publication?.label,
       row.kind === 'end' && runStopper(run.end) ? ownStopReason(row.detail) : row.detail, row.durationMs === null ? null : `${row.durationMs}ms`])
-    if (run.state === 'running' && run.rounds.at(-1)?.state === 'waiting-evidence' && run.reason) {
+    if (run.state === 'running' && ['waiting-evidence', 'opening'].includes(run.rounds.at(-1)?.state ?? '') && run.reason) {
       line(io, ['Waiting', checkoutWait(run, 'cli')?.summary ?? run.reason])
     }
     for (const [role, seats] of Object.entries(run.overrides ?? {})) line(io, [role, 'override', seats.map(seatSpec).join(', ')])
