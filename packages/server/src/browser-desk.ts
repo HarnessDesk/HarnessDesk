@@ -5,7 +5,7 @@ import {
   type BrowserAgent, type BrowserAgentChoice, type BrowserAllowance, type BrowserCapabilities, type BrowserDeskItem, type BrowserDeskSnapshot, type BrowserDeskTeamRun,
   type BrowserFlowPreview, type BrowserFlowSeat, type BrowserGrants, type BrowserLead, type BrowserLeadAction, type BrowserLeadCard, type BrowserLeadMessage, type BrowserLeadPlan, type BrowserLeadSchedule, type BrowserSessionsPage,
   type BrowserThread, type BrowserTurn, type LeadStage, type LeadThreadState, type PhoneApprovalState, type PhoneModelChoice, type PhonePermissionControl,
-  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
+  type PhoneProjectChoice, type PhoneQuestionCard, type PhoneQueuedReply, type PhoneSessionPermission, type PhoneStartDefaults, type PhoneTeamAsk, type PhoneTier, type PhoneWorkFileChange, type PhoneWorkQueue, type PhoneWorkStep, type UsageStandingStatus,
 } from '@harnessdesk/protocol'
 import type { Device, DeviceSurface } from '@harnessdesk/phone-link'
 
@@ -41,13 +41,15 @@ const standing = word<UsageStandingStatus>('ready', 'low', 'short', 'out', 'over
 
 // ------------------------------------------------------------------- the snapshot and the lists
 
+const teamAsk = shape<PhoneTeamAsk>({ member: str, title: str, detail: maybe(str) })
 const deskItem: Cut<BrowserDeskItem> = value => {
   const row = browserItem(value), from = record(value)
   if (!row || !from) return undefined
   const more = shape<Pick<BrowserDeskItem, 'agent' | 'stage' | 'unread' | 'pinned' | 'canArchive' | 'startedAt'>>({
     agent: maybe(agent('model')), stage: maybe(stage), unread: maybe(bool), pinned: maybe(bool), canArchive: maybe(one => one === false ? false : undefined), startedAt: maybe(num),
   })(from)
-  return { ...row, ...more }
+  const ask = row.kind === 'team' && row.phase === 'needsYou' ? teamAsk(record(from['team'])?.['ask']) : undefined
+  return { ...row, ...more, ...(ask ? { team: { ...row.team, ask } } : {}) }
 }
 const model = shape<PhoneModelChoice>({ id: str, name: str, hint: str, efforts: list(effort), fast: bool })
 const agentChoice = byAgent(shape<BrowserAgentChoice>({

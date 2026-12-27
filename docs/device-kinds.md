@@ -206,6 +206,10 @@ is left out, and an answer that cannot be read at all is refused. So:
   session start. The desk chooses the checkout path and starting ref;
 - a request for approval is there with its command and reason whole, or not at
   all, and the same goes for a Flow's preview and for a plan of the Lead's;
+- a Team that needs an answer can carry `items[].team.ask` in `workspace/read`
+  and the `workspace` event. It has `member`, `title` and optional `detail`
+  from the same masked request as the phone's conversation. It is a preview
+  for the list, with no answer controls or request IDs.
 - the Lead's memory, rules, settings and money limits are not sent; a plan says
   its rounds. What the desk writes to its Lead when a saved task's time comes
   names those limits, so a browser is sent one line of it, the task's title;

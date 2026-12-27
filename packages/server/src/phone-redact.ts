@@ -759,16 +759,19 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   if (script === null || hasSecret(command) || hasSecret(script) || withoutKnownKeys(script) !== script ||
       withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
-  const swap = (folder: string | null | undefined, to: string): void => {
+  const swap = (folder: string | null | undefined, to: string, flags: string): void => {
     if (!folder || folder === '/' || folder.length < 2) return
     const trimmed = folder.replace(/[\\/]+$/, '')
-    text = text.split(`${trimmed}/`).join(`${to}/`)
-    // A Windows folder is followed by a backslash.
-    text = text.split(`${trimmed}\\`).join(`${to}\\`)
-    text = text.replace(new RegExp(`${trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`;|&)])`, 'g'), to)
+    // The shell can escape a space in a folder name; Windows also accepts the forward slash.
+    const path = trimmed.split(/[\\/]/)
+      .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', String.raw`\\? `))
+      .join(String.raw`[/\\]`)
+    text = text.replace(new RegExp(`${path}(?=$|[/\\\\\\s"'\`;|&()<>])`, flags), to)
   }
-  swap(cwd, '.')
-  swap(home, '~')
+  swap(cwd, '.', 'g')
+  swap(home, '~', 'gi')
+  const homeName = home && win32.basename(home)
+  if (homeName && /^[\w.-]+$/.test(homeName)) swap(`~${homeName}`, '~', 'gi')
   text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…')
   return hasOpaqueCommandRun(text) ? { text: '', whole: false } : { text, whole: true }
 }

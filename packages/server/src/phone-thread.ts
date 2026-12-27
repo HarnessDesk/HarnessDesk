@@ -4,7 +4,7 @@ import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
   AgentItem, Approval, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
-  PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
+  PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
 import { commandForApproval, commandTitle, powerShellScript, projectPath, scrub, scrubText, scrubProjectText, unwrapPhoneCommand } from './phone-redact.js'
@@ -639,16 +639,6 @@ const shownCommand = (view: ReturnType<typeof commandForApproval>): string => {
   return view.tooLong ? 'This command is too long. Review it on the desk.' : 'Hidden: it may hold a secret. Review it on the desk.'
 }
 
-/** The command view uses "~" for home and may leave another spelling of the same path. */
-const namesHomePath = (command: string, home: string | null | undefined): boolean => {
-  const line = command.replaceAll('\\', '/')
-  if (line.includes('~/')) return true
-  const folder = home?.replaceAll('\\', '/').replace(/\/+$/, '')
-  if (!folder) return false
-  const literal = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`${literal}(?=$|[/\\s"'\`;|&()<>])`, 'i').test(line)
-}
-
 /**
  * One pending approval as the phone draws it, and the buttons it may press. Null for an approval a phone cannot
  * answer at all (a structured question), which the thread says in a sentence instead.
@@ -670,9 +660,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
   if (shell) {
     title = 'Run a command'
     const view = shell.command === undefined ? null : commandForApproval(shell.command, shell.cwd, context.home, hasSecret)
-    const privatePath = view?.whole && namesHomePath(view.text, context.home)
-    readable = view?.whole === true && !privatePath
-    command = view && !privatePath ? shownCommand(view) : 'Review the command on the desk.'
+    readable = view?.whole === true
+    command = view ? shownCommand(view) : 'Review the command on the desk.'
     const kind = readable && shell.command !== undefined ? lowRiskCommandKind(shell.command, shell.cwd) : null
     highRisk = kind === null
     runsChecks = kind === 'run'
@@ -763,6 +752,14 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
 /** Files a write approval names, and lines of each, at most: enough to see what is written, short enough for a card. */
 const PREVIEW_FILES = 3
 const PREVIEW_LINES = 8
+
+/** Short display words for the Team snapshot, drawn from the same cards as its conversation. */
+export const teamAskWords = (approval: Approval, cwd: string, context: ThreadContext): Omit<PhoneTeamAsk, 'member'> => {
+  const turn = assessApproval(approval, cwd, context)?.turn
+  const words = turn ? turn.command || turn.why : questionCard(approval)?.questions[0]?.prompt
+  const detail = words && words.length > 200 ? `${words.slice(0, 199).trimEnd()}…` : words
+  return { title: turn?.title ?? 'Question for you', ...(detail ? { detail } : {}) }
+}
 
 /**
  * A write approval's files as the phone draws a change: path, counts, and the first lines of each, so a person sees

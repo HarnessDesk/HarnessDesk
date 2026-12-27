@@ -69,6 +69,7 @@ import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
 import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
+import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
 import { pacingPort } from './lead/pacing.js'
 import { leadContainsSecret } from './lead/secrets.js'
@@ -18665,6 +18666,13 @@ export class Host {
         }
       }),
       teamWaiting: (goal, nameOf) => this.#teamWaiting(goal, nameOf),
+      teamMemberAsk: (runtime, id) => {
+        const record = this.registry.get(runtime, id)
+        const approval = record?.approvals.values().next().value
+        return record && approval ? teamAskWords(approval, record.session.cwd, {
+          home: homedir(), seat: this.#agentNamed(runtime), hasSecret: leadContainsSecret,
+        }) : undefined
+      },
       reports: async () => this.#trackedUsage(await this.#usageService.reports()),
       ledger: async (query) => {
         const ledger = this.#ledgerService

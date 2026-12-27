@@ -448,6 +448,13 @@ export interface PhoneWorkWorker {
   readonly cost: PhoneMoney
 }
 
+/** Display words from a Team member's pending request. The conversation holds the answer controls. */
+export interface PhoneTeamAsk {
+  readonly member: string
+  readonly title: string
+  readonly detail?: string
+}
+
 export interface PhoneWorkTeam {
   readonly stage: PhoneTeamStage
   readonly stageNote?: string
@@ -466,6 +473,8 @@ export interface PhoneWorkTeam {
    * can open the seat that asks.
    */
   readonly waiting?: string
+  /** The first waiting member whose conversation can be read, with a short preview of its masked request. */
+  readonly ask?: PhoneTeamAsk
   /** The person accepted the Lead's result and this Team is ready to wrap: `workspace/team/wrap` will take it. */
   readonly canWrap?: true
   /** A seat of this Team waits on an approval the Lead puts to the person as its own card; the phone lists it there, once. */

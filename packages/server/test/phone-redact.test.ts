@@ -335,6 +335,15 @@ test('phone approval text refuses secret-bearing or unparseable wrappers', () =>
   }
 })
 
+test('phone approval text masks the account in home paths', () => {
+  for (const [command, home, expected] of [
+    [String.raw`cat /Users/Jane\ Doe/notes.txt`, '/Users/Jane Doe', 'cat ~/notes.txt'],
+    ['cat "/USERS/JANE DOE/notes.txt"', '/Users/Jane Doe', 'cat "~/notes.txt"'],
+    [String.raw`type c:/USERS/Jane\notes.txt`, String.raw`C:\Users\Jane`, String.raw`type ~\notes.txt`],
+    ['cat ~jane/notes.txt', '/Users/jane', 'cat ~/notes.txt'],
+  ] as const) assert.deepEqual(commandForApproval(command, cwd, home, () => false), { text: expected, whole: true })
+})
+
 test('phone approval text distinguishes long test names and paths from credentials', () => {
   const name = 'replyRefusalIsVisibleIndependentlyOfComposerRecovery'
   for (const command of [

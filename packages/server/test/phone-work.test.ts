@@ -379,10 +379,10 @@ test('names and folders that usually hold secrets need the closer look wherever 
 
 test('an approval is drawn without the machine, and only a low risk one offers the session grant', () => {
   const ctx = { home: HOME, seat: 'Agent A', hasSecret: (text: string) => /sk-[A-Za-z0-9]{10,}/.test(text) }
-  const plain = assessApproval(command(`cat ${CWD}/src/a.ts /etc/hosts`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
-  assert.equal(plain.turn.command, 'cat ./src/a.ts /etc/hosts')
+  const plain = assessApproval(command(`cat ${CWD}/src/a.ts ${HOME}/notes.txt`, { reason: `needs ${HOME}/notes.txt` }), CWD, ctx)!
+  assert.equal(plain.turn.command, 'cat ./src/a.ts ~/notes.txt')
   assert.equal(plain.turn.why, 'needs …')
-  assert.equal(plain.turn.highRisk, true, 'a read outside the project is high risk')
+  assert.equal(plain.turn.highRisk, true, 'a read of the home folder is outside the project')
   assert.equal(plain.turn.sessionGrant, undefined)
 
   const test_ = assessApproval(command('pnpm test'), CWD, ctx)!
@@ -442,8 +442,10 @@ test('phone and browser can read and allow a whole 4,000-character command once'
       .map(ask => assessApproval(ask, CWD, { home: HOME, seat: 'Agent A' }))
     assert.deepEqual(views[1], views[0])
   }
-  for (const [ask, expected] of [full, testSelector, 'git status --short 2>/dev/null', 'cat /private/other/note.txt']
-    .flatMap(text => [[command(text), text], [shellPermission(text), text]] as const)) {
+  const shown: [string, string][] = [full, testSelector, 'git status --short 2>/dev/null', 'cat /private/other/note.txt'].map(text => [text, text])
+  shown.push([`cat ${HOME}/notes.txt`, 'cat ~/notes.txt'])
+  for (const home of [HOME, HOME.toUpperCase(), '~']) shown.push([`cat "${home}/notes.txt"`, 'cat "~/notes.txt"'])
+  for (const [ask, expected] of shown.flatMap(([text, words]) => [[command(text), words], [shellPermission(text), words]] as const)) {
     const r = rig()
     r.setPending([ask])
     const thread = await r.work.threadReadForPhone({ id: key })
@@ -462,15 +464,12 @@ test('phone and browser can read and allow a whole 4,000-character command once'
   assert.equal(over.length, 4_001)
   const secret = `echo "${'layout '.repeat(500)}sk-abcdefghijklmnop"`
   const rawOver = full.replace('first', `${CWD}/x`)
-  const home = `cat "${HOME}/private notes.txt"`
-  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined),
-    ...[home, 'cat ~/private-notes.txt', `cat "${HOME.toUpperCase()}/private-notes.txt"`]
-      .flatMap(text => [command(text), shellPermission(text)])]) {
+  for (const ask of [command(over), command(rawOver), shellPermission(over), command(secret), shellPermission(secret), shellPermission(undefined)]) {
     const r = rig()
     r.setPending([ask])
     const row = (await r.work.threadReadForPhone({ id: key })).turns.find(turn => turn.type === 'approval')!
     assert.equal(row.allowAtDesk, true)
-    assert.doesNotMatch(row.command, /界|layout layout|sk-abc|private.notes\.txt/)
+    assert.doesNotMatch(row.command, /界|layout layout|sk-abc/)
     await assert.rejects(r.work.approvalDecide({ id: row.id, session: key, allow: true, scope: 'once' }), /too long or too sensitive/)
     assert.equal(r.responded.length, 0)
     await r.work.approvalDecide({ id: row.id, session: key, allow: false })

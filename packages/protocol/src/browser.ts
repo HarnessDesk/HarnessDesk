@@ -8,7 +8,7 @@ import type { LeadStage } from './lead-stage.js'
 import type { LeadTaskRepeat, LeadThreadState } from './lead.js'
 import type {
   BrowserRunNeed, BrowserTeamRun, BrowserWorkItem, BrowserWorkSnapshot, PhoneFlowPreview, PhoneFlowSeat, PhoneModelChoice, PhonePermissionControl, PhoneProjectChoice, PhoneStartDefaults, PhoneWorkCapabilities, PhoneWorkLane,
-  PhoneWorkThread, PhoneWorkTurn,
+  PhoneWorkTeam, PhoneWorkThread, PhoneWorkTurn,
 } from './phone.js'
 import type { UsageStandingStatus } from './usage.js'
 
@@ -45,6 +45,7 @@ export interface BrowserAgentChoice {
 }
 
 export interface BrowserDeskItem extends BrowserWorkItem {
+  readonly team?: NonNullable<BrowserWorkItem['team']> & Pick<PhoneWorkTeam, 'ask'>
   readonly agent?: BrowserAgent
   readonly stage?: LeadStage
   readonly unread?: boolean
