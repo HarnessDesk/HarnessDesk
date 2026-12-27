@@ -10,7 +10,7 @@ export interface OverlayCheckHistory {
   readonly complete: boolean
 }
 export interface FlowOverlayInput {
-  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt'> & Partial<Pick<FlowExecution, 'id'>>
+  readonly execution: Pick<FlowExecution, 'rounds' | 'operations' | 'state' | 'steps' | 'currentEndedAt' | 'intake'> & Partial<Pick<FlowExecution, 'id'>>
   readonly continued?: boolean
   readonly pendingConsent?: readonly LiveFlowConsent[] | null
   readonly sessions?: ReadonlyMap<SessionKey, Session>
@@ -53,10 +53,11 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
     const givenUp = execution.state === 'stopped' && held.length > 0 && held.every(card => card?.state === 'abandoned')
     const timingOf = (card: Intent) => runCardTiming(execution, card, step.kind === 'check'
       ? checkOperations.some(one => one.card === card.id && one.state === 'started') && hasActiveCard(card.id)
-      : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions)
+      : card.state === 'claimed', card.claim?.at ?? card.createdAt, sessions, step.kind === 'agent')
     const timing = held.flatMap(card => card ? [timingOf(card)] : [])
     const stopped = timing.some(one => one.stoppedWork)
     const stopping = timing.some(one => one.status === 'Stopping')
+    const paused = timing.some(one => one.status === 'Paused') && !timing.some(one => one.working)
     // Stop closes rounds without finishing their cards. A person can also
     // answer before the host advances or finishes waiting for evidence.
     const unfinished = current !== undefined && (stopped || timing.some(one => one.working) || (ended ? !answered : current.state !== 'closed' && !answered))
@@ -67,7 +68,7 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
       && current.seats.some(seat => waitingSeats?.has(seat) === true)
     const state: FlowStepState = !latest ? 'future' : stopped ? stopping ? 'stopping' : 'stopped' : ended ? unfinished || givenUp ? 'stopped' : 'done'
       : current?.state === 'waiting-evidence' ? 'blocked' : !unfinished ? 'done'
-      : approvalWaiting ? 'waiting' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
+      : approvalWaiting ? 'waiting' : paused ? 'paused' : step.kind === 'person' ? personWaiting ? 'waiting' : 'blocked'
       : execution.state === 'stalled' ? 'blocked' : 'working'
     const durations = visits.filter(round => round !== retry && (round.state === 'closed' || round === current && (answered || stopped || ended && unfinished))).map(round => {
       const held = round.cards.map(id => byCard.get(id))
@@ -84,7 +85,7 @@ export const flowOverlay = ({ execution, continued, model, cards, attempts, sess
     const liveCards = unfinished ? current!.cards.map(id => byCard.get(id)) : []
     // A closed card's creation time is not the start of its later retry. The
     // overwritten operation keeps no retry timestamp, so that time is unknown.
-    const since = ended || stopped || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
+    const since = ended || stopped || state === 'paused' || retry?.state === 'closed' ? null : liveCards.length && liveCards.every(Boolean) ? Math.min(...liveCards.map(card => timingOf(card!).since!)) : null
     const answers = latest?.cards.flatMap(id => { const card = byCard.get(id), answer = card && shownOutcome(card, step.kind === 'person'); return answer ? [answer] : [] }) ?? []
     let runs: number | null = visits.length
     if (step.kind === 'check' && visits.length) {

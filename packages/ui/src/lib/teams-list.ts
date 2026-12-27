@@ -1,5 +1,5 @@
 /** Plain held facts in, project groups and host read marks out. */
-import { endedOnPersonAnswer, type FlowExecution, type GoalView, type TeamState } from '@harnessdesk/protocol'
+import { endedOnPersonAnswer, type FlowExecution, type GoalView, type Session, type SessionKey, type TeamState } from '@harnessdesk/protocol'
 import { stepName } from './flow-model'
 import { runReasonWords } from './run-reason'
 import { goalName } from './goals'
@@ -13,6 +13,7 @@ export interface TeamListInput {
  readonly goal: GoalView | null
  readonly pendingConsent?: readonly import('@harnessdesk/client/views').LiveFlowConsent[] | null
  readonly execution: FlowExecution | null
+ readonly sessions?: ReadonlyMap<SessionKey, Session>
  readonly overview: ReturnType<typeof teamOverview>
  /** Cards of a Run a newer Run continues: history, so they are not unfinished work. */
  readonly leftBehind?: ReadonlySet<number>
@@ -99,7 +100,7 @@ export const teamListRow = ({team,goal,execution,overview,total,stopping,leftBeh
  // routing note ("answered disagree; no rule continues from it"), so a declined plan never reads as a finished build.
  const ended = story && execution?.state !== 'running' && story.from === 'run' && story.state === 'needs-you' ? story.detail
   : story && execution && story.state === 'stopped' && endedOnPersonAnswer(execution) ? `${story.title}. ${story.detail ?? ''}`.trim() : null
- const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
+ const rawDetail = wrapped ? null : waiting?.summary ?? blocked?.reason ?? ended ?? (overview.run?.needsYou ? overview.run.findingRun?.reason : null) ?? execution?.pendingReleaseNote ?? (execution?.state === 'running' ? execution.intake?.heldFor : null) ?? after ?? (execution?.reason ? runReasonWords(execution.reason, execution.document.flow.rules) : null) ?? (!settled && round?.round !== null && round?.round !== undefined
   ? `Round ${(execution ? reviewRound(execution, null, round.round)?.now : null) ?? round.round}${round.role ? ` · ${stepName(round.role)}` : ''} · ${workingSeats.length} of ${seats.length} seats working` : null)
  const detail = rawDetail ?? (needsSeat ? 'Seat an agent' : null)
  // Usage refreshes and clock ticks do not unhide work. Identity, lifecycle and

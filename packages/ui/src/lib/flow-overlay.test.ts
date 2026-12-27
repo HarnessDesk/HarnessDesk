@@ -37,6 +37,16 @@ it('marks an agent step waiting when one of its seats has a pending approval', (
   expect(overlay.steps.get('write')?.state).toBe('waiting')
 })
 
+it('a hold pauses only an agent step nobody is working on (#2940)', () => {
+  const intake = { key: 'start', trigger: 'write', closureDigest: 'demo', again: null, dispatchHeld: true, heldFor: 'Every trigger is paused.' }
+  const at = (role: string, over: Partial<Intent> = {}, operations: FlowExecution['operations'] = []) =>
+    draw(run([round(1, role, 'seed', false)], { intake, operations }), [{ ...card(1, null), ...over }]).steps.get(role)
+  expect(at('write')).toMatchObject({ state: 'paused', since: null })
+  // Held before its Seat was opened.
+  expect(at('write', { state: 'open' })).toMatchObject({ state: 'paused', since: null })
+  expect(at('check', {}, [{ key: 'check:1:0', kind: 'check', state: 'started', card: 1, seat: null }])?.state).toBe('working')
+})
+
 it('counts recorded check results without guessing whether an unfinished operation already kept its result', () => {
   const execution = run([round(1, 'check', 'seed', false)], { operations: [{ key: 'check:1:0', kind: 'check', state: 'started', card: 1, seat: null }] })
   const first = { id: 'first', at: 2000 }

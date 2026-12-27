@@ -29,7 +29,7 @@ const toneOf = (label: string): Tone => {
 export const RunStateChip = ({ state }: { state: string }) => <Chip tone={toneOf(state)} variant="quiet">{sanitizeText(state)}</Chip>
 
 const stateOf = (run: FlowStepRun, step: FlowStep, words: typeof sanitizeText): string => (run.state === 'done' || (run.state === 'stopped' && (step.kind === 'job' || step.kind === 'consent'))) && run.line ? outcomeWord(words(run.line))
-  : ({ future: 'Not reached', done: 'Done', working: 'Working', waiting: 'Waiting for you', blocked: 'Waiting for evidence', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
+  : ({ future: 'Not reached', done: 'Done', working: 'Working', paused: 'Paused', waiting: 'Waiting for you', blocked: 'Waiting for evidence', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
 
 /** How a finished step ended, in the same word the list says, and whether that word is bad news. */
 export const stepEnding = (run: FlowStepRun, step: FlowStep, words: typeof sanitizeText): { readonly word: string; readonly failed: boolean } => {
@@ -91,7 +91,7 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
     const state = !run || run.state === 'future' ? 'pending' : run.state === 'done' ? toneOf(stateOf(run, step, words)) === 'danger' ? 'danger' : toneOf(stateOf(run, step, words)) === 'warning' ? 'warning' : 'done' : run.state === 'working' ? 'active' : run.state === 'waiting' || run.state === 'blocked' ? 'warning' : 'pending'
     const kind = ROLE_KIND_WORDS[step.kind]
     const meta = [kind === step.name ? null : kind, run?.state === 'future' ? null : subtitle, run?.seats.map(id => seatNames?.get(id)?.name ?? outcomeWord(id)).join(', '),
-      run?.state !== 'future' ? <span data-slot="run-time">{duration ?? 'Time not recorded'}{duration && (run?.state === 'working' || run?.state === 'waiting') ? ' so far' : ''}{repeated && duration ? ' each' : ''}</span> : null,
+      run?.state !== 'future' && (duration || run?.state !== 'paused') ? <span data-slot="run-time">{duration ?? 'Time not recorded'}{duration && (run?.state === 'working' || run?.state === 'waiting') ? ' so far' : ''}{repeated && duration ? ' each' : ''}</span> : null,
       run?.state !== 'future' ? run?.runs == null ? 'Run count unavailable' : `${run.runs} ${run.runs === 1 ? 'run' : 'runs'}` : null].filter(Boolean)
     return <TimelineItem flat state={state} data-row={rowId} data-kind={rowKind} data-round-group={roundGroup} data-step-row={step.id} data-flow-state={run?.state} data-selected={selected || undefined}
       title={<span className="block min-w-0 truncate" title={step.about}>{sanitizeText(step.name)}</span>}
@@ -111,7 +111,7 @@ export const FlowStepRow = ({ step, run, subtitle, selected, faces, now = Date.n
     trail={run ? <span className="flex flex-col items-end gap-1">
       <RunStateChip state={stateOf(run, step, words)} />
       {run.state !== 'future' && <Text role="meta" numeric>
-        <span title={duration === null ? 'Time not recorded' : undefined}>{duration ?? '—'}</span>{' · '}
+        {(duration !== null || run.state !== 'paused') && <><span title={duration === null ? 'Time not recorded' : undefined}>{duration ?? '—'}</span>{' · '}</>}
         <span title={run.runs === null ? 'Run count unavailable' : undefined}>{run.runs === null ? '—' : `${run.runs} ${run.runs === 1 ? 'run' : 'runs'}`}</span>
       </Text>}
     </span> : undefined} />

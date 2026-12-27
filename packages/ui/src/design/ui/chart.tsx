@@ -317,7 +317,7 @@ const meterFill: Record<Tone, string> = {
  * never as zero: a source that gave a reset time but no figure has not said
  * the budget is gone.
  */
-export type SegmentStepState = 'done' | 'current' | 'future' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
+export type SegmentStepState = 'done' | 'current' | 'future' | 'paused' | 'waiting' | 'blocked' | 'stopping' | 'stopped'
 
 const SegmentMeter = ({
   className,
@@ -352,7 +352,7 @@ const SegmentMeter = ({
     {steps.map(step=><span key={step.key} data-step-state={step.state} title={`${step.label}: ${step.state==='future'?'not reached':step.state}`}
       /* Behind is grey, now is ink, ahead is a line on the page; orange is the one that waits on a person. */
       className={cn('min-w-0 flex-1 rounded-full',step.state==='done' ? 'bg-(--hd-muted-foreground)'
-        : step.state==='current' ? 'bg-(--hd-foreground)'
+        : step.state==='current' || step.state==='paused' ? 'bg-(--hd-foreground)'
         : step.state==='future' ? 'bg-(--hd-border-strong)' : 'bg-(--hd-warning)')}/>)}
   </div>
   if (parts) {

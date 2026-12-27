@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 
-import { turnId } from '@harnessdesk/protocol'
-
 import type { FakeRuntime, FakeSession } from './fixtures/fake-runtime.js'
 import { claimed, desk, execution, scopeOf, start, whenChanged } from './fixtures/flow-host-evidence.js'
 
@@ -38,17 +36,30 @@ test('a seat whose turn ends gets its card back once for that end, and again for
 
   const orders: string[] = []
   const send = session.send.bind(session)
+  const emit = runtime.emit.bind(runtime)
+  let reported = 0
   session.send = async (input, opts) => {
     orders.push(input.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'))
-    setTimeout(() => void send(input, opts), 250)
-    return turnId(`accepted-${orders.length}`)
+    // Delay the report, while returning the same ID the fake will report.
+    const events: Parameters<FakeRuntime['emit']>[0][] = []
+    runtime.emit = event => { events.push(event) }
+    try {
+      const accepted = await send(input, opts)
+      setTimeout(() => {
+        for (const event of events) emit(event)
+        reported++
+      }, 250)
+      return accepted
+    } finally {
+      runtime.emit = emit
+    }
   }
   const idle = () => runtime.emit({ type: 'session/status', sessionId: session.id, status: { type: 'idle' } })
   const end = () => { session.finish(); idle(); setTimeout(idle, 100) }
 
   for (const times of [1, 2]) {
     end()
-    await whenChanged(d, () => orders.length >= times && session.busy ? true : null, `hand-back ${times}, begun`)
+    await whenChanged(d, () => reported >= times && session.busy ? true : null, `hand-back ${times}, begun`)
     assert.equal(orders.length, times, 'one order for one ended turn')
   }
   for (const order of orders) assert.match(order, /^Card #1 on this Goal is yours/)
@@ -56,7 +67,7 @@ test('a seat whose turn ends gets its card back once for that end, and again for
   const stored = await execution(d, run.id)
   assert.equal(stored.state, 'running')
   end()
-  await whenChanged(d, () => orders.length >= 3 && session.busy ? true : null, 'the third and last hand-back')
+  await whenChanged(d, () => reported >= 3 && session.busy ? true : null, 'the third and last hand-back')
   assert.equal(orders.length, 3, 'three ended turns used the three hand-backs, and no fewer')
 })
 
@@ -112,6 +123,43 @@ const briefed = async (t: TestContext) => {
   }
   return { d, run, runtime, orders, first, instead, working, settled }
 }
+
+for (const reason of ['notInstalled', 'spawnFailed', 'crashed'] as const) test(`a writer whose agent is ${reason} at desk start ${reason === 'notInstalled' ? 'comes back and gets its card once' : 'stops the Run with the startup failure'} (#2936)`, { timeout: 120_000 }, async (t) => {
+  const returns = reason === 'notInstalled'
+  const { d, run, first, working, settled } = await briefed(t)
+  first.finish()
+  await working(1)
+  await settled(1)
+  await d.host.dispose()
+
+  const later = await desk(t, undefined, { stateDir: d.stateDir, skipStart: true })
+  const runtime = later.runtimes[0]!
+  const start = runtime.start.bind(runtime)
+  let starts = 0
+  runtime.start = async () => {
+    starts++
+    if (returns && starts > 1) return start()
+    runtime.setHealth({ state: 'starting' })
+    // The failed start cuts short the open that was waiting for it.
+    if (starts === 1) await whenChanged(later, () => later.host.registry.opens(runtime.info.id, first.id).pending ? true : null, 'the Seat reopening')
+    const message = returns ? 'The agent program is missing.' : 'The agent program would not run.'
+    runtime.setHealth({ state: 'unavailable', reason, message })
+    throw new Error(message)
+  }
+  await later.host.start()
+  const after = await whenChanged(later, async () => {
+    const now = await execution(later, run.id)
+    return now.state === 'stalled' || runtime.sessions.get(first.id)?.busy ? now : null
+  }, 'the card handed back or the Run stopped')
+  if (returns) {
+    assert.equal(after.state, 'running', after.reason ?? '')
+    assert.equal(runtime.resumes, 1)
+    assert.equal(starts, 2)
+  } else {
+    assert.match(after.reason ?? '', reason === 'crashed' ? /is not running: The agent program would not run\./ : /could not be started: The agent program would not run\./)
+    assert.equal(starts, 4)
+  }
+})
 
 test('an agent whose program goes away in the middle of a turn gets its card back once, however it says so (#2935)', { timeout: 120_000 }, async (t) => {
   const { runtime, first, working, settled } = await briefed(t)

@@ -3,6 +3,7 @@ import { mock, test, type TestContext } from 'node:test'
 
 import { SessionGoneError } from '@harnessdesk/protocol'
 
+import { QUESTION_STOP } from '../src/findings/rounds.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 
 /*
@@ -38,8 +39,8 @@ mock.method(globalThis, 'setTimeout', (run: () => void, ms?: number) => {
   return timer
 })
 
-const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orderBeginMs?: number } = {}) => {
-  for (const ms of [...options.reopenWaitsMs ?? [], options.orderBeginMs ?? WAITS.orderBeginMs]) deskWaits.add(ms)
+const started = async (t: TestContext, options: { reopenWaitsMs?: number[]; orderBeginMs?: number; orderSeenMs?: number } = {}) => {
+  for (const ms of [...options.reopenWaitsMs ?? [], options.orderBeginMs ?? WAITS.orderBeginMs, ...(options.orderSeenMs === undefined ? [] : [options.orderSeenMs])]) deskWaits.add(ms)
   const rig = await goalRig(t, { executionOptions: { ...WAITS, ...options } })
   const run = await rig.start(WRITE, AGENTS)
   await rig.flows.flush()
@@ -703,6 +704,34 @@ test('a returned turn ID counts as a start even before the turn is reported (#29
   assert.equal(rig.executions.stored(run.id)?.state, 'running')
 })
 
+test('a turn the agent named and never reports still stops the Run in the end (#2947)', async (t) => {
+  const { rig, orders, read, ended } = await started(t, { orderSeenMs: 400 })
+  rig.onOrder = () => 'card-turn'
+  rig.lastTurns.set('seat-1', 'prior-turn')
+  await ended()
+  assert.equal(orders(), 2)
+  await quiet(2 * WAITS.orderBeginMs)
+  await rig.flows.flush()
+  assert.equal(read().state, 'running', 'the news of a named turn may be late')
+  await until('the Run stopped', () => read().state !== 'running')
+  assert.equal(read().state, 'stalled')
+  assert.equal(read().reason, 'Card #1 was accepted by its Seat, but the agent did not report the turn. Open its conversation to see why.')
+  assert.equal(orders(), 2, 'and it is not sent again')
+})
+
+test('a turn whose history leaves memory as it ends still answers its order (#2947)', async (t) => {
+  const { rig, orders, ended } = await started(t)
+  rig.lastTurns.set('seat-1', 'prior-turn')
+  rig.onOrder = () => 'card-turn'
+  await ended()
+  assert.equal(orders(), 2)
+  rig.lastTurns.set('seat-1', 'card-turn')
+  const end = ended()
+  rig.lastTurns.delete('seat-1')
+  await end
+  assert.equal(orders(), 3)
+})
+
 test('losing turn history while an acknowledged order is out does not send it twice (#2947)', async (t) => {
   const { rig, orders, ended, stopped } = await started(t)
   const { runtime, sessionId } = rig.sessionOf('seat-1')
@@ -844,4 +873,120 @@ test('an agent that stops while its Run is stopped or its card is done is left a
   await stopped()
   assert.equal(orders(), 1)
   assert.equal(read().state, 'stopped')
+})
+
+const TWO = `
+version: 2
+name: Two writers
+roles:
+  author: { kind: agent, uses: [writer, second], isolate: true }
+seed: { role: author, title: Write }
+rules: []
+`
+const ANSWER = { question: 'Which base branch?', answer: 'main' }
+
+/** Two Seats at work on a card each: the first asks a question, the second is the one a stall could leave behind. */
+const twoSeats = async (t: TestContext) => {
+  const rig = await goalRig(t, { executionOptions: WAITS })
+  const run = await rig.start(TWO, [...AGENTS, agent('second', ['done'])])
+  await rig.flows.flush()
+  const orders = (seat: string) => rig.events.filter((one) => one === `order:${seat}`).length
+  assert.deepEqual([orders('seat-1'), orders('seat-2')], [1, 1])
+  for (const seat of ['seat-1', 'seat-2']) { rig.lastTurns.set(seat, `${seat}-turn-1`); rig.busySeats.add(seat) }
+  takesOrders(rig)
+  const asker = rig.sessionOf('seat-1')
+  const other = rig.sessionOf('seat-2')
+  const read = () => rig.executions.runs().find((one) => one.id === run.id)!
+  return {
+    rig, run, orders, read, other,
+    ask: async () => {
+      assert.equal(await rig.flows.stopForQuestion(asker.runtime, asker.sessionId, QUESTION_STOP), true)
+      assert.equal(read().state, 'stalled')
+    },
+    answer: () => {
+      rig.busySeats.delete('seat-1')
+      return rig.flows.answerQuestion(asker.runtime, asker.sessionId, ANSWER, async () => {})
+    },
+    inTurn: () => rig.flows.answeredInTurn(asker.runtime, asker.sessionId),
+  }
+}
+
+for (const by of ['answer', 'kept answer', 'its own turn'] as const) {
+  for (const left of ['waiting to connect', 'its turn ended', 'its agent stopped'] as const) {
+    const what = `${by}, ${left}`
+    test(`a question answered moves on a Seat its stall left waiting: ${what} (#2956)`, async (t) => {
+      const { rig, run, orders, read, other, ask, answer, inTurn } = await twoSeats(t)
+      if (left === 'waiting to connect') {
+        rig.busySeats.delete('seat-2')
+        rig.onReseat = () => { throw refusal('notRunning', 'the agent is not running') }
+        await rig.flows.reArm(other.runtime, other.sessionId)
+        rig.onReseat = null
+      }
+      await ask()
+      if (left !== 'waiting to connect') {
+        rig.busySeats.delete('seat-2')
+        if (left === 'its turn ended') await rig.flows.reArm(other.runtime, other.sessionId)
+        else await rig.flows.agentStopped(other.runtime, other.sessionId, true)
+      }
+      await quiet(80)
+      assert.equal(orders('seat-2'), 1, `${what}: nothing goes out while the Run is stopped`)
+      if (by === 'its own turn') await inTurn()
+      else if (by === 'answer') assert.equal(await answer(), true)
+      else {
+        rig.failOrderTimes = 2
+        await assert.rejects(answer(), /kept on the run/)
+        await quiet(80)
+        assert.equal(orders('seat-2'), 1, `${what}: nor while the answer is kept`)
+        await rig.flows.continueAnswer(run.id)
+      }
+      assert.equal(read().state, 'running', what)
+      await until(`${what}: the other card handed back`, () => orders('seat-2') === 2)
+      await quiet(80)
+      assert.equal(orders('seat-2'), 2, `${what}: once`)
+      assert.equal(orders('seat-1'), by === 'its own turn' ? 1 : 2, `${what}: the Seat that asked hears its answer once`)
+      assert.equal(read().state, 'running', what)
+    })
+  }
+}
+
+test('a question answered leaves a Seat still at work to its turn, and a Seat that is gone stops the Run (#2956)', async (t) => {
+  {
+    const { orders, read, ask, answer } = await twoSeats(t)
+    await ask()
+    assert.equal(await answer(), true)
+    await quiet(120)
+    assert.equal(orders('seat-2'), 1)
+    assert.equal(read().state, 'running')
+  }
+  {
+    const { rig, orders, read, ask, answer } = await twoSeats(t)
+    await ask()
+    rig.busySeats.delete('seat-2')
+    rig.seats.set('seat-2', { ...rig.seats.get('seat-2')!, closed: { at: Date.now(), why: 'released' } })
+    assert.equal(await answer(), true, 'the answer was delivered all the same')
+    assert.equal(orders('seat-1'), 2)
+    assert.equal(read().state, 'stalled')
+    assert.match(read().reason ?? '', /^The Seat for card #2 is closed, and no other Seat can take its card\./)
+  }
+})
+
+test('an acknowledged order lost while the Run waits for an answer is handed back once (#2956)', async (t) => {
+  const { rig, orders, other, ask, answer } = await twoSeats(t)
+  rig.busySeats.delete('seat-2')
+  rig.onOrder = () => 'accepted-before-the-stall'
+  await rig.flows.reArm(other.runtime, other.sessionId)
+  assert.equal(orders('seat-2'), 2)
+
+  await ask()
+  assert.equal(rig.flows.orderPending(other.runtime, other.sessionId), true)
+  await rig.flows.agentStopped(other.runtime, other.sessionId, false)
+  assert.equal(rig.flows.orderPending(other.runtime, other.sessionId), false)
+  await quiet(80)
+  assert.equal(orders('seat-2'), 2)
+
+  takesOrders(rig)
+  assert.equal(await answer(), true)
+  await until('the Seat got its lost order back', () => orders('seat-2') === 3)
+  await quiet(80)
+  assert.equal(orders('seat-2'), 3)
 })

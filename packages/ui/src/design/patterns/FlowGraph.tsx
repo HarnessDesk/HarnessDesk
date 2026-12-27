@@ -27,7 +27,7 @@ const durationOf = (run: FlowStepRun | undefined, now: number): string | null =>
   const total = run.durationMs + elapsed
   return total > 0 ? formatDuration(total) : null
 }
-const statusOf = (run: FlowStepRun): string => ({ future: 'Not reached', done: 'Done', working: 'Working', waiting: 'Needs you', blocked: 'Waiting', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
+const statusOf = (run: FlowStepRun): string => ({ future: 'Not reached', done: 'Done', working: 'Working', paused: 'Paused', waiting: 'Needs you', blocked: 'Waiting', stopping: 'Stopping', stopped: 'Stopped' })[run.state]
 
 /** Sanitize once for both views, then take file objects only from file activity. */
 const activityOf = (run: FlowStepRun | undefined, doing: FlowGraphProps['doing'], words: typeof sanitizeText): { text: string; object: string } => {
@@ -58,6 +58,7 @@ const standingOf = (step: FlowStep, run: FlowStepRun, now: number, words: typeof
   switch (run.state) {
     case 'future': return { mark: 'quiet', says: 'Not started', details: [] }
     case 'working': return line('working', 'Working', run.answers ? `${run.answers.done} of ${run.answers.total}` : time)
+    case 'paused': return line('quiet', 'Paused')
     case 'waiting': return line('needs', 'Needs you', time)
     case 'stopping': return line('working', 'Stopping')
     case 'blocked': return line('quiet', 'Waiting', time)
