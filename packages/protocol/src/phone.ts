@@ -845,10 +845,19 @@ export interface PhoneAgentChoice {
   readonly default?: true
 }
 
+export interface PhoneProjectChoice {
+  /** The admitted project name accepted by start. */
+  readonly name: string
+  /** The project has a starting commit for a managed worktree. */
+  readonly worktree?: true
+}
+
 export interface PhoneWorkSnapshot {
   readonly deskName: string
   /** Unambiguous admitted project names accepted by session start, sorted and capped at 50; never paths. */
   readonly projects: readonly string[]
+  /** The same projects with their start choices, when reported by the desk. */
+  readonly projectChoices?: readonly PhoneProjectChoice[]
   readonly items: readonly PhoneWorkItem[]
   /** Left out until the desk has scanned its usage once: the phone then says Unknown. */
   readonly usage?: PhoneWorkUsage
@@ -1051,6 +1060,7 @@ export interface PhoneQuestionCard {
 
 export interface PhoneWorkThread {
   readonly questions?: readonly PhoneQuestionCard[]
+  /** Session input excluding cache reads, plus output. */
   readonly usedTokens?: number
   /** The tokens in the model's context now, and how many it holds. Left out when the agent does not say both. */
   readonly context?: { readonly used: number; readonly size: number }

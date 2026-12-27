@@ -1403,9 +1403,12 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
       else question = true
     }
   }
+  const usage = session.usage?.total
+  const usedTokens = usage && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.cachedInputTokens) && Number.isFinite(usage.outputTokens)
+    ? Math.max(0, usage.inputTokens - usage.cachedInputTokens) + usage.outputTokens : undefined
   const result: PhoneWorkThread = {
     ...(cards.length ? { questions: cards } : {}),
-    ...(session.usage?.total.totalTokens ? { usedTokens: session.usage.total.totalTokens } : {}),
+    ...(usedTokens !== undefined ? { usedTokens } : {}),
     ...(session.usage?.contextWindow && typeof session.usage.contextUsed === 'number' ? { context: { used: session.usage.contextUsed, size: session.usage.contextWindow } } : {}),
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),

@@ -121,6 +121,24 @@ test('a start the agent itself refused says why and frees its key; one that refu
   assert.deepEqual(await start(2), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
 })
 
+test('the browser start key stays taken once a worktree was made even when the agent refuses to open', async t => {
+  let checkouts = 0
+  const { work, state } = await rig(t, { worktrees: {
+    available: async () => true,
+    create: async (_root, _name, began) => {
+      began?.()
+      checkouts++
+      return '/home/dev/worktrees/fix-importer'
+    },
+  } })
+  const start = () => work.sessionStart({ text: 'Fix the importer', project: 'acme-app', worktree: true, key: key(1), ...BROWSER })
+  state.createFails = 'refused'
+  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  state.createFails = null
+  assert.deepEqual(await start(), { id: '', problem: NOT_SETTLED, code: 'keyUsed' })
+  assert.equal(checkouts, 1)
+})
+
 test('what a browser may do is asked again right before a session is made, its first message, a message and words for a turn', async t => {
   const { work, state } = await rig(t)
   const lost = () => { state.may = false }
