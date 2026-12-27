@@ -65,6 +65,40 @@ function watchEditKey(key, command) {
 const evaluate = (wc, code) =>
   answered('browser input', wc.executeJavaScriptInIsolatedWorld(INPUT_WORLD, [{ code }]), 2000)
 
+// sendInputEvent returns before the page has its keys, and text goes another
+// way, on which it can overtake them. A key that no keyboard has goes behind
+// them: once it has arrived, so have they. The page itself does not get it.
+const LAST_KEY = 'F24'
+function watchLastKey(last) {
+  let doc = document
+  while (doc.activeElement?.contentDocument) doc = doc.activeElement.contentDocument
+  const win = doc.defaultView
+  // The keys went to a frame this page cannot look into: there is nothing to wait for here.
+  const hidden = doc.activeElement?.contentWindow
+  globalThis.browserKeysArrived = hidden ? undefined : new Promise(resolve => {
+    const finish = () => {
+      win.removeEventListener('keyup', observe, true)
+      clearTimeout(timer)
+      resolve()
+    }
+    const observe = event => {
+      if (!event.isTrusted || event.key !== last) return
+      event.stopImmediatePropagation()
+      finish()
+    }
+    // The page may keep its keys to itself.
+    const timer = setTimeout(finish, 500)
+    win.addEventListener('keyup', observe, true)
+  })
+}
+async function keysArrived(wc, check) {
+  await evaluate(wc, `(${watchLastKey})(${JSON.stringify(LAST_KEY)})`)
+  // Sent also when the action was stopped meanwhile: it types nothing, and left waiting it would take the next one's.
+  if (!wc.isDestroyed()) sendKey(wc, { type: 'keyUp', keyCode: LAST_KEY })
+  await evaluate(wc, 'globalThis.browserKeysArrived')
+  check()
+}
+
 async function dispatchKey(wc, params, check, beforeInput) {
   const { type, key = '', text, code, modifiers: mask = 0 } = params
   const char = type === 'char'
@@ -260,6 +294,16 @@ export function createBrowserInput() {
     }
   }
 
+  // In particular, a release that arrives while a shortcut is being
+  // prepared follows its down, and text the keys and the text before it.
+  // Pointer work and captures do not wait for this queue.
+  const inTurn = (wc, send) => {
+    const work = (keyboards.get(wc) ?? Promise.resolve()).then(send)
+    const settled = work.catch(() => {})
+    keyboards.set(wc, settled)
+    void settled.then(() => { if (keyboards.get(wc) === settled) keyboards.delete(wc) })
+    return work
+  }
   const keyboard = (wc, params, check, beforeInput, expectedFrame) => {
     const send = async () => {
       check()
@@ -276,13 +320,7 @@ export function createBrowserInput() {
       }
       return leavesPage(params) ? holdingDesk(wc, check, type) : type()
     }
-    // In particular, a release that arrives while a shortcut is being
-    // prepared follows its down. Pointer work and captures use neither queue.
-    const work = (keyboards.get(wc) ?? Promise.resolve()).then(send)
-    const settled = work.catch(() => {})
-    keyboards.set(wc, settled)
-    void settled.then(() => { if (keyboards.get(wc) === settled) keyboards.delete(wc) })
-    return work
+    return inTurn(wc, send)
   }
   const frameError = (input, check) => cause => {
     check()
@@ -298,18 +336,17 @@ export function createBrowserInput() {
     if (method === 'Input.dispatchKeyEvent') return keyboard(wc, params, check, beforeInput, expectedFrame)
     if (method === 'Input.insertText') {
       if (typeof params.text !== 'string') throw new Error('Give text to type on the page.')
-      await keyboards.get(wc)
-      check()
-      const error = frameError('text', check)
-      const frame = await focusedFrameInput(wc, expectedFrame, check, true).catch(error)
-      check()
-      if (frame) return frame(method, params, beforeInput).catch(error)
-      // sendInputEvent queues input and returns before Blink handles it.
-      // Let the preceding keys reach the renderer before committing the text.
-      if (typedKey.delete(wc)) await evaluate(wc, 'void 0')
-      beforeInput()
-      await answered(method, wc.insertText(params.text))
-      return {}
+      return inTurn(wc, async () => {
+        check()
+        const error = frameError('text', check)
+        const frame = await focusedFrameInput(wc, expectedFrame, check, true).catch(error)
+        check()
+        if (frame) return frame(method, params, beforeInput).catch(error)
+        if (typedKey.delete(wc)) await keysArrived(wc, check)
+        beforeInput()
+        await answered(method, wc.insertText(params.text))
+        return {}
+      })
     }
     // Chromium's composition command follows window focus, like its insertText.
     if (method === 'Input.imeSetComposition') throw new Error('Use Insert text to type into a page in the Browser pane.')

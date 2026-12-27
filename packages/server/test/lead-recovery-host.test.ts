@@ -1041,6 +1041,8 @@ test('dismissing an unconfirmed send preserves the next reply and its scheduled 
   const record = r.host.registry.get(target.runtime, target.sessionId)!
   assert.deepEqual(await r.execute({ method: 'lead/chat/send', params: { id: created.id, text: 'Check the second example' } }), { queued: true })
 
+  // A write the desk has put off by 0.8 s can only be called off by the clock it was set with: let those land first.
+  await new Promise(resolve => setTimeout(resolve, 1_000))
   const now = Date.now(), sendAt = now + 60_000
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
   const timed = await r.host.call('turn/queue', {

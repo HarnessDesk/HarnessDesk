@@ -311,6 +311,7 @@ async function run() {
   for (const spec of [right, left, { ...shift, modifiers: 0 }]) {
     await inPlace.release('Input.dispatchKeyEvent', { ...spec, type: 'keyUp' })
   }
+  await eventually(() => guest.executeJavaScript('window.chord.length'), 6, 'every key of the chord arrives')
   const chord = await guest.executeJavaScript('window.chord')
   assert.deepEqual(chord.map(([type, code, shifted, , trusted]) => [type, code, shifted, trusted]), [
     ['keydown', 'ShiftLeft', true, true], ['keydown', 'ArrowLeft', true, true], ['keydown', 'ArrowRight', true, true],
@@ -386,6 +387,35 @@ async function run() {
   await key(inPlace, 'q', { text: 'q' })
   await inPlace.send('Input.insertText', { text: '字' })
   await eventually(() => nested.executeJavaScript('nested.value'), 'q字', 'an iframe can take keys and text')
+  // Text right after a key stays behind it, also while the page is slow to take its keys.
+  await nested.executeJavaScript('nested.value = ""; window.released = []; document.addEventListener("keyup", e => released.push(e.key), true)')
+  for (let i = 0; i < 40; i++) {
+    await key(inPlace, 'q', { text: 'q' })
+    await inPlace.send('Input.insertText', { text: '字' })
+  }
+  await eventually(() => nested.executeJavaScript('nested.value'), 'q字'.repeat(40), 'text stays behind the keys before it')
+  assert.deepEqual(await nested.executeJavaScript('window.released'), Array(40).fill('q'), 'the page gets only the keys it was sent')
+  // Two texts in a row keep their order, and an insert stopped on its way does not hold up the next.
+  await nested.executeJavaScript('nested.value = ""')
+  await key(inPlace, 'q', { text: 'q' })
+  await Promise.all([inPlace.send('Input.insertText', { text: '一' }), inPlace.send('Input.insertText', { text: '二' })])
+  await eventually(() => nested.executeJavaScript('nested.value'), 'q一二', 'texts keep their order')
+  await key(inPlace, 'q', { text: 'q' })
+  const stopped = new AbortController(), run = guest.executeJavaScriptInIsolatedWorld
+  guest.executeJavaScriptInIsolatedWorld = async (...args) => {
+    const result = await run.apply(guest, args)
+    if (args[1][0].code.includes('browserKeysArrived =')) stopped.abort(new Error('The text stopped.'))
+    return result
+  }
+  try {
+    await assert.rejects(inPlace.send('Input.insertText', { text: '三' }, { signal: stopped.signal }), /The text stopped/)
+  } finally { guest.executeJavaScriptInIsolatedWorld = run }
+  await key(inPlace, 'q', { text: 'q' })
+  const asked = Date.now()
+  await inPlace.send('Input.insertText', { text: '四' })
+  assert.ok(Date.now() - asked < 450, 'the next text does not wait for the stopped one')
+  await eventually(() => nested.executeJavaScript('nested.value'), 'q一二qq四', 'a stopped text is not typed')
+  await nested.executeJavaScript('nested.value = "q字"')
   assert.deepEqual(await readDesk(), draft, 'guest editing leaves the desk and its caret alone')
 
   const { frameTree: { childFrames: [{ frame: expectedFrame }] } } = await inPlace.send('Page.getFrameTree')
