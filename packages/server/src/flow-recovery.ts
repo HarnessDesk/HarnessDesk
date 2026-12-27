@@ -8,7 +8,7 @@ import {
 import { flowInputDigest, flowOperation, frozenStepInput } from './flow-host-steps.js'
 
 import { compileFlowPolicy, overrideFlowSeats, parseFlowPolicy } from './flow-policy.js'
-import { flowRevision, originFromDisk, sourceDigest, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
+import { flowRevision, originFromDisk, sourceDigest, PERSON_ADDITION_LIMIT, ROLE_ADDITIONS_LIMIT, REVIEW_AGAIN_RULE, TRIGGER_CLOSURE_CHANGED, type StoredFlowExecution } from './flow-execution.js'
 import { findingJournalOf } from './findings/journal.js'
 import { publicationOf } from './findings/publication.js'
 import { isRevisionName } from './git-revision.js'
@@ -390,6 +390,15 @@ export const executionOf = (raw: unknown): StoredFlowExecution => {
       (round['pullRequestWait'] !== undefined && (!integer(round['pullRequestWait']) || round['pullRequestWait'] < 1)) ||
       (round['inPlace'] !== undefined && !commitOn(round['inPlace']))) bad('has a round it cannot describe')
     numbers.add((round as { n: number }).n)
+  }
+  const additions = raw['personAdditions']
+  if (additions !== undefined) {
+    const rounds = new Map((raw['rounds'] as { n: number; role: string }[]).map(round => [round.n, round.role]))
+    if (!object(additions) || !Object.entries(additions).every(([role, entries]) =>
+      Array.isArray(entries) && entries.length > 0 && entries.every(entry =>
+        object(entry) && integer(entry['round']) && rounds.get(entry['round']) === role &&
+        text(entry['text']) && entry['text'].trim() && entry['text'].length <= PERSON_ADDITION_LIMIT) &&
+      entries.map(entry => entry.text).join('\n\n').length <= ROLE_ADDITIONS_LIMIT)) bad('has unreadable additions from the person')
   }
   if (!Array.isArray(raw['operations'])) bad('has no operations')
   const keys = new Set<string>()

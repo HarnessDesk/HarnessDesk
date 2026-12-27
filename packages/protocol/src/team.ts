@@ -123,6 +123,8 @@ export interface IntentClaim {
   readonly resumed?: boolean
 }
 
+export const PERSON_ADDITIONS_LABEL = 'Added by the person'
+
 /**
  * One piece of shared work.
  *
@@ -140,6 +142,8 @@ export interface Intent {
   readonly id: number
   readonly title: string
   readonly detail?: string | null
+  /** Bounded words carried onto this Flow card from earlier turns of its role in this Run. */
+  readonly personAdditions?: string
   readonly state: IntentState
   /** Path patterns this intent owns while claimed, e.g. `src/api/**`. */
   readonly files: readonly string[]

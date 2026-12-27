@@ -19327,11 +19327,15 @@ export class Host {
         } catch (error) { return { refused: error instanceof Error ? error.message : '' } }
         this.#noteReach(at)
         // The person's own words, into this turn only: when it ended first the agent says so, and nothing is started.
+        const input = recordDeskInput([{ type: 'text', text }])
         try {
           return await this.#dispatch(at, async live => {
             if (!visible()) return gone
-            effectStarted?.()
-            await live.steer(recordDeskInput([{ type: 'text', text }]), { joinOnly: true })
+            // Words for a working seat are kept for the later cards of its role, as the desk's own are.
+            await this.#flows.withPersonSteer(runtime, sessionId, input, () => {
+              effectStarted?.()
+              return live.steer(input, { joinOnly: true })
+            })
             return 'added' as const
           })
         } catch (error) {

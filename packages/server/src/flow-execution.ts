@@ -58,6 +58,7 @@ import type {
   SeatRecord,
   TriggerDefinition,
   TriggerFact,
+  UserContent,
   WorkspaceFolderBinding,
 } from '@harnessdesk/protocol'
 
@@ -81,7 +82,7 @@ import type { PublicationEntry, PublicationJournal, StoredPublication } from './
 import type { TriggerClosure } from './intake/consent.js'
 import { effectiveBudget } from './intake/definition.js'
 import { POLL_INTERVAL_MS } from './intake/poll.js'
-import { readSplit, type Team } from './team.js'
+import { personAdditionWords, readSplit, type Team } from './team.js'
 import { canonicalDestination } from './git-worktree.js'
 
 /**
@@ -140,7 +141,16 @@ export type StoredFlowExecution = FlowExecution & {
   replaced?: Readonly<Record<string, string>>
   /** Each person review round a person sent back for another review, by round number: see `ReviewAgain`. */
   reviewAgain?: Readonly<Record<string, ReviewAgain>>
+  /** Confirmed in-turn additions per role, kept only for later rounds of this run. */
+  personAdditions?: Readonly<Record<string, readonly PersonAddition[]>>
 }
+
+interface PersonAddition { readonly round: number; readonly text: string }
+export const PERSON_ADDITION_LIMIT = 500
+export const ROLE_ADDITIONS_LIMIT = 1_000
+
+const additionsFor = (run: StoredFlowExecution, role: string): readonly PersonAddition[] =>
+  run.personAdditions && Object.hasOwn(run.personAdditions, role) ? run.personAdditions[role]! : []
 
 /**
  * What "Review again" on a `review: true` person card decided, journaled
@@ -1890,6 +1900,41 @@ export class FlowExecutions {
       return record?.session.runtime === runtime && record.session.sessionId === sessionId
     })
     return mine.filter((one) => !done(board.find((card) => card.id === one.card))).at(-1) ?? mine.at(-1) ?? null
+  }
+
+  /** Carry accepted additions forward before this Run can open another round. */
+  withPersonSteer(runtime: string, sessionId: string, input: readonly UserContent[], steer: (joinOnly?: boolean) => Promise<void>): Promise<void> {
+    const words = input.flatMap(part => part.type === 'text' ? [part.text.slice(part.deskContext?.prefixLength ?? 0)] : [])
+      .filter(part => part.trim()).join('\n')
+    if (!words) return steer()
+    for (const run of this.#runs.values()) {
+      if ((run.state !== 'running' && run.state !== 'stalled') || run.document.format !== 'agents' || !this.#team.hasRoom(run.goal)) continue
+      const seating = this.#seatingOf(run, runtime, sessionId)
+      if (!seating?.seat) continue
+      const seat = this.#port.seatOf(seating.seat)
+      if (seat?.closed !== null) continue
+      const round = run.rounds.find(one => one.cards.includes(seating.card))
+      const claim = this.#team.stateFor(run.goal).intents.find(one => one.id === seating.card)?.claim
+      if (!round || round.state === 'closed' || claim?.runtime !== runtime || claim.sessionId !== sessionId) continue
+      const turn = this.#port.lastTurn?.(seat)
+      return this.#queue.within(run.id, async () => {
+        if (this.#port.lastTurn?.(seat) !== turn) throw new Error('The turn ended before it could take the message.')
+        await steer(true)
+        const current = this.#get(run.id)
+        if (current.state !== 'running' && current.state !== 'stalled') return
+        // Do not split a surrogate pair at the excerpt boundary.
+        const text = words.length <= PERSON_ADDITION_LIMIT ? words :
+          words.slice(0, PERSON_ADDITION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/u, '') + '…'
+        const entries = [...additionsFor(current, round.role), { round: round.n, text }]
+        while (entries.map(entry => entry.text).join('\n\n').length > ROLE_ADDITIONS_LIMIT) entries.shift()
+        try {
+          await this.#put({ ...current, personAdditions: { ...current.personAdditions, [round.role]: entries } })
+        } catch (error) {
+          throw new Error('The seat received your message, but the desk could not save it for later cards.', { cause: error })
+        }
+      })
+    }
+    return steer()
   }
 
   /**
@@ -4387,7 +4432,8 @@ export class FlowExecutions {
         await this.#stall(id, refused.message)
         return this.#get(id).rounds.find((one) => one.n === round.n)!
       }
-      const detail = board.intents.find((one) => one.dispatch === `${id}:${round.n}:${index}`)?.detail ?? [
+      const priorCard = board.intents.find((one) => one.dispatch === `${id}:${round.n}:${index}`)
+      const detail = priorCard?.detail ?? [
         said as string | null,
         repairing && !(said as string | null)?.includes(LEAD_REPAIR_INSTRUCTIONS) ? LEAD_REPAIR_INSTRUCTIONS : null,
         repairDetail,
@@ -4395,10 +4441,13 @@ export class FlowExecutions {
           ? `Finish this with complete_claim and an outcome of exactly one of: ${answers.join(', ')}.` : null,
         ...asksSplit,
       ].filter((one): one is string => Boolean(one)).join('\n\n')
+      const personAdditions = priorCard ? priorCard.personAdditions :
+        additionsFor(run, role.id).filter(entry => entry.round < round.n).map(entry => entry.text).join('\n\n')
       const files = parts ? parts[index]! : then.files ?? []
       const card = this.#team.addIntentForFlow(run.goal, {
         title: title as string,
         ...(detail ? { detail } : {}),
+        ...(personAdditions ? { personAdditions } : {}),
         ...(files.length ? { files } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
         role: role.id,
@@ -5185,6 +5234,7 @@ export class FlowExecutions {
       `Card #${card?.id ?? '?'} on this Goal is yours: ${card?.title ?? ''}`,
       sentence && sentence !== card?.title?.trim() ? `The Goal it serves: ${sentence}` : null,
       card?.detail ?? null,
+      card ? personAdditionWords(card) : null,
       'It is already claimed for you. Work only on this card.',
       // The host claimed the card, so the claim's words never reached the Seat: what it depends on left is here (sam-58).
       card && reader ? this.#team.handedDownWords(run.goal, card.id, reader) : null,
