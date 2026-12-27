@@ -10914,34 +10914,49 @@ one. What comes back is what a locked host can do.
   is shown.
 - **It runs the installed command, never an archive's own path,** so a newer
   archive that takes its place is what starts next.
-- **A host starts again after the power was cut.** A host that ends without closing
-  leaves `desk-writer.lock` with its process number, and the next boot gives the
-  same low numbers out again, so a host could be refused by its own old lock at
-  every boot. On Linux the lock now also says which boot and which start of a
-  process took it, and it is left over once its number means another process.
-  A number that is alive here and cannot be told apart counts as running. That
-  includes one from another machine or container, so a host whose container was
-  killed may still need the lock removed by hand. A number that is free here is
-  taken over, as before.
-- **Another boot is proof only when both hosts had the lock on a disk of their own.**
-  Two machines made from one image can have the same id, and their boots differ
-  while both run. So each host asks its own kernel by which file system the lock
-  file it has open is mounted, and only ext, XFS, Btrfs, ZFS and F2FS count, which
-  one machine mounts at a time. The old host's answer is in its lock. One side is
-  not enough, because a disk that is local here can be shared from here, and the
-  type a folder reports is not asked, because a file server can pass on its own.
-- **Not told apart:** a machine cloned while it runs, a container that shares its
-  host's process and time namespaces and has the same machine id, a host that was
-  frozen and restored in place, which keeps its number and has a new start, and a
-  shared folder mounted over the data folder in the instant between the last look
-  at an old lock and its removal, which goes by path as it always did.
-- **Still for a hand:** a cut while the lock is being written, or while an old one
-  is being taken over. Both are short, two seconds longer while another disk of the
-  machine hangs, and neither is guessed at.
+- **A host can recover its lock after a power cut.** The service uses the
+  [same writer lock as the desktop](#a-desk-opens-again-after-a-power-cut--2026-12-25).
 - **Rejected:** turning it on at install. A program that starts by itself on
   somebody's server is theirs to ask for.
 - **Rejected:** starting a host that failed again and again. It would come back
   locked, and look well while the phone away from its network cannot reach it.
+
+## A desk opens again after a power cut — 2026-12-25
+
+A desk or background host that ends without closing leaves `desk-writer.lock`
+with its process number. The next boot gives the same low numbers out again, so it
+could be refused by its own old lock at every start, with nothing open to close.
+On Linux and macOS the lock records the boot so the next start can recognise it.
+
+- **Whatever cannot be told is refused, as before.** A number that is alive here
+  counts as running, unless the lock shows that it now means another process. That
+  includes one from another machine or container, so a host whose container was
+  killed may still need the lock removed by hand. A number that is free here is
+  checked again just before the lock is replaced.
+- **Another boot is proof only when both had the lock on a disk of their own.** Two
+  machines made from one image can have the same id, and their boots differ while
+  both run. So each asks its own kernel where the lock file it has open is: on
+  Linux on ext, XFS, Btrfs, ZFS or F2FS, on a Mac on an APFS or HFS+ volume of one
+  of its disks. One machine mounts those at a time. The old answer is in the lock.
+  One side is not enough, because a disk that is local here can be shared from
+  here, and the type a folder reports is not asked, because a file server can pass
+  on its own. A disk that does not answer in a second cannot prove a restart.
+  Linux reads the mount list in a separate process so a stalled mount cannot
+  keep the host from exiting.
+- **On Linux also within one boot,** where the kernel says at which tick a process
+  started. A Mac says it only by its wall clock, so there a number that is alive in
+  the same boot counts as running. That is rare, and passes by itself.
+- **Windows is as it was.** It refuses, and the message names the file to move.
+- **An old lock is replaced in one step,** by a file that only the folder that was
+  looked at can have. A shared folder that is mounted over it in that moment keeps
+  its own lock.
+- **It protects one folder, not its copies.** Two machines that a sync program
+  keeps alike each have their own lock.
+- **Not told apart:** a machine cloned while it runs, a container that shares its
+  host's process and time namespaces and has the same machine id, and a host that
+  was frozen and restored in place, which keeps its number and has a new start.
+- **Still for a hand:** a cut while the first lock is being written, or while an old
+  one is being replaced. Both are short, and neither is guessed at.
 
 ## A newer host replaces a stopped one, from beside it — 2026-12-24
 

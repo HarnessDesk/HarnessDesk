@@ -246,19 +246,24 @@ Look at what is running first: stopping the host ends its work. The unit starts
 the host once, when the machine starts. It does not bring back a host that you
 stopped or that failed later.
 
-**After a power cut it starts again by itself** on Linux, as a rule, when its data
-directory is on the machine's own disk (ext4, XFS, Btrfs, ZFS or F2FS). Anywhere else, or
-when the power went while the host was starting, the lock that it left can keep it down.
+**After a power cut**, the Linux service usually starts again by itself if the
+data directory is on a local disk (ext4, XFS, Btrfs, ZFS or F2FS). On a Mac,
+open the app or start the host again. On local APFS and HFS+ volumes it can
+also recognise a lock from an earlier boot, even if another process has the
+old host's number.
+
+On a network folder, with an older lock, or if the power went while the host
+was starting, the lock can still keep it down.
 `harnessdesk-host start` then says "The host did not start", and the host's log,
 `~/.harnessdesk-host/logs/host.ndjson`, says "Another desk holds this state directory",
 "The desk writer lock is unreadable" or "Desk writer recovery is already held".
 
-First make sure that no host runs with this data directory, or two of them would write
-the same data: `pgrep -af server/dist/src/bin.js` prints nothing, which covers a host in
-a terminal too, the desktop app is closed, and no other machine or container shares the
-directory. When you are not sure, leave the lock where it is. Then move
-`desk-writer.lock`, and `desk-writer-recovery` if it is there, out of the data directory
-and start the host again.
+Check `harnessdesk-host status` first. A host started in a terminal can still be
+running. Check that `pgrep -f server/dist/src/bin.js` prints nothing, the desktop
+app is closed and no other machine or container uses this directory. **If you
+are unsure, leave the lock in place.** Two hosts could write the same data.
+Once you are sure, move `desk-writer.lock` and any `desk-writer-recovery` folder
+out of the data directory and start the host again.
 
 ## Replace it with a newer version
 
