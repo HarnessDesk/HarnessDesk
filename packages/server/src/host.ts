@@ -2493,7 +2493,10 @@ export class Host {
       },
       busy: (seat) => {
         const record = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))
-        return record ? this.#queueBusy(record) : false
+        if (!record || !this.#queueBusy(record)) return false
+        // Busy only with words on their way: should they be refused, no turn will end and bring the Run back here.
+        if (!isBusy(record.session)) this.#recoverAfterSend.add(recordKey(record))
+        return true
       },
       lastTurn: (seat) => {
         const last = this.registry.get(seat.session.runtime as RuntimeId, makeSessionId(seat.session.sessionId))?.session.turns.at(-1)
@@ -8357,8 +8360,8 @@ export class Host {
   /** A seat's own recovery when its turn ends: its card handed back, and a release waiting on it answered. */
   #recoverSeat(runtime: RuntimeId, sessionId: string): void {
     const key = sessionKey(runtime, sessionId)
-    // A waiting reply on its way keeps the seat busy. If it starts no turn, nothing else would look at the card again.
-    if (this.#draining.has(key)) this.#recoverAfterDrain.add(key)
+    // Words on their way keep the seat busy. If they start no turn, nothing else would look at the card again.
+    if (this.#draining.has(key) || this.#sendingNow.has(key)) this.#recoverAfterSend.add(key)
     void this.#flows.reArm(runtime, sessionId).catch((error: unknown) => {
       if (!this.#disposed) this.#logger.warn('a Seat could not be re-armed after its turn', { runtime, session: sessionId, error: String(error) })
     })
@@ -14705,8 +14708,8 @@ export class Host {
    * whole queue would go out at once.
    */
   readonly #draining = new Set<string>()
-  /** Seats whose turn ended while a waiting reply was on its way. */
-  readonly #recoverAfterDrain = new Set<string>()
+  /** Seats whose turn ended while a message was on its way to them. */
+  readonly #recoverAfterSend = new Set<string>()
 
   /**
    * Conversations a send is on its way to. `send` resolves when the
@@ -14803,9 +14806,12 @@ export class Host {
       const turn = await (held ? send(held) : this.#dispatch({ runtime: record.runtime, sessionId: record.session.id }, send))
       // A message that joined a turn already going gets no `turn/started` of its own to take the mark off.
       pending.accepted(turn)
+      this.#recoverAfterSend.delete(recordKey(record))
       return turn
     } catch (error) {
       pending.release()
+      // Only a definite refusal: words that may have arrived can still start their turn.
+      if (!sendStarted || agentRefused(error)) this.#afterRefusedSend(record, sendStarted ? describeError(error) : null)
       if (sendStarted) await admitLive?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
       throw error
     }
@@ -15238,11 +15244,36 @@ export class Host {
       if (!this.#disposed) void this.#carryOn.reachable(String(record.runtime), String(record.session.id)).catch(() => {})
       const ended = accepted && record.session.turns.some(turn => turn.id === accepted && turn.status !== 'inProgress')
       // After a message taken back, the rest waits while the agent still reports work: its idle signal drains then.
-      const next = (cancelled && !this.#queueBusy(record)) || stopped() || this.#priorityReply(record) !== undefined
+      const next = (cancelled || stopped() || this.#priorityReply(record) !== undefined) && !this.#queueBusy(record)
       if (ended || (!accepted && next)) void this.#drain(record)
-      if (this.#recoverAfterDrain.delete(key) && !this.#disposed && (!accepted || ended) &&
-          !this.#carryOn.live(String(record.runtime), String(record.session.id))) this.#recoverSeat(record.runtime, String(record.session.id))
+      if (accepted && !ended) this.#recoverAfterSend.delete(key)
+      else this.#recoverSeatAfterSend(record)
     }
+  }
+
+  /** The card of a seat whose turn ended while a message was on its way, once that message has started no turn. */
+  #recoverSeatAfterSend(record: SessionRecord): void {
+    const key = recordKey(record)
+    // Another message on its way has the seat now: its own end looks again.
+    if (this.#disposed || this.#draining.has(key) || this.#sendingNow.has(key) || !this.#recoverAfterSend.delete(key)) return
+    if (!this.#carryOn.live(String(record.runtime), String(record.session.id))) this.#recoverSeat(record.runtime, String(record.session.id))
+  }
+
+  /**
+   * A message sent straight out, and refused. What was queued behind it was waiting for its turn, and none is coming:
+   * after the agent's own `refusal` it is held with that reason, as behind a refused reply. A message that never left
+   * was refused for itself alone, so the next one goes.
+   */
+  #afterRefusedSend(record: SessionRecord, refusal: string | null): void {
+    if (this.#disposed) return
+    if (!this.#queueBusy(record) && !this.#draining.has(recordKey(record)) && record.queue.status === 'waiting' && hasDueQueued(record)) {
+      if (refusal === null) void this.#drain(record)
+      else {
+        this.registry.pauseQueue(record, refusal)
+        this.#pushQueue(record)
+      }
+    }
+    this.#recoverSeatAfterSend(record)
   }
 
   #queuedDeliveryNotice(record: SessionRecord, refusal?: string): void {

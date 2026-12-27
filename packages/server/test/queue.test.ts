@@ -50,6 +50,32 @@ const busySession = async (
   return { session, live: harness.runtime.sessions.get(session.id) as FakeSession }
 }
 
+test('what waits behind a message the agent refuses is held with the reason, not left waiting for a turn', async (t) => {
+  const harness = await start()
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  live.finish()
+  const record = harness.host.registry.get(FAKE_RUNTIME_ID, sessionId(session.id))!
+  await client.until(() => record.session.status.type === 'idle')
+  let refuse = () => {}
+  const asked = new Promise<void>((reached) => {
+    t.mock.method(live, 'send', () => new Promise((_done, fail) => {
+      refuse = () => fail(Object.assign(new Error('The agent would not take it.'), { rpcCode: -32600 }))
+      reached()
+    }), { times: 1 })
+  })
+  const at = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  const first = assert.rejects(client.call('turn/send', { ...at, input: [{ type: 'text', text: 'first' }] }), /would not take it/)
+  await asked
+  assert.equal((await client.call('turn/queue', { ...at, input: [{ type: 'text', text: 'and this' }] }) as { sent: boolean }).sent, false)
+  refuse()
+  await first
+  await client.until(() => queueOf(client)?.status === 'paused')
+  assert.deepEqual([queueOf(client)?.reason, queueOf(client)?.messages.map(text)], ['The agent would not take it.', ['and this']])
+})
+
 test('a message typed mid-turn waits, and goes out when the turn ends', async (t) => {
   const harness = await start()
   t.after(() => stop(harness))
