@@ -658,6 +658,16 @@ test('a stdin approval keeps its running command’s step: the command has alrea
   assert.deepEqual(work.steps.map(s => s.title), ['python3 repl.py'])
 })
 
+test('a phone stdin approval names the program after env assignments and hides the input', () => {
+  const assessment = assessApproval({
+    id: approvalId('stdin-env'), sessionId: sessionId('chat'), requestedAt: 1, type: 'command', kind: 'stdin',
+    command: '/usr/bin/env NAME=value OTHER="two words" /usr/bin/xcrun simctl io booted recordVideo',
+    input: '\x03', cwd, actions: [], options: [],
+  }, cwd, { home: '/Users/jane', seat: 'Agent' })!
+  assert.equal(assessment.turn.command, 'xcrun simctl io (what is typed is hidden)')
+  assert.equal(assessment.readable, false)
+})
+
 test('a write approval shows which files and their first lines before Allow (blind test round 10)', () => {
   const context = { home: '/Users/jane', seat: 'Agent' }
   const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'

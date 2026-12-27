@@ -711,7 +711,11 @@ export const unwrapPhoneCommand = (command: string, exact = false): string | nul
  * flag, path, quote or assignment, where arguments (and whatever secret one carries) begin.
  */
 export const commandTitle = (command: string): string => {
-  const first = (unwrapPhoneCommand(command) ?? '').split(/&&|\|\||[;|\n]/)[0] ?? ''
+  // Codex can prefix a command with env assignments. Skip only complete
+  // assignment words, so a quoted value cannot become part of the title.
+  const script = unwrapPhoneCommand(command) ?? ''
+  const env = /^(?:\/usr\/bin\/)?env[ \t]+(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"\\]*"|[^ \t\n'"\\;&|<>$`])+[ \t]+)+/.exec(script)
+  const first = script.slice(env?.[0].length ?? 0).split(/&&|\|\||[;|\n]/)[0] ?? ''
   const words: string[] = []
   for (const [index, raw] of first.trim().split(/\s+/).entries()) {
     const word = index === 0 && raw.includes('/') && !/^[-$'"`=]/.test(raw) && !/[='"`$]/.test(raw) ? basename(raw) : raw

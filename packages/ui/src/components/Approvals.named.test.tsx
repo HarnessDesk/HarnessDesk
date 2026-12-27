@@ -76,6 +76,14 @@ const BROWSER_OPTIONS = [
   { id: 'browser-refuse', label: "Don't allow", intent: 'deny' },
 ] as const
 
+it.each([
+  ['\x03', '^C'], ['\x04', '^D'], ['\x1b', 'Esc'], ['\r', 'Enter'], ['\n', 'Enter'], ['\t', 'Tab'],
+])('names terminal input %j before asking to send it', (input, label) => {
+  mount(ask({ type: 'command', kind: 'stdin', command: 'xcrun simctl io booted recordVideo', input, cwd: '/work', actions: [], options: BROWSER_OPTIONS }))
+  expect(document.body.textContent).toContain('Send this input to the running command?')
+  expect(document.querySelector('[data-slot="approval-code"]')?.textContent).toBe(label)
+})
+
 // Blind tests K13 and S22: an access card named neither the page nor the
 // file, and a bright one-time Allow outweighed Don't allow.
 describe('an access card names what it lets in', () => {

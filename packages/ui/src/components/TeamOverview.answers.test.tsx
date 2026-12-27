@@ -93,7 +93,7 @@ it('names the running command and folder that will receive stdin', () => {
   draw([item()], fake([stdin]))
   const row = rows()[0]!
   expect(row.textContent).toContain('stdin')
-  expect(row.textContent).toContain('y\n')
+  expect(row.textContent).toContain('y[Enter]')
   expect(row.textContent).toContain('To')
   expect(row.textContent).toContain('npm login')
   const folder = row.querySelector<HTMLElement>('[data-slot="approval-meta"][data-kind="folder"]')

@@ -1,4 +1,4 @@
-import { escapeControls } from '../lib/escape-controls'
+import { escapeControls, terminalInputShown } from '../lib/escape-controls'
 import { useApprovalKeys } from './use-approval-keys'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
@@ -140,7 +140,7 @@ const CommandBody = ({ approval, home, project }: {
     // running; read as a command to run it said "(unknown command)".
     <>
       {approval.reason && <ApprovalReason className={styles.reason}>{approval.reason}</ApprovalReason>}
-      <ApprovalCode className={styles.command}>{approval.input ?? ''}</ApprovalCode>
+      <ApprovalCode className={styles.command}>{terminalInputShown(approval.input ?? '')}</ApprovalCode>
       <ApprovalMeta label="to">{approval.command}</ApprovalMeta>
       {approval.cwd && <FolderMeta cwd={approval.cwd} home={home} project={project} />}
     </>
