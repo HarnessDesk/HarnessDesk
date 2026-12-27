@@ -801,13 +801,16 @@ export class LeadControls {
       // Give it a fresh spend reading even when the previous one is still young;
       // half of a short freshness window may not cover those evidence reads.
       const budget = journal.state.budget, observed = budget?.observation?.at
-      if (card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
-        observed === undefined || this.options.now() - observed > budget.freshnessMs / 2))
-        await this.#meterSpend()
+      const needsSpend = card.type !== 'plan' && budget && !leadNoSpendLimit(budget.caps.usdMicros) && (card.type === 'result' || card.type === 'waiting' && card.kind === 'person' ||
+        observed === undefined || this.options.now() - observed > budget.freshnessMs / 2)
+      const interrupted = needsSpend && !await this.#meterSpend()
       if (card.type === 'branch-ownership' && decision.choice === 'reclaim-branch') {
         if (!this.options.reclaimBranch) throw leadRefusal('lead-operation-refused')
         try { await this.options.reclaimBranch(card, decision) } catch { throw leadRefusal('lead-card-stale') }
       } else if (card.type === 'result' && (decision.choice === 'accept-open-pr' || card.publication === 'push' && decision.choice === 'accept')) {
+        if (interrupted || this.#pendingStop?.goal === state.goalStartedSeq || journal.state.phase === 'stopped') {
+          throw leadRefusal('lead-decision-stopped')
+        }
         if (!this.options.publishResult || !journal.state.contract) throw leadRefusal('lead-operation-refused')
         try { await this.options.publishResult(card, decision, journal.state.contract) }
         catch (error) { throw leadRefusal(error instanceof Error && error.message === 'lead-card-stale' ? 'lead-card-stale' : 'lead-operation-refused') }

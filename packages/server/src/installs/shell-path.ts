@@ -57,18 +57,19 @@ const runShell =
   }
 
 /**
- * What was learned last time, and what it was learned from.
+ * A shell's last usable PATH and the profile stamps of its latest probe.
  *
  * Asking the shell costs whatever the person's profile costs, every launch.
  * The shell and its profiles have modification times we can check. A file
  * sourced by a profile can change on its own, so we also remember when
- * the shell answered.
+ * the shell was last asked.
  */
 export interface PathCache {
   readonly shell: string
   readonly stamps: Readonly<Record<string, number>>
   readonly path: string
   readonly checkedAt?: number
+  readonly probeFailed?: true
 }
 
 /** A login shell is slow, and an agent can stay missing for good: it is not asked on every return. */
@@ -355,7 +356,8 @@ const diskCache = (stateDir: string): NonNullable<ShellPathOptions['cache']> => 
         const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PathCache>
         if (typeof parsed.shell !== 'string' || typeof parsed.path !== 'string') return null
         const checkedAt = typeof parsed.checkedAt === 'number' ? parsed.checkedAt : 0
-        return { shell: parsed.shell, path: parsed.path, stamps: parsed.stamps ?? {}, checkedAt }
+        return { shell: parsed.shell, path: parsed.path, stamps: parsed.stamps ?? {}, checkedAt,
+          ...(parsed.probeFailed === true ? { probeFailed: true } : {}) }
       } catch {
         return null
       }
@@ -420,14 +422,14 @@ export interface AppliedPath {
  * and the app must not wait on it:
  *
  * 1. **Now, without a subprocess.** The remembered answer when the shell and
- *    its profile files are untouched since it was learned; otherwise the
+ *    its profile files are untouched since the last attempt; otherwise the
  *    process's own PATH plus the well-known install directories, which is
  *    where Homebrew, npm, `~/.local/bin`, nvm, bun and cargo put things —
  *    nearly every agent CLI is findable from that alone.
  * 2. **Shortly, from the shell.** The probe runs in the background and its
  *    answer is merged in front when it lands, then remembered for next time.
- *    A remembered answer skips this, unless an agent is missing and the
- *    answer is some minutes old.
+ *    A failed probe falls back to the last answer for this shell. An older
+ *    attempt is retried if it failed or an agent is missing.
  *
  * The first step is what the interface starts on, and it is never worse than
  * what the process had. The second is what makes an unusual PATH work.
@@ -438,9 +440,9 @@ export const applyLoginShellPath = (
   const cache = options.cache ?? (options.stateDir ? diskCache(options.stateDir) : null)
   const shell = shellOf(options)
   const stamps = shell ? stampsFor(shell, options) : {}
-  const remembered = cache?.read() ?? null
-  const fresh =
-    remembered !== null && shell !== null && remembered.shell === shell && sameStamps(remembered.stamps, stamps)
+  const saved = cache?.read()
+  const remembered = saved && saved.shell === shell ? saved : null
+  const fresh = remembered !== null && sameStamps(remembered.stamps, stamps)
 
   const put = (resolved: ResolvedPath): ResolvedPath => {
     if (resolved.path !== (process.env['PATH'] ?? '')) process.env['PATH'] = resolved.path
@@ -453,14 +455,15 @@ export const applyLoginShellPath = (
     from: fresh ? 'cache' : 'this process and the known install folders',
     added: applied.added,
   })
-  const recheck = options.agentMissing && Date.now() - (remembered?.checkedAt ?? 0) > RECHECK_AFTER_MS
+  const recheck = (options.agentMissing || remembered?.probeFailed) && Date.now() - (remembered?.checkedAt ?? 0) > RECHECK_AFTER_MS
   if (!shell || (fresh && !recheck)) return { applied, settled: Promise.resolve(applied) }
 
   const settled = loginShellPath(options).then((answer) => {
     if (answer === null) {
-      // A shell that hangs would otherwise be waited for on every return.
-      if (fresh) cache?.write({ ...remembered, checkedAt: Date.now() })
-      return applied
+      if (!remembered) return applied
+      // Remember the stamps we tried so returning to the window can use the saved PATH.
+      cache?.write({ ...remembered, stamps, checkedAt: Date.now(), probeFailed: true })
+      return fresh ? applied : put(resolvePath(remembered.path, options))
     }
     const next = put(resolvePath(answer, options))
     cache?.write({ shell, stamps, path: answer, checkedAt: Date.now() })

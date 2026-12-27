@@ -2346,6 +2346,43 @@ test('accept-open-pr and a push result use host publication after stale-card ref
   s.controls.close()
 })
 
+test('Stop cancels Accept and open PR while the fresh usage reading is pending', async () => {
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const reading = new Promise<void>(resolve => { release = resolve })
+  const published: string[] = []
+  const s = await rig({ controls: {
+    meterSpend: () => { enter(); return reading },
+    publishResult: async (card: LeadCard) => { published.push(card.id) },
+  } })
+  await s.journal.offerCard(plan); await s.journal.decideCard(planClick, 1000)
+  await s.journal.updateBudget({ version: 1, type: 'bind', now: 100, goalId: 'goal-1', executionId: 'run-1' })
+  await s.journal.updateBudget({ version: 1, type: 'observe', now: 100, at: 100, revision: 1,
+    source: 'worker-samples', sourceIds: ['sample-1'], goalId: 'goal-1', executionIds: ['run-1'], quality: 'known', usdMicros: 0 })
+  const budget = leadBudgetProjection(s.journal.state.budget!, 100)
+  assert.equal(budget.spend, 'known')
+  const card: LeadCard = { version: 1, id: 'result', revision: 1, type: 'result', contractDigest: contract.digest,
+    outcome: 'reviewed', summary: 'Ready', assertions: [], budget }
+  await s.journal.offerCard(card)
+  const view = await s.call('lead/thread/read')
+  const deciding = s.call('lead/card/decide', { version: 1, cardId: card.id, cardType: 'result',
+    expectedRevision: 1, contractDigest: card.contractDigest, choice: 'accept-open-pr' })
+  const decision = Promise.allSettled([deciding])
+  let stopping: Promise<unknown> | undefined
+  try {
+    await within(Promise.race([entered, decision.then(() => assert.fail('decision did not wait for usage'))]))
+    const response = s.call('lead/stop', { expectedRevision: view.revision })
+    stopping = response
+    assert.equal((await within(response)).thread.state, 'stopped')
+    assert.deepEqual(published, [], 'publication must never start')
+    await assert.rejects(deciding, code('lead-decision-stopped'))
+    assert.ok(!s.journal.state.decidedCards.includes('result:1'))
+    release()
+    await s.controls.idle()
+    assert.deepEqual(published, [])
+  } finally { release(); await Promise.allSettled([deciding, stopping]); s.controls.close() }
+})
+
 test('declining a push card only dismisses it without answering the worker result gate', async () => {
   const s = await rig(); await s.journal.offerCard(plan); await s.journal.decideCard(planClick, 1000)
   await s.journal.offerCard({ version: 1, id: 'push', revision: 1, type: 'result', publication: 'push', contractDigest: contract.digest,
