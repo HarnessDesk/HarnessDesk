@@ -8187,7 +8187,7 @@ export class Host {
 
   async #interruptLive(runtime: RuntimeId, live: AgentSession): Promise<void> {
     const key = sessionKey(runtime, live.id)
-    if (this.#sendingNow.get(key)?.queued) {
+    if (this.#sendingNow.get(key)?.queued && !this.registry.get(runtime, live.id)?.running.size) {
       throw new Error('A queued reply is still starting. Try Stop again once it has started.')
     }
     const stopped = this.#quietRuns.stopped(key)
@@ -14725,15 +14725,18 @@ export class Host {
     this.#sendingNow.set(key, mark)
     let released = false
     const release = () => {
-      if (released) return
+      if (released) return false
       released = true
       clearTimeout(deadline)
-      if (this.#sendingNow.get(key) === mark) this.#sendingNow.delete(key)
+      if (this.#sendingNow.get(key) !== mark) return false
+      return this.#sendingNow.delete(key)
     }
     // A backstop, not work: once the agent has taken the message the mark comes
     // off with its `turn/started` and nothing clears this, so a referenced timer
     // would hold the whole process open until it fired.
-    const backstop = () => setTimeout(release, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
+    const backstop = () => setTimeout(() => {
+      if (release() && queued && !this.#disposed && record.queue.status === 'waiting') void this.#drain(record)
+    }, this.options.sendAcceptDeadlineMs ?? SEND_ACCEPT_DEADLINE_MS).unref()
     let deadline = queued ? undefined : backstop()
     return {
       release,
