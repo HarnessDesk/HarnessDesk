@@ -429,7 +429,8 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   }, [])
   useLayoutEffect(() => {
     // A page in the Browser pane has its own keys, and says nothing of them here.
-    const midSentence = Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
+    // A card that takes the place of one the sentence had already run on into is met by the same sentence.
+    const midSentence = Date.now() < typedThrough.current || Date.now() - lastTyped.current < 2 * TYPED_THROUGH_MS || document.activeElement?.tagName === 'WEBVIEW'
     typedThrough.current = approval && (docked ? takeFocus : midSentence) ? Date.now() + TYPED_THROUGH_MS : 0
   }, [docked, takeFocus, approval?.id])
   useEffect(() => {

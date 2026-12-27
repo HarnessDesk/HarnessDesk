@@ -43,6 +43,8 @@ export const useApprovalKeys = (scope: RefObject<HTMLElement | null>, enabled: b
         if (event.key.length === 1) typedThrough.current = Date.now() + TYPED_THROUGH_MS
         return
       }
+      // A key held down since before the card came keeps arriving after the pause; only a fresh press is an answer.
+      if (event.repeat) return
       if (event.key === 'Escape' && deny) { event.preventDefault(); deny(); return }
       if (event.target instanceof Element && event.target.closest(TYPING)) return
       const action = actions.find(action => String(action.shortcut) === event.key && !action.disabled)

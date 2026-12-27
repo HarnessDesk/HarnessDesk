@@ -157,6 +157,33 @@ it('takes no digit of a sentence being typed when it opens as its answer', () =>
   }
 })
 
+it('takes no digit of the sentence for the next card either, nor from a key held down', () => {
+  vi.useFakeTimers()
+  const composer = document.createElement('textarea')
+  document.body.appendChild(composer)
+  const press = (key: string, at: Element, repeat = false): void => {
+    act(() => { at.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true })) })
+  }
+  try {
+    mount('pane-1', null)
+    composer.focus()
+    press('p', composer)
+    mount('pane-1')
+    for (let at = 0; at < 12; at += 1) { press('a', card()!); vi.advanceTimersByTime(120) }
+    const store = mount('pane-1', { ...approval, id: 'ask-2' } as unknown as Approval)
+    press('1', card()!)
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(700)
+    press('1', card()!, true)
+    expect(store.respondToApproval).not.toHaveBeenCalled()
+    press('1', card()!)
+    expect(store.respondToApproval).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    composer.remove()
+  }
+})
+
 it('holds Escape up for no longer than the sentence, however often it is pressed', () => {
   vi.useFakeTimers()
   const composer = document.createElement('textarea')

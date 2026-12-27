@@ -8362,6 +8362,7 @@ export class Host {
     const key = sessionKey(runtime, sessionId)
     // Words on their way keep the seat busy. If they start no turn, nothing else would look at the card again.
     if (this.#draining.has(key) || this.#sendingNow.has(key)) this.#recoverAfterSend.add(key)
+    else this.#recoverAfterSend.delete(key)
     void this.#flows.reArm(runtime, sessionId).catch((error: unknown) => {
       if (!this.#disposed) this.#logger.warn('a Seat could not be re-armed after its turn', { runtime, session: sessionId, error: String(error) })
     })
