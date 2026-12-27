@@ -11470,22 +11470,6 @@ export class AppStore {
    * conversation (Send later).
    */
   async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void): Promise<boolean> {
-    return this.#queue(input, key, sendAt, onRefusal, false, onStartSaved)
-  }
-
-  /**
-   * The reason for a refusal the person just gave, in their own words. The
-   * host adds it to the running turn where the agent takes a message during
-   * one; otherwise it goes next — ahead of anything waiting, and past the hold
-   * a turn that the refusal itself ended would put on the queue — because it
-   * is the answer to what the agent asked. False when it did not get anywhere,
-   * as `queue`.
-   */
-  async queueDeclineReason(input: readonly UserContent[], key: SessionKey): Promise<boolean> {
-    return this.#queue(input, key, undefined, undefined, true)
-  }
-
-  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: QueueRefusal | undefined, afterDeny: boolean, onStartSaved?: () => void): Promise<boolean> {
     if (!key) {
       key = await this.#startDraft(input, sendAt, onStartSaved)
       if (!key) return false
@@ -11496,13 +11480,13 @@ export class AppStore {
       return false
     }
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }), ...(afterDeny ? { afterDeny: true as const } : {}) }))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue', { ...address(key!), input, ...(sendAt === undefined ? {} : { sendAt }) }))
       return true
     } catch (error) {
       this.#dropFirstSend(key)
       const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED : describe(error)
       const runtime = this.#snapshot.runtimes.find(entry => entry.id === splitSessionKey(key).runtime)
-      const copy = isHeldElsewhere(error) && sendAt === undefined && !afterDeny && runtime?.capabilities.fork !== false
+      const copy = isHeldElsewhere(error) && sendAt === undefined && runtime?.capabilities.fork !== false
         ? this.#continueInCopy(key, input) : undefined
       // Once a reply fails, offer the copy that carries the message in place of the reopen action.
       const subject = copy ? heldConversationNotice(key) : undefined
@@ -11658,7 +11642,7 @@ export class AppStore {
   // removal. Remember only its address, never the person's answer.
   readonly #expiredApprovals = new Set<string>()
 
-  async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision): Promise<ApprovalResponseResult> {
+  async respondToApproval(key: SessionKey, id: ApprovalId, decision: ApprovalDecision, reason?: string): Promise<ApprovalResponseResult> {
     const pending = this.#snapshot.approvals.find(
       (entry) => entry.key === key && entry.approval.id === id,
     )
@@ -11679,9 +11663,10 @@ export class AppStore {
         ...address(key),
         approvalId: id,
         decision,
+        ...(reason === undefined ? {} : { reason }),
       })
-      if (receipt?.outcome === 'expired' || this.#expiredApprovals.has(token)) return expired()
-      return { ok: true }
+      if (receipt?.outcome === 'expired' || (reason === undefined && this.#expiredApprovals.has(token))) return expired()
+      return receipt?.outcome === 'reasonUnsent' ? { ok: true, unsentReason: true } : { ok: true }
     } catch (error) {
       if (this.#expiredApprovals.has(token)) return expired()
       const message = describe(error)

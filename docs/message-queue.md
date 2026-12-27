@@ -42,7 +42,7 @@ real keystrokes and mouse clicks.
 | --- | --- |
 | The turn finishes **cleanly** | The head of the queue goes out as **its own turn**, and is answered ✓ |
 | Several are waiting | One per turn, in the order typed — never merged ✓ |
-| The turn is **stopped** | The queue **holds**. Nothing sent, nothing lost ✓ |
+| The turn is **stopped** | The queue **holds**. If a reply is already with the agent and its turn has not appeared, Stop asks you to try again once it starts. |
 | The turn **fails** — a limit, a crash | The same hold, carrying the backend's own reason |
 | A queued send begins but its confirmation is lost | A Lead follow-up leaves the queue. The conversation keeps its words and attachment names so you can check before sending it again. The chat waits for you, and any other queued messages stay held. Your own message goes back into the held queue. |
 | The agent goes down | Held, not dropped |
@@ -57,8 +57,8 @@ real keystrokes and mouse clicks.
 | Click **✎** (Edit) on a row | Opens that row for editing. Save replaces its text and chips in place; Cancel leaves it as it was. The composer is untouched. Remove a text-only message if you do not want any words sent. |
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
-| **Send now** on a held queue | The head goes out; the queue resumes ✓ |
-| **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. |
+| **Send now** on a held queue | The chosen reply goes out and the queue resumes. An unconfirmed delivery keeps the queue held for review. |
+| **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
 | **Dismiss** when an unconfirmed send has no replies due | Clears the warning above the composer. Later replies keep their scheduled times, and the transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |

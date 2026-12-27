@@ -6,7 +6,7 @@ import {
 } from '@harnessdesk/protocol'
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
-import { brandKeyField, declinedWithReason, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
+import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
@@ -217,7 +217,7 @@ export interface PhoneWorkPorts {
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
   /** What this host holds of a conversation right now. */
   readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly deliveringReply?: boolean; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
-  readonly respond: (params: HostParams<'approval/respond'>) => Promise<void | HostResult<'approval/respond'>>
+  readonly respond: (params: HostParams<'approval/respond'>, admitReason?: EffectStarted) => Promise<void | HostResult<'approval/respond'>>
   readonly defaultRuntime: () => RuntimeId | null
   /** Runtimes that can start a session now or on demand, in the desk's stable order. */
   readonly readyRuntimes: () => readonly RuntimeId[]
@@ -2054,18 +2054,14 @@ export class PhoneWork {
     const own = `${key}\u0000${String(approval.id)}`
     this.#answering.add(own)
     try {
-      const receipt = await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id } }))
-      // Gone before the answer arrived: nothing was refused, so the reason has nothing to follow. The phone keeps it.
+      const receipt = await guarded(() => this.#ports.respond({
+        runtime, sessionId: session, approvalId: approval.id, decision: { type: 'option', optionId: option.id },
+        ...(reason === undefined ? {} : { reason }),
+      }, maySend ? stillHeld(maySend, undefined, this.#approving(params.phone, runtime, session)) : undefined))
       if (receipt?.outcome === 'expired') return reason === undefined ? {} : { unsentReason: true }
+      this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
+      return receipt?.outcome === 'reasonUnsent' ? { unsentReason: true } : {}
     } finally { this.#answering.delete(own) }
-    this.#remember(key, { ...assessed.turn, state, decidedAt: this.#ports.now() }, approval.turnId === undefined ? undefined : String(approval.turnId))
-    if (reason === undefined) return {}
-    // No agent takes words with a deny, so they follow as the person's next message, the way the desk's card sends
-    // them. The refusal stands either way; a reason the desk could not send goes back to the phone to keep.
-    // It goes next, past the hold a turn the refusal itself ended would put on the queue (`afterDeny`).
-    try { await this.#ports.queue({ runtime, sessionId: session, input: [{ type: 'text', text: declinedWithReason(reason) }], afterDeny: true }, undefined, maySend ? stillHeld(maySend, undefined, this.#approving(params.phone, runtime, session)) : undefined) }
-    catch { return { unsentReason: true } }
-    return {}
   }
 
   /** Wraps a Team the person accepted through the Lead. Answers `{}`; the wrapped Team arrives on the `workspace` topic. */

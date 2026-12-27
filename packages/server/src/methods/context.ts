@@ -737,7 +737,7 @@ export interface HostContext {
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.
      */
-    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void> }): Promise<void>
+    sendQueuedNow(record: SessionRecord, id: string, how: { readonly steer: boolean; readonly stop: () => Promise<void>; readonly admitted?: () => void }): Promise<void>
     /**
      * Sends a refusal's reason as soon as the agent can take it: into the running turn when `steer` says the runtime can
      * take that, and then true; else first, at once on an idle conversation or when the running turn ends, however it

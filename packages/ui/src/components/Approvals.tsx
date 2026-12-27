@@ -544,19 +544,15 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
     reasonSent.current = approval.id
     // Held before the answer goes: the card leaves at once, and is back before a failure is known here.
     unsentReasons.set(request, text)
-    const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id })
+    const result = await store.respondToApproval(key, approval.id, { type: 'option', optionId: denyOption.id }, text)
     if (result?.ok !== true) {
       reasonSent.current = null
       if (shown.current === request) { setReasoning(true); setReason(text) }
       return
     }
     unsentReasons.delete(request)
-    const content = [{ type: 'text' as const, text: declinedWithReason(text) }]
-    // It goes next, even past the hold a turn the refusal itself ended puts on the queue.
-    const delivered = await store.queueDeclineReason(content, key)
-    // A message that went nowhere is not lost: it waits to be restored.
-    if (!delivered) store.addRecoverableDraft(key, {
-      text: content[0]!.text,
+    if (result.unsentReason) store.addRecoverableDraft(key, {
+      text: declinedWithReason(text),
       attachments: [],
       detail: 'Restore the reason you gave for declining to the composer; your current draft stays available.',
       reason: 'refused',

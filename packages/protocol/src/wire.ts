@@ -2553,9 +2553,10 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly approvalId: ApprovalId
       readonly decision: ApprovalDecision
+      readonly reason?: string
     }
-    /** A stale answer was ignored. A delivered answer still returns null. */
-    result: null | { readonly outcome: 'expired' }
+    /** A stale answer was ignored. A delivered answer returns null unless its reason could not be queued. */
+    result: null | { readonly outcome: 'expired' | 'reasonUnsent' }
   }
 
   /**
