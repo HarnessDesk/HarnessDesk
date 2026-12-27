@@ -372,6 +372,17 @@ export function createBrowserInput() {
     // Chromium's composition command follows window focus, like its insertText.
     if (method === 'Input.imeSetComposition') throw new Error('Use Insert text to type into a page in the Browser pane.')
     if (method.startsWith('Input.')) return pointer(wc, method, params, check, beforeInput)
+    // Chromium reloads the window around an embedded page when it is asked to
+    // reload that page here, and with it goes whatever the person was typing.
+    if (method === 'Page.reload') {
+      if (params.scriptToEvaluateOnLoad) throw new Error('A reload here runs no script. Add it with Page.addScriptToEvaluateOnNewDocument first.')
+      check()
+      if (params.ignoreCache) wc.reloadIgnoringCache()
+      else wc.reload()
+      return {}
+    }
+    // These speak of the whole browser, which here is HarnessDesk itself.
+    if (/^Browser\.(close|crash|crashGpuProcess)$/.test(method)) throw new Error('This browser is part of HarnessDesk, so a page cannot close it. Close the tab instead.')
     return answered(method, wc.debugger.sendCommand(method, params))
   }
 }

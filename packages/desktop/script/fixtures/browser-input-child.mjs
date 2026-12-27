@@ -493,6 +493,15 @@ async function run() {
   await leavingThePage(desk, ordinary, () => guest.executeJavaScript('field.focus()'), 8)
   await focusDesk()
   await crossSiteInput(desk, guest, inPlace, ordinary, readDesk, focusDesk)
+  // A reload is the page's own: the window around it stays, with the words the person is writing.
+  await desk.executeJavaScript('composer.value = "half a sentence"')
+  for (const [sender, ignoreCache] of [[inPlace, false], [ordinary, true]]) {
+    await guest.executeJavaScript('window.old = true')
+    await sender.send('Page.reload', { ignoreCache })
+    await eventually(() => guest.executeJavaScript('window.old === undefined && document.readyState === "complete"'), true, 'the page is loaded anew')
+    assert.equal(await desk.executeJavaScript('composer.value'), 'half a sentence', 'the window around the page is not')
+  }
+  await assert.rejects(inPlace.send('Browser.close'), /Close the tab instead/)
   assert.equal(shortcuts, 0, 'the native menu ignores keys in both page processes')
   assert.equal(deskShortcuts, 0, 'the app shortcut handler ignores keys in both page processes')
   win.destroy()

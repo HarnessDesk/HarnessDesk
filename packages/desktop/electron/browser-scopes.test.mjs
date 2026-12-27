@@ -480,6 +480,24 @@ test('cancelling queued keys and text leaves a pressed key free to release', asy
   ])
 })
 
+test('a reload is the tab\'s own, and nothing a page is sent closes the app', async () => {
+  // Chromium answers Page.reload on an embedded page by reloading the window around it.
+  const { engine, contents } = rig()
+  const sender = await engine.ensure(identity('lane-a'))
+  const guest = contents.get(1), sent = [], reloads = []
+  guest.debugger.sendCommand = async method => { sent.push(method); return {} }
+  guest.reload = () => reloads.push('page')
+  guest.reloadIgnoringCache = () => reloads.push('page, no cache')
+  assert.deepEqual(await sender.send('Page.reload'), {})
+  assert.deepEqual(await sender.send('Page.reload', { ignoreCache: true }), {})
+  assert.deepEqual(reloads, ['page', 'page, no cache'])
+  await assert.rejects(sender.send('Page.reload', { scriptToEvaluateOnLoad: 'x' }), /runs no script/)
+  for (const method of ['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess']) await assert.rejects(sender.send(method), /Close the tab instead/)
+  assert.deepEqual(sent, [])
+  await sender.send('Browser.getVersion')
+  assert.deepEqual(sent, ['Browser.getVersion'])
+})
+
 test('a hidden viewport thumbnail stays small and captures the visible area after scrolling', async t => {
   const { engine, contents } = rig()
   await engine.ensure(identity('lane-a'))
