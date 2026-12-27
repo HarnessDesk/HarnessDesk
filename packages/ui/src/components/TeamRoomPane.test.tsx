@@ -3490,7 +3490,7 @@ it('opens an away member’s conversation when it goes into a column', async () 
   act(() => row('Opus').click())
   await act(async () => {})
 
-  expect(store.openSession).toHaveBeenCalledWith('k1', { runtime: 'claude', reveal: false })
+  expect(store.openSession).toHaveBeenCalledWith('k1', { runtime: 'claude', reveal: false, shown: true })
 })
 
 it('does not re-open a member the desk already holds', async () => {
@@ -3520,7 +3520,7 @@ it.each(['column', 'tile'] as const)('hydrates retained metadata in a member %s 
   expect(open).not.toHaveBeenCalled()
   if (surface === 'column') await clickRailOpen(container, 'Codex')
   else await clickRailWatch(container, 'Codex')
-  expect(open).toHaveBeenCalledExactlyOnceWith('c1', { runtime: 'codex', reveal: false })
+  expect(open).toHaveBeenCalledExactlyOnceWith('c1', { runtime: 'codex', reveal: false, shown: true })
 
   // Unrelated traffic and repeated metadata syncs do not duplicate an in-flight read.
   snapshot = { ...snapshot, sessions: new Map([[key, { ...metadata }]]) }
@@ -3555,7 +3555,7 @@ it('hydrates retained metadata in restored Side by side tiles', async () => {
       <TeamTest room={ROOM} />
     </MountProvider></StoreProvider>)
   })
-  expect(store.openSession).toHaveBeenCalledExactlyOnceWith('c1', { runtime: 'codex', reveal: false })
+  expect(store.openSession).toHaveBeenCalledExactlyOnceWith('c1', { runtime: 'codex', reveal: false, shown: true })
   expect(container.querySelectorAll('[data-slot="side-by-side-tile"]')).toHaveLength(2)
 })
 

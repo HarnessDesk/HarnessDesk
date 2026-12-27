@@ -708,7 +708,7 @@ describe('folderless drafts (#1727)', () => {
     expect(send().disabled).toBe(false)
     act(() => { send().click(); send().click() })
     expect(choose).not.toHaveBeenCalled()
-    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, undefined, expect.any(Function))
+    expect(store.queue).toHaveBeenCalledExactlyOnceWith([{ type: 'text', text: 'Build the task' }], null, undefined, undefined, expect.any(Function), expect.any(Function))
     await act(async () => settle(true))
     expect(textarea().value).toBe('')
   })
@@ -775,6 +775,18 @@ describe('folderless drafts (#1727)', () => {
     currentSnapshot = { ...currentSnapshot, workspace: snapshot.workspace }
     drawNewSessionDraft()
     restoreMessage('Keep the first project’s task')
+  })
+
+  it('offers a first message its own conversation refused there, where the person is now looking', async () => {
+    drawNewSessionDraft()
+    type('Start with the parser')
+    act(() => send().click())
+    // The conversation was made and is on screen before its agent refuses the words.
+    act(() => vi.mocked(store.queue).mock.calls[0]![5]!(one))
+    draw(one)
+    await act(async () => settle(false))
+    draw(one)
+    restoreMessage('Start with the parser')
   })
 
   it('keeps a task in its project if the composer changes projects while preparing its first send', async () => {

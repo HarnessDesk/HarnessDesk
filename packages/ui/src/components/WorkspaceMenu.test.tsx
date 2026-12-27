@@ -345,3 +345,32 @@ it('offers Commit for an open project before its first revision', () => {
   act(() => commit.click())
   expect(store.askCommit).toHaveBeenCalledWith(path)
 })
+
+it('archives the sessions its question named, though they leave the list one by one meanwhile', async () => {
+  const rows = ['one', 'two'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index,
+    ...(id === 'one' ? { worktree: { path: '/w/one', branch: 'one', state: 'present' } } : {}) }) as unknown as SessionSummary)
+  const show = (sessions: SessionSummary[]) => {
+    act(() => root.render(<StoreProvider store={store}><WorkspaceMenu group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
+      actualRoot="/projects/alpha" at={{ x: 10, y: 10 }} onClose={() => {}} onNewWorktree={() => {}} /></StoreProvider>))
+  }
+  const store = mount([], group('/projects/alpha', 'alpha'))
+  let finish = (): void => {}
+  store.archiveSessions = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+  show(rows)
+  act(() => row('Archive 2 sessions').click())
+  const question = (): string => document.querySelector('[aria-label="Archive sessions"]')?.textContent ?? ''
+  expect(question()).toContain('Archive 2 sessions?')
+  expect(question()).toContain('They move to Archive. Their worktrees go as Settings › Archive says.')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
+  show([])
+  expect(question()).toContain('Archive 2 sessions?')
+  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith(rows)
+  await act(async () => finish())
+})
+
+it('says what removing a project does with its files, and nothing of worktrees when it has none', () => {
+  mount([], group('/projects/alpha', 'alpha'))
+  act(() => row('Remove project').click())
+  expect(document.querySelector('[aria-label="Remove project"]')?.textContent).toContain('The folder leaves this list. Its files stay.')
+  expect(document.body.textContent).not.toContain('worktrees')
+})

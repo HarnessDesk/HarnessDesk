@@ -139,6 +139,31 @@ it('archives a project with one request per row and no reload', async () => {
   await store.archiveSessions(rows)
   expect(ids()).toEqual([])
   expect(request.mock.calls.map(([method]: readonly unknown[]) => method)).toEqual(['session/archive', 'session/archive'])
+  // It says what went and where, with the way back for all of them at once.
+  const said = store.getSnapshot().notices.at(-1)!
+  expect([said.message, said.place?.text, said.place?.label, said.action?.label]).toEqual(['Archived 2 sessions.', 'They are in', 'Settings › Archive', 'Undo'])
+  request.mockClear()
+  said.action!.run()
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  expect(request.mock.calls.map(([, params]: readonly unknown[]) => params)).toEqual(rows.map(({ runtime, id }) => ({ runtime, sessionId: id, archived: false })))
+})
+
+it('says how many of a project could not be archived, and undoes only those that were', async () => {
+  const rows = ['one', 'two', 'three', 'four', 'five', 'six'].map(id => row(id))
+  change(rows)
+  let running = 0, most = 0
+  request.mockImplementation((async (method: HostMethodName, params: { sessionId: string }) => {
+    if (method !== 'session/archive') return null
+    most = Math.max(most, ++running)
+    await new Promise(resolve => setTimeout(resolve, 1))
+    running--
+    if (params.sessionId === 'two') throw new Error('busy')
+    return params.sessionId === 'three' ? { warning: 'kept' } : null
+  }) as never)
+  await store.archiveSessions(rows)
+  expect(ids()).toEqual(['two'])
+  expect(most).toBe(4)
+  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-2)).toEqual(['1 of 6 sessions could not be archived.', 'Archived 5 sessions. 1 worktree stayed for review.'])
 })
 
 it('archives, unarchives, renames and deletes with only their action request', async () => {

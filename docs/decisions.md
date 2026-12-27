@@ -1212,6 +1212,25 @@ also reads unresolved ids omitted by the listing, three at a time. A failed
 read or an answer without archive authority leaves the row unresolved for the
 next pass.
 
+
+### A read never takes a conversation out of the archive
+
+`session/read` used to treat every read of an archived conversation as a
+return to it: it unarchived it here and in the agent's own archive and put its
+worktree back. That is right for a click and wrong for the reads nobody asked
+for: a window restored at launch, a Team drawing its members, a preview. After
+a clean-up, the conversations still on screen came back at the next launch, in
+the agent's own app too.
+
+So returning is something the caller says. `reopen: true` on the read, a
+`session/resume` that is not a `reading`, and a message all take it out, through
+one shared step so two of them together do it once. A plain read answers with
+`keptArchived`, and the window then holds back the resume until the person
+reaches for the composer. The safe case is the default because every new caller
+starts there. When an agent refuses to open a conversation because it is in the
+agent's archive, the index records that, so its row moves instead of offering a
+conversation that cannot open.
+
 ## Removing a worktree reads what it holds within a deadline, and holds ignored files to names, sizes and modes
 
 "Remove this worktree…" confirms against an inventory of everything the removal

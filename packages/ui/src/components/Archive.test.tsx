@@ -125,7 +125,7 @@ it('names where the archive lives, agent by agent, without being asked', async (
   expect(document.body.textContent).toContain('Nothing here has been deleted')
   // And both differences at once — no scoping, no clicking to find out.
   expect(document.body.textContent).toContain('keeps this archive itself')
-  expect(document.body.textContent).toContain('has no archive of its own')
+  expect(document.body.textContent).toContain('HarnessDesk keeps this archive')
   expect(document.body.textContent).toContain('still listed in Claude Code’s own window')
 })
 

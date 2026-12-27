@@ -1179,6 +1179,18 @@ before discarding its folder. Returning to the conversation
 puts the worktree back from its branch; if the branch is gone, it opens in the
 main checkout and says so.
 
+**Only a person takes a conversation out of the archive**: Unarchive, choosing
+it to go on in it, typing in it, or a message sent to it. A window that comes
+back with it on screen, a Team that draws it as a member, a preview and Back or
+Forward read it where it is, and its worktree stays as the archive left it.
+When its agent says it was archived in the agent's own window, the row moves to
+Archive here too.
+
+Archiving several at once, from a selection or from a project's menu, answers
+with one notice: how many, how many worktrees stayed for review, Undo for all
+of them, and the way to Settings › Archive. The question a project's menu asks
+names the number that goes and keeps it while the rows leave the list.
+
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not
 undo that removal. The conversation stays under the project it came from, and
@@ -1196,7 +1208,9 @@ checkout's branch has every commit on it. An unmerged branch always stays, and
 a worktree Archive would keep anyway stays under every choice.
 
 Wrapping a Team archives its idle conversations too. A working member stays,
-and the receipt counts how many stayed.
+and the receipt counts how many stayed. While the summary is written and
+**Review receipt** still waits, the dialog names the cards that need a choice
+or a reason.
 
 **Every runtime can archive, whether or not it has an archive.** When a runtime
 supports archiving natively (like Codex), HarnessDesk triggers it directly. For

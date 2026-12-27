@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import type { SessionSummary } from '@harnessdesk/protocol'
+
 import { migratedRoots, newSessionRootOf, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
 import { projectMenuGit } from '../lib/project-menu-git'
 import { isPathInside } from '../lib/paths'
@@ -133,6 +135,8 @@ const WorkspaceRows = ({
   const close = useMenuClose()
   const [confirming, setConfirming] = useState<'archive' | 'remove' | null>(null)
   const [busy, setBusy] = useState(false)
+  // What the question names is what goes, though the rows leave the list one by one meanwhile.
+  const [asked, setAsked] = useState<readonly SessionSummary[]>([])
   const unresolved = requiresWorkspaceOpen(snapshot, actualRoot)
   const folder = projectActionFolder(snapshot, actualRoot)
   const path = folder?.path, identity = folder?.identity
@@ -187,7 +191,8 @@ const WorkspaceRows = ({
     group.sessions.some((summary) => Boolean(summary.repo)))
   const sessions = group.hiddenSessions ? [...group.sessions, ...group.hiddenSessions] : group.sessions
   const count = sessions.length
-  const sessionsWord = count === 1 ? '1 session' : `${count} sessions`
+  const wordFor = (rows: readonly SessionSummary[]): string => rows.length === 1 ? '1 session' : `${rows.length} sessions`
+  const ask = (question: 'archive' | 'remove'): void => { setAsked(sessions); setConfirming(question) }
   /* How capture is going, for the repository this project is homed in. It is
      said here, in one item, and not on the project's row: the row says which
      project it is. A clone's capture is a different repository's, so only the
@@ -213,15 +218,17 @@ const WorkspaceRows = ({
 
   if (confirming) {
     const remove = confirming === 'remove'
+    const going = wordFor(asked)
     return (
       <div className={styles.confirm} role="group" aria-label={remove ? 'Remove project' : 'Archive sessions'}>
         <PopoverGroupLabel>
-          {remove ? `Remove ${group.name}?` : `Archive ${sessionsWord}?`}
+          {remove ? `Remove ${group.name}?` : `Archive ${going}?`}
         </PopoverGroupLabel>
         <MenuNote>
-          {remove
-            ? `Its ${sessionsWord} are archived and the folder leaves this list. Nothing on disk changes.`
-            : 'They leave this list but stay in the runtime’s history.'}
+          {[remove
+            ? asked.length === 0 ? 'The folder leaves this list. Its files stay.' : `The folder leaves this list and its files stay. ${going} ${asked.length === 1 ? 'moves' : 'move'} to Archive.`
+            : asked.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
+          asked.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.'].filter(Boolean).join(' ')}
         </MenuNote>
         <div className={styles.confirmActions}>
           <Button
@@ -236,7 +243,7 @@ const WorkspaceRows = ({
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                await store.archiveSessions(sessions)
+                await store.archiveSessions(asked)
                 if (remove && openEntry) await store.forgetWorkspace(openEntry.path)
               })
             }
@@ -394,17 +401,17 @@ const WorkspaceRows = ({
 
       <MenuItem
         icon={<ArchiveIcon size={14} />}
-        label={`Archive ${sessionsWord}…`}
+        label={`Archive ${wordFor(sessions)}…`}
         disabled={count === 0}
         keepOpen
-        onSelect={() => setConfirming('archive')}
+        onSelect={() => ask('archive')}
       />
       <MenuItem
         icon={<TrashIcon size={14} />}
         label="Remove project…"
         danger
         keepOpen
-        onSelect={() => setConfirming('remove')}
+        onSelect={() => ask('remove')}
       />
     </>
   )

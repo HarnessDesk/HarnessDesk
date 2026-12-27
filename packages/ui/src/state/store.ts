@@ -3762,8 +3762,9 @@ export class AppStore {
    * applying each successful archive to the index rows.
    */
   async archiveSessions(sessions: readonly SessionSummary[]): Promise<void> {
-    let failed = 0, kept = 0
-    for (const summary of sessions) {
+    const done: SessionSummary[] = []
+    let kept = 0, leftWorktree = false
+    const one = async (summary: SessionSummary): Promise<void> => {
       try {
         const outcome = await this.transport.request('session/archive', {
           runtime: summary.runtime,
@@ -3774,14 +3775,43 @@ export class AppStore {
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         lineNotes.clear(key)
-        const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-        if (pane) this.closePane(pane.id)
-      } catch {
-        failed += 1
-      }
+        if (this.#closeArchived(key)) leftWorktree = true
+        done.push(summary)
+      } catch { /* Counted below: what is not done failed. */ }
     }
-    if (failed > 0) this.resultNotice('error', `${failed} of ${sessions.length} sessions could not be archived.`)
-    if (kept > 0) this.resultNotice('info', `${kept} worktree${kept === 1 ? '' : 's'} stayed. Review them in Archive.`)
+    // A few at a time: each waits on its agent, and a project of forty took twenty seconds one by one.
+    const waiting = [...sessions]
+    await Promise.all(Array.from({ length: Math.min(4, waiting.length) }, async () => {
+      for (let next = waiting.shift(); next; next = waiting.shift()) await one(next)
+    }))
+    if (leftWorktree) this.newProjectDraft()
+    if (done.length < sessions.length) this.resultNotice('error', `${sessions.length - done.length} of ${sessions.length} sessions could not be archived.`)
+    if (done.length > 0) this.resultNotice('info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
+      kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`].filter(Boolean).join(' '), {
+      label: 'Undo',
+      run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
+    }, this.#inArchive(done.length))
+  }
+
+  /** Closes an archived conversation's pane, and says whether that left a new-session page in its worktree. */
+  #closeArchived(key: SessionKey): boolean {
+    const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
+    if (!pane) return false
+    const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
+    this.closePane(pane.id)
+    // Closing the conversation you were in leaves a new-session page in
+    // the folder it ran in. When that was a worktree, the page lands in
+    // the project instead, the same place "New session" starts. A draft
+    // some other split already held is not this page, so it is left be.
+    const left = findPane(this.#snapshot.layout, pane.id)
+    const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
+    return wasFocused && drafted && Boolean(this.#snapshot.workspace?.repo?.worktree)
+  }
+
+  /** Where an archived conversation went, with the way there: its row just leaves the list. */
+  #inArchive(count = 1): NonNullable<Notice['place']> {
+    return { text: count === 1 ? 'It is in' : 'They are in', label: 'Settings › Archive',
+      run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }) }
   }
 
   /** Drops a folder from the opened list; the folder itself is untouched. */
@@ -6684,29 +6714,14 @@ export class AppStore {
       const result = await this.transport.request('session/archive', { runtime: owner, sessionId: id, archived: true })
       this.#archiveHistory(owner, id)
       const key = sessionKey(owner, id)
-      const pane = panes(this.#snapshot.layout.root).find((entry) => sessionOf(entry) === key)
-      if (pane) {
-        const wasFocused = focusedPane(this.#snapshot.layout).id === pane.id
-        this.closePane(pane.id)
-        // Closing the conversation you were in leaves a new-session page in
-        // the folder it ran in. When that was a worktree, the page lands in
-        // the project instead, the same place "New session" starts. A draft
-        // some other split already held is not this page, so it is left be.
-        const left = findPane(this.#snapshot.layout, pane.id)
-        const drafted = left !== undefined && left.view.kind === 'conversation' && !sessionOf(left)
-        if (wasFocused && drafted && this.#snapshot.workspace?.repo?.worktree) this.newProjectDraft()
-      }
+      if (this.#closeArchived(key)) this.newProjectDraft()
       // And says where it went, with the way there: the row just leaves the
       // list, and a person who did not see the toast's Undo could not tell
       // where the conversation had gone (blind test round 19, G14).
       this.resultNotice('info', [label ? `Archived "${label}".` : 'Archived.', result?.warning].filter(Boolean).join(' '), {
         label: 'Undo',
         run: () => void this.unarchiveSession(id, owner),
-      }, {
-        text: 'It is in',
-        label: 'Settings › Archive',
-        run: () => this.openDestination({ kind: 'settings', route: { kind: 'section', section: 'archive', focus: null } }),
-      }, `archived:${key}`)
+      }, this.#inArchive(), `archived:${key}`)
     } catch (error) {
       this.resultNotice('error', describe(error))
     }

@@ -476,7 +476,7 @@ it('an in-flight real openSession read protects its transcript', async () => {
   const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
   handlers.onEvent(runtime, { type: 'session/started', session: body })
   const opening = store.openSession(id, { runtime, reveal: false })
-  await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('session/read', { runtime, sessionId: id }))
+  await vi.waitFor(() => expect(store.transport.request).toHaveBeenCalledWith('session/read', { runtime, sessionId: id, reopen: true }))
   expect(await store.verifyTranscriptCache(runtime, id)).toBe(false)
   finish(body)
   await opening
