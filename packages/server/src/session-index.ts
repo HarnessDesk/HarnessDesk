@@ -197,6 +197,9 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS paused_replies (
       runtime TEXT NOT NULL, id TEXT NOT NULL, queue TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS reverted_turns (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(runtime,id,turn),
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
@@ -873,6 +876,17 @@ export class SessionIndex {
   get(runtime: RuntimeId, id: SessionId): SessionSummary | null {
     const row = this.#row(runtime, id)
     return row ? summaryOf(row) : null
+  }
+
+  turnReverted(runtime: RuntimeId, id: SessionId, turn: string): boolean {
+    return this.#db.prepare('SELECT 1 FROM reverted_turns WHERE runtime=? AND id=? AND turn=?').get(runtime, id, turn) !== undefined
+  }
+
+  setTurnReverted(runtime: RuntimeId, id: SessionId, turn: string, reverted: boolean): void {
+    const sql = reverted
+      ? 'INSERT INTO reverted_turns(runtime,id,turn) VALUES(?,?,?) ON CONFLICT DO NOTHING'
+      : 'DELETE FROM reverted_turns WHERE runtime=? AND id=? AND turn=?'
+    this.#db.prepare(sql).run(runtime, id, turn)
   }
 
   /** Keep a person's held replies with their conversation. Waiting queues stay in memory. */

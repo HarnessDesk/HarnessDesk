@@ -97,6 +97,7 @@ const unavailableNoticeFolders = new WeakMap<HostContext, Set<string>>()
 /** The names on their way to an agent for one conversation, and the newest it has taken. Gone once none is on its way. */
 interface Renames { asked: number; open: number; taken: { readonly order: number; readonly title: string } }
 const renamesOf = new WeakMap<HostContext['registry'], Map<SessionKey, Renames>>()
+const applyingTurnEdits = new WeakMap<HostContext['registry'], Set<SessionKey>>()
 
 /**
  * Names a conversation with the agent that keeps its name. Each name goes at once, so one the agent never answers holds
@@ -799,29 +800,46 @@ export const sessionMethods = {
     const session = live?.turns.some((entry) => entry.id === params.turnId)
       ? live : await ctx.transcripts.recover(runtime, id)
     const turn = session?.turns.find((entry) => entry.id === params.turnId)
-    return { sha: session && turn ? await gitOps.turnCommit(session.cwd, turn) : null }
+    const sha = session && turn ? await gitOps.turnCommit(session.cwd, turn) : null
+    return { sha, reverted: !!turn && ctx.sessionIndex.turnReverted(runtime, id, turn.id) }
   },
 
   'session/revertTurn': async (ctx, params) => {
     const record = ctx.registry.get(ctx.runtimes.resolve(params).info.id, makeSessionId(params.sessionId))
     const turn = record?.session.turns.find((entry) => entry.id === params.turnId)
     if (!record || !turn) throw new Error('That turn is not loaded; open the conversation first.')
-    const direction = params.direction ?? 'undo'
-    if (direction === 'undo' && await gitOps.turnCommit(record.session.cwd, turn)) {
-      throw new Error('These edits are committed. Undo the commit in the Repository pane.')
+    const owner = sessionKey(record.runtime, record.session.id)
+    const applying = applyingTurnEdits.get(ctx.registry) ?? new Set<SessionKey>()
+    if (applying.has(owner)) throw new Error('Wait for the current Undo or Redo to finish.')
+    applyingTurnEdits.set(ctx.registry, applying)
+    applying.add(owner)
+    try {
+      const direction = params.direction ?? 'undo'
+      const { cwd, id } = record.session
+      if (direction === 'undo') {
+        if (await gitOps.turnCommit(cwd, turn)) {
+          throw new Error('These edits are committed. Undo the commit in the Repository pane.')
+        }
+        if (ctx.sessionIndex.turnReverted(record.runtime, id, turn.id)) {
+          throw new Error('These edits are already undone. Reopen the chat to Redo.')
+        }
+      }
+      const { files, skipped } = await gitOps.applyTurn(cwd, turn, direction, {
+        ...(params.skipUnrecoverable ? { skipUnrecoverable: true } : {}),
+      })
+      ctx.sessionIndex.setTurnReverted(record.runtime, id, turn.id, direction === 'undo')
+      ctx.audit.append({
+        at: Date.now(),
+        runtime: record.runtime,
+        sessionId: id,
+        cwd,
+        kind: direction === 'undo' ? 'turn/reverted' : 'turn/reapplied',
+        steps: files.length,
+      })
+      return { files, skipped }
+    } finally {
+      applying.delete(owner)
     }
-    const { files, skipped } = await gitOps.applyTurn(record.session.cwd, turn, direction, {
-      ...(params.skipUnrecoverable ? { skipUnrecoverable: true } : {}),
-    })
-    ctx.audit.append({
-      at: Date.now(),
-      runtime: record.runtime,
-      sessionId: record.session.id,
-      cwd: record.session.cwd,
-      kind: direction === 'undo' ? 'turn/reverted' : 'turn/reapplied',
-      steps: files.length,
-    })
-    return { files, skipped }
   },
 
   /* Compaction and review put work into a conversation as surely as a send

@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { runtimeId, sessionId, turnId, type AgentItem, type FileChange, type Turn } from '@harnessdesk/protocol'
 
 import { diff, status } from '../src/git.js'
+import { SessionIndex } from '../src/session-index.js'
 import { TranscriptStore } from '../src/transcripts.js'
 import { sessionMethods } from '../src/methods/sessions.js'
 import type { HostContext } from '../src/methods/context.js'
@@ -758,15 +759,16 @@ test('the turn endpoint refuses committed Undo even from a card that has not ref
     const ctx = {
       runtimes: { resolve: () => ({ info: { id: runtime } }) },
       registry: { get: () => ({ runtime, session: { id, cwd: dir, turns: [turn] } }) },
+      sessionIndex: { turnReverted: () => false },
       audit: { append: () => {} },
     } as unknown as HostContext
     const params = { runtime, sessionId: id, turnId: turn.id }
     await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')
-    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null })
+    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
     await git(dir, 'add', '.')
     await git(dir, 'commit', '-qm', 'record turn')
     const sha = (await git(dir, 'rev-parse', 'HEAD')).trim()
-    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha })
+    assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha, reverted: false })
     await assert.rejects(sessionMethods['session/revertTurn'](ctx, params), /committed.*Repository/)
     assert.equal(await readFile(join(dir, 'a.txt'), 'utf8'), 'one\n2\nthree\n')
     assert.equal((await git(dir, 'status', '--porcelain')).trim(), '')
@@ -813,14 +815,15 @@ for (const released of [false, true]) {
         runtimes: { resolve: () => ({ info: { id: runtime } }) },
         registry: { get: () => released ? undefined : { session: { cwd: dir, turns: [] } } },
         transcripts,
+        sessionIndex: { turnReverted: () => false },
       } as unknown as HostContext
       const params = { runtime, sessionId: id, turnId: turn.id }
       await writeFile(join(dir, 'a.txt'), 'one\n2\nthree\n')
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null })
+      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: null, reverted: false })
       await git(dir, 'add', '.')
       await git(dir, 'commit', '-qm', 'record stored turn')
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: (await git(dir, 'rev-parse', 'HEAD')).trim() })
-      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { ...params, turnId: turnId('unknown') }), { sha: null })
+      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, params), { sha: (await git(dir, 'rev-parse', 'HEAD')).trim(), reverted: false })
+      assert.deepEqual(await sessionMethods['session/turnCommit'](ctx, { ...params, turnId: turnId('unknown') }), { sha: null, reverted: false })
     } finally {
       await transcripts.close()
       await rm(home, { recursive: true, force: true })
@@ -828,3 +831,41 @@ for (const released of [false, true]) {
     }
   })
 }
+
+test('turn Undo survives reopening the session index and Redo clears it', async (t) => {
+  const dir = await repo()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'a.txt')
+  const runtime = runtimeId('demo')
+  const id = sessionId('edited-chat')
+  const turn = turnOf([fileChange(dir, [
+    { path, kind: { type: 'update' }, diff: '@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n' },
+  ])])
+  const session = { runtime, id, cwd: dir, turns: [turn], createdAt: 1, updatedAt: 2, status: { type: 'idle' as const } }
+  const file = join(dir, '.git', 'sessions.sqlite')
+  let index = new SessionIndex(file)
+  t.after(() => index.close())
+  index.upsert(session, { origin: 'desk' })
+  let open = true
+  const context = () => ({
+    runtimes: { resolve: () => ({ info: { id: runtime } }) },
+    registry: { get: () => open ? { runtime, session } : undefined },
+    transcripts: { recover: async () => session },
+    sessionIndex: index,
+    audit: { append: () => {} },
+  }) as unknown as HostContext
+  const params = { runtime, sessionId: id, turnId: turn.id }
+
+  await writeFile(path, 'one\n2\nthree\n')
+  await sessionMethods['session/revertTurn'](context(), params)
+  assert.equal(await readFile(path, 'utf8'), 'one\ntwo\nthree\n')
+  open = false
+  index.close()
+  index = new SessionIndex(file)
+  assert.deepEqual(await sessionMethods['session/turnCommit'](context(), params), { sha: null, reverted: true })
+
+  open = true
+  await sessionMethods['session/revertTurn'](context(), { ...params, direction: 'redo' })
+  assert.equal(await readFile(path, 'utf8'), 'one\n2\nthree\n')
+  assert.deepEqual(await sessionMethods['session/turnCommit'](context(), params), { sha: null, reverted: false })
+})

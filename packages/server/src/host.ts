@@ -8778,6 +8778,8 @@ export class Host {
       sessionIndex: {
         simulatorStatus: udid => this.#sessionIndex.simulatorStatus(udid),
         removeSimulator: (udid, remove) => this.#sessionIndex.removeSimulator(udid, remove),
+        turnReverted: (runtime, id, turn) => this.#sessionIndex.turnReverted(runtime, id, turn),
+        setTurnReverted: (runtime, id, turn, reverted) => this.#sessionIndex.setTurnReverted(runtime, id, turn, reverted),
         worked: () => this.#sessionIndex.worked(),
         list: (params) => {
           const page = this.#listSessionIndex(params)

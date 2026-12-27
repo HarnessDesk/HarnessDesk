@@ -2288,10 +2288,10 @@ export interface HostMethods {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turns: number }
     result: null
   }
-  /** A reachable commit containing this turn's recorded edits, or null when unproven. */
+  /** Commit evidence and, on hosts that keep it, whether the desk undid this turn's edits. */
   'session/turnCommit': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string }
-    result: { readonly sha: string | null }
+    result: { readonly sha: string | null; readonly reverted?: boolean }
   }
   /**
    * Puts back the files one turn changed — that turn's diff reversed, nothing
