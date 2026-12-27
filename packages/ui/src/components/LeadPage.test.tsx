@@ -1186,18 +1186,16 @@ it('names the step the host publishes on the live line, not only Thinking, and n
   await update({ requestInFlight: true, thread, activity: { since: Date.now() - 7000, method: null, step: 'Writing the reply' } } as any)
   expect(working().textContent).toContain('Writing the reply')
 })
-it('puts the wake ledger at the end of the thread, after the latest reply, never above the conversation (#2149)', async () => {
+it('draws no record of what woke the Lead under an answer (#2968)', async () => {
   const { box, update, store, request } = await mount()
-  const wakes = [{ id: 'spoke-1', at: Date.now() - 60_000, source: 'desk-change' as const, decision: 'spoke' as const, modelTurn: true, usdMicros: 120_000 }]
+  const wakes = [{ id: 'spoke-1', at: Date.now(), source: 'person' as const, decision: 'spoke' as const, modelTurn: true, usdMicros: 120_000 }]
   request.mockImplementation(async method => (method === 'lead/wakes/read' ? { revision: Number.MAX_SAFE_INTEGER, wakes } : store.lead.state) as never)
   await update({ thread: { ...store.lead.state.thread!, messages: [{ version: 1, id: 'message-1', revision: 1, role: 'assistant', text: 'The latest reply' }] } })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-  const ledger = box.querySelector('section[aria-label="Wake ledger"]')!
-  const reply = [...box.querySelectorAll('[aria-label="Dex thread"] *')].find(node => node.textContent === 'The latest reply')!
-  expect(ledger).not.toBeNull()
-  expect(ledger.textContent).not.toContain('$0.12')
-  expect(ledger.querySelector('[title]')?.getAttribute('title')).not.toContain('$0.12')
-  expect(reply.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(store.lead.state.wakes, 'the record is kept').toEqual(wakes)
+  const thread = box.querySelector('[aria-label="Dex thread"]')!
+  expect(thread.textContent).toContain('The latest reply')
+  expect(thread.textContent).not.toMatch(/wake ledger|person · spoke/i)
 })
 it('#2168: "What happened?" is one click in the top bar, never at the foot of the rail a narrow window draws over the thread', async () => {
   const base = leadProjection()

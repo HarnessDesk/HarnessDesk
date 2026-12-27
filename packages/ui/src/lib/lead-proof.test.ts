@@ -55,7 +55,21 @@ it('a finished job stands under the last reply that speaks of it, or at the end 
   const thread = [say('m1', 'All under way.', [{ kind: 'work', id: 'work-1' }]), say('m2', 'Job one is finished.', [{ kind: 'chat', id: 'alpha:chat-1' }]), say('m3', 'Job 1?', undefined, 'user')]
   const places = leadProofPlaces(board(done, quiet, busy, closed), thread)
   expect([...places.under].map(([id, cards]) => [id, cards.map(one => one.id)])).toEqual([['m2', ['work-1']]])
-  expect(places.end.map(one => one.id), 'open and unspoken of, looked at or not; closed work is in the list only').toEqual(['work-2'])
+  expect(places.end.map(one => one.id), 'open and unspoken of, looked at or not; work closed at a time no reply here can be matched to is in the list only').toEqual(['work-2'])
+})
+
+it('proof stays in the conversation once the work is finished, under the reply that said so without naming it (#2968)', () => {
+  const proof = { version: now, lines: [line({ mark: { kind: 'check' as const, passed: true, name: 'test', version: now, at } })] }
+  const under = (items: LeadWorkBoard, thread: Parameters<typeof leadProofPlaces>[1]) => { const places = leadProofPlaces(items, thread); return { under: [...places.under].map(([id, cards]) => [id, cards.map(one => one.id)]), end: places.end.map(one => one.id) } }
+  const thread = [{ ...say('m1', 'Both are running.'), at: 10 }, { ...say('m2', 'Both jobs are finished.'), at: 50 }]
+  const jobs = (closed: boolean) => board(...[1, 2].map(n => card(n, closed ? 'done' : 'in-review', { proof, ...(closed ? { closedAt: 50 + n } : {}) })))
+  expect(under(jobs(false), thread.slice(0, 1)), 'while it is checked').toEqual({ under: [], end: ['work-1', 'work-2'] })
+  expect(under(jobs(true), thread), 'once it is finished').toEqual({ under: [['m2', ['work-1', 'work-2']]], end: [] })
+  // Later talk does not take it along, and a reply that names the work still has it.
+  expect(under(jobs(true), [...thread, { ...say('m3', 'Good morning.'), at: 90 }]).under).toEqual([['m2', ['work-1', 'work-2']]])
+  expect(under(jobs(true), [...thread, { ...say('m3', 'About the first.', [{ kind: 'work', id: 'work-1' }]), at: 90 }]).under).toEqual([['m3', ['work-1']], ['m2', ['work-2']]])
+  // It closed before every reply shown here: not pinned to one that has nothing to do with it.
+  expect(under(jobs(true), [{ ...say('m9', 'Good morning.'), at: 90 }])).toEqual({ under: [], end: [] })
 })
 
 it('the jobs a reply handed out are listed under it in the order they were asked for, less the one whose card is there', () => {

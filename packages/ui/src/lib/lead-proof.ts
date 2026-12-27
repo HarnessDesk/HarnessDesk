@@ -49,15 +49,16 @@ export const leadWorkLook = (group: LeadWorkGroup, card?: LeadWorkCard): LeadWor
 /** The board in the order the person asked for things. */
 const inOrder = (work: LeadWorkBoard | null | undefined): readonly LeadWorkCard[] => [...work?.items ?? []].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, undefined, { numeric: true }))
 
-interface Reply { readonly id: string; readonly role: string; readonly text: string; readonly refs?: readonly LeadMessageRef[] }
+interface Reply { readonly id: string; readonly role: string; readonly text: string; readonly refs?: readonly LeadMessageRef[]; /** When the desk wrote it; absent on an old one. */ readonly at?: number }
 /** Whether a reply speaks of this work: it names the item or its chat, or, with no such link, says its title. */
 const speaksOf = (reply: Reply, card: LeadWorkCard): boolean => reply.refs?.length
   ? reply.refs.some(ref => ref.kind === 'work' ? ref.id === card.id : (ref.kind === 'chat' || ref.kind === 'session') && card.links.chats.includes(ref.id))
   : leadWorkNamedIn(reply.text, [{ kind: 'session', id: card.id, title: card.title }]).length > 0
 /**
  * Where finished work is shown: under the last reply that speaks of it, so it is read once and beside what
- * was said of it. Work still open that no reply has spoken of yet stands at the end; closed work nobody spoke of is in
- * the list of work only.
+ * was said of it. Work no reply names stands at the end while it is open. Once it closes it stays under the last reply
+ * written by then: "Both jobs are finished" names neither, and is the answer that relies on them (#2968). Closed work
+ * from before the replies shown here is in the list of work only.
  */
 export const leadProofPlaces = (work: LeadWorkBoard | null | undefined, messages: readonly Reply[]): { readonly under: ReadonlyMap<string, readonly LeadWorkCard[]>; readonly end: readonly LeadWorkCard[] } => {
   const under = new Map<string, LeadWorkCard[]>(), end: LeadWorkCard[] = []
@@ -66,9 +67,11 @@ export const leadProofPlaces = (work: LeadWorkBoard | null | undefined, messages
     // Work with no lines gets a card too when a chat finished it: that nobody checked it is said beside what was said of
     // it, with the way to have it looked at, also once the Lead's reply has settled it.
     if (!card.proof && leadWorkShown(card) === null) continue
-    const reply = [...messages].reverse().find(message => message.role === 'assistant' && speaksOf(message, card))
+    const { closedAt } = card, replies = messages.filter(message => message.role === 'assistant').reverse()
+    const reply = replies.find(message => speaksOf(message, card)) ??
+      (closedAt === undefined ? undefined : replies.find(message => message.at !== undefined && message.at <= closedAt))
     if (reply) under.set(reply.id, [...under.get(reply.id) ?? [], card])
-    else if (card.closedAt === undefined) end.push(card)
+    else if (closedAt === undefined) end.push(card)
   }
   return { under, end }
 }
