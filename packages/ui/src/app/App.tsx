@@ -2,7 +2,7 @@ import { openCustomizeSkills } from '../state/library-views'
 import { MainPages, isMainPage } from './MainPages'
 import { destinationForSettings, resolveSection, type Section } from './settings-destination'
 import { leaveSkillDetail, type PageDestination } from '../state/destinations'
-import { toggleTerminal } from '../components/TerminalToggle'
+import { terminalShown, toggleTerminal } from '../components/TerminalToggle'
 import { TopBarProvider } from '../panels/top-bar'
 import { ShellHostsProvider, ShellOutlets } from '../panels/shell-hosts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -28,7 +28,7 @@ import { overlayOpen } from '../lib/overlays'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { PROMPT_STEP_EVENT } from '../lib/prompt-outline'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
-import { fixedSubject } from '../state/workbench'
+import { fixedSubject, rightPanelOverlays } from '../state/workbench'
 import { requestChangesFocus } from '../lib/changes-reveal'
 import { Workbench } from '../panels/Workbench'
 import { ShellProvider } from '../panels/views'
@@ -319,9 +319,22 @@ export const App = () => {
         case 'toggle-terminal':
           toggleTerminal(store)
           return
-        case 'focus-composer':
-          focusComposer(store.getSnapshot().layout.focused)
+        case 'focus-composer': {
+          const current = store.getSnapshot()
+          if (terminalShown(current) && rightPanelOverlays(current.workbench, current.windowWidth)) {
+            // Like Back to Chat, keep the shell and its tabs. The composer
+            // becomes focusable once the workbench has removed its inert layer.
+            store.toggleWorkPanel()
+            requestAnimationFrame(() => {
+              const shown = store.getSnapshot()
+              if (shown.workbench.navigation.current === current.workbench.navigation.current &&
+                  shown.layout.focused === current.layout.focused && shown.activeSessionKey === current.activeSessionKey) {
+                focusComposer(shown.layout.focused)
+              }
+            })
+          } else focusComposer(current.layout.focused)
           return
+        }
         case 'ask-in-chat':
           requestAskInChat()
           return
@@ -583,16 +596,25 @@ export const App = () => {
   // file editor outdents; without that check it would outdent *and* navigate
   // away from the file being edited.
   useEffect(() => {
-    // Reset the window before a focused editor or terminal claims the key.
-    const onResetSize = (event: KeyboardEvent): void => {
-      if (shortcutFor(event)?.action !== 'zoom-reset') return
+    // The shell keeps Ctrl+J. Take Command+J before xterm can consume it.
+    const beforeFocusedControl = (event: KeyboardEvent): void => {
+      const action = shortcutFor(event)?.action
+      if (action === 'focus-composer' && event.metaKey && inTerminal(event)) {
+        event.preventDefault()
+        event.stopPropagation()
+        run(action)
+        return
+      }
+      // Reset the window before a focused editor or terminal claims the key.
+      if (action !== 'zoom-reset') return
       event.preventDefault()
-      run('zoom-reset')
+      run(action)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       const shortcut = shortcutFor(event)
       if (!shortcut) return
       if (!answersAt(shortcut, event.target)) return
+      if (shortcut.action === 'focus-composer' && !event.metaKey && inTerminal(event)) return
       // Control-Tab is focus traversal wherever a dialog or menu is open, and
       // the terminal's own Tab. Neither is ours to take. A held key does not
       // spin through the list: one press is one step.
@@ -607,10 +629,10 @@ export const App = () => {
       event.preventDefault()
       run(shortcut.action)
     }
-    window.addEventListener('keydown', onResetSize, true)
+    window.addEventListener('keydown', beforeFocusedControl, true)
     document.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('keydown', onResetSize, true)
+      window.removeEventListener('keydown', beforeFocusedControl, true)
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [run])

@@ -97,3 +97,28 @@ for (const scheme of ['light', 'dark'] as const) {
     })).toEqual({ same: true, moved: true })
   })
 }
+
+for (const [width, theme] of [[900, 'light'], [640, 'dark']] as const) {
+  test(`Command-J from a full-width terminal puts typing in Chat at ${width}px`, async ({ page }) => {
+    await openFrame(page, 'frame-wall=conversation&frame-terminal=1', theme, width)
+    const shell = page.locator('.xterm-helper-textarea:visible')
+    await expect(shell).toBeFocused()
+    const composer = page.locator('[data-frame-region="main"] [data-slot="composer-text"]')
+    await expect(composer).toBeHidden()
+    await page.keyboard.press('Control+j')
+    await expect(shell).toBeFocused()
+    await page.keyboard.press('Meta+j')
+    await expect(composer).toBeFocused()
+    await page.keyboard.type('Check this conversation')
+    await expect(composer).toHaveValue('Check this conversation')
+  })
+}
+
+test('Command-J keeps a docked terminal beside Chat while focusing the message box', async ({ page }) => {
+  await openFrame(page, 'frame-wall=conversation&frame-terminal=1', 'light', 1280)
+  const shell = page.locator('.xterm-helper-textarea:visible')
+  await expect(shell).toBeFocused()
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('[data-frame-region="main"] [data-slot="composer-text"]')).toBeFocused()
+  await expect(shell).toBeVisible()
+})
