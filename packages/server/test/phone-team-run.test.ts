@@ -4,6 +4,7 @@ import test from 'node:test'
 import type { EvidenceRecord, FlowExecution, FlowRoundState, PhoneRunNeed } from '@harnessdesk/protocol'
 
 import { assistantResult } from '../src/assistant-device.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { parseFlowPolicy } from '../src/flow-policy.js'
 import { phoneTeamRun, phoneTeamRunLight, type PhoneRunFacts } from '../src/phone-team-run.js'
 
@@ -90,6 +91,44 @@ test('checks passed, an independent approval and the person’s step are three f
   assert.deepEqual({ run: run.run, team: run.team, flow: run.flow, startedBy: run.startedBy, startedByName: run.startedByName, subject: run.subject },
     { run: 'flow-run-1', team: GOAL, flow: { name: 'Write, check and review' }, startedBy: 'phone', startedByName: 'Jane’s phone', subject: { commit: A, branch: 'hd/goal-1', candidates: 1 } })
   assert.deepEqual(phoneTeamRunLight(run), { id: 'flow-run-1', state: 'ready', needs: 1, fromPhone: true, path: run.path })
+})
+
+test('each single-seat step carries its own card title and the readable conversation for that round', () => {
+  const facts = atReferee([])
+  const seats = new Map([
+    ['first', { ...SEATS['seat-writer']!, session: 'agent:first' }],
+    ['second', { ...SEATS['seat-writer']!, session: 'agent:second' }],
+  ])
+  const run = phoneTeamRun({
+    ...facts,
+    execution: execution([
+      round(1, 'writer', 'closed', ['first']), round(2, 'writer', 'closed', ['second']),
+      round(3, 'writer', 'running', ['first', 'second']), round(4, 'referee', 'running'),
+    ]),
+    cards: [
+      { ...card(1, 'writer', 'done', 'committed'), title: 'Write the reconnect card' },
+      { ...card(2, 'writer', 'done', 'committed'), title: 'Repair the reconnect card' },
+      card(3, 'writer', 'claimed'), card(4, 'referee', 'open'),
+    ],
+    seat: id => seats.get(id) ?? null,
+  })!
+  assert.deepEqual(run.steps.map(step => [step.title, step.session]), [
+    ['Write the reconnect card', 'agent:first'], ['Repair the reconnect card', 'agent:second'],
+    ['writer card', undefined], ['referee card', undefined],
+  ])
+  const browser = browserDeskResult('workspace/team/run/read', run, ['read']) as { steps: readonly Record<string, unknown>[] }
+  assert.ok(browser.steps.every(step => !Object.hasOwn(step, 'session')))
+})
+
+test('an unavailable seat keeps the masked card title without a chat address', () => {
+  const facts = atReferee([])
+  const run = phoneTeamRun({
+    ...facts,
+    cards: facts.cards.map(card => card.id === 1 ? { ...card, title: 'Review /home/jane/notes.txt with dev@example.com\nExtra instructions' } : card),
+  })!
+  assert.equal(run.steps[0]!.title, 'Review … with …')
+  assert.equal(run.steps[0]!.agent?.name, 'Agent A')
+  assert.equal(Object.hasOwn(run.steps[0]!, 'session'), false)
 })
 
 test('the phone describes a Flow’s real ending before and after its last step opens', () => {
@@ -295,7 +334,7 @@ test('a Run that stopped with a round unanswered is not ready, whatever was reco
     execution: execution([...closed, round(3, 'reviewer', 'closed', ['seat-reviewer']), round(4, 'writer', 'running', ['seat-writer'])],
       { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }) })!
   assert.deepEqual([repair.landing, repair.state], ['not-ready', 'done'])
-  assert.deepEqual(repair.steps.at(-1), { n: 4, at: 0, role: 'writer', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
+  assert.deepEqual(repair.steps.at(-1), { n: 4, at: 0, role: 'writer', title: 'writer card', kind: 'agent', state: 'stopped', agent: { name: 'Agent A', model: 'Model One' } })
 })
 
 test('a Run the engine stopped has every round closed, and one with a card unanswered is still not ready', () => {
