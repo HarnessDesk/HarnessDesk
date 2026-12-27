@@ -509,9 +509,12 @@ const namingInTurn = <T>(main: string, work: () => Promise<T>): Promise<T> => {
 }
 
 /** git's own reason a worktree could not be made, without the command around it. A refusal of ours is said as it is. */
-const notMade = (error: unknown): unknown => error instanceof Error && error.message.startsWith('Command failed')
-  ? new Error(`Could not make the worktree: ${gitReason(error)}`, { cause: error })
-  : error
+const notMade = (error: unknown): unknown => {
+  if (!(error instanceof Error) || !error.message.startsWith('Command failed')) return error
+  const { killed, code } = error as { killed?: boolean; code?: unknown }
+  const why = killed && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git took too long.' : gitReason(error)
+  return new Error(`Could not make the worktree: ${why.startsWith('Command failed') ? 'git did not say why.' : why}`, { cause: error })
+}
 
 /**
  * Creates a worktree on a new branch from the repository's current HEAD (or
@@ -555,12 +558,16 @@ export const create = async (
     const path = join(home, slug)
     const branch = `${SESSION_BRANCH_PREFIX}${slug}`
     options.beforeAdd?.()
-    await git(main, [...target.config, 'worktree', 'add', '--no-checkout', '-b', branch, path, target.at])
-      .catch(async (error: unknown) => {
-        // The branch is made before its folder. Left behind, it takes the name from the next try.
-        await git(main, ['update-ref', '-d', `refs/heads/${branch}`, target.at]).catch(() => undefined)
-        throw notMade(error)
-      })
+    // The branch first, by a write that refuses an existing one: what this start may take away again is only
+    // the branch it made, never one another program made under the same name a moment before.
+    await git(main, [...target.config, 'update-ref', '-m', 'branch: Created for a worktree', `refs/heads/${branch}`, target.at, '0'.repeat(target.at.length)])
+      .catch((error: unknown) => { throw notMade(error) })
+    await git(main, [...target.config, 'worktree', 'add', '--no-checkout', path, branch]).catch(async (error: unknown) => {
+      // Left behind, it takes the name from the next try. git keeps a branch another checkout is on.
+      const tip = await git(main, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(out => out.trim(), () => '')
+      if (tip === target.at) await git(main, [...target.config, 'branch', '-D', '--', branch]).catch(() => undefined)
+      throw notMade(error)
+    })
     return { path, branch }
   })
   // The base is resolved to a commit id so the checkout is exactly that

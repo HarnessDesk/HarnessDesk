@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import {
   WorktreeDirtyError,
   Worktrees,
+  create,
   createDetached,
   worktreeHome,
   isManagedWorktree,
@@ -130,6 +131,15 @@ test('a start whose folder cannot be made leaves no branch to take the name from
   } finally { await chmod(home, 0o700) }
   assert.equal(await git(repo, 'branch', '--list', 'harnessdesk/*'), '')
   assert.equal((await worktrees.create(repo, { name: 'reviews' })).branch, 'harnessdesk/reviews')
+})
+
+test('a start that is refused never takes away a branch somebody else made under its name', async (t) => {
+  const { repo, stateDir } = await fixture(t)
+  const theirs = 'harnessdesk/reviews'
+  // Another program makes the branch after the name was found free, at the same commit.
+  const beforeAdd = () => { execFileSync('git', ['-C', repo, 'branch', theirs]) }
+  await assert.rejects(create(repo, { name: 'reviews', stateDir, beforeAdd }), /^Error: Could not make the worktree: .*harnessdesk\/reviews/)
+  assert.equal((await git(repo, 'branch', '--list', '--format=%(refname:short)', theirs)).trim(), theirs)
 })
 
 test('automatic checkouts prefer the remote default over a local main branch', async (t) => {
