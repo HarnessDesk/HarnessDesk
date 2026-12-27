@@ -237,7 +237,9 @@ export const managedHostCommand = async (options: Options): Promise<number> => {
   if (stopping) {
     const until = Date.now() + 15_000
     while (Date.now() < until) {
-      if ((await readState(file))?.control !== record.control) {
+      // Its file goes a moment before its hold on the home does; another host's file means that one has the home now.
+      const now = await readState(file)
+      if (now ? now.control !== record.control : !managedHomeInUse(options.home)) {
         process.stdout.write('Host stopped.\n')
         return 0
       }
