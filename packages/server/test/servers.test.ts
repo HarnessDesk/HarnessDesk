@@ -10,6 +10,7 @@ import { encode } from '../src/picture-sheet.js'
 import { Host, StateStore } from '../src/index.js'
 import { CarryOnService } from '../src/carry-on/service.js'
 import { GatedRegistry } from '../src/ceilings/gate.js'
+import { assessApproval, buildThread } from '../src/phone-thread.js'
 import { HoldFake } from './fixtures/hold-runtime.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
 import { silent, until } from './fixtures/harness.js'
@@ -183,12 +184,15 @@ test('server permission refusal and expiry spawn nothing and the next start asks
 test('a cancelled server start withdraws its question and the next command gets its own', async t => {
   const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
   runtime.processes.blocksListening = async () => true
-  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
-  const withdrawn: string[] = []
+  const record = host.registry.get(owner.runtime, owner.sessionId)!
+  const approvals = record.approvals
+  const withdrawn: { id: string; reason: string }[] = []
+  const notices: string[] = []
   t.after(host.addBroadcaster(message => {
     if (message.method !== 'event') return
     const event = message.params.event
-    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push(event.approvalId)
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push({ id: event.approvalId, reason: event.resolution.reason })
+    if (event.type === 'notice' && event.sessionId === owner.sessionId) notices.push(event.message)
   }))
   const call = new AbortController()
   const cancelled = assert.rejects(withToolCallSignal(call.signal, () => invoke('start', { name: 'web', command: serve })), /no longer waiting/)
@@ -198,7 +202,11 @@ test('a cancelled server start withdraws its question and the next command gets 
   call.abort()
   await until(() => approvals.size === 0, 1000, 'the cancelled server request to disappear')
   await cancelled
-  assert.deepEqual(withdrawn, [old.id])
+  assert.deepEqual(withdrawn, [{ id: old.id, reason: 'Server permission was no longer needed.' }])
+  assert.ok(notices.includes('Server permission was no longer needed.'))
+  const phone = buildThread({ id: 'preview', session: record.session, running: true, project: null, decided: [], pending: [...approvals.values()] },
+    { home: '', seat: 'Agent' })
+  assert.ok(phone.turns.some(turn => turn.type === 'agent' && turn.notice === true && turn.markdown === 'Server permission was no longer needed.'))
   assert.equal(starts.length, 0)
 
   const retry = invoke('start', { name: 'web', command: `${serve} 0`, timeoutMs: 3000 })
@@ -211,6 +219,51 @@ test('a cancelled server start withdraws its question and the next command gets 
   await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
   assert.equal((await retry).state, 'running')
   assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
+})
+
+test('later work in the same turn updates a still-waiting server question and disarms a late allow', async t => {
+  const { host, owner, runtime, starts, invoke, open } = await rig(t)
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const turn = turnId('waiting')
+  runtime.emit({ type: 'turn/started', sessionId: owner.sessionId, turn: { id: turn, items: [], status: 'inProgress' } })
+  const events: string[] = []
+  t.after(host.addBroadcaster(message => {
+    if (message.method === 'event' && message.params.event.type === 'approval/requested') {
+      events.push(message.params.event.approval.reason ?? '')
+    }
+  }))
+  const waiting = assert.rejects(invoke('start', { command: serve }), /Servers need permission/)
+  void waiting.catch(() => {})
+  await until(() => approvals.size === 1)
+  const original = [...approvals.values()][0]!
+  const work = (sessionId: SessionId, activeTurn: typeof turn, id: string) => runtime.emit({
+    type: 'item/started', sessionId, turnId: activeTurn,
+    item: { type: 'toolCall', id: itemId(id), tool: 'other_tool', status: 'inProgress', source: { kind: 'builtin' }, args: {} },
+  })
+  work((await open()).sessionId, turn, 'another-conversation')
+  work(owner.sessionId, turnId('another-turn'), 'another-turn')
+  runtime.emit({ type: 'item/completed', sessionId: owner.sessionId, turnId: turn,
+    item: { type: 'toolCall', id: itemId('earlier-tool'), tool: 'earlier_tool', status: 'completed', source: { kind: 'builtin' }, args: {} } })
+  assert.equal(approvals.get(original.id), original)
+  work(owner.sessionId, turn, 'next-tool')
+  const updated = approvals.get(original.id)
+  assert.match(updated?.reason ?? '', /The agent has gone on/)
+  assert.deepEqual(updated?.type === 'permission' && updated.options.map(option => option.label), ['Dismiss'])
+  assert.match(events.at(-1) ?? '', /The agent has gone on/)
+  const phone = assessApproval(updated!, null, { home: '', seat: 'Agent' })
+  assert.match(phone?.turn.why ?? '', /The agent has gone on/)
+  assert.deepEqual(Object.keys(phone!.options), ['deny'])
+  runtime.processes.blocksListening = async () => false
+  assert.equal((await invoke('start', { name: 'preview', command: `${serve} pattern`, readyPattern: 'listening now' })).state, 'running')
+  for (const optionId of ['allow', 'standing']) {
+    await assert.rejects(host.call('approval/respond', { ...owner, approvalId: original.id, decision: { type: 'option', optionId } }))
+  }
+  assert.equal(approvals.size, 1)
+  await host.call('approval/respond', { ...owner, approvalId: original.id, decision: { type: 'option', optionId: 'refuse' } })
+  await waiting
+  assert.equal(approvals.size, 0)
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} pattern`])
 })
 
 test('a server question follows the last caller waiting to start that command', async t => {

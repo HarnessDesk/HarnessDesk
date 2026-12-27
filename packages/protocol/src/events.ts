@@ -143,6 +143,7 @@ export type AgentEvent =
       readonly item: AgentItem
     }
   // -- approvals
+  /** An open request, replacing the previous contents if its id is already pending. */
   | { readonly type: 'approval/requested'; readonly approval: Approval }
   | {
       readonly type: 'approval/resolved'

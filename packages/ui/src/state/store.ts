@@ -13440,7 +13440,11 @@ export class AppStore {
     }
     if (event.type === 'approval/requested') {
       const key = sessionKey(runtime, event.approval.sessionId)
-      if (this.#snapshot.approvals.some((entry) => entry.key === key && entry.approval.id === event.approval.id)) return
+      const current = this.#snapshot.approvals.find((entry) => entry.key === key && entry.approval.id === event.approval.id)
+      if (current) {
+        this.#patch({ approvals: this.#snapshot.approvals.map(entry => entry === current ? { key, approval: event.approval } : entry) })
+        return
+      }
       this.#expiredApprovals.delete(JSON.stringify([key, event.approval.id]))
       this.#patch({ approvals: [...this.#snapshot.approvals, { key, approval: event.approval }] })
       // The approval dialog lives inside the conversation pane. If that pane

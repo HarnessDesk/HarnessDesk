@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { APPROVAL_EXPIRED, QUEUED_SEND_UNCONFIRMED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { APPROVAL_EXPIRED, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
 import { splitTurn } from '../lib/turn-view'
 import { emptyNoticePolicy, withSurface } from '../lib/notice-policy'
 import { StoreProvider } from '../state/context'
@@ -165,6 +165,17 @@ it('keeps the expiry visible outside folded work', () => {
   expect(trailing).toHaveLength(1)
   render(trailing[0]!)
   expect(container.textContent).toContain('Expired — the agent stopped waiting for an answer.')
+})
+
+it('shows the line left by a withdrawn server permission outside folded work', () => {
+  const text = 'Server permission was no longer needed.'
+  const { trailing } = splitTurn({ id: turnId('closed-server'), status: 'completed', items: [
+    { id: itemId('start'), type: 'toolCall', tool: 'server_start', source: { kind: 'builtin' }, args: null, status: 'failed' },
+    { id: itemId('withdrawn'), type: 'notice', kind: SERVER_PERMISSION_ENDED, text },
+  ] })
+  expect(trailing).toHaveLength(1)
+  render(trailing[0]!)
+  expect(container.textContent).toContain(text)
 })
 
 it('draws the lines a sent message quotes as code, and keeps the rest as it was typed', () => {

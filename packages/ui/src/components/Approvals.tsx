@@ -443,13 +443,6 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const shown = useRef(request)
   shown.current = request
 
-  // A deny that did not arrive puts its request back, and the words typed for it with it.
-  useEffect(() => {
-    const unsent = shown.current && unsentReasons.get(shown.current)
-    setReasoning(unsent !== undefined)
-    setReason(unsent ?? '')
-  }, [approval?.id])
-
   // The field takes the keyboard from its own card or from nowhere, never from a sentence being typed elsewhere.
   useEffect(() => {
     if (!reasoning) return
@@ -527,6 +520,13 @@ export const Approvals = ({ placement = 'overlay', takeFocus = false, requester,
   const denyOption = approval && (approval.type === 'command' || approval.type === 'fileChange' || approval.type === 'permission')
     ? options.find(option => option.intent === 'deny' && option.wantsReason) ?? options.find(option => option.intent === 'deny')
     : undefined
+  const denyId = denyOption?.id
+  // A deny that did not arrive puts its request back, and the words typed for it with it.
+  useEffect(() => {
+    const unsent = denyId && shown.current ? unsentReasons.get(shown.current) : undefined
+    setReasoning(unsent !== undefined)
+    setReason(unsent ?? '')
+  }, [approval?.id, denyId])
   /* A choice that promises a say ("No, and tell me what to do differently") asks for it before it answers: sent at
      once it ended the turn with nothing told (UX round 12-15, sam-78). With the field open it sends what is typed. */
   const asksReason = denyOption?.wantsReason === true

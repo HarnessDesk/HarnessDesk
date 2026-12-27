@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE, SERVER_PERMISSION_ENDED } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -8872,7 +8872,8 @@ export class Host {
       terminals: this.#terminals,
       servers: this.#servers,
       jobs: this.#jobs,
-      allowServersOutsideSandbox: async (runtime, id, command, asked) => {
+      allowServersOutsideSandbox: async (caller, command, asked) => {
+        const { runtime, sessionId: id } = caller
         // Stop ends the tool call that asks, and its card goes with it. A turn that ends by itself does not: a helper can outlast it.
         const stopped = this.#turnSignals.stopSignalFor(runtime, id)
         const signal = AbortSignal.any([asked, ...(stopped.aborted ? [] : [stopped])])
@@ -8890,7 +8891,7 @@ export class Host {
             { id: 'standing', label: 'Allow for this conversation', intent: 'approveAlways', grant: 'session-tool' },
             { id: HELD_REFUSE, label: 'Refuse', intent: 'deny' },
           ],
-        }, this.options.heldWaitMs ?? 10 * 60_000, signal)
+        }, this.options.heldWaitMs ?? 10 * 60_000, signal, caller)
         if ((answer !== 'allowed' && answer !== 'standing') || signal.aborted || this.#disposed || !record.live || this.registry.get(runtime, id) !== record) return false
         if (answer === 'allowed') return 'once'
         this.#flushSessionIndex(runtime, id)
@@ -11528,6 +11529,8 @@ export class Host {
     answer: (answer: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution) => void
     /** A question whose asker reads the option itself, not a verdict made of it: the browser's. */
     choose?: (optionId: string) => void
+    /** A later operation in the turn can supersede a server start while the caller still waits. */
+    serverContinued?: (activeTurn: TurnId) => void
   }>()
   readonly #heldOptions = new Map<string, readonly string[]>()
   /** Recent Stop settlements: a delayed runtime reply cannot replace abandonment. */
@@ -11616,12 +11619,13 @@ export class Host {
     return answer === 'standing' ? 'refused' : answer
   }
 
-  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number | null, signal?: AbortSignal): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
+  async #askHeld(runtime: string, sessionId: string, question: HeldQuestion, gatewayWaitMs?: number | null, signal?: AbortSignal,
+    serverStart?: import('./servers.js').ServerCaller): Promise<'allowed' | 'standing' | 'refused' | 'unanswered'> {
     const record = this.registry.get(runtimeId(runtime), makeSessionId(sessionId))
     if (!record || this.#disposed) return 'unanswered'
     if (signal?.aborted) return 'unanswered'
     const id = makeApprovalId(`held-${randomBytes(6).toString('hex')}`)
-    const turnId = [...record.running].at(-1)
+    const turnId = serverStart ? serverStart.turnId : [...record.running].at(-1)
     // Whatever asks while one plugin's tool runs for another, the person reads both first.
     const behind = pluginCallNow(), asked = behind ? askedByLine(behind.caller, behind.called) : ''
     const approval: Approval = {
@@ -11642,33 +11646,56 @@ export class Host {
       ],
     }
     const key = approvalKey(runtime, sessionId, id)
-    this.#heldOptions.set(key, approval.options.map(option => option.id))
-    const requested: AgentEvent = { type: 'approval/requested', approval }
-    this.#audit.record(record.runtime, requested, () => record.session.cwd)
-    this.registry.apply(record.runtime, requested)
-    this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
+    const publish = (card: typeof approval) => {
+      this.#heldOptions.set(key, card.options.map(option => option.id))
+      const requested: AgentEvent = { type: 'approval/requested', approval: card }
+      this.#audit.record(record.runtime, requested, () => record.session.cwd)
+      this.registry.apply(record.runtime, requested)
+      this.#push({ method: 'event', params: { runtime: record.runtime, event: requested } })
+    }
     const waitMs = gatewayWaitMs === undefined ? this.options.heldWaitMs ?? waitFor(String(record.runtime), HELD_WAIT_SEC) * 1000 : gatewayWaitMs
     return new Promise<'allowed' | 'standing' | 'refused' | 'unanswered'>((resolve) => {
-      const abort = () => answer('unanswered', { outcome: 'abandoned', reason: 'The call ended before anyone answered.' })
+      const abort = () => answer('unanswered', { outcome: 'abandoned', reason: serverStart
+        ? 'Server permission was no longer needed.'
+        : 'The call ended before anyone answered.' })
       const answer = (said: 'allowed' | 'standing' | 'refused' | 'unanswered', resolution?: ApprovalResolution): void => {
         if (!this.#heldAnswers.delete(key)) return
         this.#heldOptions.delete(key)
         signal?.removeEventListener('abort', abort)
         clearTimeout(timer)
-        if (record.approvals.has(String(id))) this.#onEvent(record.runtime, {
-          type: 'approval/resolved',
-          sessionId: record.session.id,
-          approvalId: id,
-          resolution: resolution ?? (said === 'unanswered'
-            ? { outcome: 'timedOut' }
-            : { outcome: 'decided', decision: { type: 'option', optionId: said === 'allowed' ? HELD_ALLOW : said === 'standing' ? (approval.options.some(option => option.id === 'own') ? 'own' : 'standing') : HELD_REFUSE } }),
-        })
+        if (record.approvals.has(String(id))) {
+          this.#onEvent(record.runtime, {
+            type: 'approval/resolved',
+            sessionId: record.session.id,
+            approvalId: id,
+            resolution: resolution ?? (said === 'unanswered'
+              ? { outcome: 'timedOut' }
+              : { outcome: 'decided', decision: { type: 'option', optionId: said === 'allowed' ? HELD_ALLOW : said === 'standing' ? (approval.options.some(option => option.id === 'own') ? 'own' : 'standing') : HELD_REFUSE } }),
+          })
+          if (serverStart && resolution?.outcome === 'abandoned' && !this.#disposed) {
+            this.#onEvent(record.runtime, { type: 'notice', class: 'conversation', level: 'info', kind: SERVER_PERMISSION_ENDED,
+              sessionId: record.session.id, message: resolution.reason, contentKey: key })
+          }
+        }
         resolve(said)
       }
       const timer = waitMs === null ? undefined : setTimeout(() => answer('unanswered'), waitMs)
-      this.#heldAnswers.set(key, { runtime, sessionId, answer })
+      let continued = false
+      this.#heldAnswers.set(key, { runtime, sessionId, answer, ...(serverStart && turnId !== undefined ? {
+        serverContinued: activeTurn => {
+          if (continued || activeTurn !== turnId) return
+          continued = true
+          publish({
+            ...approval,
+            summary: 'Server start is still waiting',
+            reason: 'The agent has gone on. Dismiss to cancel this server start.',
+            options: [{ id: HELD_REFUSE, label: 'Dismiss', intent: 'cancel' }],
+          })
+        },
+      } : {}) })
       signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) abort()
+      else publish(approval)
     })
   }
 
@@ -11754,7 +11781,9 @@ export class Host {
   #answerHeld(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, onDelivering?: () => void): boolean {
     const held = this.#heldAnswers.get(approvalKey(runtime, sessionId, approvalId))
     if (!held || !this.registry.hasApproval(runtimeId(runtime), makeSessionId(sessionId), makeApprovalId(approvalId))) return false
-    if (decision.type === 'option' && !this.#heldOptions.get(approvalKey(runtime, sessionId, approvalId))?.includes(decision.optionId)) return false
+    if (decision.type === 'option' && !this.#heldOptions.get(approvalKey(runtime, sessionId, approvalId))?.includes(decision.optionId)) {
+      throw new Error('That choice is no longer available on this approval.')
+    }
     onDelivering?.()
     if (held.choose && decision.type === 'option') {
       held.choose(decision.optionId)
@@ -16923,6 +16952,18 @@ export class Host {
     const eventSession = event.type === 'session/started' ? event.session.id : event.type === 'approval/requested' ? event.approval.sessionId :
       'sessionId' in event ? event.sessionId : undefined
     const priorRecord = eventSession ? this.registry.get(runtime, eventSession) : undefined
+    // New work can run in parallel with a live request. It tells us to take
+    // the launch choices away, while the call's own lifetime settles its card.
+    // Server starts can share this very question, so another server_start is excluded.
+    if (source && !replayOnlyBody && event.type === 'item/started' && priorRecord?.running.has(event.turnId) && priorRecord.approvals.size > 0 &&
+      (event.item.type === 'toolCall' && event.item.tool !== 'server_start' ||
+        event.item.type === 'command' && event.item.origin !== 'user' || event.item.type === 'fileChange') &&
+      event.item.status === 'inProgress' &&
+      !priorRecord.session.turns.find(turn => turn.id === event.turnId)?.items.some(item => item.id === event.item.id)) {
+      for (const id of priorRecord.approvals.keys()) {
+        this.#heldAnswers.get(approvalKey(runtime, event.sessionId, id))?.serverContinued?.(event.turnId)
+      }
+    }
     // Read before the fold clears it: only a turn this host saw running puts its changed files in the run record.
     const ranHere = event.type === 'turn/completed' && priorRecord?.running.has(event.turn.id) === true
     // An idle status that differs from the idle before it only in

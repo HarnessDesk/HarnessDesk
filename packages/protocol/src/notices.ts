@@ -5,6 +5,7 @@ import type { Session } from './session.js'
 
 export const QUEUED_SEND_UNCONFIRMED = 'conversation:queued-send-unconfirmed'
 export const QUEUED_SEND_UNCONFIRMED_MESSAGE = 'The queued message could not be confirmed. Check the conversation before retrying.'
+export const SERVER_PERMISSION_ENDED = 'conversation:server-permission-ended'
 
 const MAX_PENDING_NOTICES_PER_CONVERSATION = 20
 const MAX_PENDING_CONVERSATIONS = 100

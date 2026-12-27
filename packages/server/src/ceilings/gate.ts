@@ -392,6 +392,10 @@ export class GatedRegistry implements CapabilityRegistry {
     return withCallingPlugin(null, () => this.#invokeTool(id, args, scope))
   }
 
+  invokeToolWithSignal(id: ContributionId, args: unknown, scope: ScopeQuery, signal: AbortSignal): Promise<ToolResult> {
+    return withToolCallSignal(signal, () => this.invokeTool(id, args, scope))
+  }
+
   invokeDelegatedTool(id: ContributionId, args: unknown, scope: ScopeQuery, child: AbortSignal): Promise<ToolResult> {
     return withCallingPlugin(null, () => withToolCallSignal(child, () => this.#invokeTool(id, args, scope, true)))
   }

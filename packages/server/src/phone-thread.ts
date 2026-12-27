@@ -1,5 +1,5 @@
 import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED, transcriptToolTitle } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, transcriptToolTitle } from '@harnessdesk/protocol'
 import { basename, isAbsolute, relative, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
@@ -1148,9 +1148,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       turns.push(noticeRow(rowId('job-note', position), item.text, noteTruncated))
       continue
     }
-    if (item.type === 'notice' && item.kind === QUEUED_SEND_UNCONFIRMED) {
+    if (item.type === 'notice' && (item.kind === QUEUED_SEND_UNCONFIRMED || item.kind === SERVER_PERMISSION_ENDED)) {
       close()
-      turns.push(noticeRow(rowId('queued-send-unconfirmed', position), item.text, noteTruncated))
+      turns.push(noticeRow(rowId(item.kind === SERVER_PERMISSION_ENDED ? 'server-permission-ended' : 'queued-send-unconfirmed', position), item.text, noteTruncated))
       continue
     }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {

@@ -162,6 +162,38 @@ test('Codex calls a plugin tool and gets its result back', async (t) => {
   assert.match(answer ?? '', /FROM CODEX/, 'the plugin actually ran and uppercased the argument')
 })
 
+for (const end of ['request', 'item'] as const) {
+  test(`Codex ending the dynamic tool ${end} ends the call while its turn is still live`, async t => {
+    const kernel = new ExtensionKernel()
+    await loadPlugin(kernel, 'demo', ctx => {
+      ctx.tools.register({ name: 'inspect_fixture', description: 'Inspect', inputSchema: {}, execute: () => 'ordinary call' })
+    })
+    let calls = 0
+    let life: AbortSignal | undefined
+    const managed = Object.assign(kernel, {
+      handlesToolHooks: true as const,
+      async invokeToolWithSignal(_id: unknown, _args: unknown, _scope: unknown, signal: AbortSignal) {
+        calls++
+        life = signal
+        if (signal && !signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+        return { ok: false as const, error: 'Call ended.' }
+      },
+    })
+    const { runtime, events } = await start(managed, `dynamic-tools-end-${end}`)
+    t.after(async () => { await runtime.dispose(); await kernel.dispose() })
+    const session = await runtime.createSession({ cwd: '/w' })
+    await session.send([{ type: 'text', text: 'use the tool' }])
+    await waitFor(() => calls === 1 || notices(events).some(message => message.startsWith('TOOL_ANSWER')), 'the dynamic call')
+    assert.ok(life, 'the dynamic tool received a call-specific signal')
+    assert.equal(life.aborted, false)
+    await runtime.readSession(session.id)
+    assert.equal(life.aborted, true)
+    assert.ok(!events.some(event => event.type === 'turn/completed'))
+    await runtime.readSession(session.id)
+    assert.ok(!notices(events).some(message => message.startsWith('TOOL_ANSWER')))
+  })
+}
+
 for (const [mode, errorField] of [
   ['dynamic-tools', 'body'],
   ['dynamic-tools-structured', 'errorMessage'],
