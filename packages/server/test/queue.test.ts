@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { approvalId, sessionId, splitContext, type Session, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
+import { approvalId, sessionId, splitContext, turnId, type Session, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
 import { QUEUE_LIMIT } from '../src/registry.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
@@ -914,6 +914,28 @@ test('an unconfirmed Send now does not get replayed when that turn ends', async 
   assert.equal(queueOf(client)?.unconfirmedSend, true)
   assert.deepEqual(queueOf(client)?.messages.map(text), ['Send just once'])
   assert.deepEqual(prompts(harness, session.id), ['the first thing', 'Send just once', 'Try a different reply'])
+})
+
+test('a waiting message whose turn is never reported stops holding the conversation after the deadline', async t => {
+  const harness = await start({ sendAcceptDeadlineMs: 300 })
+  t.after(() => stop(harness))
+  const client = await Client.connect(harness.server)
+  t.after(() => client.close())
+  const { session, live } = await busySession(client, harness)
+  const address = { runtime: FAKE_RUNTIME_ID, sessionId: session.id }
+  await client.call('turn/queue', { ...address, input: [{ type: 'text', text: 'taken in silence' }] })
+
+  let taken = 0
+  const send = live.send.bind(live)
+  live.send = async () => { taken += 1; return turnId('never-reported') }
+  live.finish()
+  await client.until(() => taken === 1 && queueOf(client)?.messages.length === 0)
+  live.send = send
+  await assert.rejects(client.call('turn/interrupt', address), /still starting/)
+
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const next = await client.call('turn/queue', { ...address, input: [{ type: 'text', text: 'and on' }] }) as { sent: boolean }
+  assert.equal(next.sent, true)
 })
 
 test('Send now keeps its choice while reopening a conversation', async t => {
