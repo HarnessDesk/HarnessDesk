@@ -30,7 +30,7 @@ import styles from './MessageQueue.module.css'
  * *the draft's* future, not the conversation's past, and a strip that scrolls
  * away is a strip that gets forgotten with three messages in it. It sits with
  * the goal and the running jobs for the same reason — ambient state about the
- * conversation, always on screen, never in the way when empty.
+ * conversation. An unconfirmed send keeps a warning here until it is resolved.
  *
  * The host owns the order and the delivery; every control here is a request,
  * and the rows redraw from the `session/queue` event that answers it. That is
@@ -189,9 +189,10 @@ export const MessageQueue = () => {
     movable: (id) => messages.find((entry) => entry.id === id)?.state === 'queued',
   })
 
-  if (!queue || queue.messages.length === 0) return null
+  if (!queue || (queue.messages.length === 0 && !queue.unconfirmedSend)) return null
   const paused = queue.status === 'paused'
   const count = queue.messages.length
+  const waiting = `${count} message${count === 1 ? '' : 's'} waiting`
   const now = Date.now()
   // Every one of them timed for later: none of them waits on this turn.
   const scheduled = queue.messages.every((message) => message.sendAt !== undefined && message.sendAt > now)
@@ -216,22 +217,22 @@ export const MessageQueue = () => {
         <Text role="meta" {...(paused ? { tone: 'warning' as const } : { ink: 'muted' as const })}>
           {paused ? <AlertIcon size={13} /> : <QueueIcon size={13} />}
         </Text>
-        <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={styles.headerText}>
-          {paused
-            ? `${queue.reason ?? 'The turn did not finish.'} ${count} message${count === 1 ? '' : 's'} waiting.`
+        <Text role="meta" ink={paused ? 'primary' : 'secondary'} className={queue.unconfirmedSend ? undefined : styles.headerText}>
+          {queue.unconfirmedSend ? (count === 0 ? 'Queued message unconfirmed' : `Queued message unconfirmed. ${waiting}.`)
+            : paused ? `${queue.reason ?? 'The turn did not finish.'} ${waiting}.`
             : scheduled ? `${count} message${count === 1 ? '' : 's'} scheduled`
-              : `${count} message${count === 1 ? '' : 's'} waiting — sent when this turn ends`}
+              : `${waiting} — sent when this turn ends`}
         </Text>
         <ToolbarGap />
         <Button
           variant="quiet" size="sm" className={styles.action}
-          onClick={() => void store.clearQueue(key ?? undefined)}
-          title="Throw away everything waiting"
+          onClick={count === 0 ? () => void store.clearQueue(key ?? undefined, true) : () => void store.clearQueue(key ?? undefined)}
+          title={count === 0 ? 'Dismiss the delivery warning' : 'Throw away everything waiting'}
         >
-          {count === 1 ? 'Discard' : 'Discard all'}
+          {count === 0 ? 'Dismiss' : count === 1 ? 'Discard' : 'Discard all'}
         </Button>
       </Toolbar>
-      <ol aria-label="Waiting messages" className="flex flex-col gap-0.5">
+      {count > 0 && <ol aria-label="Waiting messages" className="flex flex-col gap-0.5">
         {queue.messages.map((message, index) => (
           <li
             key={message.id}
@@ -299,7 +300,7 @@ export const MessageQueue = () => {
             )}
           </li>
         ))}
-      </ol>
+      </ol>}
       <SortableAnnouncer message={sortable.announcement} />
     </Alert>
   )

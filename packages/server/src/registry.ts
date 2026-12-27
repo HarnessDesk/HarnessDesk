@@ -662,10 +662,10 @@ export class SessionRegistry {
     return this.all().flatMap((record) => [...record.approvals.values()])
   }
 
-  /** Every conversation that has something waiting, for a client that just connected. */
+  /** Every conversation with queued replies or an unconfirmed send to review. */
   queues(): { runtime: RuntimeId; sessionId: SessionId; queue: SessionQueue }[] {
     return this.all()
-      .filter((record) => record.queue.messages.length > 0)
+      .filter((record) => record.queue.messages.length > 0 || record.queue.unconfirmedSend)
       .map((record) => ({
         runtime: record.runtime,
         sessionId: record.session.id,
@@ -778,12 +778,11 @@ export class SessionRegistry {
     const messages = record.queue.messages.filter((message) => message.id !== id)
     // Emptying a paused queue resolves the pause: there is nothing left to hold.
     // So does leaving only messages timed for later: the pause was about what
-    // would have gone now, and each of those holds only itself.
+    // would have gone now, and each of those holds only itself. An unconfirmed
+    // delivery still needs a review after its remaining replies are taken back.
     const now = Date.now()
-    record.queue =
-      messages.length === 0 ? emptyQueue()
-        : record.queue.status === 'paused' && !messages.some((message) => isDueQueued(message, now)) ? { messages, status: 'waiting', reason: null }
-          : { ...record.queue, messages }
+    const released = messages.length === 0 || (record.queue.status === 'paused' && !messages.some(message => isDueQueued(message, now)))
+    record.queue = released && !record.queue.unconfirmedSend ? { messages, status: 'waiting', reason: null } : { ...record.queue, messages }
     admission?.queueRemoved?.()
   }
 
@@ -835,12 +834,12 @@ export class SessionRegistry {
     // and a turn that failed tonight is no reason to keep tomorrow's back.
     // An unconfirmed delivery still needs a person after its message leaves the queue.
     const now = Date.now()
-    if (!options?.afterUnconfirmedSend && !record.queue.messages.some((message) => isDueQueued(message, now))) return
-    record.queue = { ...record.queue, status: 'paused', reason }
+    if (!options?.afterUnconfirmedSend && (record.queue.unconfirmedSend || !record.queue.messages.some((message) => isDueQueued(message, now)))) return
+    record.queue = { ...record.queue, status: 'paused', reason, ...(options?.afterUnconfirmedSend ? { unconfirmedSend: true } : {}) }
   }
 
   resumeQueue(record: SessionRecord): void {
-    record.queue = { ...record.queue, status: 'waiting', reason: null }
+    record.queue = { messages: record.queue.messages, status: 'waiting', reason: null }
   }
 
   /**

@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { APPROVAL_EXPIRED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
+import { APPROVAL_EXPIRED, QUEUED_SEND_UNCONFIRMED, itemId, turnId, type AgentItem, type NoticeItem } from '@harnessdesk/protocol'
 import { splitTurn } from '../lib/turn-view'
 import { emptyNoticePolicy, withSurface } from '../lib/notice-policy'
 import { StoreProvider } from '../state/context'
@@ -96,6 +96,22 @@ it('keeps a short warning and a long error fully visible', () => {
   render({ id: itemId('long-error'), type: 'error', message })
   expect(container.textContent).toContain(message)
   expect(container.querySelector('button')).toBeNull()
+})
+
+it('keeps the unconfirmed queued message readable even when that notice kind is off', () => {
+  const summary = 'The queued message could not be confirmed. Check the conversation before retrying.'
+  const words = 'Keep  these exact words.\nAnd this line.'
+  const detail = `${words}\n\nAttachments: sketch.png, requirements.md`
+  render({ id: itemId('queued-send'), type: 'notice', kind: QUEUED_SEND_UNCONFIRMED, text: `${summary}\n\n${detail}` },
+    withSurface(emptyNoticePolicy(), QUEUED_SEND_UNCONFIRMED, null))
+  const warning = container.querySelector('[data-slot="note"][data-tone="warn"]')
+  expect(warning?.textContent).toContain(summary)
+  const toggle = warning?.querySelector('button')
+  expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+  act(() => toggle!.click())
+  const expanded = document.getElementById(toggle!.getAttribute('aria-controls')!)
+  expect(expanded?.textContent).toBe(detail)
+  expect(expanded?.classList.contains('whitespace-pre-wrap')).toBe(true)
 })
 
 it('shows the fallback model in the conversation until that kind is turned off', () => {

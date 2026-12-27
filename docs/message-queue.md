@@ -56,9 +56,10 @@ real keystrokes and mouse clicks.
 | Hover and click **↑** / **↓** on a row | Moves one step earlier or later ✓ |
 | Click **✎** (Edit) on a row | Opens that row for editing. Save replaces its text and chips in place; Cancel leaves it as it was. The composer is untouched. Remove a text-only message if you do not want any words sent. |
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
-| Click **✕** on the last row | The strip disappears, and nothing is ever sent ✓ |
+| Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
 | **Send now** on a held queue | The head goes out; the queue resumes ✓ |
 | **Discard** / **Discard all** | The whole queue is thrown away ✓ |
+| **Dismiss** when an unconfirmed send has no waiting replies | Clears the warning above the composer. The transcript keeps the attempted message. |
 | ⌘R, or the window reopened | The queue comes back, its hold and reason intact ✓ |
 
 A held queue puts its conversation in the sidebar's **Needs you** band, because
@@ -75,8 +76,15 @@ strip does with the whole queue, at the Run tier (`workspace/session/queue`).
 | **Continue** on a held queue | The head goes out; the queue resumes, as **Send now** on the desk ✓ |
 | Take back one waiting reply | That one is gone; the rest keep their order and status. One already on its way to the agent is refused ✓ |
 | **Discard** | The whole queue is thrown away ✓ |
+| **Continue** or **Discard** on an unconfirmed send with no waiting replies | Clears the hold. The attempted message stays in the transcript. |
 | Send a reply while the queue holds | It goes behind the held replies and releases them, in the order typed ✓ |
-| A message from the Lead while it holds | Refused: releasing the person's held replies is the person's choice |
+| A message from the Lead while replies are held | The person needs to release the held replies first |
+
+When a Lead follow-up could not be confirmed and no other reply is due, a
+new reply typed on the desk or phone clears the hold. A reply typed during a
+turn goes when that turn ends cleanly. The Lead can send a new follow-up once
+the person has spoken to it again. The attempted message stays readable in
+the conversation and only a fresh send can deliver those words again.
 
 A Team seat's queue belongs to its Team and is not shown or moved from a phone.
 

@@ -1082,7 +1082,7 @@ export interface PhoneWorkThread {
 /**
  * A session's waiting messages as the desk's strip shows them: the person's (or the Lead's) replies that go one per
  * turn when the running turn ends. `held` is the desk's reason when a stopped or failed turn holds them; the person
- * continues or discards them (`workspace/session/queue`).
+ * continues or discards them (`workspace/session/queue`). An unconfirmed delivery can be held with no replies.
  */
 export interface PhoneWorkQueue {
   readonly held?: string

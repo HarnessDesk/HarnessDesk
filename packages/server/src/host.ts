@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyToolArguments, localSessionCloseOrigin, PLUGIN_INDEX_PREFERENCE, recordDeskInput } from '@harnessdesk/protocol'
 import { firstAsk, namingOpeningOf, leadMessageWords, isLeadMessageSource, leadDisplayName, leadMessageKey, splitContextContent, wrapContext, type LeadChatControlList, type LeadChatHolder } from '@harnessdesk/protocol'
-import { QUEUED_SEND_UNCONFIRMED } from '@harnessdesk/protocol'
+import { QUEUED_SEND_UNCONFIRMED, QUEUED_SEND_UNCONFIRMED_MESSAGE } from '@harnessdesk/protocol'
 import { canonicalTranscriptBody, LEAD_MEMORY_KIND_LABELS, PendingTranscript, type LeadMemoryView, type LeadWorkBoard, type LeadWorkProved } from '@harnessdesk/protocol'
 import { DescriptorCache, PendingSessionOverlay, recoveryDescriptor } from './recovery-descriptor.js'
 import { LeadChatControlStore, LeadChatHeldError } from './lead/chat-control.js'
@@ -5685,7 +5685,7 @@ export class Host {
       live: (runtime, id) => {
         const held = this.registry.get(runtime, id)
         const queuePaused = held?.queue.status === 'paused'
-        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
+        return { approvalWaiting: (held?.approvals.size ?? 0) > 0, failed: held?.session.status.type === 'error', queuePaused, unconfirmedSend: held?.queue.unconfirmedSend === true, queued: held !== undefined && hasDueQueued(held), running: (held?.running.size ?? 0) > 0, waiting: (held?.approvals.size ?? 0) > 0 || queuePaused,
           // A chat the host no longer holds, after a restart, keeps the stop its kept transcript ended on.
           stopped: held ? held.session.turns.at(-1)?.status === 'interrupted' : this.#transcripts.lastTurnStopped(runtime, id),
           // The latest turn, so the work ledger matches a stop to the turn it was for.
@@ -14623,8 +14623,8 @@ export class Host {
         effectStarted?.()
         admitLive?.dispatchStarted?.()
         sendStarted = true
-        // A fresh person message can release an unconfirmed send's hold when no replies are due.
-        if (!admitLive && record.queue.status === 'paused' && !hasDueQueued(record)) {
+        // An admitted fresh reply can resolve an unconfirmed send when no earlier replies are due.
+        if (record.queue.unconfirmedSend && (!admitLive || admitLive.retireUnconfirmed === 'hold') && !hasDueQueued(record)) {
           this.registry.resumeQueue(record)
           this.#pushQueue(record)
         }
@@ -14928,11 +14928,15 @@ export class Host {
         // Only the attempted admission was refused. A pause retains every
         // queued message and cannot itself retire their recovery receipts.
         if (!sendStarted) this.registry.queuedAdmission(record, sending.id)?.dispatchRefused?.()
+        const journal = this.#leadJournal
+        const revision = sendStarted && sendingAdmission?.retireUnconfirmed === 'hold' ? this.#leadPersonSeq() : 0
         if (sendStarted) await sendingAdmission?.dispatchUnconfirmed?.().catch(() => this.#logger.warn('Lead chat recovery could not settle an unconfirmed send'))
         if (sendStarted && sendingAdmission?.retireUnconfirmed) {
           this.registry.cancelQueued(record, sending.id)
           if (sendingAdmission.retireUnconfirmed === 'hold') {
-            this.registry.pauseQueue(record, describeError(error), { afterUnconfirmedSend: true })
+            if (journal) this.#unconfirmedLeadSends.set(record, { journal: new WeakRef(journal), revision })
+            else this.#unconfirmedLeadSends.delete(record)
+            this.registry.pauseQueue(record, QUEUED_SEND_UNCONFIRMED_MESSAGE, { afterUnconfirmedSend: true })
             // Keep the attempted words and attachment names, even if the agent never echoed them.
             const { injections, text } = splitContextContent(sending.input)
             const words = [...injections.map(block => isLeadMessageSource(block.label) ? leadMessageWords(block.text) : block.text), text]
@@ -14947,7 +14951,7 @@ export class Host {
             })
             this.#onEvent(record.runtime, {
               type: 'notice', class: 'conversation', level: 'warning', kind: QUEUED_SEND_UNCONFIRMED, sessionId: record.session.id,
-              message: ['The queued message could not be confirmed. Check the conversation before retrying.', ...words,
+              message: [QUEUED_SEND_UNCONFIRMED_MESSAGE, ...words,
                 attachments.length ? `Attachments: ${attachments.join(', ')}` : ''].filter(Boolean).join('\n\n'),
             })
           } else cancelled = true
@@ -14974,7 +14978,7 @@ export class Host {
               type: 'notice',
               sessionId: record.session.id,
               level: 'warning',
-              message: sendStarted ? 'The queued message could not be confirmed. Check the conversation before retrying.' : `The queued message was not sent: ${describeError(error)}`,
+              message: sendStarted ? QUEUED_SEND_UNCONFIRMED_MESSAGE : `The queued message was not sent: ${describeError(error)}`,
             },
           },
         })
@@ -18548,7 +18552,7 @@ export class Host {
         const last = record.session.turns.at(-1)
         const unanswered = last?.status === 'completed' && !last.plan && !last.diff && last.items.length > 0 &&
           last.items.every(item => item.type === 'userMessage')
-        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused', queued: hasDueQueued(record),
+        return [{ runtime: record.runtime, id, unanswered, failed: record.session.status.type === 'error' || last?.status === 'failed', queuePaused: record.queue.status === 'paused', unconfirmedSend: record.queue.unconfirmedSend === true, queued: hasDueQueued(record),
           // A message the agent has been handed is work from that moment, not from its `turn/started`: a phone told
           // "Nothing running" in between is told something untrue.
           running: record.running.size > 0 || this.#sendingNow.has(recordKey(record)), waiting: record.approvals.size > 0,
@@ -18790,7 +18794,20 @@ export class Host {
     this.#leadChatAdmissions = new WeakSet()
   }
 
-  #scopedLiveAdmission(params: { runtime: RuntimeId; sessionId: SessionId }, admitCwd?: DispatchAdmission<string>): (DispatchAdmission<AgentSession>) | undefined {
+  /** A later person message counts only in the journal that saw the send fail. */
+  readonly #unconfirmedLeadSends = new WeakMap<SessionRecord, { journal: WeakRef<LeadServiceOptions['journal']>; revision: number }>()
+
+  #assertLeadQueueOpen(record: SessionRecord | undefined): void {
+    if (!record || record.queue.status !== 'paused') return
+    if (record.queue.unconfirmedSend && !hasDueQueued(record)) {
+      const loss = this.#unconfirmedLeadSends.get(record)
+      if (loss && loss.journal.deref() === this.#leadJournal && this.#leadPersonSeq() > loss.revision) return
+      throw new Error('The queued message could not be confirmed. Wait for the person before sending again.')
+    }
+    throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
+  }
+
+  #scopedLiveAdmission(params: { runtime: RuntimeId; sessionId: SessionId }, admitCwd?: DispatchAdmission<string>, assertQueueOpen?: () => void): DispatchAdmission<AgentSession> | undefined {
     if (!admitCwd) return undefined
     const admission = Object.assign(async (live: AgentSession) => {
       const cwd = live.settings().cwd
@@ -18799,7 +18816,8 @@ export class Host {
       // inherit the admission of the handle that was actually inspected.
       if (this.registry.get(params.runtime, params.sessionId)?.live !== live || !samePath(live.settings().cwd, cwd) ||
         !this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('The chat project scope changed before dispatch.')
-    }, { assertDispatch: admitCwd.assertDispatch, lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
+    }, { assertDispatch: assertQueueOpen ? () => { admitCwd.assertDispatch?.(); assertQueueOpen() } : admitCwd.assertDispatch,
+      lastLook: admitCwd.lastLook, dispatchStarted: admitCwd.dispatchStarted, dispatchAccepted: admitCwd.dispatchAccepted ? (turn: string, live: AgentSession) => admitCwd.dispatchAccepted?.(turn, live.settings().cwd) : undefined, retireUnconfirmed: admitCwd.retireUnconfirmed, dispatchUnconfirmed: admitCwd.dispatchUnconfirmed, queueRemoved: admitCwd.queueRemoved, dispatchRefused: admitCwd.dispatchRefused })
     this.#leadChatAdmissions.add(admission)
     return admission
   }
@@ -19387,7 +19405,7 @@ export class Host {
         const record = this.registry.get(runtime, id)
         const key = `${runtime}:${id}`
         const retrying = this.#leadChatControl?.directs(key) && this.#leadChats?.incidents?.waiting(key)
-        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record?.queue.messages.length ? { queue: record.queue } : {}) }
+        return { running: (record?.running.size ?? 0) > 0 || (record ? this.#sendingNow.has(recordKey(record)) : false) || !!retrying, pending: record ? [...record.approvals.values()] : [], cwd: record?.session.cwd ?? null, queued: record?.queue.messages.length ?? 0, ...(record && (record.queue.messages.length || record.queue.unconfirmedSend) ? { queue: record.queue } : {}) }
       },
       respond: (params) => this.call('approval/respond', params),
       options: (runtime, id) => {
@@ -19468,19 +19486,20 @@ export class Host {
           if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
           this.registry.upsert(session, this.registry.get(params.runtime, params.sessionId)?.live ?? null)
         }
-        // Held replies wait for the person. Their own reply releases them, behind them; a refusal's reason goes past
-        // them; anyone else (the Lead) is told to leave them to the person.
+        // The person's reply goes behind any held replies and releases them. A refusal's reason goes past them.
+        const assertQueueOpen = !releases && params.afterDeny !== true
+          ? () => this.#assertLeadQueueOpen(this.registry.get(params.runtime, params.sessionId))
+          : undefined
         const held = (): void => {
           if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-          if (!releases && params.afterDeny !== true && this.registry.get(params.runtime, params.sessionId)?.queue.status === 'paused') {
-            throw new Error('Earlier replies are paused. Continue them on the desk before replying.')
-          }
+          assertQueueOpen?.()
         }
         held()
         await admit?.()
         held()
         this.#noteReach(params)
-        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd))
+        // A phone reply or a Lead send admitted above can resolve the unconfirmed hold.
+        const result = await queueTurn(this.#context, params, effectStarted, this.#scopedLiveAdmission(params, admitCwd, assertQueueOpen), false, true)
         const record = this.registry.get(params.runtime, params.sessionId)
         if (releases && !result.sent && record?.queue.status === 'paused') {
           // In the order typed: the held ones go first, one per turn, and this one after them.
@@ -19496,8 +19515,15 @@ export class Host {
       queueControl: async (params, effectStarted) => {
         const record = this.registry.get(params.runtime, params.sessionId)
         if (!this.#sessionIndex.isOwn(params.runtime, params.sessionId)) throw new Error('That is not a session this desk can show.')
-        // Nothing held here: nothing waits, so there is nothing to continue or discard.
-        if (!record || record.queue.messages.length === 0) return
+        if (!record) return
+        if (record.queue.messages.length === 0) {
+          if (record.queue.unconfirmedSend && params.reply === undefined && params.action !== 'now') {
+            effectStarted?.()
+            this.registry.resumeQueue(record)
+            this.#pushQueue(record)
+          }
+          return
+        }
         if (params.action === 'continue') {
           this.#assertDispatchable(params)
           this.#noteReach(params)

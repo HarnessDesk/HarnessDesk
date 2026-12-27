@@ -2124,8 +2124,7 @@ export class AppStore {
             }
           }
           for (const key of this.#transcriptTouches.keys()) if (!sessions.has(key)) this.#transcriptTouches.delete(key)
-          // Replaced, not merged: the host sends every queue that has anything
-          // in it, so one that is missing is one that has drained.
+          // Replaced by the host's current waiting replies and unconfirmed sends.
           const queues = new Map<SessionKey, SessionQueue>()
           for (const entry of Array.isArray(notification.params.queues) ? notification.params.queues : []) {
             queues.set(sessionKey(entry.runtime, entry.sessionId), entry.queue)
@@ -11300,10 +11299,10 @@ export class AppStore {
     }
   }
 
-  async clearQueue(key = this.#snapshot.activeSessionKey): Promise<void> {
+  async clearQueue(key = this.#snapshot.activeSessionKey, onlyUnconfirmed = false): Promise<void> {
     if (!key) return
     try {
-      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/clear', address(key)))
+      await this.#withTranscriptOwner(key, () => this.transport.request('turn/queue/clear', { ...address(key), ...(onlyUnconfirmed ? { onlyUnconfirmed } : {}) }))
     } catch (error) {
       this.resultNotice('warning', describe(error))
     }
@@ -13533,9 +13532,7 @@ export class AppStore {
     if (event.type === 'session/queue') {
       const key = sessionKey(runtime, event.sessionId)
       const queues = new Map(this.#snapshot.queues)
-      // An empty queue is no entry rather than an empty one, so every reader
-      // can ask `queues.get(key)` and get nothing when there is nothing.
-      if (event.queue.messages.length === 0) queues.delete(key)
+      if (event.queue.messages.length === 0 && !event.queue.unconfirmedSend) queues.delete(key)
       else queues.set(key, event.queue)
       this.#patch({ queues })
       return

@@ -1940,7 +1940,7 @@ const paramsValidators: Record<HostMethodName, Validator<unknown>> = {
   'turn/queue/move': shape({ runtime: isString, sessionId: isString, id: isString, to: isNumber }),
   'turn/queue/flush': shape({ runtime: isString, sessionId: isString }),
   'turn/queue/now': shape({ runtime: isString, sessionId: isString, id: isString }),
-  'turn/queue/clear': shape({ runtime: isString, sessionId: isString }),
+  'turn/queue/clear': shape({ runtime: isString, sessionId: isString, onlyUnconfirmed: optional(isBoolean) }),
 
   'tasks/list': shape({ runtime: isString, sessionId: isString }),
   'tasks/stop': shape({ runtime: isString, sessionId: isString, taskId: isString }),

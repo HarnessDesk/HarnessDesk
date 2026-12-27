@@ -41,7 +41,7 @@ export async function sendTurn(ctx: HostContext, params: HostParams<'turn/send'>
 
 /** Shared ordinary queue dispatch. Only host callers can supply the effect receipt. */
 export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue'>, effectStarted?: EffectStarted,
-  admitLive?: DispatchAdmission<AgentSession>, person = false): Promise<HostResult<'turn/queue'>> {
+  admitLive?: DispatchAdmission<AgentSession>, person = false, releaseUnconfirmed = person): Promise<HostResult<'turn/queue'>> {
   ctx.sessions.assertDispatchable(params)
   const record = ctx.sessions.record(params)
   const personSeat = person ? ctx.queue.retiredPersonSeat(record) : null
@@ -58,12 +58,15 @@ export async function queueTurn(ctx: HostContext, params: HostParams<'turn/queue
   // A message timed for later always waits, and one already waiting for its
   // time holds only itself: an untimed message behind it still goes now.
   const now = Date.now()
-  if (params.sendAt === undefined && !ctx.queue.busy(record) && !record.queue.messages.some(message => isDueQueued(message, now))) {
+  const due = record.queue.messages.some(message => isDueQueued(message, now))
+  if (params.sendAt === undefined && !ctx.queue.busy(record) && !due) {
     await ctx.queue.sendNow(record, recordDeskInput(params.input), undefined, effectStarted, admitLive, personSeat)
     return { queuedId: null, sent: true }
   }
   admitLive?.assertDispatch?.()
   const message = ctx.registry.enqueue(record, ctx.queue.nextId(), recordDeskInput(params.input), effectStarted, admitLive, personSeat ?? undefined, params.sendAt)
+  // An admitted new reply can release an unconfirmed send when there was nothing due ahead of it.
+  if (!due && record.queue.unconfirmedSend && releaseUnconfirmed) ctx.registry.resumeQueue(record)
   // A refusal's reason is the answer to what the agent just asked, so it goes next: ahead of what was already waiting,
   // and past the hold that a turn the refusal itself ended would put on the queue. An agent that carries on after a
   // refusal is told why in the same turn where it takes a message during one; otherwise the turn's end sends it.
@@ -169,6 +172,7 @@ export const turnMethods = {
 
   'turn/queue/clear': (ctx, params) => {
     const record = ctx.sessions.record(params)
+    if (params.onlyUnconfirmed && (!record.queue.unconfirmedSend || record.queue.messages.length > 0)) return null
     ctx.registry.clearQueue(record)
     ctx.queue.push(record)
     return null
