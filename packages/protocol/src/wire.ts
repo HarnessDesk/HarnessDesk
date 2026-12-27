@@ -2182,6 +2182,10 @@ export interface HostMethods {
     params: { readonly mode?: 'test'; readonly commit?: string; readonly runtime: RuntimeId; readonly options: Omit<SessionOptions, 'cwd'> & { readonly cwd?: string }; readonly expectedFolder?: WorkspaceFolderBinding }
     result: Session
   }
+  /** Unsent first messages waiting for the person on the desk. */
+  'session/startRecovery/list': { params: Record<string, never>; result: readonly import('./failed-start.js').FailedStart[] }
+  'session/startRecovery/save': { params: import('./failed-start.js').FailedStart; result: null }
+  'session/startRecovery/remove': { params: { readonly id: string }; result: null }
   /**
    * `reading` says the conversation is opened to be read and nothing is asked
    * of its agent yet: a handle opened only for that is let go soon (`Host`'s

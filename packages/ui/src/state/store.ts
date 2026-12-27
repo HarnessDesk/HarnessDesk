@@ -462,6 +462,7 @@ export type {
   StoredCredential,
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
+import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -2584,6 +2585,7 @@ export class AppStore {
           this.seatCarryOn.reset()
         } else {
           this.#patch({ status })
+          if (previous !== 'open') void this.#restoreFailedStarts()
           if (previous === 'reconnecting') {
             this.#invalidateFlowCatalog()
             void this.#negotiateClock()
@@ -5623,10 +5625,13 @@ export class AppStore {
       readonly fromDefault?: boolean
       /** Independent tasks started from another conversation still need their own checkout. */
       readonly isolated?: boolean
-      readonly onCheckout?: (checkout: Worktree) => void
+      readonly onCheckout?: (checkout: Worktree) => void | Promise<void>
+      /** Return true when the caller presents this refusal. */
+      readonly onFailure?: (message: string) => boolean
       readonly split?: Split['direction']
       /** Start on this runtime instead of the active one. */
       readonly runtime?: RuntimeId
+      readonly routeId?: string | null
       /** Which area to read it in; the main one when absent. */
       readonly area?: AreaId
       /**
@@ -5674,7 +5679,8 @@ export class AppStore {
        out of it — the copy a folder-gone conversation offers included — back
        into the same refused `session/create`. */
     if (!runtime || (workspace && this.#snapshot.foldersGone.has(workspace)) || (options.worktree !== undefined && !workspace)) {
-      this.resultNotice('warning', 'Choose a project folder before starting a session.')
+      const message = 'Choose a project folder before starting a session.'
+      if (!options.onFailure?.(message)) this.resultNotice('warning', message)
       return null
     }
     try {
@@ -5699,20 +5705,21 @@ export class AppStore {
           // Failed allocation made no usable checkout. Restore only this
           // automatic choice; a newer or explicitly armed place belongs to
           // the person. Successful allocations still survive runtime refusal.
-          if (attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
+          if (options.reveal !== false && attemptedPlace?.kind === 'worktree' && attemptedPlace.fromDefault &&
             (attemptedPlace.root === workspace || attemptedPlace.root === options.cwd) && attemptedPlace.name === worktree &&
             this.#snapshot.draftPlace === attemptedPlace) this.#patch({ draftPlace: null })
           throw error
         })
         cwd = created.path
-        options.onCheckout?.(created)
+        if (options.onCheckout) await options.onCheckout(created)
         void this.loadWorktrees()
         // The worktree exists now. When it is the draft's armed place, the
         // draft points at it: an agent that fails to start leaves the draft as
         // it was, and a retry must start in this worktree, not cut a second
         // one beside it. A race cuts its own worktrees and touches no draft.
         const place = this.#snapshot.draftPlace
-        if (place?.kind === 'worktree' && (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
+        if (options.reveal !== false && place === attemptedPlace && place?.kind === 'worktree' &&
+          (place.root === workspace || place.root === options.cwd) && place.name === worktree) {
           this.#patch({ draftPlace: { kind: 'existing', path: created.path, branch: created.branch } })
         }
       }
@@ -5725,6 +5732,7 @@ export class AppStore {
       // changed since the draft last read them.
       const values = await this.#newSessionValues(runtime, cwd ?? null, options.approvals?.runtime === runtime ? options.approvals.value : null,
         options.carried?.runtime === runtime ? options.carried.values : null)
+      const routeId = options.routeId === undefined ? this.#snapshot.draftRouteId : options.routeId
       const session = await this.transport.request('session/create', {
         runtime,
         ...(options.testCommit ? { mode: 'test', commit: options.testCommit } : {}),
@@ -5732,7 +5740,7 @@ export class AppStore {
         options: {
           ...(cwd ? { cwd } : {}),
           ...(Object.keys(values).length > 0 ? { options: values } : {}),
-          ...(this.#snapshot.draftRouteId ? { routeId: this.#snapshot.draftRouteId } : {}),
+          ...(routeId ? { routeId } : {}),
         } as never,
       })
       if (!cwd && !this.#chatRootsVersion) this.#patch({ chatsFolderRoots: [...new Set([...this.#snapshot.chatsFolderRoots, session.cwd])] })
@@ -5834,7 +5842,8 @@ export class AppStore {
       this.#ensureHistorySummary(session)
       return key
     } catch (error) {
-      this.resultNotice('error', describe(error))
+      const message = describe(error)
+      if (!options.onFailure?.(message)) this.resultNotice('error', message)
       return null
     }
   }
@@ -6141,7 +6150,7 @@ export class AppStore {
    * either wastes a trip finding it or, worse, answers about the folder it
    * is actually in.
    */
-  async #draftStart(text?: string): Promise<{ readonly testCommit?: string; readonly cwd?: string; readonly worktree?: string; readonly base?: string; readonly fromDefault?: boolean } | null> {
+  async #draftStart(text?: string): Promise<DraftStartPlace | null> {
     // A place the person chose outranks the one the packet names: the
     // packet says where the work *was*, the choice says where it goes next.
     // The folder is read where the composer's Approvals value reads it
@@ -6198,22 +6207,48 @@ export class AppStore {
    * worktree, an agent and a folder switch can take seconds — and a second
    * one is held rather than cutting a second conversation.
    */
-  async #startDraft(input: readonly UserContent[]): Promise<SessionKey | null> {
+  async #startDraft(input: readonly UserContent[], sendAt?: number, onStartSaved?: () => void): Promise<SessionKey | null> {
     const pane = this.#snapshot.layout.focused
     const id = draftIdOf(this.#snapshot, pane)
     if (this.#snapshot.draftsStarting.has(id)) return null
     const draftKey = newSessionDraftKey(this.#snapshot)
+    const runtime = this.#snapshot.activeRuntime ?? undefined
+    const routeId = this.#snapshot.draftRouteId
+    const approvals = this.#composerApprovals()
+    let retryPlace: FailedStart['place'] = { cwd: draftStartFolder(this.#snapshot) }
+    let detail = 'The session could not start.'
+    const left = () => {
+      const current = findPane(this.#snapshot.layout, pane)?.view
+      return this.#snapshot.layout.focused !== pane || current?.kind !== 'conversation' || current.session !== null ||
+        id !== draftIdOf(this.#snapshot, pane) || draftKey !== newSessionDraftKey(this.#snapshot)
+    }
     const attached = input.filter((part) => part.type !== 'text')
     const mine: FirstSend = { text: messageText(input), ...(attached.length > 0 ? { attached } : {}) }
     this.#patch({ draftsStarting: new Map(this.#snapshot.draftsStarting).set(id, mine) })
     let key: SessionKey | null = null
     try {
-      const approvals = this.#composerApprovals()
       const place = await this.#draftStart(mine.text)
       if (!place) return null
-      key = await this.newSession({ ...place, ...approvals, draft: { pane, id, text: mine.text, key: draftKey } })
+      retryPlace = { ...place, cwd: place.cwd === undefined ? retryPlace.cwd : place.cwd }
+      key = await this.newSession({ ...retryPlace, ...approvals, runtime, routeId, draft: { pane, id, text: mine.text, key: draftKey },
+        onCheckout: tree => { retryPlace = { cwd: tree.path } },
+        onFailure: message => {
+          detail = message
+          return left()
+        },
+      })
       return key
+    } catch (error) {
+      detail = describe(error)
+      if (!left()) this.resultNotice('error', detail)
+      return null
     } finally {
+      if (!key && left()) {
+        onStartSaved?.()
+        void this.#saveFailedStart({ id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
+          routeId, ...approvals, sendAt, detail })
+        this.resultNotice('info', 'First message saved in the Inbox.')
+      }
       // One patch: the draft's "starting" hands over to the conversation's
       // first send, so the pane never shows the welcome in between.
       const ours = this.#snapshot.draftsStarting.get(id) === mine
@@ -6222,6 +6257,100 @@ export class AppStore {
       if (ours || key) {
         this.#patch({ draftsStarting, ...(key ? { firstSends: new Map(this.#snapshot.firstSends).set(key, mine) } : {}) })
       }
+    }
+  }
+
+  readonly #retryingStarts = new Set<string>()
+  // Keep local changes visible during a disconnect and replay only the
+  // unacknowledged writes when the host returns. Serialize saves and deletes
+  // so a late save cannot put a sent or discarded message back in the Inbox.
+  readonly #failedStartChanges = new Map<string, FailedStart | null>()
+  #failedStartWrite = Promise.resolve()
+  #failedStartRevision = 0
+
+  async #restoreFailedStarts(): Promise<void> {
+    try {
+      await this.#flushFailedStarts()
+      const revision = this.#failedStartRevision
+      const saved = await this.transport.request('session/startRecovery/list', {})
+      if (!Array.isArray(saved)) return
+      if (this.#failedStartRevision !== revision) return this.#restoreFailedStarts()
+      const local = this.#snapshot.failedStarts.filter(start => this.#failedStartChanges.has(start.id))
+      this.#patch({ failedStarts: [...local, ...saved.filter(start => !this.#failedStartChanges.has(start.id))] })
+    } catch {
+      // A lost connection will read again when it comes back.
+      if (this.transport.status === 'open') this.infoNotice('warning', 'Could not read saved first messages.', 'app:failed-starts')
+    }
+  }
+
+  #flushFailedStarts(): Promise<void> {
+    this.#failedStartWrite = this.#failedStartWrite.then(async () => {
+      for (const [id, start] of this.#failedStartChanges) {
+        try {
+          if (start) await this.transport.request('session/startRecovery/save', start)
+          else await this.transport.request('session/startRecovery/remove', { id })
+          if (this.#failedStartChanges.get(id) === start) this.#failedStartChanges.delete(id)
+        } catch {
+          this.infoNotice('warning', 'Could not update saved first messages. Changes are still here in this window.', 'app:failed-starts')
+        }
+      }
+    })
+    return this.#failedStartWrite
+  }
+
+  async #saveFailedStart(start: FailedStart): Promise<void> {
+    const current = this.#snapshot.failedStarts
+    this.#failedStartChanges.set(start.id, start)
+    this.#failedStartRevision++
+    this.#patch({ failedStarts: current.some(one => one.id === start.id)
+      ? current.map(one => one.id === start.id ? start : one) : [start, ...current] })
+    await this.#flushFailedStarts()
+  }
+
+  async #removeFailedStart(id: string): Promise<void> {
+    this.#failedStartChanges.set(id, null)
+    this.#failedStartRevision++
+    this.#patch({ failedStarts: this.#snapshot.failedStarts.filter(one => one.id !== id) })
+    await this.#flushFailedStarts()
+  }
+
+  async discardFailedStart(id: string): Promise<void> {
+    if (this.#retryingStarts.has(id)) return
+    await this.#removeFailedStart(id)
+  }
+
+  async retryFailedStart(id: string): Promise<void> {
+    const saved = this.#snapshot.failedStarts.find(one => one.id === id)
+    if (!saved || this.#retryingStarts.has(id)) return
+    let start = saved
+    this.#retryingStarts.add(id)
+    try {
+      let detail = start.detail
+      const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
+        approvals: start.approvals, carried: start.carried, reveal: false,
+        onCheckout: async tree => {
+          start = { ...start, place: { cwd: tree.path } }
+          await this.#saveFailedStart(start)
+        },
+        onFailure: message => { detail = message; return true },
+      })
+      if (!key) {
+        await this.#saveFailedStart({ ...start, detail })
+        return
+      }
+      // A retry may make the session and still be refused when it queues the message.
+      await this.#saveFailedStart({ ...start, session: key })
+      const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
+      const sent = await this.queue(start.input, key, sendAt, message => { detail = message })
+      if (!sent) {
+        await this.#saveFailedStart({ ...start, session: key, detail })
+        return
+      }
+      await this.#removeFailedStart(id)
+      const { runtime, id: session } = splitSessionKey(key)
+      this.resultNotice('info', 'Your saved message was sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
+    } finally {
+      this.#retryingStarts.delete(id)
     }
   }
 
@@ -11300,8 +11429,8 @@ export class AppStore {
    * `sendAt` times it: the host holds it until then, even on an idle
    * conversation (Send later).
    */
-  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal): Promise<boolean> {
-    return this.#queue(input, key, sendAt, onRefusal, false)
+  async queue(input: readonly UserContent[], key = this.#snapshot.activeSessionKey, sendAt?: number, onRefusal?: QueueRefusal, onStartSaved?: () => void): Promise<boolean> {
+    return this.#queue(input, key, sendAt, onRefusal, false, onStartSaved)
   }
 
   /**
@@ -11316,9 +11445,9 @@ export class AppStore {
     return this.#queue(input, key, undefined, undefined, true)
   }
 
-  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: QueueRefusal | undefined, afterDeny: boolean): Promise<boolean> {
+  async #queue(input: readonly UserContent[], key: SessionKey | null, sendAt: number | undefined, onRefusal: QueueRefusal | undefined, afterDeny: boolean, onStartSaved?: () => void): Promise<boolean> {
     if (!key) {
-      key = await this.#startDraft(input)
+      key = await this.#startDraft(input, sendAt, onStartSaved)
       if (!key) return false
     }
     if (!key || this.#snapshot.switchingConversations.has(key) || activeSegmentKey(this.#snapshot.conversationLineages, key) !== key) {

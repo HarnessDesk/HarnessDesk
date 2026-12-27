@@ -28,6 +28,7 @@ import {
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { createChatFolder, rememberChatFolder } from '../chats.js'
+import { listFailedStarts, removeFailedStart, saveFailedStart } from '../failed-starts.js'
 import * as gitOps from '../git-ops.js'
 import { StartRefused } from '../phone-work.js'
 import { projectRootsWith } from '../project-repositories.js'
@@ -477,6 +478,9 @@ export const sessionMethods = {
   },
 
   'session/create': (ctx, params) => createConversation(ctx, params),
+  'session/startRecovery/list': ctx => listFailedStarts(ctx.state.directory),
+  'session/startRecovery/save': (ctx, params) => saveFailedStart(ctx.state.directory, params),
+  'session/startRecovery/remove': (ctx, { id }) => removeFailedStart(ctx.state.directory, id),
 
   'session/resume': async (ctx, params) => {
     assertAbsoluteCwd(params.options)

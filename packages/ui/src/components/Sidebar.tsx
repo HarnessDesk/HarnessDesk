@@ -1,4 +1,5 @@
 import { FlowConsentDialog } from './FlowHostWork'
+import { FailedStartDialog } from './FailedStartDialog'
 import { LeadSidebarEntry } from './LeadSidebarEntry'
 import { SidebarApps } from './SidebarApps'
 import { defaultRuntimeOf } from '../state/snapshot'
@@ -127,7 +128,9 @@ export const Sidebar = ({
   const snapshot = useSnapshot()
   const { historyCursor, historyLoading, workspace } = snapshot
   const [consent, setConsent] = useState<string | null>(null)
-  const inbox = useInboxMessages(), waiting = useInboxWaiting(setConsent)
+  const [failedStart, setFailedStart] = useState<string | null>(null)
+  const inbox = useInboxMessages(), waiting = useInboxWaiting(setConsent, setFailedStart)
+  const recovery = snapshot.failedStarts.find(start => start.id === failedStart)
   const destination = snapshot.workbench.navigation.current
   const explorerSession = effectiveWindowMode(snapshot.windowMode, snapshot.workbench) === 'editor' && destination.kind === 'work' && destination.view.kind === 'conversation' ? destination.view.session : null
   const explorerShown = explorerSession !== null && !settings
@@ -239,6 +242,7 @@ export const Sidebar = ({
   )
   return <>
     {consent && <FlowConsentDialog id={consent} onClose={() => setConsent(null)} />}
+    {recovery && <FailedStartDialog key={recovery.id} start={recovery} onClose={() => setFailedStart(null)} />}
     {teamRoot && <FrontDoor context={{ kind: 'project', root: teamRoot }} onClose={() => setTeamRoot(null)} onStarted={execution => { store.openGoal(execution.goal); setTeamRoot(null) }} />}
   <LeftColumn active={active} top={<>{top}{(layout === 'standard' || !explorerShown) && brand}</>} head={<><LeftColumnModeHead hidden={Boolean(settings) || explorerShown}>{sessionsHead}</LeftColumnModeHead>{!settings && <SidebarNotices />}</>}
     body={<>{sessionsBody}{explorerShown && <Explorer session={explorerSession} />}{settings && <SettingsNavigation section={settings.section} onSection={settings.onSection} onBack={settings.onBack} />}</>}
