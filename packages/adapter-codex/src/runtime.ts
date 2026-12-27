@@ -1298,7 +1298,11 @@ export class CodexRuntime implements AgentRuntime {
     const skip = this.#automatic()
     const stored = response.data.map((thread) => mapSummary(thread, this.#id, skip))
     // Archived in Codex's own window while it is open here: the ordinary list stops showing it too.
-    if (onlyArchived && epoch === this.#listingEpoch) for (const { id } of stored) if (this.#sessions.has(id)) this.#archived.add(id)
+    // Taken out again there, it comes back. What was archived from here answers to `archiveSession` alone.
+    if (epoch === this.#listingEpoch) for (const { id } of stored) {
+      if (!onlyArchived) { if (this.#archivedElsewhere.delete(id)) this.#archived.delete(id) }
+      else if (this.#sessions.has(id) && !this.#archived.has(id)) { this.#archived.add(id); this.#archivedElsewhere.add(id) }
+    }
     const live =
       query.cursor
         ? []
@@ -1400,6 +1404,7 @@ export class CodexRuntime implements AgentRuntime {
     // the live overlay would put it straight back.
     if (archived) this.#archived.add(id)
     else this.#archived.delete(id)
+    this.#archivedElsewhere.delete(id)
     this.#invalidateHistory()
   }
 
@@ -1413,11 +1418,14 @@ export class CodexRuntime implements AgentRuntime {
     this.#approvals.abandonSession(id, 'The conversation was deleted.')
     await this.#server.request('thread/delete', { threadId: id })
     this.#archived.delete(id)
+    this.#archivedElsewhere.delete(id)
     this.#invalidateHistory()
   }
 
   /** Threads archived while open here, so the overlay below leaves them out. */
   readonly #archived = new Set<string>()
+  /** Those of them that Codex's archived list told of, not `archiveSession`. */
+  readonly #archivedElsewhere = new Set<string>()
 
   // ------------------------------------------------------------ live sessions
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 
-import type { SessionSummary } from '@harnessdesk/protocol'
+import { isBusy, sessionKey, type SessionSummary } from '@harnessdesk/protocol'
 
 import { migratedRoots, newSessionRootOf, projectGroupRootOf, workspaceToReopen, type ProjectGroup } from '../lib/projects'
 import { projectMenuGit } from '../lib/project-menu-git'
 import { isPathInside } from '../lib/paths'
+import { teamKeysOf } from '../lib/seat-names'
 import { projectActionFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { captureForRoot, captureWords } from '../lib/provenance'
 import { isDesktop } from '../lib/desktop'
@@ -189,7 +190,14 @@ const WorkspaceRows = ({
   const { isRepo: hasGit, git } = projectMenuGit(snapshot, actualRoot, current, openEntry, group)
   const isRepo = !needsOpen && !gitUnavailable && (hasGit || Boolean((current ? snapshot.workspace : openEntry)?.repo) ||
     group.sessions.some((summary) => Boolean(summary.repo)))
-  const sessions = group.hiddenSessions ? [...group.sessions, ...group.hiddenSessions] : group.sessions
+  const all = group.hiddenSessions ? [...group.sessions, ...group.hiddenSessions] : group.sessions
+  // A Team keeps its conversations until it is wrapped, and one that is working finishes first.
+  const inTeam = teamKeysOf({ ...snapshot, teams: new Map([...snapshot.teams].filter(([id]) => snapshot.goals.get(id)?.goal.state !== 'wrapped')) })
+  const sessions = all.filter(({ runtime, id, status }) => {
+    const key = sessionKey(runtime, id), live = snapshot.sessions.get(key)
+    return !inTeam.has(String(key)) && !(live ? isBusy(live) : status.type === 'active')
+  })
+  const staying = all.length - sessions.length
   const count = sessions.length
   const wordFor = (rows: readonly SessionSummary[]): string => rows.length === 1 ? '1 session' : `${rows.length} sessions`
   const ask = (question: 'archive' | 'remove'): void => { setAsked(sessions); setConfirming(question) }
@@ -228,6 +236,7 @@ const WorkspaceRows = ({
           {[remove
             ? asked.length === 0 ? 'The folder leaves this list. Its files stay.' : `The folder leaves this list and its files stay. ${going} ${asked.length === 1 ? 'moves' : 'move'} to Archive.`
             : asked.length === 1 ? 'It moves to Archive.' : 'They move to Archive.',
+          staying > 0 && `${staying} in a Team or still working ${staying === 1 ? 'stays' : 'stay'}.`,
           asked.some((summary) => summary.worktree?.state === 'present') && 'Their worktrees go as Settings › Archive says.'].filter(Boolean).join(' ')}
         </MenuNote>
         <div className={styles.confirmActions}>
@@ -411,6 +420,7 @@ const WorkspaceRows = ({
         label="Remove project…"
         danger
         keepOpen
+        disabled={staying > 0 && (all.some(one => inTeam.has(String(sessionKey(one.runtime, one.id)))) ? 'Wrap its Team first.' : 'A session here is still working.')}
         onSelect={() => ask('remove')}
       />
     </>

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import type { ProjectGroup } from '../lib/projects'
-import type { CaptureHealth, SessionSummary, WorkspaceEntry } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type CaptureHealth, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { captureHealth } from '../preview/provenance-fixture'
 import { WorkspaceMenu } from './WorkspaceMenu'
 import { ChevronIcon, MoveFolderIcon } from './Icons'
@@ -175,7 +175,7 @@ it('says nothing when the store has not moved anything', async () => {
 it('groups project choices by task and puts movement in the Move flyout', async () => {
   const project = {
     ...group('/home/dev/work/project', 'project'),
-    sessions: [{ id: 's', runtime: 'agent', title: 'Conversation', git: { branch: 'main' } } as unknown as SessionSummary],
+    sessions: [{ id: 's', runtime: 'agent', title: 'Conversation', status: { type: 'notLoaded' }, git: { branch: 'main' } } as unknown as SessionSummary],
   }
   mount(['/a', '/home/dev/work/project', '/other'], project)
   const menu = document.querySelector('[role="menu"]')!
@@ -347,7 +347,7 @@ it('offers Commit for an open project before its first revision', () => {
 })
 
 it('archives the sessions its question named, though they leave the list one by one meanwhile', async () => {
-  const rows = ['one', 'two'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index,
+  const rows = ['one', 'two'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index, status: { type: 'notLoaded' },
     ...(id === 'one' ? { worktree: { path: '/w/one', branch: 'one', state: 'present' } } : {}) }) as unknown as SessionSummary)
   const show = (sessions: SessionSummary[]) => {
     act(() => root.render(<StoreProvider store={store}><WorkspaceMenu group={{ ...group('/projects/alpha', 'alpha'), sessions }} current={false}
@@ -366,6 +366,31 @@ it('archives the sessions its question named, though they leave the list one by 
   expect(question()).toContain('Archive 2 sessions?')
   expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith(rows)
   await act(async () => finish())
+})
+
+it('leaves a Team’s conversations and one that is working out of archiving a project, and says so', async () => {
+  const rows = ['loose', 'seat', 'busy'].map((id, index) => ({ id, runtime: 'agent', cwd: '/projects/alpha', updatedAt: index,
+    status: { type: id === 'busy' ? 'active' : 'notLoaded' } }) as unknown as SessionSummary)
+  const team = { id: 'g', name: 'Fix the retry', members: [sessionKey(runtimeId('agent'), sessionId('seat'))] }
+  const at = (state: string) => ({ teams: new Map([['g', team]]), goals: new Map([['g', { goal: { id: 'g', state, sentence: 'Fix the retry' }, seats: [] }]]) }) as unknown as Partial<AppSnapshot>
+  const store = mount([], { ...group('/projects/alpha', 'alpha'), sessions: rows }, at('open'))
+  store.archiveSessions = vi.fn(async () => {})
+  expect(row('Remove project').getAttribute('aria-disabled')).toBe('true')
+  expect(row('Remove project').textContent).toContain('Wrap its Team first.')
+  act(() => row('Archive 1 session…').click())
+  expect(document.querySelector('[aria-label="Archive sessions"]')?.textContent).toContain('It moves to Archive. 2 in a Team or still working stay.')
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[aria-label="Archive sessions"] button')].find((one) => one.textContent === 'Archive')!.click())
+  expect(store.archiveSessions).toHaveBeenCalledExactlyOnceWith([rows[0]])
+})
+
+it('archives what a wrapped Team left behind', () => {
+  const seat = { id: 'seat', runtime: 'agent', cwd: '/projects/alpha', updatedAt: 1, status: { type: 'notLoaded' } } as unknown as SessionSummary
+  mount([], { ...group('/projects/alpha', 'alpha'), sessions: [seat] }, {
+    teams: new Map([['g', { id: 'g', name: 'Done', members: [sessionKey(runtimeId('agent'), sessionId('seat'))] }]]),
+    goals: new Map([['g', { goal: { id: 'g', state: 'wrapped', sentence: 'Done' }, seats: [] }]]),
+  } as unknown as Partial<AppSnapshot>)
+  expect(row('Archive 1 session…').getAttribute('aria-disabled')).not.toBe('true')
+  expect(row('Remove project').getAttribute('aria-disabled')).not.toBe('true')
 })
 
 it('says what removing a project does with its files, and nothing of worktrees when it has none', () => {

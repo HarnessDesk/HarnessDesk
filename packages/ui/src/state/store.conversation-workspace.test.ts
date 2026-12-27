@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, type HostMethodName, type Session, type SessionSummary, type WorkspaceEntry } from '@harnessdesk/protocol'
 import { AppStore } from './store'
 import { emptyWorkbench } from './workbench'
 import { focusedPane, only } from './layout'
@@ -64,7 +64,7 @@ it('opens the worktree itself when its repository is closed, without restoring o
   expect(store.getSnapshot().workspace).toMatchObject(TREE)
   expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, 'chosen'))
   expect(calls('workspace/open').map(([, params]) => params)).toEqual([{ path: TREE.path }])
-  expect(calls('session/read').map(([, params]) => params)).toEqual([{ runtime: AGENT, sessionId: 'chosen' }])
+  expect(calls('session/read').map(([, params]) => params)).toEqual([{ runtime: AGENT, sessionId: 'chosen', reopen: true }])
   expect(calls('session/resume')).toHaveLength(1)
   await vi.waitFor(() => expect(new Set(shown)).toEqual(new Set([sessionKey(AGENT, 'chosen')])))
 })
@@ -523,6 +523,25 @@ it('lands in the project, not the worktree, after archiving the conversation in 
   await store.archiveSession(sessionId('to-archive'), AGENT, 'To archive')
   await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
   expect(store.getSnapshot().activeSessionKey).toBeNull()
+})
+
+it('leaves the person where they went while the rest of a project was still being archived', async () => {
+  const project: WorkspaceEntry = { path: '/work/storefront', name: 'storefront', lastOpenedAt: 3 }
+  open = path => path === project.path ? project : { ...TREE, path }
+  await store.openSession(sessionId('first'), { runtime: AGENT })
+  const base = vi.mocked(store.transport.request).getMockImplementation()!
+  let finish = (): void => {}
+  vi.mocked(store.transport.request).mockImplementation(((method: HostMethodName, params: { sessionId: string }) =>
+    method !== 'session/archive' ? base(method, params as never)
+      : params.sessionId === 'first' ? Promise.resolve(null) : new Promise(resolve => { finish = () => resolve(null) })) as never)
+  const row = (id: string) => ({ id: sessionId(id), runtime: AGENT, cwd: TREE.path, updatedAt: 1, createdAt: 1, status: { type: 'notLoaded' } }) as unknown as SessionSummary
+  const archiving = store.archiveSessions([row('first'), row('slow')])
+  await vi.waitFor(() => expect(store.getSnapshot().workspace?.path).toBe(project.path))
+  await store.openSession(sessionId('elsewhere'), { runtime: AGENT })
+  finish()
+  await archiving
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(store.getSnapshot().activeSessionKey).toBe(sessionKey(AGENT, sessionId('elsewhere')))
 })
 
 it('leaves a split\'s own new-session page alone when the archived worktree conversation was not the pane in front', async () => {

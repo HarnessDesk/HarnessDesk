@@ -270,19 +270,24 @@ export const archiveConversation = async (ctx: HostContext, params: { runtime: R
 }
 
 const leavingArchive = new WeakMap<HostContext, Map<string, Promise<void>>>()
-/** Somebody is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
-export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId): Promise<void> => {
+/** Somebody opens it or is about to work in it. An agent that keeps its own archive refuses to open what is in it. */
+export const leaveArchive = async (ctx: HostContext, runtime: RuntimeId, sessionId: SessionId, check?: () => void): Promise<void> => {
   if (!ctx.sessionIndex.archived(runtime, sessionId)) return
   let leaving = leavingArchive.get(ctx)
   if (!leaving) leavingArchive.set(ctx, leaving = new Map())
-  // Typing and Enter ask for it a moment apart, and it leaves once.
-  const key = sessionKey(runtime, sessionId)
-  let pending = leaving.get(key)
-  if (!pending) {
-    const held = leaving
-    held.set(key, pending = archiveConversation(ctx, { runtime, sessionId, archived: false }).then(() => {}).finally(() => { held.delete(key) }))
-  }
-  await pending
+  const held = leaving, key = sessionKey(runtime, sessionId)
+  // Opening, typing and Enter ask for it a moment apart, and it leaves once. One that gave up leaves the next to try.
+  for (let pending = held.get(key); pending; pending = held.get(key)) await pending.catch(() => {})
+  if (!ctx.sessionIndex.archived(runtime, sessionId)) return
+  const mine = archiveConversation(ctx, { runtime, sessionId, archived: false }, check).then(() => {}).finally(() => { held.delete(key) })
+  held.set(key, mine)
+  await mine
+}
+
+/** The same for words on their way to it. What would refuse them is asked first: a wrapped Team's conversation stays in the archive. */
+export const leaveArchiveToSend = async (ctx: HostContext, params: { runtime: RuntimeId; sessionId: SessionId }): Promise<void> => {
+  if (ctx.sessionIndex.archived(params.runtime, params.sessionId)) ctx.sessions.assertDispatchable(params)
+  await leaveArchive(ctx, params.runtime, params.sessionId)
 }
 
 /** Shared allocation path; the optional receipt is host-only and marks the runtime effect. */

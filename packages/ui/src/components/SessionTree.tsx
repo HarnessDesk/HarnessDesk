@@ -50,7 +50,7 @@ import { folderName, groupByProject, groupHolding, isWorktreeSession, migratedRo
 import { backgroundFailureLabel } from '../lib/tasks'
 import { firstAsk, indexedSessionLabel, repeatedLabelNumbers } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
-import { seatLabelsOf } from '../lib/seat-names'
+import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
 import { teamSeats, hasConversation, seatDisplayName, numberRepeatedSeatLabels } from '../lib/team-seats'
 import { goalRunOf } from '../lib/goal-run'
@@ -1313,15 +1313,9 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
   }, [snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
-/**
- * The conversations the Teams hold as seats, by session key. A seat is listed
- * under its Team's row, so the loose list and Pinned both leave it out.
- */
 const useTeamKeys = (): ReadonlySet<string> => {
-  const snapshot = useSnapshot()
-  return useMemo(() => new Set([...snapshot.teams.values()].flatMap(team =>
-    teamSeats(snapshot.goals.get(team.id), team, goalRunOf(team.id, snapshot.goals.get(team.id), snapshot.flowExecutions))
-      .filter(hasConversation).map(one => String(one.key)))), [snapshot.teams, snapshot.goals, snapshot.flowExecutions])
+  const { teams, goals, flowExecutions } = useSnapshot()
+  return useMemo(() => teamKeysOf({ teams, goals, flowExecutions }), [teams, goals, flowExecutions])
 }
 
 /** The Pinned band: the pinned conversations, in the order they were pinned, wherever they live. */

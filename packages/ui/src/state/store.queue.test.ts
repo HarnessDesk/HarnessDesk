@@ -87,6 +87,18 @@ describe('the queue in the store', () => {
     })
   }
 
+  it('says a message may have arrived when the connection went before its answer', async () => {
+    const lost = (unanswered: boolean) => Object.assign(new Error('The connection to HarnessDesk was lost.'), unanswered ? { unanswered } : {})
+    vi.spyOn(store.transport, 'request').mockRejectedValueOnce(lost(true)).mockRejectedValueOnce(lost(false))
+    const refused = vi.fn()
+    await store.queue([{ type: 'text', text: 'keep this' }], KEY, undefined, refused)
+    await store.queue([{ type: 'text', text: 'keep this' }], KEY, undefined, refused)
+    expect(refused.mock.calls.map(([message]) => message)).toEqual([
+      'The connection to HarnessDesk was lost, and your message may have arrived. Look before you send it again.',
+      'The connection to HarnessDesk was lost.',
+    ])
+  })
+
   it('starts with nothing, and takes the whole list the host sends', () => {
     expect(store.getSnapshot().queues.size).toBe(0)
     feed({ type: 'session/queue', sessionId: sessionId('s1'), queue: queue('a', 'b') })

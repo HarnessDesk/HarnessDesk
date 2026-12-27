@@ -27,7 +27,7 @@ This beta is repairs. We used HarnessDesk to work on HarnessDesk, from the Mac, 
 - **An account that reached its limit comes back when it should.** One that said "limit reached" without a time stayed out, or came back too early.
 - **HarnessDesk opens again after a power cut**, on a Mac too.
 - **What you archive stays archived.** A chat that was on screen, or belongs to a Team, came back after a restart, in the agent's own app too. Now only you bring one back: open it, or write in it.
-- **Archive many at once, and undo it in one click.** It is several times faster, says how many went and where, and says why a worktree stayed.
+- **Archive many at once, and undo it in one click.** It is several times faster and says how many went and where. A Team's conversations and one that is still working stay.
 - **A restart keeps more:** paused replies, what you undid, and the latest name of a chat.
 - **A new session that cannot make its worktree says why**, in Git's own words, and leaves nothing behind.
 - **Small things:** line numbers above 999 stay on one row, a long history answers a search in time, ⌘J returns from Terminal to the message box, and in a narrow window Details sits below the conversation.

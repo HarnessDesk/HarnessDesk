@@ -1,6 +1,6 @@
 import { OpenCoordinator, OpenUnavailableError, type OpenAttempt, type OpenAuthority } from './open-coordinator.js'
 import { randomUUID } from 'node:crypto'
-import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
+import type { DispatchAdmission, EffectStarted, QueuedHold } from './dispatch-admission.js'
 import { asksThePerson } from './switch-permissions.js'
 import {
   emptyQueue,
@@ -319,8 +319,13 @@ const noticesFromFork = (fork: Session, source: Session | undefined): Session =>
 const charsOf = (input: readonly UserContent[]): number =>
   input.reduce((total, part) => total + (part.type === 'text' ? part.text.length : 0), 0)
 
-/** The check of whoever sent a waiting reply did not outlive its process: only a person, or a device that may send now, lets it go. */
-const RESTORED_HOLD = (): void => { throw new Error('A paired device sent this before HarnessDesk restarted. Send now sends it anyway.') }
+/** The check of whoever sent a waiting reply did not outlive its process: only the person, or that same device, lets it go. */
+const restoredHolds = new WeakSet<QueuedHold>()
+const restoredHold = (sender: string | undefined): QueuedHold => {
+  const hold = Object.assign(() => { throw new Error('A paired device sent this before HarnessDesk restarted. Send now sends it anyway.') }, { sender })
+  restoredHolds.add(hold)
+  return hold
+}
 
 /**
  * Records are keyed by `(runtime, id)`. Session ids are the runtime's own and
@@ -733,12 +738,12 @@ export class SessionRegistry {
   }
 
   /** What a waiting message is held to until it goes (`EffectStarted.whenDelivered`). Host-only, like the admissions. */
-  readonly #queuedHolds = new WeakMap<SessionRecord, Map<string, (joins?: boolean) => void>>()
+  readonly #queuedHolds = new WeakMap<SessionRecord, Map<string, QueuedHold>>()
 
-  queuedHold(record: SessionRecord, id: string): ((joins?: boolean) => void) | undefined { return this.#queuedHolds.get(record)?.get(id) }
+  queuedHold(record: SessionRecord, id: string): QueuedHold | undefined { return this.#queuedHolds.get(record)?.get(id) }
 
   /** Holds one waiting message to `hold`. */
-  holdQueued(record: SessionRecord, hold: (joins?: boolean) => void, id: string): void {
+  holdQueued(record: SessionRecord, hold: QueuedHold, id: string): void {
     let holds = this.#queuedHolds.get(record)
     if (!holds) this.#queuedHolds.set(record, holds = new Map())
     if (holds.get(id) === hold) return
@@ -747,13 +752,15 @@ export class SessionRegistry {
   }
 
   /** Messages a device sent before the host restarted, whose check went with that process. */
-  holdRestored(record: SessionRecord, ids: readonly string[]): void {
-    for (const id of ids) this.holdQueued(record, RESTORED_HOLD, id)
+  holdRestored(record: SessionRecord, held: readonly { readonly id: string; readonly sender?: string }[]): void {
+    for (const { id, sender } of held) this.holdQueued(record, restoredHold(sender), id)
   }
 
-  /** A device lets the queue go on: it answers for what an earlier process held, and for nothing the person wrote. */
-  answerForRestored(record: SessionRecord, hold: (joins?: boolean) => void): void {
-    for (const [id, held] of this.#queuedHolds.get(record) ?? []) if (held === RESTORED_HOLD) this.holdQueued(record, hold, id)
+  /** A device lets the queue go on: it answers for what it sent itself before the restart, and for nobody else's. */
+  answerForRestored(record: SessionRecord, hold: QueuedHold): void {
+    for (const [id, held] of this.#queuedHolds.get(record) ?? []) {
+      if (restoredHolds.has(held) && held.sender !== undefined && held.sender === hold.sender) this.holdQueued(record, hold, id)
+    }
   }
 
   /** Someone who may answer for the session sends it on: what it was held to is over, for one message or every one. */

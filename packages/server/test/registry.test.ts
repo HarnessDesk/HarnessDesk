@@ -556,3 +556,23 @@ test('a judgement made of other folders than the conversation has is not remembe
   assert.equal(registry.judgeRoots(record, { cwd: '/w', workspaceRoots: ['/w', '/notes'], projectRoots: ['/notes'] }), false)
   assert.deepEqual(record.rootsGiven, ['/api'])
 })
+
+test('after a restart only the device that sent a reply answers for it', () => {
+  const registry = new SessionRegistry()
+  const record = registry.upsert(session([]), null)
+  record.queue = { status: 'paused', reason: 'Stopped', messages: [
+    { id: 'a', input: [{ type: 'text', text: 'From one browser' }], queuedAt: 1, state: 'queued', person: true },
+    { id: 'old', input: [{ type: 'text', text: 'Sender not kept' }], queuedAt: 2, state: 'queued', person: true },
+  ] }
+  registry.holdRestored(record, [{ id: 'a', sender: 'browser-a' }, { id: 'old' }])
+  const may = (sender: string) => Object.assign(() => {}, { sender })
+  const [a, b] = [may('browser-a'), may('browser-b')]
+  registry.answerForRestored(record, b)
+  assert.throws(() => registry.queuedHold(record, 'a')!(), /before HarnessDesk restarted/)
+  registry.answerForRestored(record, a)
+  assert.equal(registry.queuedHold(record, 'a'), a)
+  // Its own check stands now, whoever asks next, and one with no sender on record is the person's to send.
+  registry.answerForRestored(record, b)
+  assert.equal(registry.queuedHold(record, 'a'), a)
+  assert.throws(() => registry.queuedHold(record, 'old')!(), /Send now sends it anyway/)
+})

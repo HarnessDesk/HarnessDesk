@@ -79,7 +79,7 @@ describe('a branch that arrived without its history', () => {
     // What pressing the branch's row does (`SessionTree`).
     await store.openSession(BRANCH, { runtime: CODEX })
     expect(calls.filter((call) => call.method === 'session/read').map((call) => call.params)).toEqual([
-      { runtime: CODEX, sessionId: BRANCH },
+      { runtime: CODEX, sessionId: BRANCH, reopen: true },
     ])
     expect(store.getSnapshot().sessions.get(key)?.turns.map((entry) => String(entry.id))).toEqual(['t1', 't2'])
   })

@@ -163,7 +163,7 @@ it('says how many of a project could not be archived, and undoes only those that
   await store.archiveSessions(rows)
   expect(ids()).toEqual(['two'])
   expect(most).toBe(4)
-  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-2)).toEqual(['1 of 6 sessions could not be archived.', 'Archived 5 sessions. 1 worktree stayed for review.'])
+  expect(store.getSnapshot().notices.map(notice => notice.message).slice(-1)).toEqual(['Archived 5 sessions. 1 could not be archived. 1 worktree stayed for review.'])
 })
 
 it('archives, unarchives, renames and deletes with only their action request', async () => {

@@ -3763,7 +3763,7 @@ export class AppStore {
    */
   async archiveSessions(sessions: readonly SessionSummary[]): Promise<void> {
     const done: SessionSummary[] = []
-    let kept = 0, leftWorktree = false
+    let kept = 0
     const one = async (summary: SessionSummary): Promise<void> => {
       try {
         const outcome = await this.transport.request('session/archive', {
@@ -3775,7 +3775,8 @@ export class AppStore {
         this.#changeHistory([{ ...summary, archived: true }])
         const key = sessionKey(summary.runtime, summary.id)
         lineNotes.clear(key)
-        if (this.#closeArchived(key)) leftWorktree = true
+        // At once: by the end of a long list the person may be somewhere else.
+        if (this.#closeArchived(key)) this.newProjectDraft()
         done.push(summary)
       } catch { /* Counted below: what is not done failed. */ }
     }
@@ -3784,9 +3785,13 @@ export class AppStore {
     await Promise.all(Array.from({ length: Math.min(4, waiting.length) }, async () => {
       for (let next = waiting.shift(); next; next = waiting.shift()) await one(next)
     }))
-    if (leftWorktree) this.newProjectDraft()
-    if (done.length < sessions.length) this.resultNotice('error', `${sessions.length - done.length} of ${sessions.length} sessions could not be archived.`)
-    if (done.length > 0) this.resultNotice('info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
+    const failed = sessions.length - done.length
+    if (done.length === 0) {
+      if (failed > 0) this.resultNotice('error', failed === 1 ? 'The session could not be archived.' : `None of the ${failed} sessions could be archived.`)
+      return
+    }
+    this.resultNotice(failed > 0 ? 'warning' : 'info', [`Archived ${done.length} session${done.length === 1 ? '' : 's'}.`,
+      failed > 0 && `${failed} could not be archived.`,
       kept > 0 && `${kept} worktree${kept === 1 ? '' : 's'} stayed for review.`].filter(Boolean).join(' '), {
       label: 'Undo',
       run: () => void (async () => { for (const { id, runtime } of done) await this.unarchiveSession(id, runtime) })(),
@@ -11512,7 +11517,9 @@ export class AppStore {
       return true
     } catch (error) {
       this.#dropFirstSend(key)
-      const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED : describe(error)
+      const message = isRuntimeNotRegistered(error) ? RUNTIME_NOT_ADDED
+        : (error as { unanswered?: unknown } | null)?.unanswered === true ? 'The connection to HarnessDesk was lost, and your message may have arrived. Look before you send it again.'
+        : describe(error)
       const runtime = this.#snapshot.runtimes.find(entry => entry.id === splitSessionKey(key).runtime)
       const copy = isHeldElsewhere(error) && sendAt === undefined && runtime?.capabilities.fork !== false
         ? this.#continueInCopy(key, input) : undefined

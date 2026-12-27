@@ -67,7 +67,7 @@ import { createLeadMemoryTidier, runLeadMemoryTidy } from './lead/memory-tidy.js
 import { changesPhoneUsage, phoneLinkOff } from './phone-link.js'
 import { PhoneWorkspace, phoneSubject } from './phone-workspace.js'
 import { keepAsSettled, sendAsSettled } from './careful-start.js'
-import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type PhoneTeamRunSource } from './phone-work.js'
+import { PhoneWork, StartRefused, deskPhoneProjectRoots, phoneSessionModel, phoneSessionValues, phoneStartDefaults, type HeldDevice, type PhoneTeamRunSource } from './phone-work.js'
 import { folderName } from './phone-redact.js'
 import { teamAskWords } from './phone-thread.js'
 import { PhoneDone } from './phone-done.js'
@@ -82,7 +82,7 @@ import { Walkthroughs } from './walkthrough.js'
 import { ReviewBase } from './review-base.js'
 import { queueTurn, sendTurn } from './methods/turns.js'
 import { startLogin } from './methods/runtimes.js'
-import { archiveConversation, createConversation, removeUnsent, unplacedHelper } from './methods/sessions.js'
+import { archiveConversation, createConversation, leaveArchive, removeUnsent, unplacedHelper } from './methods/sessions.js'
 import { createSessionWorktree } from './methods/worktrees.js'
 import { readProcessParents, startedByAgent } from './own-agents.js'
 import { AgentDownError, isRuntimeDown } from './reopen-again.js'
@@ -1659,7 +1659,10 @@ export class Host {
       // Dispatch admissions belong to the original process. Only replies from the person can be kept.
       const messages = record.queue.messages.filter(message => message.person && message.state === 'queued' &&
         !message.fixed && !this.registry.queuedAdmission(record, message.id))
-      const held = messages.filter(message => this.registry.queuedHold(record, message.id)).map(message => message.id)
+      const held = messages.flatMap(({ id }) => {
+        const hold = this.registry.queuedHold(record, id)
+        return hold ? [{ id, ...(hold.sender === undefined ? {} : { sender: hold.sender }) }] : []
+      })
       try { this.#sessionIndex.savePausedReplies(record.runtime, record.session.id, { ...record.queue, messages }, held) }
       catch { this.#logger.warn('a paused reply could not be saved') }
     })
@@ -14340,7 +14343,7 @@ export class Host {
     const finishHistoryRead = this.#beginHistoryRead(runtime.info.id, id)
     try {
       const archived = !!this.#sessionIndex.get(runtime.info.id, id)?.archived
-      if (archived && !keepArchived) await archiveConversation(this.#context, { runtime: runtime.info.id, sessionId: id, archived: false }, check)
+      if (archived && !keepArchived) await leaveArchive(this.#context, runtime.info.id, id, check)
       check()
       const restored: { cwd?: string; warning?: string } = archived && keepArchived ? {} : await this.#sessionWorktrees.prepare(runtime.info.id, id, check)
       check()
@@ -19428,28 +19431,28 @@ export class Host {
    * For a browser, whether it may still do what it asked for: a browser, under the pairing it asked with, that may
    * start work. One that is gone may not. Undefined for any other device. The words are the ones a Flow start uses.
    */
-  #heldBrowser(device: string): (() => void) | undefined {
+  #heldBrowser(device: string): HeldDevice | undefined {
     const row = this.#phoneLink?.state().devices.find(one => one.id === device)
     return (row ? row.kind === 'browser' : this.#browsersHeld.has(device)) ? this.#heldPairing(device, 'browser') : undefined
   }
 
   /** The same for a new conversation, which a phone may ask for too. Undefined with no phone link to ask. */
-  #heldSessionStart(device: string): (() => void) | undefined {
+  #heldSessionStart(device: string): HeldDevice | undefined {
     const browser = this.#heldBrowser(device)
     if (browser || !this.#phoneLink) return browser
     const row = this.#phoneLink.state().devices.find(one => one.id === device)
     return row?.kind === 'assistant' ? undefined : this.#heldPairing(device, 'phone')
   }
 
-  #heldPairing(device: string, kind: 'browser' | 'phone'): () => void {
+  #heldPairing(device: string, kind: 'browser' | 'phone'): HeldDevice {
     const pairing = this.#pairingOf(device)
-    return () => {
+    return Object.assign(() => {
       if (!this.#linkUp()) throw Object.assign(new Error(LINK_CLOSED), { wireCode: 'tierNotGranted' })
       const now = this.#phoneLink?.state().devices.find(one => one.id === device)
       if (!now || (now.kind ?? 'phone') !== kind || now.createdAt !== pairing || !this.#deviceMayRun(device)) {
         throw Object.assign(new Error(`This ${kind} is no longer allowed to start work on this computer.`), { wireCode: 'tierNotGranted' })
       }
-    }
+    }, { device })
   }
 
   /**

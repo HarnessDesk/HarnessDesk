@@ -1189,7 +1189,9 @@ Archive here too.
 Archiving several at once, from a selection or from a project's menu, answers
 with one notice: how many, how many worktrees stayed for review, Undo for all
 of them, and the way to Settings › Archive. The question a project's menu asks
-names the number that goes and keeps it while the rows leave the list.
+names the number that goes and keeps it while the rows leave the list. A
+Team's conversations stay until it is wrapped, and so does one that is still
+working; the question says how many, and Remove project waits for them.
 
 A worktree removed by hand (History › Worktrees › Remove, or git itself)
 while its conversation stays is different: opening the conversation does not

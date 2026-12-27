@@ -2,7 +2,7 @@ import type { FlowExecution, GoalView, TeamState } from '@harnessdesk/protocol'
 
 import { goalName } from './goals'
 import { goalRunOf } from './goal-run'
-import { teamSeats } from './team-seats'
+import { hasConversation, teamSeats } from './team-seats'
 
 /**
  * What a seat in a Team is called when nobody typed to it.
@@ -55,3 +55,13 @@ export const seatLabelsOf = (held: Held): ReadonlyMap<string, string> => {
   last = { held: { teams: held.teams, goals: held.goals, flowExecutions: held.flowExecutions }, labels }
   return labels
 }
+
+/**
+ * The conversations the Teams hold as seats, by session key. A seat is listed
+ * under its Team's row, so the loose list and Pinned both leave it out, and
+ * archiving a project does too: a Team keeps its own until it is wrapped.
+ */
+export const teamKeysOf = (held: Held): ReadonlySet<string> => new Set([...held.teams.values()].flatMap(team => {
+  const goal = held.goals.get(team.id)
+  return teamSeats(goal, team, goalRunOf(team.id, goal, held.flowExecutions)).filter(hasConversation).map(seat => String(seat.key))
+}))

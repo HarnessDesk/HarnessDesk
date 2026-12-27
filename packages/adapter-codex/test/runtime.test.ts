@@ -660,8 +660,13 @@ test('a thread archived in Codex’s own window while open here leaves the ordin
   const listed = async () => (await runtime.listSessions()).data.some(row => row.id === live.id)
   assert.equal(await listed(), true)
   await elsewhere.archiveSession(live.id, true)
-  assert.equal((await runtime.listSessions({ archived: 'only' })).data.some(row => row.id === live.id), true)
+  const inArchive = async () => (await runtime.listSessions({ archived: 'only' })).data.some(row => row.id === live.id)
+  assert.equal(await inArchive(), true)
   assert.equal(await listed(), false)
+  // Taken out again there, it is back in the one list and gone from the other.
+  await elsewhere.archiveSession(live.id, false)
+  assert.equal(await listed(), true)
+  assert.equal(await inArchive(), false)
 })
 
 test('deleteSession closes and removes live session from in-memory registry (#412)', async (t) => {

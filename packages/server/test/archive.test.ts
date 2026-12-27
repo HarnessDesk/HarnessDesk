@@ -386,6 +386,27 @@ for (const own of [true, false]) {
   })
 }
 
+test('opening an archived conversation and writing in it at once takes it out of the agent’s archive once', async () => {
+  const rig = await start({ archiveHistory: true })
+  try {
+    const { params } = await openWithATurn(rig)
+    await rig.client.call('session/archive', { ...params, archived: true })
+    refusesArchived(rig)
+    const own = rig.runtime.archiveSession.bind(rig.runtime)
+    let asked = 0, release!: () => void, entered!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve }), began = new Promise<void>(resolve => { entered = resolve })
+    rig.runtime.archiveSession = async (id, archived) => { if (!archived) { asked++; entered(); await gate } return own(id, archived) }
+    const opened = rig.client.call('session/read', { ...params, reopen: true })
+    await began
+    const sent = rig.client.call('turn/queue', { ...params, input: [{ type: 'text', text: 'And the docs' }] }) as Promise<{ sent: boolean }>
+    await new Promise(resolve => setTimeout(resolve, 50))
+    release()
+    await opened
+    assert.equal((await sent).sent, true)
+    assert.equal(asked, 1)
+  } finally { await rig.close() }
+})
+
 test('a conversation archived in the agent’s own window leaves the list once opening it says so', async () => {
   const rig = await start({ archiveHistory: true })
   try {

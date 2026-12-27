@@ -152,9 +152,9 @@ export interface PhoneWorkPorts {
    * call does (a session made, a message sent), since the person can take that back while the desk gets ready. It
    * throws when it may not. Undefined for any other device, which is asked nothing more than when its call arrived.
    */
-  readonly heldDevice?: (device: string) => (() => void) | undefined
+  readonly heldDevice?: (device: string) => HeldDevice | undefined
   /** The same for a new conversation, asked of a phone as well as a browser. */
-  readonly heldSessionStart?: (device: string) => (() => void) | undefined
+  readonly heldSessionStart?: (device: string) => HeldDevice | undefined
   /**
    * For a browser: whether its words may reach this session now, asked again each time. One that may start work and
    * not answer writes only where every approval is left to someone who may. `joins`: into the turn that is running.
@@ -741,15 +741,17 @@ class NoLongerHeld extends PhoneWorkRefusal { readonly wireCode = 'tierNotGrante
 const asked = (held: (() => void) | undefined): void => {
   try { held?.() } catch (error) { throw new NoLongerHeld(error instanceof Error ? error.message : 'This is no longer allowed.') }
 }
+/** Asks whether a paired device may still do what it asked for, and says which one that is. */
+export type HeldDevice = (() => void) & { readonly device?: string }
 /** An effect's receipt that asks `held` once more before the effect, and is told only of one that goes ahead. */
-const stillHeld = (held: (() => void) | undefined, began: () => void = () => {}, asks?: AsksFirst): EffectStarted => {
+const stillHeld = (held: HeldDevice | undefined, began: () => void = () => {}, asks?: AsksFirst): EffectStarted => {
   const still = () => { asked(held); asks?.now() }
   if (!held && !asks) return () => { began() }
   const whenDelivered = (joins?: boolean) => {
     try { held?.() } catch { refuse(SENDER_MAY_NOT) }
     asks?.whenDelivered(joins)
   }
-  return Object.assign(() => { still(); began() }, { stillAllowed: still, whenDelivered })
+  return Object.assign(() => { still(); began() }, { stillAllowed: still, whenDelivered: Object.assign(whenDelivered, { sender: held?.device }) })
 }
 /** Both throw where a browser's words may not go: as they are sent, and as a reply that waited goes. */
 interface AsksFirst { readonly now: () => void; readonly whenDelivered: (joins?: boolean) => void }
