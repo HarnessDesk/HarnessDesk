@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { approvalId, HOST_APPROVALS_OPTION_ID, itemId, runtimeId, sessionId, turnId, usageCrossingKey, type Session, type SessionQueue, type SessionSummary } from '@harnessdesk/protocol'
 import { Host } from '../src/host.js'
+import { browserDeskResult } from '../src/browser-desk.js'
 import { SessionIndex } from '../src/session-index.js'
 import { StateStore } from '../src/state.js'
 import { createChatFolder, rememberChatFolder } from '../src/chats.js'
@@ -1014,22 +1015,42 @@ test('a message handed to the agent counts as running and names its conversation
   assert.equal(after.row?.title, 'sleep 30 && echo done', 'the name does not change when the agent echoes the words')
 })
 
-test('phone reads a seated Team member’s conversation through the real host while its Team stands, and still refuses to send to it', async t => {
+test('phone and browser can reply to a seated Team member while its Team stands', async t => {
   const { host, root, runtime } = await desk(t)
   const work = join(root, 'acme-api')
   await mkdir(join(root, 'agents', 'fixer'), { recursive: true })
   await writeFile(join(root, 'agents', 'fixer', 'AGENT.md'), ['---', 'name: Fixer', 'ceiling: read', `prefer: [${runtime.info.id}]`, '---', 'Fix the thing.', ''].join('\n'), 'utf8')
   await mkdir(work, { recursive: true })
-  await host.call('workspace/open' as never, { path: work } as never)
-  const goal = await host.call('goal/create' as never, { root: work, sentence: 'Fix the pause' } as never) as any
-  const seat = await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never) as any
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  await host.call('workspace/open', { path: work })
+  const goal = await host.call('goal/create', { root: work, sentence: 'Fix the pause' })
+  const seat = await host.call('goal/seat', { goal: goal.goal.id, agent: 'fixer' })
   const id = `${seat.session.runtime}:${seat.session.sessionId}`
   const listed = async () => (await phoneCall(host, 'workspace/sessions/list', {})).items.some((item: any) => item.id === id)
   for (let i = 0; i < 50 && await listed(); i++) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(await listed(), false, 'a seat is a Team’s conversation, never one of the person’s own')
   const thread = await host.call('workspace/thread/read', { id })
-  assert.equal((thread as any).teamSeat, true)
-  await assert.rejects(phoneCall(host, 'workspace/session/send', { id, text: 'Hello' }), /not a session this desk can show|Team/)
+  assert.equal(thread.teamSeat, true)
+  const live = runtime.sessions.get(seat.session.sessionId)!
+  live.finish() // Seating opens with the Team's instructions.
+  await until(() => host.registry.get(runtime.info.id, live.id)!.running.size === 0)
+  const said: string[] = []
+  runtime.onSend = (_live, text) => { said.push(text) }
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Check the pause first' }), {})
+  assert.deepEqual(said, ['Check the pause first'])
+  assert.equal(thread.seatReplies, true)
+  assert.equal((browserDeskResult('workspace/thread/read', thread, ['read', 'run']) as { seatReplies?: true }).seatReplies, true)
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Then check resume' }), { queued: true })
+  assert.deepEqual(await host.call('workspace/session/send', { id, text: 'Keep this for later' }), { queued: true })
+  const replies = (await host.call('workspace/thread/read', { id })).queue?.replies ?? []
+  assert.deepEqual(replies.map(reply => reply.text), ['Then check resume', 'Keep this for later'])
+  for (const params of [{ action: 'continue' }, { action: 'discard' }, { action: 'now', reply: replies[0]!.id }] as const) {
+    await assert.rejects(host.call('workspace/session/queue', { id, ...params }), /not a session this desk can show/)
+  }
+  await host.call('workspace/session/queue', { id, action: 'discard', reply: replies[1]!.id })
+  live.finish()
+  await until(() => said.length === 2, 5000, 'the queued seat reply to go')
+  assert.deepEqual(said, ['Check the pause first', 'Then check resume'])
   // A second seat of the same Agent gets a name of its own on the phone, in the order the seats joined.
   await host.call('goal/seat' as never, { goal: goal.goal.id, agent: 'fixer' } as never)
   const team = (await phoneCall(host, 'workspace/read', {})).items.find((item: any) => item.kind === 'team' && item.id === goal.goal.id)

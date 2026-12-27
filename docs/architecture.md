@@ -1452,13 +1452,17 @@ workspace changes.
 `phone/sessions/search` {`v: 1`, `query`, `limit?`, `archived?`} (Read) finds words inside the conversations the phone lists: `PhoneWork.sessionsSearch` runs the host's own transcript search over messages only (`TranscriptStore.searchMessages`, never tool output and never a runtime's own history search), admits a person's own conversation in the state the phone asked for and, among open conversations, a Team seat the phone may open (named by its Team's id), and returns at most one line for each, taken from the whole message scrubbed as its thread shows it (so a value the thread hides across several lines stays hidden) and cut to about 140 characters around the match. A match counts only in words the scrub leaves readable: one that touches the mark the scrub leaves in place of what it took out (`…`) is not counted, and the search tries the line's next match, the message's next line and the conversation's next message. It answers within three seconds and says `complete: false` when the clock or `limit` (20, at most 50) stopped it first. A desk that answers it says `capabilities.searchContent`; an older desk leaves it absent and the phone keeps to titles. `workspace/session/start`, `workspace/session/send` and
 `workspace/stop` require Run and reach the ordinary session creation, turn
 dispatch and interrupt paths. They do not change a conversation's permissions
-or model. A phone reply into a held queue releases it and waits behind the
-held replies (`PhoneWorkPorts.queue`'s `releases`, set only for the person's
-own reply, never the Lead's). `workspace/thread/read` carries an ordinary
-session's queue (`PhoneWorkThread.queue`, built by `phoneQueue` in
+or model. `workspace/session/send` also takes a reply to an open Team seat.
+It uses the desktop queue and checks the device's send rights as it does for
+other sessions. `workspace/thread/read` marks these seats with `seatReplies`
+so phone and browser composers can offer Send. A person's reply into a held
+queue releases it and waits behind the held replies, subject to the device's
+delivery checks. `workspace/thread/read` carries the session's queue
+(`PhoneWorkThread.queue`, built by `phoneQueue` in
 `phone-thread.ts`), and `workspace/session/queue` {`id`, `action`:
 `continue` | `discard`, `reply`?} at Run continues it, or discards all of it or
-one reply, through the registry's own queue mutators; a desk with both says
+one reply, through the registry's own queue mutators. For a Team seat, it can
+take back a single reply by id. A desk with both says
 `capabilities.queue`. The conversation's `session/queue` event pokes the
 workspace feed and the open thread, so the phone follows the strip. `workspace/session/option` {`id`, `optionId`, `value`} also needs
 Run, and moves one of a session's permission controls only toward more

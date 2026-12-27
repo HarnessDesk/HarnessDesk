@@ -1060,9 +1060,11 @@ export interface PhoneWorkThread {
   readonly leadChatHolder?: 'lead' | 'person'
   /**
    * A Team seat's conversation, opened from its Team: the phone reads it and answers its approvals (allow once or
-   * deny), and offers no composer and no for-the-session grant. Left out for the person's own conversations.
+   * deny). A seat does not offer changes to its permissions or a for-the-session grant.
    */
   readonly teamSeat?: true
+  /** This desk accepts replies to this Team seat through `workspace/session/send`. */
+  readonly seatReplies?: true
   readonly id: string
   readonly title: string
   readonly project?: string
