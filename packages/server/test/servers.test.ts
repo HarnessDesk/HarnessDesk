@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { access, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { ExtensionKernel } from '@harnessdesk/cordis-host'
+import { ExtensionKernel, withToolCallSignal } from '@harnessdesk/cordis-host'
 import { builtinPlugins } from '@harnessdesk/plugins'
 import { approvalId, itemId, turnId, type RuntimeId, type RuntimeProcesses, type SessionId } from '@harnessdesk/protocol'
 import { encode } from '../src/picture-sheet.js'
@@ -178,6 +178,68 @@ test('server permission refusal and expiry spawn nothing and the next start asks
   await answerServer(host, owner, 'standing')
   assert.equal((await retry).state, 'running')
   assert.equal(starts.length, 1)
+})
+
+test('a cancelled server start withdraws its question and the next command gets its own', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  runtime.processes.blocksListening = async () => true
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const withdrawn: string[] = []
+  t.after(host.addBroadcaster(message => {
+    if (message.method !== 'event') return
+    const event = message.params.event
+    if (event.type === 'approval/resolved' && event.resolution.outcome === 'abandoned') withdrawn.push(event.approvalId)
+  }))
+  const call = new AbortController()
+  const cancelled = assert.rejects(withToolCallSignal(call.signal, () => invoke('start', { name: 'web', command: serve })), /no longer waiting/)
+  void cancelled.catch(() => {})
+  await until(() => approvals.size === 1)
+  const old = [...approvals.values()][0]!
+  call.abort()
+  await until(() => approvals.size === 0, 1000, 'the cancelled server request to disappear')
+  await cancelled
+  assert.deepEqual(withdrawn, [old.id])
+  assert.equal(starts.length, 0)
+
+  const retry = invoke('start', { name: 'web', command: `${serve} 0`, timeoutMs: 3000 })
+  void retry.catch(() => {})
+  await until(() => approvals.size === 1)
+  const next = [...approvals.values()][0]!
+  assert.notEqual(next.id, old.id)
+  assert.deepEqual(next.type === 'permission' && next.facts, [{ label: 'Command', value: `${serve} 0` }])
+  await assert.rejects(host.call('approval/respond', { ...owner, approvalId: old.id, decision: { type: 'option', optionId: 'allow' } }), /No approval is pending/)
+  await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.equal((await retry).state, 'running')
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
+})
+
+test('a server question follows the last caller waiting to start that command', async t => {
+  const { host, owner, runtime, starts, invoke } = await rig(t, true, new FakeRuntime(), undefined, { heldWaitMs: 8000 })
+  let checks = 0
+  runtime.processes.blocksListening = async () => { checks++; return true }
+  const approvals = host.registry.get(owner.runtime, owner.sessionId)!.approvals
+  const first = new AbortController(), second = new AbortController()
+  const start = (call: AbortController, name = 'web', command = serve) => withToolCallSignal(call.signal, () => invoke('start', { name, command, timeoutMs: 3000 }))
+  const cancelled = assert.rejects(start(first), /no longer waiting/)
+  void cancelled.catch(() => {})
+  await until(() => approvals.size === 1)
+  const old = [...approvals.values()][0]!
+  const shared = assert.rejects(start(second), /no longer waiting/)
+  void shared.catch(() => {})
+  const other = start(new AbortController(), 'api', `${serve} 0`)
+  void other.catch(() => {})
+  await until(() => checks === 3)
+  first.abort()
+  await cancelled
+  assert.deepEqual([...approvals.keys()], [old.id], 'the other call for this command still waits')
+  second.abort()
+  await shared
+  await until(() => approvals.size === 1 && !approvals.has(old.id), 1000, 'the other command to ask')
+  const next = [...approvals.values()][0]!
+  assert.deepEqual(next.type === 'permission' && next.facts, [{ label: 'Command', value: `${serve} 0` }])
+  await host.call('approval/respond', { ...owner, approvalId: next.id, decision: { type: 'option', optionId: 'allow' } })
+  assert.equal((await other).state, 'running')
+  assert.deepEqual(starts.map(start => start.command.at(-1)), [`${serve} 0`])
 })
 
 test('deletion forgets server permission even if a runtime reuses the conversation id', async t => {

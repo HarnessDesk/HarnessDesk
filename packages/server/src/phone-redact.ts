@@ -272,7 +272,8 @@ const OAT02_KEY = /\b(?:sk-ant-oat0[12]-|oat02-)[A-Za-z0-9_-]{20,}\b/g
 const LONG_RUN = /\b[A-Za-z0-9+/_=-]{40,}\b/g
 
 /** Addresses and key-shaped strings, which no kind of text may carry out. */
-const withoutKeyShapes = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…').replace(LONG_RUN, '…')
+const withoutKnownKeys = (text: string): string => text.replace(SHORT_KEY, '…').replace(KEY, '…').replace(OAT02_KEY, '…')
+const withoutKeyShapes = (text: string): string => withoutKnownKeys(text).replace(LONG_RUN, '…')
 /**
  * Takes addresses out: a run of address characters, an `@`, and a run that has a dot with a character on each side.
  * It is read from each `@` outwards, so a character is looked at a few times at most however long the run it stands
@@ -715,22 +716,25 @@ export const commandTitle = (command: string): string => {
 export interface CommandView {
   /** The command as the person is asked to approve it: the project's folder as `.`, the home folder as `~`. */
   readonly text: string
-  /** Whether the entire command is readable on the phone. */
+  /** Whether the command is readable on the phone with its display redactions. */
   readonly whole: boolean
   readonly tooLong?: true
 }
 
 const APPROVAL_COMMAND_LIMIT = 4_000
+// Git object IDs have a fixed width, including the ones passed as --option=<id>.
+const GIT_OBJECT_ID = /(?<![A-Za-z0-9+/_-])(?:[a-f0-9]{64}|[a-f0-9]{40})(?![A-Za-z0-9+/_=-])/gi
 
 /**
  * A command to approve on a phone. Unlike the lines of a work fold it is shown with its arguments, because a person
- * cannot decide on a program's name alone. The project's folder and the home folder become `.` and `~`. A command
- * that needs its arguments redacted is held on the desk.
+ * cannot decide on a program's name alone. The project's folder and the home folder become `.` and `~`. Addresses
+ * and Git object IDs are masked. Credentials and other opaque tokens need review on the desk.
  */
 export const commandForApproval = (command: string, cwd: string | null | undefined, home: string | null | undefined, hasSecret: (text: string) => boolean): CommandView => {
   if (command.length > APPROVAL_COMMAND_LIMIT) return { text: '', whole: false, tooLong: true }
   const script = unwrapPhoneCommand(command)
-  if (script === null || hasSecret(command) || hasSecret(script) || withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
+  if (script === null || hasSecret(command) || hasSecret(script) || withoutKnownKeys(script) !== script ||
+      withoutSecretValues(script) !== script || withoutUrlCredentials(script) !== script) return { text: '', whole: false }
   let text = script
   const swap = (folder: string | null | undefined, to: string): void => {
     if (!folder || folder === '/' || folder.length < 2) return
@@ -742,5 +746,6 @@ export const commandForApproval = (command: string, cwd: string | null | undefin
   }
   swap(cwd, '.')
   swap(home, '~')
-  return withoutIdentities(text) === text ? { text, whole: true } : { text: '', whole: false }
+  text = withoutAddresses(text).replace(GIT_OBJECT_ID, '…')
+  return text.replace(LONG_RUN, '…') === text ? { text, whole: true } : { text: '', whole: false }
 }
