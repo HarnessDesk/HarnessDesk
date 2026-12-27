@@ -208,6 +208,11 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
     }
     return withoutHeaders
   }, [lines, prefs.hideWhitespace, prefs.highlightWords, hunkHeader, Boolean(highlight)])
+  /** How wide a line number's column is when the lines wrap, in digits. */
+  const digits = useMemo(
+    () => String(displayLines.reduce((most, line) => Math.max(most, line.newNumber ?? 0, line.oldNumber ?? 0), 0)).length,
+    [displayLines],
+  )
   const hunkRows = useMemo(
     () => displayLines.flatMap((line, index) => (line.kind === 'hunk' ? [index] : [])),
     [displayLines],
@@ -469,7 +474,7 @@ const DiffRows = ({ diff, wholeFile = false, wrap, inline = false, options = tru
       <div className={styles.scroll}>
         <table
           className={styles.table}
-          {...(shouldWrap ? { 'data-wrap': '' } : {})}
+          {...(shouldWrap ? { 'data-wrap': '', ...(digits > 4 ? { style: { '--diff-digits': digits } as CSSProperties } : {}) } : {})}
           {...(inline ? { 'data-inline': '' } : {})}
         >
           <tbody>
