@@ -463,6 +463,7 @@ export type {
 } from './snapshot'
 import { Drafts, newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type NewRecoverableDraft, type RecoverableDraft } from './drafts'
 import type { DraftStartPlace, FailedStart } from '@harnessdesk/protocol'
+import { cacheFailedStart, clearCachedFailedStart, pendingFailedStarts } from './failed-start-cache'
 export type { RecoverableDraft } from './drafts'
 export { defaultRuntimeOf, emptySnapshot } from './snapshot'
 
@@ -2016,6 +2017,12 @@ export class AppStore {
     })
     this.#snapshot = { ...this.#snapshot, recoverableDrafts: this.drafts.recoverableSnapshot() }
     this.drafts.onRecoverableChange(() => this.#patch({ recoverableDrafts: this.drafts.recoverableSnapshot() }))
+    const pending = pendingFailedStarts()
+    for (const [id, start] of pending) this.#failedStartChanges.set(id, start)
+    this.#snapshot = { ...this.#snapshot,
+      failedStarts: [...pending.values()].filter((start): start is FailedStart => start !== null),
+      pendingFailedStarts: new Map([...pending.keys()].map(id => [id, 'local' as const])),
+    }
     this.transport = new Transport(url, {
       onEvent: (runtime, event, fence) => this.#acceptTranscriptEvent(runtime, event, fence),
       onRequest: (method, params) => {
@@ -6244,10 +6251,15 @@ export class AppStore {
       return null
     } finally {
       if (!key && left()) {
+        const saved = { id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
+          routeId, ...approvals, sendAt, detail }
+        const saving = this.#saveFailedStart(saved)
         onStartSaved?.()
-        void this.#saveFailedStart({ id: crypto.randomUUID(), text: mine.text, input, place: retryPlace, runtime,
-          routeId, ...approvals, sendAt, detail })
-        this.resultNotice('info', 'First message saved in the Inbox.')
+        void saving.then(() => {
+          if (!this.#failedStartChanges.has(saved.id) && this.#snapshot.failedStarts.some(start => start.id === saved.id)) {
+            this.resultNotice('info', 'First message saved in the Inbox.')
+          }
+        })
       }
       // One patch: the draft's "starting" hands over to the conversation's
       // first send, so the pane never shows the welcome in between.
@@ -6289,34 +6301,43 @@ export class AppStore {
         try {
           if (start) await this.transport.request('session/startRecovery/save', start)
           else await this.transport.request('session/startRecovery/remove', { id })
-          if (this.#failedStartChanges.get(id) === start) this.#failedStartChanges.delete(id)
+          if (this.#failedStartChanges.get(id) === start) {
+            this.#failedStartChanges.delete(id)
+            clearCachedFailedStart(id)
+            const pending = new Map(this.#snapshot.pendingFailedStarts)
+            pending.delete(id)
+            this.#patch({ pendingFailedStarts: pending })
+          }
         } catch {
-          this.infoNotice('warning', 'Could not update saved first messages. Changes are still here in this window.', 'app:failed-starts')
+          this.infoNotice('warning', 'The desk could not confirm a change to a first message. Check the Inbox.', 'app:failed-starts')
         }
       }
     })
     return this.#failedStartWrite
   }
 
-  async #saveFailedStart(start: FailedStart): Promise<void> {
-    const current = this.#snapshot.failedStarts
-    this.#failedStartChanges.set(start.id, start)
-    this.#failedStartRevision++
-    this.#patch({ failedStarts: current.some(one => one.id === start.id)
-      ? current.map(one => one.id === start.id ? start : one) : [start, ...current] })
-    await this.#flushFailedStarts()
+  #changeFailedStart(id: string, start: FailedStart | null): Promise<void> {
+    const local = cacheFailedStart(id, start)
+    this.#failedStartChanges.set(id, start)
+    this.#showFailedStart(id, start, new Map(this.#snapshot.pendingFailedStarts).set(id, local ? 'local' : 'window'))
+    return this.#flushFailedStarts()
   }
 
-  async #removeFailedStart(id: string): Promise<void> {
-    this.#failedStartChanges.set(id, null)
+  #showFailedStart(id: string, start: FailedStart | null, pending = this.#snapshot.pendingFailedStarts): void {
+    const current = this.#snapshot.failedStarts
     this.#failedStartRevision++
-    this.#patch({ failedStarts: this.#snapshot.failedStarts.filter(one => one.id !== id) })
-    await this.#flushFailedStarts()
+    const next = !start ? current.filter(one => one.id !== id) : current.some(one => one.id === id)
+      ? current.map(one => one.id === id ? start : one) : [start, ...current]
+    this.#patch({ failedStarts: next, pendingFailedStarts: pending })
+  }
+
+  #saveFailedStart(start: FailedStart): Promise<void> {
+    return this.#changeFailedStart(start.id, start)
   }
 
   async discardFailedStart(id: string): Promise<void> {
     if (this.#retryingStarts.has(id)) return
-    await this.#removeFailedStart(id)
+    await this.#changeFailedStart(id, null)
   }
 
   async retryFailedStart(id: string): Promise<void> {
@@ -6325,6 +6346,12 @@ export class AppStore {
     let start = saved
     this.#retryingStarts.add(id)
     try {
+      if (start.session && start.delivery !== 'ready') {
+        this.#inspectFirstSend(start.session)
+        return
+      }
+      if (this.#failedStartChanges.has(id)) await this.#flushFailedStarts()
+      if (this.#failedStartChanges.has(id)) return
       let detail = start.detail
       const key = start.session ?? await this.newSession({ ...start.place, runtime: start.runtime, routeId: start.routeId,
         approvals: start.approvals, carried: start.carried, reveal: false,
@@ -6338,20 +6365,33 @@ export class AppStore {
         await this.#saveFailedStart({ ...start, detail })
         return
       }
-      // A retry may make the session and still be refused when it queues the message.
-      await this.#saveFailedStart({ ...start, session: key })
-      const sendAt = start.sendAt !== undefined && start.sendAt > Date.now() ? start.sendAt : undefined
-      const sent = await this.queue(start.input, key, sendAt, message => { detail = message })
-      if (!sent) {
-        await this.#saveFailedStart({ ...start, session: key, detail })
+      if (this.#failedStartChanges.has(id)) return
+      const outcome = await this.#withTranscriptOwner(key, () => this.transport.request('session/startRecovery/send', { id, ...address(key) }))
+        .catch(() => ({ outcome: 'unconfirmed' as const, session: key }))
+      if (outcome.outcome === 'unconfirmed') {
+        const session = outcome.session ?? key
+        this.#showFailedStart(id, { ...start, session, delivery: 'unconfirmed' })
+        this.#inspectFirstSend(session)
         return
       }
-      await this.#removeFailedStart(id)
-      const { runtime, id: session } = splitSessionKey(key)
+      if (outcome.outcome === 'refused') {
+        this.#showFailedStart(id, { ...start, session: key, delivery: 'ready', detail: outcome.detail })
+        return
+      }
+      this.#showFailedStart(id, null)
+      const { runtime, id: session } = splitSessionKey(outcome.session)
       this.resultNotice('info', 'Your saved message was sent', { label: 'Open', run: () => void this.openSession(session, { runtime }) })
     } finally {
       this.#retryingStarts.delete(id)
     }
+  }
+
+  #inspectFirstSend(key: SessionKey): void {
+    const { runtime, id } = splitSessionKey(key)
+    const open = () => void this.openSession(id, { runtime })
+    this.resultNotice('warning', 'HarnessDesk could not confirm whether your first message was sent. Check the conversation before sending again.',
+      { label: 'Open', run: open }, undefined, `first-send:${key}`)
+    open()
   }
 
   /**

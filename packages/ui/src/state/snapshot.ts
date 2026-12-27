@@ -544,6 +544,7 @@ export interface AppSnapshot {
   /** Drafts the host refused, kept by conversation and for this window's lifetime. */
   readonly recoverableDrafts: ReadonlyMap<SessionKey, readonly RecoverableDraft[]>
   readonly failedStarts: readonly FailedStart[]
+  readonly pendingFailedStarts: ReadonlyMap<string, 'local' | 'window'>
   /**
    * What each conversation has running in the background, keyed like the
    * sessions. The runtime's own list, relayed by the host; a conversation
@@ -1164,6 +1165,7 @@ const EMPTY: AppSnapshot = {
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  pendingFailedStarts: new Map(),
   tasks: new Map(),
   flowCatalogEpoch: 0,
   pendingConsent: null,
@@ -1326,6 +1328,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   queues: new Map(),
   recoverableDrafts: new Map(),
   failedStarts: [],
+  pendingFailedStarts: new Map(),
   tasks: new Map(),
   pluginJobs: null,
   foldersGone: new Map(),

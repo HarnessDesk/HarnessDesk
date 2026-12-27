@@ -2998,6 +2998,9 @@ If a first message cannot start its session after the person opens other work,
 it waits under **Needs you** in the Inbox. Open the row to review the message
 and attachments, retry the send, or discard the message. Retry uses the
 worktree already made for that message and leaves the current work in view.
+The Inbox shows when a local copy is still waiting for the desk to save it.
+If the desk cannot confirm whether a retry was accepted, it opens the
+conversation so the person can check what arrived.
 
 Conversation warnings, context compaction and model changes stay as quiet
 transcript lines outside the work fold. Errors keep one inline explanation and

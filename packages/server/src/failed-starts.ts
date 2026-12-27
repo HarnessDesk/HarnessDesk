@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { failedStartValidator, isFailedStartId, type FailedStart } from '@harnessdesk/protocol'
+import { failedStartValidator, isFailedStartId, type FailedStart, type FailedStartDelivery, type SessionKey } from '@harnessdesk/protocol'
+import { ensureDirectory, syncDirectory } from './directory-sync.js'
+
+type Receipt = { readonly resolved: 'accepted'; readonly session: SessionKey } | { readonly resolved: 'discarded' }
+type Record = FailedStart | Receipt
 
 const folder = (home: string) => join(home, 'failed-starts')
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
@@ -12,15 +16,37 @@ const file = (home: string, id: string) => {
 
 // A disconnected caller can repeat a write while the first one is still
 // finishing. Preserve the order the host received changes to this record.
-const writes = new Map<string, Promise<null>>()
-async function change(path: string, apply: () => Promise<void>): Promise<null> {
-  const result = (writes.get(path) ?? Promise.resolve(null)).catch(() => null).then(async () => {
-    await apply()
-    return null
-  })
+const writes = new Map<string, Promise<unknown>>()
+async function change<T>(path: string, apply: () => Promise<T>): Promise<T> {
+  const result = (writes.get(path) ?? Promise.resolve()).catch(() => {}).then(apply)
   writes.set(path, result)
   try { return await result }
   finally { if (writes.get(path) === result) writes.delete(path) }
+}
+
+async function read(path: string): Promise<Record | null> {
+  const text = await readFile(path, 'utf8').catch(error => { if (missing(error)) return null; throw error })
+  if (text === null) return null
+  const value: unknown = JSON.parse(text)
+  if (value && typeof value === 'object' && 'resolved' in value) {
+    if (value.resolved === 'discarded') return { resolved: 'discarded' }
+    if (value.resolved === 'accepted' && 'session' in value && typeof value.session === 'string') {
+      return { resolved: 'accepted', session: value.session as SessionKey }
+    }
+  }
+  return failedStartValidator(value)
+}
+
+async function write(home: string, path: string, record: Record): Promise<void> {
+  const temp = `${path}.${randomUUID()}.tmp`
+  await ensureDirectory(folder(home))
+  try {
+    await writeFile(temp, JSON.stringify(record), { mode: 0o600, flag: 'wx', flush: true })
+    await rename(temp, path)
+    await syncDirectory(folder(home))
+  } finally {
+    await rm(temp, { force: true })
+  }
 }
 
 export async function listFailedStarts(home: string): Promise<readonly FailedStart[]> {
@@ -30,8 +56,8 @@ export async function listFailedStarts(home: string): Promise<readonly FailedSta
     if (!name.endsWith('.json')) continue
     const id = name.slice(0, -5)
     if (!isFailedStartId(id)) continue
-    const text = await readFile(file(home, id), 'utf8').catch(error => { if (missing(error)) return null; throw error })
-    if (text !== null) starts.push(failedStartValidator(JSON.parse(text)))
+    const record = await read(file(home, id))
+    if (record && !('resolved' in record)) starts.push(record)
   }
   return starts
 }
@@ -39,19 +65,43 @@ export async function listFailedStarts(home: string): Promise<readonly FailedSta
 export function saveFailedStart(home: string, start: FailedStart): Promise<null> {
   const path = file(home, start.id)
   return change(path, async () => {
-    const temp = `${path}.${randomUUID()}.tmp`
-    await mkdir(folder(home), { recursive: true, mode: 0o700 })
-    try {
-      // Save each message on its own so a large attachment does not rewrite the other drafts.
-      await writeFile(temp, JSON.stringify(start), { mode: 0o600, flag: 'wx', flush: true })
-      await rename(temp, path)
-    } finally {
-      await rm(temp, { force: true })
-    }
+    const current = await read(path)
+    // A replay of an old save cannot undo a delivery or a discard.
+    if (!current || (!('resolved' in current) && !current.session)) await write(home, path, start)
+    return null
   })
 }
 
 export function removeFailedStart(home: string, id: string): Promise<null> {
   const path = file(home, id)
-  return change(path, () => rm(path, { force: true }))
+  return change(path, async () => {
+    const current = await read(path)
+    if (!current || !('resolved' in current)) await write(home, path, { resolved: 'discarded' })
+    return null
+  })
+}
+
+export function sendFailedStart(home: string, id: string, session: SessionKey,
+  send: (start: FailedStart, began: () => void) => Promise<unknown>): Promise<FailedStartDelivery> {
+  const path = file(home, id)
+  return change<FailedStartDelivery>(path, async () => {
+    const start = await read(path)
+    if (!start) return { outcome: 'unconfirmed' }
+    if ('resolved' in start) return start.resolved === 'accepted' ? { outcome: 'accepted', session: start.session } : { outcome: 'unconfirmed' }
+    if (start.session && (start.session !== session || start.delivery !== 'ready')) return { outcome: 'unconfirmed', session: start.session }
+
+    // Leave a durable fence even if the host stops between dispatch and its reply.
+    const attempt = { ...start, session, delivery: 'unconfirmed' } as const
+    await write(home, path, attempt)
+    let began = false
+    try { await send(attempt, () => { began = true }) }
+    catch (error) {
+      if (began) return { outcome: 'unconfirmed', session }
+      const detail = error instanceof Error ? error.message : String(error)
+      await write(home, path, { ...attempt, delivery: 'ready', detail })
+      return { outcome: 'refused', detail }
+    }
+    await write(home, path, { resolved: 'accepted', session })
+    return { outcome: 'accepted', session }
+  })
 }
